@@ -24,18 +24,18 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
-  const people = page.getByRole("region", { name: "People" });
-  const rows = people.locator(".side-member");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  const people = page.locator(".v2-rail-section", { has: page.getByRole("heading", { name: "People" }) });
+  const rows = people.locator(".v2-rail-row");
   await rows.first().waitFor();
-  const names = await rows.locator(".side-name").allInnerTexts();
+  const names = await rows.locator(".v2-rail-name").allInnerTexts();
   const first = rows.first();
-  const mark = await first.locator(".side-state").allInnerTexts();
+  const mark = await first.locator(".sr").allInnerTexts();
   expect(mark[0] === "you", `your row comes first in People, marked "you" (${names.join(", ")})`);
   expect(names.length > 1, "the other people are still listed after you");
-  if (shot) await page.locator(".side").screenshot({ path: shot });
+  if (shot) await page.locator(".v2-rail").screenshot({ path: shot });
   await first.click();
-  const profile = page.getByRole("dialog");
+  const profile = page.locator("dialog[open]");
   await profile.waitFor({ timeout: 3000 }).catch(() => {});
   expect(await profile.isVisible(), "clicking your row opens your profile");
   expect(

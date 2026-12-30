@@ -26,22 +26,24 @@ const LANDING = "Tasks land on";
 
 const tab = (page: Page, name: string) => page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name, exact: true }).click();
 
+const quiet = (page: Page) => page.locator(".v2-quiet-now");
+
 async function readBack(page: Page): Promise<{ quiet: string; landing: string }> {
   await tab(page, "General");
+  await quiet(page).waitFor({ state: "detached" });
   await tab(page, "Tasks");
-  const quiet = (await page.locator(".ctl-row", { hasText: QUIET }).locator(".ctl-ctl .ctl-code").first().textContent())?.trim() ?? "";
-  const landing = await page.getByRole("combobox", { name: LANDING }).inputValue();
-  return { quiet, landing };
+  return { quiet: await quiet(page).innerText(), landing: await page.getByRole("combobox", { name: LANDING }).inputValue() };
 }
 
-async function change(page: Page, minutes: string, landing: string, where: string): Promise<void> {
+async function change(page: Page, time: string, landing: string, where: string): Promise<void> {
   await tab(page, "Tasks");
-  await page.getByRole("button", { name: "Change", exact: true }).click();
-  await page.getByRole("textbox", { name: QUIET }).fill(minutes);
-  await page.getByRole("textbox", { name: QUIET }).press("Enter");
+  const slider = page.getByRole("slider", { name: QUIET });
+  await slider.press("Home");
+  for (let i = 0; i < 12 && (await quiet(page).innerText()) !== time; i++) await slider.press("ArrowRight");
   await page.getByRole("combobox", { name: LANDING }).selectOption(landing);
+  await page.locator(".held-strip").waitFor({ state: "detached", timeout: 15_000 });
   const back = await readBack(page);
-  expect(back.quiet === minutes, `${where}: quiet time saved as ${minutes} reads back as ${back.quiet}`);
+  expect(back.quiet === time, `${where}: quiet time saved as ${time} reads back as ${back.quiet}`);
   expect(back.landing === landing, `${where}: tasks land on "${landing || "Approval"}" reads back as "${back.landing || "Approval"}"`);
 }
 
@@ -49,16 +51,17 @@ async function channel(shot: string, connected: boolean): Promise<void> {
   const where = connected ? "with a repo" : "without a repo";
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
   await page.getByRole("dialog", { name: "Channel settings" }).waitFor();
   await tab(page, "GitHub");
+  await page.getByLabel("Add a repo", { exact: true }).waitFor();
   const repos = (await page.getByRole("dialog", { name: "Channel settings" }).locator(".ctl-label").allTextContents()).filter((label) => /^[\w.-]+\/[\w.-]+$/.test(label.trim()));
   expect(repos.length > 0 === connected, `${where}: the channel has ${repos.length} connected repos`);
-  expect((await page.getByText(QUIET, { exact: true }).count()) === 0, `${where}: the GitHub tab no longer shows quiet time`);
+  expect((await quiet(page).count()) === 0, `${where}: the GitHub tab no longer shows quiet time`);
   expect((await page.getByRole("combobox", { name: LANDING }).count()) === 0, `${where}: the GitHub tab no longer shows tasks land on`);
-  await change(page, "45", "merge", where);
-  await change(page, "60", "release:tag", where);
-  await change(page, "20", "", where);
+  await change(page, "45 min", "merge", where);
+  await change(page, "1 h", "release:tag", where);
+  await change(page, "20 min", "", where);
   await page.close();
 }
 

@@ -11,61 +11,59 @@ const engine = process.argv.includes("--chromium") ? "chromium" : "webkit";
 
 const server = serveDist(dist);
 
-const openDialogs = (page: Page) => page.evaluate(() => [...document.querySelectorAll("dialog[open]")].map((d) => d.getAttribute("aria-label")));
-const repos = (page: Page) =>
-  page.evaluate(() => [...(document.querySelector("dialog[open]")?.querySelectorAll(".ctl-label") ?? [])].map((n) => n.textContent?.trim() ?? "").filter((label) => /^[\w.-]+\/[\w.-]+$/.test(label)));
+const sheet = (page: Page) => page.getByRole("dialog", { name: "Channel settings" });
+const openDialogs = (page: Page) => page.evaluate(() => [...document.querySelectorAll("dialog[open], .v2-sheet")].map((d) => d.getAttribute("aria-label")));
+const repos = async (page: Page) => (await sheet(page).locator(".ctl-label").allInnerTexts()).filter((label) => /^[\w.-]+\/[\w.-]+$/.test(label));
 const settingsStays = async (page: Page, what: string, want: string[]): Promise<string | null> => {
   await page.waitForTimeout(400);
   const open = await openDialogs(page);
-  if (open.length !== 1 || open[0] !== "Channel settings") return `${what}: open dialogs are [${open.join(", ")}]: the settings dialog must stay open`;
+  if (open.length !== 1 || open[0] !== "Channel settings") return `${what}: open dialogs are [${open.join(", ")}]: the settings must stay open`;
   const got = await repos(page);
-  if (want.some((r) => !got.includes(r))) return `${what}: repos are [${got.join(", ")}]: the GitHub tab must still list [${want.join(", ")}]`;
-  return null;
+  return got.join() === want.join() ? null : `${what}: repos are [${got.join(", ")}], not [${want.join(", ")}]`;
 };
 
 async function run(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings`);
-    await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length > 0, undefined, { timeout: 60_000, polling: "raf" });
-    await page.waitForTimeout(1200);
-    await page.locator("dialog[open]").getByRole("button", { name: "GitHub" }).click();
-    await page.waitForTimeout(400);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings&v2=1`);
+    await sheet(page).waitFor({ timeout: 60_000 });
+    await sheet(page).getByRole("button", { name: "GitHub", exact: true }).click();
     const both = ["kiwi-init/channels", "kiwi-init/electrobun-livewire"];
+    const remove = sheet(page).getByRole("button", { name: "Remove kiwi-init/channels" });
+    const strip = sheet(page).locator(".held-strip", { hasText: "Removed kiwi-init/channels" });
 
-    await page.locator("dialog[open] button[aria-label^='Remove']").first().click();
-    await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length === 2, undefined, { timeout: 10_000, polling: "raf" });
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    let bad = await settingsStays(page, "cancelling the repo confirm", both);
+    await remove.click();
+    await strip.getByRole("button", { name: "Undo" }).click();
+    await strip.waitFor({ state: "detached" });
+    let bad = await settingsStays(page, "undoing a repo's Remove", both);
+    if (bad) return bad;
+    await page.waitForTimeout(6_000);
+    bad = await settingsStays(page, "well after the Undo", both);
     if (bad) return bad;
 
-    await page.locator("dialog[open] button[aria-label^='Remove']").first().click();
-    await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length === 2, undefined, { timeout: 10_000, polling: "raf" });
-    await page.keyboard.press("Escape");
-    bad = await settingsStays(page, "escaping the repo confirm", both);
+    await remove.click();
+    await strip.waitFor({ timeout: 10_000 });
+    await strip.waitFor({ state: "detached", timeout: 15_000 });
+    bad = await settingsStays(page, "after a repo's Remove", ["kiwi-init/electrobun-livewire"]);
     if (bad) return bad;
 
-    await page.locator("dialog[open] button[aria-label^='Remove']").first().click();
-    await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length === 2, undefined, { timeout: 10_000, polling: "raf" });
-    await page.locator("dialog[open] button.is-danger").click();
-    bad = await settingsStays(page, "confirming the repo's Remove", ["kiwi-init/electrobun-livewire"]);
-    if (bad) return bad;
-    const after = await repos(page);
-    if (after.includes("kiwi-init/channels")) return "the removed repo is still listed";
+    await sheet(page).getByRole("button", { name: "General", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete kiwi?" });
+    for (const leave of ["Cancel", "Escape"]) {
+      await sheet(page)
+        .getByRole("button", { name: /Delete channel/ })
+        .click();
+      await confirm.waitFor({ timeout: 10_000 });
+      if (leave === "Cancel") await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+      else await page.keyboard.press("Escape");
+      bad = await settingsStays(page, `${leave} on the delete-channel confirm`, []);
+      if (bad) return bad;
+    }
 
-    await page.locator("dialog[open]").getByRole("button", { name: "General" }).click();
-    await page.waitForTimeout(400);
-    await page.getByRole("button", { name: /Delete channel/ }).click();
-    await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length === 2, undefined, { timeout: 10_000, polling: "raf" });
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    bad = await settingsStays(page, "cancelling the delete-channel confirm", []);
-    if (bad) return bad;
-
-    await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Close", exact: true }).click();
+    await sheet(page).getByRole("button", { name: "Back (Esc)" }).click();
     await page.waitForTimeout(400);
     const shut = await openDialogs(page);
-    if (shut.length !== 0) return `after the settings dialog's own Close, open dialogs are [${shut.join(", ")}]`;
-    return null;
+    return shut.length === 0 ? null : `after the settings' own Close, open dialogs are [${shut.join(", ")}]`;
   } finally {
     await page.close();
   }
@@ -147,7 +145,7 @@ for (const one of [engine]) {
     if (bad) problems.push(`${one}: ${bad}`);
     else
       console.log(
-        `${one}: the repo confirm closes only itself, by Remove, Cancel and Escape, and the settings dialog still closes on its own; old private messages go only after the confirm, and their row offers Delete only for a fresh list`,
+        `${one}: removing a repo can be undone and leaves the settings open, the delete-channel confirm closes only itself, by Cancel and Escape, and the settings still close on their own; old private messages go only after the confirm, and their row offers Delete only for a fresh list`,
       );
   } finally {
     await browser.close();
