@@ -3,13 +3,13 @@ import type { Channel } from "~/model"
 
 type Part = { kind: "fact"; code: string; by: string; key: string; value: string | null } | { kind: "goal"; code: string; text: string }
 
-let refusing = false
+let passing = Infinity
 let held: Promise<void> | null = null
 let free = () => {}
 
 export async function demoSave(run: () => void): Promise<boolean> {
   if (held) await held
-  if (refusing) {
+  if (passing-- <= 0) {
     announce("The relay returned 503", "error")
     return false
   }
@@ -23,7 +23,10 @@ export const withFact = (c: Channel, key: string, value: string | null, by: stri
 }
 
 export function playedBySomeone(play: (part: Part) => void): () => void {
-  const refuse = (e: Event) => void (refusing = e instanceof CustomEvent && e.detail === true)
+  const refuse = (e: Event) => {
+    const after: unknown = e instanceof CustomEvent ? e.detail : false
+    passing = after === true ? 0 : typeof after === "number" ? after : Infinity
+  }
   const hold = (e: Event) => {
     free()
     held = e instanceof CustomEvent && e.detail === true ? new Promise((done) => (free = done)) : null
