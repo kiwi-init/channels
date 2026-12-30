@@ -149,6 +149,22 @@ test("a key that another channel may still need stays in its file, and the membe
   expect(existsSync(fileOf("r1", "ash"))).toBe(false);
 });
 
+test("an agent leaves a closed channel while another's key has to stay, and is told which", () => {
+  const mine = { ...channel("r2"), ownerPk: ash.pk };
+  for (const [entry, key] of [
+    [mine, { ...ashKey, xsk: "ash-xsk" }],
+    ["torn", secret("ash")],
+  ] as const) {
+    const { channels } = kept("r1", { ash: key, finch: secret("finch") });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ channels: { main: { ...channels["main"], as: "finch" } }, aside: { mine: entry } }));
+    const said = forgetGone("main", "finch", { roomId: "r1", pk: "finch-pk" }, "closed");
+    expect(said.kind === "others-stay" && said.keys.join()).toContain(`ash's key stays in ${fileOf("r1", "ash")}, because`);
+    expect(JSON.parse(readFileSync(fileOf("r1", "ash"), "utf8"))).toEqual(key);
+    expect(existsSync(fileOf("r1", "finch"))).toBe(entry === "torn");
+    expect(loadConfig().channels["main"]?.as).toBe("ash");
+  }
+});
+
 test("two members leave one after the other, and nothing of the channel stays", () => {
   const { channels } = kept("r1", { ash: secret("ash"), finch: secret("finch") });
   saveConfig({ channels: { ...channels, mine: { ...channel("r2"), ownerPk: ash.pk } } });
