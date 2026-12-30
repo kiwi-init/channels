@@ -22,23 +22,7 @@ import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
 import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
-import {
-  capUnsent,
-  changeUnsent,
-  landedOut,
-  newSendId,
-  nextUnsentKey,
-  owedAgain,
-  ownMedia,
-  RESEND_MOST_MS,
-  resendDue,
-  resendOf,
-  resendPause,
-  retryUnsent,
-  typedAgain,
-  unsentBlock,
-  unsentIn,
-} from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, nextResend, ownMedia, Pace, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
 import {
   asksOf,
   directsOf,
@@ -562,44 +546,55 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     },
     [pending, discard, code]
   )
+  const [pace] = useState(() => new Pace())
   const retry = useCallback(
     async (key: number): Promise<number> => {
-      const block = unsentBlock(pending, key)
+      const p = pending.find((x) => x.key === key)
       try {
-        return await retryUnsent(pending, key, discard, post)
+        const seq = await retryUnsent(pending, key, discard, post)
+        if (p) pace.landed(p)
+        return seq
       } catch (err) {
-        if (block && refusal(err) !== null) giveBackBlock(block, code)
+        if (refusal(err) === null) {
+          if (p) pace.failed(p, Date.now())
+        } else if (p?.block) giveBackBlock(p.block.id, code)
         throw err
       }
     },
-    [pending, discard, post, code]
+    [pending, discard, post, code, pace]
   )
   const relayUp = connection === "live"
   const leadUp = !!line.reach?.takes
   const canGo = (p: Pending): boolean => (p.direct ? leadUp : relayUp)
-  const pace = useRef({ tries: 0, next: 0 })
-  const resend = useEffectEvent(() => {
-    const now = Date.now()
-    const tries = pace.current.tries + 1
-    pace.current = { tries, next: now + resendPause(tries) }
-    void resendDue(roomId, now, retry, mine, canGo).then(() => {
-      if (!unsentIn(roomId).some(owedAgain)) pace.current = { tries: 0, next: 0 }
-    })
-  })
-  const owed = pending.some((p) => owedAgain(p) && canGo(p))
+  const dueAt = (p: Pending): number => (canGo(p) ? pace.dueAt(p) : Infinity)
+  const resend = useEffectEvent(() => resendDue(roomId, Date.now(), retry, mine, dueAt))
+  const nextIn = useEffectEvent(() => nextResend(unsentIn(roomId), Date.now(), dueAt))
+  const cameBack = useEffectEvent((route: "relay" | "lead") => pace.cameBack(route, unsentIn(roomId)))
   useEffect(() => {
-    if (relayUp || leadUp) pace.current = { tries: 0, next: 0 }
-  }, [relayUp, leadUp])
+    if (relayUp) cameBack("relay")
+  }, [relayUp])
+  useEffect(() => {
+    if (leadUp) cameBack("lead")
+  }, [leadUp])
+  const owed = pending
+    .filter((p) => owedAgain(p) && canGo(p))
+    .map((p) => p.key)
+    .join()
   useEffect(() => {
     if (!owed) return
+    let over = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const turn = () => {
-      if (Date.now() >= pace.current.next) resend()
-      timer = setTimeout(turn, Math.min(pace.current.next - Date.now(), RESEND_MOST_MS))
+    const turn = async () => {
+      await resend()
+      const wait = over ? null : nextIn()
+      if (wait !== null) timer = setTimeout(() => void turn(), wait)
     }
-    turn()
-    return () => clearTimeout(timer)
-  }, [owed, relayUp, leadUp])
+    void turn()
+    return () => {
+      over = true
+      clearTimeout(timer)
+    }
+  }, [owed])
 
   const takeBack = useCallback(
     async (id: string): Promise<void> => {
