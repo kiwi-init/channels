@@ -23,13 +23,14 @@ import { childGoneError, KEYS_SERVICE } from "./child-gone.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
-import { closeAction } from "./close-action.ts";
+import { closesTo } from "./close-action.ts";
 import { JOIN_SCHEME, opensChannel, queueDeepLink } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
 import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import { windowManager } from "./compositor.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
+import { firstShow } from "./first-show.ts";
 import { errorText, externalUrl, normalizeRelay } from "./guard.ts";
 import { followPower } from "./power-el.ts";
 import { attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
@@ -57,7 +58,7 @@ import type { OpenStore } from "./store-v2.ts";
 import { wayTaker } from "./store-ways.ts";
 import { checkSpelling, showTextMenu } from "./text-menu-el.ts";
 import { textMenuLang, type TextMenuLang } from "./text-menu.ts";
-import { ASK_AGAIN_URL } from "./keyring-wait.ts";
+import { ASK_AGAIN_URL, KEYRING_GRACE_MS, keyringPage, openedWithin } from "./keyring-wait.ts";
 import { unreadablePage, wayOf } from "./unreadable-store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
@@ -114,6 +115,18 @@ async function openTheStore(): Promise<void> {
   opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
+}
+
+let waitsForKeyring = false;
+
+async function openTheStoreInView(): Promise<void> {
+  const opening = openTheStore();
+  if (process.platform !== "win32" && !(await openedWithin(opening, KEYRING_GRACE_MS))) {
+    logMainLine(`the keyring hasn't answered in ${KEYRING_GRACE_MS} ms, so the window says it's waiting for it`);
+    waitsForKeyring = true;
+    createWindow();
+  }
+  await opening;
 }
 
 let oldPage: OldRead | null = null;
@@ -187,7 +200,7 @@ const takeWay = wayTaker(
 );
 
 function fromUnreadablePage(url: string): boolean {
-  if (!brokenStore()) return false;
+  if (!waitsForKeyring && !brokenStore()) return false;
   if (url === ASK_AGAIN_URL) startAgain();
   else {
     const way = wayOf(url);
@@ -198,6 +211,7 @@ function fromUnreadablePage(url: string): boolean {
 }
 
 function shownPage(index: string): string {
+  if (waitsForKeyring) return keyringPage(index, process.platform, "waiting");
   const broken = unreadableStore();
   if (!broken) return index;
   const ways = waysBack(opened);
@@ -251,7 +265,7 @@ interface Page {
 }
 
 let page: Page | null = null;
-let onClose: "close" | "hide" | "minimize" = mac ? "hide" : "close";
+let onClose = closesTo(process.platform, false, false, process.env);
 let hadWindow = false;
 let shownLang: TextMenuLang = "en";
 
@@ -317,6 +331,7 @@ function act(a: MenuAction): void {
 const appWindow = windowStart({
   alive: () => liveWindow() !== null,
   create: createWindow,
+  reload: () => host.reload(),
   show: () => {
     if (page?.ready) host.showWindow();
   },
@@ -374,11 +389,16 @@ function createWindow(): BrowserWindow {
     });
   win.on("maximize", () => host.push("maximized", true));
   win.on("unmaximize", () => host.push("maximized", false));
-  win.once("ready-to-show", () => {
-    if (win.isDestroyed()) return;
-    me.ready = true;
-    win.show();
+  const first = firstShow({
+    show: () => {
+      if (win.isDestroyed()) return;
+      me.ready = true;
+      if (waitsForKeyring) win.showInactive();
+      else win.show();
+    },
+    late: (waited) => logMainLine(`the window's page wasn't ready after ${waited} ms; showing the window anyway`),
   });
+  win.once("ready-to-show", first.ready);
   const gone = keepPageAlive({
     reload: load,
     ask: async (message, buttons) => !win.isDestroyed() && (await dialog.showMessageBox(win, { type: "warning", message, buttons, defaultId: 1, cancelId: 0 })).response === 1,
@@ -391,12 +411,13 @@ function createWindow(): BrowserWindow {
   });
   wc.on("render-process-gone", (_e, d) => gone(`its renderer ended (${d.reason})`));
   win.on("close", (e) => {
-    if (quitting || onClose === "close") return;
+    if (quitting) return;
     e.preventDefault();
     if (onClose === "hide") win.hide();
     else win.minimize();
   });
   win.on("closed", () => {
+    first.gone();
     detachWindow(win);
     if (page !== me) return;
     page = null;
@@ -455,16 +476,16 @@ else {
     .then(async () => {
       fs.mkdirSync(dataDir, { recursive: true });
       void fs.promises.rm(path.join(dataDir, "crashes"), { recursive: true, force: true }).catch(() => undefined);
-      await openTheStore();
+      lockSession();
+      listen();
+      await openTheStoreInView();
       const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
       if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
-      lockSession();
       attachKeys((m) => keys.tell(m));
       const broken = brokenStore();
       if (broken) logMainError(broken);
       else keys.start();
       await openOldPage();
-      listen();
       checkSpelling(shownLang);
       void keepDaemon(() => quitting).catch(logMainError);
       setMenu(appMenu(process.platform, app.isPackaged), act);
@@ -480,7 +501,7 @@ else {
       try {
         tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
       } catch (e) {
-        // Without a tray the app still checks for updates, and closing the window quits it instead of hiding it out of reach.
+        // Without a tray the app still checks for updates, and closing the window minimizes it instead of hiding it out of reach.
         logMainError(e);
       }
       attachTrayUnread((count) => tray?.unread(count));
@@ -488,7 +509,10 @@ else {
         host.push("update", u);
         tray?.refresh(u);
       });
-      if (tray) onClose = process.platform === "linux" ? closeAction(await linuxTrayHost(), process.env) : "hide";
+      const trayHost = (shows: boolean): void => void (onClose = closesTo(process.platform, tray !== null, shows, process.env));
+      if (process.platform === "linux") void linuxTrayHost().then(trayHost);
+      else trayHost(true);
+      waitsForKeyring = false;
       if (!quitting) appWindow.started(linkIn(process.argv));
     })
     .catch((err: unknown) => {
