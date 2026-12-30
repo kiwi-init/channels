@@ -353,17 +353,22 @@ fn runner_pid_in_config(home: &Path, alias: &str, name: &str) -> Option<u32> {
     None
 }
 
-/// Takes the seat's hold away, unless a start came after the stop that `turn` made.
-async fn seat_hold_cleared(shared: &Arc<Shared>, alias: &str, name: &str, turn: Turn) -> bool {
-    let (shared, alias, name) = (shared.clone(), alias.to_string(), name.to_string());
-    crate::codex_queue::on_blocking_pool(move || clear_seat_hold(&shared, &alias, &name, turn))
+/// `wanted` is asked while nobody else can take or give back a hold.
+async fn seat_hold_cleared(
+    home: &Path,
+    alias: &str,
+    name: &str,
+    wanted: impl FnOnce() -> bool + Send + 'static,
+) -> bool {
+    let (home, alias, name) = (home.to_path_buf(), alias.to_string(), name.to_string());
+    crate::codex_queue::on_blocking_pool(move || clear_seat_hold(&home, &alias, &name, wanted))
         .await
         .is_ok()
 }
 
-fn clear_seat_hold(shared: &Shared, alias: &str, name: &str, turn: Turn) {
-    let _ = config::update(&shared.home, |cfg| {
-        if !shared.turns.is_last(alias, name, turn) {
+fn clear_seat_hold(home: &Path, alias: &str, name: &str, wanted: impl FnOnce() -> bool) {
+    let _ = config::update(home, |cfg| {
+        if !wanted() {
             return;
         }
         let dirs: Vec<String> = cfg
@@ -673,6 +678,11 @@ async fn stop_running(
 ) -> &'static str {
     let turn = stop.turn;
     let is_last = || shared.turns.is_last(alias, name, turn);
+    let hold_cleared = || {
+        let (mine, seat) = (shared.clone(), (alias.to_string(), name.to_string()));
+        let wanted = move || mine.turns.is_last(&seat.0, &seat.1, turn);
+        seat_hold_cleared(&shared.home, alias, name, wanted)
+    };
     if let Some(handle) = stop.forgot {
         let deadline = Instant::now() + STOP_WAIT;
         let mut done = handle.done.clone();
@@ -703,7 +713,7 @@ async fn stop_running(
                 tokio::time::sleep(rem.min(Duration::from_millis(50))).await;
             }
         }
-        if !seat_hold_cleared(shared, alias, name, turn).await {
+        if !hold_cleared().await {
             return "stopping";
         }
         let runs_on = if is_last() {
@@ -718,7 +728,7 @@ async fn stop_running(
         return "stopping";
     };
     let Some(pid) = held else {
-        if !seat_hold_cleared(shared, alias, name, turn).await {
+        if !hold_cleared().await {
             return "stopping";
         }
         return if stop.was_starting {
@@ -728,7 +738,7 @@ async fn stop_running(
         };
     };
     if pid == std::process::id() {
-        if !seat_hold_cleared(shared, alias, name, turn).await {
+        if !hold_cleared().await {
             return "stopping";
         }
         return "stopped";
@@ -745,7 +755,7 @@ async fn stop_running(
         }
         let _ = crate::paths::write_private(&stop_file, b"now");
     } else if !signal_external_runner(pid) {
-        if !seat_hold_cleared(shared, alias, name, turn).await {
+        if !hold_cleared().await {
             return "stopping";
         }
         return "stopped";
@@ -755,7 +765,7 @@ async fn stop_running(
     while alive_off_thread(pid).await && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if !alive_off_thread(pid).await && seat_hold_cleared(shared, alias, name, turn).await {
+    if !alive_off_thread(pid).await && hold_cleared().await {
         "stopped"
     } else {
         "stopping"
@@ -1510,61 +1520,52 @@ mod tests {
         let seat = json!({
             "bindings": { "/p": { "alias": "main", "as": "fox", "runner": true, "hold": { "key": "k" } } }
         });
-        let d = Daemon::start(home.path(), Plugins::default())
-            .await
-            .unwrap();
-        let turn = d.shared.turns.now();
-        d.shared.turns.start("main", "fox");
-        let stop = d.shared.turns.stop("main", "fox", || {}).turn;
-        std::fs::write(home.path().join("config.json"), seat.to_string()).unwrap();
-        assert!(seat_hold_cleared(&d.shared, "main", "fox", turn).await);
-        let holds = || {
-            let cfg = config::load(home.path()).unwrap();
-            cfg["bindings"]["/p"].get("hold").is_some()
-        };
-        assert!(holds(), "a stop from before the last start leaves its hold");
-        std::fs::remove_file(home.path().join("config.json")).unwrap();
         let blocked = crate::blocked_config::block(home.path(), &seat.to_string());
         let ran = blocked.ran.clone();
         tokio::spawn(async move {
             let _ = ran.send(());
         });
-        let cleared = seat_hold_cleared(&d.shared, "main", "fox", stop).await;
+        let holds = || {
+            let cfg = config::load(home.path()).unwrap();
+            cfg["bindings"]["/p"].get("hold").is_some()
+        };
+        assert!(seat_hold_cleared(home.path(), "main", "fox", || false).await);
         assert!(
             blocked.progressed(),
             "another task waited for the hold to clear"
         );
-        assert!(cleared && !holds());
-        d.shared.stop();
-        d.wait().await;
+        assert!(holds());
+        assert!(seat_hold_cleared(home.path(), "main", "fox", || true).await);
+        assert!(!holds());
     }
 
-    #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
-    async fn a_stop_that_a_newer_start_overtook_says_so_and_leaves_it_alone() {
+    async fn a_stop_leaves_a_newer_start_and_its_hold_alone() {
         let home = tempfile::tempdir().unwrap();
         let d = Daemon::start(home.path(), Plugins::default())
             .await
             .unwrap();
-        let (shared, room) = (&d.shared, "ROOM");
-        let config = json!({ "channels": { "main": { "roomId": room } } });
-        let blocked = crate::blocked_config::block(home.path(), &config.to_string());
-        let (ran, starts) = (blocked.ran.clone(), shared.clone());
-        tokio::spawn(async move {
-            starts.turns.start("main", "fox");
-            let _ = ran.send(());
-        });
-        let said = stop_in_room(shared, room, "fox").await.unwrap();
-        assert!(matches!(said, InRoom::Overtaken { alias } if alias == "main"));
-        assert!(shared.turns.stop("main", "fox", || {}).was_starting);
-        let said = stop_in_room(shared, room, "fox").await.unwrap();
-        assert!(matches!(
-            said,
-            InRoom::Stopped {
-                how: "not-running",
-                ..
-            }
-        ));
+        let turns = &d.shared.turns;
+        let asked = turns.now();
+        turns.start("main", "fox");
+        assert_eq!(stop_seat(&d.shared, "main", "fox", asked).await, None);
+
+        let seat = json!({ "bindings": { "/p": { "alias": "main", "as": "fox", "hold": {} } } });
+        std::fs::write(home.path().join("config.json"), seat.to_string()).unwrap();
+        let holds = || {
+            let cfg = config::load(home.path()).unwrap();
+            cfg["bindings"]["/p"].get("hold").is_some()
+        };
+        let stop = turns.stop("main", "fox", || None);
+        assert!(stop.was_starting);
+        let newer = turns.start("main", "fox");
+        stop_running(&d.shared, "main", "fox", stop).await;
+        assert!(holds() && turns.is_last("main", "fox", newer));
+
+        let asked = turns.now();
+        let how = stop_seat(&d.shared, "main", "fox", asked).await;
+        assert_eq!(how, Some("stopped"));
+        assert!(!holds());
         d.shared.stop();
         d.wait().await;
     }
