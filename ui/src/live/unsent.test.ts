@@ -340,6 +340,41 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       expect(row()).toMatchObject({ lostImages: true })
     })
 
+    test("after a Remove that can't be written either there is still no choice, not while it waits and not afterwards (#3701)", async () => {
+      const { state, waits, open } = pictured()
+      state.refuses = true
+      await open()
+      expect(await returnUnsent(seat("room-a"), "p1", "removed")).toBe("kept")
+      expect(row()).toMatchObject({ lostImages: true, failed: expect.any(String) })
+      expect(row()?.byHand).toBeUndefined()
+      state.refuses = false
+      state.slow = true
+      const gone = returnUnsent(seat("room-a"), "p1", "removed")
+      await settle()
+      expect(row()).toMatchObject({ lostImages: true })
+      expect(row()?.byHand).toBeUndefined()
+      state.slow = false
+      for (const done of waits.splice(0)) done()
+      expect(await gone).toBe("returned")
+      expect(row()).toBeUndefined()
+    })
+
+    test("a held message that never failed says at once that it failed, also when nothing can be written, and has no choice (#3701)", async () => {
+      const { rows, state, open } = pictured()
+      rows.clear()
+      await open()
+      changeUnsent(seat("room-a"), () => [{ ...pending(1, "see the plan"), lostImages: true }])
+      await settle()
+      expect(rows.size).toBe(1)
+      expect(row()?.failed).toBeUndefined()
+      state.refuses = true
+      const back = returnUnsent(seat("room-a"), "p1", "the upload failed")
+      expect(row()).toMatchObject({ lostImages: true, failed: "the upload failed" })
+      expect(await back).toBe("kept")
+      expect(row()).toMatchObject({ text: "see the plan", lostImages: true, failed: "the upload failed" })
+      expect(row()?.byHand).toBeUndefined()
+    })
+
     test("a write that takes too long is called off: it never lands later, and the pictures are still there", async () => {
       const { pictures, state, waits, open, byItself, key } = pictured()
       await open()
