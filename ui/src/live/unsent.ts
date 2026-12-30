@@ -169,7 +169,7 @@ export function lateFrom(list: readonly Pending[]): number | null {
   return starts.length ? Math.min(...starts) + FRESH : null
 }
 
-export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("live.unsent.too.late") } : p))
+export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("chat.message.not.confirmed"), unsure: true } : p))
 
 const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 

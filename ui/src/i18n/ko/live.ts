@@ -119,7 +119,6 @@ export default {
   "live.account.cant.approve": "이 Channels 앱은 기기를 승인할 수 없습니다. 업데이트하세요",
   "live.channel.theirs": "다이렉트 메시지에는 그 두 사람만 쓸 수 있습니다",
   "live.channel.not.sent": "보내지 못했습니다: {why}.",
-  "live.unsent.too.late": "보내기 전에 앱이 닫혔고 시간이 너무 지나 자동으로 보내지 않습니다",
   "live.channel.message.gone": "그 메시지는 더 이상 없습니다",
   "live.actions.not.taken.back": "메시지를 되돌리지 못했습니다",
   "live.channel.already.read": "오케스트레이터가 이미 받았습니다. 채널에 올라오면 편집하거나 삭제하세요.",

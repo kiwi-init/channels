@@ -119,7 +119,6 @@ export default {
   "live.account.cant.approve": "此 Channels 应用无法批准设备：请更新",
   "live.channel.theirs": "只有他们两人能在私信中发言",
   "live.channel.not.sent": "未发送：{why}。",
-  "live.unsent.too.late": "应用在发送前已关闭，且间隔太久，不会自动发送",
   "live.channel.message.gone": "该消息已不存在",
   "live.actions.not.taken.back": "消息未撤回",
   "live.channel.already.read": "编排者已收到。消息进入频道后可以编辑或删除。",

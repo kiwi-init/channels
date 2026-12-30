@@ -119,7 +119,6 @@ export default {
   "live.account.cant.approve": "この Channels アプリはデバイスを承認できません。アップデートしてください",
   "live.channel.theirs": "この2人のダイレクトメッセージに書き込めるのは、2人だけです",
   "live.channel.not.sent": "送信できませんでした: {why}。",
-  "live.unsent.too.late": "送信前にアプリが閉じられ、時間が経ちすぎたため、自動では送信しません",
   "live.channel.message.gone": "そのメッセージはもうありません",
   "live.actions.not.taken.back": "メッセージを取り消せませんでした",
   "live.channel.already.read": "オーケストレーターにすでに届いています。チャンネルに届いたら編集または削除できます。",

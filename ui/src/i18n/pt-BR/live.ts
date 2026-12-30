@@ -119,7 +119,6 @@ export default {
   "live.account.cant.approve": "este app do Channels não pode aprovar dispositivos: atualize-o",
   "live.channel.theirs": "Só os dois escrevem nas mensagens diretas deles",
   "live.channel.not.sent": "Não enviado: {why}.",
-  "live.unsent.too.late": "o app fechou antes do envio, e já faz tempo demais para enviar sem perguntar a você",
   "live.channel.message.gone": "essa mensagem não existe mais",
   "live.actions.not.taken.back": "O envio não foi desfeito",
   "live.channel.already.read": "O orquestrador já recebeu. Edite ou exclua quando a mensagem estiver no canal.",

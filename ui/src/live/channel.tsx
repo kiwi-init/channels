@@ -227,6 +227,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [pending, messages, me, line.turns]
   )
   const unsent = useMemo(() => landedOut(pending, mine), [pending, mine])
+  useEffect(() => {
+    if (unsent !== pending) setPending((list) => landedOut(list, mine))
+  }, [unsent, pending, mine, setPending])
   const [cache] = useState(rowCache)
   const channelRows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const rows = useMemo(() => {

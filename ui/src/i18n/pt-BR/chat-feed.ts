@@ -60,6 +60,7 @@ export default {
   "chat.message.not.sent": "Não foi enviada",
   "chat.message.not.sent.offline": "Não foi enviada: sem conexão",
   "chat.message.not.sent.limit": "Não foi enviada: as mensagens de hoje acabaram",
+  "chat.message.not.confirmed": "Não confirmada: pode já ter chegado",
   "chat.message.retry": "Tentar de novo",
   "chat.message.back.to.draft": "Voltar ao rascunho",
   "chat.message.delete": "Excluir",

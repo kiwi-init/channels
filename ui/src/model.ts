@@ -465,6 +465,7 @@ export interface Message {
   done?: true
   pending?: boolean
   failed?: string
+  unsure?: true
   mentionsYou?: boolean
   leftOut?: string
   aside?: string

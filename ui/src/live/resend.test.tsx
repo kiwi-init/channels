@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client"
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
 import { OpenMember } from "~/live/channel"
@@ -154,6 +155,10 @@ async function opened() {
       handle = handleOf("reconnecting", send)
       await draw()
     },
+    arrived: async (m: Wire) => {
+      handle = { ...handleOf("live", send), messages: [m], head: m.seq }
+      await draw()
+    },
     lead: async (up: boolean) => {
       line = lineOf(up)
       await draw()
@@ -179,22 +184,33 @@ describe("a message cut short by a quit, reopened late (#3659)", () => {
     restoreUnsent(storage)
   }
 
-  test("past its 50 minutes it says so and waits for Retry, also after another restart", async () => {
+  test("past its 50 minutes it is not confirmed and waits for Retry, also after another restart", async () => {
     cut(51 * 60_000)
     const ch = await opened()
     await ch.live()
     await ch.pass(60_000)
     expect(ch.tried).toEqual([])
-    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String) }])
+    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
     ;(await quit())()
     restoreUnsent(storage)
-    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String) }])
+    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
 
     const after = await opened()
     await after.live()
     await after.retry()
     expect(after.tried).toMatchObject([{ body: "ship it", id: "a" }])
     expect([...after.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("goes away for good once the history shows that it arrived", async () => {
+    cut(61 * 60_000)
+    const ch = await opened()
+    await ch.pass(1_000)
+    expect(unsentIn("room")).toHaveLength(1)
+    await ch.arrived({ v: 1, id: "a", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW - 61 * 60_000, rts: NOW - 61 * 60_000 } as Wire)
+    expect(unsentIn("room")).toEqual([])
+    expect(kept.get("kiwi:unsent")).toBe("{}")
+    expect(ch.tried).toEqual([])
   })
 
   test("one whose 50 minutes run out while there is no connection says so then", async () => {

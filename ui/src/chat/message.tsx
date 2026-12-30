@@ -180,7 +180,7 @@ function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   if (m.failed === undefined) return null
   return (
     <p className="msg-failed" role="status" title={m.failed}>
-      {t(notSent(channel, m.failed))}
+      {t(m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
       <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
         {t("chat.message.retry")}
       </button>
