@@ -5,11 +5,12 @@ use crate::checks::safe_integer;
 use crate::format::{ago, delivered_message, marked_text, who};
 use crate::js;
 use crate::membership::inline_text;
-use crate::room_rules::{root_of, sent_here};
+use crate::room_rules::root_of;
 use crate::state::people::{fully_trusted, human_of, is_person};
+use crate::state::rooms::{message_sent_to, room_of_message};
 use crate::state::tasks::{open_round, task_id};
 use crate::state::types::{ChannelState, Place, Task};
-use crate::wire::{GENERAL_ROOM, Message, TaskState, ignored};
+use crate::wire::{Message, TaskState, ignored};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +50,9 @@ pub enum PersonWords {
     Deleted {
         seq: i64,
         by: String,
+    },
+    Outside {
+        seq: i64,
     },
     Closed {
         seq: i64,
@@ -134,6 +138,9 @@ fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64, what: &st
     let Some(said) = messages.get(&seq).filter(|_| !hidden) else {
         return PersonWords::Closed { seq };
     };
+    if !message_sent_to(state, said, me) {
+        return PersonWords::Outside { seq };
+    }
     let author = state.members.get(&said.from);
     let agent = author.is_some_and(|m| !is_person(m));
     if what == LATER && (agent || said.kind == "event") {
@@ -222,15 +229,19 @@ impl Reader<'_> {
     }
 
     fn head(&self, w: &PersonWords, task: &str, what: &str) -> String {
+        let named = |seq: &i64| match what == LATER && is_linked(self.state, *seq) {
+            true => format!("  {task}linked #{seq}"),
+            false => format!("  {task}{what}#{seq}"),
+        };
         match w {
-            PersonWords::Closed { seq } => {
-                let linked = what == LATER && is_linked(self.state, *seq);
-                let what = if linked { "linked " } else { what };
-                format!(
-                    "  {task}{what}#{seq} can't be opened here ({} show {seq} says why)",
-                    self.mc
-                )
+            PersonWords::Outside { seq } => {
+                format!("{} is from a room you are not in", named(seq))
             }
+            PersonWords::Closed { seq } => format!(
+                "{} can't be opened here ({} show {seq} says why)",
+                named(seq),
+                self.mc
+            ),
             PersonWords::Deleted { seq, by } => {
                 format!("  {task}{what}#{seq} by {} was deleted", self.name(by))
             }
@@ -384,19 +395,17 @@ pub fn linked_line(state: &ChannelState, t: &Task, me: &str, linked: &Message) -
     if owner == me {
         return format!("{said}, which is yours");
     }
-    let room = state
-        .room_of
-        .get(&seq)
-        .map(String::as_str)
-        .or(linked.room.as_deref())
-        .unwrap_or(GENERAL_ROOM);
-    if sent_here(state, room, owner) {
+    if message_sent_to(state, linked, owner) {
         return format!("{said}: {owner} is told and reads it in full");
     }
-    let name = state.rooms.get(room).map_or(room, |r| r.name.as_str());
+    let name = state
+        .rooms
+        .get(&room_of_message(state, seq, linked.room.as_deref()))
+        .filter(|r| !r.name.is_empty() && message_sent_to(state, linked, me))
+        .map(|r| format!(" #{}", inline_text(&r.name, 40)))
+        .unwrap_or_default();
     format!(
-        "{said}, but {owner} can't open it: it is in the private room #{}. Tell them what they need, or give {id} to someone in that room",
-        inline_text(name, 40)
+        "{said}, but {owner} isn't in its room{name} and gets only the number. Tell them what they need, or give {id} to someone in that room"
     )
 }
 

@@ -12,6 +12,7 @@ const dir = new URL("./", import.meta.url);
 const cases = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await Bun.file(new URL("fold.json.gz", dir)).bytes()))) as Case[];
 const MAXES = [4000, 1000, 400, 150, 60, 20];
 const NOW = 9_000_000;
+const HUT = "the key hangs in the hut";
 
 const pk = (name: string) => name[0]!.repeat(43);
 const seat = (name: string, over: Partial<Roster[number]>): Roster[number] => ({ name, pk: pk(name), owner: false, at: 1, active: true, kind: "agent", ...over });
@@ -64,7 +65,17 @@ function written(name: Written): Message[] {
   if (name === "linked") {
     const aside = say("jon", "By the way, the handle goes on the left.");
     const letter = say("kim", long.replaceAll("wish", "correction"));
+    const members = ["jon", "kim"].map((name) => ({ name, pk: pk(name) }));
+    ev("jon", { op: "room.create", id: "hutroom1", name: "hut", members });
+    const inside = say("kim", HUT, { room: "hutroom1" });
+    const under = say("jon", HUT, { re: [inside], room: "hutroom1" });
+    const erased = say("kim", HUT, { room: "hutroom1" });
+    ev("kim", { op: "msg.delete", seq: erased });
+    add("Asked in the hut", "ann", [inside]);
     const links: [number, number][] = [
+      [t1, inside],
+      [t1, under],
+      [t1, erased],
       [t1, aside],
       [t1, letter],
       [t1, letter],
@@ -80,6 +91,7 @@ function written(name: Written): Message[] {
     ev("jon", { op: "task.update", task: t1, link: shed, note: "why it matters" }, { to: ["ann"] });
     ev("ann", { op: "task.update", task: t1, link: agents });
     ev("lead", { op: "task.update", task: t1, link: 9_999 });
+    ev("lead", { op: "task.update", task: t1, link: 9e15, note: "never noted" });
     ev("jon", { op: "task.update", task: t5, owner: null });
     ev("jon", { op: "task.update", task: t2, owner: "bob" });
   }
@@ -116,7 +128,7 @@ function answers(state: ChannelState, messages: readonly Message[], now: number)
 function handed(state: ChannelState, messages: readonly Message[]) {
   const links = messages.filter((m) => m.ev?.op === "task.update" && "link" in m.ev);
   const shut: ChannelState = { ...state, rooms: new Map([...state.rooms].map(([id, room]) => [id, { ...room, members: [{ name: "jon", pk: pk("jon") }] }])) };
-  return ["ann", "bob", "lead"].map((me) => ({
+  return ["ann", "bob", "lead", "jon"].map((me) => ({
     me,
     seqs: linkedSeqs(state, me, messages),
     lines: links.map((m) => ({
@@ -126,13 +138,14 @@ function handed(state: ChannelState, messages: readonly Message[]) {
       bare: handedMessage(m, state, me, [], NOW, "mc"),
     })),
     said: [...state.tasks.values()].map((t) => [state, shut].map((s) => linkedLine(s, t, me, messages[0]!))),
+    hut: [...state.tasks.values()].map((t) => linkedLine(state, t, me, messages.find((m) => m.body === HUT)!)),
   }));
 }
 
 const own = (["plain", "old", "noted", "linked"] as const).map((name) => {
   const messages = written(name);
   const state = fold(structuredClone(messages), roster, NOW);
-  if (state.rejected.size !== (name === "linked" ? 2 : 0)) throw new Error(json([...state.rejected]));
+  if (state.rejected.size !== (name === "linked" ? 3 : 0)) throw new Error(json([...state.rejected]));
   if (name === "old") {
     const known = messages[messages.length - 30]?.seq ?? 0;
     state.placeOf = new Map([...state.placeOf].filter(([seq]) => seq > known));
@@ -168,6 +181,9 @@ fold(structuredClone(agedLog), roster, NOW, undefined, undefined, undefined, (b)
 if (base?.edits.length !== 0) throw new Error(`the base keeps ${base?.edits.length} edits`);
 const resumed = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, base);
 const aged = { messages: agedLog, edits: base.edits, now: NOW, words: [...resumed.tasks.values()].map((t) => requestLines(taskWords(resumed, t, "ann", agedLog), resumed, "ann", NOW, "mc")) };
+const open = json([own.map((o) => [o.answers.filter((a) => !["jon", "kim"].includes(a.me)), o.handed.filter((h) => h.me !== "jon")]), aged.words]);
+if (open.includes(HUT)) throw new Error("the hut's words reach someone outside it");
+if (!open.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
 const board = publicBoard(base);
 const outside = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, board);
 const kept = [...outside.tasks.values()].flatMap((t) => [...(t.ask !== undefined ? [t.ask] : []), ...(t.links ?? [])]).filter((seq) => outside.chatBy.has(seq));

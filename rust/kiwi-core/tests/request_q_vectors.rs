@@ -89,15 +89,23 @@ fn check(name: &str, from: &Value, case: &Value, maxes: &[usize], c: &mut Check)
 
 fn check_fold(one: &Value, roster: &Value, c: &mut Check) {
     let messages: Vec<Message> = serde_json::from_value(one["messages"].clone()).unwrap();
+    let mut odd = messages.clone();
+    for ev in odd.iter_mut().filter_map(|m| m.ev.as_mut()) {
+        if let Some(link) = ev.get("link").and_then(Value::as_f64) {
+            ev["link"] = json!(link);
+        }
+    }
     let roster: Roster = serde_json::from_value(roster.clone()).unwrap();
-    let state = fold(&messages, &roster, one["now"].as_i64().unwrap(), None, None);
-    let state = serde_json::to_value(&state).unwrap();
-    for part in ["tasks", "rejected"] {
-        c.eq(
-            format!("fold {part}"),
-            state[part].clone(),
-            &one["state"][part],
-        );
+    for (written, log) in [("whole", &messages), ("with a point", &odd)] {
+        let state = fold(log, &roster, one["now"].as_i64().unwrap(), None, None);
+        let state = serde_json::to_value(&state).unwrap();
+        for part in ["tasks", "rejected"] {
+            c.eq(
+                format!("fold {part}, links written {written}"),
+                state[part].clone(),
+                &one["state"][part],
+            );
+        }
     }
 }
 
@@ -194,6 +202,13 @@ fn check_links(one: &Value, c: &mut Check) {
             .map(|t| [&state, &shut].map(|s| linked_line(s, t, me, &messages[0])))
             .collect();
         c.eq(format!("{me} said"), json!(said), &h["said"]);
+        let inside = messages.iter().find(|m| m.room.is_some()).unwrap();
+        let hut: Vec<_> = state
+            .tasks
+            .values()
+            .map(|t| linked_line(&state, t, me, inside))
+            .collect();
+        c.eq(format!("{me} hut"), json!(hut), &h["hut"]);
     }
 }
 

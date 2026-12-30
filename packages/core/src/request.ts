@@ -1,9 +1,10 @@
 import type { Frozen } from "./state/types.ts";
 import { ago, deliveredMessage, markedText, who } from "./format.ts";
 import { inlineText } from "./membership.ts";
-import { GENERAL_ROOM, ignored, type Message } from "./protocol.ts";
+import { ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
-import { rootOf, sentHere } from "./room-rules.ts";
+import { rootOf } from "./room-rules.ts";
+import { messageSentTo, roomOfMessage } from "./state/rooms.ts";
 
 const UNDER_NAMED = 8;
 const CUT_MIN = 80;
@@ -24,6 +25,7 @@ type PersonWords =
   | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true; aged?: true }
   | { kind: "other"; seq: number; by: string }
   | { kind: "deleted"; seq: number; by: string }
+  | { kind: "outside"; seq: number }
   | { kind: "closed"; seq: number };
 
 export interface TaskWords {
@@ -73,6 +75,7 @@ export function inThread(state: ChannelState, task: number, messages: readonly M
 function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number, what: What): PersonWords {
   const said = messages.get(seq);
   if (!said || ignored(state.trust.get(seq))) return { kind: "closed", seq };
+  if (!messageSentTo(state, said, me)) return { kind: "outside", seq };
   const author = state.members.get(said.from);
   if (what === LATER && (said.kind === "event" || (author && !isPerson(author)))) return { kind: "other", seq, by: said.from };
   if (what === LATER && !author) return { kind: "closed", seq };
@@ -103,9 +106,12 @@ export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, mess
 const isLinked = (state: ChannelState, seq: number): boolean => [...state.tasks.values()].some((t) => t.links?.includes(seq));
 
 function headOf(w: PersonWords, what: What, task: string, state: ChannelState, me: string, now: number, mc: string): string {
+  const named = what === LATER && isLinked(state, w.seq) ? "linked " : what;
   switch (w.kind) {
+    case "outside":
+      return `${task}${named}#${w.seq} is from a room you are not in`;
     case "closed":
-      return `${task}${what === LATER && isLinked(state, w.seq) ? "linked " : what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
+      return `${task}${named}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
     case "other":
       return `${task}linked #${w.seq} by ${who(inlineText(w.by, 40), state, me)} isn't a person's message (${mc} show ${w.seq})`;
     case "deleted":
@@ -178,9 +184,9 @@ export function linkedLine(state: ChannelState, t: Frozen<Task>, me: string, lin
   const said = `linked #${linked.seq} to ${taskId(t.id)}`;
   if (!t.owner) return `${said}: nobody is on it, and whoever takes it reads #${linked.seq} there`;
   if (t.owner === me) return `${said}, which is yours`;
-  const room = state.roomOf.get(linked.seq) ?? linked.room ?? GENERAL_ROOM;
-  if (sentHere(state, room, t.owner)) return `${said}: ${t.owner} is told and reads it in full`;
-  return `${said}, but ${t.owner} can't open it: it is in the private room #${inlineText(state.rooms.get(room)?.name ?? room, 40)}. Tell them what they need, or give ${taskId(t.id)} to someone in that room`;
+  if (messageSentTo(state, linked, t.owner)) return `${said}: ${t.owner} is told and reads it in full`;
+  const room = messageSentTo(state, linked, me) ? state.rooms.get(roomOfMessage(state, linked))?.name : undefined;
+  return `${said}, but ${t.owner} isn't in its room${room ? ` #${inlineText(room, 40)}` : ""} and gets only the number. Tell them what they need, or give ${taskId(t.id)} to someone in that room`;
 }
 
 const many = (n: number) => (n === 1 ? "1 message" : `${n} messages`);

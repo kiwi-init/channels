@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use crate::checks::{CheckArtifact, run_pin};
+use crate::checks::{CheckArtifact, run_pin, safe_integer};
 use crate::js;
 use crate::membership::inline_text;
 use crate::needs::{clean_needs, clean_needs_text};
@@ -2144,7 +2144,7 @@ impl Cursor {
             );
             return Ok(());
         }
-        let ev_link = ev.i64("link");
+        let ev_link = safe_integer(ev.0.get("link"));
         let link_wrong = ev_link.and_then(|l| link_refusal(task, l, seq, FromWho { person, lead }));
         if let Some(w) = link_wrong {
             self.no(seq, w);

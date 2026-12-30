@@ -7,7 +7,8 @@ import type { Delivery } from "./shared.ts";
 
 import { mentionsOf } from "@kiwi/core/changes.ts";
 import { namesOffDutyLead } from "@kiwi/core/duty.ts";
-import { sentHere, sentTo } from "@kiwi/core/room-rules.ts";
+import { sentTo } from "@kiwi/core/room-rules.ts";
+import { messageSentTo } from "@kiwi/core/state/rooms.ts";
 
 export function narrows(d: Delivery): boolean {
   return d.thread !== undefined || d.room !== undefined || !!d.forMe || !!d.loop;
@@ -53,7 +54,7 @@ export function wants(me: string, m: Message, state: ChannelState | null, d: Del
   if (ignored(state?.trust.get(m.seq))) return false;
   if (m.kind === "event" && !d.all && state?.rejected.has(m.seq)) return false;
   if (m.kind === "event" && (m.ev?.op === "room.create" || m.ev?.op === "room.members") && m.ev.members && state && !sentTo(m.ev, me, state.members)) return false;
-  if (m.kind !== "event" && state && !sentHere(state, state.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM, me)) return false;
+  if (m.kind !== "event" && state && !messageSentTo(state, m, me)) return false;
   if (d.room !== undefined && m.kind !== "event" && (state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM) !== d.room) return false;
   if (d.all) return true;
   if (d.thread !== undefined) return m.kind !== "event" && (state?.threadOf.get(m.seq) ?? m.seq) === (state?.threadOf.get(d.thread) ?? d.thread);

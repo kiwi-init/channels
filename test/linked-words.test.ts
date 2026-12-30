@@ -146,7 +146,7 @@ test("a private correction is read by the agent that can open it, and by nobody 
 
   await owner.send("", { to: ["finch"], ev: { op: "task.update", task, owner: "finch" } });
   const again = await kiwi("lead", "task", "link", `T${task}`, String(letter));
-  expect(again.out).toContain(`linked #${letter} to T${task}, but finch can't open it: it is in the private room #party planning`);
+  expect(again.out).toContain(`linked #${letter} to T${task}, but finch isn't in its room #party planning and gets only the number`);
 
   const wake = await kiwi("finch", "listen", "--now", "--for-me");
   await stopDaemon(daemonSock(home)).catch(() => {});
@@ -183,4 +183,36 @@ test("a linked message that can't be opened says neither who wrote it nor that i
   const inside = (await kiwi("lead", "task", "show", `T${task}`)).out;
   expect(inside).toContain(`linked #${letter} by wren isn't a person's message`);
   expect(inside).toMatch(new RegExp(`#${gone} by jon.* was deleted`));
+});
+
+test("a message of a members-only room reaches an owner outside it as a number, though their computer holds the words", async () => {
+  const room = await owner.makeRoom("spare keys", [pick(ids[0]), pick(ids[1])]);
+  await owner.history(0);
+  const said = await owner.send(PRIVATE, { room });
+  const under = await owner.send(PRIVATE, { room, re: [said] });
+  const task = await owner.send("", { to: ["finch"], ev: { op: "task.add", title: "Lock the door", owner: "finch" } });
+  const asked = await owner.send("", { to: ["finch"], re: [said], ev: { op: "task.add", title: "Find the key", owner: "finch" } });
+  await Promise.all(SEATS.map((name) => kiwi(name, "listen", "--now")));
+
+  const told = await kiwi("lead", "task", "link", `T${task}`, String(said));
+  expect(told.out).toContain(`linked #${said} to T${task}, but finch isn't in its room #spare keys and gets only the number`);
+  await kiwi("lead", "task", "link", `T${task}`, String(under));
+  const wake = await kiwi("finch", "listen", "--now", "--for-me");
+  await stopDaemon(daemonSock(home)).catch(() => {});
+  const [show, start, request, brief, json, tasks] = [
+    await kiwi("finch", "task", "show", `T${task}`),
+    await kiwi("finch", "task", "start", `T${task}`),
+    await kiwi("finch", "task", "show", `T${asked}`),
+    await kiwi("finch", "brief"),
+    await kiwi("finch", "task", "show", `T${task}`, "--json"),
+    await kiwi("finch", "task"),
+  ];
+  for (const { out } of [wake, show, start]) for (const seq of [said, under]) expect(out).toContain(`linked #${seq} is from a room you are not in`);
+  expect(request.out).toContain(`request #${said} is from a room you are not in`);
+  expect(JSON.parse(json.out).words.later).toEqual([said, under].map((seq) => ({ kind: "outside", seq })));
+  expect([wake, show, start, request, brief, json, tasks].filter((r) => /blue pot|spare keys/.test(r.out + r.err))).toEqual([]);
+
+  await owner.send("", { to: ["wren"], ev: { op: "task.update", task, owner: "wren" } });
+  await kiwi("wren", "listen", "--now");
+  expect((await kiwi("wren", "task", "show", `T${task}`)).out).toContain(PRIVATE);
 });
