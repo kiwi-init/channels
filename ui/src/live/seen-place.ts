@@ -24,6 +24,18 @@ export function marksOf(state: ChannelState, where: Where, me: string, upTo: num
   return other && !isPerson(other) && other.name !== state.lead ? { ...here, [asideKey(other.name)]: upTo } : here
 }
 
+export function notPastUnread(marks: Record<string, number>, messages: readonly Wire[], state: ChannelState, seen: Readonly<Record<string, number>>, writer: AsideOf): Record<string, number> {
+  const general = roomSeenKey(GENERAL_ROOM)
+  const read = Math.max(seenAt(seen, general), marks[general] ?? 0)
+  const out = { ...marks }
+  for (const m of messages) {
+    const key = asideKey(rootOf(m.from, state.members))
+    if (m.seq <= read || m.seq > (out[key] ?? 0) || m.kind === "event" || writer(m)) continue
+    if ((state.placeOf.get(m.seq)?.kind ?? "main") === "main" && shownRoomOf(state, m) === GENERAL_ROOM) out[key] = m.seq - 1
+  }
+  return out
+}
+
 export function shownOfLead(messages: readonly Wire[], state: Pick<ChannelState, "members" | "lead">, writer: AsideOf): Record<string, number> {
   if (!state.lead) return {}
   const agent = rootOf(state.lead, state.members)

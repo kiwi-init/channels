@@ -23,7 +23,7 @@ import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
-import { isGeneral, lastIn, marksOf, shownOfLead } from "~/live/seen-place"
+import { isGeneral, lastIn, marksOf, notPastUnread, shownOfLead } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
 import { answerOnce } from "~/live/answering"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
@@ -106,7 +106,9 @@ export function makeActions(): Actions {
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
       if (!last) return
       const split = keepsApart() && !!run.state.lead
-      markSeenIn(run.roomId, { ...marksOf(run.state, where, run.me, last, split), ...(split && isGeneral(where) ? shownOfLead(run.messages, run.state, writtenAside(run.state, run.messages)) : {}) })
+      const writer = writtenAside(run.state, run.messages)
+      const marks = { ...marksOf(run.state, where, run.me, last, split), ...(split && isGeneral(where) ? shownOfLead(run.messages, run.state, writer) : {}) }
+      markSeenIn(run.roomId, notPastUnread(marks, run.messages, run.state, seenIn(run.roomId), writer))
       if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
