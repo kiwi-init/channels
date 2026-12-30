@@ -1338,6 +1338,8 @@ pub enum MeCmd {
     },
     /// Stop taking asks from your app
     Unpair,
+    /// Let your other computers start agents here: on, off, status
+    Remote { state: Option<String> },
 }
 
 // ---------- hooks, doctor, daemon, update ----------

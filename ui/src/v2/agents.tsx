@@ -28,6 +28,7 @@ import { seatRoot, shown } from "~/names"
 import { GENERAL, setStartCard } from "~/v2/first-ask"
 import { agentGo } from "~/v2/lead-place"
 import { wantsLead } from "~/v2/parts"
+import { PlaceTray } from "~/v2/remote-place"
 import { t } from "~/i18n/i18n"
 
 export type RoleName = (typeof ROLE_NAMES)[number]
@@ -320,6 +321,7 @@ function SpawnTray({
           </button>
         )
       })}
+      {canSpawn && <PlaceTray code={channel.code} />}
       <button type="button" className="v2-spawn-chip is-quiet" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "add-agent" } }))}>
         {t("v2.spawn.more")}
       </button>

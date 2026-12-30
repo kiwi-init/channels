@@ -365,6 +365,29 @@ struct SpawnTask {
     effort: Option<String>,
     log_path: PathBuf,
     caller_env: Env,
+    gate: Option<crate::remote::Gate>,
+}
+
+async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
+    let Some(gate) = &task.gate else {
+        return true;
+    };
+    match gate.open(shared).await {
+        Ok(()) => true,
+        Err(why) => {
+            append_log(
+                &task.log_path,
+                &format!(
+                    "not started: another computer asked for it, and that is no longer allowed ({why})"
+                ),
+            );
+            false
+        }
+    }
+}
+
+fn forget_key(home: &Path, task: &SpawnTask) {
+    let _ = std::fs::remove_file(j::identity_path(home, &task.room_id, &task.handle));
 }
 
 fn keep_spawned(
@@ -679,6 +702,9 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return;
         }
     };
+    if !still_allowed(&shared, &task).await {
+        return forget_key(&shared.home, &task);
+    }
 
     let mut probe = crate::session::history::Access::from_channel(
         json!({
@@ -882,6 +908,15 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         lead,
         initial_since: head,
     };
+    if !still_allowed(&shared, &task).await {
+        shared.turns.if_last(&alias, &task.handle, turn, || {
+            super::run::forget_runner(&shared.home, &alias, &task.handle);
+            forget_key(&shared.home, &task);
+        });
+        shared.turns.settled(&alias, &task.handle, turn);
+        super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
+        return;
+    }
     let hosted = shared.turns.if_last(&alias, &task.handle, turn, || {
         let _ = shared.store.put_agent(&row);
         super::run::keep_uncleared(&shared.home, &alias, &task.handle, uncleared);
@@ -896,7 +931,24 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     h.tell(Ctl::Brief(brief));
 }
 
-async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
+pub(crate) fn too_broad_here(dir: &Path) -> bool {
+    is_too_broad(dir, &Env::default())
+}
+
+pub(crate) async fn from_other_computer(
+    shared: &Arc<Shared>,
+    c: &CmdParams,
+    gate: crate::remote::Gate,
+) -> Out {
+    from_app(shared, c, arg(c, "code").unwrap_or_default(), Some(gate)).await
+}
+
+async fn from_app(
+    shared: &Arc<Shared>,
+    c: &CmdParams,
+    raw_code: &str,
+    gate: Option<crate::remote::Gate>,
+) -> Out {
     let code = raw_code.trim();
     let jc = kiwi_proto::crypto::decode_join_code(code)
         .ok_or_else(|| fail("--code takes the project's join code (mc2-…)"))?;
@@ -998,6 +1050,7 @@ async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
         effort: pref.model.effort,
         log_path,
         caller_env,
+        gate,
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -1402,6 +1455,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         effort: chosen.effort,
         log_path,
         caller_env,
+        gate: None,
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -1689,6 +1743,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         effort: chosen.effort,
         log_path,
         caller_env,
+        gate: None,
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -1753,7 +1808,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Err(fail(usage()));
     }
     if let Some(code) = c.args.get("code").and_then(Value::as_str) {
-        return from_app(shared, c, code).await;
+        return from_app(shared, c, code, None).await;
     }
     from_seat(shared, c).await
 }
@@ -2445,6 +2500,7 @@ mod tests {
                 effort: None,
                 log_path: home.join("fox.log"),
                 caller_env: Env::new(),
+                gate: None,
             };
             std::thread::spawn(move || {
                 started.wait();

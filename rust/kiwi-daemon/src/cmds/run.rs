@@ -122,7 +122,7 @@ fn drop_seat(path: &Path, alias: &str, name: &str) {
     }
 }
 
-fn forget_runner(home: &Path, alias: &str, name: &str) {
+pub(super) fn forget_runner(home: &Path, alias: &str, name: &str) {
     drop_seat(&runners_path(home), alias, name);
 }
 
