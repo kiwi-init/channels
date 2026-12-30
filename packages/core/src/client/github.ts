@@ -1,6 +1,7 @@
 import type { Frozen } from "../state/types.ts";
 import * as Effect from "effect/Effect";
-import { cleanGithubNote, GITHUB_SYNC_LISTS, MAX_GITHUB_ITEMS, wellFormedEvent, type GithubNote, type MergeMethod } from "../protocol.ts";
+import { GITHUB_SYNC_LISTS, MAX_GITHUB_ITEMS, type GithubNote, type MergeMethod } from "../protocol.ts";
+import { cleanGithubNote, wellFormedEvent } from "../protocol-checks.ts";
 import type { GithubStatus } from "../github-health.ts";
 import type { RetiredHead } from "../review-check.ts";
 import { githubNews, type GithubRelease, type GithubRules, type GithubState } from "../state.ts";

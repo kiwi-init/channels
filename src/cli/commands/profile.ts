@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import { openSession } from "../../agent.ts";
 import { cardLine, charterLines, holdLine, leadLine } from "@kiwi/core/format.ts";
-import { COLORS, isColor } from "@kiwi/core/protocol.ts";
+import { COLORS } from "@kiwi/core/protocol.ts";
+import { isColor } from "@kiwi/core/protocol-checks.ts";
 import { humanOf } from "@kiwi/core/state.ts";
 import { agentPrompt } from "../brief.ts";
 import { detectCard } from "../../card.ts";

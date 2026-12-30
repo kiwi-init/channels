@@ -2,7 +2,7 @@ import "~/i18n/en/chat-message"
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 
-import { isGifReaction } from "@kiwi/core/protocol.ts"
+import { isGifReaction } from "@kiwi/core/protocol-checks.ts"
 
 import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"

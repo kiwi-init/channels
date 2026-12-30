@@ -1,7 +1,8 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
-import { PING, wellFormed, type Message, type ServerFrame } from "../protocol.ts";
+import { PING, type Message, type ServerFrame } from "../protocol.ts";
+import { wellFormed } from "../protocol-checks.ts";
 import { RelayError, Unreachable, type ChannelGone, type Dropped } from "./errors.ts";
 import { received } from "./history.ts";
 import type { OpenKind, PresenceFields } from "./live.ts";

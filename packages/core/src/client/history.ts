@@ -6,7 +6,8 @@ import { openSent } from "../crypto.ts";
 
 const rooms = () => import("../private-room.ts");
 import { verify } from "../identity.ts";
-import { fileAttachment, isEvent, PAGE_LIMIT, rasterAttachment, wellFormed, type Envelope, type Message, type WirePayload } from "../protocol.ts";
+import { PAGE_LIMIT, type Envelope, type Message, type WirePayload } from "../protocol.ts";
+import { fileAttachment, isEvent, rasterAttachment, wellFormed } from "../protocol-checks.ts";
 import type { FoldBase } from "../state.ts";
 import type { ChannelCore } from "./core.ts";
 import { RelayError, type MemberRefusal } from "./errors.ts";

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { canonical, generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { REVIEW_SUMMARY_MAX_LENGTH, wellFormedEvent, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import { REVIEW_SUMMARY_MAX_LENGTH, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { formatTask } from "@kiwi/core/format.ts";
 import { fold as foldWith, parseTaskId, type Roster } from "@kiwi/core/state.ts";
 
