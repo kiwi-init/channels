@@ -104,7 +104,7 @@ import { phraseOf } from "~/live/said"
 import { asideIn, type AsideOf } from "~/live/aside"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
-import { seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt } from "@kiwi/app/threads.ts"
 
 type Seen = Readonly<Record<string, number>>
 
@@ -298,7 +298,17 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf): Room[] {
+const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
+
+export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
+  return (m) => {
+    const agent = writer(m)
+    return agent === undefined ? undefined : asideSeenAt(seen, agent, asidesFrom, together)
+  }
+}
+
+export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf, asideRead?: (m: Wire) => number | undefined): Room[] {
+  const fresh: number[] = []
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
   for (const m of messages) {
@@ -307,7 +317,8 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
     if (room?.dm || room?.self || asideOf?.(m)) continue
-    if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) continue
+    if (m.seq <= (asideRead?.(m) ?? seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from))) continue
+    if (asideRead && id === GENERAL_ROOM) fresh.push(m.seq)
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
   }
@@ -319,6 +330,7 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     unread: unread.get(r.id) ?? 0,
     mentions: mentions.get(r.id) ?? 0,
     seen: seenAt(seen, roomSeenKey(r.id), r.id === GENERAL_ROOM ? 0 : from),
+    ...(asideRead && r.id === GENERAL_ROOM ? { fresh } : {}),
     ...("members" in r && r.members ? { members: r.members.map((m) => m.name) } : {}),
   }))
 }
@@ -334,7 +346,7 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
@@ -361,11 +373,11 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     if (!other) continue
-    const mark = seenAt(seen, placeKey(dmPlace(me, other)))
+    const read = asideSeenAt(seen, other, asidesFrom, together)
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
-    marks.set(other, mark)
-    asides.set(other, Math.max(mark, asidesFrom))
-    if (m.seq > Math.max(mark, asidesFrom)) unread.set(other, (unread.get(other) ?? 0) + 1)
+    marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
+    asides.set(other, read)
+    if (m.seq > read) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue

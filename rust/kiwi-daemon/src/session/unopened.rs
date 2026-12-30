@@ -1,4 +1,4 @@
-use super::cache::Change;
+use super::cache::{Change, Piece};
 use super::history::{self, PAGE_LIMIT};
 use super::rows::{self, Row};
 use super::state::Session;
@@ -6,6 +6,11 @@ use super::unsaved::Part;
 use crate::store::Store;
 use kiwi_core::wire::Message;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) enum Owed {
+    Drop { first: i64 },
+    Keep { base: serde_json::Value },
+}
 
 pub(super) enum Rest {
     Stays,
@@ -22,6 +27,7 @@ pub(super) struct Unopened {
     settled: BTreeSet<i64>,
     closed: BTreeSet<i64>,
     covered: BTreeSet<i64>,
+    skipped: BTreeSet<i64>,
     keys_asked_at: Option<i64>,
 }
 
@@ -30,6 +36,10 @@ impl Unopened {
         self.closed.extend(unopened.iter().map(|(seq, _)| *seq));
         self.waiting
             .extend(unopened.iter().filter(|(_, e)| *e > epoch).copied());
+    }
+
+    pub(super) fn skip(&mut self, seqs: impl IntoIterator<Item = i64>) {
+        self.skipped.extend(seqs);
     }
 
     pub(super) fn read_to(&self, head: i64) -> i64 {
@@ -68,6 +78,7 @@ impl Unopened {
         let moved = std::mem::replace(&mut self.waiting, later);
         self.noted.retain(|seq| *seq > n);
         self.settled.retain(|seq| *seq > n);
+        self.skipped.retain(|seq| *seq > n);
         moved.into_keys().next_back()
     }
 
@@ -104,6 +115,8 @@ impl Session {
         self.start_missing
             || self.owed > self.held
             || !self.unopened.settled.is_empty()
+            || !self.unopened.skipped.is_empty()
+            || !self.owed_changes.is_empty()
             || self.behind.owes()
     }
 
@@ -229,9 +242,15 @@ impl Session {
             for seq in wanted {
                 self.unopened.settle(*seq);
             }
+            let malformed = page.malformed.iter().filter(|seq| wanted.contains(seq));
+            self.unopened.skip(malformed.copied());
             for o in page.opened.iter().filter(|o| wanted.contains(&o.seq)) {
                 let opened = self.reader.message(o);
-                found.extend(self.reader.letters.get(&o.seq).cloned().or(opened));
+                match self.reader.letters.get(&o.seq).cloned().or(opened) {
+                    Some(m) => found.push(m),
+                    None if self.reader.malformed.contains(&o.seq) => self.unopened.skip([o.seq]),
+                    None => {}
+                }
             }
         }
         if !found.is_empty() {
@@ -258,7 +277,29 @@ impl Session {
         self.log = Some(self.pool.rows(next));
     }
 
-    pub(super) fn note_waiting(&mut self, store: &Store) -> bool {
+    pub(super) fn settles_what_it_owes(&mut self, store: &Store) -> bool {
+        while let Some(owed) = self.owed_changes.first() {
+            let change = match owed {
+                Owed::Drop { first } => Change::DropGapped { first: *first },
+                Owed::Keep { base } => Change::KeepBase { base },
+            };
+            let room = &self.access.room;
+            if store.import_cache(&self.home, room).is_err()
+                || store.log_change(room, change).is_err()
+            {
+                return false;
+            }
+            self.owed_changes.remove(0);
+        }
+        true
+    }
+
+    pub(super) fn save_piece(
+        &mut self,
+        store: &Store,
+        rows: &[serde_json::Value],
+        over: bool,
+    ) -> bool {
         for seq in self.held_seqs() {
             self.unopened.settle(seq);
         }
@@ -271,13 +312,20 @@ impl Session {
             })
             .map(|(seq, e)| (*seq, *e))
             .collect();
-        if new.is_empty() {
-            return true;
+        if new.is_empty() && self.unopened.skipped.is_empty() && !over {
+            return rows.is_empty() || store.log_append(&self.access.room, rows).unwrap_or(false);
         }
-        let done = store.note_unopened(&self.access.room, &new, &BTreeSet::new());
-        let Ok(Some(covered)) = done else {
+        let piece = Piece {
+            rows,
+            over,
+            waiting: &new,
+            settled: &BTreeSet::new(),
+            skipped: &self.unopened.skipped,
+        };
+        let Ok(Some(covered)) = store.save_piece(&self.access.room, &piece) else {
             return false;
         };
+        self.unopened.skipped.clear();
         let noted = new.into_keys().filter(|seq| !covered.contains(seq));
         self.unopened.noted.extend(noted);
         self.unopened.covered.extend(covered);
@@ -294,14 +342,16 @@ impl Session {
         let mut rows = self.shared_rows(log, floor);
         rows.retain(|m| settled.contains(&m.seq));
         let rows = super::state::to_values(&rows);
-        let saved = rows.is_empty()
-            || store
-                .log_change(&room, Change::Merge { rows: &rows })
-                .unwrap_or(false);
-        if saved
-            && store
-                .note_unopened(&room, &BTreeMap::new(), &settled)
-                .is_ok_and(|done| done.is_some())
+        let piece = Piece {
+            rows: &rows,
+            over: !rows.is_empty(),
+            waiting: &BTreeMap::new(),
+            settled: &settled,
+            skipped: &BTreeSet::new(),
+        };
+        if store
+            .save_piece(&room, &piece)
+            .is_ok_and(|done| done.is_some())
         {
             self.unopened.noted.retain(|seq| !settled.contains(seq));
             self.unopened.settled.clear();
@@ -939,6 +989,89 @@ mod tests {
                 assert!(ch.noted().is_empty(), "{step} {noted:?}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn nothing_newer_is_saved_while_the_drop_after_a_gap_fails() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, true);
+        assert_eq!(ch.read(&mut wren).await, [1, 2, 3]);
+        let base = json!({"n": 1});
+        let keep = Change::KeepBase { base: &base };
+        ch.store.log_change("ROOM", keep).unwrap();
+        let key = ch.access.keys["0"].as_str().unwrap().to_string();
+        let later = [6, 7].map(|seq| envelope(&ch.ash, &key, seq, "@wren later"));
+        ch.served.lock().unwrap().envs = later.into();
+        let stops =
+            "CREATE TRIGGER stops BEFORE DELETE ON log_base BEGIN SELECT RAISE(ABORT, 'x'); END";
+        ch.store.with(|db| db.execute_batch(stops)).unwrap();
+        ch.read(&mut wren).await;
+        assert_eq!(ch.saved().last(), Some(&3));
+        assert!(!rests(&ch, &mut wren));
+        ch.store
+            .with(|db| db.execute_batch("DROP TRIGGER stops"))
+            .unwrap();
+        ch.read(&mut wren).await;
+        assert!(ch.store.base_read(ch.dir.path(), "ROOM").unwrap().is_none());
+        assert_eq!(ch.saved().last(), Some(&7));
+    }
+
+    #[tokio::test]
+    async fn nothing_newer_is_saved_while_a_new_base_cannot_be_saved() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, true);
+        ch.read(&mut wren).await;
+        let base = json!({"n": 3});
+        wren.owed_changes.push(Owed::Keep { base });
+        let key = ch.access.keys["0"].as_str().unwrap().to_string();
+        let four = envelope(&ch.ash, &key, 4, "@wren four");
+        ch.served.lock().unwrap().envs.push(four);
+        let stops =
+            "CREATE TRIGGER stops BEFORE INSERT ON log_base BEGIN SELECT RAISE(ABORT, 'x'); END";
+        ch.store.with(|db| db.execute_batch(stops)).unwrap();
+        for _ in 0..2 {
+            ch.read(&mut wren).await;
+            assert_eq!(ch.saved(), [1, 2, 3]);
+        }
+        assert!(!rests(&ch, &mut wren));
+        ch.store
+            .with(|db| db.execute_batch("DROP TRIGGER stops"))
+            .unwrap();
+        ch.read(&mut wren).await;
+        let kept = ch.store.base_read(ch.dir.path(), "ROOM").unwrap();
+        assert_eq!(kept.unwrap()["n"], 3);
+        assert_eq!(ch.saved().last(), Some(&4));
+    }
+
+    #[tokio::test]
+    async fn only_a_malformed_message_is_remembered_as_skipped() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, true);
+        ch.read(&mut wren).await;
+        let base = json!({"n": 3});
+        let keep = Change::KeepBase { base: &base };
+        ch.store.log_change("ROOM", keep).unwrap();
+        let key = ch.access.keys["0"].as_str().unwrap().to_string();
+        let sealed = |seq: i64, payload: Value| {
+            let s = kiwi_proto::crypto::seal(&key, "ROOM", &payload, false).unwrap();
+            json!({"seq": seq, "ts": 1, "iv": s.iv, "ct": s.ct})
+        };
+        let later = [
+            sealed(4, json!("not a message")),
+            sealed(5, json!({"kind": "msg"})),
+            envelope(&ch.ash, &key, 6, "@wren six"),
+        ];
+        ch.served.lock().unwrap().envs.extend(later);
+        assert_eq!(ch.read(&mut wren).await, [6]);
+        let drop = |first| ch.store.log_change("ROOM", Change::DropGapped { first });
+        assert!(!drop(7).unwrap());
+        let mut closed = envelope(&ch.ash, &key, 7, "closed to this seat");
+        closed["ct"] = json!("AAAA");
+        let later = [closed, envelope(&ch.ash, &key, 8, "@wren eight")];
+        ch.served.lock().unwrap().envs.extend(later);
+        assert_eq!(ch.read(&mut wren).await, [8]);
+        assert!(rests(&ch, &mut wren));
+        assert!(drop(9).unwrap());
     }
 
     #[tokio::test]

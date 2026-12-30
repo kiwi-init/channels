@@ -573,10 +573,10 @@ describe("seats always on", () => {
   });
 });
 
-async function cli(args: string[], session = "cli-session", opts: { cwd?: string; kiwiHome?: string } = {}): Promise<string> {
-  const p = spawnOwned([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+async function cli(args: string[], session = "cli-session", opts: { cwd?: string; via?: string[] } = {}): Promise<string> {
+  const p = spawnOwned([...(opts.via ?? []), process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
     cwd: opts.cwd ?? home,
-    env: { ...process.env, KIWI_HOME: opts.kiwiHome ?? home, KIWI_RELAY: relay, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(process.pid) },
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(process.pid) },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -611,7 +611,7 @@ describe("the CLI and the daemon", () => {
 
   test("a relative KIWI_HOME starts the daemon in that home, not inside it", async () => {
     await stopDaemon(daemonSock(home));
-    await cli(["-c", "test", "--as", "claude", "listen", "--now"], "relative-session", { cwd: dirname(home), kiwiHome: basename(home) });
+    await cli(["-c", "test", "--as", "claude", "listen", "--now"], "relative-session", { cwd: dirname(home), via: ["env", `KIWI_HOME=${basename(home)}`] });
     expect((await daemonHello(daemonSock(home))).pid).toBeGreaterThan(0);
     expect(existsSync(join(home, basename(home)))).toBe(false);
     await until("the read from a relative home", async () => (await seatOf("claude"))?.read?.session === "relative-session");

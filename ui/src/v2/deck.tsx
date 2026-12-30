@@ -94,9 +94,6 @@ function DecisionDeck({
   const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const [held, setHeld] = useState<Held | null>(null)
   const sending = useRef<Held | null>(null)
-  useEffect(() => {
-    sending.current = held
-  }, [held])
   const code = channel.code
   const { answerQuestion } = actions
   const send = useCallback((now: Held) => void sendHeld(now, open.current.has(now.ask), (id, text) => answerQuestion(code, id, text)), [answerQuestion, code, open])
@@ -121,10 +118,13 @@ function DecisionDeck({
   )
   const pick = (text: string, label: string, loan?: Loan) => {
     haptic("generic")
-    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS, loan })
+    const next = { ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS, loan }
+    sending.current = next
+    setHeld(next)
   }
   const undo = () => {
     haptic("alignment")
+    sending.current = null
     held?.loan?.back()
     setHeld(null)
   }

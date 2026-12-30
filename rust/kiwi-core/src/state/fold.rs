@@ -262,6 +262,14 @@ fn is_ask(m: &Message) -> bool {
     m.kind == "ask" || m.kind == "blocking"
 }
 
+pub fn starts_after(base: Option<&FoldBase>) -> i64 {
+    base.map_or(-1, |b| b.n)
+}
+
+pub fn is_question(m: &Message) -> bool {
+    is_ask(m) && m.permission().is_none()
+}
+
 /// `idHash(id)`: a 53-bit hash of a message id (cyrb53).
 pub fn id_hash(id: &str) -> i64 {
     let mut a: u32 = 0xdead_beef;
@@ -662,7 +670,7 @@ impl Cursor {
     ) -> Cursor {
         let now = 0;
         let from = given.cloned();
-        let after = from.as_ref().map_or(-1, |f| f.n);
+        let after = starts_after(given);
         let ahead = |since: i64| since >= after;
         let mut members: OMap<String, Member> = OMap::new();
         let signed: HashSet<String> = roster
@@ -1177,7 +1185,7 @@ impl Cursor {
             c.base_asks_list = f.asks.iter().cloned().map(Arc::new).collect();
         }
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
-            if is_ask(a) && a.permission().is_none() {
+            if is_question(a) {
                 c.askers.insert(a.seq, a.from.clone());
                 if a.esc.unwrap_or(false) {
                     c.decisions.insert(a.seq);

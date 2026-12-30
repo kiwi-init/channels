@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import type { Channel, Person, Spec } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
+import { SpecNeedCard } from "~/specs/card"
 import { SpecPage } from "~/specs/page"
 import { heldNow, undoHeld } from "~/v2/held"
 import { holdSpecAction, holdSpecBatch, resetSpecHoldsForTest, toggleSpecBox } from "~/v2/spec-holds"
@@ -176,5 +177,17 @@ describe("v2 tactile SpecPage", () => {
     holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => {})
     holdSpecAction({ kind: "approve", code: "kiwi", ask: 160, label: "Approved" }, () => {})
     expect(wrap(channel, <SpecsPage channel={channel} />)).not.toContain("Undo all")
+  })
+
+  test("a tactile SpecNeedCard holds its quick decision and shows Undo", () => {
+    const draft = makeSpec(150)
+    const channel = channelOf([draft])
+    const ask = { kind: "spec", id: "s", at: NOW, ask: 150, why: "approve" } as const
+    expect(wrap(channel, <SpecNeedCard channel={channel} ask={ask} tactile />)).toContain(">Approve</button>")
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => {})
+    const held = wrap(channel, <SpecNeedCard channel={channel} ask={ask} tactile />)
+    expect(held).toContain("needs-foot needs-held")
+    expect(held).toContain("Approved")
+    expect(held).toContain(">Undo</button>")
   })
 })

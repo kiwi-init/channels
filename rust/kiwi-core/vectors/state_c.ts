@@ -6,7 +6,7 @@
 import { fold } from "../../../packages/core/src/state/fold.ts";
 import type { ChannelState, Task } from "../../../packages/core/src/state/types.ts";
 import { similarOpenTasks, titlesLookAlike, parseTaskId, openRound, verdictRefusal, landingRefusal, landingReopens, reviewClaimRefusal, reviewMoveRefusal, revisedOut } from "../../../packages/core/src/state/tasks.ts";
-import { placeKey, placeFromKey, dmPlace, threadMembers, summarize, chooseThread, leadsTaskOf, inGeneral, longForGeneral, tasksAwaitingPeople, wentTo } from "../../../packages/core/src/state/places.ts";
+import { placeKey, placeFromKey, dmPlace, threadMembers, summarize, chooseThread, leadsTaskOf, inGeneral, longForGeneral, tasksAwaitingPeople, wentTo, repliedAt, notDirect } from "../../../packages/core/src/state/places.ts";
 import { roomName, noRoom, findRoom } from "../../../packages/core/src/state/rooms.ts";
 import { specTitleOf, doneWhen, tickDoneWhen, changedSinceApproval, specStage, specQueue, freeAgents, onSpec, unansweredComments, closesOnItsOwn, taskSpecRefusal } from "../../../packages/core/src/state/specs.ts";
 import { askOfMessage, askGroups, heldBy, handedTo, leadForAsk, leadHoldsFor, readHandedOver, handedOver, directThreadStart, askRefusal, openAsksOnWork, decidedOnWork } from "../../../packages/core/src/state/asks.ts";
@@ -296,7 +296,7 @@ function stateFacts(s: ChannelState, now: number) {
   const bodies = ["", ...names.map((n) => `@${n} keep T${holds[0] ?? 1}`), names.map((n) => `@${n}`).join(" "), `@${names[0] ?? "x"} > quoted\nT${holds[1] ?? 2} next`, "x\n".repeat(7), "y".repeat(601)];
   out.leads = bodies.map((b) => leadsTaskOf(s, b) ?? null);
   out.choose = names.flatMap((me) =>
-    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }].map((a) => {
+    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, dm: names[1] ?? "x", direct: true }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }].map((a) => {
       const c = chooseThread(s, me, a);
       return [c, typeof c === "string" ? null : wentTo(c)];
     })),
@@ -317,6 +317,28 @@ function stateFacts(s: ChannelState, now: number) {
   return out;
 }
 
+function directFacts(s: ChannelState) {
+  const names = [...s.members.keys()];
+  const said = [...s.placeOf.keys()].slice(-2);
+  const replied = names.slice(0, 2).flatMap((me) => [...said, 987654].map((seq) => repliedAt(s, me, seq)));
+  const direct = names.slice(0, 2).flatMap((me) =>
+    names.slice(0, 2).flatMap((name) => [
+      ...[...said, 987654].map((re) => notDirect(s, me, name, { to: [name], re: [re], dm: true })),
+      notDirect(s, me, name, { to: [name], re: said, dm: true }),
+      notDirect(s, me, name, { to: [name], dm: true }),
+      notDirect(s, me, name, { to: [name] }),
+      notDirect(s, me, name, { to: [name], dm: true, task: 5 }),
+      notDirect(s, me, name, { to: [name], dm: true, room: "r" }),
+      notDirect(s, me, name, { dm: true }),
+    ]),
+  );
+  const answering = names.flatMap((me) => [{ dm: names[1] ?? "x", reply: true }, { dm: names[1] ?? "x", direct: true, reply: true }].map((a) => chooseThread(s, me, a)));
+  return { replied, direct, answering };
+}
+
+const file = Bun.file(new URL("state_c.json.gz", dir));
+const recorded: { states: { case: number }[] } = (await file.exists()) ? JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await file.bytes()))) : { states: [] };
+const kept = new Set(recorded.states.map((s) => s.case));
 const states: ({ case: number } & Record<string, unknown>)[] = [];
 let budget = 0;
 for (let i = 0; i < cases.length; i++) {
@@ -331,17 +353,15 @@ for (let i = 0; i < cases.length; i++) {
   if (!interesting) continue;
   const facts = stateFacts(s, c.now);
   const text = JSON.stringify(facts);
-  if (budget + text.length > 14_000_000) continue;
+  if (!kept.has(i) && budget + text.length > 14_800_000) continue;
   budget += text.length;
   const hints = [...s.specs.values()].flatMap((x) => [noRoom(s, specTitleOf(x.text) ?? ""), noRoom(s, ` #SPEC-${x.ask} `)]);
-  states.push({ case: i, test: c.test, now: c.now, ...facts, noRoom: hints });
+  states.push({ case: i, test: c.test, now: c.now, ...facts, noRoom: hints, ...directFacts(s) });
 }
 
-const file = Bun.file(new URL("state_c.json.gz", dir));
-const recorded: { states: { case: number }[] } = (await file.exists()) ? JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await file.bytes()))) : { states: [] };
-const fits = new Set(states.map((s) => s.case));
-const lost = recorded.states.map((s) => s.case).filter((id) => !fits.has(id));
-if (lost.length) throw new Error(`these recorded cases don't fit any more, so nothing was written: ${lost.join(", ")}`);
+const found = new Set(states.map((s) => s.case));
+const lost = [...kept].filter((id) => !found.has(id));
+if (lost.length) throw new Error(`these recorded cases have nothing to record any more, so nothing was written: ${lost.join(", ")}`);
 
 await Bun.write(new URL("state_c.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ titles, parse, places, dms, rooms, specText, handed, snapshots, states })), { level: 9 }));
 console.log(`${titles.length} title pairs, ${states.length} states, ${budget} bytes of state facts`);

@@ -15,7 +15,7 @@ export function runKiwi(args: string[], timeoutMs = 15_000): Promise<{ code: num
   return kiwiCli().then(
     (bin) =>
       new Promise((resolve) => {
-        execFile(bin, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024, env: childEnv({ ...process.env, KIWI_RELAY: store.relayUrl }) }, (err, stdout, stderr) => {
+        execFile(bin, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024, env: childEnv({ ...process.env, KIWI_RELAY: store.relayUrl }), windowsHide: true }, (err, stdout, stderr) => {
           const code = err && typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : err ? 1 : 0;
           resolve({ code, stdout: typeof stdout === "string" ? stdout : "", stderr: kiwiWhy(err, typeof stderr === "string" ? stderr : "", timeoutMs) });
         });
