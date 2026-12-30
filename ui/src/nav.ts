@@ -168,8 +168,17 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
     }
     case "modal":
       return go.modal ? { ...nav, page: "channel", modal: go.modal, dialog: null, invite: undefined } : { ...nav, modal: null }
-    case "dialog":
-      return go.dialog ? { ...nav, page: "channel", modal: null, dialog: go.dialog, ...(go.dialog === "join" ? {} : { invite: undefined }) } : { ...nav, dialog: null, invite: undefined }
+    case "dialog": {
+      if (!go.dialog) return { ...nav, dialog: null, invite: undefined }
+      const exitsSettings = go.dialog === "new-channel" || go.dialog === "join"
+      return {
+        ...nav,
+        ...(exitsSettings ? { page: "channel" as const } : {}),
+        modal: null,
+        dialog: go.dialog,
+        ...(go.dialog === "join" ? {} : { invite: undefined }),
+      }
+    }
     case "invite":
       return { ...nav, page: "channel", modal: null, dialog: "join", invite: go.code }
     case "settings":
