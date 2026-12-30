@@ -2169,14 +2169,21 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
+    let to = kiwi_core::request::Reader {
+        state: &u.state,
+        me: &me,
+        now,
+        mc: "channels",
+    };
     let mut lines: Vec<String> = u
         .gone
         .map(gone_note)
         .into_iter()
-        .chain(u.messages.iter().map(|m| {
-            let trust = u.state.trust.get(&m.seq).copied();
-            kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
-        }))
+        .chain(
+            u.messages
+                .iter()
+                .map(|m| kiwi_core::request::handed_message(m, &u.linked, &to, None)),
+        )
         .collect();
     let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
     // A browser handoff's link is the person's alone: it stays out of every printed view.

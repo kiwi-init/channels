@@ -49,7 +49,13 @@ pub async fn unread_text(
             messages: 0,
         });
     }
-    let t = text::unread_text(&u.messages, &docs, &u.state, &me, mc, max, now);
+    let to = kiwi_core::request::Reader {
+        state: &u.state,
+        me: &me,
+        now,
+        mc,
+    };
+    let t = text::unread_text(&u.messages, &u.linked, &docs, &to, max);
     if t.messages == u.messages.len() {
         s.commit(store, &u, None).await;
     } else if let Some(last) = u.messages.get(t.messages.wrapping_sub(1)) {

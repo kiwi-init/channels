@@ -199,6 +199,7 @@ export interface Task {
   from?: number;
   areas?: string[];
   needs?: string[];
+  links?: number[];
   touched?: Record<string, number>;
   clock?: TaskClock;
   workedBy: string[];

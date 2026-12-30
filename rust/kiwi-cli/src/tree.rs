@@ -594,6 +594,10 @@ pub enum TaskCmd {
         #[arg(long)]
         end: bool,
     },
+    Link {
+        id: String,
+        seq: String,
+    },
     Proof {
         id: String,
         url: Option<String>,

@@ -1231,6 +1231,7 @@ fn one_of_each(t: i64) -> Vec<Value> {
             }
             new => panic!("{new} needs a case here"),
         })
+        .chain([json!({ "op": "task.update", "task": t, "link": t })])
         .collect();
     each
 }

@@ -139,6 +139,7 @@ pub const EVENT_WORDS: &[(&str, &str)] = &[
     ("task.renamed", "renamed {task} to “{title}”"),
     ("task.rewrote", "rewrote {task}'s body"),
     ("task.proof", "added proof to {task}: {proof} {url}{note}"),
+    ("task.linked", "linked #{seq} to {task}{note}"),
     ("task.noted", "noted on {task}{note}"),
     ("review.anyone", "review by anyone who hasn't worked on it"),
     ("review.by", "review by {name}"),
