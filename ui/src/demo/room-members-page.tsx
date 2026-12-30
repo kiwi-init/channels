@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react"
+import "~/i18n/en/modals"
 import type {} from "./room-members-api.ts"
 import { createRoot } from "react-dom/client"
 import "~/styles/tokens.css"
 import "~/styles/base.css"
 import "~/styles/shell.css"
+import "~/styles/settings.css"
+import "~/styles/v2.css"
 import { useDemo } from "./provider.tsx"
 import type { Channel } from "../model.ts"
-import { ChannelSettings } from "../modals/channel-settings.tsx"
+import { LookContext } from "../kit/look.ts"
+import { RoomsPage } from "../v2/rooms.tsx"
 import { AppContext, startNav } from "../nav.ts"
 
 const saved: string[][] = []
@@ -49,11 +53,16 @@ function Page() {
   }
   return (
     <AppContext.Provider value={{ app, nav: startNav("kiwi"), go: () => {}, toast: () => {} }}>
-      <ChannelSettings channel={channel} tab="rooms" onClose={() => {}} />
+      <LookContext value="logos">
+        <main className="v2-sheet">
+          <RoomsPage channel={channel} />
+        </main>
+      </LookContext>
     </AppContext.Provider>
   )
 }
 
 const root = document.getElementById("root")
 if (!root) throw new Error("missing root")
+document.documentElement.dataset.ui = "v2"
 createRoot(root).render(<Page />)
