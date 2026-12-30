@@ -1,6 +1,6 @@
 import "~/i18n/en/live-later"
 import { t } from "~/i18n/i18n"
-import { Plain } from "~/kit/failed"
+import { announce } from "~/kit/toasts"
 import { event, setup } from "~/live/run"
 import { openedRun, type Run } from "~/live/store"
 
@@ -25,19 +25,36 @@ async function send(code: string, repos: string[]): Promise<number> {
   return since
 }
 
-async function followChannel(run: Run, code: string, asked: readonly string[]): Promise<void> {
+type Follows = "level" | "apart" | "moving"
+
+async function followChannel(run: Run, code: string, asked: readonly string[]): Promise<Follows> {
   let has = asked
-  for (let tries = 0; tries < MOST_TRIES; tries++) {
+  const ask = async () => {
     const list = newest(code)
-    if (same(list, has)) return
+    await run.ch.setGithubRepos([...list])
+    has = list
+  }
+  for (let tries = 1; tries < MOST_TRIES && !same(newest(code), has); tries++) {
     try {
-      await run.ch.setGithubRepos([...list])
-      has = list
+      await ask()
     } catch {
-      // GitHub gets another try below; after the last one the person is told.
+      // One more request with the newest list; when that fails too, the person is told.
+      try {
+        await ask()
+      } catch {
+        // The next change of the list, or the settings sync, repairs it.
+        return "apart"
+      }
     }
   }
-  if (!same(newest(code), has)) throw new Plain(t("live.manage.repos.behind"))
+  return same(newest(code), has) ? "level" : "moving"
+}
+
+async function level(run: Run, code: string, asked: readonly string[], taken: boolean): Promise<boolean> {
+  const follows = await followChannel(run, code, asked)
+  if (follows === "level") return true
+  announce(t(!taken ? "live.manage.repos.apart" : follows === "apart" ? "live.manage.repos.behind" : "live.manage.repos.moving"), "error")
+  return false
 }
 
 async function change(code: string, next: (repos: readonly string[]) => string[]): Promise<void> {
@@ -53,12 +70,20 @@ async function change(code: string, next: (repos: readonly string[]) => string[]
   const now = newest(code)
   const repos = next(now)
   let since: number | null = null
+  let taken = false
+  let follows: boolean
   try {
     if (!same(repos, now)) since = await send(code, repos)
+    taken = true
   } finally {
-    await followChannel(run, code, asked)
+    follows = await level(run, code, asked, taken)
   }
-  if (since !== null) await run.ch.setRepos({ list: repos, since })
+  if (since === null || !follows) return
+  try {
+    await run.ch.setRepos({ list: repos, since })
+  } catch {
+    // The channel has the change; the settings sync stores the list later.
+  }
 }
 
 export function changeRepos(code: string, next: (repos: readonly string[]) => string[]): Promise<void> {

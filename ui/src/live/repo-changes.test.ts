@@ -2,6 +2,8 @@ import "~/i18n/en/live"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { addRepo, removeRepo } from "~/live/manage"
+import { onAnnounce } from "~/kit/toasts"
+import { attempt } from "~/live/run"
 import { publish, type Run } from "~/live/store"
 
 const settled = () => new Promise((r) => setTimeout(r, 0))
@@ -14,6 +16,9 @@ const outcome = (change: Promise<void>): Promise<string> =>
 
 let turn = 0
 let refuses: boolean
+let keeps: boolean
+let said: string[]
+let stop = () => {}
 let code: string
 let repos: string[]
 let head: number
@@ -45,7 +50,9 @@ const show = () =>
             }
             github.push({ repos: list, done: answer, fail })
           }),
-        setRepos: async () => {},
+        setRepos: async () => {
+          if (!keeps) throw new Error("the relay is away")
+        },
       },
     } as unknown as Run,
   })
@@ -61,6 +68,9 @@ beforeEach(() => {
   repos = ["a/one", "a/two", "a/three"]
   relay = repos
   refuses = false
+  keeps = true
+  said = []
+  stop = onAnnounce((text) => said.push(text))
   code = `c${++turn}`
   head = 10
   events = []
@@ -68,7 +78,12 @@ beforeEach(() => {
   show()
 })
 
-afterEach(() => publish(null))
+afterEach(() => {
+  stop()
+  publish(null)
+})
+
+const removing = (repo: string) => attempt("Repo not removed", () => removeRepo(code, repo))
 
 describe("a channel's repos change one at a time, each from the newest confirmed list", () => {
   test("removing three while GitHub is slow never brings one back", async () => {
@@ -151,8 +166,8 @@ describe("a channel's repos change one at a time, each from the newest confirmed
     expect(events).toEqual([])
   })
 
-  test("GitHub gets more tries when it refuses the newer list", async () => {
-    const mine = removeRepo(code, "a/one")
+  test("GitHub is asked once more when it refuses the newer list", async () => {
+    removing("a/one")
     await settled()
     land(20, ["a/one", "a/three"])
     github[0]?.done()
@@ -160,47 +175,88 @@ describe("a channel's repos change one at a time, each from the newest confirmed
     github[1]?.fail(new Error("GitHub is away"))
     await settled()
     github[2]?.done()
-    await mine
+    await settled()
     expect(events).toEqual([["a/three"]])
     expect(relay).toEqual(["a/three"])
+    expect(said).toEqual([])
   })
 
-  test("when GitHub keeps refusing, the person is told, nothing comes back and the next change goes on", async () => {
-    const mine = outcome(removeRepo(code, "a/one"))
-    const next = removeRepo(code, "a/three")
+  test("when that fails too, the person hears that the repos are changed and GitHub is behind, and the next change repairs it", async () => {
+    removing("a/one")
     await settled()
-    land(20, ["a/one", "a/three"])
+    land(20, ["a/one", "a/three", "a/four"])
     github[0]?.done()
     await settled()
-    for (const at of [1, 2, 3]) {
-      github[at]?.fail(new Error("GitHub is away"))
-      await settled()
-    }
-    expect(await mine).toContain("GitHub")
-    expect(events).toEqual([["a/three"]])
+    github[1]?.fail(new Error("GitHub is away"))
     await settled()
-    github[4]?.done()
-    await next
-    expect(events).toEqual([["a/three"], []])
-    expect(relay).toEqual([])
+    github[2]?.fail(new Error("GitHub is away"))
+    await settled()
+    expect(events).toEqual([["a/three", "a/four"]])
+    expect(relay).toEqual(["a/two", "a/three"])
+    expect(said).toEqual(["This channel's repos are changed, but GitHub still follows an older list. The next change to the repos puts that right."])
+    expect(github).toHaveLength(3)
+
+    removing("a/three")
+    await settled()
+    github[3]?.done()
+    await settled()
+    expect(events.at(-1)).toEqual(["a/four"])
+    expect(relay).toEqual(["a/four"])
+    expect(said).toHaveLength(1)
   })
 
-  test("somebody else who keeps changing the list doesn't hold up the next change", async () => {
-    const mine = outcome(removeRepo(code, "a/one"))
-    const next = removeRepo(code, "a/two")
+  test("somebody else who keeps changing the list: three tries, a message, and the next change goes on", async () => {
+    removing("a/one")
+    removing("a/two")
     await settled()
-    const theirs = [["a/one", "a/three"], ["a/two", "a/three"], ["a/three"], ["a/two", "a/three"]]
+    const theirs = [
+      ["a/one", "a/three"],
+      ["a/two", "a/three"],
+      ["a/two", "a/four"],
+    ]
     for (const [at, list] of theirs.entries()) {
       land(20 + at * 2, list)
       github[at]?.done()
       await settled()
     }
-    expect(await mine).toContain("GitHub")
+    expect(said).toEqual(["This channel's repos are changed, but they changed too often for GitHub, which still follows an older list. The next change to the repos puts that right."])
+    expect(github.map((g) => g.repos).slice(3)).toEqual([["a/four"]])
+    github[3]?.done()
     await settled()
-    github[4]?.done()
-    await next
-    expect(events).toEqual([["a/three"]])
-    expect(relay).toEqual(["a/three"])
+    expect(events).toEqual([["a/four"]])
+    expect(relay).toEqual(["a/four"])
+    expect(said).toHaveLength(1)
+  })
+
+  test("a repo that stayed is said to have stayed, and GitHub's list only when it differs", async () => {
+    refuses = true
+    removing("a/one")
+    await settled()
+    github[0]?.done()
+    await settled()
+    github[1]?.done()
+    await settled()
+    expect(said).toEqual(["Repo not removed: the channel is away"])
+
+    removing("a/one")
+    await settled()
+    github[2]?.done()
+    await settled()
+    github[3]?.fail(new Error("GitHub is away"))
+    await settled()
+    github[4]?.fail(new Error("GitHub is away"))
+    await settled()
+    expect(said.slice(1)).toEqual(["GitHub and this channel have different repo lists now. The next change to the repos puts that right.", "Repo not removed: the channel is away"])
+  })
+
+  test("a list that can't be stored for the owner isn't said to be a repo that stayed", async () => {
+    keeps = false
+    removing("a/one")
+    await settled()
+    github[0]?.done()
+    await settled()
+    expect(events).toEqual([["a/two", "a/three"]])
+    expect(said).toEqual([])
   })
 
   test("when the channel doesn't take the change, GitHub gets the channel's list back", async () => {
