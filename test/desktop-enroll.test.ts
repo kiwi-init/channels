@@ -46,7 +46,7 @@ interface Enrolled {
   links: DeviceLink[];
 }
 
-async function app(opts: { fetchImpl?: typeof fetch; person?: Identity; enrolled?: Enrolled; token?: string; now?: () => number } = {}): Promise<App> {
+async function app(opts: { signIn?: () => string; fetchImpl?: typeof fetch; person?: Identity; enrolled?: Enrolled; token?: string; now?: () => number } = {}): Promise<App> {
   const name = `desk${++users}`;
   const token = opts.token ?? `dev:${name}`;
   const person = opts.enrolled ? null : (opts.person ?? (await device("Jow")));
@@ -70,6 +70,7 @@ async function app(opts: { fetchImpl?: typeof fetch; person?: Identity; enrolled
       held.links = [];
       held.wiped = true;
     },
+    ...(opts.signIn ? { signIn: opts.signIn } : {}),
     ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   });
@@ -551,6 +552,76 @@ describe("revoke, renew and wipe on the desktop (T1006)", () => {
     const news = (await c.host.news())!;
     expect(news.revokes.map((r) => [r.label, r.by, r.older])).toEqual([["desk", "studio", true]]);
     expect(news.links).toEqual(c.held.links);
+  });
+
+  test("what the old account's relay still answers after a sign-out does nothing, also not remove this device", async () => {
+    const a = await app();
+    const c = await secondDesktop(a);
+    const gone = c.held.device!;
+    await a.host.forget(gone.pk);
+    const old = { who: c.who, device: gone, links: c.held.links };
+    for (const [ends, sameAccount] of [
+      ["the page's list", false],
+      ["a poll", false],
+      ["a renewal", false],
+      ["a poll", true],
+    ] as const) {
+      let signIn = "ada";
+      let hold = true;
+      const waiting: (() => void)[] = [];
+      let asked: () => void = () => {};
+      const first = new Promise<void>((ok) => (asked = ok));
+      const fetchImpl = Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const res = await fetch(input, init);
+          if (hold) {
+            asked();
+            await new Promise<void>((ok) => waiting.push(ok));
+          }
+          return res;
+        },
+        { preconnect: fetch.preconnect },
+      );
+      const d = await app({ token: a.token, enrolled: old, fetchImpl, signIn: () => signIn });
+      const late = ends === "a poll" ? d.host.poll() : ends === "the page's list" ? d.host.list() : d.host.renew(gone.pk);
+      const outcome = late.then(
+        () => "answered",
+        () => "refused",
+      );
+      await first;
+      if (sameAccount) d.host.signInChanged();
+      else signIn = "";
+      hold = false;
+      const device2 = await enrolled(a, "desktop");
+      d.held.device = device2;
+      d.held.links = a.held.links;
+      if (!sameAccount) signIn = "grace";
+      expect((await d.host.list())?.find((x) => x.thisOne)?.id).toBe(device2.pk);
+      const kept = d.held.links;
+      for (const free of waiting) free();
+      expect(await outcome).toBe("refused");
+      expect([d.held.wiped, d.held.device, d.held.links]).toEqual([false, device2, kept]);
+      expect((await d.host.news())?.removed).toBeNull();
+    }
+  });
+
+  test("a request to become a device ends with the sign-in it was made for: no digits, and nothing is kept", async () => {
+    const a = await app();
+    await a.host.poll();
+    let signIn = "ada";
+    let kept = 0;
+    const e = createEnrollee({ relayUrl: () => relay, signIn: () => signIn, token: async () => a.token, who: () => null, enrolled: () => void kept++, label: () => "studio", os: () => "Linux" });
+    await e.begin();
+    await e.status();
+    const { id } = (await a.host.poll())!;
+    await a.host.answer(id);
+    const shown = await e.status();
+    await a.host.confirm(id, shown?.stage === "digits" ? shown.digits : "");
+    expect((await e.status())?.stage).toBe("check");
+    signIn = "grace";
+    await expect(e.keep()).rejects.toThrow("check your person's key");
+    expect(await e.status()).toBeNull();
+    expect(kept).toBe(0);
   });
 
   test("a new sign-in starts over: a desktop that was removed and added again works at once, and one still removed hears it again", async () => {

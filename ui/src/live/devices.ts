@@ -65,11 +65,13 @@ export function useDeviceLists(codes: readonly string[]): void {
   const key = codes.join(" ")
   useEffect(() => {
     let live = true
+    let passes = 0
     const pass = async () => {
+      const mine = ++passes
       const b = bridge()
       if (!b?.deviceNews) return
       const news = await b.deviceNews().catch(() => null)
-      if (!live) return
+      if (!live || mine !== passes) return
       if (JSON.stringify(news) !== JSON.stringify(deviceNews.get())) deviceNews.set(news)
       if (!news) return
       tell(news)

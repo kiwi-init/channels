@@ -67,11 +67,15 @@ export async function enrollKeep(): Promise<void> {
   mine.done(await enrollBridge().enrollKeep())
 }
 
-export async function enrollCancel(): Promise<void> {
+function stopEnrolling(): void {
   if (enrollTimer) clearTimeout(enrollTimer)
   enrollTimer = null
   enrollRun = null
   selfEnroll.set(null)
+}
+
+export async function enrollCancel(): Promise<void> {
+  stopEnrolling()
   await enrollBridge().enrollCancel()
 }
 
@@ -260,6 +264,7 @@ export async function signOut(): Promise<void> {
     github.set(null)
     if (githubGate.get() === "signed-in") githubGate.set("needed")
   }
+  stopEnrolling()
   devices.clear()
   enrollAsk.clear()
   clearUsage()

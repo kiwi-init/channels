@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test"
 
-import type { Usage } from "~/model"
+import type { EnrollAsk, Usage } from "~/model"
 
 type Status = { available: boolean; signIn: boolean; account: { login: string } | null; unreachable?: true }
 type Row = { id: string; label: string; os: string; as: "computer"; until: number; thisOne: boolean }
@@ -11,6 +11,7 @@ const was = g.window
 let login: string | null = null
 let relay: Omit<Status, "account"> = { available: true, signIn: true }
 let ask: () => Promise<Status> = async () => status()
+let poll: () => Promise<EnrollAsk | null> = async () => null
 let rows: () => Promise<Row[] | null> = async () => null
 const status = (): Status => ({ ...relay, account: login ? { login } : null })
 g.window = {
@@ -23,14 +24,16 @@ g.window = {
     githubStatus: () => ask(),
     githubLink: async () => status(),
     devices: () => rows(),
-    enrollPoll: async () => null,
+    enrollPoll: () => poll(),
+    enrollBegin: async () => {},
+    enrollStatus: async () => ({ stage: "asking" }),
     signOut: async () => {
       login = null
     },
   },
 }
-const { devices, github, githubGate, refreshGithub } = await import("./account.ts")
-const { linkGithub, signOut } = await import("./account-rare.ts")
+const { devices, enrollAsk, enrollingNow, github, githubGate, refreshGithub } = await import("./account.ts")
+const { enrollBegin, linkGithub, signOut } = await import("./account-rare.ts")
 const { loadUsage, seenUsage } = await import("~/usage/store")
 
 const usageOf = (channels: number): Usage => ({ plan: "free", blocked: false, used: 1, limit: 10, channels, resetsAt: 1, upgradeUrl: null })
@@ -95,6 +98,42 @@ describe("signing out", () => {
     await loading
     await Bun.sleep(0)
     expect([devices.get(), seenUsage()?.channels]).toEqual([null, 1])
+  })
+
+  test("a device request or an error held back until the next account polls never shows", async () => {
+    const wants: EnrollAsk = { id: "ada-phone", label: "ada-phone", os: "iOS", as: "phone", at: 1, stage: "new", fingerprint: null }
+    const ends: ((ok: (r: EnrollAsk | null) => void, no: (e: Error) => void) => void)[] = [(ok) => ok(wants), (_, no) => no(new Error("ada's relay error"))]
+    for (const end of ends) {
+      const held: (() => void)[] = []
+      const shown: unknown[] = []
+      poll = () => new Promise((ok, no) => held.push(() => end(ok, no)))
+      const stop = enrollAsk.subscribe(() => shown.push(enrollAsk.get()))
+      void enrollAsk.check()
+      await Bun.sleep(0)
+      poll = () => new Promise(() => {})
+      login = "ada"
+      await signOut()
+      login = "grace"
+      await linkGithub()
+      void enrollAsk.check()
+      for (const free of held) free()
+      await Bun.sleep(0)
+      expect([enrollAsk.get(), shown]).toEqual([null, []])
+      stop()
+      poll = async () => null
+      enrollAsk.clear()
+      await enrollAsk.check()
+    }
+  })
+
+  test("a request to become one of the account's devices ends too", async () => {
+    await enrollBegin(
+      async () => {},
+      () => {}
+    )
+    expect(enrollingNow()).toEqual({ stage: "asking" })
+    await signOut()
+    expect(enrollingNow()).toBeNull()
   })
 
   test("another account that signs in next shows only its own", async () => {

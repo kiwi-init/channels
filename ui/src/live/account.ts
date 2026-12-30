@@ -58,7 +58,9 @@ export const enrollAsk = (() => {
     for (const l of listeners) l()
   }
   let polling: Promise<void> | null = null
+  let signIn = 0
   const poll = async () => {
+    const mine = signIn
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
@@ -67,10 +69,13 @@ export const enrollAsk = (() => {
       return
     }
     try {
-      set(await b.enrollPoll())
+      const asks = await b.enrollPoll()
+      if (mine !== signIn) return
+      set(asks)
       enrollTrouble.set(null)
     } catch (err) {
-      // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile.
+      // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile. After a sign-out this one's reason is nobody's.
+      if (mine !== signIn) return
       set(null)
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
@@ -80,7 +85,12 @@ export const enrollAsk = (() => {
   // One poll at a time. Asked again while one is out (a focus, an answer), one more follows it, so the answer is fresh,
   // instead of a second chain of polls that never stops.
   const check = (): Promise<void> => {
-    if (!polling) return (polling = poll().finally(() => (polling = null)))
+    if (!polling) {
+      const mine = poll().finally(() => {
+        if (polling === mine) polling = null
+      })
+      return (polling = mine)
+    }
     return (next ??= polling.then(() => {
       next = null
       return check()
@@ -90,6 +100,9 @@ export const enrollAsk = (() => {
     get: () => value,
     check,
     clear: () => {
+      signIn++
+      polling = null
+      next = null
       set(null)
       enrollTrouble.set(null)
       if (started) void check()

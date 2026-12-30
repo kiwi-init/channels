@@ -72,6 +72,7 @@ export interface StartedOver {
 
 export interface DeviceHostDeps {
   relayUrl: () => string;
+  signIn?: () => string;
   token: () => Promise<string | null>;
   person: () => Identity | null;
   who: () => PublicPerson | null;
@@ -143,7 +144,74 @@ interface Heard {
 
 class Beside extends Error {}
 
+type SignedInHost = Omit<DeviceHost, "signInChanged">;
+
+interface SignIn {
+  is: string;
+  host: SignedInHost;
+  check: () => void;
+  end: () => void;
+}
+
+function beginSignIn(deps: DeviceHostDeps): SignIn {
+  const is = deps.signIn?.() ?? "";
+  let ended = false;
+  const check = () => {
+    if (ended || (deps.signIn?.() ?? "") !== is) throw new Error("this app's sign-in changed meanwhile: try again");
+  };
+  const checked = new Proxy(deps, {
+    get(all, name) {
+      check();
+      return Reflect.get(all, name);
+    },
+  });
+  const through = (send: typeof fetch): typeof fetch =>
+    Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        check();
+        const res = await send(input, init);
+        check();
+        return res;
+      },
+      { preconnect: send.preconnect },
+    );
+  return { is, host: signedInHost(checked, through), check, end: () => void (ended = true) };
+}
+
 export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
+  let mine = beginSignIn(deps);
+  const signInChanged = () => {
+    mine.end();
+    mine = beginSignIn(deps);
+  };
+  const run = async <T>(work: (host: SignedInHost) => Promise<T>): Promise<T> => {
+    if ((deps.signIn?.() ?? "") !== mine.is) signInChanged();
+    const { host, check } = mine;
+    const got = await work(host);
+    check();
+    return got;
+  };
+  return {
+    poll: () => run((h) => h.poll()),
+    share: () =>
+      run((h) => h.share()).catch(() => {
+        // The sign-in changed while the list was on its way: the next poll sends it for the new one.
+      }),
+    answer: (id) => run((h) => h.answer(id)),
+    confirm: (id, digits) => run((h) => h.confirm(id, digits)),
+    deny: (id) => run((h) => h.deny(id)),
+    list: () => run((h) => h.list()),
+    forget: (device) => run((h) => h.forget(device)),
+    renew: (device) => run((h) => h.renew(device)),
+    news: () => run((h) => h.news()),
+    startOver: () => run((h) => h.startOver()),
+    cancelStartOver: (id) => run((h) => h.cancelStartOver(id)),
+    addComputer: (m) => run((h) => h.addComputer(m)),
+    signInChanged,
+  };
+}
+
+function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typeof fetch): SignedInHost {
   const now = deps.now ?? Date.now;
   const answered = new Map<string, { nonce: string; tries: number }>();
   let synced: (Session & { relay: string; token: string }) | null = null;
@@ -252,7 +320,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       if (held !== token || deps.relayUrl() !== relay || deps.who()?.pk !== who.pk) throw new Error("this app's sign-in changed meanwhile: try again");
       return held;
     };
-    const client = accountClient(relay, current, device, deps.fetchImpl ?? timedFetch);
+    const client = accountClient(relay, current, device, through(deps.fetchImpl ?? timedFetch));
     const got = await client.kept();
     const kept = got.links as DeviceLink[];
     const theirs = kept.length ? await readDeviceList(kept) : null;
@@ -310,7 +378,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const shareBook = async (s: { device: Identity }): Promise<UnsentList | null> => {
     const list = await honoured(held());
     if (!approvingDevice(list, s.device.pk, now())) return "expired";
-    const client = bookClient(deps.relayUrl(), s.device, list.person, deps.fetchImpl);
+    const client = bookClient(deps.relayUrl(), s.device, list.person, through(deps.fetchImpl ?? fetch));
     if (!shared) {
       const slots = await client.slots().catch((err: unknown) => {
         // A new computer the relay's device list doesn't name yet has no book to read back: the one sent now brings the newer list. A renewed one may have, so it waits.
@@ -496,7 +564,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     if (!s) throw new Error("sign in to cancel the start-over");
     await pressed(s);
     const person = another ? null : deps.person();
-    const client = person ? accountClient(deps.relayUrl(), s.current, person, deps.fetchImpl ?? timedFetch) : s.client;
+    const client = person ? accountClient(deps.relayUrl(), s.current, person, through(deps.fetchImpl ?? timedFetch)) : s.client;
     asked = null;
     await client.cancelFresh(id).finally(() => readStartOver(s, another));
     if (deps.started?.()?.id === id) deps.saveStarted?.(null);
@@ -638,7 +706,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
         channels: deps.channels(),
         ...(cert ? { cert } : {}),
       };
-      const mailbox = await enrollMailbox(deps.relayUrl(), device, { ...e, answer: { ...answer, at: e.answer.at } }, deps.fetchImpl);
+      const mailbox = await enrollMailbox(deps.relayUrl(), device, { ...e, answer: { ...answer, at: e.answer.at } }, through(deps.fetchImpl ?? fetch));
       await mailbox.put("b", grant);
       if (e.ask.as === "computer") deps.computer?.({ label: e.ask.label, os: e.ask.os, machinePk: e.ask.device, machineXpk: e.ask.dxpk, personPk: who.pk, at: now() });
       answered.delete(id);
@@ -701,20 +769,6 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return links;
     },
 
-    signInChanged() {
-      synced = null;
-      removed = null;
-      renewedAt = -Infinity;
-      relayed = { as: "", branches: [] };
-      shared = null;
-      unsent = null;
-      blocked = false;
-      account = null;
-      asked = null;
-      answered.clear();
-      sentAt.clear();
-    },
-
     startOver: () => asPressed(beginStartOver),
 
     cancelStartOver: (id) => asPressed((pressed) => endStartOver(id, pressed)),
@@ -735,6 +789,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
 
 export interface EnrolleeDeps {
   relayUrl: () => string;
+  signIn?: () => string;
   token: () => Promise<string | null>;
   who: () => PublicPerson | null;
   enrolled: (grant: EnrollGrant, device: Identity) => void;
@@ -753,6 +808,7 @@ export interface Enrollee {
 
 interface Asking {
   id: string;
+  signIn: string;
   nonce: string;
   relay: string;
   client: AccountClient;
@@ -765,6 +821,8 @@ const someone = (name: string): string => inlineText(name, 60) || "someone";
 
 export function createEnrollee(deps: EnrolleeDeps): Enrollee {
   let asking: Asking | null = null;
+  const signIn = () => deps.signIn?.() ?? "";
+  const current = (a: Asking) => asking === a && a.signIn === signIn();
 
   const letGo = async () => {
     const a = asking;
@@ -777,24 +835,33 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
   return {
     async begin() {
       if (deps.who()) throw new Error("this app already holds your person");
+      const by = signIn();
       const token = await deps.token();
       if (!token) throw new Error("sign in first, with the account your other computer uses");
       await letGo();
       const relay = deps.relayUrl();
       const device = await withExchangeKey(await generateIdentity(deps.label()));
-      const client = accountClient(relay, async () => (await deps.token()) ?? token, device, deps.fetchImpl);
+      const client = accountClient(relay, async () => (signIn() === by ? ((await deps.token()) ?? token) : token), device, deps.fetchImpl);
       const { ask, nonce } = await askToEnroll(device, { label: deps.label(), os: deps.os(), as: deps.as ?? "desktop" });
       const id = await client.ask(ask);
-      asking = { id, nonce, relay, client, device, seen: null, check: null };
+      if (signIn() !== by) {
+        await client.drop(id).catch(() => {});
+        throw new Error("this app's sign-in changed meanwhile: try again");
+      }
+      asking = { id, signIn: by, nonce, relay, client, device, seen: null, check: null };
     },
 
     async status() {
       const a = asking;
       if (!a) return null;
+      if (!current(a)) {
+        await letGo();
+        return null;
+      }
       if (a.check) return { stage: "check", person: a.check.person };
       if (!a.seen) {
         const e = await a.client.enrollment();
-        if (asking !== a) return null;
+        if (!current(a)) return null;
         if (!e || e.id !== a.id) {
           asking = null;
           return { stage: "gone" };
@@ -806,12 +873,12 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
       const e = a.seen;
       const mailbox = await enrollMailbox(a.relay, a.device, e, deps.fetchImpl);
       let raw = await mailbox.get("b");
-      if (asking !== a) return null;
+      if (!current(a)) return null;
       if (raw === null) {
         const still = await a.client.enrollment();
         if (still?.id === a.id) return { stage: "digits", digits: await enrollDigits(e.ask, e.answer!, a.nonce) };
         raw = await mailbox.get("b");
-        if (asking !== a) return null;
+        if (!current(a)) return null;
         if (raw === null) {
           asking = null;
           return { stage: "gone" };
@@ -820,14 +887,14 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
       const grant = await readEnrollGrant(raw, a.device.pk);
       if (!grant) throw new Error("the grant your other computer sent doesn't hold up");
       const person = { name: someone(grant.person.name), fingerprint: await personFingerprint(grant.person.pk) };
-      if (asking !== a) return null;
+      if (!current(a)) return null;
       a.check = { grant, mailbox, person };
       return { stage: "check", person };
     },
 
     async keep() {
       const a = asking;
-      if (!a?.check) throw new Error("check your person's key before this app keeps it");
+      if (!a?.check || !current(a)) throw new Error("check your person's key before this app keeps it");
       asking = null;
       const { grant, mailbox } = a.check;
       const held = deps.who();
