@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
-import { lockedConfig, type Config } from "./file.ts";
+import { aboutToChange, lastLook, lockedConfig, type Config } from "./file.ts";
 import { home, safe, writePrivate } from "./paths.ts";
 
 const nobody: ReadonlySet<string> = new Set();
@@ -86,6 +86,7 @@ function keepCopies(cfg: Config, { name, pk: mine, key }: Held, from: string): v
     if (places.some((dir) => keysAt(dir).held.some((k) => fits(k) && sameKey(k.key, key)))) continue;
     let free = name;
     let copy = keyPath(free, roomId);
+    lastLook();
     try {
       for (let n = 2; isThere(copy); n++) copy = keyPath((free = `${name.slice(0, 28)}-${n}`), roomId);
       writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n");
@@ -124,6 +125,7 @@ function changeKey(name: string, roomId: string, was: string | null, next: Ident
   const kept = held && next?.pk === held.pk ? part(held.key, "xsk") : "";
   if (kept && kept !== next?.xsk) throw new Error(`another command changed ${name}'s key in this channel meanwhile, so nothing was changed: try again`);
   if (held && cfg) keepCopies(cfg, held, roomId);
+  if (next || held) aboutToChange(path);
   if (next) {
     writePrivate(path, JSON.stringify(next, null, 2) + "\n");
     const saved = heldAt(path);
@@ -151,7 +153,10 @@ export function dropRoomKeys(cfg: Config, roomId: string, closed?: string): void
     return holds(name, { roomId, pk }, owners) ?? [];
   });
   for (const k of checked) keepCopies(cfg, k, roomId);
-  for (const k of checked) rmSync(k.path);
+  for (const k of checked) {
+    aboutToChange(k.path);
+    rmSync(k.path);
+  }
   try {
     rmdirSync(identityDir(roomId));
   } catch {

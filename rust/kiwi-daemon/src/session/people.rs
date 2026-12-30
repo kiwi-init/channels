@@ -331,6 +331,7 @@ fn drop_channel(
     let room = config::channel(cfg, alias)
         .and_then(|c| config::s(c, "roomId"))
         .map(str::to_string);
+    config::last_look()?;
     if let Some(room) = room {
         super::key_files::drop_room_keys(home, cfg, &room)?;
     }
@@ -382,6 +383,7 @@ fn drop_member(
     if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
+    config::last_look()?;
     let stays = key_stays(home, cfg, name, seat)?.is_some();
     if !stays {
         drop_key(home, cfg, name, seat)?;

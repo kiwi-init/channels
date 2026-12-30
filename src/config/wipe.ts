@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
-import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
+import { dropSeats, lastLook, updateConfig, type ChannelConfig, type Config } from "./file.ts";
 import { dropKey, dropRoomKeys, keysIn, keyStays, type SeatKey } from "./identities.ts";
 import { home } from "./paths.ts";
 
@@ -15,6 +15,7 @@ export function entryOf(cfg: Config, alias: string, roomId: string, so: string):
 }
 
 export function dropChannel(cfg: Config, alias: string, roomId: string, closed?: string): void {
+  lastLook();
   dropRoomKeys(cfg, roomId, closed);
   dropEntry(cfg, alias);
 }
@@ -45,6 +46,7 @@ export function wipeChannel(alias: string, roomId: string): boolean {
 export function dropMember(cfg: Config, alias: string, name: string, seat: SeatKey): boolean {
   const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
   if (seat.pk === c.ownerPk) throw new Error(`${name}'s key owns "${alias}", so nothing was forgotten`);
+  lastLook();
   const stays = keyStays(cfg, name, seat);
   if (!stays) dropKey(cfg, name, seat);
   rmSync(cursorPath(alias, name), { force: true });
