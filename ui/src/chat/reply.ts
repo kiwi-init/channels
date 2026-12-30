@@ -7,10 +7,19 @@ export type Quoting = { kind: "message"; to: Message; excerpt: string | null } |
 
 export interface Replying {
   quoting: Quoting | null
+  chosen: object | null
   set: (quoting: Quoting | null) => void
 }
 
 export const replyTo = (to: Message, excerpt: string | null = null): Quoting => ({ kind: "message", to, excerpt })
+
+const met = new WeakSet<object>()
+
+export function justChosen(chosen: object | null): boolean {
+  if (!chosen || met.has(chosen)) return false
+  met.add(chosen)
+  return true
+}
 
 export const ReplyContext = createContext<Replying | null>(null)
 

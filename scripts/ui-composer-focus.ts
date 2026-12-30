@@ -297,6 +297,17 @@ try {
   await tap.locator(".panel .compose-reply").waitFor();
   await settle(tap);
   expect(await inReplies(tap), "with a coarse pointer, Reply on a message there puts the cursor in the reply panel's box");
+  await tap.locator(".panel-head").getByRole("button", { name: "Close", exact: true }).tap();
+  await tap.locator(".panel").waitFor({ state: "detached" });
+  await tap.locator(".v2-main .msg-thread").first().tap();
+  await tap.locator(".panel .compose-reply").waitFor();
+  await settle(tap);
+  now = await focus(tap);
+  expect(now.tag !== "TEXTAREA", `opening those replies again, with the reply still waiting there, doesn't (focus on ${now.tag} ${now.label})`);
+  await tap.locator(".panel .thread-root .msg-body").click({ button: "right" });
+  await tap.getByRole("menuitem", { name: "Reply", exact: true }).tap();
+  await settle(tap);
+  expect(await inReplies(tap), "and choosing Reply again does");
   await touch.close();
 } finally {
   await browser.close();

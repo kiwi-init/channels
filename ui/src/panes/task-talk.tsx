@@ -31,7 +31,10 @@ export function TaskTalk({ channel, task, more, children }: { channel: Channel; 
   const where = `${channel.code}\n${id}`
   const [reply, setReply] = useState<{ where: string; quoting: Quoting } | null>(null)
   if (reply && reply.where !== where) setReply(null)
-  const replying = useMemo((): Replying => ({ quoting: reply?.where === where ? reply.quoting : null, set: (quoting) => setReply(quoting ? { where, quoting } : null) }), [reply, where])
+  const replying = useMemo(
+    (): Replying => ({ quoting: reply?.where === where ? reply.quoting : null, chosen: reply?.where === where ? reply : null, set: (quoting) => setReply(quoting ? { where, quoting } : null) }),
+    [reply, where]
+  )
   const quoteMessage = useCallback(
     (seq: number, excerpt: string) => {
       const m = talk.find((x) => x.seq === seq)
