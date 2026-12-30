@@ -459,6 +459,23 @@ describe("a channel store", () => {
     close();
   });
 
+  test("a channel left before anything was read is not ready when it is opened again", async () => {
+    const away = relay(0, { answers: { head: () => new Promise(() => {}), members: () => new Promise(() => {}) } });
+    const first = new ChannelStore(member, undefined, { link: away.link, lend: away.lend });
+    const leave = opening(first);
+    expect(first.handle.value.ready).toBe(false);
+    leave();
+    const again = relay(1);
+    const store = new ChannelStore(member, undefined, { link: again.link, lend: again.lend });
+    expect(store.handle.value.ready).toBe(false);
+    const close = opening(store);
+    await until(() => store.handle.value.ready);
+    expect(store.handle.value.caughtUp).toBe(false);
+    again.say({ _tag: "Message", message: msg(1), row: null });
+    await until(() => store.handle.value.caughtUp);
+    close();
+  });
+
   test("the next store for a warm channel takes the folded state as it is: nothing refolds on a switch back (T1788)", async () => {
     const r = relay(0);
     const first = await opened(r);
