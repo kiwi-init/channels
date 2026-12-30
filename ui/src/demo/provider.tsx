@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
@@ -43,6 +43,7 @@ import type {
   AsideChannel,
   GoneChannel,
   Message,
+  OldPrivate,
   Person,
   Prefs,
   Spec,
@@ -170,6 +171,24 @@ const COMPUTER: ThisComputer = {
   pick: true,
   launcher: true,
   run: { at: "idle" },
+}
+
+const OLD_PRIVATE: OldPrivate = {
+  kind: "listed",
+  mark: "demo",
+  cleanup: "finished",
+  copies: [
+    { channel: "kiwi", messages: 12, whole: null, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
+    { channel: null, messages: 3, whole: 120, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 21, 12) },
+  ],
+}
+
+const NO_OLD_PRIVATE: OldPrivate = { kind: "listed", mark: "demo", copies: [], cleanup: "finished" }
+
+function oldPrivateAtFirst(scenario: Scenario): OldPrivate {
+  if (scenario === "old-private-unlisted") return { kind: "unlisted" }
+  if (scenario === "old-private-unfinished") return { kind: "listed", mark: "demo", copies: [], cleanup: "later" }
+  return scenario === "old-private-cut-off" ? { kind: "listed", mark: "demo", copies: [{ channel: "kiwi", messages: 12, whole: null, first: null, last: null }], cleanup: "cut-off" } : OLD_PRIVATE
 }
 
 const FINDINGS: Finding[] = [
@@ -696,6 +715,11 @@ export type Scenario =
   | "list-notes"
   | "link-stuck"
   | "start-blocked"
+  | "old-private-unlisted"
+  | "old-private-deleting"
+  | "old-private-lost"
+  | "old-private-unfinished"
+  | "old-private-cut-off"
   | "start-waiting"
   | "start-asked"
   | "start-asked-lapsed"
@@ -1116,6 +1140,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   const shown = scenario !== "slow-open" || arrived === open ? open : null
 
   const [left, setLeft] = useState(open)
+  const aside = useRef<OldPrivate | null>(oldPrivateAtFirst(scenario))
   if (left !== open) {
     setLeft(open)
     if (tabsDemo(scenario) && open) setState((s) => ({ ...s, tiles: openedTab(s.tiles, open, left) }))
@@ -1810,6 +1835,17 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             400
           )
         ),
+      oldPrivate: () => {
+        const now = aside.current
+        aside.current ??= OLD_PRIVATE
+        return Promise.resolve(now)
+      },
+      deleteOldPrivate: () => {
+        if (scenario === "old-private-deleting") return new Promise(() => {})
+        const lost = scenario === "old-private-lost"
+        aside.current = lost ? null : NO_OLD_PRIVATE
+        return Promise.resolve(lost ? "unknown" : "deleted")
+      },
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
       bringAgentsBack: () => {
         setComputer((c) => ({ ...c, run: { at: "working" } }))

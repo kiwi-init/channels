@@ -29,6 +29,7 @@ export default {
   "live.actions.not.edited": "編集できませんでした",
   "live.actions.not.deleted": "削除できませんでした",
   "live.actions.not.answered": "回答できませんでした",
+  "live.answer.on.its.way": "回答は送信済みです。チャンネルが追いつくとここに表示されます",
   "live.actions.let.in.failed": "参加を許可できませんでした",
   "live.actions.turn.away.failed": "参加を拒否できませんでした",
   "live.actions.not.approved": "承認できませんでした",

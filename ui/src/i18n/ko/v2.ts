@@ -72,6 +72,7 @@ export default {
   "v2.spawn.more": "명령어로…",
   "v2.spawn.as": "{harness}에서 {role} 시작",
   "v2.spawn.failed": "에이전트가 시작되지 않았습니다",
+  "v2.spawn.role.not.set": "{name}이(가) 참여했지만 {role} 역할을 설정하지 못했습니다: {why}. {name}의 메뉴에서 설정하세요",
   "v2.spawn.no.folder": "먼저 새 채널에서 프로젝트 폴더를 고르세요.",
   "v2.role.default": "모든 역할",
   "v2.role.coder": "코더",

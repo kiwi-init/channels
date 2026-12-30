@@ -1010,6 +1010,8 @@ export interface Actions {
   deletePersonality(id: string): void
   setHooks(harness: HookHarness, on: boolean): Promise<void>
   checkComputer(): Promise<Finding[] | null>
+  oldPrivate(): Promise<OldPrivate | null>
+  deleteOldPrivate(mark: string): Promise<OldPrivateGone>
   bringAgentsBack(): Promise<BackRun>
   backChoices(): Promise<UpChoices>
   bringPickedBack(picks: readonly UpPick[]): Promise<BackRun>
@@ -1036,6 +1038,18 @@ export interface Usage {
   billingUrl?: string | null
   people?: { total: number; today: number }
 }
+
+export interface OldPrivateCopy {
+  channel: string | null
+  messages: number
+  whole: number | null
+  first: number | null
+  last: number | null
+}
+
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; cleanup: "finished" | "later" | "cut-off" } | { kind: "unlisted" }
+
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown"
 
 export type Finding = { ok: true; what: string } | { ok: false; what: string; how: string }
 

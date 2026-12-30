@@ -41,3 +41,19 @@ export function quitOnce(steps: QuitSteps): () => boolean {
     return false;
   };
 }
+
+export async function endAfterFailure(steps: { say(): void; end(): Promise<void>; log(error: unknown): void; exit(): void }): Promise<void> {
+  try {
+    steps.say();
+  } catch (e) {
+    // The app still ends when the message can't be shown; the log has the error itself.
+    steps.log(e);
+  }
+  try {
+    await steps.end();
+  } catch (e) {
+    // Whatever was still being opened has ended with an error, so nothing is left to wait for.
+    steps.log(e);
+  }
+  steps.exit();
+}

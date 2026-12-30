@@ -14,13 +14,21 @@ const real = (path: string): string => {
   }
 };
 
-const personal = (): string[] => [".kiwi", ".channels"].map((dir) => real(join(userInfo().homedir, dir)));
+export const PERSON_ENV = "KIWI_TEST_PERSON_HOME";
+
+export function notePerson(): void {
+  process.env[PERSON_ENV] = userInfo().homedir;
+}
+
+const person = (): string => process.env[PERSON_ENV] || userInfo().homedir;
+
+const personal = (): string[] => [".kiwi", ".channels"].map((dir) => real(join(person(), dir)));
 
 export function ownHome(env: Env): Env {
   const home = env["KIWI_HOME"] || env["CHANNELS_HOME"];
   if (!home || !isAbsolute(home)) throw new Error(`a test that runs Kiwi names its scratch home in KIWI_HOME, as a whole path${home ? `, not ${home}` : ""}`);
   if (personal().includes(real(home))) throw new Error(`a test may not run Kiwi in ${home}, this person's own home: give it a scratch KIWI_HOME`);
-  return { ...env, KIWI_HOME: home, CHANNELS_HOME: home };
+  return { ...env, KIWI_HOME: home, CHANNELS_HOME: home, [PERSON_ENV]: person() };
 }
 
 export const runsKiwi = (cmd: readonly string[]): boolean =>

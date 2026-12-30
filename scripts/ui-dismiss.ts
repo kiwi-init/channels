@@ -349,6 +349,7 @@ async function signOut(page: Page): Promise<void> {
   await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("button, a")].find((b) => b.textContent?.trim() === "Sign out" && !b.closest("dialog")));
   await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((b) => b.textContent?.trim() === "Sign out"));
   await page.locator(".rail").waitFor({ state: "detached", timeout: 10_000 });
+  await page.locator(".set").waitFor({ timeout: 10_000 });
 }
 
 async function driveField(page: Page): Promise<Popover> {
@@ -456,7 +457,7 @@ const SPECS: Spec[] = [
       act: (page) => page.locator(".rail .tile").nth(1).hover(),
       observe: (page) => page.evaluate(() => document.querySelector(".rail-hint")?.textContent ?? "no hint"),
     },
-    unmount: { name: "signing out", act: signOut, observe: view },
+    unmount: { name: "signing out, and the demo naming you again", act: signOut, observe: view },
   },
   { name: "rail folder menu", shot: "rail-folder", popover: "[role=menu].is-at-pointer", toggle: ".rail-folder", open: openFolderMenu },
 ];

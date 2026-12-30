@@ -459,6 +459,7 @@ impl Session {
     }
 
     async fn replay_private(&mut self, store: &Store, now: i64) {
+        self.aside = self.aside && store.log_aside(&self.room()).unwrap_or(true);
         if self.replayed || !(self.aside || self.covers_sealed()) {
             return;
         }
@@ -2810,6 +2811,21 @@ pub(crate) mod tests {
             }
             let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
             assert!(aside.contains(PRIVATE_ASK));
+
+            let mut open = r.session(&r.inside);
+            open.state(&store, 50_000).await.unwrap();
+            let before = store.log_read(&open.home, "ROOM").unwrap();
+            let mark = store.copies(&open.home).unwrap().mark;
+            assert_eq!(
+                store.delete_copies(&open.home, &mark).unwrap(),
+                crate::session::cache::Gone::Deleted { left: false }
+            );
+            open.look_again();
+            let view = open.state(&store, 50_000).await.unwrap();
+            clean(&view);
+            assert_ne!(open.missing_private(), Some(PRIVATE_KEPT));
+            assert_eq!(store.log_read(&open.home, "ROOM").unwrap(), before);
+            assert!(store.doc("log-aside", "ROOM").unwrap().is_none());
             r.server.abort();
         }
     }
