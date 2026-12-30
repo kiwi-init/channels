@@ -1,20 +1,51 @@
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::watch;
+use tokio::time::{Instant, timeout_at};
 
-const TRIMS_WITHIN: Duration = Duration::from_secs(5);
+pub(super) const WAITS: Duration = Duration::from_secs(5);
+const SILENT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Step {
+enum Step {
     Runs,
+    Saved,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum End {
     Saved,
     Failed,
     OnlyMine,
 }
 
+#[derive(Clone)]
+struct Heard(Arc<Mutex<Instant>>);
+
+impl Heard {
+    fn now() -> Heard {
+        Heard(Arc::new(Mutex::new(Instant::now())))
+    }
+
+    fn at(&self) -> MutexGuard<'_, Instant> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn silent(&self) -> bool {
+        self.at().elapsed() >= SILENT
+    }
+}
+
+#[derive(Clone)]
+struct Running {
+    step: watch::Receiver<Step>,
+    heard: Heard,
+}
+
 #[derive(Default)]
 struct Now {
-    step: Option<watch::Receiver<Step>>,
+    running: Option<Running>,
     saved: bool,
 }
 
@@ -25,13 +56,29 @@ pub(super) struct Turns {
 
 pub(super) struct Turn {
     tells: watch::Sender<Step>,
+    heard: Heard,
 }
 
 pub(super) enum Place {
     First { turn: Turn, saved_before: bool },
     Saved,
     Failed,
-    Alone,
+    Late { saved: bool },
+}
+
+impl Turn {
+    pub(super) fn heard(&self) {
+        *self.heard.at() = Instant::now();
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let runs = *self.tells.borrow() == Step::Runs;
+        if runs && self.heard.silent() {
+            self.tells.send_replace(Step::Failed);
+        }
+    }
 }
 
 impl Turns {
@@ -39,110 +86,177 @@ impl Turns {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn join(&self) -> Result<watch::Receiver<Step>, Place> {
+    fn join(&self) -> Result<Running, Place> {
         let mut now = self.now();
-        if let Some(step) = now.step.as_ref().filter(|s| s.has_changed().is_ok()) {
-            return Ok(step.clone());
+        let running = now.running.as_ref();
+        if let Some(running) = running.filter(|r| r.step.has_changed().is_ok()) {
+            return Ok(running.clone());
         }
         let (tells, step) = watch::channel(Step::Runs);
-        now.step = Some(step);
+        let heard = Heard::now();
+        now.running = Some(Running {
+            step,
+            heard: heard.clone(),
+        });
         Err(Place::First {
-            turn: Turn { tells },
+            turn: Turn { tells, heard },
             saved_before: now.saved,
         })
     }
 
-    pub(super) async fn place(&self) -> Place {
+    pub(super) async fn place(&self, until: Instant) -> Place {
         loop {
-            let mut step = match self.join() {
-                Ok(step) => step,
+            let Running { mut step, heard } = match self.join() {
+                Ok(running) => running,
                 Err(first) => return first,
             };
-            let ended = step.wait_for(|s| *s != Step::Runs).await.map(|s| *s);
+            let ended = timeout_at(until, step.wait_for(|s| *s != Step::Runs)).await;
+            let ended = ended.map(|step| step.map(|s| *s));
             match ended {
-                Ok(Step::Saved) => {
+                Ok(Ok(Step::Saved)) => {
                     let gone = async { while step.changed().await.is_ok() {} };
-                    let _ = tokio::time::timeout(TRIMS_WITHIN, gone).await;
+                    let _ = timeout_at(until, gone).await;
                     return Place::Saved;
                 }
-                Ok(Step::Failed) => return Place::Failed,
-                Ok(Step::OnlyMine) => return Place::Alone,
-                Ok(Step::Runs) | Err(_) => {}
+                Ok(Ok(Step::Failed)) => return Place::Failed,
+                Ok(Ok(Step::Runs) | Err(_)) => {}
+                Err(_) => {
+                    let saved = self.now().saved;
+                    return match !saved && heard.silent() {
+                        true => Place::Failed,
+                        false => Place::Late { saved },
+                    };
+                }
             }
         }
     }
 
-    pub(super) fn end(&self, turn: Turn, step: Step) -> Option<Turn> {
-        self.now().saved |= step == Step::Saved;
-        turn.tells.send_replace(step);
-        (step == Step::Saved).then_some(turn)
+    pub(super) fn end(&self, turn: Option<Turn>, end: End) -> Option<Turn> {
+        let Some(turn) = turn else {
+            if end == End::Saved {
+                let mut now = self.now();
+                now.saved = true;
+                now.running = None;
+            }
+            return None;
+        };
+        match end {
+            End::Saved => {
+                self.now().saved = true;
+                turn.tells.send_replace(Step::Saved);
+                return Some(turn);
+            }
+            End::Failed => {
+                turn.tells.send_replace(Step::Failed);
+            }
+            End::OnlyMine => turn.heard(),
+        }
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::task::Poll;
 
     async fn first(turns: &Turns) -> Turn {
-        match turns.place().await {
+        match turns.place(Instant::now() + WAITS).await {
             Place::First { turn, .. } => turn,
             _ => panic!("somebody else is first"),
         }
     }
 
-    fn waits(turns: &Arc<Turns>) -> tokio::task::JoinHandle<Place> {
-        let turns = turns.clone();
-        tokio::spawn(async move { turns.place().await })
+    fn name(place: &Place) -> &'static str {
+        match place {
+            Place::First { .. } => "first",
+            Place::Saved => "saved",
+            Place::Failed => "failed",
+            Place::Late { saved: true } => "late, saved",
+            Place::Late { saved: false } => "late",
+        }
+    }
+
+    async fn while_waiting(turns: &Turns, then: impl FnOnce()) -> (Place, Duration) {
+        let began = Instant::now();
+        let mut waits = Box::pin(turns.place(began + WAITS));
+        let polled = std::future::poll_fn(|cx| Poll::Ready(waits.as_mut().poll(cx).is_pending()));
+        assert!(polled.await);
+        then();
+        let place = waits.await;
+        (place, began.elapsed())
     }
 
     #[tokio::test(start_paused = true)]
-    async fn everyone_waiting_gets_the_end_of_the_one_download() {
-        for (step, told) in [
-            (Step::Saved, "saved"),
-            (Step::Failed, "failed"),
-            (Step::OnlyMine, "alone"),
+    async fn the_one_who_waits_gets_the_end_of_the_download() {
+        for (end, told) in [
+            (End::Saved, "saved"),
+            (End::Failed, "failed"),
+            (End::OnlyMine, "first"),
         ] {
-            let turns = Arc::new(Turns::default());
+            let turns = Turns::default();
             let turn = first(&turns).await;
-            let waiting = [waits(&turns), waits(&turns)];
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            assert!(waiting.iter().all(|w| !w.is_finished()));
-            drop(turns.end(turn, step));
-            for w in waiting {
-                let place = match w.await.unwrap() {
-                    Place::First { .. } => "first",
-                    Place::Saved => "saved",
-                    Place::Failed => "failed",
-                    Place::Alone => "alone",
-                };
-                assert_eq!(place, told);
-            }
-            match turns.place().await {
-                Place::First { saved_before, .. } => assert_eq!(saved_before, told == "saved"),
+            let ends = || drop(turns.end(Some(turn), end));
+            let (place, took) = while_waiting(&turns, ends).await;
+            assert_eq!((name(&place), took), (told, Duration::ZERO));
+            drop(place);
+            match turns.place(Instant::now() + WAITS).await {
+                Place::First { saved_before, .. } => assert_eq!(saved_before, end == End::Saved),
                 _ => panic!("the ended turn still counts"),
             }
         }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_next_one_takes_the_place_of_one_that_was_stopped() {
-        let turns = Arc::new(Turns::default());
-        let turn = first(&turns).await;
-        let waiting = waits(&turns);
-        tokio::task::yield_now().await;
-        drop(turn);
-        assert!(matches!(waiting.await.unwrap(), Place::First { .. }));
+    async fn a_stopped_download_is_taken_over_unless_the_relay_was_silent() {
+        for (silent, told) in [(Duration::from_secs(1), "first"), (SILENT, "failed")] {
+            let turns = Turns::default();
+            let turn = first(&turns).await;
+            tokio::time::advance(silent).await;
+            let (place, took) = while_waiting(&turns, || drop(turn)).await;
+            assert_eq!((name(&place), took), (told, Duration::ZERO));
+        }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn after_the_save_nobody_waits_long_for_the_trim() {
-        let turns = Arc::new(Turns::default());
+    async fn nobody_waits_longer_than_the_limit() {
+        let turns = Turns::default();
         let turn = first(&turns).await;
-        let turn = turns.end(turn, Step::Saved);
-        let began = tokio::time::Instant::now();
-        assert!(matches!(turns.place().await, Place::Saved));
-        assert_eq!(began.elapsed(), TRIMS_WITHIN);
+        let (place, took) = while_waiting(&turns, || {}).await;
+        assert_eq!((name(&place), took), ("failed", WAITS));
+
+        let answers = async {
+            loop {
+                turn.heard();
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        };
+        let (place, took) = tokio::select! {
+            waited = while_waiting(&turns, || {}) => waited,
+            () = answers => unreachable!(),
+        };
+        assert_eq!((name(&place), took), ("late", WAITS));
+
+        let another = || assert!(turns.end(None, End::Saved).is_none());
+        let (place, took) = while_waiting(&turns, another).await;
+        assert_eq!((name(&place), took), ("late, saved", WAITS));
+        let place = turns.place(Instant::now()).await;
+        assert!(matches!(
+            place,
+            Place::First {
+                saved_before: true,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_the_save_the_trim_is_waited_for_within_the_same_limit() {
+        let turns = Turns::default();
+        let turn = first(&turns).await;
+        let turn = turns.end(Some(turn), End::Saved);
+        let (place, took) = while_waiting(&turns, || {}).await;
+        assert_eq!((name(&place), took), ("saved", WAITS));
         drop(turn);
     }
 }
