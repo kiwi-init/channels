@@ -662,17 +662,21 @@ mod tests {
     fn under_kiwi_up_only_the_seats_of_that_launch_count() {
         let (mine, other) = (key_of("t"), key_of("other"));
         let folders = |session: &str| {
+            let below = format!("$W{}child", std::path::MAIN_SEPARATOR);
             let t = T::new(json!({
                 "channels": { "main": { "code": "mc2-x" } },
                 "bindings": {
                     "$W": [{ "alias": "main", "as": "wren", "harness": "claude", "session": session, "pid": 100, "started": "s100", "upKey": mine, "at": 1 }],
-                    "$W/child": [{ "alias": "main", "as": "ash", "harness": "claude", "session": "gone", "pid": GONE, "started": "x", "upKey": other, "at": 1 }]
+                    below: [{ "alias": "main", "as": "ash", "harness": "claude", "session": "gone", "pid": GONE, "started": "x", "upKey": other, "at": 1 }]
                 }
             }));
             std::fs::create_dir(std::path::Path::new(&t.w()).join("child")).unwrap();
             t
         };
-        let child = |t: &T| format!("{}/child", t.w());
+        let child = |t: &T| {
+            let below = std::path::Path::new(&t.w()).join("child");
+            below.to_string_lossy().into_owned()
+        };
         let join = |t: &T, named: Option<&str>| {
             t.run(5_000, vec![], |c| {
                 rejoin_seat(c, &child(t), "main", named, &claude("new"))
