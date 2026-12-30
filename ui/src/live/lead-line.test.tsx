@@ -399,7 +399,7 @@ describe("a reply to a message that isn't in the channel yet, while the orchestr
 
   test("stays when the channel closes while it is in line behind another message", async () => {
     const d = daemon()
-    let through = (_: number) => {}
+    let through = (seq: number) => void seq
     const ch = await opened(() => new Promise<number>((r) => (through = r)))
     await ch.say("ship it")
     const id = d.sends[0]!.id
