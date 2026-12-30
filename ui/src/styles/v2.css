@@ -1809,6 +1809,18 @@ button.v2-step-line:hover,
   animation: v2-pop var(--quick);
 }
 
+.v2-crashed {
+  position: relative;
+  width: min(26rem, calc(100vw - 32px));
+}
+
+.v2-crashed > .v2-glyph-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+}
+
 .v2-new-form {
   display: contents;
 }
