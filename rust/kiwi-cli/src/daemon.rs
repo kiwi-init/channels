@@ -364,6 +364,7 @@ fn didnt_start(home: &Path) -> Error {
         ),
         fix: Some("channels daemon run".into()),
         exit: Some(5),
+        ask: None,
     }
 }
 

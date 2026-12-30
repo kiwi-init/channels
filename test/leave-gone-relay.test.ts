@@ -121,9 +121,9 @@ beforeAll(async () => {
   const codeOf = async (relay: string, name: string) => /join code: (\S+)/.exec(await ok(relay, owner, "create", name, "--as", "lead", "--open"))?.[1] ?? "";
   const first = await codeOf(gone.url, "away");
   const second = await codeOf(kept.url, "near");
-  for (const name of ["ann", "bob", "cat"]) await admit(gone.url, "away", first, name);
+  for (const name of ["ann", "bob", "cat", "ivy", "joy", "kim"]) await admit(gone.url, "away", first, name);
   await admit(gone.url, "away", first, "eve", single);
-  await admit(kept.url, "near", second, "dan");
+  for (const name of ["dan", "gil"]) await admit(kept.url, "near", second, name);
   tap = await tapped(kept.server.port!);
   await admit(tap.url, "near", second, "fay", single);
   await ok(kept.url, agent, "-c", "near", "--as", "dan", "send", "hello");
@@ -136,23 +136,61 @@ afterAll(() => {
   for (const d of made) rmSync(d, { recursive: true, force: true });
 });
 
+test("an agent whose key owns another channel leaves, and is told that the key stays", async () => {
+  const path = join(agent, "config.json");
+  const { roomId } = config().channels["near"]!;
+  const key = JSON.parse(readFileSync(join(agent, "identities", roomId, "gil.json"), "utf8")) as { pk: string };
+  const cfg = JSON.parse(readFileSync(path, "utf8")) as object;
+  writeFileSync(path, JSON.stringify({ ...cfg, aside: { mine: { ...config().channels["near"], roomId: "another-room", ownerPk: key.pk } } }));
+  expect(await ok(kept.url, agent, "-c", "near", "--as", "gil", "leave")).toContain('gil left "near"; its key stays on this computer, because another channel uses it');
+  expect(existsSync(join(agent, "identities", roomId, "gil.json"))).toBe(false);
+  expect(JSON.parse(readFileSync(join(agent, "identities", "another-room", "gil.json"), "utf8"))).toEqual(key);
+});
+
 test("with its relay up, leave --here is an ordinary leave", async () => {
   expect(await ok(gone.url, agent, "-c", "away", "--as", "cat", "leave", "--here")).toContain('cat left "away"; its key is gone from this machine');
   expect(await ok(gone.url, owner, "-c", "away", "--as", "lead", "status", "--all")).toMatch(/left or removed: .*cat/);
 });
 
-test("a key that can't be read may be somebody's, so neither way of leaving deletes anything", async () => {
-  const torn = join(agent, "identities", config().channels["away"]!.roomId, "torn.json");
+test("a key file that can't be read may be the owner's, so it and the channel stay, and the member still leaves", async () => {
+  const dir = join(agent, "identities", config().channels["away"]!.roomId);
+  const torn = join(dir, "torn.json");
   writeFileSync(torn, "{");
-  const before = channelHere("away");
-  for (const here of [[], ["--here"]]) {
-    const r = await run(gone.url, agent, "-c", "away", "--as", "ann", "leave", ...here);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain(torn);
-    expect(r.err).toContain("so nothing was forgotten");
-    expect(channelHere("away")).toEqual(before);
-  }
+  const said = await ok(gone.url, agent, "-c", "away", "--as", "ivy", "leave");
+  expect(said).toContain('ivy left "away"; its key is gone from this machine');
+  expect(said).toContain(`"away" and its messages stay on this computer, because ${torn} can't be read and may be its owner's key`);
+  expect([existsSync(torn), existsSync(join(dir, "ivy.json"))]).toEqual([true, false]);
+  expect(Object.keys(config().channels)).toContain("away");
   rmSync(torn);
+});
+
+test("a leave the relay took says what stayed on this computer, and why", async () => {
+  const path = join(agent, "config.json");
+  const { roomId } = config().channels["away"]!;
+  const before = readFileSync(path, "utf8");
+  const keyFile = (name: string) => join(agent, "identities", roomId, `${name}.json`);
+  const leave = async (name: string, mine: unknown) => {
+    writeFileSync(path, JSON.stringify({ ...(JSON.parse(before) as object), aside: { mine } }));
+    const r = await run(gone.url, agent, "-c", "away", "--as", name, "leave");
+    expect(existsSync(keyFile(name))).toBe(true);
+    expect(await ok(gone.url, owner, "-c", "away", "--as", "lead", "status", "--all")).toMatch(new RegExp(`left or removed: .*${name}`));
+    return r;
+  };
+
+  const odd = await leave("joy", "torn");
+  expect(odd.code).toBe(0);
+  expect(odd.out).toContain(`joy left "away"; its key stays in ${keyFile("joy")}, because the entry "mine" in config.json can't be read and may need it`);
+
+  const { pk } = JSON.parse(readFileSync(keyFile("kim"), "utf8")) as { pk: string };
+  const blocked = join(agent, "identities", "blocked-room");
+  writeFileSync(blocked, "a file where a folder belongs");
+  const stuck = await leave("kim", { ...config().channels["away"], roomId: "blocked-room", ownerPk: pk });
+  expect(stuck.code).toBe(1);
+  expect(stuck.err).toContain("kim left \"away\" on the relay, but something stayed on this computer: couldn't copy kim's key for the channel it owns to");
+  expect(stuck.err).not.toContain("nothing was");
+
+  for (const f of [blocked, keyFile("joy"), keyFile("kim")]) rmSync(f);
+  writeFileSync(path, before);
 });
 
 test("with its relay gone, a channel is forgotten only when asked, one agent at a time, and nothing else is touched", async () => {

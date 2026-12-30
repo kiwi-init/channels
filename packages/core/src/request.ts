@@ -4,7 +4,7 @@ import { inlineText } from "./membership.ts";
 import { ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
 import { rootOf } from "./room-rules.ts";
-import { messageSentTo } from "./state/rooms.ts";
+import { messageSentTo, OUTSIDE_ROOM } from "./state/rooms.ts";
 
 const UNDER_NAMED = 8;
 const CUT_MIN = 80;
@@ -89,7 +89,7 @@ export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, mess
 function headOf(w: PersonWords, what: string, state: ChannelState, me: string, now: number, mc: string): string {
   switch (w.kind) {
     case "outside":
-      return `${what}#${w.seq} is from a room you are not in`;
+      return `${what}#${w.seq} is ${OUTSIDE_ROOM}`;
     case "closed":
       return `${what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
     case "deleted":

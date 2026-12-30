@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
@@ -22,6 +22,7 @@ import { withTheirs } from "~/demo/theirs"
 import { withDepartedDms } from "./departed-dms.ts"
 import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
+import { numberedDemo, withNumbered } from "~/demo/numbered"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
@@ -361,6 +362,11 @@ function withStoppedLead(c: Channel): Channel {
 
 function withoutLead(c: Channel, youOwn: boolean): Channel {
   return { ...c, lead: undefined, youOwn, people: c.people.map((p) => (p.role === "lead" ? { ...p, role: undefined } : p)) }
+}
+
+function holding<T>(first: T): { get: () => T; put: (next: T) => void } {
+  let kept = first
+  return { get: () => kept, put: (next) => void (kept = next) }
 }
 
 function underTheRule<C extends Channel>(c: C): C {
@@ -760,6 +766,7 @@ export type Scenario =
   | "home-calm"
   | "departed-dms"
   | "departed-reviewer"
+  | "numbered"
   | "departed-reviewer-readonly"
 
 function withReviewReset(c: Channel): Channel {
@@ -963,6 +970,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
+  if (scenario === "numbered") channels.set("kiwi", { ...withNumbered(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario !== "no-lead" && scenario !== "no-lead-member" && scenario !== "no-rule") for (const [code, c] of channels) channels.set(code, underTheRule(c))
   if (scenario === "updates")
     return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
@@ -1142,7 +1150,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   const shown = scenario !== "slow-open" || arrived === open ? open : null
 
   const [left, setLeft] = useState(open)
-  const aside = useRef<OldPrivate | null>(oldPrivateAtFirst(scenario))
+  const [aside] = useState(() => holding<OldPrivate | null>(oldPrivateAtFirst(scenario)))
   if (left !== open) {
     setLeft(open)
     if (tabsDemo(scenario) && open) setState((s) => ({ ...s, tiles: openedTab(s.tiles, open, left) }))
@@ -1201,6 +1209,12 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     []
   )
 
+  const numbered = useMemo(
+    () => (scenario === "numbered" ? numberedDemo((change) => setState((s) => ({ ...s, channels: new Map([...s.channels].map(([code, c]) => [code, code === "kiwi" ? change(c) : c])) }))) : null),
+    [scenario]
+  )
+  useEffect(() => numbered?.start(), [numbered])
+
   const actions = useMemo((): Actions => {
     const edit = (code: string, f: (c: Channel, seq: number) => Channel) =>
       setState((s) => {
@@ -1210,25 +1224,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         channels.set(code, f(c, s.seq + 1))
         return { ...s, channels, seq: s.seq + 1 }
       })
-    const approveTask: Actions["approveTask"] = (code, id, approve, why) =>
-      edit(code, (c) => ({
-        ...c,
-        asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
-        tasks: c.tasks.map((t) =>
-          t.id === id
-            ? {
-                ...t,
-                status: approve ? "done" : "doing",
-                youReview: undefined,
-                notes: why ? [...t.notes, { by: c.you, at: Date.now(), text: wrote(why) }] : t.notes,
-                rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, judge: c.you, result: approve ? "approved" : "rejected", at: Date.now() } : r)),
-              }
-            : t
-        ),
-      }))
     const editTask = (code: string, id: number, f: (t: Task) => Task) => edit(code, (c) => ({ ...c, tasks: c.tasks.map((t) => (t.id === id ? f(t) : t)) }))
+    const went = (done: void): boolean => done === undefined
     const post = (c: Channel, seq: number, m: Omit<Message, "seq" | "at">): Channel => ({ ...c, messages: [...c.messages, { ...m, seq, at: Date.now() }] })
-    return {
+    const built: Actions = {
       send: (code, where, text, opts) => {
         let sent = 0
         edit(code, (c, seq) => {
@@ -1365,19 +1364,41 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           }
         }),
       endStep: (code, id, step) =>
-        edit(code, (c) => ({
-          ...c,
-          tasks: c.tasks.map((task) => {
-            if (task.id !== id || !task.steps) return task
-            const at = task.steps.findIndex((s) => s.id === step)
-            const steps = task.steps.map((s, i): TaskStep =>
-              i === at ? { id: s.id, words: s.words, ...(s.by ? { by: s.by } : {}), state: "done" } : i === at + 1 ? { ...s, state: "current", ...(s.by === c.you ? { yours: true as const } : {}) } : s
-            )
-            return steps.every((s) => s.state === "done" || s.state === "skipped") ? { ...task, steps, status: "done" as const, mover: undefined, quiet: undefined } : { ...task, steps }
-          }),
-        })),
-      approveTask,
-      approveSeen: (code, id) => approveTask(code, id, true),
+        went(
+          edit(code, (c) => ({
+            ...c,
+            tasks: c.tasks.map((task) => {
+              if (task.id !== id || !task.steps) return task
+              const at = task.steps.findIndex((s) => s.id === step)
+              const steps = task.steps.map((s, i): TaskStep =>
+                i === at
+                  ? { id: s.id, words: s.words, ...(s.by ? { by: s.by } : {}), state: "done" }
+                  : i === at + 1
+                    ? { ...s, state: "current", ...(s.by === c.you ? { yours: true as const } : {}) }
+                    : s
+              )
+              return steps.every((s) => s.state === "done" || s.state === "skipped") ? { ...task, steps, status: "done" as const, mover: undefined, quiet: undefined } : { ...task, steps }
+            }),
+          }))
+        ),
+      approveTask: (code, id, approve, _on, why) =>
+        went(
+          edit(code, (c) => ({
+            ...c,
+            asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
+            tasks: c.tasks.map((t) =>
+              t.id === id
+                ? {
+                    ...t,
+                    status: approve ? "done" : "doing",
+                    youReview: undefined,
+                    notes: why ? [...t.notes, { by: c.you, at: Date.now(), text: wrote(why) }] : t.notes,
+                    rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, judge: c.you, result: approve ? "approved" : "rejected", at: Date.now() } : r)),
+                  }
+                : t
+            ),
+          }))
+        ),
       addTask: (code, ask, title) =>
         edit(code, (c) => {
           const id = Math.max(0, ...c.tasks.map((t) => t.id)) + 1
@@ -1402,7 +1423,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           }
         }),
       setSpecsOnly: (code, on) => edit(code, (c) => ({ ...c, specsOnly: on ? (true as const) : undefined })),
-      setTaskStatus: (code, id, status) => editTask(code, id, (t) => ({ ...t, status, updatedAt: Date.now() })),
+      finishTask: (code, id) => went(editTask(code, id, (t) => ({ ...t, status: "done", updatedAt: Date.now() }))),
+      reopenTask: (code, id) => editTask(code, id, (t) => ({ ...t, status: "todo", updatedAt: Date.now() })),
       editTask: (code, id, change) =>
         editTask(code, id, (t) => ({
           ...t,
@@ -1410,29 +1432,33 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           ...(change.detail !== undefined ? { detail: change.detail.trim() ? wrote(change.detail.trim()) : undefined } : {}),
           updatedAt: Date.now(),
         })),
-      deleteTask: (code, id) => edit(code, (c) => ({ ...c, tasks: c.tasks.filter((t) => t.id !== id) })),
+      deleteTask: (code, id) => went(edit(code, (c) => ({ ...c, tasks: c.tasks.filter((t) => t.id !== id) }))),
       closeTask: (code, id, why) =>
-        edit(code, (c) => ({
-          ...c,
-          tasks: c.tasks.map((t) => (t.id === id ? { ...t, status: "done", closedWith: wrote(why), updatedAt: Date.now() } : t)),
-        })),
+        went(
+          edit(code, (c) => ({
+            ...c,
+            tasks: c.tasks.map((t) => (t.id === id ? { ...t, status: "done", closedWith: wrote(why), updatedAt: Date.now() } : t)),
+          }))
+        ),
       cancelTask: (code, id, why) =>
-        edit(code, (c, seq) => ({
-          ...c,
-          tasks: c.tasks.map((t) =>
-            t.id === id
-              ? {
-                  ...t,
-                  status: "done",
-                  cancelled: true,
-                  youReview: undefined,
-                  rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, result: "withdrawn" } : r)),
-                  updatedAt: Date.now(),
-                  history: [...t.history, { seq, by: c.you, at: Date.now(), what: "cancelled", note: wrote(why) }],
-                }
-              : t
-          ),
-        })),
+        went(
+          edit(code, (c, seq) => ({
+            ...c,
+            tasks: c.tasks.map((t) =>
+              t.id === id
+                ? {
+                    ...t,
+                    status: "done",
+                    cancelled: true,
+                    youReview: undefined,
+                    rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, result: "withdrawn" } : r)),
+                    updatedAt: Date.now(),
+                    history: [...t.history, { seq, by: c.you, at: Date.now(), what: "cancelled", note: wrote(why) }],
+                  }
+                : t
+            ),
+          }))
+        ),
       assignTask: (code, id, to, why) =>
         edit(code, (c, seq) => ({
           ...c,
@@ -1857,14 +1883,14 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           )
         ),
       oldPrivate: () => {
-        const now = aside.current
-        aside.current ??= OLD_PRIVATE
+        const now = aside.get()
+        if (!now) aside.put(OLD_PRIVATE)
         return Promise.resolve(now)
       },
       deleteOldPrivate: () => {
         if (scenario === "old-private-deleting") return new Promise(() => {})
         const lost = scenario === "old-private-lost"
-        aside.current = lost ? null : NO_OLD_PRIVATE
+        aside.put(lost ? null : NO_OLD_PRIVATE)
         return Promise.resolve(lost ? "unknown" : "deleted")
       },
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
@@ -1914,7 +1940,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         ...shownUsage,
       }),
     }
-  }, [shownUsage, scenario])
+    return numbered ? numbered.guard(built) : built
+  }, [shownUsage, scenario, numbered, aside])
 
   const home = useMemo(() => [...state.channels.values()].map((c) => homeOf(c)), [state.channels])
   const opened = shown && state.gone?.code !== shown ? state.channels.get(shown) : undefined

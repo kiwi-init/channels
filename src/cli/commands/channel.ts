@@ -1,5 +1,6 @@
 import { LIST_NOTE_WORDS } from "@kiwi/core/list-notes.ts";
 import { listNotesHere } from "../../list-notes.ts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
@@ -21,7 +22,7 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { setWake, wakeSeats } from "../../wake-seats.ts";
 import { args, opt } from "../args.ts";
 import { BETWEEN_TRIES_MS, reach, reachWithin, relayHas, throughProxy, TRIES_FOR_MS } from "../reach.ts";
-import { identityDir } from "../../config/identities.ts";
+import { identityDir, keyAfter } from "../../config/identities.ts";
 import { agentName, type Command, die, noteRead, out, readSession, seatHere, session } from "../context.ts";
 import { ADMIN_GONE } from "./admin.ts";
 
@@ -78,6 +79,14 @@ const ownerSetsAside = Effect.fn("kiwi.ownerSetsAside")(function* (s: Seated) {
   );
 });
 
+const staysFor = (alias: string, others: readonly string[], unread: string | undefined): string[] => [
+  ...(others.length ? [`The channel stays here for ${others.join(", ")}`] : []),
+  ...(unread ? [`"${alias}" and its messages stay on this computer, because ${unread} can't be read and may be its owner's key`] : []),
+];
+
+const partlyLeft = (me: string, alias: string, why: string): string =>
+  `${me} left "${alias}" on the relay, but something stayed on this computer: ${why.replace(/(, so| and) nothing was (changed|forgotten)$/, "")}`;
+
 const isThere = (at: string, why: string) => `the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`;
 
 export const channelCommands: Record<string, Command> = {
@@ -93,8 +102,6 @@ export const channelCommands: Record<string, Command> = {
       const here = !!opt.here;
       if (s.identity.pk === s.cfg.ownerPk) return yield* here ? ownerSetsAside(s) : die(ownerCantLeave(`${channelOption(s.alias)} ${asOption(s.me)}`));
       const keys = yield* Keystore;
-      const unread = (yield* keys.keysIn(s.cfg.roomId)).unread[0];
-      if (unread) return yield* die(`couldn't read ${unread}, which may be somebody's key for this channel, so nothing was forgotten and ${s.me} is still in it`);
       if (!URL.canParse(s.cfg.relay)) return yield* die(`the relay's address kept for "${s.alias}" can't be read (${s.cfg.relay}), so nothing was forgotten`);
       const at = new URL(s.cfg.relay).origin;
       const proxied = throughProxy(at);
@@ -110,11 +117,18 @@ export const channelCommands: Record<string, Command> = {
         if (again.kind === "there") return yield* die(isThere(at, why));
         if (!(yield* keys.identitiesIn(s.cfg.roomId)).includes(s.me)) return yield* die(`${s.me} isn't in ${s.alias} on this computer`);
         const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s));
-        const others = yield* keys.identitiesIn(s.cfg.roomId);
+        const cfg = yield* keys.config;
+        const { names, unread } = yield* keys.keysIn(s.cfg.roomId);
+        const stays = staysFor(
+          s.alias,
+          names.filter((n) => n !== s.me),
+          unread[0],
+        );
+        const after = keyAfter(cfg, s.me, keyOf(s));
         out(
-          others.length
-            ? `forgot ${s.me} in "${s.alias}" on this computer: its key and what it had read are deleted here. The channel stays here for ${others.join(", ")}`
-            : `forgot "${s.alias}" on this computer: ${s.me}'s key, the channel's messages and its downloads are deleted here`,
+          cfg.channels[s.alias]
+            ? `forgot ${s.me} in "${s.alias}" on this computer: ${after ? `what it had read is deleted here. Its key ${after}` : "its key and what it had read are deleted here"}. ${stays.join(". ")}`
+            : `forgot "${s.alias}" on this computer: ${after ? `the channel's messages and its downloads are deleted here. ${s.me}'s key ${after}` : `${s.me}'s key, the channel's messages and its downloads are deleted here`}`,
         );
         if (kept) out(PRIVATE_LEFT);
         return out(`the relay at ${at} couldn't be reached, so it may still list ${s.me}, with its tasks in its name. To come back, ${s.me} needs a new join code from the owner`);
@@ -136,9 +150,12 @@ export const channelCommands: Record<string, Command> = {
       );
       if (back.length) out(`back on the board, the lead told: ${back.map(taskId).join(", ")}`);
       yield* s.ch.fx.leave();
-      const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s));
-      out(`${s.me} left "${s.alias}"; its key is gone from this machine`);
-      if (!(yield* keys.identitiesIn(s.cfg.roomId)).length) out("No other agent here is in it, so its messages and downloads are deleted on this computer too.");
+      const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s)).pipe(Effect.catchCause((cause) => die(partlyLeft(s.me, s.alias, reason(Cause.squash(cause))))));
+      const cfg = yield* keys.config;
+      out(`${s.me} left "${s.alias}"; its key ${keyAfter(cfg, s.me, keyOf(s)) ?? "is gone from this machine"}`);
+      const { unread } = yield* keys.keysIn(s.cfg.roomId);
+      if (!cfg.channels[s.alias]) out("No other agent here is in it, so its messages and downloads are deleted on this computer too.");
+      else for (const line of staysFor(s.alias, [], unread[0])) out(line);
       if (kept) out(PRIVATE_LEFT);
     }),
 

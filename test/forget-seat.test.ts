@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { joinedAlias } from "../src/cli/commands/join.ts";
 import { loadConfig, restoreAside, saveConfig, setAside, type Config } from "../src/config.ts";
 import { forgetGone } from "../src/config/aside.ts";
-import { identityDir } from "../src/config/identities.ts";
+import { identityDir, keyAfter } from "../src/config/identities.ts";
 import { forgetMember } from "../src/config/wipe.ts";
 
 let home = "";
@@ -95,6 +95,94 @@ test("a closed answer to a key that left meanwhile keeps the other keys", () => 
   kept("r1", {});
   expect(forgetGone("main", "ash", ash, "closed").kind).toBe("forgotten");
   expect(loadConfig().channels).toEqual({});
+});
+
+const secret = (name: string, sk = `${name}-sk`) => ({ name, pk: `${name}-pk`, sk });
+
+test("a member always leaves, and a channel owned with that key has its own copy then", () => {
+  const mine = { ...channel("r2"), ownerPk: ash.pk };
+  for (const part of ["channels", "aside"] as const)
+    for (const copy of [null, "r2/ash.json", "ash.json"])
+      for (const how of ["leave", "removed", "closed"] as const) {
+        const cfg = kept("r1", { ash: secret("ash") });
+        saveConfig(part === "aside" ? { ...cfg, aside: { mine } } : { channels: { ...cfg.channels, mine } });
+        mkdirSync(identityDir("r2"), { recursive: true });
+        if (copy) writeFileSync(join(home, "identities", copy), JSON.stringify(secret("ash")));
+        if (how === "leave") forgetMember("main", "ash", ash);
+        else expect(forgetGone("main", "ash", ash, how).kind).toBe("forgotten");
+        const left = loadConfig();
+        expect(Object.keys(left.channels)).toEqual(part === "aside" ? [] : ["mine"]);
+        expect(existsSync(fileOf("r1", "ash"))).toBe(false);
+        expect(JSON.parse(readFileSync(join(home, "identities", copy ?? "r2/ash.json"), "utf8"))).toEqual(secret("ash"));
+        expect(keyAfter(left, "ash", ash)).toContain("another channel uses it");
+      }
+});
+
+test("a key that another channel may still need stays in its file, and the member still leaves", () => {
+  const mine = { ...channel("r2"), ownerPk: ash.pk };
+  const cases = [
+    { mine: "torn", key: secret("ash"), why: 'the entry "mine" in config.json can\'t be read' },
+    { mine: { ...mine, ownerPk: 1 }, key: secret("ash"), why: 'the entry "mine" in config.json can\'t be read' },
+    { mine: { ...mine, roomId: 1 }, key: secret("ash"), why: 'the entry "mine" in config.json can\'t be read' },
+    { mine, key: { ...ashKey, xsk: "ash-xsk" }, why: "it is incomplete and another channel uses it" },
+  ];
+  const beside: Record<string, object>[] = [{}, { finch: secret("finch") }];
+  for (const c of cases)
+    for (const part of ["channels", "aside"] as const)
+      for (const others of beside)
+        for (const how of ["leave", "removed", "closed"] as const) {
+          const { channels } = kept("r1", { ash: c.key, ...others });
+          const main = { ...channels["main"], as: "ash" };
+          writeFileSync(join(home, "config.json"), JSON.stringify(part === "aside" ? { channels: { main }, aside: { mine: c.mine } } : { channels: { main, mine: c.mine } }));
+          if (how === "leave") forgetMember("main", "ash", ash);
+          else expect(forgetGone("main", "ash", ash, how).kind).toBe(how === "closed" && "finch" in others ? "others-stay" : "forgotten");
+          const left = loadConfig();
+          expect(left.channels["main"]?.as).toBe("finch" in others ? "finch" : undefined);
+          expect(Object.hasOwn(left.channels, "main")).toBe("finch" in others);
+          expect(JSON.parse(readFileSync(fileOf("r1", "ash"), "utf8"))).toEqual(c.key);
+          expect(existsSync(identityDir("r2"))).toBe(false);
+          expect(keyAfter(left, "ash", ash)).toContain(`stays in ${fileOf("r1", "ash")}, because ${c.why}`);
+        }
+  const { channels } = kept("r1", { ash: ashKey });
+  saveConfig({ channels: { ...channels, mine } });
+  forgetMember("main", "ash", ash);
+  expect(existsSync(fileOf("r1", "ash"))).toBe(false);
+});
+
+test("two members leave one after the other, and nothing of the channel stays", () => {
+  const { channels } = kept("r1", { ash: secret("ash"), finch: secret("finch") });
+  saveConfig({ channels: { ...channels, mine: { ...channel("r2"), ownerPk: ash.pk } } });
+  forgetMember("main", "ash", ash);
+  expect([existsSync(fileOf("r1", "ash")), existsSync(fileOf("r2", "ash"))]).toEqual([false, true]);
+  expect(Object.keys(loadConfig().channels)).toEqual(["main", "mine"]);
+  forgetMember("main", "finch", { roomId: "r1", pk: "finch-pk" });
+  expect(Object.keys(loadConfig().channels)).toEqual(["mine"]);
+  expect(existsSync(identityDir("r1"))).toBe(false);
+});
+
+test("a file without the same secret part is no copy, and a key that can't be copied stays", () => {
+  const owns = (roomId: string) => ({ ...channel(roomId), ownerPk: ash.pk });
+  const other = { ash: ashKey, "ash-2": secret("ash", "another-sk") };
+  const { channels } = kept("r1", { ash: secret("ash") });
+  mkdirSync(identityDir("r2"), { recursive: true });
+  for (const [file, key] of Object.entries(other)) writeFileSync(fileOf("r2", file), JSON.stringify(key));
+  saveConfig({ channels: { ...channels, mine: owns("r2") } });
+  forgetMember("main", "ash", ash);
+  const read = (file: string) => JSON.parse(readFileSync(fileOf("r2", file), "utf8")) as object;
+  expect([read("ash"), read("ash-2"), read("ash-3")]).toEqual([other.ash, other["ash-2"], { ...secret("ash"), name: "ash-3" }]);
+
+  const cfg = { ...kept("r1", { ash: secret("ash") }), aside: { mine: owns("r3") } };
+  saveConfig(cfg);
+  writeFileSync(identityDir("r3"), "a file where a folder belongs");
+  expect(() => forgetMember("main", "ash", ash)).toThrow("couldn't copy ash's key");
+  expect(existsSync(fileOf("r1", "ash"))).toBe(true);
+  expect(loadConfig()).toEqual(cfg);
+});
+
+test("in a closed channel a file that holds another name stays, and the member still leaves", () => {
+  kept("r1", { ash: ashKey, robin: { name: "finch", pk: "finch-pk" } });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("others-stay");
+  expect([existsSync(fileOf("r1", "ash")), existsSync(fileOf("r1", "robin"))]).toEqual([false, true]);
 });
 
 test("a torn file beside the owner's key keeps the agent's key too", () => {
