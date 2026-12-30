@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Where } from "~/model"
-import { historyButton, historyCan, historyStep, navigate, startNav, type Go, type Nav } from "~/nav"
+import { historyButton, historyCan, historyStep, navigate, startNav, withoutGone, type Go, type Nav } from "~/nav"
 import { keepPlace, keepSpot, spotKey, whereOf } from "~/places"
 
 const room = (id: string): Where => ({ kind: "room", room: id })
@@ -259,6 +259,45 @@ describe("the top bar's Back and Forward arrows are on exactly when their histor
     expect(moves(open, "forward")).toBe(true)
     expect(navigate(open, { to: "history", step: "back" }).modal).toBeNull()
     expect(navigate(open, { to: "history", step: "forward" }).modal).toBeNull()
+  })
+})
+
+describe("Back and Forward skip a channel that is gone", () => {
+  const listed = (...codes: string[]) => codes.map((code) => ({ code }))
+  const among = (nav: Nav, step: "back" | "forward", ...codes: string[]) => navigate(nav, { to: "history", step, among: listed(...codes) })
+
+  test("Back goes to the last place that is still there, and Forward doesn't lead to the gone one either", () => {
+    const nav = run(startNav("a"), { to: "channel", code: "b" }, { to: "channel", code: "c" })
+    const back = among(nav, "back", "a", "c")
+    expect(at(back).channel).toBe("a")
+    expect(at(among(back, "forward", "a", "c")).channel).toBe("c")
+    const first = run(nav, { to: "history", step: "back" }, { to: "history", step: "back" })
+    expect(at(among(first, "forward", "a", "c")).channel).toBe("c")
+  })
+
+  test("with only a gone channel behind, Back is off and the step changes nothing", () => {
+    const nav = run(startNav("b"), { to: "channel", code: "a" })
+    expect(historyCan(nav).back).toBe(true)
+    expect(historyCan(withoutGone(nav, listed("a")))).toEqual({ back: false, forward: false })
+    expect(at(among(nav, "back", "a"))).toEqual(at(nav))
+  })
+
+  test("the place before the gone channel isn't a step when it's where you already are", () => {
+    const nav = run(startNav("a"), { to: "channel", code: "b" }, { to: "channel", code: "a" })
+    expect(historyCan(withoutGone(nav, listed("a"))).back).toBe(false)
+    const longer = run(startNav("c"), { to: "channel", code: "a" }, { to: "channel", code: "b" }, { to: "channel", code: "a" })
+    expect(at(among(longer, "back", "a", "c")).channel).toBe("c")
+  })
+
+  test("places in Settings stay, and with every channel there the nav is the same one", () => {
+    const nav = run(startNav("b"), { to: "settings" }, { to: "channel", code: "a" })
+    expect(among(nav, "back", "a").page).toBe("settings")
+    expect(withoutGone(nav, listed("a", "b"))).toBe(nav)
+  })
+
+  test("a jump inside one conversation stays a step of its own beside a gone channel", () => {
+    const nav = run(startNav("b"), { to: "channel", code: "a" }, { to: "where", where: general, jump: true })
+    expect(historyCan(withoutGone(nav, listed("a"))).back).toBe(true)
   })
 })
 

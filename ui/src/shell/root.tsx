@@ -7,7 +7,7 @@ import { Boundary, Crashed } from "~/kit/boundary"
 import { later } from "~/kit/later"
 import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
-import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext } from "~/nav"
+import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext, withoutGone } from "~/nav"
 import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
@@ -66,8 +66,20 @@ export function Root(props: RootProps) {
   )
 }
 
-function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
+function useListed(channels: App["channels"], nav: Nav, go: (go: Go) => void): { nav: Nav; go: (go: Go) => void } {
+  const among = useRef(channels)
+  useLayoutEffect(() => {
+    among.current = channels
+  }, [channels])
+  return {
+    nav: useMemo(() => withoutGone(nav, channels), [nav, channels]),
+    go: useCallback((g: Go) => go(g.to === "history" ? { ...g, among: among.current } : g), [go]),
+  }
+}
+
+function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
   const [v2] = useState(v2Wanted)
+  const { nav: at, go: goTo } = useListed(app.channels, all, goAny)
   const { nav, go } = useOnePlace(v2, app.channel, at, useSaveOnLeave(v2, at, goTo))
   const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()
@@ -83,6 +95,7 @@ function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
     [v2, go, nav.dialog]
   )
   usePaletteKey(togglePalette)
+  const sheet = !!nav.modal || (v2 && nav.page === "settings")
   const blueprint = useBlueprint()
   useLayoutEffect(watchScrollbar, [])
   useEffect(() => {
@@ -104,12 +117,12 @@ function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
         } else if (c === "jump") {
           if (!document.querySelector("dialog[open]")) togglePalette()
         } else if (c === "back" || c === "forward") {
-          if (!dialogOpen()) go({ to: "history", step: c })
+          if (historyFree(sheet)) go({ to: "history", step: c })
         } else if (c === "close-pane" && !(v2 && closeTopLayer()) && !closeFocused()) app.actions.windowControl("close")
       }),
-    [v2, go, togglePalette, app.actions]
+    [v2, go, togglePalette, sheet, app.actions]
   )
-  useHistoryKeys(go, !!nav.modal)
+  useHistoryKeys(go, sheet)
   useTheme(app, v2)
 
   if (!app.account || app.signIn?.stage === "sign-in" || (v2 && (app.enrolling || missed)))
@@ -267,12 +280,13 @@ function LimitWatch() {
   ) : null
 }
 
-function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
+const historyFree = (sheet: boolean): boolean => document.querySelectorAll("dialog[open], [aria-modal='true']:not(dialog)").length <= (sheet ? 1 : 0)
+
+function useHistoryKeys(go: (go: Go) => void, sheet: boolean) {
   useEffect(() => {
-    const free = () => document.querySelectorAll("dialog[open], [aria-modal='true']:not(dialog)").length <= (modal ? 1 : 0)
     const onKey = (e: KeyboardEvent) => {
       const step = historyStep(e)
-      if (!step || e.defaultPrevented || !free()) return
+      if (!step || e.defaultPrevented || !historyFree(sheet)) return
       e.preventDefault()
       keyRan(step)
       go({ to: "history", step })
@@ -281,7 +295,7 @@ function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
       const step = historyButton(e)
       if (!step) return
       e.preventDefault()
-      if (e.type === "mouseup" && free()) go({ to: "history", step })
+      if (e.type === "mouseup" && historyFree(sheet)) go({ to: "history", step })
     }
     window.addEventListener("keydown", onKey)
     window.addEventListener("mousedown", onButton)
@@ -291,7 +305,7 @@ function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
       window.removeEventListener("mousedown", onButton)
       window.removeEventListener("mouseup", onButton)
     }
-  }, [go, modal])
+  }, [go, sheet])
 }
 
 function usePaletteKey(toggle: () => void) {
