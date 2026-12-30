@@ -12,6 +12,7 @@ import { stopDaemon } from "../src/daemon/rpc.ts";
 import { startLocalRelay } from "./local-relay.ts";
 import { changes, GROUPS, sampleOf, settings, stats, webDrops, type Group, type ProcRead, type Sample, type Settings } from "./perf-pss-samples.ts";
 import { cliIn, PERF_BASE_LARGE, say, SEEDED, seedChannel, TEXTS } from "./perf-seed.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help") || !process.argv[2]) {
   console.log(`The desktop app's memory on Linux over time, as #2629 measured it: PSS from /proc/PID/smaps_rollup of each of its processes.
@@ -50,7 +51,7 @@ const { agents: AGENTS, warmMin: WARM_MIN, liveMin: LIVE_MIN, idleMin: IDLE_MIN,
 const root = mkdtempSync(join(tmpdir(), "kiwi-perf-pss-"));
 const appKiwi = join(root, ".kiwi");
 const cli = cliIn(join(root, "cli"), "scale");
-process.env.KIWI_HOME = cli.home;
+Object.assign(process.env, ownHome({ KIWI_HOME: cli.home }));
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const log = (...xs: unknown[]) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...xs);
 const mib = (kb: number) => Math.round(kb / 1024);

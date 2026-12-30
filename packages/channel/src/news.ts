@@ -66,6 +66,14 @@ function writeMark(room: string, next: Mark) {
   emit();
 }
 
+export function forgetNews(room: string): void {
+  const { [room]: gone, ...rest } = readMarks();
+  if (!gone) return;
+  marks = rest;
+  writeLater(KEY, JSON.stringify(marks));
+  emit();
+}
+
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 
 if (typeof window !== "undefined") {
@@ -96,6 +104,8 @@ export function markNeeds(room: string, needs: number) {
   if (!prev || prev.needs === needs) return;
   writeMark(room, { seen: prev.seen, needs });
 }
+
+export const needsNow = (room: string, found: number, whole: boolean): number => (whole ? found : Math.max(found, readMarks()[room]?.needs ?? 0));
 
 /** A channel seen for the first time starts with nothing new: its first listing isn't a backlog. */
 export function startMarks(heads: { room: string; head?: number }[]) {

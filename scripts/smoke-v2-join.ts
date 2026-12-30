@@ -8,6 +8,7 @@ import { ownName } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
 import { runCall } from "./smoke-calls.ts";
 import { isolatedHarnessEnv } from "./harness-env.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`End to end, the way an agent first joins a v2 channel: the owner makes a channel in the v2 look, copies its
@@ -36,13 +37,13 @@ for (const opener of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", opener), 0o755);
 }
-const cliEnv = {
+const cliEnv = ownHome({
   KIWI_MODEL: "claude-sonnet-5-5",
   ...isolatedHarnessEnv(process.env, join(cli, "harness")),
   KIWI_HOME: join(cli, "home"),
   CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
   PATH: `${join(cli, "bin")}:${process.env.PATH}`,
-};
+});
 const kiwi = (args: string[], opts: { limitMs?: number; watch?: (out: string) => void } = {}): Promise<string> =>
   runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env: cliEnv, limitMs: opts.limitMs ?? CALL_MS, name: `kiwi ${args.join(" ")}`, ...(opts.watch ? { watch: opts.watch } : {}) });
 

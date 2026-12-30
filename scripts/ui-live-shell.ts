@@ -8,6 +8,7 @@ import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { channelSettings, docOpen, firstRun, letIn, newChannel, say } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
@@ -21,7 +22,7 @@ for (const name of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", name), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", name), 0o755);
 }
-const cliEnv = { KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+const cliEnv = ownHome({ KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
 const running: ChildProcess[] = [];
 
 function start(args: string[]): { proc: ChildProcess; done: Promise<string> } {

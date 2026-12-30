@@ -91,6 +91,7 @@ pub struct Session {
     replayed: bool,
     outgrown: bool,
     refused: bool,
+    not_whole: Option<i64>,
     /// Fetched once per look: a sync after that trusts the log unless it is owed more.
     fetched: bool,
     pub rooms_floor: Option<Option<RoomsFloor>>,
@@ -189,6 +190,7 @@ impl Session {
             replayed: false,
             outgrown: false,
             refused: false,
+            not_whole: None,
             fetched: false,
             rooms_floor: None,
             guard_floor: None,
@@ -251,6 +253,7 @@ impl Session {
         self.partial = false;
         self.outgrown = false;
         self.refused = false;
+        self.not_whole = None;
         self.replayed = false;
         self.healed = false;
         self.fetched = false;
@@ -453,11 +456,22 @@ impl Session {
     }
 
     /// The whole log from seq 1, when the relay still has it all (wholeLog).
-    async fn whole_log(&mut self, now: i64) -> Option<(Vec<Message>, i64)> {
+    async fn whole_log(&mut self, base: i64, now: i64) -> Option<(Vec<Message>, i64)> {
+        if self.not_whole == Some(base) {
+            return None;
+        }
+        if history::oldest(&self.access).await.ok()? != Some(1) {
+            self.not_whole = Some(base);
+            return None;
+        }
         let page = history::history(&mut self.access, 0, now).await.ok()?;
         self.head = Some(page.head);
         let messages = self.read_page(&page);
-        page.whole().then_some((messages, page.head))
+        if !page.whole() {
+            self.not_whole = Some(base);
+            return None;
+        }
+        Some((messages, page.head))
     }
 
     async fn replay_private(&mut self, store: &Store, now: i64) {
@@ -502,10 +516,11 @@ impl Session {
         let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.replay_private(store, now).await;
         let room = self.room();
+        let based = self.base.as_ref().map_or(0, |b| b.n);
         if (self.outgrown || self.base.as_ref().is_some_and(|b| older_rules(b.rules)))
             && !self.covers_sealed()
             && !self.refused
-            && let Some((whole, head)) = self.whole_log(now).await
+            && let Some((whole, head)) = self.whole_log(based, now).await
         {
             let before = self.held;
             self.took(&whole, head);
@@ -561,7 +576,9 @@ impl Session {
                 None
             };
             let whole = match &offered {
-                Some(o) if older_rules(o.rules) || covers_sealed(o) => self.whole_log(now).await,
+                Some(o) if older_rules(o.rules) || covers_sealed(o) => {
+                    self.whole_log(o.n, now).await
+                }
                 _ => None,
             };
             let fetched = offered.filter(|_| whole.is_none()).map(|o| {
@@ -1330,6 +1347,61 @@ pub(crate) mod tests {
         let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         s.state(&store, 5_000).await.unwrap();
         (s, store, dir, asked)
+    }
+
+    #[tokio::test]
+    async fn an_older_base_asks_once_for_a_history_the_relay_no_longer_has() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let all: Vec<Value> = (1..=6)
+            .map(|s| envelope(&id, &key, s, &format!("hi {s}")))
+            .collect();
+        let members = json!([record(&id, &key, &id)]);
+        let trimmed = all[2..].to_vec();
+        let holed = [&all[..1], &all[3..]].concat();
+        for (envs, first_look, replaced) in [(trimmed, 1, false), (holed, 2, false), (all, 2, true)]
+        {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let (relay, server) = relay_counting(envs, members.clone(), asked.clone()).await;
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+            let access = Access {
+                relay,
+                room: "ROOM".into(),
+                owner_pk: id.pk.clone(),
+                epoch: 0,
+                keys: json!({"0": key}).as_object().cloned().unwrap(),
+                id: id.clone(),
+            };
+            let mut base = None;
+            let mut keep = |b: FoldBase| base = Some(b);
+            let roster = Roster::default();
+            fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
+            let mut base: FoldBase = base.unwrap();
+            base.n = 3;
+            base.rules = Some(36);
+            let wire = kiwi_core::base_wire::to_wire(&base);
+            let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
+            store
+                .log_change("ROOM", Change::KeepBase { base: &wire })
+                .unwrap();
+            let from_start = || {
+                let asked = std::mem::take(&mut *asked.lock().unwrap());
+                asked.iter().filter(|a| a.contains("since=0&")).count()
+            };
+            let log = s.sync(&store, 5_000).await.unwrap();
+            let start = if replaced { 1 } else { 4 };
+            let seqs: Vec<i64> = log.iter().map(|m| m.seq).collect();
+            assert_eq!(seqs, (start..=6).collect::<Vec<_>>());
+            assert_eq!(s.base.is_none(), replaced);
+            assert_eq!(from_start(), first_look);
+            for _ in 0..2 {
+                s.look_again();
+                assert_eq!(s.sync(&store, 5_000).await.unwrap().len(), log.len());
+            }
+            assert_eq!(from_start(), 0);
+            server.abort();
+        }
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@ import type { ChannelOps, FollowEvent } from "../../../desktop/src/bridge.ts";
 import { ChannelLink } from "./channel-ops.ts";
 import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_MISSING_MS, PRESENCE_SETTLE_MS, REACH, WINDOW } from "./channel-store.ts";
 import { PRESENCE_TTL } from "./online.ts";
+import { toKept } from "./kept.ts";
 import { REFOLLOW_MS } from "./refollow.ts";
 import type { StoredMember } from "./store.ts";
 import { dropWarm, foldedFor, keepWarm, LEAN, leanLoadsThrough, leanNow, LIGHT, warmOf, type Warm } from "./warm.ts";
@@ -37,6 +38,7 @@ function relay(
     older?: (before: number, limit: number) => { rows: CachedRow[]; done: boolean };
     open?: (rows: CachedRow[]) => (Message | null)[];
     index?: (rows: CachedRow[], from: number) => number | null;
+    kept?: object;
   } = {},
 ) {
   let roster: Member[] = [person("atlas", "pk-atlas")];
@@ -94,7 +96,7 @@ function relay(
       kept.push({ at: Date.now(), state });
       return Promise.resolve(null);
     },
-    openKept: () => Promise.resolve(null),
+    openKept: () => Promise.resolve(opts.kept ?? null),
     nudge: () => {},
     follow: (_code: string, since: number, on: (e: FollowEvent) => void) => {
       const f = { since, on, stopped: false };
@@ -903,6 +905,70 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
       for (let seq = 2; seq <= head; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
       await until(() => store.handle.value.caughtUp);
       expect(store.handle.value.state.tasks.has(1)).toBe(true);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a tail painted early lacks the question asked before it: ready, but not caught up until the history is in", async () => {
+    const tail = archive(5, 6);
+    useHistoryDb({ ...tail, kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const online = Promise.withResolvers<number>();
+      const r = relay(6, {
+        kept: toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} }),
+        open: (rows) => rows.map((x) => msg(x.seq)),
+        answers: { head: () => online.promise },
+      });
+      const store = new ChannelStore(member, undefined, { link: r.link, lend: r.lend });
+      const close = opening(store);
+      await until(() => store.handle.value.ready);
+      expect(store.handle.value.messages.map((m) => m.seq)).toEqual([5, 6]);
+      expect([store.handle.value.caughtUp, store.handle.value.state.openAsks.length]).toEqual([false, 0]);
+      online.resolve(6);
+      await until(() => r.follows.length > 0);
+      expect(r.live().since).toBe(0);
+      r.say({ _tag: "Message", message: { ...msg(1), pk: "pk-atlas", kind: "ask" } as Message, row: null });
+      for (let seq = 2; seq <= 6; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.caughtUp);
+      expect(store.handle.value.state.openAsks.length).toBe(1);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a newest message this device can't read has arrived, though not been read, and never before the ones ahead of it", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    r.say({ _tag: "Unread", seq: 3, row: null });
+    expect(store.handle.value.arrived).toBe(false);
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(store.handle.value.caughtUp).toBe(false);
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    r.say({ _tag: "Message", message: msg(4), row: null });
+    await until(() => store.handle.value.caughtUp);
+    expect(store.handle.value.arrived).toBe(true);
+    stop();
+    close();
+  });
+
+  test("a channel read again from its first message has not arrived because of an unreadable one seen before", async () => {
+    const head = REACH + 1_000;
+    useHistoryDb(archive(head - REACH + 1, head));
+    try {
+      const r = relay(head, { open: (rows) => rows.map((x) => (x.seq === head ? null : msg(x.seq))) });
+      const { store, close } = await opened(r);
+      expect(r.live().since).toBe(0);
+      expect([store.handle.value.messages.length, store.handle.value.arrived]).toEqual([0, false]);
+      for (let seq = 1; seq < head; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
+      r.say({ _tag: "Unread", seq: head, row: null });
+      await until(() => store.handle.value.arrived);
       close();
     } finally {
       useHistoryDb(null);

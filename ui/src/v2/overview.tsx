@@ -145,7 +145,7 @@ function Instructions({ channel }: { channel: Channel }) {
   }
   const save = async () => {
     if (busy) return
-    if (!waiting) return stop()
+    if (!waiting) return channel.loading || channel.behind ? undefined : stop()
     const ok = await saveDraft(code, GOAL, waiting, (text) => app.actions.setGoal(code, text))
     if (here.current && ok) setOpen(false)
   }

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Page } from "playwright-core";
 import { isolatedHarnessEnv } from "./harness-env.ts";
 import { runCall } from "./smoke-calls.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -17,13 +18,13 @@ export function agentCli(folder: string): Kiwi {
     writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
     chmodSync(join(cli, "bin", opener), 0o755);
   }
-  const env = {
+  const env = ownHome({
     KIWI_MODEL: "test-model",
     ...isolatedHarnessEnv(process.env, join(cli, "harness")),
     KIWI_HOME: join(cli, "home"),
     CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
     PATH: `${join(cli, "bin")}:${process.env.PATH}`,
-  };
+  });
   return (args, limitMs = 30_000) => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env, limitMs, name: `kiwi ${args.join(" ")}` });
 }
 

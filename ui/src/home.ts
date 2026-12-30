@@ -14,7 +14,7 @@ const CLIP = 280
 const QUESTION_CLIP = 1200
 const OPTIONS_SHOWN = 4
 
-type Source = Pick<Channel, "code" | "title" | "lead" | "people" | "asks" | "specs" | "tasks" | "nicknames" | "loading" | "facts" | "turns">
+type Source = Pick<Channel, "code" | "title" | "lead" | "people" | "asks" | "specs" | "tasks" | "nicknames" | "loading" | "behind" | "facts" | "turns">
 
 function clip(text: string, max = CLIP): string {
   const line = text.replace(/\s+/g, " ").trim()
@@ -90,6 +90,7 @@ export function homeOf(c: Source): HomeChannel {
     red: c.tasks.filter((t) => !t.archived && !t.cancelled && t.status !== "done" && stageWords(t).red).length,
     agents,
     ...(c.loading ? { loading: true as const } : {}),
+    ...(c.behind ? { behind: true as const } : {}),
   }
 }
 

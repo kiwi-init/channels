@@ -21,6 +21,7 @@ import { foldRoster } from "@kiwi/channel/fold-roster.ts";
 import { trimmed } from "@kiwi/channel/trim.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`A busy channel, measured: PERF_AGENTS agents (10), PERF_TASKS tasks (100), PERF_MESSAGES messages (2000), then PERF_SOAK_MIN minutes (20) of agents posting.
@@ -54,7 +55,7 @@ const OUT = jsonAt > 0 ? process.argv[jsonAt + 1] : undefined;
 const data = mkdtempSync(join(tmpdir(), "kiwi-perf-scale-"));
 const cli = cliIn(join(data, "cli"), "scale");
 mkdirSync(join(data, "relay"));
-process.env.KIWI_HOME = cli.home;
+Object.assign(process.env, ownHome({ KIWI_HOME: cli.home }));
 const { kiwi, as } = cli;
 const seatBase = (seat: AgentSession) =>
   Effect.gen(function* () {

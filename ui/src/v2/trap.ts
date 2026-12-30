@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useState } from "react"
 
+import { handBack } from "~/kit/hand-back"
 import { openMenu } from "~/kit/menu-open"
 
 const FOCUSABLE =
@@ -70,8 +71,7 @@ export function pushTrap(root: RefObject<HTMLElement | null>, from: HTMLElement 
     const lost = !active || active === document.body || active === document.documentElement || (!!box && box.contains(active))
     if (!lost) return
     const under = traps.at(-1)?.current ?? null
-    const target = from?.isConnected ? from : under ? (focusablesIn(under)[0] ?? under) : fallbackTarget()
-    target?.focus({ preventScroll: true })
+    handBack(from?.isConnected ? from : under ? (focusablesIn(under)[0] ?? under) : fallbackTarget())
   }
 }
 

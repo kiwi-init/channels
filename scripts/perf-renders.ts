@@ -7,6 +7,7 @@ import { chromium, webkit } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { docOpen, firstRun, letIn, newChannel, say } from "./perf-ui.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const flag = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -23,7 +24,7 @@ for (const name of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", name), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", name), 0o755);
 }
-const cliEnv = { KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+const cliEnv = ownHome({ KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
 
 const kiwi = (args: string[]): Promise<string> => {
   const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });

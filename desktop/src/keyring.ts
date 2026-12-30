@@ -159,6 +159,7 @@ export class Keyring implements ChannelOps {
   private againMs = FINISH_AGAIN_MS;
   private readonly asked = new Map<string, Promise<Settled["kind"]>>();
   private asking = new AbortController();
+  private stops = 0;
   private readonly joinChecks = new Set<{ code: string; cancelled: boolean }>();
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
@@ -260,14 +261,14 @@ export class Keyring implements ChannelOps {
     const roomId = newRoomId();
     const code = encodeJoinCode({ roomId, ownerFp: await ownerFingerprint(owner.pk) });
     const seat: ChannelIdentityView = { label: name, idName: owner.name, ...keysOf(owner), roomId, code, at: Date.now(), name };
-    const { signal } = this.asking;
+    const { stops } = this;
     this.making.add(code);
     try {
       await this.host.save({ ...seat, creating: true });
       const relay = this.host.relay();
       const made = await Channel.create(relay, owner, info, [], roomId, token, name).catch(async (e: unknown) => {
         if (refusedToMake(e)) await this.host.forget(code);
-        else if ((await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) && !signal.aborted) this.finishLater();
+        else if ((await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) && stops === this.stops && !this.host.signedOut?.()) this.finishLater();
         throw e;
       });
       const entry: ChannelIdentityView = { ...seat, access: made.access };
@@ -656,6 +657,7 @@ export class Keyring implements ChannelOps {
   }
 
   stopAll(): void {
+    this.stops++;
     this.quiet();
     for (const f of this.follows.values()) f.stop();
     this.follows.clear();

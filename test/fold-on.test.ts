@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Message } from "@kiwi/core/protocol.ts";
-import { fold, type ChannelState, type FoldBase } from "@kiwi/core/state.ts";
+import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { folded } from "@kiwi/core/state/fold-on.ts";
 import { TrackedMap } from "@kiwi/core/state/tracked.ts";
 import { rng, roster, SEC, stream, T0 } from "./fold-stream.ts";
@@ -161,5 +161,33 @@ describe("folding each new message on the last state", () => {
     const afterGood = f.next([good], at);
     expect(afterGood?.head).toBe(8);
     expect(JSON.stringify(plain(afterGood))).toBe(JSON.stringify(plain(fold([...messages, bad, good], roster(), at))));
+  });
+
+  test("an answer from someone who left stops counting for a task's clock, as in a full fold", () => {
+    const people: Roster = [
+      { name: "jon", pk: "jon", owner: true, at: 1, active: true, kind: "human" },
+      { name: "kim", pk: "kim", owner: false, at: 1, active: true, kind: "human", answersDecisions: true },
+      { name: "bob", pk: "bob", owner: false, at: 1, active: true, kind: "agent" },
+      { name: "cat", pk: "cat", owner: false, at: 1, active: true, kind: "agent" },
+    ];
+    const said: [string, Partial<Message>][] = [
+      ["bob", { kind: "event", ev: { op: "task.add", title: "paint", owner: "bob" } }],
+      ["bob", { kind: "event", ev: { op: "task.update", task: 1, state: "doing" } }],
+      ["cat", { kind: "event", ev: { op: "lease.take", name: "brush", ttl: 60 * SEC } }],
+      ["bob", { kind: "event", ev: { op: "lease.take", name: "brush", ttl: 60 * SEC, task: 1 } }],
+      ["bob", { kind: "blocking", body: "which colour?", to: ["jon"], esc: true, holds: [1] }],
+      ["kim", { body: "green", re: [5] }],
+      ["jon", { kind: "event", ev: { op: "member.gone", member: "kim", pk: "kim" } }],
+    ];
+    const messages = said.map(([from, over], i): Message => {
+      const at = T0 + (i + 1) * SEC;
+      return { v: 1, id: `m${i + 1}`, seq: i + 1, from, pk: from, sigOk: true, kind: "msg", body: "", ts: at, rts: at, ...over };
+    });
+    const now = T0 + 8 * SEC;
+    const f = folded(messages, people, now, null, null, null, true);
+    for (const later of [30, 90, 3_600, 200_000, 60, 0]) {
+      const at = now + later * SEC;
+      expect(plain(f.next([], at))).toEqual(plain(fold(messages, people, at)));
+    }
   });
 });

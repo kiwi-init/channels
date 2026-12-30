@@ -8,6 +8,7 @@ import { loadConfig } from "../src/config.ts";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { composer, newChat, openApp, ownName, SEND } from "./drive-app.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
@@ -15,7 +16,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEUlEQVR4nGMwXlWOFTE
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-doc-image-order-"));
 mkdirSync(join(data, "relay"));
-process.env.KIWI_HOME = join(data, "cli", "home");
+Object.assign(process.env, ownHome({ KIWI_HOME: join(data, "cli", "home") }));
 const picture = join(data, "agent.png");
 writeFileSync(picture, Buffer.from(PNG, "base64"));
 const report = join(data, "report.txt");

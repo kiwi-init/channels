@@ -634,6 +634,7 @@ export interface HomeChannel {
   red: number
   agents: HomeAgent[]
   loading?: true
+  behind?: true
 }
 
 export interface ChannelTile {
@@ -978,7 +979,7 @@ export interface Actions {
   setAside(code: string): Promise<AsideAnswer>
   bringBack(code: string): Promise<boolean>
   deleteUnmade(code: string): Promise<boolean>
-  finishCreating(): Promise<void>
+  finishCreating(code?: string): Promise<boolean>
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>

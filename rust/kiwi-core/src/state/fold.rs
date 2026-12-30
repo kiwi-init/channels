@@ -16,6 +16,7 @@ use crate::js;
 use crate::membership::{inline_text, inline_value};
 use crate::permission::permission_answer_in;
 use crate::personality::carried_persona;
+use crate::prs::{pr_links, task_of_pr};
 use crate::room_rules::{in_room, root_of, sent_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
@@ -34,7 +35,9 @@ use crate::state::clocks::{
 use crate::state::duty_notes::{
     DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
 };
-use crate::state::github::{link_safe, pr_key, releases_from, repo_key, run_key};
+use crate::state::github::{
+    link_safe, merged_before_from, merged_before_of, pr_key, releases_from, repo_key, run_key,
+};
 use crate::state::landing_steps::{
     StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
     question_watched, seed_steps,
@@ -60,7 +63,7 @@ use crate::steps::steps_of_then;
 use crate::wire::{
     EVENT_OPS_VERSION, FOLD_RULES, GENERAL_ROOM, GITHUB_CLOSED_KEEP_MS, HANDOVER_CHECKPOINT_OPS,
     MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, WakeGot, WakeSeen,
-    editable, ignored, is_overlay, older_rules, power_change, room_id_ok, truthy,
+    editable, ignored, is_overlay, power_change, room_id_ok, truthy,
 };
 
 const CLOCK_BLIND_OPS: [&str; 24] = [
@@ -94,6 +97,7 @@ const STALE_MS: i64 = 24 * 3_600_000;
 const SENT_WINDOW_MS: i64 = 2 * STALE_MS;
 const KEEP_SEQS: i64 = 5_000;
 const SENT_CAP: usize = 3_000;
+const RUN_RULES: i64 = 25;
 const STEP_RULES: i64 = 27;
 const PASSED_ASKS_KEPT: usize = 500;
 
@@ -288,7 +292,6 @@ pub fn id_hash(id: &str) -> i64 {
 fn card(t: &Task) -> Task {
     let mut c = t.clone();
     c.detail = None;
-    c.proof = None;
     c.from = None;
     c.areas = None;
     c.touched = None;
@@ -321,7 +324,7 @@ fn touch(task: Option<&mut Task>, name: &str, at: i64) {
     }
 }
 
-fn task_from_older(t: &BaseTask, stepless: bool) -> Task {
+fn task_from(t: &BaseTask, stepless: bool) -> Task {
     let mut task = t.task.clone();
     if stepless
         && t.then.as_deref().is_some_and(|x| !x.is_empty())
@@ -575,6 +578,8 @@ pub struct Cursor {
     pub(crate) rooms_since: i64,
     pub(crate) secret: OMap<String, SecretRoom>,
     pub(crate) room_of: OMap<i64, String>,
+    rooms_kept_after: i64,
+    room_unknown: OMap<i64, ()>,
     pub(crate) place_of: OMap<i64, Place>,
     pub(crate) line_left: Vec<(i64, i64)>,
     // FoldCtx fields the events write.
@@ -979,6 +984,8 @@ impl Cursor {
             rooms_since: -1,
             secret: OMap::new(),
             room_of: OMap::new(),
+            rooms_kept_after: 0,
+            room_unknown: OMap::new(),
             place_of: OMap::new(),
             line_left: Vec::new(),
             charter: None,
@@ -1103,23 +1110,14 @@ impl Cursor {
             .collect();
         role_floors.sort_by_key(|f| f.since);
         c.role_floors = role_floors.into();
-        let older = from.as_ref().is_some_and(|f| older_rules(f.rules));
-        let runs_kept = from.is_some() && !older;
-        let stepless = older && from.as_ref().and_then(|f| f.rules).unwrap_or(0) < STEP_RULES;
+        let base_rules = from.as_ref().map(|f| f.rules.unwrap_or(0));
+        let runs_kept = base_rules.is_some_and(|r| r >= RUN_RULES);
+        let stepless = base_rules.is_some_and(|r| r < STEP_RULES);
         if let Some(f) = &from {
             c.tasks = f
                 .tasks
                 .iter()
-                .map(|t| {
-                    (
-                        t.task.id,
-                        if older {
-                            task_from_older(t, stepless)
-                        } else {
-                            t.task.clone()
-                        },
-                    )
-                })
+                .map(|t| (t.task.id, task_from(t, stepless)))
                 .collect();
             c.facts = f.facts.iter().map(|x| (x.key.clone(), x.clone())).collect();
             c.docs = f.docs.clone().unwrap_or_default().into_iter().collect();
@@ -1211,6 +1209,8 @@ impl Cursor {
                 .map(|(seq, p)| (*seq, p.iter().cloned().collect()))
                 .collect();
             c.room_of = f.room_of.iter().cloned().collect();
+            c.rooms_kept_after = f.n - KEEP_SEQS;
+            c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
             c.ask_heads = f
                 .ask_heads
                 .iter()
@@ -1332,6 +1332,7 @@ impl Cursor {
                     .iter()
                     .map(|p| (pr_key(&p.repo, p.number), link_safe(p)))
                     .collect();
+                c.github.merged_before = merged_before_from(&g.merged_before);
                 c.github.checks = g
                     .checks
                     .iter()
@@ -1714,6 +1715,13 @@ impl Cursor {
         self.specs.insert(ask, next);
     }
 
+    fn lost_room(&self, seq: i64) -> bool {
+        self.room_unknown.contains_key(&seq)
+            || (seq <= self.rooms_kept_after
+                && !self.room_of.contains_key(&seq)
+                && !self.tasks.contains_key(&seq))
+    }
+
     fn spec_room_of(&self, m: &Message, parent: Option<i64>) -> Option<String> {
         let parent_place = parent.and_then(|p| self.place_of.get(&p));
         let task = match parent_place {
@@ -2059,6 +2067,9 @@ impl Cursor {
                     return Ok(());
                 }
             }
+            if parent.is_some_and(|p| self.lost_room(p)) {
+                self.room_unknown.insert(m.seq, ());
+            }
             self.room_of.insert(m.seq, room.clone());
             let superseded = open_check(
                 &mut self.checks,
@@ -2322,6 +2333,12 @@ impl Cursor {
             if r >= m.seq {
                 continue;
             }
+            let room = (!self.lost_room(m.seq) && !self.lost_room(r)).then(|| {
+                self.room_of
+                    .get(&m.seq)
+                    .map_or(GENERAL_ROOM, String::as_str)
+                    .to_owned()
+            });
             let settles = m.kind != "event"
                 && (r > self.after || self.base_asks.contains(&r))
                 && !self.closed_asks.contains(&r)
@@ -2332,6 +2349,7 @@ impl Cursor {
                 by: m.from.clone(),
                 seq: m.seq,
                 said: inline_text(&m.body, DUTY_SAID_MAX as i64),
+                room: room.clone(),
             };
             if let Some(handed) = self.lead_asks.get(&r).cloned() {
                 if settles
@@ -3293,6 +3311,25 @@ impl Cursor {
             .filter(|t| !carded(t))
             .filter_map(|t| t.issue.as_ref().map(|i| pr_key(&i.repo, i.number)))
             .collect();
+        let task_prs: HashSet<String> = self
+            .tasks
+            .values()
+            .filter(|t| !carded(t))
+            .flat_map(|t| t.proof.iter().flatten())
+            .flat_map(|p| pr_links(&p.url))
+            .map(|l| pr_key(&l.repo, l.number))
+            .collect();
+        let of_live_task = |p: &GithubPr| {
+            task_of_pr(p, self.branch_prefix.as_deref(), &self.tasks)
+                .and_then(|id| self.tasks.get(&id))
+                .is_some_and(|t| !carded(t))
+        };
+        let keeps_pr = |key: &str, p: &GithubPr| {
+            p.state != PrState::Merged
+                || !closed_long_ago(p.at, hw)
+                || task_prs.contains(key)
+                || of_live_task(p)
+        };
         let kept_threads: Vec<(i64, i64)> = self
             .thread_of
             .iter()
@@ -3316,6 +3353,12 @@ impl Cursor {
             filed_under.extend(holds.iter().map(|h| Some(*h)));
         }
         let open_seqs: HashSet<i64> = open_asks.iter().map(|a| a.seq).collect();
+        let kept_unknown: Vec<i64> = self
+            .room_unknown
+            .keys()
+            .copied()
+            .filter(|s| *s > cut || open_seqs.contains(s))
+            .collect();
         let places_cut: OMap<i64, Place> = self
             .place_of
             .iter()
@@ -3352,10 +3395,11 @@ impl Cursor {
                 prs: self
                     .github
                     .prs
-                    .values()
-                    .filter(|p| p.state == PrState::Open || !closed_long_ago(p.at, hw))
-                    .cloned()
+                    .iter()
+                    .filter(|(key, p)| keeps_pr(key, p))
+                    .map(|(_, p)| p.clone())
                     .collect(),
+                merged_before: merged_before_of(&self.github, keeps_pr),
                 checks: self
                     .github
                     .checks
@@ -3596,9 +3640,10 @@ impl Cursor {
             room_of: self
                 .room_of
                 .iter()
-                .filter(|(s, _)| **s > cut)
+                .filter(|(s, _)| **s > cut || open_seqs.contains(s))
                 .map(|(s, r)| (*s, r.clone()))
                 .collect(),
+            room_unknown: Some(kept_unknown).filter(|k| !k.is_empty()),
             place_of: self
                 .place_of
                 .iter()
