@@ -728,19 +728,16 @@ describe("useStick in a thread doc", () => {
     await act(async () => root.unmount())
   })
 
-  test("held, or reading an older window, the bottom does not pull you along", async () => {
-    for (const how of ["held", "behind"] as const) {
-      const f = new Feed(100)
-      const { stick, root } = await mount(f, how === "held", true)
-      f.scrollTo(f.max)
-      f.fire("wheel")
-      stick.remember()
-      if (how === "held") stick.hold(true)
-      const before = f.docTop
-      for (let i = 0; i < 3; i++) docLine(f)
-      expect(f.docTop).toBe(before)
-      await act(async () => root.unmount())
-    }
+  test("reading an older window, the bottom does not pull you along", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, false, true)
+    f.scrollTo(f.max)
+    f.fire("wheel")
+    stick.remember()
+    const before = f.docTop
+    for (let i = 0; i < 3; i++) docLine(f)
+    expect(f.docTop).toBe(before)
+    await act(async () => root.unmount())
   })
 
   test("a reader's scroll that lands with a resize above is kept, not undone, when its scroll event arrives (#2295)", async () => {

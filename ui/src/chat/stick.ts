@@ -89,7 +89,6 @@ export function useStick(following = true, still = false) {
   }, [following])
   const anchor = useRef<Anchor | null>(null)
   const height = useRef(0)
-  const held = useRef(false)
   const touched = useRef(false)
   const room = useRef(0)
   const width = useRef(0)
@@ -225,7 +224,7 @@ export function useStick(following = true, still = false) {
     if (up || down) parked.current = null
     going.current &&= !up && gap >= NEAR_BOTTOM
     const near = going.current || (!still ? gap < NEAR_BOTTOM : gap < NEAR_BOTTOM && !(up && person()) && (stuck.current || down))
-    stuck.current = live.current && !held.current && near
+    stuck.current = live.current && near
     const kept = placed.current && placed.current === anchor.current && Date.now() < holdUntil.current && anchor.current?.el.isConnected ? anchor.current : null
     const was = anchor.current
     const next = (still && touched.current ? docIn(box, list) : null) ?? (stuck.current ? null : (kept ?? anchorIn(box, list)))
@@ -407,19 +406,5 @@ export function useStick(following = true, still = false) {
     seen.current -= moved
   }, [])
 
-  const hold = useCallback(
-    (on: boolean) => {
-      if (held.current === on) return
-      held.current = on
-      if (on) {
-        const box = scroller.current
-        const list = content.current
-        unstick()
-        anchor.current = box && list ? anchorIn(box, list) : null
-      } else remember()
-    },
-    [remember, unstick]
-  )
-
-  return { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, hold, lift, prepended }
+  return { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, lift, prepended }
 }
