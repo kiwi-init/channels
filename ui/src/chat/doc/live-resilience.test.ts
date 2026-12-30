@@ -1,13 +1,20 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
-import { blocksOf, newBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
+import * as Y from "yjs"
+import { appendToBlock, blocksOf, newBlock, removeBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
+import { EditorState, type Plugin, type PluginView, type Transaction } from "prosemirror-state"
+import type { EditorView } from "prosemirror-view"
+import { ySyncPlugin, ySyncPluginKey } from "y-prosemirror"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
+import { unreply } from "~/chat/doc/blocks"
 import { setDocFeed } from "~/chat/doc/feed-of"
 import { docFeeds, EMPTY_FEED, forgetChannelFeeds } from "~/chat/doc/finished"
 import { giveBackBlock, notifyForgetChannelDocs, onGiveBack, onTakeOut, takeOutBlock } from "~/chat/doc/give-back"
 import { forgetChannelDocs, holdDoc, LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { forgetChannelMade, madeFor } from "~/chat/doc/made"
+import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
+import { FRAGMENT, schema } from "~/chat/doc/schema"
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await Promise.resolve()
@@ -368,5 +375,92 @@ describe("channel doc cache eviction and scoped buses", () => {
     heldB.release()
     forgetChannelDocs("ab123")
     forgetChannelMade("ab12")
+  })
+})
+
+describe("read-only EditorView with writeOwnLinesOnly guard", () => {
+  const NET = Symbol("net")
+  const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 5))
+  const show = (d: Y.Doc): string[] => blocksOf(d).map((b) => `${b.author}:${b.text}`)
+
+  function readOnlyViewer(doc: Y.Doc) {
+    const sync: Plugin = ySyncPlugin(doc.getXmlFragment(FRAGMENT))
+    let state = EditorState.create({ schema, plugins: [sync] })
+    const views: PluginView[] = []
+    const host = {
+      get state() {
+        return state
+      },
+      isDestroyed: false,
+      hasFocus: () => false,
+      dispatch: (tr: Transaction) => {
+        const prev = state
+        state = state.apply(tr)
+        const meta: unknown = tr.getMeta(ySyncPluginKey)
+        const isRemote = !!meta && typeof meta === "object" && "isChangeOrigin" in meta && !!meta.isChangeOrigin
+        if (tr.docChanged && !isRemote) own?.touched(prev.doc, state.doc)
+        for (const v of views) v.update?.(view, prev)
+      },
+    }
+    const view = host as unknown as EditorView
+    const own = writeOwnLinesOnly(state, () => view)
+    const mounted = sync.spec.view?.(view)
+    if (mounted) views.push(mounted)
+    return {
+      state: () => state,
+      dispatch: (tr: Transaction) => host.dispatch(tr),
+      setProps: () => {
+        for (const v of views) v.update?.(view, state)
+      },
+      stop: () => {
+        own?.stop()
+        for (const v of views) v.destroy?.()
+      },
+    }
+  }
+
+  test("removing the thread's only line then calling setProps writes no blank block into the Y.Doc", async () => {
+    const doc = new Y.Doc()
+    const v = readOnlyViewer(doc)
+    await settle()
+    const block = newBlock(doc, "text", "jow", "refused")
+    v.setProps()
+    removeBlock(doc, block.id)
+    let sent = 0
+    doc.on("update", () => sent++)
+    v.setProps()
+    v.setProps()
+    await settle()
+    expect(sent).toBe(0)
+    expect(doc.getXmlFragment(FRAGMENT).length).toBe(0)
+    v.stop()
+  })
+
+  test("remote changes landing during a local unreply write survive in the Y.Doc", async () => {
+    const doc = new Y.Doc()
+    const v = readOnlyViewer(doc)
+    await settle()
+    const mine = newBlock(doc, "text", "jow", "mine")
+    const el = doc.getXmlFragment(FRAGMENT).get(0)
+    if (!(el instanceof Y.XmlElement)) throw new Error("missing block element")
+    el.setAttribute("re", 1)
+    const theirs = newBlock(doc, "text", "ana", "hello")
+    const far = new Y.Doc()
+    Y.applyUpdate(far, Y.encodeStateAsUpdate(doc))
+    appendToBlock(far, theirs.id, " more words")
+    newBlock(far, "text", "bob", "new line")
+    const update = Y.encodeStateAsUpdate(far, Y.encodeStateVector(doc))
+    doc.once("update", () => Y.applyUpdate(doc, update, NET))
+    const tr = unreply(v.state(), mine.id)
+    expect(tr).not.toBeNull()
+    v.dispatch(tr!)
+    v.setProps()
+    await settle()
+    v.setProps()
+    const rendered = show(doc)
+    expect(rendered).toContain("ana:hello more words")
+    expect(rendered).toContain("bob:new line")
+    expect(blocksOf(doc).find((b) => b.id === mine.id)?.re).toBeUndefined()
+    v.stop()
   })
 })

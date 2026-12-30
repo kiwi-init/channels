@@ -12,6 +12,7 @@ import * as Y from "yjs"
 import { blockAt, continues, emptyHidden, isEmpty, unreply, type Made } from "~/chat/doc/blocks"
 import { filesOf } from "~/chat/doc/files-of"
 import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
+import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
 import { docTag, holdDoc, LiveDoc, type Poster, type Shared } from "~/chat/doc/live"
 import { noteTyping, setTypingFocus, tracingTyping, type TypingFocus } from "~/kit/typing-hook"
 import { linksPlugin } from "~/chat/doc/links"
@@ -398,6 +399,7 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
       runsPlugin(shown, me, opts.drafts),
     ],
   })
+  const own = writeOwnLinesOnly(state, () => (view.isDestroyed ? null : view))
   const view: EditorView = new EditorView(mount, {
     state,
     editable: () => false,
@@ -412,6 +414,7 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
       if (this.isDestroyed) return
       const before = this.state
       const next = this.state.apply(tr)
+      if (tr.docChanged && !remote(tr)) own?.touched(before.doc, next.doc)
       this.updateState(next)
       if (tr.docChanged && tracingTyping()) noteEdit(before, this.state, tr, shared.doc)
       if (tr.selectionSet || tr.docChanged) shareSelection(this, shared, me)
@@ -420,6 +423,7 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
   return {
     view,
     stop: () => {
+      own?.stop()
       shared.awareness.off("change", watch)
     },
   }
@@ -496,7 +500,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
     let active = true
     let frame: number | null = null
     let queued = false
-    const publish = () => {
+    const publish = (redraw: boolean) => {
       if (!active) return
       const feed = docFeed(blocksOf(shared.doc), richBlocks(shared.doc), sent, since, (block) => filesOf(shared.doc, block))
       setDocFeed(feedKey, feed)
@@ -507,14 +511,14 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
         made: (block) => shared.made.has(block),
         version: drafts.current.version + 1,
       }
-      view.current?.setProps({})
+      if (redraw && view.current && !view.current.isDestroyed) view.current.setProps({})
     }
     const schedule = () => {
       if (typeof requestAnimationFrame === "function") {
         if (frame !== null) return
         frame = requestAnimationFrame(() => {
           frame = null
-          publish()
+          publish(true)
         })
         return
       }
@@ -522,16 +526,19 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
       queued = true
       queueMicrotask(() => {
         queued = false
-        publish()
+        publish(true)
       })
     }
-    publish()
+    publish(true)
     shared.doc.on("update", schedule)
     return () => {
-      active = false
+      const pending = frame !== null || queued
       shared.doc.off("update", schedule)
       if (frame !== null) cancelAnimationFrame(frame)
+      frame = null
       queued = false
+      if (pending) publish(false)
+      active = false
     }
   }, [sent, since, shared, feedKey, actions, channel.code, thread])
   const mediaRef = useRef(media)
@@ -614,7 +621,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
   )
 }
 
-export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; where: Where; thread: string; hold?: (on: boolean) => void }) {
+export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; where: Where; thread: string }) {
   const { actions } = useAct()
   const th = channel.docs?.[thread]
   const first = useRef(th)
