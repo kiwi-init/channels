@@ -96,6 +96,60 @@ describe("a channel's repos change one at a time, each from the newest confirmed
     expect(events).toEqual([["b/theirs", "a/two", "a/new"]])
   })
 
+  test("a repo somebody else removes while GitHub is still answering stays removed", async () => {
+    const mine = removeRepo(code, "a/one")
+    await settled()
+    land(20, ["a/one", "a/three"])
+    github[0]?.done()
+    await settled()
+    expect(events).toEqual([])
+    expect(github.map((g) => g.repos)).toEqual([["a/two", "a/three"], ["a/three"]])
+    github[1]?.done()
+    await mine
+    expect(events).toEqual([["a/three"]])
+  })
+
+  test("a repo somebody else adds meanwhile stays, also when GitHub has to be asked again twice", async () => {
+    const mine = removeRepo(code, "a/one")
+    await settled()
+    land(20, ["a/one", "a/two", "a/three", "b/new"])
+    github[0]?.done()
+    await settled()
+    land(21, ["a/one", "b/new"])
+    github[1]?.done()
+    await settled()
+    github[2]?.done()
+    await mine
+    expect(github.at(-1)?.repos).toEqual(["b/new"])
+    expect(events).toEqual([["b/new"]])
+  })
+
+  test("when somebody else removed the same repo meanwhile, only GitHub is brought up to date", async () => {
+    const mine = removeRepo(code, "a/one")
+    await settled()
+    land(20, ["a/three"])
+    github[0]?.done()
+    await settled()
+    github[1]?.done()
+    await mine
+    expect(github.at(-1)?.repos).toEqual(["a/three"])
+    expect(events).toEqual([])
+  })
+
+  test("when GitHub refuses the second time, nothing goes out and nothing comes back", async () => {
+    const mine = removeRepo(code, "a/one").then(
+      () => "sent",
+      (err: Error) => err.message
+    )
+    await settled()
+    land(20, ["a/one", "a/three"])
+    github[0]?.done()
+    await settled()
+    github[1]?.fail(new Error("GitHub is away"))
+    expect(await mine).toBe("GitHub is away")
+    expect(events).toEqual([])
+  })
+
   test("removing a repo that is already gone sends nothing", async () => {
     await removeRepo(code, "a/gone")
     expect(github).toEqual([])

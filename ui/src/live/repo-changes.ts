@@ -12,12 +12,22 @@ function newest(code: string): readonly string[] {
   return run.state.repos
 }
 
+const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((r, i) => r === b[i])
+
 async function change(code: string, next: (repos: readonly string[]) => string[]): Promise<void> {
   const before = newest(code)
-  const repos = next(before)
-  if (repos.length === before.length && repos.every((r, i) => r === before[i])) return
+  let repos = next(before)
+  if (same(repos, before)) return
   const run = setup(code)
-  if (run.isOwner) await run.ch.setGithubRepos(repos)
+  if (run.isOwner) {
+    let asked: readonly string[]
+    do {
+      asked = repos
+      await run.ch.setGithubRepos(repos)
+      repos = next(newest(code))
+    } while (!same(repos, asked))
+  }
+  if (same(repos, newest(code))) return
   const since = await event(openedRun(code) ?? run, repos.length ? `repos: ${repos.join(", ")}` : "cleared the channel's repos", { op: "repos.set", repos })
   confirmed.set(code, { seq: since, repos })
   if (run.isOwner) await run.ch.setRepos({ list: repos, since })
