@@ -1,7 +1,7 @@
 import { storage } from "~/live/unsent-shelf"
 
 export const OLDER_DRAFTS = "kiwi:drafts"
-export const OLDER_STASH = "kiwi:stash"
+const OLDER_STASH = "kiwi:stash"
 
 export type OlderShelf = Pick<Storage, "getItem" | "setItem" | "removeItem">
 
