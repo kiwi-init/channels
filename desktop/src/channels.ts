@@ -105,6 +105,7 @@ const keyring = new Keyring({
     await asked({ type: "forget", code });
     await Promise.all(gone.map(forgetDocs));
   },
+  settle: async (code, how) => (await asked({ type: "settle", code, how })).settled === true,
   aside: {
     put: async (code) => void (await asked({ type: "aside", code })),
     back: async (code) => void (await asked({ type: "back", code })),
@@ -146,12 +147,15 @@ parent.on("message", (e) => {
       void keyring.finishCreating().catch(() => {});
       void keyring.settleClosing().catch(() => {});
       return;
-    case "seats":
+    case "seats": {
+      const moved = relay !== m.relay;
+      relay = m.relay;
       seats = m.seats;
       person = m.person;
       mine = m.mine;
-      if (seats.some((c) => c.creating && !c.unmade && !c.access)) void keyring.finishCreating().catch(() => {});
+      if (moved || seats.some((c) => c.creating && !c.unmade && !c.access)) void keyring.finishCreating().catch(() => {});
       return;
+    }
     case "flush":
       writeMemory();
       void keyring

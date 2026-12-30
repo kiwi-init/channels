@@ -70,6 +70,12 @@ export function localOps(): ChannelOps {
       writeLocal({ channels: withAccess(seats(), code, pk, access) });
     },
     forget: async (code) => void writeLocal({ channels: seats().filter((c) => c.code !== code) }),
+    settle: async (code, how) => {
+      const { settleSeat } = await import("../../../desktop/src/seats.ts");
+      const channels = settleSeat(seats(), code, how, relayUrl());
+      if (channels) writeLocal({ channels });
+      return !!channels;
+    },
     aside: {
       put: async (code) => {
         const { putAside } = await import("../../../desktop/src/seats.ts");

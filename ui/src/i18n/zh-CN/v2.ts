@@ -111,6 +111,7 @@ export default {
   "v2.join.home": "收到邀请了？加入频道",
   "v2.unmade.title": "未完成创建",
   "v2.unmade.why": "{relay} 的中继上没有这个频道。频道的密钥仍在此应用中，每次启动都会重试。",
+  "v2.unmade.elsewhere": "{relay} 的中继上没有这个频道。频道的密钥仍在此应用中。如需重试，请在设置中切换到该中继。",
   "v2.unmade.delete": "删除密钥",
   "v2.unmade.delete.named": "删除密钥：{name}",
   "v2.unmade.delete.ask": "删除 {name} 的密钥？",

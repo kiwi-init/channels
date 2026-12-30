@@ -111,6 +111,7 @@ export default {
   "v2.join.home": "Recebeu um convite? Entre no canal",
   "v2.unmade.title": "Não terminados",
   "v2.unmade.why": "O relay em {relay} não tem este canal. A chave dele continua neste app, que tenta de novo a cada início.",
+  "v2.unmade.elsewhere": "O relay em {relay} não tinha este canal. A chave dele continua neste app. Para tentar de novo, mude para esse relay nos Ajustes.",
   "v2.unmade.delete": "Apagar chave",
   "v2.unmade.delete.named": "Apagar chave de {name}",
   "v2.unmade.delete.ask": "Apagar a chave de {name}?",

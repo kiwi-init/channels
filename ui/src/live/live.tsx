@@ -135,10 +135,6 @@ function asideOf(kept: readonly ChannelView[] | undefined): App["aside"] {
   return kept?.flatMap((c) => (c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now }] : []))
 }
 
-function unmadeOf(kept: readonly ChannelView[]): App["unmade"] {
-  return kept.flatMap((c) => (c.unmade && c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? relayUrl() }] : []))
-}
-
 export function useLive(open: string | null): App {
   const account = useAccount()
   const rows = useChannelList()
@@ -161,7 +157,7 @@ export function useLive(open: string | null): App {
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
   const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
-  const unmade = useMemo(() => unmadeOf(kept.channels), [kept.channels])
+  const unmade = useMemo(() => asideOf(kept.channels.filter((c) => c.unmade)) ?? [], [kept.channels])
   return useMemo(
     () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
     [account, channels, home, channel, gone, aside, unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]

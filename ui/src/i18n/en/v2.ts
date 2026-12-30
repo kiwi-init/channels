@@ -112,6 +112,7 @@ const words = {
   "v2.join.home": "Invited to a channel? Join it",
   "v2.unmade.title": "Not finished",
   "v2.unmade.why": "The relay at {relay} doesn't have this channel. Its key is kept in this app, and each start tries again.",
+  "v2.unmade.elsewhere": "The relay at {relay} didn't have this channel. Its key is kept in this app. To try again, switch to that relay in Settings.",
   "v2.unmade.delete": "Delete key",
   "v2.unmade.delete.named": "Delete key of {name}",
   "v2.unmade.delete.ask": "Delete the key of {name}?",

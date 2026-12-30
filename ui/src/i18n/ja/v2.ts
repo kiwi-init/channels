@@ -111,6 +111,7 @@ export default {
   "v2.join.home": "招待されましたか？ 参加する",
   "v2.unmade.title": "作成が完了していません",
   "v2.unmade.why": "{relay} のリレーにこのチャンネルはありません。鍵はこのアプリに残っており、起動するたびに再試行します。",
+  "v2.unmade.elsewhere": "{relay} のリレーにこのチャンネルはありませんでした。鍵はこのアプリに残っています。再試行するには、設定でそのリレーに切り替えてください。",
   "v2.unmade.delete": "鍵を削除",
   "v2.unmade.delete.named": "鍵を削除: {name}",
   "v2.unmade.delete.ask": "{name} の鍵を削除しますか？",

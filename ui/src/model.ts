@@ -1077,8 +1077,6 @@ export type Ended = "done" | "away" | "failed"
 
 type AsideAnswer = "aside" | "there" | "failed"
 
-export type UnmadeChannel = Pick<AsideChannel, "code" | "title" | "relay">
-
 export interface AsideChannel {
   code: string
   title: string
@@ -1093,7 +1091,7 @@ export interface App {
   channel: Channel | null
   gone?: GoneChannel
   aside?: AsideChannel[]
-  unmade?: UnmadeChannel[]
+  unmade?: AsideChannel[]
   prefs: Prefs
   harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]

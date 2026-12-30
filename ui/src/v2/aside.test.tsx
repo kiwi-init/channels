@@ -67,9 +67,11 @@ describe("an owner's channel the relay no longer has", () => {
 })
 
 test("a channel whose creation never reached its relay is listed with its reason and a button that names it", () => {
-  const html = draw(<UnmadeList unmade={[{ code: "a", title: "plans", relay: "https://relay.example.com" }]} />)
+  const html = draw(<UnmadeList unmade={[{ code: "a", title: "plans", relay: "https://relay.example.com", here: true }]} />)
   expect(html).toContain(t("v2.unmade.why", { relay: "relay.example.com" }))
   expect(html).toContain(t("v2.unmade.delete.named", { name: "plans" }))
+  const elsewhere = draw(<UnmadeList unmade={[{ code: "a", title: "plans", relay: "https://notes.example.org", here: false }]} />)
+  expect(elsewhere).toContain(t("v2.unmade.elsewhere", { relay: "notes.example.org" }))
   expect(draw(<UnmadeList unmade={[]} />)).toBe("")
 })
 

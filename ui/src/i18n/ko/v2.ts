@@ -111,6 +111,7 @@ export default {
   "v2.join.home": "초대받으셨나요? 참여하기",
   "v2.unmade.title": "만들기가 끝나지 않음",
   "v2.unmade.why": "{relay} 릴레이에 이 채널이 없습니다. 키는 이 앱에 남아 있으며, 앱을 시작할 때마다 다시 시도합니다.",
+  "v2.unmade.elsewhere": "{relay} 릴레이에 이 채널이 없었습니다. 키는 이 앱에 남아 있습니다. 다시 시도하려면 설정에서 그 릴레이로 전환하세요.",
   "v2.unmade.delete": "키 삭제",
   "v2.unmade.delete.named": "키 삭제: {name}",
   "v2.unmade.delete.ask": "{name}의 키를 삭제할까요?",

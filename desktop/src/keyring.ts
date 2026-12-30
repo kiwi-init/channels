@@ -26,7 +26,6 @@ import { DOC_LEVEL } from "@kiwi/core/doc/level.ts";
 import { encodeJoinCode, keepSeen, newRoomId, ownerFingerprint, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { handleFor, type JoinClaims, type Member, type MemberInfo } from "@kiwi/core/membership.ts";
-import { omit } from "@kiwi/core/omit.ts";
 import { cleanPersonalities } from "@kiwi/core/personalities.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import { PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
@@ -56,7 +55,7 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 const OLDER_PAGE = 500;
 const DOC_SYNC_MS = 4_000;
 const OLD_WRITER = "A newer Channels writes in this thread. Switch to the new look or restart Channels to keep typing";
-import { channelAccess, publicChannel, REQUEST_GONE } from "./seats.ts";
+import { channelAccess, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
 
 export interface KeyHost {
   relay(): string;
@@ -64,6 +63,7 @@ export interface KeyHost {
   save(entry: ChannelIdentityView, approvedRequest?: string): Promise<void>;
   access(code: string, pk: string, access: ChannelAccess): Promise<void>;
   forget(code: string): Promise<void>;
+  settle(code: string, how: Settled): Promise<boolean>;
   prove(code: string, memberPk: string): Promise<JoinClaims | null>;
   githubToken(): Promise<string | null>;
   person(): string | null;
@@ -252,12 +252,13 @@ export class Keyring implements ChannelOps {
     this.making.add(code);
     try {
       await this.host.save({ ...seat, creating: true });
-      const made = await Channel.create(this.host.relay(), owner, info, [], roomId, token, name).catch(async (e: unknown) => {
+      const relay = this.host.relay();
+      const made = await Channel.create(relay, owner, info, [], roomId, token, name).catch(async (e: unknown) => {
         if (e instanceof RelayError && e.status >= 400 && e.status < 500) await this.host.forget(code);
         throw e;
       });
       const entry: ChannelIdentityView = { ...seat, access: made.access };
-      await this.host.save(entry);
+      if (!(await this.host.settle(code, { kind: "made", pk: owner.pk, relay, access: made.access }))) throw new Error("the channel was made, but its key wasn't here any more");
       return publicChannel(entry);
     } finally {
       this.making.delete(code);
@@ -265,20 +266,23 @@ export class Keyring implements ChannelOps {
   }
 
   async finishCreating(): Promise<void> {
-    for (const seat of this.host.seats().filter((c) => c.creating && c.code && !c.access && !this.making.has(c.code) && this.here(c))) {
+    const relay = this.host.relay();
+    for (const seat of this.host.seats().filter((c) => isMaking(c) && c.code && !this.making.has(c.code) && this.here(c))) {
       const code = seat.code!;
+      const { pk } = seat;
       try {
-        const access = await Channel.resume(this.host.relay(), code, identityOf(seat));
-        await this.host.save({ ...omit(seat, "creating", "unmade"), access });
+        const access = await Channel.resume(relay, code, identityOf(seat));
+        await this.host.settle(code, { kind: "made", pk, relay, access });
       } catch (e) {
         // The seat stays for the next start whatever went wrong, and the app shows it once the relay says it has no such channel.
-        if (e instanceof RelayError && (e.status === 403 || e.status === 404) && !seat.unmade) await this.host.save({ ...seat, unmade: true });
+        if (e instanceof RelayError && (e.status === 403 || e.status === 404) && !seat.unmade) await this.host.settle(code, { kind: "unmade", pk, relay });
       }
     }
   }
 
   async requestJoin(code: string, name: string, key?: Identity, beforeSend?: () => void): Promise<ChannelView> {
     const prior = this.host.seats().find((c) => c.code === code && !c.access && !c.imported);
+    if (prior && isMaking(prior)) throw new Error(STILL_MAKING);
     const identity = prior && (prior.idName ?? prior.label) === name ? identityOf(prior) : (key ?? (await generateIdentity(name)));
     const claim = await this.host.prove(code, identity.pk);
     const r = await Channel.requestJoin(this.host.relay(), code, identity, { name }, claim ?? undefined, beforeSend);
@@ -315,6 +319,10 @@ export class Keyring implements ChannelOps {
     await this.host.save(entry, requestId);
     stillWanted();
     return { status: "in", channel: publicChannel(entry) };
+  }
+
+  async deleteUnmade(code: string): Promise<void> {
+    if (!(await this.host.settle(code, { kind: "drop" }))) throw new Error("the relay has this channel after all, so its key was kept");
   }
 
   async forget(code: string): Promise<void> {

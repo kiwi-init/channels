@@ -42,7 +42,6 @@ import type {
   Channel,
   ChannelTile,
   AsideChannel,
-  UnmadeChannel,
   GoneChannel,
   Message,
   OldPrivate,
@@ -110,7 +109,7 @@ interface State {
   signIn?: GithubSignIn | null
   gone?: GoneChannel
   aside?: AsideChannel[]
-  unmade?: UnmadeChannel[]
+  unmade?: AsideChannel[]
 }
 
 const HARNESSES: App["harnesses"] = [
@@ -1046,7 +1045,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       channels,
       prefs,
       seq: 1000,
-      unmade: [{ code: "plans", title: "plans", relay: "https://relay.example.com" }],
+      unmade: [{ code: "plans", title: "plans", relay: "https://relay.example.com", here: true }],
       aside: [
         { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
         { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },

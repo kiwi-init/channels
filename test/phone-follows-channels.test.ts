@@ -17,7 +17,7 @@ import { useHost } from "../desktop/src/host.ts";
 import { storeDeviceHost } from "../desktop/src/ipc/devices.ts";
 import { Keyring } from "../desktop/src/keyring.ts";
 import { answerKeys, type KeysAnswer, type KeysAsk } from "../desktop/src/keys-host.ts";
-import { acceptSeat, channelAccess, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, channelAccess, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { mutate, onChannelList, openStore, personPk, store } from "../desktop/src/store.ts";
 import type { Push, Reply, Saved } from "../ios/engine/wire.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -100,6 +100,7 @@ async function personDesk(user: string): Promise<Desk & { key: Identity }> {
     save: async (entry, approvedRequest) => void (await asked({ type: "save", id: 1, entry, approvedRequest })),
     access: async (code, pk, access) => void (await asked({ type: "access", id: 1, code, pk, access })),
     forget: async (code) => void (await asked({ type: "forget", id: 1, code })),
+    settle: async (code, how) => (await asked({ type: "settle", id: 1, code, how })).settled === true,
     prove: async (code, memberPk) => (await asked({ type: "prove", id: 1, code, memberPk })).claim ?? null,
     person: personPk,
     ...common,
@@ -136,6 +137,11 @@ async function laterDesk(first: Desk, user: string): Promise<Desk & { restarted(
     save: async (entry, approved) => void (held.seats = acceptSeat(held.seats, entry, approved)),
     access: async (code, pk, access) => void (held.seats = withAccess(held.seats, code, pk, access)),
     forget: async (code) => void (held.seats = held.seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(held.seats, code, how, relay);
+      if (next) held.seats = next;
+      return !!next;
+    },
     prove: async () => null,
     person: () => held.who?.pk ?? null,
     ...common,

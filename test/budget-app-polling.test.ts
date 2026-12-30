@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { ChannelIdentityView, ChannelOps } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
-import { acceptSeat, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { TEND_SAFETY_MS, tendOnPush, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { HEADS_SAFETY_MS, makeWatches } from "@kiwi/channel/watch.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
@@ -33,6 +33,11 @@ function keyring(person: Identity | null): Keyring {
     save: async (entry) => void (seats = acceptSeat(seats, entry)),
     access: async (code, pk, access) => void (seats = withAccess(seats, code, pk, access)),
     forget: async (code) => void (seats = seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(seats, code, how, proxy.url);
+      if (next) seats = next;
+      return !!next;
+    },
     prove: async (code, memberPk) => (person ? { person: await provePerson(person, decodeJoinCode(code).roomId, memberPk) } : null),
     githubToken: async () => null,
     person: () => person?.pk ?? null,

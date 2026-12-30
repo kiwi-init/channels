@@ -3,12 +3,12 @@ import { useState } from "react"
 import { t } from "~/i18n/i18n"
 import { Confirm } from "~/kit/confirm"
 import { relayName } from "~/kit/host-of"
-import type { AsideChannel, UnmadeChannel } from "~/model"
+import type { AsideChannel } from "~/model"
 import { useApp } from "~/nav"
 
-export function UnmadeList({ unmade }: { unmade: readonly UnmadeChannel[] }) {
+export function UnmadeList({ unmade }: { unmade: readonly AsideChannel[] }) {
   const { app } = useApp()
-  const [asked, setAsked] = useState<UnmadeChannel | null>(null)
+  const [asked, setAsked] = useState<AsideChannel | null>(null)
   const [busy, setBusy] = useState(false)
   if (!unmade.length) return null
   const drop = async (code: string) => {
@@ -24,7 +24,7 @@ export function UnmadeList({ unmade }: { unmade: readonly UnmadeChannel[] }) {
         {unmade.map((c) => (
           <li key={c.code}>
             <span className="v2-aside-name">{c.title}</span>
-            <span className="v2-aside-relay">{t("v2.unmade.why", { relay: relayName(c.relay) })}</span>
+            <span className="v2-aside-relay">{t(c.here ? "v2.unmade.why" : "v2.unmade.elsewhere", { relay: relayName(c.relay) })}</span>
             <button type="button" className="v2-link-other" aria-label={t("v2.unmade.delete.named", { name: c.title })} onClick={() => setAsked(c)}>
               {t("v2.unmade.delete")}
             </button>
