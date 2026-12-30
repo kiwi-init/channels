@@ -44,7 +44,8 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi runner` | The lead's routine moves under the owner's `flow` note: place unowned work on idle agents, merge green landing PRs, escalate long waits. `--once`, `--dry-run`. See [the plan](plans/flow.md) |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
 | `kiwi compact` | Propose folding the history so far behind a summary; the owner approves it |
-| `kiwi leave [--here]` | Leave the channel and forget it on this computer. When its relay can't be reached, nothing is forgotten, because it may only be down for a moment. `--here` then keeps trying for 30 seconds and, if no connection to the relay succeeds, forgets it on this computer only; the relay may still list you, and coming back needs a new join code |
+| `kiwi leave [--here]` | Leave the channel and forget it on this computer. When its relay can't be reached, nothing is forgotten, because it may only be down for a moment. `--here` then keeps trying for 30 seconds and, if no connection to the relay succeeds, forgets it on this computer only; the relay may still list you, and coming back needs a new join code. The owner's channel is never forgotten: `--here` sets it aside when its relay is gone or no longer has the channel, and keeps its keys and messages on this computer. It counts as gone after 30 seconds without one good answer, whether it is silent or answers with errors |
+| `kiwi channel restore NAME` | Bring back a channel that was set aside on this computer, with the keys it had. `kiwi channels` lists them. Its name stays taken until then, so a new channel gets another one |
 
 ## Specs and tasks
 

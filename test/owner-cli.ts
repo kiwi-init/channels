@@ -153,7 +153,7 @@ const verbs: Record<string, () => Effect.Effect<void, unknown, Agent>> = {
       if (!opt.yes) return yield* die("closing needs your human's go-ahead; re-run with --yes once they confirm");
       const s = yield* owner;
       yield* s.ownerCh.fx.close();
-      yield* (yield* Keystore).wipeChannel(s.alias);
+      yield* (yield* Keystore).wipeChannel(s.alias, s.cfg.roomId);
       out(`closed "${s.alias}"`);
     }),
   role: () =>

@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { joinedAlias } from "../src/cli/commands/join.ts";
+import { loadConfig, restoreAside, saveConfig, setAside, type Config } from "../src/config.ts";
+import { forgetGone } from "../src/config/aside.ts";
+import { identityDir } from "../src/config/identities.ts";
+import { forgetMember } from "../src/config/wipe.ts";
+
+let home = "";
+const before = process.env.KIWI_HOME;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "kiwi-forget-"));
+  process.env.KIWI_HOME = home;
+});
+
+afterEach(() => {
+  if (before === undefined) delete process.env.KIWI_HOME;
+  else process.env.KIWI_HOME = before;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const channel = (roomId: string) => ({ roomId, ownerPk: "boss-pk", ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-a" });
+const ash = { roomId: "r1", pk: "ash-pk" };
+const ashKey = { name: "ash", pk: "ash-pk" };
+const fileOf = (room: string, file: string) => join(identityDir(room), `${file}.json`);
+
+function kept(room: string, keys: Record<string, object>): Config {
+  rmSync(join(home, "identities"), { recursive: true, force: true });
+  mkdirSync(identityDir(room), { recursive: true });
+  for (const [file, key] of Object.entries(keys)) writeFileSync(fileOf(room, file), JSON.stringify(key));
+  const cfg = { channels: { main: channel(room) } };
+  saveConfig(cfg);
+  return cfg;
+}
+
+test("nothing goes when the name is another room now, or the key another key", () => {
+  for (const [room, key] of [
+    ["r2", ashKey],
+    ["r1", { name: "ash", pk: "another-pk" }],
+  ] as const) {
+    const cfg = kept(room, { ash: key });
+    expect(() => forgetMember("main", "ash", ash)).toThrow("no longer");
+    expect(() => forgetGone("main", "ash", ash, "removed")).toThrow("no longer");
+    expect(existsSync(fileOf(room, "ash"))).toBe(true);
+    expect(loadConfig()).toEqual(cfg);
+  }
+  kept("r1", { ash: { name: "ash", pk: "another-pk" } });
+  expect(() => forgetGone("main", "ash", ash, "closed")).toThrow("no longer");
+  expect(existsSync(fileOf("r1", "ash"))).toBe(true);
+  const cfg = kept("r2", { ash: ashKey });
+  expect(() => forgetGone("main", "ash", ash, "closed")).toThrow("no longer");
+  expect(() => setAside("main", { roomId: "r1", pk: "boss-pk" })).toThrow("no longer");
+  expect(loadConfig()).toEqual(cfg);
+});
+
+test("the owner's key stays whatever its file is called, and a key in doubt keeps all", () => {
+  for (const [theirs, kind] of [
+    [{ name: "boss", pk: "boss-pk" }, "agent-forgotten"],
+    [{ name: "ash", pk: "boss-pk" }, "owner-stays"],
+    [{ name: "boss" }, "unread-stays"],
+    [{ pk: "boss-pk" }, "unread-stays"],
+  ] as const)
+    for (const why of ["closed", "removed"] as const) {
+      kept("r1", { ash: ashKey, odd: theirs });
+      expect(forgetGone("main", "ash", ash, why).kind).toBe(kind);
+      expect(existsSync(fileOf("r1", "odd"))).toBe(true);
+      expect(existsSync(fileOf("r1", "ash"))).toBe(kind !== "agent-forgotten");
+      expect(Object.keys(loadConfig().channels)).toEqual(["main"]);
+    }
+  kept("r1", { ash: ashKey });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("forgotten");
+  expect(existsSync(identityDir("r1"))).toBe(false);
+});
+
+test("the owner's key stays when its file carries another name", () => {
+  const boss = { roomId: "r1", pk: "boss-pk" };
+  const cfg = kept("r1", { ash: { name: "boss", pk: "boss-pk" }, boss: ashKey });
+  for (const why of ["closed", "removed"] as const) {
+    expect(forgetGone("main", "ash", boss, why).kind).toBe("owner-stays");
+    expect(() => forgetGone("main", "ash", ash, why)).toThrow("no longer");
+  }
+  expect(() => forgetMember("main", "ash", boss)).toThrow('owns "main"');
+  for (const file of ["ash", "boss"]) expect(existsSync(fileOf("r1", file))).toBe(true);
+  expect(loadConfig()).toEqual(cfg);
+});
+
+test("a closed answer to a key that left meanwhile keeps the other keys", () => {
+  const cfg = kept("r1", { finch: { name: "finch", pk: "finch-pk" } });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("others-stay");
+  expect(existsSync(fileOf("r1", "finch"))).toBe(true);
+  expect(loadConfig()).toEqual(cfg);
+  kept("r1", {});
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("forgotten");
+  expect(loadConfig().channels).toEqual({});
+});
+
+test("a torn file beside the owner's key keeps the agent's key too", () => {
+  kept("r1", { ash: ashKey, boss: { name: "boss", pk: "boss-pk" }, odd: {} });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("unread-stays");
+  expect(existsSync(fileOf("r1", "ash"))).toBe(true);
+});
+
+test("a new name is free among the channels and those set aside", () => {
+  saveConfig({ channels: { proj: channel("r3") }, aside: { proj: channel("r1"), "proj-2": channel("r2") } });
+  expect(restoreAside("proj")).toBe("proj-3");
+  saveConfig({ channels: { proj: channel("r3"), "proj-2": channel("r2") }, aside: { proj: channel("r1") } });
+  expect(setAside("proj", { roomId: "r3", pk: "boss-pk" })).toBe("proj-3");
+  const full: Config = { channels: { "ch-abcdef": channel("r1"), "ch-abcdefgh": channel("r2") }, aside: { "ch-abcdefgh-2": channel("r3") } };
+  expect(joinedAlias(full, "abcdefghij")).toBe("ch-abcdefgh-3");
+});
+
+test("a new channel never takes the name of one that is set aside", () => {
+  const cfg: Config = { channels: {}, aside: { proj: channel("r1") } };
+  expect(joinedAlias(cfg, "abcdefgh", undefined, "Proj")).toBe("proj-abcd");
+  expect(() => joinedAlias(cfg, "abcdefgh", "proj")).toThrow("belongs to a channel set aside");
+  expect(joinedAlias({ channels: {} }, "abcdefgh", undefined, "Proj")).toBe("proj");
+});

@@ -3,7 +3,7 @@
 //! key (kiwi-proto `seal_blob`), stored under its id, and named in the message by
 //! `{id, key, size}`; a file goes in 1 MB pieces.
 
-use super::relay_api::{Refusal, RelayError, gone, tag_for_status, target};
+use super::relay_api::{Refusal, RelayError, gone_for, tag_for_status, target};
 use super::send::SendError;
 use super::state::Session;
 use kiwi_proto::b64::{from_base64, to_base64};
@@ -80,7 +80,7 @@ impl Session {
                 tries += 1;
                 continue;
             }
-            return Err(gone(err));
+            return Err(gone_for(&a.room, &a.id, err));
         }
     }
 

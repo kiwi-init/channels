@@ -2736,7 +2736,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn leaving_keeps_the_set_aside_copy_and_the_other_seats_history() {
-        use super::super::people::{forget_member, identity_dir};
+        use super::super::people::{forget_member, identity_dir, seat_here};
         let mut r = private_room(0, 10).await;
         let store = r.store("kiwi.db");
         r.legacy(&store, None).await;
@@ -2753,13 +2753,31 @@ pub(crate) mod tests {
         for name in ["wren", "finch"] {
             std::fs::write(
                 seats.join(format!("{name}.json")),
-                json!({"name": name}).to_string(),
+                json!({"name": name, "pk": format!("{name}-pk")}).to_string(),
             )
             .unwrap();
         }
-        assert_eq!(forget_member(&home, &store, "ch", "finch"), Ok(false));
+        assert_eq!(
+            forget_member(
+                &home,
+                &store,
+                "ch",
+                "finch",
+                &seat_here(&home, "ROOM", "finch")
+            ),
+            Ok(false)
+        );
         assert!(store.log_last("ROOM").unwrap() > 0);
-        assert_eq!(forget_member(&home, &store, "ch", "wren"), Ok(true));
+        assert_eq!(
+            forget_member(
+                &home,
+                &store,
+                "ch",
+                "wren",
+                &seat_here(&home, "ROOM", "wren")
+            ),
+            Ok(true)
+        );
         assert_eq!(store.log_last("ROOM").unwrap(), 0);
         assert_eq!(store.log_last("OTHER").unwrap(), 1);
         let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();

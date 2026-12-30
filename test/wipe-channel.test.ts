@@ -32,7 +32,7 @@ test("a channel that's gone takes its cached member records with it, and leaves 
   fileRecordMemory.set("room-gone", "pk1", member("pk1"));
   fileRecordMemory.set("room-kept", "pk2", member("pk2"));
   expect(fileRecordMemory.get("room-gone", "pk1")?.pk).toBe("pk1");
-  wipeChannel("gone");
+  wipeChannel("gone", "room-gone");
   expect(fileRecordMemory.get("room-gone", "pk1")).toBeNull();
   expect(existsSync(join(home, "records", "room-gone.json"))).toBe(false);
   expect(fileRecordMemory.get("room-kept", "pk2")?.pk).toBe("pk2");
@@ -55,7 +55,7 @@ test("what a read still wants to save after the channel is gone is not saved", a
   save();
   expect(saved().length).toBeGreaterThanOrEqual(5);
   expect(fileBlobs().get(room, blob)).not.toBeNull();
-  wipeChannel("gone");
+  wipeChannel("gone", room);
   save();
   expect(saved()).toEqual([]);
 });

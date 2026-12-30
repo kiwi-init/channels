@@ -4,6 +4,8 @@
 
 use crate::Shared;
 use crate::agent::Ctl;
+use crate::session::people::{Forgot, PRIVATE_LEFT, SeatKey, forget_gone};
+use crate::session::relay_api::noting_gone;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -763,20 +765,12 @@ fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<Strin
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
-fn with_private_left(why: &str, said: String, kept: Result<bool, String>) -> String {
-    match kept {
-        Ok(true) => format!("{said}\n{}", crate::session::people::PRIVATE_LEFT),
-        Ok(false) => said,
-        Err(e) => format!("{why}. {e}"),
-    }
-}
-
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
 pub(crate) async fn gone_text(
     shared: &Shared,
     c: &kiwi_ipc::CmdParams,
-    r: Result<Value, crate::Failure>,
+    (r, gone): (Result<Value, crate::Failure>, Option<SeatKey>),
 ) -> Result<Value, crate::Failure> {
     let Err(f) = r else { return r };
     let closed = f.error == "the owner closed this channel";
@@ -792,23 +786,48 @@ pub(crate) async fn gone_text(
     let seat = crate::session::seat_for_read_off_thread(&shared.home, c)
         .await
         .ok();
-    let text = match &seat {
-        Some((alias, _)) if closed => {
-            let kept = crate::session::people::wipe_channel(&shared.home, &shared.store, alias);
-            let said = format!("{}; forgot it on this machine", f.error);
-            with_private_left(&f.error, said, kept)
-        }
-        Some((alias, name)) => {
-            let kept =
-                crate::session::people::forget_member(&shared.home, &shared.store, alias, name);
-            let said = format!(
-                "{} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
-                f.error,
-                kiwi_core::wake::as_option(name)
+    let why = &f.error;
+    let text = match seat.zip(gone) {
+        None => why.clone(),
+        Some(((alias, name), gone)) => {
+            let flags = format!(
+                "{} {}",
+                kiwi_core::wake::channel_option(&alias),
+                kiwi_core::wake::as_option(&name)
             );
-            with_private_left(&f.error, said, kept)
+            let with_private = |said: String, kept: bool| match kept {
+                true => format!("{said}\n{PRIVATE_LEFT}"),
+                false => said,
+            };
+            match forget_gone(&shared.home, &shared.store, &alias, &name, &gone, closed) {
+                Err(e) => format!("{why}. {e}"),
+                Ok(Forgot::OwnerStays) => format!(
+                    "the relay doesn't know \"{alias}\" any more. {name}'s key owns the channel, so nothing was deleted here. `kiwi leave --here {flags}` sets it aside on this computer and keeps the key"
+                ),
+                Ok(Forgot::UnreadStays) => format!(
+                    "{why}. A key of \"{alias}\" on this computer can't be read, and it may be the owner's, so nothing was deleted here"
+                ),
+                Ok(Forgot::OthersStay) => format!(
+                    "{why}. {name}'s key was already gone from this machine, so the other keys of \"{alias}\" stay"
+                ),
+                Ok(Forgot::Agent(kept)) => with_private(
+                    format!(
+                        "{why}; forgot {name}'s key on this machine. The owner's key of \"{alias}\" stays"
+                    ),
+                    kept,
+                ),
+                Ok(Forgot::Channel(kept)) if closed => {
+                    with_private(format!("{why}; forgot it on this machine"), kept)
+                }
+                Ok(Forgot::Channel(kept)) => with_private(
+                    format!(
+                        "{why} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
+                        kiwi_core::wake::as_option(&name)
+                    ),
+                    kept,
+                ),
+            }
         }
-        None => format!("{}; forgot it on this machine", f.error),
     };
     Err(crate::Failure {
         error: text,
@@ -826,9 +845,10 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         return fail(id, e, None);
     }
     let caller = crate::session::holds::Caller::of(&c);
-    let ran = crate::session::holds::called_by(caller, crate::builtin::cmd(shared, &c)).await;
+    let work = Box::pin(crate::builtin::cmd(shared, &c));
+    let (ran, gone) = noting_gone(crate::session::holds::called_by(caller, work)).await;
     if let Some(r) = ran {
-        return reply_of(id, gone_text(shared, &c, r).await);
+        return reply_of(id, gone_text(shared, &c, (r, gone)).await);
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

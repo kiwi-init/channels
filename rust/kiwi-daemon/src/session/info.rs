@@ -109,7 +109,7 @@ pub async fn member_rows(a: &Access) -> Result<Vec<Value>, Refusal> {
     };
     let r = super::relay_api::remembered(&a.relay, &a.room, "members", "/members", c)
         .await
-        .map_err(super::relay_api::gone)?;
+        .map_err(|r| super::relay_api::gone_for(&a.room, &a.id, r))?;
     list_in(r.get("members"), "GET /members", &a.relay)
 }
 
