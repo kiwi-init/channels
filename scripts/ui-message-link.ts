@@ -22,7 +22,7 @@ const expect = (ok: boolean, what: string) => {
 };
 
 const settle = (page: Page, ms = 400) => page.waitForTimeout(ms);
-const room = (page: Page) => page.locator('section[aria-label="Rooms"] [aria-current="page"] .side-label').innerText();
+const room = (page: Page) => page.locator(".v2-bar .v2-crumb-title").innerText();
 const visible = (page: Page, seq: number) =>
   page.evaluate((s) => {
     const box = document.querySelector<HTMLElement>(".feed")?.getBoundingClientRect();
@@ -70,7 +70,7 @@ async function run() {
   });
   const page = await context.newPage();
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
   await page.locator("article.msg").first().waitFor();
   await settle(page);
 
@@ -86,7 +86,7 @@ async function run() {
   await toBottom(page);
   await settle(page);
   expect(!(await visible(page, older.seq)), "the linked message is off screen once the feed is back at the bottom");
-  await page.locator('.side-row:has-text("atlas")').first().click();
+  await page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first().click();
   await page.getByRole("textbox", { name: "Message" }).fill(`back to ${link} please`);
   await page.keyboard.press("Enter");
   const pasted = page
@@ -98,22 +98,22 @@ async function run() {
   await pasted.click();
   await page.locator(`.feed-list > .is-flash[data-seq="${older.seq}"]`).waitFor();
   await settle(page);
-  expect((await room(page)) === "general" && (await visible(page, older.seq)), "clicking it jumps to the message in its room");
+  expect((await room(page)) === "atlas" && (await visible(page, older.seq)), "clicking it jumps to the message in its room");
   await page.keyboard.press("ControlOrMeta+BracketLeft");
   await settle(page);
   expect(!(await visible(page, older.seq)), "⌘[ goes back to where you were reading");
 
-  await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "design" }).click();
+  await page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first().click();
   await settle(page);
   await page.evaluate((hash) => {
     location.hash = hash;
   }, `#${code}?m=${older.seq}`);
   await page.locator(`.feed-list > .is-flash[data-seq="${older.seq}"]`).waitFor();
   await settle(page);
-  expect((await room(page)) === "general" && (await visible(page, older.seq)), "a link opened from outside goes to the message's room and shows it");
+  expect((await room(page)) === "atlas" && (await visible(page, older.seq)), "a link opened from outside goes to the message's room and shows it");
   await page.keyboard.press("ControlOrMeta+BracketLeft");
   await settle(page);
-  expect((await room(page)) === "design", "⌘[ goes back to the room the link was opened from");
+  expect((await room(page)) === "maya", "⌘[ goes back to the room the link was opened from");
   await context.close();
 }
 

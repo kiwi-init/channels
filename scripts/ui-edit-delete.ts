@@ -23,11 +23,11 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   const mine = page.locator('article.msg[data-seq="120"]');
-  const theirs = page.locator('article.msg[data-seq="112"]');
+  const theirs = page.locator('article.msg[data-seq="113"]');
   const editor = page.getByRole("textbox", { name: "Edit message" });
-  const composer = page.locator(".main .composer textarea");
+  const composer = page.locator(".v2-main .composer textarea");
   await mine.waitFor();
 
   await theirs.hover();
@@ -51,7 +51,6 @@ try {
   expect((await composer.inputValue()) === "a draft from before", "and the draft is still there");
   await composer.fill("");
 
-  await page.locator('.side-row:has-text("atlas")').first().click();
   await composer.click();
   await composer.press("ArrowUp");
   await editor.waitFor({ timeout: 5000 }).catch(() => {});
@@ -61,22 +60,26 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
   expect(
-    up === "yes, take it" && focused && (await editor.count()) === 0 && (await page.locator("article.msg", { hasText: "never mind" }).count()) === 0,
+    up === "@win ship it: tag v1.0.1" && focused && (await editor.count()) === 0 && (await page.locator("article.msg", { hasText: "never mind" }).count()) === 0,
     "↑ in an empty composer opens your last message in its row, and Esc keeps it as it was",
   );
 
-  await page.locator(".side-row", { hasText: "general" }).first().click();
   await mine.locator(".msg-body").hover();
   await mine.getByRole("button", { name: "Delete" }).click();
-  const dialog = page.getByRole("dialog", { name: "Delete this message?" });
-  await dialog.waitFor();
-  expect((await dialog.innerText()).includes("may still have it"), "the confirm doesn't promise erasure");
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await page.waitForTimeout(200);
+  const leaving = mine.locator(".msg-leaving");
+  await leaving.waitFor();
+  await leaving.getByRole("button", { name: "Undo" }).click();
+  await leaving.waitFor({ state: "detached" });
+  await page.waitForTimeout(6_000);
+  expect((await mine.locator(".msg-deleted").count()) === 0 && (await mine.innerText()).includes("v1.0.1"), "Undo right after Delete keeps the message, also once its time is over");
+  await mine.locator(".msg-body").hover();
+  await mine.getByRole("button", { name: "Delete" }).click();
+  await leaving.waitFor();
+  await mine.locator(".msg-deleted").waitFor({ timeout: 15_000 });
   expect((await mine.locator(".msg-deleted").count()) === 1 && !(await mine.innerText()).includes("v1.0.1"), "a deleted message reads as deleted, in place");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-working`);
-  const panel = page.locator(".panel.is-pane");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-working&v2=1`);
+  const panel = page.locator(".v2-rail .panel");
   const inPanel = panel.locator(".composer textarea");
   await inPanel.waitFor();
   await inPanel.fill("a line from the task panel");

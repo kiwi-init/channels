@@ -27,7 +27,7 @@ const TEXT_BOXES = 'textarea, input:not([type]), input[type="text"], input[type=
 const PAUSE = 1100;
 
 async function open(page: Page, shot: string): Promise<void> {
-  await page.goto(`${base}?shot=${shot}`);
+  await page.goto(`${base}?shot=${shot}&v2=1`);
   await page.waitForLoadState("networkidle");
   await page.waitForTimeout(500);
 }
@@ -176,9 +176,9 @@ try {
   await composer.fill("");
   await page.waitForTimeout(PAUSE);
   await typeSlow(page, "secret alpha draft");
-  const room = page.locator('.side-row:has-text("atlas")').first();
+  const room = page.locator('.v2-rail-row.is-plain:has-text("maya")').first();
   const switched = (await room.count()) > 0;
-  expect(switched, "the sidebar has another room to switch to");
+  expect(switched, "the side panel has another conversation to switch to");
   if (switched) {
     await room.click();
     await page.waitForTimeout(500);
@@ -205,11 +205,11 @@ try {
     expect((await search.inputValue()) === "deploy fix", "Ctrl+Y in search redoes it", await search.inputValue());
   } else expect(false, "Ctrl+F opens the search box");
 
-  const SCREENS = ["channel", "task", "spec-draft", "channel-settings", "new-channel", "new-room", "palette", "personality-editor", "invite", "settings", "room-members", "stash-open"];
+  const SCREENS = ["channel", "task", "spec-draft", "channel-settings", "new-channel", "palette", "personality-editor", "invite", "settings", "stash-open"];
   let covered = 0;
   for (const shot of SCREENS) {
     await open(page, shot);
-    const modal = page.locator("dialog[open]");
+    const modal = page.locator("dialog[open], [aria-modal='true']:not(dialog)");
     const boxes = ((await modal.count()) > 0 ? modal.last() : page.locator("body")).locator(TEXT_BOXES);
     const count = await boxes.count();
     for (let i = 0; i < count; i++) {
