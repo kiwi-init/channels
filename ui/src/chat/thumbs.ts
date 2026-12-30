@@ -138,6 +138,7 @@ function inWorker(url: string, width: number, height: number): Promise<string | 
   const id = ++asked
   return new Promise<string | null>((done, fail) => {
     const late = window.setTimeout(() => {
+      broken = true
       stopWorker()
     }, WORKER_WAIT_MS)
     waiting.set(id, (reply) => {
@@ -176,7 +177,7 @@ async function shoot(url: string, box: number, scale: number): Promise<Shot> {
     try {
       return await inWorker(url, size.width, size.height)
     } catch {
-      // The worker couldn't make this copy (corrupt image, timeout, or load error): fall back to the page thread without disabling the worker for later images.
+      // The worker couldn't make this copy: fall back to the page thread without disabling a working worker for later images.
       return await shrink(url, size.width, size.height)
     }
   }).catch(() => null)

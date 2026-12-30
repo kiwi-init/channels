@@ -69,13 +69,14 @@ interface MermaidTheme {
 const MAX_THEMES = 8
 const themes = new Map<string, MermaidTheme>()
 
-function themeFor(scheme: string): MermaidTheme {
-  const hit = themes.get(scheme)
-  if (hit) {
-    themes.delete(scheme)
-    themes.set(scheme, hit)
-    return hit
-  }
+function cacheTheme(scheme: string, value: MermaidTheme): void {
+  themes.delete(scheme)
+  themes.set(scheme, value)
+  const oldest = themes.keys().next()
+  if (themes.size > MAX_THEMES && !oldest.done) themes.delete(oldest.value)
+}
+
+function resolveTheme(): MermaidTheme {
   const { color: c, font, done } = resolver()
   try {
     const variables = {
@@ -117,14 +118,30 @@ function themeFor(scheme: string): MermaidTheme {
       fontFamily: font,
       fontSize: "13px",
     }
-    const built: MermaidTheme = { variables, font }
-    themes.set(scheme, built)
-    const oldest = themes.keys().next()
-    if (themes.size > MAX_THEMES && !oldest.done) themes.delete(oldest.value)
-    return built
+    return { variables, font }
   } finally {
     done()
   }
+}
+
+export function themeFor(scheme: string, readLive: () => string = readScheme, build: () => MermaidTheme = resolveTheme): MermaidTheme {
+  const hit = themes.get(scheme)
+  if (hit) {
+    themes.delete(scheme)
+    themes.set(scheme, hit)
+    return hit
+  }
+  const live = readLive()
+  if (live && live !== scheme) {
+    const liveHit = themes.get(live)
+    if (liveHit) return liveHit
+    const built = build()
+    cacheTheme(live, built)
+    return built
+  }
+  const built = build()
+  if (live) cacheTheme(live, built)
+  return built
 }
 
 export function errorLine(e: unknown): string {
@@ -169,6 +186,8 @@ function draw(source: string, scheme: string): Promise<Drawn> {
     let initialized = false
     try {
       const m = await loadMermaid()
+      const live = readScheme()
+      const exact = themes.has(scheme) || !live || live === scheme
       const { variables, font } = themeFor(scheme)
       m.initialize({
         startOnLoad: false,
@@ -205,6 +224,7 @@ function draw(source: string, scheme: string): Promise<Drawn> {
       initialized = true
       await m.parse(source)
       const { svg } = await m.render(`kiwi-mermaid-${next++}`, source)
+      if (!exact) drawings.delete(`${scheme}\u0000${source}`)
       return { kind: "svg", svg: picturesOff(linksApart(svg)) }
     } catch (e) {
       // Load/theme/init failures rethrow so drawCached evicts the entry and allows retry; parse/render errors cache as diagram errors.

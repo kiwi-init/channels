@@ -235,10 +235,17 @@ export function useStick(following = true, still = false) {
     const watch = new ResizeObserver(settle)
     watch.observe(list)
     watch.observe(box)
+    let on = true
     const forget = onRefit((rows) => {
-      if (rows.some((row) => list.contains(row))) settle()
+      if (!rows.some((row) => list.contains(row))) return
+      watch.unobserve(list)
+      settle()
+      requestAnimationFrame(() => {
+        if (on) watch.observe(list)
+      })
     })
     return () => {
+      on = false
       forget()
       watch.disconnect()
     }

@@ -405,11 +405,8 @@ function decorate(root: HTMLElement): void {
     pre.removeAttribute("aria-label")
     pre.setAttribute("aria-description", lang[1] ? t("chat.markdown.code.block.lang", { lang: lang[1] }) : t("chat.markdown.code.block"))
   }
-  for (const check of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][aria-label^="Task: "]')) {
-    if (check.dataset.taskLabeled) continue
-    check.dataset.taskLabeled = ""
+  for (const check of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][aria-label^="Task: "]'))
     check.setAttribute("aria-label", t("chat.markdown.task", { text: (check.getAttribute("aria-label") ?? "").slice(6) }))
-  }
   for (const code of root.querySelectorAll<HTMLElement>("code")) {
     const text = code.textContent ?? ""
     if (code.closest("pre, a") || text.length < COPYABLE || text.includes("\n")) continue

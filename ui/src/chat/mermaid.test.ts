@@ -12,7 +12,7 @@ Object.assign(globalThis, { __DEV__: false })
 const { parseMarkdown } = await import("react-native-enriched-markdown/lib/module/web/parseMarkdown.js")
 const { default: Markdown, mermaidSource } = await import("~/chat/markdown")
 const { keepParsed } = await import("~/chat/parsed")
-const { drawCached, errorLine, linksApart, loadMermaid, picturesOff } = await import("~/chat/mermaid")
+const { drawCached, errorLine, linksApart, loadMermaid, picturesOff, themeFor } = await import("~/chat/mermaid")
 
 const FLAGS = { latexMath: false, underline: false, hardSoftBreaks: true }
 const fence = "```"
@@ -122,5 +122,25 @@ describe("drawing a Mermaid diagram", () => {
     expect(await drawCached("graph TD; X-->Y", "retry-scheme", flaky)).toEqual({ kind: "error", message: "transient failure" })
     expect(await drawCached("graph TD; X-->Y", "retry-scheme", flaky)).toEqual({ kind: "svg", svg: "<svg>ok</svg>" })
     expect(attempts).toBe(2)
+  })
+
+  test("flipping the live theme before a queued diagram runs never poisons the original scheme's cache (#3589)", () => {
+    let live = "flip-dark"
+    let builds = 0
+    const build = () => {
+      builds++
+      return { variables: { background: live === "flip-dark" ? "#111" : "#fff" }, font: "sans" }
+    }
+    const stale = themeFor("flip-light", () => live, build)
+    expect(stale.variables.background).toBe("#111")
+    expect(builds).toBe(1)
+    expect(themeFor("flip-dark", () => live, build).variables.background).toBe("#111")
+    expect(builds).toBe(1)
+    live = "flip-light"
+    const fresh = themeFor("flip-light", () => live, build)
+    expect(fresh.variables.background).toBe("#fff")
+    expect(builds).toBe(2)
+    expect(themeFor("flip-light", () => live, build)).toBe(fresh)
+    expect(builds).toBe(2)
   })
 })
