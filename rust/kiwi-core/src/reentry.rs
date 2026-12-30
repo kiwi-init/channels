@@ -8,6 +8,7 @@ use crate::request::start_words;
 use crate::spec_lines::{comments_line, comments_waiting, quoted_title};
 use crate::state::compact::{unnamed_asks, unnamed_tasks};
 use crate::state::lead::lead_checkpoint_key;
+use crate::state::rooms::unless_outside;
 use crate::state::tasks::{open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
 use crate::task_snapshot::{SnapshotFacts, snapshot_lines};
@@ -279,14 +280,22 @@ fn board_items(state: &ChannelState, me: &str) -> Vec<Item> {
     let questions = asks.into_iter().map(|a| Item {
         id: format!("#{}", a.seq),
         line: format!(
-            "#{} question from {} to {}: {}",
+            "#{} question {}",
             a.seq,
-            inline_text(&a.from, 40),
-            match a.to.as_deref().filter(|to| !to.is_empty()) {
-                Some(to) => inline_text(&to.join(", "), 80),
-                None => "everyone".to_owned(),
-            },
-            inline_text(&a.body, 120)
+            unless_outside(
+                state,
+                &[a],
+                me,
+                format!(
+                    "from {} to {}: {}",
+                    inline_text(&a.from, 40),
+                    match a.to.as_deref().filter(|to| !to.is_empty()) {
+                        Some(to) => inline_text(&to.join(", "), 80),
+                        None => "everyone".to_owned(),
+                    },
+                    inline_text(&a.body, 120)
+                )
+            )
         ),
         kind: ItemKind::Question,
     });

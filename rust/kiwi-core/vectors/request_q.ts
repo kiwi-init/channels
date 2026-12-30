@@ -1,8 +1,9 @@
-import { formatTask } from "../../../packages/core/src/format.ts";
+import { formatStatus, formatTask } from "../../../packages/core/src/format.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
 import { inThread, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
 import type { ChannelState, Roster } from "../../../packages/core/src/state.ts";
+import { handedOver } from "../../../packages/core/src/state/asks.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
 
 type Case = { test: string; messages: Message[]; roster: Roster; now: number; roomsFloor: never; guardFloor: never };
@@ -66,6 +67,11 @@ function written(noted = false): Message[] {
   ev("kim", { op: "msg.delete", seq: erased });
   add("Asked in the hut", "ann", [inside]);
   add("Taken back in the hut", "ann", [erased]);
+  say("kim", HUT, { room: "hutroom1", kind: "ask" });
+  say("kim", HUT, { room: "hutroom1", kind: "blocking", to: ["ann"], task: t1 });
+  say("kim", HUT, { room: "hutroom1", kind: "ask", to: ["jon"], holds: [t1] });
+  say("kim", handedOver("kim", HUT, { choices: [HUT, "no"] }), { room: "hutroom1", kind: "ask", to: ["bob"] });
+  say("kim", "a question for everyone", { kind: "ask" });
   return log.filter((m) => m.seq !== unread);
 }
 
@@ -105,9 +111,14 @@ const own = (["plain", "old", "noted"] as const).map((name) => {
     state.placeOf = new Map([...state.placeOf].filter(([seq]) => seq > known));
     state.trust = new Map([...state.trust].filter(([seq]) => seq > known));
   }
-  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW) };
+  const lists = ["ann", "bob", "jon", "lead"].map((me) => ({
+    me,
+    status: formatStatus({ alias: "dev", check: "kiwi/review/test", me, state, online: new Map(), unread: 0, now: NOW }),
+    board: reentryText(state, me, NOW, 6000, "kiwi"),
+  }));
+  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW), lists };
 });
-const outside = json(own.map((o) => o.answers.filter((a) => a.me !== "jon")));
+const outside = json(own.map((o) => [o.answers.filter((a) => a.me !== "jon"), o.lists.filter((l) => l.me !== "jon")]));
 if (outside.includes(HUT)) throw new Error("the hut's words reach someone outside it");
 if (!outside.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
 const perTest = new Map<string, number>();

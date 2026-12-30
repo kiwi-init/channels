@@ -20,6 +20,7 @@ use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::places::{
     Outgoing, ThreadAsk, choose_thread, not_direct, replied_at, went_to,
 };
+use kiwi_core::state::rooms::unless_outside;
 use kiwi_core::wire::ignored;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
@@ -1345,12 +1346,10 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .find(|a| Some(a.seq) != re);
         if let Some(open) = open {
             let line = format!(
-                "already open on {}: #{} {} → {}: {}",
+                "already open on {}: #{} {}",
                 on_work_names(&view.state, &ids, open),
                 open.seq,
-                open.from,
-                open.to.as_deref().unwrap_or(&[]).join(", "),
-                first_line(&open.body)
+                asked_line(&view.state, open, s.me())
             );
             return Ok(json!({
                 "text": line,
@@ -1487,7 +1486,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
-        let decided = decided_lines(&view.state, &view.messages, &ids);
+        let decided = decided_lines(&view.state, &view.messages, s.me(), &ids);
         if !decided.is_empty() {
             text = format!("{text}\n{}", decided.join("\n"));
         }
@@ -1558,9 +1557,20 @@ fn on_work_names(
         .join(", ")
 }
 
+fn asked_line(
+    state: &kiwi_core::state::ChannelState,
+    a: &kiwi_core::wire::Message,
+    me: &str,
+) -> String {
+    let to = a.to.as_deref().unwrap_or(&[]).join(", ");
+    let said = format!("{} → {to}: {}", a.from, first_line(&a.body));
+    unless_outside(state, &[a], me, said)
+}
+
 fn decided_lines(
     state: &kiwi_core::state::ChannelState,
     messages: &[kiwi_core::wire::Message],
+    me: &str,
     ids: &[i64],
 ) -> Vec<String> {
     kiwi_core::state::asks::decided_on_work(state, messages, ids, 3)
@@ -1568,13 +1578,17 @@ fn decided_lines(
         .map(|d| {
             let ask = as_kept(d.ask.clone(), state);
             let answer = as_kept(d.answer.clone(), state);
-            format!(
-                "decided before on this work: #{} {}: {} → {}: {}",
-                ask.seq,
+            let said = format!(
+                "{}: {} → {}: {}",
                 ask.from,
                 first_line(&ask.body),
                 answer.from,
                 first_line(&answer.body)
+            );
+            format!(
+                "decided before on this work: #{} {}",
+                ask.seq,
+                unless_outside(state, &[&ask, &answer], me, said)
             )
         })
         .collect()
@@ -1590,18 +1604,16 @@ fn same_work_lines(
     ids: &[i64],
     seq: i64,
 ) -> Vec<String> {
-    let mut lines = decided_lines(state, messages, ids);
+    let mut lines = decided_lines(state, messages, me, ids);
     for a in kiwi_core::state::asks::asks_on_same_work(state, me, to, ids)
         .into_iter()
         .filter(|a| a.seq != seq)
     {
         lines.push(format!(
-            "also open on {}: #{} {} → {}: {}",
+            "also open on {}: #{} {}",
             on_work_names(state, ids, a),
             a.seq,
-            a.from,
-            a.to.as_deref().unwrap_or(&[]).join(", "),
-            first_line(&a.body)
+            asked_line(state, a, me)
         ));
         lines.push(format!(
             "  if it's the same decision, close yours: kiwi ask-human --close {seq} \"same as #{}\"",
@@ -2283,22 +2295,31 @@ mod tests {
             ),
         ];
         let mut state = kiwi_core::ChannelState::default();
+        let general = json!({ "id": "general", "name": "general", "createdBy": null, "at": 0 });
+        state
+            .rooms
+            .insert("general".into(), serde_json::from_value(general).unwrap());
         let before = "decided before on this work: #4 dev: ";
         assert_eq!(
-            decided_lines(&state, &said, &[2]),
+            decided_lines(&state, &said, "wren", &[2]),
             [format!(
                 "{before}Round or square? → jon: round, like the logo"
             )]
         );
         state.deleted.insert(5, 9);
         assert_eq!(
-            decided_lines(&state, &said, &[2]),
+            decided_lines(&state, &said, "wren", &[2]),
             [format!("{before}Round or square? → jon: [deleted]")]
         );
         state.deleted.insert(4, 9);
         assert_eq!(
-            decided_lines(&state, &said, &[2]),
+            decided_lines(&state, &said, "wren", &[2]),
             [format!("{before}[deleted] → jon: [deleted]")]
+        );
+        state.rooms.get_mut("general").unwrap().members = Some(vec![]);
+        assert_eq!(
+            decided_lines(&state, &said, "wren", &[2]),
+            ["decided before on this work: #4 from a room you are not in"]
         );
     }
 }
