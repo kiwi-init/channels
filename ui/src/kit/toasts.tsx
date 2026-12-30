@@ -10,6 +10,7 @@ import type { Tone } from "~/kit/tone"
 export interface ToastAction {
   label: string
   run: () => void
+  lasts?: { key: string; until: (over: () => void) => () => void }
 }
 
 export type Toast = { id: number; text: string; tone: Tone; action?: ToastAction }
@@ -77,10 +78,14 @@ export async function copyText(text: string, done = t("kit.toasts.copied"), app:
 }
 
 export function kept(list: Toast[], next: Toast): Toast[] {
-  const all = [...list.filter((toast) => toast.text !== next.text), next]
+  const same = (toast: Toast) => (next.action?.lasts || toast.action?.lasts ? toast.action?.lasts?.key === next.action?.lasts?.key : toast.text === next.text)
+  const all = [...list.filter((toast) => !same(toast)), next]
   while (all.length > MOST) {
-    const info = all.findIndex((toast, i) => toast.tone === "info" && i < all.length - 1)
-    all.splice(info < 0 ? 0 : info, 1)
+    const goes = (toast: Toast, i: number) => !toast.action?.lasts && i < all.length - 1
+    const info = all.findIndex((toast, i) => toast.tone === "info" && goes(toast, i))
+    const out = info < 0 ? all.findIndex(goes) : info
+    if (out < 0) break
+    all.splice(out, 1)
   }
   return all
 }
@@ -93,7 +98,12 @@ export function useToasts(): [Toast[], (text: string, tone?: Tone, action?: Toas
     (text: string, tone: Tone = "info", action?: ToastAction) => {
       const id = ++next.current
       setToasts((list) => kept(list, action ? { id, text, tone, action } : { id, text, tone }))
-      if (tone === "info") setTimeout(() => dismiss(id), action ? UNDO_HOLD_MS : SHOWN_MS)
+      if (action?.lasts) {
+        const stop = action.lasts.until(() => {
+          stop()
+          dismiss(id)
+        })
+      } else if (tone === "info") setTimeout(() => dismiss(id), action ? UNDO_HOLD_MS : SHOWN_MS)
     },
     [dismiss]
   )

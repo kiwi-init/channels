@@ -10,20 +10,21 @@ import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
-import { ago, useNow } from "~/kit/time"
+import { ago, useElapsedNow } from "~/kit/time"
 import type { Channel, Person } from "~/model"
 import { useApp, useGo } from "~/nav"
 import { shown } from "~/names"
 import { personGo } from "~/person-go"
 import { lineOf, tally, type StateLine } from "~/v2/lead-state"
-import { nowLine, type NowLine } from "~/v2/now-line"
+import { busySince, nowLine, type NowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { coordinatorOf } from "~/v2/parts"
+import { Spin } from "~/v2/spin"
 import { useDismiss } from "~/v2/dismiss"
 
 export function LeadChip({ channel, agent, listed }: { channel: Channel; agent?: Person | undefined; listed?: boolean }) {
   const lead = agent ?? coordinatorOf(channel)
-  if (!lead || lead.you || (listed && !isDown(stateIn(channel, lead)))) return null
+  if (!lead || lead.you || lead.left || (listed && !isDown(stateIn(channel, lead)))) return null
   return <Chip key={lead.name} channel={channel} lead={lead} here={!!agent} />
 }
 
@@ -37,7 +38,8 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
   const state = stateIn(channel, lead)
   const down = isDown(state)
   const doing = useDoingNow(channel.code)?.get(lead.name)
-  const now = useNow((doing ? doing.working : state.kind === "working") ? 1000 : tickOf(lead))
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(lead, doing), busy, tickOf(lead))
   const line = chipLine(lineOf(state), nowLine(state, lead, doing, now))
   const moved = useMoved(line.tone)
   const name = shown(lead)
@@ -79,7 +81,7 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
             app.actions.switchAgent(channel.code, lead.name, harness)
           }}
         >
-          {restarting ? <span className="v2-lead-spin" aria-hidden="true" /> : <Icon name="play" size={10} />}
+          {restarting ? <Spin /> : <Icon name="play" size={10} />}
           {restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
         </button>
       )}

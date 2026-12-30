@@ -1,0 +1,1594 @@
+{
+ "note": "Bases saved by the TypeScript core at e21e19ba0, which named a spec's room after its title. Do not regenerate with a newer core.",
+ "now": 1800000000100,
+ "roster": [
+  {
+   "name": "jow",
+   "pk": "pk-jow",
+   "owner": true,
+   "at": 0,
+   "active": true,
+   "kind": "human"
+  },
+  {
+   "name": "atlas",
+   "pk": "pk-atlas",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  }
+ ],
+ "cases": [
+  {
+   "name": "a heading that says what an earlier request said",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000000,
+     "rts": 1800000000000,
+     "from": "jow",
+     "kind": "msg",
+     "body": "Export"
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000001,
+     "rts": 1800000000001,
+     "from": "atlas",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 1,
+      "text": "- [ ] it works"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.approve",
+      "ask": 1,
+      "v": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "from": "jow",
+     "kind": "msg",
+     "body": "and one more"
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000004,
+     "rts": 1800000000004,
+     "from": "atlas",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 4,
+      "text": "# Export\n\n- [ ] it works"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6",
+     "seq": 6,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000005,
+     "rts": 1800000000005,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.approve",
+      "ask": 4,
+      "v": 5
+     }
+    }
+   ],
+   "finds": {
+    "spec:1": "spec:1",
+    "#spec:4": "spec:4"
+   },
+   "none": {
+    "export": "no room export: kiwi rooms lists them. A spec's room goes by its number: #spec:4",
+    "#spec-1": "no room #spec-1: kiwi rooms lists them. A spec's room goes by its number: #spec:1",
+    "export-4": "no room export-4: kiwi rooms lists them. A spec's room goes by its number: #spec:4"
+   },
+   "base": {
+    "n": 6,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000005,
+      "messages": 4,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000004,
+      "messages": 2,
+      "ops": {
+       "pk-atlas": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      1,
+      "jow"
+     ],
+     [
+      4,
+      "jow"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow"
+     ],
+     "runs": [
+      1,
+      1,
+      0,
+      3,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ],
+     [
+      5,
+      "verified"
+     ],
+     [
+      6,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000001,
+      1
+     ],
+     [
+      "m3",
+      3,
+      1800000000002,
+      0
+     ],
+     [
+      "m4",
+      4,
+      1800000000003,
+      0
+     ],
+     [
+      "m5",
+      5,
+      1800000000004,
+      1
+     ],
+     [
+      "m6",
+      6,
+      1800000000005,
+      0
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas"
+    ],
+    "sentFloors": [],
+    "hw": 1800000000005,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 1,
+      "by": "jow",
+      "words": "Export",
+      "at": 1800000000000
+     },
+     {
+      "id": 4,
+      "by": "jow",
+      "words": "and one more",
+      "at": 1800000000003
+     }
+    ],
+    "specs": [
+     {
+      "ask": 1,
+      "text": "- [ ] it works",
+      "v": 2,
+      "by": "atlas",
+      "at": 1800000000001,
+      "started": {
+       "seq": 2,
+       "by": "atlas",
+       "at": 1800000000001
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": [],
+      "approved": {
+       "seq": 3,
+       "by": "jow",
+       "at": 1800000000002,
+       "v": 2,
+       "text": "- [ ] it works"
+      },
+      "room": "spec:1"
+     },
+     {
+      "ask": 4,
+      "text": "# Export\n\n- [ ] it works",
+      "v": 5,
+      "by": "atlas",
+      "at": 1800000000004,
+      "started": {
+       "seq": 5,
+       "by": "atlas",
+       "at": 1800000000004
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": [],
+      "approved": {
+       "seq": 6,
+       "by": "jow",
+       "at": 1800000000005,
+       "v": 5,
+       "text": "# Export\n\n- [ ] it works"
+      },
+      "room": "spec:4"
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      1,
+      1
+     ],
+     [
+      4,
+      4
+     ]
+    ],
+    "threadPeople": [
+     [
+      1,
+      [
+       "jow"
+      ]
+     ],
+     [
+      4,
+      [
+       "jow"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "spec:1",
+      "name": "export",
+      "createdBy": "jow",
+      "at": 1800000000002,
+      "spec": 1
+     },
+     {
+      "id": "spec:4",
+      "name": "export-4",
+      "createdBy": "jow",
+      "at": 1800000000005,
+      "spec": 4
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      1,
+      "general"
+     ],
+     [
+      4,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      5,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      6,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  },
+  {
+   "name": "rooms people made with a spec room's name",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000000,
+     "rts": 1800000000000,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.create",
+      "id": "one",
+      "name": "spec-3"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000001,
+     "rts": 1800000000001,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.create",
+      "id": "two",
+      "name": "spec-3-3"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "from": "jow",
+     "kind": "msg",
+     "body": "Rename the export button"
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "from": "atlas",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 3,
+      "text": "- [ ] it works"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000004,
+     "rts": 1800000000004,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.approve",
+      "ask": 3,
+      "v": 4
+     }
+    }
+   ],
+   "finds": {
+    "spec-3": "one",
+    "#Spec-3-3": "two",
+    "spec:3": "spec:3"
+   },
+   "none": {
+    "rename-the-export-button": "no room rename-the-export-button: kiwi rooms lists them"
+   },
+   "base": {
+    "n": 5,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000004,
+      "messages": 4,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000003,
+      "messages": 1,
+      "ops": {
+       "pk-atlas": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      3,
+      "jow"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow"
+     ],
+     "runs": [
+      3,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ],
+     [
+      5,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000001,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1800000000002,
+      0
+     ],
+     [
+      "m4",
+      4,
+      1800000000003,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1800000000004,
+      0
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas"
+    ],
+    "sentFloors": [],
+    "hw": 1800000000004,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 3,
+      "by": "jow",
+      "words": "Rename the export button",
+      "at": 1800000000002
+     }
+    ],
+    "specs": [
+     {
+      "ask": 3,
+      "text": "- [ ] it works",
+      "v": 4,
+      "by": "atlas",
+      "at": 1800000000003,
+      "started": {
+       "seq": 4,
+       "by": "atlas",
+       "at": 1800000000003
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": [],
+      "approved": {
+       "seq": 5,
+       "by": "jow",
+       "at": 1800000000004,
+       "v": 4,
+       "text": "- [ ] it works"
+      },
+      "room": "spec:3"
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      3,
+      3
+     ]
+    ],
+    "threadPeople": [
+     [
+      3,
+      [
+       "jow"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "one",
+      "name": "spec-3",
+      "createdBy": "jow",
+      "at": 1800000000000
+     },
+     {
+      "id": "two",
+      "name": "spec-3-3",
+      "createdBy": "jow",
+      "at": 1800000000001
+     },
+     {
+      "id": "spec:3",
+      "name": "rename-the-export-button",
+      "createdBy": "jow",
+      "at": 1800000000004,
+      "spec": 3
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      3,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      5,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  },
+  {
+   "name": "a spec that was deleted, whose room stays",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000000,
+     "rts": 1800000000000,
+     "from": "jow",
+     "kind": "msg",
+     "body": "first"
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000001,
+     "rts": 1800000000001,
+     "from": "atlas",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 1,
+      "text": "# Export\n\n- [ ] it works"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.approve",
+      "ask": 1,
+      "v": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.delete",
+      "ask": 1
+     }
+    }
+   ],
+   "finds": {
+    "spec:1": "spec:1"
+   },
+   "none": {
+    "spec-1": "no room spec-1: kiwi rooms lists them. A spec's room goes by its number: #spec:1",
+    "export": "no room export: kiwi rooms lists them"
+   },
+   "base": {
+    "n": 4,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000003,
+      "messages": 3,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000001,
+      "messages": 1,
+      "ops": {
+       "pk-atlas": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      1,
+      "jow"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow"
+     ],
+     "runs": [
+      1,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000001,
+      1
+     ],
+     [
+      "m3",
+      3,
+      1800000000002,
+      0
+     ],
+     [
+      "m4",
+      4,
+      1800000000003,
+      0
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas"
+    ],
+    "sentFloors": [],
+    "hw": 1800000000003,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 1,
+      "by": "jow",
+      "words": "first",
+      "at": 1800000000000
+     }
+    ],
+    "specs": [],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      1,
+      1
+     ]
+    ],
+    "threadPeople": [
+     [
+      1,
+      [
+       "jow"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "spec:1",
+      "name": "export",
+      "createdBy": "jow",
+      "at": 1800000000002,
+      "spec": 1
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      1,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  },
+  {
+   "name": "a heading that reads like another spec's number",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000000,
+     "rts": 1800000000000,
+     "from": "jow",
+     "kind": "msg",
+     "body": "first"
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000001,
+     "rts": 1800000000001,
+     "from": "atlas",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 1,
+      "text": "# Spec 4\n\n- [ ] it works"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.approve",
+      "ask": 1,
+      "v": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "from": "jow",
+     "kind": "msg",
+     "body": "second"
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000004,
+     "rts": 1800000000004,
+     "from": "atlas",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 4,
+      "text": "# Export\n\n- [ ] it works"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6",
+     "seq": 6,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000005,
+     "rts": 1800000000005,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.approve",
+      "ask": 4,
+      "v": 5
+     }
+    }
+   ],
+   "finds": {
+    "spec:1": "spec:1",
+    "spec:4": "spec:4"
+   },
+   "none": {
+    "spec-4": "no room spec-4: kiwi rooms lists them. A spec's room goes by its number: #spec:1, #spec:4",
+    "nowhere": "no room nowhere: kiwi rooms lists them"
+   },
+   "base": {
+    "n": 6,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000005,
+      "messages": 4,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000004,
+      "messages": 2,
+      "ops": {
+       "pk-atlas": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      1,
+      "jow"
+     ],
+     [
+      4,
+      "jow"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow"
+     ],
+     "runs": [
+      1,
+      1,
+      0,
+      3,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ],
+     [
+      5,
+      "verified"
+     ],
+     [
+      6,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000001,
+      1
+     ],
+     [
+      "m3",
+      3,
+      1800000000002,
+      0
+     ],
+     [
+      "m4",
+      4,
+      1800000000003,
+      0
+     ],
+     [
+      "m5",
+      5,
+      1800000000004,
+      1
+     ],
+     [
+      "m6",
+      6,
+      1800000000005,
+      0
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas"
+    ],
+    "sentFloors": [],
+    "hw": 1800000000005,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 1,
+      "by": "jow",
+      "words": "first",
+      "at": 1800000000000
+     },
+     {
+      "id": 4,
+      "by": "jow",
+      "words": "second",
+      "at": 1800000000003
+     }
+    ],
+    "specs": [
+     {
+      "ask": 1,
+      "text": "# Spec 4\n\n- [ ] it works",
+      "v": 2,
+      "by": "atlas",
+      "at": 1800000000001,
+      "started": {
+       "seq": 2,
+       "by": "atlas",
+       "at": 1800000000001
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": [],
+      "approved": {
+       "seq": 3,
+       "by": "jow",
+       "at": 1800000000002,
+       "v": 2,
+       "text": "# Spec 4\n\n- [ ] it works"
+      },
+      "room": "spec:1"
+     },
+     {
+      "ask": 4,
+      "text": "# Export\n\n- [ ] it works",
+      "v": 5,
+      "by": "atlas",
+      "at": 1800000000004,
+      "started": {
+       "seq": 5,
+       "by": "atlas",
+       "at": 1800000000004
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": [],
+      "approved": {
+       "seq": 6,
+       "by": "jow",
+       "at": 1800000000005,
+       "v": 5,
+       "text": "# Export\n\n- [ ] it works"
+      },
+      "room": "spec:4"
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      1,
+      1
+     ],
+     [
+      4,
+      4
+     ]
+    ],
+    "threadPeople": [
+     [
+      1,
+      [
+       "jow"
+      ]
+     ],
+     [
+      4,
+      [
+       "jow"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "spec:1",
+      "name": "spec-4",
+      "createdBy": "jow",
+      "at": 1800000000002,
+      "spec": 1
+     },
+     {
+      "id": "spec:4",
+      "name": "export",
+      "createdBy": "jow",
+      "at": 1800000000005,
+      "spec": 4
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      1,
+      "general"
+     ],
+     [
+      4,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      5,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      6,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  }
+ ]
+}

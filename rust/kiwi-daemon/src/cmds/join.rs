@@ -8,10 +8,8 @@
 //! installs Claude Code's hooks, says hello, sends the card and prints the brief. A key
 //! already a member resumes. `channel join` with no code reads what's waiting.
 //!
-//! Not ported yet: the legacy-seat upgrade and the session rebind on a code-less join
-//! (seats.ts rejoinSeat, upgradeLegacySeat), the extra harnesses' hook install, and the
-//! once/stream listener after a join for harnesses that keep one (kimi, cursor, zcode,
-//! agy, mcode, grok).
+//! Not ported yet: the extra harnesses' hook install, and the once/stream listener after a
+//! join for harnesses that keep one (kimi, cursor, zcode, agy, mcode, grok).
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
@@ -21,10 +19,14 @@ use crate::harness_model;
 use crate::hooks::config::{self, Binding, Config, s};
 use crate::hooks::here::{self, Here};
 use crate::hooks::procs::{self, Env, Tree};
+use crate::hooks::seats::rejoin::{LeftSeat, LegacySeat, Rejoin};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
+use crate::session::key_files::{add_key, drop_key, is_there, key_still, not_theirs, swap_key};
+use crate::session::people::{SeatKey, held_at, is_aside};
 use crate::session::relay_api::{self, Answer, Call, Refusal};
+use crate::session::resolve::{Moved, NotMoved};
 use crate::store::now_ms;
 use kiwi_core::hook_text::reach as reach_text;
 use kiwi_core::wake::{as_option, channel_option};
@@ -252,6 +254,20 @@ pub(crate) fn var<'a>(env: &'a Env, keys: &[&str]) -> Option<&'a str> {
 /// The CLI's own process (the kiwi-cli sends it), where the walks to its harness start.
 pub(crate) fn caller_pid(env: &Env) -> Option<u32> {
     var(env, &["CHANNELS_CALLER_PID", "KIWI_CALLER_PID"]).and_then(|p| p.parse().ok())
+}
+
+pub(crate) fn by_agent(c: &CmdParams) -> bool {
+    let env = env_of(c);
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: caller_pid(&env),
+    };
+    let host = here::hostname();
+    let who = here::here(&env, &tree, &host);
+    var(&env, &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"]).is_some()
+        || who.harness.is_some()
+        || detect_harness(&env, &who, &host).is_some()
 }
 
 /// context.ts declaredHere: `--harness deepcode|mcode` names it, else `here()`.
@@ -517,8 +533,12 @@ fn has_identity(home: &Path, room: &str, name: &str) -> bool {
     crate::keys::ProtoKeys {
         home: home.to_path_buf(),
     }
-    .identity(room, name)
+    .identity_file(room, name)
     .is_some()
+}
+
+fn saved_pk(home: &Path, room: &str, name: &str) -> Option<String> {
+    held_at(&j::identity_path(home, room, name))?.pk
 }
 
 fn asking_of(cfg: &Config, now: i64) -> Map<String, Value> {
@@ -587,15 +607,28 @@ impl PipeUtf16 for Vec<u16> {
     }
 }
 
+pub(crate) fn aside_name(alias: &str) -> String {
+    format!(
+        "the name \"{alias}\" belongs to a channel set aside on this computer; pick a different one"
+    )
+}
+
 /// join.ts joinedAlias: the alias given, else one from the channel's title, else from its id.
 pub(crate) fn joined_alias_for(
-    channels: &Map<String, Value>,
+    cfg: &Config,
     room: &str,
     given: Option<&str>,
     title: Option<&str>,
 ) -> Result<String, String> {
-    let free = |n: &str| channels.get(n).is_none() || room_of(channels, n) == Some(room);
+    let channels = channels_of(cfg);
+    let free = |n: &str| match channels.contains_key(n) {
+        true => room_of(&channels, n) == Some(room),
+        false => !is_aside(cfg, n),
+    };
     if let Some(a) = given {
+        if !channels.contains_key(a) && is_aside(cfg, a) {
+            return Err(aside_name(a));
+        }
         if !free(a) {
             return Err(format!(
                 "the alias \"{a}\" is already another channel on this computer; pick a different one"
@@ -616,10 +649,14 @@ pub(crate) fn joined_alias_for(
         },
         format!("ch-{}", short(6)),
     ];
+    let last = format!("ch-{}", short(8));
     Ok(candidates
         .into_iter()
-        .find(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n) && free(n))
-        .unwrap_or_else(|| format!("ch-{}", short(8))))
+        .filter(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n))
+        .chain(std::iter::once(last.clone()))
+        .chain((2..).map(|n| format!("{last}-{n}")))
+        .find(|n| free(n))
+        .unwrap_or_default())
 }
 
 pub(crate) struct Joining<'a> {
@@ -644,7 +681,7 @@ pub(crate) fn keep_joined(
             .map(|(a, _)| a.clone());
         let alias = match (&existing, at.alias) {
             (Some(e), None) => e.clone(),
-            _ => joined_alias_for(&channels, at.room, at.alias, at.title)?,
+            _ => joined_alias_for(cfg, at.room, at.alias, at.title)?,
         };
         let fresh = room_of(&channels, &alias) != Some(at.room);
         j::keep_in(cfg, &alias, at.relay, at.room, joined);
@@ -956,14 +993,84 @@ async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, S
     join_code(shared, f, c, &w, code).await
 }
 
-/// `kiwi join` with no code: what's waiting for this folder's seat (listenAs, read).
+fn tell_left(f: &Frames, seats: &[LeftSeat]) {
+    for LeftSeat { alias, agent, code } in seats {
+        f.err(&format!(
+            "channels: {agent} in {alias} was made before Kiwi knew its harness, and nothing on it shows this session made it, so this join left it as it is. To take it back: kiwi join {code} {}",
+            as_option(agent)
+        ));
+    }
+}
+
+async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Moved, Stop> {
+    let listeners = crate::hooks::daemon_listeners(shared);
+    let moved = match crate::session::move_seat_off_thread(&shared.home, c, listeners).await {
+        Ok(moved) => moved,
+        Err(NotMoved::NoChannel { why, left }) => {
+            tell_left(f, &left);
+            return Err(die(why));
+        }
+        Err(NotMoved::Refused(why)) => return Err(die(format!("not rejoined: {why}"))),
+        Err(NotMoved::Failed(why)) => return Err(die(why)),
+    };
+    let alias = &moved.alias;
+    match &moved.legacy {
+        Some(LegacySeat::Left(seats)) => tell_left(f, seats),
+        Some(LegacySeat::Ambiguous(names)) => {
+            f.err(&format!(
+                "channels: {} in {alias} were made before Kiwi knew its harness and all match this session, so this join upgraded none of them: name the one to upgrade with {}",
+                names.join(", "),
+                as_option(names.first().map_or("", String::as_str))
+            ));
+        }
+        Some(LegacySeat::Upgraded(b)) => {
+            let pane = b
+                .get("tmux")
+                .and_then(|t| t.get("pane"))
+                .and_then(Value::as_str)
+                .map_or(
+                    ", and no tmux pane it could verify as its own".to_string(),
+                    |p| format!(" and the tmux pane it runs in ({p})"),
+                );
+            f.err(&format!(
+                "channels: {} in {alias} was made before Kiwi knew its harness: this join recorded {}{pane}",
+                config::agent(b),
+                s(b, "harness").unwrap_or("")
+            ));
+        }
+        None => {}
+    }
+    Ok(moved)
+}
+
+async fn tell_moved(shared: &Arc<Shared>, f: &Frames, moved: &Moved) {
+    let alias = &moved.alias;
+    if let Some(Rejoin::Rebound { agent, from }) = &moved.rejoin {
+        if let Some(seat) = shared.session(alias, agent) {
+            let mut seat = seat.lock().await;
+            seat.look_again();
+            let _ = seat
+                .refresh_session(&shared.store, moved.session.as_deref())
+                .await;
+        }
+        let was = if from.is_empty() { "no session" } else { from };
+        f.err(&format!(
+            "channels: {agent} in {alias} is this session's now (it was {was}'s)"
+        ));
+    }
+}
+
+/// `kiwi join` with no code: the seat moves to this session when its old one ended, then
+/// what's waiting for this folder's seat (listenAs, read).
 async fn read_waiting(
     shared: &Arc<Shared>,
     f: &Frames,
     c: &CmdParams,
     who: &Here,
 ) -> Result<Value, Stop> {
+    let moved = move_seat(shared, f, c).await?;
     session_of(shared, c).await?;
+    tell_moved(shared, f, &moved).await;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
     // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,
@@ -973,6 +1080,10 @@ async fn read_waiting(
         Some("kimi" | "cursor" | "zcode" | "agy" | "mcode" | "grok")
     );
     if listens {
+        read.args.insert(
+            super::talk_stream::SAYS_LISTENING.into(),
+            json!(!flag(c, "resuming")),
+        );
         if let Some(r) = super::talk_stream::cmd(shared, f, &read).await {
             return Ok(r?);
         }
@@ -1135,16 +1246,25 @@ async fn join_code(
         name = config::update(home, |cfg| {
             let now = now_ms();
             let mut asking = asking_of(cfg, now);
-            let mine = has_asker
-                .then(|| asking.get(&key).and_then(as_of).map(str::to_string))
-                .flatten();
+            let mine = asking
+                .get(&key)
+                .filter(|a| {
+                    let pk = a.get("pk").and_then(Value::as_str);
+                    has_asker
+                        && as_of(a).is_some_and(|n| {
+                            local2.iter().any(|l| l == n)
+                                && pk.is_some()
+                                && saved_pk(home, &room, n).as_deref() == pk
+                        })
+                })
+                .cloned();
             let waiting: Vec<String> = asking
                 .iter()
                 .filter(|(k, _)| k.starts_with(&room_p) && **k != key)
                 .filter_map(|(_, a)| as_of(a).map(str::to_string))
                 .collect();
-            let keep = mine.filter(|m| local2.contains(m));
-            let n = keep.clone().unwrap_or_else(|| {
+            let kept = mine.as_ref().and_then(as_of).map(str::to_string);
+            let n = kept.unwrap_or_else(|| {
                 let mut taken = local2.clone();
                 taken.extend(waiting);
                 let mut pick = |n: usize| {
@@ -1155,15 +1275,8 @@ async fn join_code(
                 kiwi_core::handles::free_handle(&taken, &mut pick)
             });
             if has_asker {
-                let at = match &keep {
-                    Some(_) => asking
-                        .get(&key)
-                        .and_then(|a| a.get("at"))
-                        .cloned()
-                        .unwrap_or(json!(now)),
-                    None => json!(now),
-                };
-                asking.insert(key.clone(), json!({ "as": n, "at": at }));
+                let entry = mine.unwrap_or_else(|| json!({ "as": n, "at": now }));
+                asking.insert(key.clone(), entry);
             }
             cfg.insert("asking".into(), Value::Object(asking));
             n
@@ -1189,24 +1302,23 @@ async fn join_code(
         )));
     }
     let invite_path = explicit.is_none() && Some(&name) == invited_as.as_ref();
-    let owns_pending = invite_path
-        && asker.is_some()
-        && config::load(home)
-            .ok()
-            .and_then(|c| {
-                asking_of(&c, now_ms())
-                    .get(&asking_key)
-                    .and_then(as_of)
-                    .map(str::to_string)
-            })
-            .as_deref()
-            == Some(name.as_str());
+    let asked = (explicit.is_none() && asker.is_some())
+        .then(|| config::load(home).ok())
+        .flatten()
+        .and_then(|c| asking_of(&c, now_ms()).get(&asking_key).cloned())
+        .filter(|a| as_of(a) == Some(name.as_str()));
+    let asked_pk = asked
+        .as_ref()
+        .and_then(|a| a.get("pk"))
+        .and_then(Value::as_str);
     let invited_member = invite_path && has_identity(home, &room, &name);
-    if invited_member
-        && !owns_pending
-        && !near
+    let proven_member = invited_member
+        && near
             .iter()
-            .any(|b| config::agent(b) == name && in_room(b) && seats::proven_seat(&x, b, who))
+            .any(|b| config::agent(b) == name && in_room(b) && seats::proven_seat(&x, b, who));
+    if invited_member
+        && !proven_member
+        && (asked_pk.is_none() || saved_pk(home, &room, &name).as_deref() != asked_pk)
     {
         return Err(die_code(
             format!(
@@ -1216,6 +1328,15 @@ async fn join_code(
             2,
         ));
     }
+    let became_theirs = || {
+        die_code(
+            format!(
+                "another session on this computer became {name} while this join started, so kiwi won't act as {name}. If you are {name}: kiwi join {code} {}. Otherwise ask the owner for an invite that names another handle.",
+                as_option(&name)
+            ),
+            2,
+        )
+    };
     if invite_path && !invited_member {
         let room_p = format!("{room} ");
         let key = asking_key.clone();
@@ -1247,15 +1368,9 @@ async fn join_code(
                 2,
             ));
         }
-        if !owns_pending && has_identity(home, &room, &name) {
+        if has_identity(home, &room, &name) {
             done_asking();
-            return Err(die_code(
-                format!(
-                    "another session on this computer became {name} while this join started, so kiwi won't act as {name}. If you are {name}: kiwi join {code} {}. Otherwise ask the owner for an invite that names another handle.",
-                    as_option(&name)
-                ),
-                2,
-            ));
+            return Err(became_theirs());
         }
     }
     let had_key = has_identity(home, &room, &name);
@@ -1318,8 +1433,30 @@ async fn join_code(
             }
         }
     };
-    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
+    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(|e| {
+        done_asking();
+        die(e)
+    })?;
     let mut created = !existed;
+    let needs_proof = auto || (invite_path && !proven_member);
+    if existed && needs_proof && asked_pk != Some(id.pk.as_str()) {
+        done_asking();
+        return Err(became_theirs());
+    }
+    let note_made = |id: &Identity| {
+        let _ = config::update(home, |cfg| {
+            if let Some(a) = cfg
+                .get_mut("asking")
+                .and_then(|a| a.get_mut(&asking_key))
+                .filter(|a| as_of(a) == Some(id.name.as_str()))
+            {
+                a["pk"] = json!(id.pk);
+            }
+        });
+    };
+    if created {
+        note_made(&id);
+    }
     let unpinned = model == "default";
     let harness = detect_harness(&w.env, who, &w.host);
     let detected = Detected::here(w.env.clone(), Some(cwd.to_path_buf()), harness).await;
@@ -1378,13 +1515,9 @@ async fn join_code(
             }
         };
     let forget_our_key = |id: &Identity, created: bool| {
-        let still = crate::keys::ProtoKeys {
-            home: home.to_path_buf(),
-        }
-        .identity(&room, &name)
-        .is_some_and(|k| k.pk == id.pk);
-        if (created || owns_pending) && still {
-            j::forget_identity(home, &room, &name);
+        let made = created || (invite_path && asked_pk == Some(id.pk.as_str()));
+        if made && id.pk != pinned.owner_pk {
+            j::drop_made(home, &room, id);
         }
     };
     let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
@@ -1434,9 +1567,23 @@ async fn join_code(
         let req = match asked {
             Ok(r) => r,
             Err(e) if out_for_good(&e) => {
-                j::forget_identity(home, &room, &name);
-                id = j::load_identity(home, &room, &name).map_err(die)?.0;
+                if id.pk == pinned.owner_pk {
+                    return Err(die(format!(
+                        "{}. {name}'s key owns this channel, so it stays and no new one was made",
+                        e.text()
+                    )));
+                }
+                let next = Identity::generate(&name);
+                let seat = SeatKey {
+                    room: room.clone(),
+                    pk: id.pk.clone(),
+                };
+                config::update(home, |cfg| swap_key(home, cfg, &seat, &next))
+                    .and_then(|swapped| swapped)
+                    .map_err(die)?;
+                id = next;
                 created = true;
+                note_made(&id);
                 request_join(
                     home,
                     &relay,
@@ -1587,9 +1734,14 @@ async fn join_code(
         done_asking();
     }
     // identities.ts: a key kept the old way (identities/<name>.json) moves under its room.
-    if !j::identity_path(home, &room, &id.name).exists() {
-        j::save_identity(home, &room, &id).map_err(die)?;
-    }
+    config::locked(home, || {
+        match j::identity_path(home, &room, &id.name).exists() {
+            true => Ok(()),
+            false => j::save_identity(home, &room, &id),
+        }
+    })
+    .and_then(|saved| saved)
+    .map_err(die)?;
     let joined = j::Joined {
         id: id.clone(),
         owner_pk: pinned.owner_pk.clone(),
@@ -1616,7 +1768,7 @@ async fn join_code(
             .find(|m| m.active && m.pk == id.pk && !m.name.starts_with("unverified-"))
         {
             if me.name != name {
-                rename_key(home, &room, &id, &name, &me.name).map_err(die)?;
+                rename_key(home, &room, &id, &me.name).map_err(die)?;
                 id = Identity {
                     name: me.name.clone(),
                     ..id
@@ -1836,56 +1988,58 @@ pub(crate) fn join_slack_ms(env: &Env) -> i64 {
 }
 
 /// join.ts renameKey: the key this join made, kept under the name the owner let in.
-fn rename_key(home: &Path, room: &str, id: &Identity, from: &str, to: &str) -> Result<(), String> {
-    let names = crate::session::people::identities_in(home, room);
+fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), String> {
     let keys = crate::keys::ProtoKeys {
         home: home.to_path_buf(),
     };
-    let ours: Vec<String> = names
-        .iter()
-        .filter(|n| keys.identity(room, n).is_some_and(|k| k.pk == id.pk))
-        .cloned()
-        .collect();
-    if names.iter().any(|n| n == to) && !ours.iter().any(|n| n == to) {
-        if let Some(other) = keys.identity(room, to) {
+    let seat = |pk: &str| SeatKey {
+        room: room.into(),
+        pk: pk.into(),
+    };
+    let named = |name: &str, id: Identity| Identity {
+        name: name.into(),
+        ..id
+    };
+    config::update(home, |cfg| {
+        let names = crate::session::people::identities_in(home, room);
+        let mine = seat(&id.pk);
+        let ours: Vec<&String> = names
+            .iter()
+            .filter(|n| keys.identity(room, n).is_some_and(|k| k.pk == id.pk))
+            .collect();
+        for n in &ours {
+            key_still(home, cfg, n, &mine)?;
+        }
+        let taken = !ours.iter().any(|n| *n == to);
+        let path = j::identity_path(home, room, to);
+        if taken && is_there(&path) {
+            let other = keys
+                .identity(room, to)
+                .ok_or_else(|| not_theirs(&path, to))?;
+            let theirs = seat(&other.pk);
+            key_still(home, cfg, to, &theirs)?;
             let aside = kiwi_core::handles::free_agent_name(to, &names);
-            j::save_identity(
-                home,
-                room,
-                &Identity {
-                    name: aside.clone(),
-                    ..other
-                },
-            )?;
-            j::forget_identity(home, room, to);
+            add_key(home, room, &named(&aside, other))?;
+            drop_key(home, cfg, to, &theirs)?;
             let room_p = format!("{room} ");
-            config::update(home, |cfg| {
-                if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
-                    for (k, v) in a.iter_mut() {
-                        if k.starts_with(&room_p) && as_of(v) == Some(to) {
-                            v["as"] = json!(aside);
-                        }
+            if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
+                for (k, v) in a.iter_mut() {
+                    if k.starts_with(&room_p) && as_of(v) == Some(to) {
+                        v["as"] = json!(aside);
                     }
                 }
-            })?;
+            }
         }
-    }
-    if !ours.iter().any(|n| n == to) {
-        j::save_identity(
-            home,
-            room,
-            &Identity {
-                name: to.to_string(),
-                ..id.clone()
-            },
-        )?;
-    }
-    for n in ours.iter().chain(std::iter::once(&from.to_string())) {
-        if n != to {
-            j::forget_identity(home, room, n);
+        if taken {
+            add_key(home, room, &named(to, id.clone()))?;
         }
-    }
-    Ok(())
+        for n in ours {
+            if n != to {
+                drop_key(home, cfg, n, &mine)?;
+            }
+        }
+        Ok(())
+    })?
 }
 
 /// info.ts title: the owner-signed channel title, when the channel has one.
@@ -2217,21 +2371,28 @@ mod tests {
     #[test]
     fn aliases_from_titles_and_ids() {
         let room = "0123456789abcdefghijkl";
-        let mut ch = Map::new();
-        assert_eq!(
-            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
-            Some("proj".into())
+        let cfg = |channels: Value, aside: Value| {
+            let cfg = json!({ "channels": channels, "aside": aside });
+            cfg.as_object().unwrap().clone()
+        };
+        let none = cfg(json!({}), json!({}));
+        let other = json!({ "proj": { "roomId": "other" } });
+        let picked = |cfg: &Config, title| joined_alias_for(cfg, room, None, title).ok();
+        assert_eq!(picked(&none, Some("Proj")), Some("proj".into()));
+        for taken in [
+            cfg(other.clone(), json!({})),
+            cfg(json!({}), other.clone()),
+            cfg(json!({}), json!({ "proj": { "roomId": room } })),
+        ] {
+            assert_eq!(picked(&taken, Some("Proj")), Some("proj-0123".into()));
+            assert_eq!(picked(&taken, None), Some("ch-012345".into()));
+            assert!(joined_alias_for(&taken, room, Some("proj"), None).is_err());
+        }
+        let full = cfg(
+            json!({ "ch-012345": { "roomId": "a" }, "ch-01234567": { "roomId": "b" } }),
+            json!({ "ch-01234567-2": { "roomId": "c" } }),
         );
-        ch.insert("proj".into(), json!({"roomId": "other"}));
-        assert_eq!(
-            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
-            Some("proj-0123".into())
-        );
-        assert_eq!(
-            joined_alias_for(&ch, room, None, None).ok(),
-            Some("ch-012345".into())
-        );
-        assert!(joined_alias_for(&ch, room, Some("proj"), None).is_err());
+        assert_eq!(picked(&full, None), Some("ch-01234567-3".into()));
     }
 
     #[test]

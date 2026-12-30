@@ -199,6 +199,7 @@ export interface Task {
   from?: number;
   areas?: string[];
   needs?: string[];
+  links?: number[];
   touched?: Record<string, number>;
   clock?: TaskClock;
   workedBy: string[];
@@ -238,6 +239,7 @@ export interface AskHead {
   by: string;
   words: string;
   at: number;
+  room?: string;
   goal?: string;
   goalBy?: string;
 }

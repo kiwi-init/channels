@@ -109,10 +109,15 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
     Ok(out)
 }
 
+/// Runs `f` while nobody else changes config.json or a key file (TS lockedConfig).
+pub fn locked<T>(home: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
+    let _ = std::fs::create_dir_all(home);
+    with_lock(&home.join("config.lock"), f)
+}
+
 /// Read, change and write config.json under its lock (TS updateConfig).
 pub fn update<T>(home: &Path, change: impl FnOnce(&mut Config) -> T) -> Result<T, String> {
-    let _ = std::fs::create_dir_all(home);
-    with_lock(&home.join("config.lock"), || {
+    locked(home, || {
         let mut cfg = load(home)?;
         let out = change(&mut cfg);
         save(home, &cfg)?;

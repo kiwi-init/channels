@@ -19,6 +19,11 @@ function later(ms = 1_000): void {
 }
 type Stick = ReturnType<typeof useStick>
 
+class FakeElement {}
+class FakeField extends FakeElement {}
+const COMPOSER = new FakeField()
+const SEND = new FakeElement()
+
 class Feed {
   rows: { seq: number; h: number }[] = []
   lines = 10
@@ -30,6 +35,7 @@ class Feed {
   observers = new Set<() => void>()
   listeners = new Map<string, Set<Listener>>()
   docListeners = new Map<string, Set<Listener>>()
+  winListeners = new Map<string, Set<Listener>>()
   readonly spacer = { style: { height: "" } }
   private readonly rowEls = new Map<number, unknown>()
 
@@ -75,6 +81,7 @@ class Feed {
 
   readonly box = {
     clientHeight: VIEW_H,
+    contains: (el: unknown) => el !== COMPOSER && el !== SEND,
     get clientWidth(): number {
       return feed().width
     },
@@ -102,6 +109,14 @@ class Feed {
         this.docListeners.set(kind, set)
       },
       removeEventListener: (kind: string, f: Listener) => this.docListeners.get(kind)?.delete(f),
+      defaultView: {
+        addEventListener: (kind: string, f: Listener) => {
+          const set = this.winListeners.get(kind) ?? new Set<Listener>()
+          set.add(f)
+          this.winListeners.set(kind, set)
+        },
+        removeEventListener: (kind: string, f: Listener) => this.winListeners.get(kind)?.delete(f),
+      },
     },
   }
 
@@ -157,8 +172,12 @@ class Feed {
     return el
   }
 
-  fireDoc(kind: string): void {
-    for (const f of this.docListeners.get(kind) ?? []) f({ deltaY: 0, type: kind })
+  fireDoc(kind: string, target: unknown = this.box): void {
+    for (const f of this.docListeners.get(kind) ?? []) f({ deltaY: 0, type: kind, target })
+  }
+
+  fireWin(kind: string): void {
+    for (const f of this.winListeners.get(kind) ?? []) f({ deltaY: 0, type: kind })
   }
 
   fire(kind: string, deltaY = 0): void {
@@ -193,11 +212,21 @@ const container = () => ({
   ownerDocument: { addEventListener() {}, removeEventListener() {}, defaultView: { HTMLIFrameElement: class {}, document: { activeElement: null } } },
 })
 
-const saved = { window: Reflect.get(globalThis, "window"), observer: Reflect.get(globalThis, "ResizeObserver"), act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT") }
+const saved = {
+  window: Reflect.get(globalThis, "window"),
+  observer: Reflect.get(globalThis, "ResizeObserver"),
+  node: Reflect.get(globalThis, "Node"),
+  element: Reflect.get(globalThis, "HTMLElement"),
+  field: Reflect.get(globalThis, "HTMLTextAreaElement"),
+  act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
+}
 
 beforeAll(() => {
   setSystemTime(new Date(clock))
   Reflect.set(globalThis, "window", globalThis)
+  Reflect.set(globalThis, "Node", FakeElement)
+  Reflect.set(globalThis, "HTMLElement", FakeElement)
+  Reflect.set(globalThis, "HTMLTextAreaElement", FakeField)
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
   Reflect.set(
     globalThis,
@@ -220,6 +249,9 @@ beforeAll(() => {
 afterAll(() => {
   setSystemTime()
   Reflect.set(globalThis, "window", saved.window)
+  Reflect.set(globalThis, "Node", saved.node)
+  Reflect.set(globalThis, "HTMLElement", saved.element)
+  Reflect.set(globalThis, "HTMLTextAreaElement", saved.field)
   Reflect.set(globalThis, "ResizeObserver", saved.observer)
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", saved.act)
 })
@@ -380,6 +412,71 @@ describe("useStick in a thread doc", () => {
     stick.remember()
     expect(f.spacer.style.height).toBe("")
     expect(f.layout()).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  for (const [how, kind, target] of [
+    ["Enter in the message box", "keydown", COMPOSER],
+    ["a click on Send", "pointerdown", SEND],
+  ] as const) {
+    test(`the browser pulls the view up while your line is swapped for the sent one, right after ${how}: the feed is still followed`, async () => {
+      const f = new Feed(50)
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      stick.remember()
+      f.fireDoc(kind, target)
+      f.scrollTo(f.top - 98)
+      stick.settle()
+      expect(f.max - f.top).toBeLessThan(1)
+      f.scrollTo(f.top - 40)
+      stick.remember()
+      arrive(f, stick, 51, 38)
+      expect(f.max - f.top).toBeLessThan(1)
+      await act(async () => root.unmount())
+    })
+  }
+
+  test("rows the window drops above you right after your Enter are not you scrolling up: the lines that arrive are still followed", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    stick.remember()
+    for (const seq of [51, 52, 53]) {
+      f.fireDoc("keydown", COMPOSER)
+      f.rows.splice(0, 2)
+      expect(f.layout()).toBe(true)
+      arrive(f, stick, seq, 38)
+      expect(f.max - f.top).toBeLessThan(1)
+      later(200)
+    }
+    await act(async () => root.unmount())
+  })
+
+  test("a key or a press in the feed that scrolls it up a little is kept as a line arrives", async () => {
+    for (const kind of ["keydown", "pointerdown"]) {
+      const f = new Feed(50)
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      stick.remember()
+      f.fireDoc(kind)
+      f.scrollTo(f.top - 30)
+      arrive(f, stick, 51, 38)
+      expect(f.max - f.top).toBeGreaterThan(30)
+      await act(async () => root.unmount())
+    }
+  })
+
+  test("a press in the feed let go outside it still counts as yours", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    stick.remember()
+    f.fireDoc("pointerdown")
+    later()
+    f.fireDoc("pointerup", SEND)
+    f.scrollTo(f.top - 30)
+    arrive(f, stick, 51, 38)
+    expect(f.max - f.top).toBeGreaterThan(30)
     await act(async () => root.unmount())
   })
 
@@ -785,9 +882,45 @@ describe("useStick in a thread doc", () => {
     const { root } = await mount(f, true, true)
     expect(f.observers.size).toBe(1)
     expect(f.listeners.get("wheel")?.size).toBe(1)
+    expect(f.winListeners.get("blur")?.size).toBe(1)
     await act(async () => root.unmount())
     expect(f.observers.size).toBe(0)
     for (const set of f.listeners.values()) expect(set.size).toBe(0)
+    for (const set of f.winListeners.values()) expect(set.size).toBe(0)
+  })
+
+  test("a brief upward wheel scroll clears its spacer after WHEEL_MS even with no further scroll events (#3589)", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    stick.remember()
+    f.fire("wheel", -200)
+    expect(f.spacer.style.height).toBe(`${VIEW_H}px`)
+    await Bun.sleep(450)
+    expect(f.spacer.style.height).toBe("")
+    await act(async () => root.unmount())
+  })
+
+  test("a missed pointerup cleared by window blur, contextmenu, pointerup or pointercancel does not lock person() (#3589)", async () => {
+    for (const reset of [
+      (f: Feed) => f.fireWin("blur"),
+      (f: Feed) => f.fireWin("pointerup"),
+      (f: Feed) => f.fireWin("pointercancel"),
+      (f: Feed) => f.fireWin("contextmenu"),
+      (f: Feed) => f.fireDoc("contextmenu"),
+    ]) {
+      const f = new Feed(100)
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      stick.remember()
+      f.fireDoc("pointerdown")
+      reset(f)
+      later(2_000)
+      f.scrollTo(f.top - 20)
+      docLine(f)
+      expect(f.top).toBe(f.max)
+      await act(async () => root.unmount())
+    }
   })
 })
 

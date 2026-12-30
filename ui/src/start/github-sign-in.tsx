@@ -138,9 +138,20 @@ export default function GithubSignIn({ signIn }: { signIn: SignIn }) {
   const going = other && signIn.stage === "signed-in"
   useEffect(() => {
     if (!going) return
-    enrollBegin()
+    let live = true
+    void enrollBegin()
+      .then((started) => {
+        if (live && !started) setOther(false)
+      })
+      .catch(() => {
+        // The failure is announced, and the button comes back for another try.
+        if (live) setOther(false)
+      })
     const timer = setTimeout(() => setOther(false), OTHER_MS)
-    return () => clearTimeout(timer)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
   }, [going, enrollBegin])
   if (signIn.stage === "checking" || going) return <Checking />
   if (signIn.stage === "unreachable") return <Unreachable />

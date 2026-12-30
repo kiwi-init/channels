@@ -57,7 +57,7 @@ describe("an ask to a paired computer", () => {
     const good = await sign(person, { kind: "kiwi-machine-ask", v: 1, machine: machine.pk, verb: "settings", args: {}, id: "settingsAsk_01", at: 5, reply });
     expect((await readAsk(machine, await reseal(good), { person: person.pk, now: 5, claim: fresh() })).ok).toBe(true);
     expect(await readAsk(machine, await reseal({ ...good, verb: "unpair" }), { person: person.pk, now: 5, claim: fresh() })).toEqual({ ok: false, why: "unsigned" });
-    for (const verb of ["rm", "launch", "harnesses", "folders"])
+    for (const verb of ["rm", "launch", "harnesses", "spawn"])
       expect(await readAsk(machine, await reseal({ ...good, verb }), { person: person.pk, now: 5, claim: fresh() })).toEqual({ ok: false, why: "malformed" });
     expect(await readAsk(machine, await reseal({ ...good, argv: ["sh"] }), { person: person.pk, now: 5, claim: fresh() })).toEqual({ ok: false, why: "malformed" });
     expect(await readAsk(machine, await reseal({ ...good, sig: good.sig.replace(/^./, (c) => (c === "A" ? "B" : "A")) }), { person: person.pk, now: 5, claim: fresh() })).toEqual({

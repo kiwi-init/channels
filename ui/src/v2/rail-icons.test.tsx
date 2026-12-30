@@ -71,6 +71,7 @@ describe("the panel as icons", () => {
     const channel = channelOf({ people })
     expect(["atlas", "idle", "stuck", "win"].map((n) => markOf(iconOf(channel, n)?.html))).toEqual(["off", undefined, "trouble", "working"])
     expect(iconOf(channel, "stuck")?.label).toContain("used up")
+    expect(iconOf(channel, "win")?.html).not.toContain("v2-lead-spin")
   })
 
   test("unread messages are counted on the icon and in its name", () => {
@@ -100,7 +101,7 @@ describe("the panel as icons", () => {
     expect(markOf(stuck?.html)).toBe("trouble")
   })
 
-  test("the main chat is the orchestrator's place, so its icon is the current one there", () => {
+  test("the orchestrator's chat is where a channel opens, so its icon is the current one there", () => {
     expect(iconOf(channelOf({}), "atlas")?.html).toContain('aria-current="page"')
   })
 })

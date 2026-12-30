@@ -6,6 +6,7 @@ import type { Actions } from "~/model"
 import { retuned } from "~/v2/model-pick"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
 import { holdFirstAsk, joinedNow } from "./first-ask.ts"
+import { otherComputers } from "./remote-folder.tsx"
 import { nameFromFolder, pickReady, readPick, startOn, whoWords } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
@@ -40,6 +41,36 @@ const CODEX: Kit = {
   model: "big",
   effort: "ultra",
 }
+
+describe("a project on another computer", () => {
+  test("the computer and its folder come back, and this computer's folder isn't used for it", () => {
+    const saved = JSON.stringify({ where: "there", on: "studio", folder: "/w/app", harness: "codex" })
+    expect(readPick("~/here", saved)).toEqual({ folder: "/w/app", where: "there", on: "studio", harness: "codex" })
+    expect(readPick("~/here", JSON.stringify({ where: "there", harness: "codex" }))).toEqual({ folder: "~/here", where: "here", harness: "codex" })
+  })
+
+  test("it waits until that computer says it is switched on, and the start names the computer", async () => {
+    const pick = { folder: "/w/app", where: "there" as const, on: "studio", harness: "claude" as const }
+    expect(pickReady(pick)).toBe(false)
+    const sent: unknown[] = []
+    await startOn({ startCoordinator: async (_code, p) => (sent.push(p), null) }, "far", pick, undefined)
+    expect(sent).toEqual([{ folder: "/w/app", harness: "claude", on: "studio" }])
+  })
+
+  test("two computers with one name stay apart, and phones aren't offered", () => {
+    const c = { os: "mac" as const, thisOne: false, online: true, agents: 0, lastSeen: 0 }
+    const rows = [
+      { ...c, id: "aaaa1", label: "Mac" },
+      { ...c, id: "bbbb2", label: "Mac" },
+      { ...c, id: "p", label: "Phone", os: "iphone" as const },
+      { ...c, id: "me", label: "Me", thisOne: true },
+    ]
+    expect(otherComputers(rows)).toEqual([
+      { id: "aaaa1", label: "Mac · aaaa" },
+      { id: "bbbb2", label: "Mac · bbbb" },
+    ])
+  })
+})
 
 describe("the orchestrator starts with the model and effort its button names", () => {
   test("also after changing only the model, and with no effort for a model that takes none", async () => {
@@ -76,7 +107,7 @@ describe("creating a channel never starts an orchestrator unasked", () => {
 
   test("only the local pick starts one after the channel is made", () => {
     const src = readFileSync(join(import.meta.dir, "new-project.tsx"), "utf8")
-    expect(src).toContain('if (pick.where === "here") void startOn(actions, code, pick, ')
+    expect(src).toContain('if (pick.where !== "invite") void startOn(actions, code, pick, ')
   })
 })
 

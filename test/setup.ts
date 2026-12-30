@@ -14,9 +14,11 @@ import { HARNESS_SESSION, harnessHomesIn } from "../scripts/harness-env.ts";
 import { bunSql } from "../desktop/src/sqlite-bun.ts";
 import { chooseSql } from "../desktop/src/sqlite.ts";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
+import { notePerson } from "./kiwi-home.ts";
 import { ledgerSize } from "./owned.ts";
 import { glyphModule, PHOSPHOR_LIGHT } from "../ui/phosphor-glyphs.ts";
 
+notePerson();
 chooseSql(bunSql);
 
 Bun.plugin({
@@ -70,6 +72,7 @@ function isolate(): void {
 }
 
 for (const [key, dir] of Object.entries(DIRS)) process.env[key] = dir;
+delete process.env["CHANNELS_HOME"];
 process.env[SOURCE_HOOKS_ENV] = "1";
 isolate();
 beforeEach(isolate);

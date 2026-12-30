@@ -1,9 +1,13 @@
+import "~/i18n/en/chat-later"
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 
-import { Conversation } from "~/chat/conversation"
+import { Conversation, shows, type Also } from "~/chat/conversation"
+import type { Draft } from "~/chat/composer"
+import { Detour } from "~/chat/local-note"
 import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
 import { channelOf, keyRan, onCommand } from "~/kit/commands"
@@ -12,6 +16,7 @@ import { columnAt, columnKey, dragColumn, fitColumn, keepColumn, shownWidth, sto
 import { RailIcons } from "~/v2/rail-icons"
 import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
+import { sayLost } from "~/kit/held"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
@@ -31,11 +36,11 @@ import { isSideKey } from "~/shell/side"
 import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
+import { AsideList } from "~/v2/aside-list"
 import { useAppCan } from "~/live/app-can"
-import { LeadSession } from "~/v2/lead-rows"
-import { leadDirect, placeIn } from "~/v2/lead-place"
+import { AgentSession } from "~/v2/agent-rows"
+import { agentAlso, agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
 import type { Said } from "~/v2/session-rows"
-import { useDoingNow } from "~/live/doing-now"
 import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
@@ -48,17 +53,22 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, windowTitle } from "~/v2/parts"
+import { BASE_TITLE, titleName } from "~/kit/window-title"
+import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
-import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
+import { CrashedBar, CrashedSheet, CrashedSide, SheetGuard } from "~/v2/guards"
+import { SideToggle } from "~/v2/side-toggle"
+import { Sidebar, useSide } from "~/v2/sidebar"
 
+import { useCatchUp } from "~/v2/unsaved-sections"
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
 const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage))
 const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 const NoCoordinator = later(() => import("~/v2/new-project").then((m) => m.NoCoordinator))
+const StartCard = later(() => import("~/v2/new-project").then((m) => m.StartCard))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
@@ -67,12 +77,10 @@ const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBo
 const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
 const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteSheet))
-const AgentSession = later(() => import("~/v2/session").then((m) => m.AgentSession))
-const LeadGap = later(() => import("~/v2/lead-gap").then((m) => m.LeadGap))
+const AgentGap = later(() => import("~/v2/agent-gap").then((m) => m.AgentGap))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
-const BASE_TITLE = "Channels"
 const AGES_TICK_MS = 30_000
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
@@ -89,12 +97,15 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [kept, setKept] = useState(storedColumn)
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump, (where) => placeIn(channel, where))
+  useCatchUp(channel)
+  const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
-  const place = channel && !view && !thread && !isMainChat(nav.where)
+  const place = channel && !view && !thread && !isLeadChat(nav.where)
   const crumb = !channel ? null : thread ? (
     <Title value={thread.title} />
+  ) : !view && dmAgent(channel, nav) ? (
+    shown(dmAgent(channel, nav)!)
   ) : nav.tab === "chat" && nav.where.kind === "dm" ? (
     nickname(channel, nav.where.with)
   ) : view?.kind === "specs" ? (
@@ -119,6 +130,10 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     keepColumn(next)
   }
   const floating = document.documentElement.dataset["wm"] === "floating"
+  const controls = floating ? <WindowControls control={app.actions.windowControl} /> : null
+  const spot = `${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`
+  const closeDialog = () => go({ to: "dialog", dialog: null })
+  const closeModal = () => go({ to: "modal", modal: null })
   const side = useSide(wide)
   const closeSide = useCallback(() => side.set(false), [side])
   const channelModal = nav.modal?.kind === "channel" ? nav.modal : null
@@ -131,28 +146,46 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const nicks = useNicknames()
   useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
   useMenuKeys(side)
+  const remove = app.actions.deleteMessage
+  useEffect(() => {
+    deleteWithUndo(remove)
+    return () => deleteWithUndo(null)
+  }, [remove])
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
-        {side.open && <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />}
+        {side.open && (
+          <Boundary
+            resetKey={spot}
+            frame={(crashed) => (
+              <CrashedSide over={!wide} close={closeSide}>
+                {crashed}
+              </CrashedSide>
+            )}
+          >
+            <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />
+          </Boundary>
+        )}
         <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
-          <TopBar
-            sideOpen={side.open}
-            openSide={() => side.set(true)}
-            find={live ? find : null}
-            channel={channel ?? null}
-            live={live}
-            crumb={crumb}
-            task={thread}
-            railOpen={rail}
-            agentsShown={rail && !panel && !icons}
-            toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
-            needsOpen={needsOpen}
-            toggleNeeds={toggleNeeds}
-            end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
-          />
+          <Boundary resetKey={spot} frame={(_, retry, again) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} again={again} end={controls} />}>
+            <TopBar
+              sideOpen={side.open}
+              openSide={() => side.set(true)}
+              find={live ? find : null}
+              channel={channel ?? null}
+              live={live}
+              crumb={crumb}
+              task={thread}
+              railOpen={rail}
+              agentsShown={rail && !panel && !icons}
+              toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+              needsOpen={needsOpen}
+              toggleNeeds={toggleNeeds}
+              end={controls}
+            />
+          </Boundary>
           <div className={cx("v2-workspace", rail && "has-rail")}>
-            <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
+            <Boundary resetKey={spot} onCrash={sayLost}>
               {broken ? (
                 <Plate>
                   <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
@@ -178,7 +211,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                 ) : app.gone ? (
                   <Plate>
                     <Suspense fallback={null}>
-                      <Gone gone={app.gone} />
+                      <Gone gone={app.gone} aside />
                     </Suspense>
                   </Plate>
                 ) : (
@@ -195,16 +228,16 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                     {find.older ? (
                       <Canvas>
-                        <OlderView channel={channel} older={find.older} onBack={() => find.setOlder(null)} />
+                        <OlderView channel={channel} older={find.older} places={placesIn(channel)} onBack={() => find.setOlder(null)} />
                       </Canvas>
                     ) : view ? (
                       <PageView channel={channel} view={view} />
                     ) : thread ? (
-                      <ThreadView channel={channel} task={thread} jump={find.jump} />
+                      <ThreadView channel={channel} task={thread} jump={activeJump} />
                     ) : place ? (
-                      <PlaceView channel={channel} jump={find.jump} />
+                      <PlaceView channel={channel} jump={activeJump} />
                     ) : (
-                      <ProjectView channel={channel} jump={find.jump} />
+                      <LeadView channel={channel} jump={activeJump} />
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
@@ -223,7 +256,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                   ) : rail && icons ? (
                     <RailIcons id={RAIL_ID} channel={channel} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   ) : (
-                    rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                    rail && <RightPanel key={channel.code} channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   )}
                 </>
               )}
@@ -231,30 +264,30 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </div>
         </div>
         {nav.page === "settings" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={() => go({ to: "back" })}>
             <SettingsSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         {nav.dialog === "new-channel" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={closeDialog}>
             <NewProjectSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         {nav.dialog === "join" && (
-          <Suspense fallback={null}>
+          <SheetGuard key={nav.invited} close={closeDialog}>
             <JoinSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
         {channel && channelModal && (
-          <Suspense fallback={null}>
-            <ChannelSheet key={channel.code} channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={() => go({ to: "modal", modal: null })} />
-          </Suspense>
+          <SheetGuard key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])} close={closeModal}>
+            <ChannelSheet channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={closeModal} />
+          </SheetGuard>
         )}
-        {channel && !channelModal && (
-          <Suspense fallback={null}>
-            <ModalView channel={channel} />
-          </Suspense>
+        {channel && nav.modal && !channelModal && (
+          <SheetGuard key={JSON.stringify(nav.modal)} close={closeModal}>
+            <ModalView channel={channel} frame={(crashed) => <CrashedSheet close={closeModal}>{crashed}</CrashedSheet>} />
+          </SheetGuard>
         )}
       </div>
     </LookContext>
@@ -276,8 +309,14 @@ interface Find {
 function useFind(code: string | null, visit: number): Find {
   const here = `${code ?? ""}:${visit}`
   const [searching, setSearching] = useState(false)
-  const [focusAsk, setFocusAsk] = useState(0)
   const [seed, setSeed] = useState("")
+  const [at, setAt] = useState(code)
+  if (at !== code) {
+    setAt(code)
+    setSearching(false)
+    setSeed("")
+  }
+  const [focusAsk, setFocusAsk] = useState(0)
   const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
   const open = useCallback((query = "") => {
     setSeed(query)
@@ -336,9 +375,18 @@ function ColumnGrip({
   onKeep: (size: ColumnSize) => void
   onFold?: (() => void) | undefined
 }) {
-  const [held, setHeld] = useState<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const drag = useRef<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const [held, setHeld] = useState<{ icons: boolean } | null>(null)
   const show = (body: HTMLElement | null, to: ColumnSize) => body?.style.setProperty("--rail-w", `${shownWidth(to, limits)}px`)
   const drawn = (to: ColumnSize): ColumnSize => (onFold && to.icons ? { icons: false, width: limits.min } : to)
+  const cancel = () => {
+    const g = drag.current
+    if (!g) return
+    drag.current = null
+    show(g.body, g.from)
+    onLive(null)
+    setHeld(null)
+  }
   useEffect(() => () => onLive(null), [onLive])
   const narrowest = onFold ? limits.min : limits.icons
   return (
@@ -354,37 +402,39 @@ function ColumnGrip({
       aria-valuetext={size.icons ? t("v2.icons.only") : undefined}
       tabIndex={0}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
         holdStill(e)
-        setHeld({ x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
+        drag.current = { x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") }
+        setHeld({ icons: size.icons })
       }}
       onPointerMove={(e) => {
-        if (!held) return
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
-        if (to.icons !== held.icons) {
+        const g = drag.current
+        if (!g) return
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
+        if (to.icons !== g.icons) {
           haptic("alignment")
-          setHeld({ ...held, icons: to.icons })
+          g.icons = to.icons
+          setHeld({ icons: to.icons })
           if (!onFold) onLive(to)
         }
-        show(held.body, drawn(to))
+        show(g.body, drawn(to))
       }}
       onPointerUp={(e) => {
-        if (!held) return
+        const g = drag.current
+        if (!g) return
+        drag.current = null
         setHeld(null)
         onLive(null)
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
         if (onFold && to.icons) {
-          show(held.body, held.from)
+          show(g.body, g.from)
           return onFold()
         }
-        show(held.body, to)
-        if (to !== held.from) onKeep(to)
+        show(g.body, to)
+        if (to !== g.from) onKeep(to)
       }}
-      onPointerCancel={() => {
-        if (!held) return
-        show(held.body, held.from)
-        onLive(null)
-        setHeld(null)
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onDoubleClick={() => onKeep({ icons: false, width: size.icons ? size.width : limits.start })}
       onKeyDown={(e) => {
         const next = onFold ? gripKey(e.key, size.width, limits) : columnKey(e.key, size, limits)
@@ -420,12 +470,13 @@ function useRoom(): { wide: boolean; px: number } {
       px = rootPx()
       check()
     })
+    const resized = () => flushSync(check)
     sized.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] })
-    window.addEventListener("resize", check)
+    window.addEventListener("resize", resized)
     check()
     return () => {
       sized.disconnect()
-      window.removeEventListener("resize", check)
+      window.removeEventListener("resize", resized)
     }
   }, [])
   return { wide, px: root }
@@ -441,9 +492,9 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
 
 function useWindowTitle(title: string) {
   useEffect(() => {
-    document.title = title
+    titleName(title)
   }, [title])
-  useEffect(() => () => void (document.title = BASE_TITLE), [])
+  useEffect(() => () => titleName(BASE_TITLE), [])
 }
 
 function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
@@ -550,7 +601,16 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox
+                key={JSON.stringify([channel.code, find.seed])}
+                channel={channel}
+                seed={find.seed}
+                focusAsk={find.focusAsk}
+                onJump={find.setJump}
+                places={placesIn(channel)}
+                onOlder={find.setOlder}
+                onClose={find.close}
+              />
             </Suspense>
           </div>
         )}
@@ -583,6 +643,7 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
   const agents = shownAgents(channel)
   const canStart = useAppCan("kiwi.startAgent")
   const spawnHere = !!channel.youOwn && canStart && (!!bridge() || import.meta.env.DEV)
+  const menuHere = spawnHere || wantsLead(channel)
   const [tray, setTray] = useState(false)
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
@@ -620,17 +681,17 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
           {(channel.youOwn || channel.youTrusted) && (
             <button
               type="button"
-              className={cx("v2-rail-act is-icon v2-spawn-toggle", spawnHere && tray && "is-active")}
+              className={cx("v2-rail-act is-icon v2-spawn-toggle", menuHere && tray && "is-active")}
               aria-label={t("shell.sidebar.add.agent")}
               title={t("shell.sidebar.add.agent")}
-              {...(spawnHere ? { "aria-expanded": tray } : {})}
-              onClick={() => (spawnHere ? setTray((was) => !was) : leave(() => go({ to: "modal", modal: { kind: "add-agent" } })))}
+              {...(menuHere ? { "aria-expanded": tray } : {})}
+              onClick={() => (menuHere ? setTray((was) => !was) : leave(() => go({ to: "modal", modal: { kind: "add-agent" } })))}
             >
               <Icon name="plus" size={12} />
             </button>
           )}
         </div>
-        <AgentList channel={channel} tray={spawnHere && tray} />
+        <AgentList channel={channel} tray={menuHere && tray} canSpawn={spawnHere} onPick={leave} />
       </section>
       <PeopleSection channel={channel} listed={new Set(agents.map((p) => seatRoot(channel, p.name)))} onPick={leave} />
     </aside>
@@ -738,6 +799,7 @@ function Home() {
             </div>
           </>
         )}
+        <AsideList aside={app.aside ?? []} />
       </div>
     </main>
   )
@@ -753,20 +815,19 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
-function useTimes(channel: Channel, direct: Where | null, by: (name: string) => boolean): readonly number[] {
-  const key = useMemo(
-    () => channel.messages.flatMap((m) => (by(m.from) && !m.system && !m.leftOut && (isMainChat(m.where) || (direct && sameWhere(m.where, direct))) ? [m.at] : [])).join(","),
-    [channel.messages, direct, by]
-  )
+type Mine = (m: Message) => boolean
+
+function useTimes(channel: Channel, mine: Mine, by: (name: string) => boolean): readonly number[] {
+  const key = useMemo(() => channel.messages.flatMap((m) => (!m.system && !m.leftOut && by(m.from) && mine(m) ? [m.at] : [])).join(","), [channel.messages, mine, by])
   return useMemo(() => (key ? key.split(",").map(Number) : []), [key])
 }
 
-function useSaid(channel: Channel, lead: string | null, direct: Where | null): Said {
+function useSaid(channel: Channel, agent: string, mine: Mine): Said {
   const people = channel.people
-  const byLead = useCallback((name: string) => name === lead, [lead])
+  const byAgent = useCallback((name: string) => name === agent, [agent])
   const byPerson = useCallback((name: string) => people.some((p) => p.name === name && p.kind === "human"), [people])
-  const posts = useTimes(channel, direct, byLead)
-  const asks = useTimes(channel, direct, byPerson)
+  const posts = useTimes(channel, mine, byAgent)
+  const asks = useTimes(channel, mine, byPerson)
   return useMemo(() => ({ posts, asks }), [posts, asks])
 }
 
@@ -781,24 +842,68 @@ function useReadDirect(channel: Channel, direct: Where | null) {
   }, [due, unread, direct, markRead, code])
 }
 
-export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
-  const { app } = useApp()
-  const remove = app.actions.deleteMessage
-  useEffect(() => {
-    deleteWithUndo(remove)
-    return () => deleteWithUndo(null)
-  }, [remove])
+interface AgentChatProps {
+  channel: Channel
+  jump: Jump | null
+  person: Person
+  where: Where
+  also: Also | null
+  keep?: Mine
+  deck?: (draft: Draft) => ReactNode
+  placeholder: string
+}
+
+function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder }: AgentChatProps) {
+  const mine = useCallback((m: Message) => shows(where, also, m) && (!keep || keep(m)), [where, also, keep])
+  const said = useSaid(channel, person.name, mine)
+  return (
+    <Canvas>
+      <AgentSession key={`${channel.code}:${person.name}`} channel={channel} person={person} name={shown(person)} said={said}>
+        <Conversation
+          channel={channel}
+          jump={jump}
+          keep={keep}
+          also={also}
+          quiet
+          flat
+          gap={AgentGap}
+          deck={(draft) => (
+            <>
+              {deck?.(draft)}
+              <p className="v2-readers">{t("chat.feed.notes.dm.everyone", { name: nickname(channel, person.name) })}</p>
+            </>
+          )}
+          placeholder={placeholder}
+        />
+      </AgentSession>
+    </Canvas>
+  )
+}
+
+export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
-  const jumped = jump?.m.seq
-  const keep = useMemo(() => {
-    const keeps = mainChatKeeps({ lead: channel.lead, people: channel.people })
-    return (m: Message) => m.seq === jumped || keeps(m)
-  }, [channel.lead, channel.people, jumped])
-  const lead = seat.kind === "filled" ? seat.who.name : null
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
-  const said = useSaid(channel, lead, direct)
+  const seen = direct ? channel.directs.find((d) => d.with === direct.with)?.seen : undefined
+  const also = useMemo((): Also | null => (direct ? { has: (m) => sameWhere(m.where, direct), seen: () => seen } : null), [direct, seen])
   useReadDirect(channel, direct)
+  if (seat.kind === "empty" && hasChat(channel))
+    return (
+      <Canvas>
+        <Conversation
+          channel={channel}
+          jump={jump}
+          quiet
+          flat
+          deck={() => (
+            <Suspense fallback={null}>
+              <StartCard key={channel.code} channel={channel} />
+            </Suspense>
+          )}
+          placeholder={t("chat.conversation.message.place", { place: channel.title })}
+        />
+      </Canvas>
+    )
   if (seat.kind !== "filled")
     return (
       <Canvas>
@@ -807,21 +912,21 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
     )
   const name = shown(seat.who)
   return (
-    <Canvas>
-      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name} said={said}>
-        <Conversation
-          channel={channel}
-          jump={jump}
-          keep={keep}
-          also={direct}
-          quiet
-          flat
-          gap={LeadGap}
-          deck={(draft) => <Deck channel={channel} draft={draft} />}
-          placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
-        />
-      </LeadSession>
-    </Canvas>
+    <AgentChat
+      channel={channel}
+      jump={jump}
+      person={seat.who}
+      where={GENERAL}
+      also={also}
+      keep={leadChatKeeps}
+      deck={(draft) => (
+        <>
+          <Detour channel={channel} />
+          <Deck channel={channel} draft={draft} />
+        </>
+      )}
+      placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
+    />
   )
 }
 
@@ -847,16 +952,21 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
 }
 
 function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | undefined {
-  const where = nav.where
-  return nav.tab === "chat" && where.kind === "dm" ? channel.people.find((p) => p.name === where.with && p.kind === "agent" && !p.you) : undefined
+  return nav.tab === "chat" ? agentAt(channel, nav.where) : undefined
+}
+
+export function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
+  const people = channel.people
+  const seen = channel.directs.find((d) => d.with === person.name)?.asideSeen
+  const general = channel.rooms.find((r) => r.id === GENERAL.room)?.seen
+  const also = useMemo(() => agentAlso(people, person.name, seen, general), [people, person.name, seen, general])
+  return <AgentChat channel={channel} jump={jump} person={person} where={where} also={also} placeholder={t("v2.step.message", { name: shown(person) })} />
 }
 
 function PlaceView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const nav = useNav()
   const agent = dmAgent(channel, nav)
-  const doing = useDoingNow(channel.code)
-  if (agent && !jump && (doing === undefined || doing?.has(agent.name)))
-    return <Canvas>{doing && <AgentSession key={`${channel.code}:${agent.name}:${nav.visit}`} channel={channel} where={nav.where} person={agent} doing={doing.get(agent.name)} />}</Canvas>
+  if (agent) return <OtherAgent key={nav.visit} channel={channel} person={agent} where={nav.where} jump={jump} />
   return (
     <Canvas>
       <Conversation key={`${nav.visit}`} channel={channel} jump={jump} quiet />
@@ -895,7 +1005,7 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       e.stopImmediatePropagation()
       keyRan("jump")
@@ -911,8 +1021,8 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   }, [])
   if (!open) return null
   return (
-    <Suspense fallback={null}>
+    <SheetGuard palette close={() => setOpen(false)}>
       <PaletteSheet channel={channel} close={() => setOpen(false)} onSearch={onSearch} />
-    </Suspense>
+    </SheetGuard>
   )
 }

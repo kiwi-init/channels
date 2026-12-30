@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { sessionFingerprint } from "@kiwi/core/session-print.ts";
 import { loadConfig, updateConfig } from "../src/config.ts";
 import { seatsAt, type Binding } from "../src/seats.ts";
+import { keyOf } from "../src/hold.ts";
+import { processStart } from "../src/pid.ts";
 import { hooksFixture } from "./hooks-fixture.ts";
 
 setDefaultTimeout(90_000);
@@ -114,4 +116,104 @@ test("a Codex seat that recorded no process is refused, and told to join once wi
   expect(code).not.toBe(0);
   expect(err).toContain("join once with the channel's code");
   expect(mySeat()?.session).toBe("thread-older");
+});
+
+test("a seat whose key is gone from this machine is refused, and nothing says it moved", async () => {
+  setSeat({ harness: "codex", session: "thread-old", pid: DEAD, started: "gone:1" });
+  const keys = joinPath(agent, "identities");
+  renameSync(keys, `${keys}-away`);
+  try {
+    const { code, err } = await join(codex("thread-keyless"));
+    expect(code).not.toBe(0);
+    expect(err).toContain(`${me} has no key in "rejoin" on this machine`);
+    expect(err).not.toContain("is this session's now");
+  } finally {
+    renameSync(`${keys}-away`, keys);
+  }
+});
+
+const claude = (id: string, more: Record<string, string>) => ({
+  CLAUDECODE: "1",
+  CLAUDE_CODE_SESSION_ID: id,
+  CLAUDE_PID: String(process.pid),
+  AI_AGENT: "claude-code_2-1-296_agent",
+  CODEX_THREAD_ID: "",
+  ANTIGRAVITY_AGENT: "",
+  ANTIGRAVITY_CONVERSATION_ID: "",
+  ...more,
+});
+const RECORDED: (keyof Binding)[] = ["session", "pid", "started", "upKey", "hold", "loop", "runner", "model", "harnessSession"];
+const here = { pid: process.pid, started: processStart(process.pid) ?? "" };
+const gone = { pid: DEAD, started: "gone:1" };
+const upKey = keyOf("launch-token");
+const hold = { key: upKey, at: 1, holder: here };
+const ended = { fresh: { session: "now", ...here }, "after /clear": { session: "before", ...here }, "after a restart": { session: "before", ...gone } };
+const whens = ["fresh", "after /clear", "after a restart"] as const;
+
+const starters = [
+  {
+    by: "the app",
+    env: () => ({ KIWI_SEAT_TOKEN: "launch-token", KIWI_CHANNEL: "rejoin", KIWI_AS: me }),
+    seat: () => ({ hold, runner: true as const }),
+    after: () => ({ hold, runner: true }),
+  },
+  {
+    by: "kiwi up",
+    env: () => ({ KIWI_SEAT_TOKEN: "launch-token", KIWI_UP: "1" }),
+    seat: (when: keyof typeof ended) => ({ upKey, ...ended[when] }),
+    after: () => ({ session: "now", upKey }),
+  },
+  {
+    by: "a headless runner",
+    env: () => ({ KIWI_LOOP: "1", KIWI_CHANNEL: "rejoin", KIWI_AS: me }),
+    seat: (when: keyof typeof ended) => ({ loop: true as const, session: ended[when].session, pid: ended[when].pid }),
+    after: () => ({ loop: true }),
+  },
+];
+
+test.each(starters.flatMap((s) => whens.flatMap((when) => [[], ["-c", "rejoin"]].map((flags) => [s.by, when, flags.join(" ") || "no channel", s, flags] as const))))(
+  "an agent started by %s joins %s with %s, and its next command works",
+  async (_by, when, _flags, starter, flags) => {
+    setSeat({}, RECORDED);
+    setSeat({ harness: "claude", ...starter.seat(when) });
+    const env = claude("now", starter.env());
+    await ok(agent, [...flags, "join"], env);
+    expect(mySeat()).toMatchObject(starter.after());
+    await ok(agent, [...flags, "send", `here ${when}`], env);
+    expect(mySeat()).toMatchObject(starter.after());
+  },
+);
+
+test.each([
+  ["after /clear, before a hook saw it", "before"],
+  ["already in its seat", "now"],
+])("kiwi up in a parent folder, %s: a join from a child folder leaves another launch's dead seat there alone", async (_when, session) => {
+  const child = joinPath(agent, "child");
+  mkdirSync(child, { recursive: true });
+  const ids = joinPath(agent, "identities", roomId());
+  const mine = JSON.parse(readFileSync(joinPath(ids, `${me}.json`), "utf8")) as Record<string, unknown>;
+  writeFileSync(joinPath(ids, "ash.json"), JSON.stringify({ ...mine, name: "ash" }), { mode: 0o600 });
+  const other: Binding = { alias: "rejoin", as: "ash", at: 1, seen: 1, harness: "claude", session: "ash-before", ...gone, upKey: keyOf("other-launch") };
+  setSeat({}, RECORDED);
+  setSeat({ harness: "claude", session, ...here, upKey });
+  inAgent(() => updateConfig((c) => void (c.bindings![child] = [other])));
+  const env = claude("now", { KIWI_SEAT_TOKEN: "launch-token", KIWI_UP: "1" });
+  const inChild = ["/bin/sh", "-c", 'cd child && exec "$@"', "sh"];
+  const run = async (args: string[]): Promise<{ code: number; err: string }> => {
+    const p = spawn(agent, args, env, undefined, inChild);
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    return { code, err };
+  };
+  try {
+    expect(await run(["join"])).toMatchObject({ code: 0 });
+    expect(mySeat()).toMatchObject({ session: "now", upKey });
+    expect(await run(["send", `from the child, ${session}`])).toMatchObject({ code: 0 });
+    const log = await ok(owner, ["--as", "human", "log", "--json", "--all", "-n", "50"], { CLAUDECODE: "" });
+    const sent = log.split("\n").find((l) => l.includes(`from the child, ${session}`)) ?? "{}";
+    expect(JSON.parse(sent)).toMatchObject({ from: me });
+    expect(inAgent(() => seatsAt(loadConfig(), child))).toEqual([other]);
+  } finally {
+    inAgent(() => updateConfig((c) => void delete c.bindings![child]));
+    rmSync(joinPath(ids, "ash.json"), { force: true });
+  }
 });

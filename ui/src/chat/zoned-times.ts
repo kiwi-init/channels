@@ -16,11 +16,17 @@ const utcSecond = (day: Date, hour: number, minute: number, second: number): str
   return `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}T${pad(hour)}:${pad(minute)}:${pad(second)}Z`
 }
 
+const validDay = (at?: number): Date | null => {
+  if (at === undefined || !Number.isFinite(at)) return null
+  const d = new Date(at)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
 export type Segment = string | { token: string; iso: string }
 
 function proseTimes(text: string, at?: number): Segment[] | null {
   if (!ANY_TIME.test(text)) return null
-  const day = at === undefined ? null : new Date(at)
+  const day = validDay(at)
   const out: Segment[] = []
   let atPos = 0
   for (const m of text.matchAll(TOKEN)) {
@@ -67,13 +73,44 @@ export interface LocalTime {
   date: string | null
 }
 
+interface ZoneFormatters {
+  time: Intl.DateTimeFormat
+  zone: Intl.DateTimeFormat
+  utcDay: Intl.DateTimeFormat
+  localDay: Intl.DateTimeFormat
+}
+
+const MAX_FORMATTERS = 32
+const formatters = new Map<string, ZoneFormatters>()
+
+function formattersFor(timeZone: string, locale: string): ZoneFormatters {
+  const key = `${locale}\u0000${timeZone}`
+  const cached = formatters.get(key)
+  if (cached) {
+    formatters.delete(key)
+    formatters.set(key, cached)
+    return cached
+  }
+  const fresh: ZoneFormatters = {
+    time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }),
+    zone: new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: "short" }),
+    utcDay: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }),
+    localDay: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone }),
+  }
+  formatters.set(key, fresh)
+  const oldest = formatters.keys().next()
+  if (formatters.size > MAX_FORMATTERS && !oldest.done) formatters.delete(oldest.value)
+  return fresh
+}
+
 export function localOf(iso: string, timeZone: string, locale: string): LocalTime | null {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return null
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(at)
-  const zone = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: "short" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? ""
-  const utcShown = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).format(at)
-  const localShown = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone }).format(at)
+  const fmt = formattersFor(timeZone, locale)
+  const time = fmt.time.format(at)
+  const zone = fmt.zone.formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? ""
+  const utcShown = fmt.utcDay.format(at)
+  const localShown = fmt.localDay.format(at)
   return { time, zone, date: localShown === utcShown ? null : localShown }
 }
 

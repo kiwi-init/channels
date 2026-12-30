@@ -1,8 +1,8 @@
-import { claimDevice } from "@kiwi/core/devices.ts";
+import { claimDevice, deniedIn } from "@kiwi/core/devices.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import type { JoinClaims } from "@kiwi/core/membership.ts";
 import { tokenForRelay } from "./github-flow.ts";
-import { acceptSeat, withAccess } from "./guard.ts";
+import { acceptSeat, putAside, takeBack, withAccess, withClosing } from "./guard.ts";
 import type { KeysToHost } from "./keys-server.ts";
 import { publicAccess } from "./public-channel.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
@@ -30,6 +30,8 @@ function saveSeat(s: StoreFile, entry: ChannelIdentityView, approvedRequest: str
   if (room && s.forgotten) s.forgotten = s.forgotten.filter((x) => x !== room);
 }
 
+const held = (s: StoreFile) => ({ channels: s.channels, aside: s.aside });
+
 export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void {
   const fail = (e: unknown) => done({ error: e instanceof Error ? e.message : String(e) });
   try {
@@ -43,10 +45,19 @@ export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void
       case "forget":
         mutate((s) => forgetSeat(s, m.code));
         return done();
+      case "aside":
+        mutate((s) => Object.assign(s, putAside(held(s), m.code, s.relayUrl)));
+        return done();
+      case "back":
+        mutate((s) => Object.assign(s, takeBack(held(s), m.code, s.relayUrl)));
+        return done();
+      case "closing":
+        mutate((s) => (s.channels = withClosing(s.channels, m.code, m.on)));
+        return done();
       case "githubToken":
         return void tokenForRelay(store.relayUrl, store.github).then((token) => done({ token }), fail);
       case "prove":
-        if (store.device && store.deviceLinks?.length)
+        if (store.device && store.deviceLinks?.length && !deniedIn({ links: store.deviceLinks, branches: store.deviceBranches ?? [] }, store.device.pk))
           return void claimDevice(store.device, store.deviceLinks, decodeJoinCode(m.code).roomId, m.memberPk).then((device) => done({ claim: { device } }), fail);
         return done({ claim: null });
     }

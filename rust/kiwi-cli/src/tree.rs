@@ -308,7 +308,7 @@ pub enum Noun {
 pub struct Send {
     /// The text (stdin when left out)
     pub text: Option<String>,
-    /// Where it goes: #general, T7, @name, #123 or names, role:x, all
+    /// Where it goes: #general, T7, @name, #123 or names, role:x, all. Between agents, a message to @name about a task goes to the task's thread, where the whole channel can read it, also when the task came from a request in a private room
     #[arg(long, value_name = "WHERE")]
     pub to: Option<String>,
     /// In a thread: the message number it answers (#N, or several: 4,9)
@@ -376,7 +376,7 @@ pub struct Send {
     /// Post to the main conversation, not a task's thread
     #[arg(long)]
     pub main: bool,
-    /// A direct message to one other member, by name
+    /// A message for one other member, by name, kept out of the main conversation and the tasks' threads (--to @name can go to one). It is not secret: other members can read it in the log
     #[arg(long, value_name = "NAME")]
     pub dm: Option<String>,
     /// With --human: a browser link a person finishes, https with no user name or password
@@ -522,6 +522,8 @@ pub enum TaskCmd {
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Note {
         id: String,
@@ -592,6 +594,10 @@ pub enum TaskCmd {
         #[arg(long)]
         end: bool,
     },
+    Link {
+        id: String,
+        seq: String,
+    },
     Proof {
         id: String,
         url: Option<String>,
@@ -620,6 +626,8 @@ pub enum TaskCmd {
         link: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER:STEP")]
+        seen: Option<String>,
     },
     Steps {
         id: String,
@@ -663,18 +671,24 @@ pub enum TaskCmd {
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Cancel {
         id: String,
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Delete {
         id: String,
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Goal {
         n: Option<String>,
@@ -771,6 +785,8 @@ pub struct TaskVerdict {
     pub note: Option<String>,
     #[arg(long)]
     pub started: Option<String>,
+    #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+    pub seen: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -913,6 +929,8 @@ pub enum AgentCmd {
         code: Option<String>,
         #[arg(long)]
         folder: Option<String>,
+        #[arg(long, value_name = "COMPUTER")]
+        on: Option<String>,
         #[arg(long, value_name = "TOKEN")]
         invite: Option<String>,
         #[arg(long)]
@@ -1205,10 +1223,12 @@ pub enum ChannelCmd {
     Join(AgentJoin),
     /// Leave it and forget it on this computer
     Leave {
-        /// Forget it here even when its relay can't be reached
+        /// Forget it here even when its relay can't be reached; the owner's is set aside, key kept
         #[arg(long)]
         here: bool,
     },
+    /// Bring back a channel that was set aside on this computer
+    Restore { name: String },
     /// Make it this folder's channel
     Use { alias: String },
     #[command(hide = true)]
@@ -1338,6 +1358,8 @@ pub enum MeCmd {
     },
     /// Stop taking asks from your app
     Unpair,
+    /// Let your other computers start agents here: on, off, status
+    Remote { state: Option<String> },
 }
 
 // ---------- hooks, doctor, daemon, update ----------
@@ -1373,6 +1395,16 @@ pub struct Doctor {
     /// Only report, never ask
     #[arg(long)]
     pub quiet: bool,
+    /// Old private messages set aside on this computer
+    #[arg(long, conflicts_with = "fix")]
+    #[serde(rename = "oldPrivate")]
+    pub old_private: bool,
+    /// Delete them for good, after asking you once
+    #[arg(long, requires = "old_private", conflicts_with = "quiet")]
+    pub delete: bool,
+    #[arg(long, hide = true, requires = "delete")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]

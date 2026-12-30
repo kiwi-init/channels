@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepHeld } from "@kiwi/core/client.ts";
 import { keepSeen, type ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -98,8 +98,9 @@ interface PendingJoin {
 export interface Config {
   default?: string;
   channels: Record<string, ChannelConfig>;
+  aside?: unknown;
   pending?: Record<string, PendingJoin>;
-  asking?: Record<string, { as: string; at: number }>;
+  asking?: Record<string, { as: string; at: number; pk?: string }>;
   bindings?: Record<string, SeatRecord | SeatRecord[]>;
   taken?: SeatTaken[];
   took?: SeatTook[];
@@ -121,8 +122,14 @@ export interface WakeHook {
 
 export function loadConfig(): Config {
   const path = join(home(), "config.json");
-  if (!existsSync(path)) return { channels: {} };
-  const text = readFileSync(path, "utf8");
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    // No config yet is an empty one. One that can't be read is not: it may name channels and their owners.
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return { channels: {} };
+    throw err;
+  }
   try {
     return JSON.parse(text) as Config;
   } catch (err) {
@@ -135,9 +142,13 @@ export function saveConfig(cfg: Config): void {
   writePrivate(join(home(), "config.json"), JSON.stringify(cfg, null, 2) + "\n");
 }
 
-export function updateConfig(change: (cfg: Config) => void): Config {
+export function lockedConfig<T>(fn: () => T): T {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
-  return withLock(join(home(), "config.lock"), () => {
+  return withLock(join(home(), "config.lock"), fn);
+}
+
+export function updateConfig(change: (cfg: Config) => void): Config {
+  return lockedConfig(() => {
     const cfg = loadConfig();
     change(cfg);
     saveConfig(cfg);

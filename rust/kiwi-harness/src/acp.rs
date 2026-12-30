@@ -4,7 +4,7 @@
 use crate::kind::HarnessKind;
 use crate::protocol::{Harness, Out, Turns, obj, s, tool_summary};
 use crate::rpc::{Incoming, Rpc};
-use crate::spec::{AgentEvent, Capabilities, Permission, SessionSpec};
+use crate::spec::{AgentEvent, Capabilities, Permission, Said, SessionSpec};
 use serde_json::{Map, Value, json};
 
 pub fn argv(kind: HarnessKind, bin: &str) -> Vec<String> {
@@ -179,7 +179,7 @@ pub struct Acp {
 impl Acp {
     pub fn new(spec: &SessionSpec) -> Self {
         let mut turns = Turns::default();
-        turns.push(&spec.brief);
+        turns.push(spec.first());
         Acp {
             kind: spec.kind,
             spec: spec.clone(),
@@ -266,7 +266,7 @@ impl Acp {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(text) = self.turns.take() {
+        if let Some(Said { text, .. }) = self.turns.take() {
             let params =
                 json!({ "sessionId": self.session, "prompt": [{ "type": "text", "text": text }] });
             self.rpc.request("session/prompt", params, Req::Prompt, out);

@@ -5,6 +5,7 @@ import { doneWhen, tickDoneWhen } from "@kiwi/core/state.ts"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import type { App, Spec } from "~/model"
+import { needsYou } from "~/specs/read"
 import { heldNow, hold, settleHeld, undoHeld, useHeld, type Held } from "~/v2/held"
 import { wordsRaw } from "~/words"
 
@@ -65,7 +66,7 @@ export function useNewSpecRequest(onOpen: () => void): void {
   }, [onOpen])
 }
 
-export const specWaitsOnYou = (s: Spec): boolean => !!s.canJudge && !s.result && ((s.stage === "draft" && s.ready?.v === s.v) || (!!s.changed && s.ready?.v === s.v) || s.stage === "delivered")
+export const specWaitsOnYou = (s: Spec): boolean => needsYou(s)
 
 export function specQuickKind(s: Spec): "approve" | "accept" | null {
   if (!specWaitsOnYou(s)) return null

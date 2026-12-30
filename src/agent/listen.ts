@@ -42,6 +42,8 @@ export class SessionListen extends SessionState {
       const seen = yield* cursor.seen(this.alias, this.me);
       const aside = <E, R2>(e: Effect.Effect<unknown, E, R2>) => Effect.forkScoped(Effect.ignoreCause(e));
 
+      if (opts.onNothingUnread && !messages.some((m) => m.seq > since && !seen.has(m.seq) && this.wants(m, state, opts))) yield* opts.onNothingUnread;
+
       let readTo = 0;
       let saidTo = 0;
       let held = false;
@@ -120,7 +122,7 @@ export class SessionListen extends SessionState {
           case "Unread":
             if (!this.ch.unopened.has(ev.envelope.seq)) return Effect.void;
             waiting.add(ev.envelope.seq);
-            return oneAtATime.withPermit(Effect.asVoid(this.noteWaiting()));
+            return oneAtATime.withPermit(Effect.asVoid(this.saveHeard(ev.envelope.seq)));
           case "Roster":
             this.postingChecked = false;
             return aside(Effect.andThen(this.members(true), this.chores()));

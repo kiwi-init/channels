@@ -6,6 +6,10 @@
 use kiwi_cli::client::Error;
 use std::io::IsTerminal;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const ALONE: kiwi_cli::Alone = kiwi_cli::Alone {
     cmd: |home, c| match kiwi_daemon::cmds::tools::cmd_alone(home, c) {
         Some(Ok(serde_json::Value::Object(m))) => Ok(m),
@@ -13,6 +17,7 @@ const ALONE: kiwi_cli::Alone = kiwi_cli::Alone {
             error: f.error,
             fix: f.fix,
             exit: f.exit,
+            ask: None,
         }),
         Some(Ok(_)) | None => Err(Error::NoDaemon(kiwi_ipc::socket_path(home))),
     },

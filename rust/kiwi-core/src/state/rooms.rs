@@ -7,10 +7,10 @@ use serde_json::Value;
 
 use crate::js;
 use crate::membership::inline_text;
-use crate::serde_util::OMap;
-use crate::state::specs::spec_title;
-use crate::state::types::{AskHead, ChannelState, Room};
-use crate::wire::{GENERAL_ROOM, MAX_ROOM_NAME};
+use crate::room_rules::sent_here;
+use crate::state::specs::spec_title_of;
+use crate::state::types::{ChannelState, Room};
+use crate::wire::{GENERAL_ROOM, MAX_ROOM_NAME, Message};
 
 /// `roomOfMessage`: `m` as its seq and room.
 pub fn room_of_message(state: &ChannelState, seq: i64, room: Option<&str>) -> String {
@@ -23,6 +23,28 @@ pub fn room_of_message(state: &ChannelState, seq: i64, room: Option<&str>) -> St
         .to_owned()
 }
 
+pub fn message_sent_to(state: &ChannelState, m: &Message, name: &str) -> bool {
+    sent_here(
+        state,
+        &room_of_message(state, m.seq, m.room.as_deref()),
+        name,
+    )
+}
+
+pub const OUTSIDE_ROOM: &str = "from a room you are not in";
+
+pub fn unless_outside(
+    state: &ChannelState,
+    messages: &[&Message],
+    me: &str,
+    text: String,
+) -> String {
+    match messages.iter().all(|m| message_sent_to(state, m, me)) {
+        true => text,
+        false => OUTSIDE_ROOM.to_owned(),
+    }
+}
+
 /// `roomName`: a room name from anything; not a string gives "".
 pub fn room_name(name: &Value) -> String {
     match name {
@@ -31,20 +53,20 @@ pub fn room_name(name: &Value) -> String {
     }
 }
 
-pub fn find_room<'a>(state: &'a ChannelState, name_or_id: &str) -> Option<&'a Room> {
+fn typed_room(name_or_id: &str) -> &str {
     let trimmed = js::trim(name_or_id);
-    let t = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    trimmed.strip_prefix('#').unwrap_or(trimmed)
+}
+
+pub fn find_room<'a>(state: &'a ChannelState, name_or_id: &str) -> Option<&'a Room> {
+    let t = typed_room(name_or_id);
     let lower = js::lower(t);
-    let named: Vec<&Room> = state
-        .rooms
-        .values()
-        .filter(|r| js::lower(&r.name) == lower)
-        .collect();
-    state
-        .rooms
-        .get(t)
-        .or_else(|| named.iter().find(|r| r.spec.is_none()).copied())
-        .or_else(|| named.first().copied())
+    state.rooms.get(t).or_else(|| {
+        state
+            .rooms
+            .values()
+            .find(|r| r.spec.is_none() && js::lower(&r.name) == lower)
+    })
 }
 
 pub fn spec_room_id(ask: i64) -> String {
@@ -72,47 +94,53 @@ fn slugged(s: &str) -> String {
     out
 }
 
-pub fn without_deleted_name(mut room: Room, deleted: &OMap<i64, i64>) -> Room {
-    if let Some(ask) = room.spec.filter(|ask| deleted.contains_key(ask)) {
-        room.name = format!("spec-{ask}");
+fn earlier_names(ask: i64, text: &str) -> Vec<String> {
+    let slug = slugged(&spec_title_of(text).unwrap_or_default());
+    let slug = slug.trim_matches('-');
+    let slug = slug[..slug.len().min(MAX_ROOM_NAME)].trim_end_matches('-');
+    if slug.is_empty() {
+        return Vec::new();
     }
-    room
+    let tail = format!("-{ask}");
+    let keep = &slug[..slug.len().min(MAX_ROOM_NAME.saturating_sub(tail.len()))];
+    vec![
+        slug.to_owned(),
+        format!("{}{tail}", keep.trim_end_matches('-')),
+    ]
 }
 
-/// `specRoom`: the room a spec's talk goes in. `spec` as its ask and text.
-pub fn spec_room(
-    rooms: &OMap<String, Room>,
-    ask: i64,
-    text: &str,
-    head: Option<&AskHead>,
-    by: &str,
-    at: i64,
-) -> Room {
-    let id = spec_room_id(ask);
-    let slug = slugged(&spec_title(ask, text, head));
-    let slug = slug.trim_matches('-');
-    let slug = &slug[..slug.len().min(MAX_ROOM_NAME)];
-    let slug = slug.trim_end_matches('-');
-    let slug = if slug.is_empty() {
-        format!("spec-{ask}")
+pub fn no_room(state: &ChannelState, name_or_id: &str) -> String {
+    let lower = js::lower(typed_room(name_or_id));
+    let mut asks: Vec<i64> = state
+        .rooms
+        .values()
+        .filter_map(|r| r.spec.map(|ask| (ask, &r.name)))
+        .filter(|(ask, name)| {
+            **name == lower
+                || state
+                    .specs
+                    .get(ask)
+                    .is_some_and(|s| earlier_names(*ask, &s.text).contains(&lower))
+        })
+        .map(|(ask, _)| ask)
+        .collect();
+    asks.sort_unstable();
+    let ids: Vec<String> = asks
+        .into_iter()
+        .map(|ask| format!("#{}", spec_room_id(ask)))
+        .collect();
+    let hint = if ids.is_empty() {
+        String::new()
     } else {
-        slug.to_owned()
+        format!(". A spec's room goes by its number: {}", ids.join(", "))
     };
-    let taken = |name: &str| {
-        rooms
-            .values()
-            .any(|r| r.members.is_none() && js::lower(&r.name) == name)
-    };
-    let tail = format!("-{ask}");
-    let name = if taken(&slug) {
-        let keep = &slug[..slug.len().min(MAX_ROOM_NAME.saturating_sub(tail.len()))];
-        format!("{}{tail}", keep.trim_end_matches('-'))
-    } else {
-        slug
-    };
+    format!("no room {name_or_id}: kiwi rooms lists them{hint}")
+}
+
+pub fn spec_room(ask: i64, by: &str, at: i64) -> Room {
     Room {
-        id,
-        name,
+        id: spec_room_id(ask),
+        name: format!("spec-{ask}"),
         created_by: Some(by.to_owned()),
         at,
         posters: None,
@@ -122,6 +150,13 @@ pub fn spec_room(
         spec: Some(ask),
         forked_from: None,
     }
+}
+
+pub fn named_by_number(mut room: Room) -> Room {
+    if let Some(ask) = room.spec {
+        room.name = format!("spec-{ask}");
+    }
+    room
 }
 
 /// What `wireRoom` puts on the wire: a spec's room by its spec, any other by its id.

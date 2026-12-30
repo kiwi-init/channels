@@ -77,17 +77,17 @@ describe("which tasks need this person's review", () => {
     await head(id, first);
     await post("dev", { op: "task.update", task: id, state: "review", at: first });
     expect(waits(id)).toBe(true);
-    await sendAs("jon", approveTask(task(id)));
+    await sendAs("jon", approveTask(task(id), undefined));
     expect(task(id).state).toBe("landing");
     await head(id, second);
     expect(task(id).state).toBe("review");
-    const refused = await sendAs("jon", approveTask(task(id)));
+    const refused = await sendAs("jon", approveTask(task(id), undefined));
     expect(state().rejected.get(refused)).toBe(`a verdict on T${id} names the round it judges`);
     expect(waits(id)).toBe(false);
     expect(taskActions(task(id), "jon", true)).toEqual({ kind: "open", review: "send-back" });
     await post("dev", { op: "task.update", task: id, state: "review", at: second });
     expect(waits(id)).toBe(true);
-    const approved = await sendAs("jon", approveTask(task(id)));
+    const approved = await sendAs("jon", approveTask(task(id), undefined));
     expect(state().rejected.get(approved)).toBeUndefined();
     expect(task(id).state).toBe("landing");
   });
@@ -109,7 +109,7 @@ describe("taskActions", () => {
     const id = await post("jon", { op: "task.add", title: "jon's own", owner: "jon", review: "*" });
     await post("jon", { op: "task.update", task: id, state: "review" });
     expect(taskActions(task(id), "jon", true)).toEqual({ kind: "open", review: "send-back" });
-    const at = await sendAs("jon", sendBackTask(task(id), "not yet"));
+    const at = await sendAs("jon", sendBackTask(task(id), "not yet", undefined));
     expect(state().rejected.get(at)).toBeUndefined();
     expect(task(id).state).toBe("doing");
   });
@@ -117,7 +117,7 @@ describe("taskActions", () => {
   test("a review with no reviewer is approved by the person", async () => {
     const id = await post("dev", { op: "task.add", title: "unnamed approve", owner: "dev" });
     await post("dev", { op: "task.update", task: id, state: "review" });
-    const at = await sendAs("jon", approveTask(task(id)));
+    const at = await sendAs("jon", approveTask(task(id), undefined));
     expect(state().rejected.get(at)).toBeUndefined();
     expect(task(id)).toMatchObject({ state: "done" });
     expect(task(id).rounds.at(-1)?.result).toMatchObject({ kind: "approved", by: "jon" });
@@ -146,7 +146,7 @@ describe("taskActions", () => {
 describe("the events a person sends from a task", () => {
   test("send back rejects the open round of an agent's review and puts the work back in doing", async () => {
     const id = await inReview("grok-reviewer");
-    const sent = sendBackTask(task(id), "stale: redo on main");
+    const sent = sendBackTask(task(id), "stale: redo on main", undefined);
     expect(sent.opts).toEqual({
       kind: "event",
       ev: { op: "task.update", task: id, state: "doing", verdict: "rejected", note: "stale: redo on main", round: 1, at: "abc123" },
@@ -161,7 +161,7 @@ describe("the events a person sends from a task", () => {
 
   test("cancel closes a task waiting on an agent reviewer, tells its owner and reviewer, and marks it cancelled", async () => {
     const id = await inReview("grok-reviewer");
-    const sent = cancelTask(task(id), "grok-reviewer can't be woken", "jon");
+    const sent = cancelTask(task(id), "grok-reviewer can't be woken", "jon", undefined);
     expect(sent.opts).toEqual({ kind: "event", ev: { op: "task.update", task: id, state: "cancelled", note: "grok-reviewer can't be woken" }, to: ["dev", "grok-reviewer"] });
     const at = await sendAs("jon", sent);
     expect(state().rejected.get(at)).toBeUndefined();
@@ -173,12 +173,12 @@ describe("the events a person sends from a task", () => {
 
   test("cancel tells nobody when the canceller owns it", async () => {
     const id = await post("jon", { op: "task.add", title: "mine", owner: "jon" });
-    expect(cancelTask(task(id), "not needed", "jon").opts.to).toBeUndefined();
+    expect(cancelTask(task(id), "not needed", "jon", undefined).opts.to).toBeUndefined();
   });
 
   test("approve finishes the open round as its reviewer", async () => {
     const id = await inReview("jon");
-    const at = await sendAs("jon", approveTask(task(id)));
+    const at = await sendAs("jon", approveTask(task(id), undefined));
     expect(state().rejected.get(at)).toBeUndefined();
     expect(task(id)).toMatchObject({ state: "done", approvedBy: "jon" });
     expect(task(id).rounds.at(-1)?.result).toMatchObject({ kind: "approved", by: "jon" });
@@ -203,9 +203,9 @@ describe("handing a review to someone else", () => {
     expect(state().rejected.get(at)).toBeUndefined();
     expect(task(id)).toMatchObject({ state: "review", review: "codex" });
     expect(task(id).rounds.at(-1)?.result.kind).toBe("open");
-    const stale = await sendAs("grok-reviewer", approveTask(task(id)));
+    const stale = await sendAs("grok-reviewer", approveTask(task(id), undefined));
     expect(state().rejected.get(stale)).toBeDefined();
-    const verdict = await sendAs("codex", approveTask(task(id)));
+    const verdict = await sendAs("codex", approveTask(task(id), undefined));
     expect(state().rejected.get(verdict)).toBeUndefined();
     expect(task(id)).toMatchObject({ state: "done", approvedBy: "codex" });
   });
@@ -230,7 +230,7 @@ describe("the digest a person posts when they close a task", () => {
     const id = await inReview("jon");
     const before = task(id);
     const digest = closedDigest(state(), log, before, { by: "jon" });
-    await sendAs("jon", approveTask(before));
+    await sendAs("jon", approveTask(before, undefined));
     expect(digest.opts).toEqual({ kind: "done", task: id });
     expect(digest.body).toBe(taskDigest(state(), log, task(id)));
     expect(digest.body).toContain("done: checked by jon");

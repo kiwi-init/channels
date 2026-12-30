@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
-import { composer, firstRun, newChannel, say, SEND } from "./perf-ui.ts";
+import { composer, newChat, openApp, say, SEND } from "./drive-app.ts";
 import { harnessDist } from "./ui-harness.ts";
 
 interface View {
@@ -14,7 +14,7 @@ interface View {
 
 const view = (page: Page): Promise<View> =>
   page.evaluate(() => {
-    const box = document.querySelector(".main .feed");
+    const box = document.querySelector(".v2-main .feed");
     if (!box) throw new Error("no feed");
     return { top: box.scrollTop, bottom: box.scrollHeight - box.clientHeight - box.scrollTop };
   });
@@ -26,9 +26,8 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
 const failures: string[] = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
-  await page.goto(`http://127.0.0.1:${port}/`);
-  await firstRun(page);
-  await newChannel(page, "scroll");
+  await openApp(page, `http://127.0.0.1:${port}/`);
+  await newChat(page, "scroll", data);
   for (let i = 0; i < 25; i++) {
     await say(page, `seed message ${i}`);
     await page.waitForTimeout(70);
@@ -42,7 +41,7 @@ try {
         await page.keyboard.press("Shift+Enter");
         await page.keyboard.type(`line ${i}`);
       }
-    if (mode === "up") await page.evaluate(() => document.querySelector(".main .feed")?.scrollBy({ top: -350 }));
+    if (mode === "up") await page.evaluate(() => document.querySelector(".v2-main .feed")?.scrollBy({ top: -350 }));
     await page.waitForTimeout(300);
     const before = await view(page);
     await page.keyboard.press(SEND);

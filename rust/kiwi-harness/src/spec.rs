@@ -52,12 +52,42 @@ pub struct SessionSpec {
     /// Claude Code's `--permission-prompt-tool`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
     /// The whole environment the harness runs with. Build it with [`crate::env::agent_env`].
     #[serde(default)]
     pub env: Vec<(String, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Image {
+    pub mime: String,
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub images: Vec<Image>,
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Said {
+        Said {
+            text: text.to_owned(),
+            images: Vec::new(),
+        }
+    }
+}
+
 impl SessionSpec {
+    pub(crate) fn first(&self) -> Said {
+        Said {
+            text: self.brief.clone(),
+            images: self.images.clone(),
+        }
+    }
+
     pub fn new(
         kind: HarnessKind,
         bin: impl Into<PathBuf>,
@@ -75,6 +105,7 @@ impl SessionSpec {
             resume: None,
             mcp: None,
             approval_tool: None,
+            images: Vec::new(),
             env: Vec::new(),
         }
     }

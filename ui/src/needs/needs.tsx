@@ -1,7 +1,8 @@
 import "~/i18n/en/needs"
+import "~/styles/panes.css"
 import "~/styles/needs.css"
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react"
 import type { Color } from "@kiwi/core/protocol.ts"
 import { Swatches } from "~/kit/swatches"
 
@@ -21,7 +22,10 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { wakeLine } from "~/needs/wake-line"
 import SettledList from "~/needs/settled"
 import { nickname } from "~/names"
+import { useAsShown } from "~/tasks/as-shown"
+import { targetWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
+import { useSettled } from "~/tasks/settled"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
 import { useAnswering } from "~/live/answering"
@@ -30,15 +34,21 @@ import { authored, esc, face, type Stranger } from "~/panes/engine"
 import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
 import { cutText } from "~/kit/cut-text"
 
-export function NeedsYou({ channel }: { channel: Channel }) {
+const Looks = createContext<Pick<ReturnType<typeof useSettled>, "on" | "press">>({ on: () => undefined, press: (_, send) => send(undefined) })
+
+export function NeedsYou({ channel, tactile = false }: { channel: Channel; tactile?: boolean }) {
   const go = useGo()
   const [tag] = useState(newTag)
   const now = useNow(TASK_TICK_MS)
-  const built = useMemo(() => needsText(channel, go, tag, now), [channel, go, tag, now])
+  const built = useMemo(() => needsText(channel, go, tag, now, tactile), [channel, go, tag, now, tactile])
   const look = useMemo(() => ({ stranger: strangerOf(channel) }), [channel])
+  const { on, press } = useSettled(new Map(channel.asks.flatMap((a) => (a.kind === "review" ? [[String(a.task), channel.tasks.find((k) => k.id === a.task)?.onScreen] as const] : []))), "unseen")
+  const looks = useMemo(() => ({ on, press }), [on, press])
   return (
     <PageFrame kind="needs">
-      <PageText channel={channel} md={built.md} seal={built.m.seal} fields={built.m.fields} look={look} />
+      <Looks value={looks}>
+        <PageText channel={channel} md={built.md} seal={built.m.seal} fields={built.m.fields} look={look} />
+      </Looks>
     </PageFrame>
   )
 }
@@ -54,7 +64,7 @@ const SETTLED_FOR = 86_400_000
 
 const isIdle = (a: Ask): boolean => a.kind === "question" && !!a.idle && !a.answer
 
-export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, now = Date.now()): { md: string; m: Maker } {
+export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, now = Date.now(), tactile = false): { md: string; m: Maker } {
   const m = maker(tag)
   const pending = openAsks(channel)
   const open = pending.filter((a) => !isIdle(a)).sort((a, b) => a.at - b.at)
@@ -70,12 +80,12 @@ export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, 
   const md = join([
     `# ${esc(t("shell.channel.needs.you"))}`,
     unchecked ? tone(t("needs.list.unusual.joins"), "decide") : "",
-    ...open.filter((a) => !joins.joined.has(a.id)).map((a) => askText(channel, a, m, go, now, joins.more.get(a.id))),
+    ...open.filter((a) => !joins.joined.has(a.id)).map((a) => askText(channel, a, m, go, now, tactile, joins.more.get(a.id))),
     pending.length ? "" : m.field("clear", () => <Clear loading={!!channel.loading} />),
     settled.length ? `## \`kiwi:fold\` ${esc(t("needs.settled", { n: String(settled.length) }))}` : "",
     settled.length ? m.field("settled", () => <SettledList channel={channel} settled={settled} />) : "",
     idle.length ? `## ${esc(t("needs.list.idle.sum", { rest: t("needs.list.idle.rest") }))}` : "",
-    ...idle.map((a) => askText(channel, a, m, go, now)),
+    ...idle.map((a) => askText(channel, a, m, go, now, tactile)),
     answered.length ? `## \`kiwi:fold\` ${esc(t("needs.list.answered", { n: String(answered.length) }))}` : "",
     answered.map((line) => `- ${esc(line)}`).join("\n"),
   ])
@@ -137,14 +147,14 @@ const show = (channel: Channel, a: Ask): string => {
 
 const HELD_WORDS = 80
 
-type HeldHead = NonNullable<NonNullable<QuestionAsk["heads"]>[number]>
+type HeldHead = NonNullable<QuestionAsk["heads"]>[number]
 
-const heldRow = (channel: Channel, id: number, heads: readonly (HeldHead | undefined)[]): string[] => {
+const heldRow = (channel: Channel, id: number, heads: readonly HeldHead[]): string[] => {
   const task = channel.tasks.find((x) => x.id === id)
   if (task) return [taskRow(channel, task, steps(task))]
-  const head = heads.find((h) => h?.id === id)
+  const head = heads.find((h) => h.id === id)
   if (!head) return []
-  const start = wordsPlain(wrote(head.words), channel.nicknames).replace(/\s+/g, " ").trim()
+  const start = head.words === null ? `#${id}` : wordsPlain(wrote(head.words), channel.nicknames).replace(/\s+/g, " ").trim()
   return [`- ${link(nickname(channel, head.by), face(head.by))} · ${link(start.length > HELD_WORDS ? `${cutText(start, HELD_WORDS)}…` : start, `kiwi-msg:${id}`)}`]
 }
 
@@ -186,7 +196,7 @@ export function joinedQuestions(open: readonly Ask[]): { more: Map<string, Quest
   return { more, joined }
 }
 
-function askText(channel: Channel, a: Ask, m: Maker, go: (to: Go) => void, now: number, more: readonly QuestionAsk[] = []): string {
+function askText(channel: Channel, a: Ask, m: Maker, go: (to: Go) => void, now: number, tactile = false, more: readonly QuestionAsk[] = []): string {
   switch (a.kind) {
     case "permission":
       return card([
@@ -238,7 +248,7 @@ function askText(channel: Channel, a: Ask, m: Maker, go: (to: Go) => void, now: 
       ])
     }
     case "spec":
-      return m.field(`spec-${a.id}`, () => <SpecNeedCard channel={channel} ask={a} />)
+      return m.field(`spec-${a.id}`, () => <SpecNeedCard channel={channel} ask={a} tactile={tactile} />)
     case "quiet": {
       const task = channel.tasks.find((x) => x.id === a.task)
       return card([
@@ -355,8 +365,13 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
   const { app, toast } = useApp()
   const task = channel.tasks.find((k) => k.id === ask.task)
   const [sending, setSending] = useState(false)
+  const looks = useContext(Looks)
+  const key = String(ask.task)
+  const [asShown, lookAgain] = useAsShown(sending, looks.on(key), task?.onScreen)
+  const target = targetWords(task?.onScreen, task?.owner ? nickname(channel, task.owner) : null)
+  const about = target && <span className="needs-why">{target}</span>
   const decide = (approve: boolean, why?: string) => {
-    app.actions.approveTask(channel.code, ask.task, approve, why)
+    if (!looks.press(key, (on) => app.actions.approveTask(channel.code, ask.task, approve, sending ? asShown : on, why))) return lookAgain()
     setSending(false)
     toast(approve ? t("needs.review.approved", { task: String(ask.task) }) : t("needs.review.sent.back", { task: String(ask.task), name: nickname(channel, task?.owner ?? ask.from) }))
   }
@@ -364,6 +379,7 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
     return (
       <div className="needs-foot">
         <SendBack onSend={(why) => decide(false, why)} onCancel={() => setSending(false)} />
+        {about}
       </div>
     )
   return (
@@ -374,6 +390,7 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
       <button type="button" className="btn" onClick={() => setSending(true)}>
         {t("needs.review.send.back")}
       </button>
+      {about}
     </div>
   )
 }

@@ -219,7 +219,7 @@ function collect(app: App, nav: Nav, go: (go: Go) => void, debug: boolean): Item
           <span className="tone-decide">{t("palette.finder.channel.need.you", { count: tile.needsYou })}</span>
         ) : here ? (
           t("palette.finder.channel.open")
-        ) : tile.unread > 0 ? (
+        ) : tile.unread !== 0 ? (
           t("palette.finder.channel.new.messages")
         ) : undefined,
       run: () => (here ? close() : go({ to: "channel", code: tile.code })),

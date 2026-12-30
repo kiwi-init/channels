@@ -1,3 +1,4 @@
+import { cutText, wholeText } from "@kiwi/core/whole-text.ts";
 import type { Frozen } from "@kiwi/core/state.ts";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
@@ -35,6 +36,7 @@ import {
   reviewerTitle,
   reviewWaysOut,
   landingRefusal,
+  linkRefusal,
   reviewClaimRefusal,
   reviewMoveRefusal,
   revisedOut,
@@ -70,7 +72,7 @@ function titleRefusal(title: string): string | null {
 function shortTitle(title: string): string {
   const flat = title.replace(/\s+/g, " ").trim();
   if (flat.length <= TASK_TITLE_LIMIT) return flat;
-  const cut = flat.slice(0, TASK_TITLE_LIMIT - 1);
+  const cut = cutText(flat, TASK_TITLE_LIMIT - 1);
   const word = cut.lastIndexOf(" ");
   return `${(word > TASK_TITLE_LIMIT / 2 ? cut.slice(0, word) : cut).trimEnd()}…`;
 }
@@ -194,7 +196,7 @@ export class SessionTasks extends SessionMessaging {
       const full = opts.title?.trim() || found.title.trim() || name;
       const title = opts.title?.trim() ? full : shortTitle(full);
       const cut = title !== full.replace(/\s+/g, " ").trim();
-      const detail = opts.detail ?? [cut ? full : "", found.body.trim(), found.url].filter(Boolean).join("\n\n").slice(0, TASK_BODY_MAX_LENGTH);
+      const detail = opts.detail ?? cutText([cut ? full : "", found.body.trim(), found.url].filter(Boolean).join("\n\n"), TASK_BODY_MAX_LENGTH);
       const id = yield* this.taskAdd(title, { ...opts, detail, issue });
       return { id, title, issue: name };
     },
@@ -226,6 +228,20 @@ export class SessionTasks extends SessionMessaging {
     oneLook,
   );
 
+  readonly taskLink = Effect.fn("AgentSession.taskLink")(
+    { self: this },
+    function* (this: SessionTasks, id: number, seq: number) {
+      const { state, messages } = yield* this.state();
+      const linked = yield* this.message(seq, messages, state);
+      if (!linked || linked.kind === "event" || state.deleted.has(seq)) return yield* new Rejected(`there is no message #${seq} you can open, so ${taskId(id)} can't take it`);
+      const author = state.members.get(linked.from);
+      if (!author || !isPerson(author) || ignored(state.trust.get(seq)))
+        return yield* new Rejected(`#${seq} isn't a person's message: ${taskId(id)} takes what people wrote, and an agent's words go in its thread (kiwi send --to ${taskId(id)} "…")`);
+      return { state: yield* this.taskUpdate(id, { link: seq }), linked };
+    },
+    oneLook,
+  );
+
   readonly taskUpdate = Effect.fn("AgentSession.taskUpdate")(
     { self: this },
     function* (
@@ -251,6 +267,7 @@ export class SessionTasks extends SessionMessaging {
         close?: string;
         kept?: KeptEvidence;
         needs?: string[];
+        link?: number;
       },
       reviewText?: string,
     ) {
@@ -288,6 +305,8 @@ export class SessionTasks extends SessionMessaging {
       if (me) {
         const refused = change.claim ? reviewClaimRefusal(t, this.me, review) : reviewMoveRefusal(t, { name: this.me, person: isPerson(me), lead }, review);
         if (refused) return yield* new Rejected(refused);
+        const unlinked = change.link === undefined ? null : linkRefusal(t, change.link, state.head + 1, { person: isPerson(me), lead });
+        if (unlinked) return yield* new Rejected(unlinked);
         const unlanded = landingRefusal(t, change, { person: isPerson(me), lead });
         if (unlanded) return yield* new Rejected(unlanded);
       }
@@ -493,7 +512,7 @@ export class SessionTasks extends SessionMessaging {
       const me = state.members.get(this.me);
       if (me && !isPerson(me) && !leadsNow(state, this.me)) return yield* new Rejected(`only a person or the lead deletes ${taskId(id)}`);
       const notify = [...new Set([t.owner, t.createdBy].filter((n): n is string => !!n && n !== this.me))];
-      const reason = why?.trim().slice(0, 500);
+      const reason = cutText(why?.trim() ?? "", 500);
       const seq = yield* this.event({ op: "task.delete", task: id, ...(reason ? { why: reason } : {}) }, `deleted ${taskId(id)}`, notify.length ? notify : undefined);
       return yield* this.confirm(seq);
     },
@@ -507,7 +526,7 @@ export class SessionTasks extends SessionMessaging {
       const spec = state.specs.get(ask);
       if (!spec) return yield* new Rejected(`#${ask} has no spec`);
       if (how !== "delete" && spec.result) return yield* new Rejected(`#${ask}'s spec is already ${spec.result.verdict}`);
-      const note = why?.trim().slice(0, MAX_SPEC_NOTE);
+      const note = cutText(why?.trim() ?? "", MAX_SPEC_NOTE);
       const owners = specTasks(state, ask)
         .filter((t) => t.state !== "done" && !t.archived)
         .flatMap((t) => (t.owner && t.owner !== this.me ? [t.owner] : []));
@@ -526,7 +545,7 @@ export class SessionTasks extends SessionMessaging {
   readonly writeSpec = Effect.fn("AgentSession.writeSpec")(
     { self: this },
     function* (this: SessionTasks, ask: number, text: string, v?: number) {
-      const body = text.trim();
+      const body = wholeText(text.trim());
       if (!body) return yield* new Rejected("a spec needs words: what it's for, when it's done, what's in and out");
       if (body.length > MAX_SPEC) return yield* new Rejected(`the spec is ${body.length} characters, the most a spec takes is ${MAX_SPEC}: link the rest`);
       const { state } = yield* this.state();

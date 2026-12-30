@@ -1,6 +1,7 @@
 import type { Tone } from "~/kit/tone"
-import { createContext, use, useContext, useEffect } from "react"
+import { createContext, use, useCallback, useContext, useEffect } from "react"
 
+import { dialogOpen } from "~/kit/keys"
 import type { Account, Actions, App, Channel, ChannelTile, Prefs, Where } from "~/model"
 import { keepPlace, keptPlace, spotAt, spotKey, whereKey, type Spot, type Tab } from "~/places"
 
@@ -30,6 +31,7 @@ export interface Nav {
   dialog: Dialog
   section: Section
   invite?: string
+  invited: number
   github?: GithubView
   spec?: number
   part?: SpecPart
@@ -68,6 +70,7 @@ export const startNav = (channel: string | null): Nav => ({
   modal: null,
   dialog: null,
   section: "account",
+  invited: 0,
   back: [],
   ahead: [],
   visit: 0,
@@ -148,8 +151,9 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
       return { ...nav, page: "channel", channel: go.code, where: where ?? GENERAL, tab: "chat", panel: null, modal: null, dialog: null }
     }
     case "where":
-      if (go.person !== undefined && nav.page === "channel" && nav.tab === "chat" && sameWhere(nav.where, go.where)) return { ...nav, modal: { kind: "person", name: go.person } }
-      return { ...nav, page: "channel", where: go.where, tab: "chat", panel: nav.panel?.kind === "thread" ? null : nav.panel, modal: null }
+      if (go.person !== undefined && nav.page === "channel" && nav.tab === "chat" && sameWhere(nav.where, go.where))
+        return { ...nav, modal: { kind: "person", name: go.person }, dialog: null, invite: undefined }
+      return { ...nav, page: "channel", where: go.where, tab: "chat", panel: nav.panel?.kind === "thread" ? null : nav.panel, modal: go.replace ? nav.modal : null }
     case "tab":
       return { ...nav, page: "channel", tab: go.tab }
     case "github":
@@ -165,13 +169,22 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
       return { ...nav, panel: open ? null : { kind: "task", task: go.task }, modal: open ? nav.modal : null }
     }
     case "modal":
-      return { ...nav, modal: go.modal }
-    case "dialog":
-      return { ...nav, dialog: go.dialog, ...(go.dialog === "join" ? {} : { invite: undefined }) }
+      return go.modal ? { ...nav, page: "channel", modal: go.modal, dialog: null, invite: undefined } : { ...nav, modal: null }
+    case "dialog": {
+      if (!go.dialog) return { ...nav, dialog: null, invite: undefined }
+      const exitsSettings = go.dialog === "new-channel" || go.dialog === "join"
+      return {
+        ...nav,
+        ...(exitsSettings ? { page: "channel" as const } : {}),
+        modal: null,
+        dialog: go.dialog,
+        ...(go.dialog === "join" ? {} : { invite: undefined }),
+      }
+    }
     case "invite":
-      return { ...nav, dialog: "join", invite: go.code }
+      return { ...nav, page: "channel", modal: null, dialog: "join", invite: go.code, invited: nav.invited + 1 }
     case "settings":
-      return { ...nav, page: "settings", section: go.section ?? nav.section, modal: null, dialog: null }
+      return { ...nav, page: "settings", section: go.section ?? nav.section, modal: null, dialog: null, invite: undefined }
     case "back":
       return { ...nav, page: "channel" }
     case "home":
@@ -288,32 +301,41 @@ export function wantsFocus(intent: Intent | null, channel: string, where: Where,
 
 let intent: Intent | null = null
 let stop = new AbortController()
+let expiry: ReturnType<typeof setTimeout> | null = null
 
 function forget() {
   intent = null
   stop.abort()
+  if (expiry !== null) {
+    clearTimeout(expiry)
+    expiry = null
+  }
 }
 
 export function claimFocus(channel: string, where: Where, writable: boolean): boolean {
   const active = document.activeElement === document.body ? null : document.activeElement
-  if (!wantsFocus(intent, channel, where, writable, active, !!document.querySelector("dialog[open]"), performance.now())) return false
+  if (!wantsFocus(intent, channel, where, writable, active, dialogOpen(), performance.now())) return false
   forget()
   return true
 }
 
 export function useOpenToType(): (channel: string, where?: Where) => void {
   const go = useGo()
-  return (channel, where) => {
-    forget()
-    if (!matchMedia("(pointer: coarse)").matches) {
-      const from = document.activeElement
-      intent = { channel, where: where ? whereKey(where) : null, from, at: performance.now() }
-      stop = new AbortController()
-      const on = { capture: true, signal: stop.signal }
-      addEventListener("pointerdown", forget, on)
-      addEventListener("keydown", forget, on)
-      addEventListener("focusin", (e) => e.target !== from && forget(), on)
-    }
-    go(where ? { to: "where", where } : { to: "channel", code: channel })
-  }
+  return useCallback(
+    (channel: string, where?: Where) => {
+      forget()
+      if (!matchMedia("(pointer: coarse)").matches) {
+        const from = document.activeElement
+        intent = { channel, where: where ? whereKey(where) : null, from, at: performance.now() }
+        stop = new AbortController()
+        const on = { capture: true, signal: stop.signal }
+        addEventListener("pointerdown", forget, on)
+        addEventListener("keydown", forget, on)
+        addEventListener("focusin", (e) => e.target !== from && forget(), on)
+        expiry = setTimeout(forget, INTENT_MS)
+      }
+      go(where ? { to: "where", where } : { to: "channel", code: channel })
+    },
+    [go]
+  )
 }

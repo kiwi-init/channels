@@ -8,7 +8,7 @@ import type { ChannelState } from "@kiwi/core/state.ts";
 import type { AgentSession } from "../../agent.ts";
 import { COMMANDS } from "../../brief.ts";
 import { mcFor } from "../../hooks.ts";
-import { GROK_LISTENER_ENDS, GROK_SHOWS, listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
+import { GROK_LISTENER_ENDS, GROK_SHOWS, LISTENS_ON, LISTENS_ONCE, listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
 import { detectCard } from "../../card.ts";
 import { loadConfig } from "../../config.ts";
 import { daemonListeners, wakeHooked, wakeOn } from "../../daemon.ts";
@@ -54,16 +54,24 @@ const pollDocs = (s: AgentSession, handed: Effect.Effect<void, never, Scope.Scop
     ),
   );
 
+const showOne = (s: AgentSession, m: Message, state: ChannelState) => Effect.map(s.linkedMessages([m], state), (linked) => out(render(m, state, { mc: mcFor(s.alias, s.me), linked })));
+
 const readFrom = (s: AgentSession) =>
   Effect.gen(function* () {
     const { messages, state } = yield* s.read(yield* delivery(s));
-    for (const m of messages) out(render(m, state, { mc: mcFor(s.alias, s.me) }));
+    const linked = yield* s.linkedMessages(messages, state);
+    for (const m of messages) out(render(m, state, { mc: mcFor(s.alias, s.me), linked }));
     const docs = handDocs(s);
     if (!messages.length && !docs) process.stderr.write(`${yield* nothingUnread(s.alias, s.me)}\n`);
     yield* noteRead(s);
   });
 
-const tailFrom = (s: AgentSession) =>
+const sayListening = (s: AgentSession, line: string, shown: () => number) =>
+  Effect.sync(() => {
+    if (!shown() && !pendingDocWakes(s.alias, s.me).length) process.stderr.write(`${line}\n`);
+  });
+
+const tailFrom = (s: AgentSession, says = false) =>
   Effect.gen(function* () {
     yield* Effect.forkDetach(Effect.ignoreCause(s.refreshCard(detectCard())));
     const most = here().harness === "grok" ? GROK_SHOWS : Infinity;
@@ -71,20 +79,12 @@ const tailFrom = (s: AgentSession) =>
     const full = yield* Deferred.make<void>();
     const count = Effect.sync(() => void shown++);
     yield* Effect.forkScoped(pollDocs(s, count));
-    const listening = s.listen(
-      (m, state) =>
-        shown >= most
-          ? Effect.as(Deferred.succeed(full, undefined), false)
-          : Effect.andThen(
-              Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
-              count,
-            ),
-      {
-        ...(yield* delivery(s)),
-        onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
-        onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
-      },
-    );
+    const listening = s.listen((m, state) => (shown >= most ? Effect.as(Deferred.succeed(full, undefined), false) : Effect.andThen(showOne(s, m, state), count)), {
+      ...(yield* delivery(s)),
+      onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
+      onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
+      ...(says ? { onNothingUnread: sayListening(s, LISTENS_ON, () => shown) } : {}),
+    });
     yield* Effect.raceFirst(
       listening,
       Effect.andThen(
@@ -94,28 +94,22 @@ const tailFrom = (s: AgentSession) =>
     );
   }).pipe(Effect.scoped);
 
-const waitFrom = (s: AgentSession, wait: string | undefined) =>
+const waitFrom = (s: AgentSession, wait: string | undefined, says = false) =>
   Effect.gen(function* () {
     yield* Effect.forkDetach(Effect.ignoreCause(s.refreshCard(detectCard())));
     let got = 0;
     const enough = yield* Deferred.make<void>();
     const woke = Effect.suspend(() => (got++ === 0 ? Effect.asVoid(Effect.forkScoped(Effect.andThen(Effect.sleep(400), Deferred.succeed(enough, undefined)))) : Effect.void));
-    const listening = s.listen(
-      (m, state) =>
+    const listening = s.listen((m, state) => Effect.andThen(showOne(s, m, state), woke), {
+      ...(yield* delivery(s)),
+      onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
+      onNotice: (text) =>
         Effect.andThen(
-          Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
+          Effect.sync(() => out(`* ${text}`)),
           woke,
         ),
-      {
-        ...(yield* delivery(s)),
-        onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
-        onNotice: (text) =>
-          Effect.andThen(
-            Effect.sync(() => out(`* ${text}`)),
-            woke,
-          ),
-      },
-    );
+      ...(says ? { onNothingUnread: sayListening(s, LISTENS_ONCE, () => got) } : {}),
+    });
     const timeout = wait ? Effect.sleep(parseDuration(wait) * 1000) : Effect.never;
     const hearing = Effect.raceFirst(listening, pollDocs(s, woke));
     yield* Effect.raceFirst(hearing, Effect.raceFirst(Deferred.await(enough), timeout)).pipe(Effect.scoped);
@@ -167,7 +161,7 @@ const whileOwned = <A, E, R>(work: Effect.Effect<A, E, R>, owners: Owners = owne
     ),
   );
 
-export const listenAs = (s: AgentSession, mode: ListenMode) => (mode === "read" ? readFrom(s) : whileOwned(mode === "once" ? waitFrom(s, undefined) : tailFrom(s)));
+export const listenAs = (s: AgentSession, mode: ListenMode, says = false) => (mode === "read" ? readFrom(s) : whileOwned(mode === "once" ? waitFrom(s, undefined, says) : tailFrom(s, says)));
 
 const listenerRefused = (s: AgentSession) =>
   Effect.gen(function* () {

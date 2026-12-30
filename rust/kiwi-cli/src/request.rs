@@ -88,6 +88,10 @@ pub(crate) fn note_start() {
 fn started_env() -> Map<String, Value> {
     let mut m = env();
     m.remove(kiwi_ipc::READS);
+    m.remove(kiwi_ipc::TERMINAL);
+    if let Some(terminal) = crate::terminal::shown_on() {
+        m.insert(kiwi_ipc::TERMINAL.into(), Value::String(terminal));
+    }
     if let Some(reads) = STARTED.get() {
         m.insert(kiwi_ipc::READS.into(), Value::String(reads.clone()));
     }
@@ -127,18 +131,30 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
     !given(field) && !given("file")
 }
 
+#[cfg(test)]
 pub fn of(cli: &Cli) -> CmdParams {
-    of_in_matches(cli, &Cli::command(), None)
-}
-
-pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
-    of_in_matches(cli, tree, None)
+    params_of(cli, &Cli::command(), None, || None)
 }
 
 pub fn of_in_matches(
     cli: &Cli,
     tree: &clap::Command,
     matches: Option<&clap::ArgMatches>,
+) -> CmdParams {
+    params_of(cli, tree, matches, piped)
+}
+
+fn piped() -> Option<String> {
+    let mut stdin = std::io::stdin();
+    let mut text = String::new();
+    (!stdin.is_terminal() && stdin.read_to_string(&mut text).is_ok()).then_some(text)
+}
+
+fn params_of(
+    cli: &Cli,
+    tree: &clap::Command,
+    matches: Option<&clap::ArgMatches>,
+    stdin: impl FnOnce() -> Option<String>,
 ) -> CmdParams {
     let mut v = match serde_json::to_value(cli) {
         Ok(Value::Object(m)) => m,
@@ -218,12 +234,10 @@ pub fn of_in_matches(
             );
         }
     }
-    if reads_stdin(&path, &named(&args, &positional)) {
-        let mut stdin = std::io::stdin();
-        let mut text = String::new();
-        if !stdin.is_terminal() && stdin.read_to_string(&mut text).is_ok() && !text.is_empty() {
-            args.insert("stdin".into(), Value::String(text));
-        }
+    if reads_stdin(&path, &named(&args, &positional))
+        && let Some(text) = stdin().filter(|text| !text.is_empty())
+    {
+        args.insert("stdin".into(), Value::String(text));
     }
     CmdParams {
         path,
@@ -287,7 +301,7 @@ mod tests {
         let mut tree = crate::tree::lean();
         let m = tree.try_get_matches_from_mut(argv).unwrap();
         let cli = <Cli as clap::FromArgMatches>::from_arg_matches(&m).unwrap();
-        of_in(&cli, &tree)
+        params_of(&cli, &tree, None, || None)
     }
 
     #[test]
@@ -399,6 +413,23 @@ mod tests {
             serde_json::json!(["4"])
         );
         assert_eq!(req("task spec set 4 -").args["_"], serde_json::json!(["4"]));
+    }
+
+    #[test]
+    fn piped_text_goes_with_a_command_that_has_none_of_its_own() {
+        let given = |line: &str, text: Option<&str>| {
+            let argv = std::iter::once("channels").chain(line.split_whitespace());
+            let cli = Cli::try_parse_from(argv).unwrap();
+            let params = params_of(&cli, &Cli::command(), None, || text.map(str::to_owned));
+            params.args.get("stdin").cloned()
+        };
+        assert_eq!(
+            given("task spec write 4 -", Some("the plan")),
+            Some("the plan".into())
+        );
+        assert_eq!(given("task spec write 4 -", Some("")), None);
+        assert_eq!(given("task spec write 4 -", None), None);
+        assert_eq!(given("task spec write 4 words", Some("the plan")), None);
     }
 
     #[test]

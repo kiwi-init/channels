@@ -215,6 +215,23 @@ fn lander_after<'a>(task: &'a Task, ev: &LandingChange<'a>) -> Option<&'a str> {
     lander.or(owner)
 }
 
+const LINKS_MAX: usize = 50;
+
+pub fn link_refusal(task: &Task, link: i64, next: i64, from: FromWho) -> Option<String> {
+    let id = task_id(task.id);
+    if !from.person && !from.lead {
+        return Some(format!(
+            "only a person or the lead links a message to {id}: ask the lead to link #{link}"
+        ));
+    }
+    if link >= next {
+        return Some(format!("there is no message #{link} yet"));
+    }
+    let links = task.links.as_deref().unwrap_or_default();
+    (links.len() >= LINKS_MAX && !links.contains(&link))
+        .then(|| format!("{id} has {LINKS_MAX} linked messages, the most it takes"))
+}
+
 pub fn landing_refusal(task: &Task, ev: &LandingChange, from: FromWho) -> Option<String> {
     let id = task_id(task.id);
     let trusted = from.person || from.lead;

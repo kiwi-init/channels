@@ -90,7 +90,7 @@ async function moves(browser: Browser, shot: string, width: number, height: numb
   const page = await browser.newPage({ viewport: { width, height } });
   try {
     await page.addInitScript(watchRows);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
     return await measure(page);
   } finally {
     await page.close();
@@ -100,12 +100,12 @@ async function moves(browser: Browser, shot: string, width: number, height: numb
 async function reopens(browser: Browser, shot: string, width: number, height: number): Promise<{ moved: string | null; grew: string[]; reveal: Reveal; after: string[] }> {
   const page = await browser.newPage({ viewport: { width, height } });
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
     await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>(".feed-list > [data-seq]")].some((row) => (row.dataset.seq ?? "").includes(".")), undefined, { timeout: DRAWN_MS });
     await page.waitForTimeout(SETTLE_MS);
     await page.addInitScript(watchRows);
     await page.addInitScript(watchReveal, SEEN_AT_MS);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&docLate=${DOC_LATE_MS}`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1&docLate=${DOC_LATE_MS}`);
     await page.waitForFunction((after) => performance.now() > after, DOC_LATE_MS + SETTLE_MS, { timeout: DOC_LATE_MS + DRAWN_MS });
     const seen = await measure(page);
     const after = await page.evaluate(() => {

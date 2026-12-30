@@ -1,5 +1,5 @@
 import { type AgentState, isDown } from "~/agent-state"
-import { changedSinceApproval, freeAgents, judgesSpec, specPlanner, specQueue, specStage, specTasks, specTitle, type ChannelState } from "@kiwi/core/state.ts"
+import { askWords, changedSinceApproval, freeAgents, judgesSpec, specPlanner, specQueue, specStage, specTasks, specTitle, type ChannelState } from "@kiwi/core/state.ts"
 import type { Spec, SpecAsk } from "~/model"
 import { wrote } from "~/words"
 
@@ -9,6 +9,7 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
     .sort((a, b) => a.ask - b.ask)
     .map((s): Spec => {
       const head = state.askHeads.get(s.ask)
+      const words = head ? askWords(state, head, me) : null
       const place = queue.indexOf(s.ask) + 1
       const planner = specPlanner(state, s.ask)
       const result =
@@ -17,8 +18,8 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
           : undefined
       return {
         ask: s.ask,
-        title: wrote(specTitle(s, head)),
-        words: wrote(head?.words ?? ""),
+        title: wrote(specTitle(s)),
+        words: words === null ? null : wrote(words),
         by: head?.by ?? s.started.by,
         at: head?.at ?? s.started.at,
         text: wrote(s.text),

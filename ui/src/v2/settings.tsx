@@ -1,19 +1,22 @@
 import "~/i18n/en/settings"
 import "~/styles/settings.css"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { useGlide } from "~/kit/glide"
 import { haptic } from "~/kit/haptic"
+import { settleUnsaid, useSayHeld } from "~/kit/held"
 import { GlyphIcon, Icon } from "~/kit/icons"
 import { useNow } from "~/kit/time"
 import { useApp, useGo, useNav, type Section } from "~/nav"
 import { Current, SECTIONS } from "~/settings/settings"
-import { settleHeld, undoHeld } from "~/v2/held"
-import { holdShownInline, SETTINGS_CHANGE, settingsBadges, useSettingsHeld, useSettingsPreviewing } from "~/v2/settings-state"
+import { undoHeld } from "~/v2/held"
+import { holdShownInline, isDestructive, SETTINGS_CHANGE, settingsBadges, useSettingsHeld, useSettingsPreviewing } from "~/v2/settings-state"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
+import { UndoBar } from "~/v2/undo-bar"
 
 function badgeFor(section: Section, badges: ReturnType<typeof settingsBadges>): number {
   if (section === "computers") return badges.computers
@@ -22,48 +25,27 @@ function badgeFor(section: Section, badges: ReturnType<typeof settingsBadges>): 
   return 0
 }
 
-function UndoBar({ id, label, until, ms, more, tone, onUndo }: { id: string; label: string; until: number; ms: number; more: number; tone: "live" | "alert"; onUndo: () => void }) {
-  const [left] = useState(() => Math.max(0, until - Date.now()))
-  return (
-    <div key={id} className={cx("v2-set-undo", `is-${tone}`)} role="status">
-      <Icon name={tone === "alert" ? "close" : "check"} size={14} />
-      <span className="v2-set-undo-label">{label}</span>
-      {more > 0 && <span className="v2-set-undo-more num">+{more}</span>}
-      <button type="button" className="v2-set-undo-btn" onClick={onUndo}>
-        {t("settings.undo")}
-      </button>
-      <span className="v2-set-undo-line" style={{ animationDuration: `${ms}ms`, animationDelay: `${left - ms}ms` }} aria-hidden="true" />
-    </div>
-  )
-}
-
 export function SettingsSheet() {
   const { app } = useApp()
   const nav = useNav()
   const go = useGo()
   const now = useNow(60_000)
-  const close = () => {
-    settleHeld(SETTINGS_CHANGE)
-    go({ to: "back" })
-  }
+  const close = () => go({ to: "back" })
+  useSayHeld(isDestructive)
+  useEffect(() => () => settleUnsaid(SETTINGS_CHANGE), [])
   const box = useRef<HTMLDivElement>(null)
   const sideRef = useGlide<HTMLElement>(".v2-sheet-row.is-on")
   const previewing = useSettingsPreviewing()
   const held = useSettingsHeld()
   const lastHeld = held.at(-1) ?? null
   const offPageHeld = held.filter((h) => !holdShownInline(h.id, nav.section))
-  const barHeld = offPageHeld.at(-1) ?? null
   const badges = settingsBadges(app.account, app.computer, now, held)
   useTrap(box)
+  useEscape(true, close, { modal: true })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector("dialog[open]")) return
-      if (e.key === "Escape") {
-        settleHeld(SETTINGS_CHANGE)
-        go({ to: "back" })
-        return
-      }
+      if (e.defaultPrevented || document.querySelector("dialog[open], .v2-scrim.is-palette")) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
         const el = e.target
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return
@@ -75,24 +57,10 @@ export function SettingsSheet() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [go, lastHeld])
-
-  const bar = barHeld
-    ? {
-        id: barHeld.id,
-        label: barHeld.label,
-        until: barHeld.until,
-        ms: barHeld.ms,
-        more: offPageHeld.length - 1,
-        tone: barHeld.id === SETTINGS_CHANGE ? ("live" as const) : ("alert" as const),
-        onUndo: () => {
-          if (undoHeld(barHeld.id)) haptic("levelChange")
-        },
-      }
-    : null
+  }, [lastHeld])
 
   return (
-    <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => scrimDismiss(e, close)}>
       <div className="v2-sheet" ref={box} role="dialog" aria-modal="true" aria-label={t("settings.settings.title")}>
         <nav className="v2-sheet-side" ref={sideRef} aria-label={t("settings.settings.sections")}>
           <h1 className="v2-sheet-title">{t("settings.settings.title")}</h1>
@@ -131,7 +99,7 @@ export function SettingsSheet() {
               <Current section={nav.section} />
             </div>
           </div>
-          {bar && <UndoBar key={`${bar.id}:${bar.until}`} {...bar} />}
+          <UndoBar held={offPageHeld} tone={(h) => (h.id === SETTINGS_CHANGE ? "live" : "alert")} />
         </div>
       </div>
     </div>

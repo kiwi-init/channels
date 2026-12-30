@@ -53,6 +53,7 @@ import {
   currentState,
   landerOf,
   landingRefusal,
+  linkRefusal,
   landingReopens,
   newRun,
   openRound,
@@ -520,7 +521,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "main.lead.set": {
       if (!member.owner) {
-        reject("only the owner keeps the main chat to the coordinator and people");
+        reject("only the owner keeps the orchestrator's chat to it and people");
         break;
       }
       c.mainLeadOnly = ev.on;
@@ -881,6 +882,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         reject(`only a person or the lead rewrites ${taskId(task.id)}'s body`);
         break;
       }
+      const linkWrong = ev.link === undefined ? null : linkRefusal(task, ev.link, m.seq, { person: isPerson(member), lead });
+      if (linkWrong) {
+        reject(linkWrong);
+        break;
+      }
       const assignWrong = assignRefusal(c, member, m.from, task.owner, ev.owner);
       if (assignWrong) {
         reject(assignWrong);
@@ -1017,6 +1023,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (ev.kept) keepApproval(c, task, ev.kept, { seq: m.seq, by: m.from, at, closed: c.closed, ...rts });
       if (ev.run && task.run?.id !== ev.run.id) task.run = { id: ev.run.id, seq: m.seq, by: m.from };
       if (ev.areas?.length) task.areas = [...new Set(ev.areas)];
+      if (ev.link !== undefined && !task.links?.includes(ev.link)) task.links = [...(task.links ?? []), ev.link];
       if (ev.needs !== undefined) {
         const needs = cleanNeeds(ev.needs);
         if (needs.length) task.needs = needs;

@@ -22,7 +22,9 @@ import { projectCards, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
 import { useAnswering } from "~/live/answering"
-import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
+import { useSettled } from "~/tasks/settled"
+import { heldKey, holdInPalette, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
 
@@ -69,7 +71,7 @@ function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[
         { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
       ]
     case "approve-task":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveTask(code, act.task, true) }]
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => void a.approveTask(code, act.task, true, act.on) }]
     case "approve-spec":
       return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
     case "open":
@@ -106,7 +108,12 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
   const { app, nav } = useApp()
   const go = useGo()
   const open = useOpenToType()
-  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, app.actions, (code) => {
+  const live = useSettled(new Map(app.home.flatMap((h) => h.asks.flatMap(({ act }) => (act.kind === "approve-task" ? [[`${h.code}/${act.task}`, act.on] as const] : [])))), "unseen")
+  const answers: Answers = {
+    ...app.actions,
+    approveTask: (code, task, approve, _on, why) => live.press(`${code}/${task}`, (on) => app.actions.approveTask(code, task, approve, on, why)),
+  }
+  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, answers, (code) => {
     close()
     if (code !== channel?.code) go({ to: "channel", code })
     go({ to: "tab", tab: "needs" })
@@ -294,6 +301,7 @@ const GROUP_WORDS: Record<PaletteItem["group"], () => string> = {
 export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | null; close: () => void; onSearch: ((query: string) => void) | null }) {
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
+  useEscape(true, close, { modal: true })
   const [query, setQuery] = useState("")
   const [pick, setPick] = useState(0)
   const [leaving, setLeaving] = useState<ReadonlyMap<string, number>>(new Map())
@@ -302,9 +310,11 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const ids = useId()
   const rowId = (i: number) => `${ids}-row-${i}`
   const held = useHeld()
+  const own = held.filter((h) => h.inPalette)
+  const last = own.at(-1)
   const answering = useAnswering()
   const away = new Set([...held.map((h) => h.id), ...answering])
-  const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
+  const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key) || leaving.has(item.key))
   const q = query.trim()
   const shownItems = q ? ranked(all, q) : all
   const search: PaletteItem | null =
@@ -327,23 +337,26 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   useEffect(() => {
     list.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" })
   }, [at])
+  const stay = (key: string) =>
+    setLeaving((was) => {
+      const next = new Map(was)
+      next.delete(key)
+      return next
+    })
   const answer = (item: PaletteItem, chip: number) => {
     const act = item.acts?.[chip]
     if (!act || leaving.has(item.key)) return
     haptic("generic")
     field.current?.focus()
     setLeaving((was) => new Map(was).set(item.key, chip))
-    setTimeout(() => {
-      hold(item.key, act.label, act.run)
-      setLeaving((was) => {
-        const next = new Map(was)
-        next.delete(item.key)
-        return next
-      })
-    }, LEAVE_MS)
+    holdInPalette(item.key, act.label, act.run)
+    setTimeout(() => stay(item.key), LEAVE_MS)
   }
   const undo = () => {
-    if (undoHeld()) haptic("levelChange")
+    if (last && undoHeld(last.id)) {
+      stay(last.id)
+      haptic("levelChange")
+    }
     field.current?.focus()
   }
   const keys = (e: ReactKeyboardEvent) => {
@@ -357,10 +370,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     } else if (e.key === "Enter") {
       e.preventDefault()
       rows[at]?.run()
-    } else if (e.key === "Escape") {
-      e.preventDefault()
-      close()
-    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !query && held.length) {
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !query && last) {
       e.preventDefault()
       undo()
     }
@@ -397,9 +407,8 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
       </button>
     )
   }
-  const last = held.at(-1)
   return (
-    <div className="v2-scrim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="v2-scrim is-palette" onPointerDown={(e) => scrimDismiss(e, close)}>
       <div className="v2-palette" ref={box} role="dialog" aria-modal="true" aria-label={t("v2.palette.open")}>
         <label className="v2-palette-search">
           <Icon name="search" size={15} />
@@ -453,7 +462,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             {row(search, rows.length - 1)}
           </div>
         )}
-        {last && <HeldBar key={last.id} held={last} more={held.length - 1} undo={undo} />}
+        {last && <HeldBar key={last.id} held={last} more={own.length - 1} undo={undo} />}
       </div>
     </div>
   )

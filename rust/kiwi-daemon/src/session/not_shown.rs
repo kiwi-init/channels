@@ -141,7 +141,7 @@ mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut session = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut session = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         let view = session.state(&store, 5_000).await.unwrap();
         Trimmed {
             session,
@@ -264,7 +264,7 @@ mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut session = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut session = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
         let unread = session
             .unread(&store, 5_000, &Default::default())
@@ -272,7 +272,13 @@ mod tests {
             .unwrap();
         let hook = |seq: i64| {
             let m = unread.messages.iter().find(|m| m.seq == seq).unwrap();
-            kiwi_core::hook_text::answer::message_unread(m, "kiwi", &unread.state, "wren").line
+            let to = kiwi_core::request::Reader {
+                state: &unread.state,
+                me: "wren",
+                now: 5_000,
+                mc: "kiwi",
+            };
+            kiwi_core::hook_text::answer::message_unread(m, &[], &to, 6_000).line
         };
         for seq in [2, 3] {
             assert!(hook(seq).contains("[deleted]"), "{}", hook(seq));

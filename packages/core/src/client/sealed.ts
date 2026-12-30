@@ -1,3 +1,4 @@
+import { whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
 import { open, seal, seenAt, type ChannelAccess, type SeenMark } from "../crypto.ts";
 import { verify } from "../identity.ts";
@@ -43,7 +44,7 @@ export function ownerSigned(ch: ChannelCore, blob: SealedBlob, what: string): Ef
   return Effect.gen(function* () {
     const o = (yield* openSealed(ch, blob)) as Record<string, unknown> | null;
     if (!o || o.what !== what || o.room !== ch.roomId || o.pk !== ch.access.ownerPk || !(yield* Effect.promise(() => verify(o)))) return null;
-    return o;
+    return whole(o);
   });
 }
 

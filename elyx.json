@@ -1,0 +1,32 @@
+{
+  "name": "Channels",
+  "baseAppearance": "dark",
+  "assets": {
+    "include": [
+      "design/assets",
+      "assets/harness",
+      "ui/public",
+      "site/reactions",
+      "ios/Shared/Faces.xcassets"
+    ]
+  },
+  "fonts": {
+    "include": [
+      "ui/public/fonts"
+    ]
+  },
+  "code": {
+    "include": [
+      "ui/src/kit",
+      "ui/src/chat",
+      "ui/src/github",
+      "ui/src/specs",
+      "ui/src/tasks",
+      "ui/src/settings",
+      "ui/src/usage"
+    ]
+  },
+  "git": {
+    "flow": "relaxed"
+  }
+}

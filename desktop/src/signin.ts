@@ -1,5 +1,6 @@
 import { linkedHere } from "./github-flow.ts";
 import { held } from "./held.ts";
+import { signIns } from "./sign-ins.ts";
 import { store } from "./store.ts";
 import { within } from "./within.ts";
 
@@ -35,3 +36,5 @@ export async function signInToken(): Promise<string | null> {
   if ((await relayConfig(store.relayUrl).catch(() => null))?.dev) return store.signin?.access ?? null;
   return githubSignInToken();
 }
+
+export const storeSignIns = signIns(() => JSON.stringify([store.relayUrl, store.github?.token ? store.github.id : null]));

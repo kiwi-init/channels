@@ -9,6 +9,7 @@ export { fold } from "./state/fold.ts";
 export {
   askedOfPeopleByOthers,
   askGroups,
+  askWords,
   askRefusal,
   asksOnSameWork,
   openAsksOnWork,
@@ -48,7 +49,7 @@ export {
   sponsorsAgent,
   trustedOf,
 } from "./state/people.ts";
-export { chooseThread, dmPlace, inGeneral, longForGeneral, MAIN, placeFromKey, placeKey, tasksAwaitingPeople, threadMembers, wentTo } from "./state/places.ts";
+export { chooseThread, dmPlace, inGeneral, longForGeneral, MAIN, notDirect, placeFromKey, placeKey, repliedAt, tasksAwaitingPeople, threadMembers, wentTo } from "./state/places.ts";
 export { githubNews, issueOf, prChecks, prKey, releaseOf, rulesOf, type GithubPr, type GithubRelease, type GithubRules, type GithubState } from "./state/github.ts";
 export { outsideRepos, reposOf } from "./state/repos.ts";
 export { checkPassed } from "./state/checks.ts";
@@ -77,13 +78,14 @@ export {
   tickDoneWhen,
   type DoneWhen,
 } from "./state/specs.ts";
-export { findRoom, newRoomId, wireRoom } from "./state/rooms.ts";
+export { findRoom, newRoomId, noRoom, wireRoom } from "./state/rooms.ts";
 export { bareAt, memberNamed, readsAsHandle } from "./state/mentions.ts";
 export {
   checkChangeRefusal,
   currentState,
   landerOf,
   landingRefusal,
+  linkRefusal,
   landingTouchedByClose,
   openRound,
   parseTaskId,

@@ -20,12 +20,17 @@ function read(room: string): Stored | null {
   try {
     return JSON.parse(localStorage.getItem(keyOf(room)) ?? "null") as Stored | null;
   } catch {
+    // Private or sandboxed storage, or a damaged entry: no cached icon for this room.
     return null;
   }
 }
 
-function write(room: string, stored: Stored): void {
-  localStorage.setItem(keyOf(room), JSON.stringify(stored));
+export function cacheIcon(room: string, stored: Stored): void {
+  try {
+    localStorage.setItem(keyOf(room), JSON.stringify(stored));
+  } catch {
+    // Private or sandboxed storage, or a full disk: the icon isn't cached, and nothing throws.
+  }
   window.dispatchEvent(new Event(CHANGED));
 }
 
@@ -36,25 +41,29 @@ async function refreshIcon(member: StoredMember): Promise<void> {
   const at = (await ch.info()).iconAt ?? null;
   const prev = read(room);
   if (prev && prev.at === at) return;
-  write(room, { at, icon: at === null ? null : await ch.icon() });
+  cacheIcon(room, { at, icon: at === null ? null : await ch.icon() });
 }
 
-function allIcons(): Map<string, ChannelIcon | null> {
+export function cachedIcons(): Map<string, ChannelIcon | null> {
   const icons = new Map<string, ChannelIcon | null>();
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key?.startsWith("mc.icon.")) continue;
-    const room = key.slice("mc.icon.".length);
-    icons.set(room, read(room)?.icon ?? null);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith("mc.icon.")) continue;
+      const room = key.slice("mc.icon.".length);
+      icons.set(room, read(room)?.icon ?? null);
+    }
+  } catch {
+    // Private or sandboxed storage: no saved icons are read.
   }
   return icons;
 }
 
 /** Icons for the rooms this browser has cached, updating when one is refetched. */
 export function useIcons(): Map<string, ChannelIcon | null> {
-  const [icons, setIcons] = useState(allIcons);
+  const [icons, setIcons] = useState(cachedIcons);
   useEffect(() => {
-    const bump = () => setIcons(allIcons());
+    const bump = () => setIcons(cachedIcons());
     window.addEventListener(CHANGED, bump);
     return () => window.removeEventListener(CHANGED, bump);
   }, []);

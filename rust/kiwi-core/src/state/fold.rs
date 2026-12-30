@@ -7,7 +7,7 @@
 //! which marks the message forged and "malformed message", as the TS catch does.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -19,7 +19,9 @@ use crate::personality::carried_persona;
 use crate::room_rules::{in_room, root_of, sent_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
-use crate::state::asks::{AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over};
+use crate::state::asks::{
+    AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over, with_room,
+};
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
 use crate::state::checks::{
@@ -45,7 +47,7 @@ use crate::state::people::{
 };
 use crate::state::places::{dm_place, summarize};
 use crate::state::repos::repos_of;
-use crate::state::rooms::{room_name, spec_room, spec_room_id, without_deleted_name};
+use crate::state::rooms::{named_by_number, room_name, spec_room, spec_room_id};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
 };
@@ -258,6 +260,14 @@ impl MsgX for Message {
 
 fn is_ask(m: &Message) -> bool {
     m.kind == "ask" || m.kind == "blocking"
+}
+
+pub fn starts_after(base: Option<&FoldBase>) -> i64 {
+    base.map_or(-1, |b| b.n)
+}
+
+pub fn is_question(m: &Message) -> bool {
+    is_ask(m) && m.permission().is_none()
 }
 
 /// `idHash(id)`: a 53-bit hash of a message id (cyrb53).
@@ -477,7 +487,6 @@ fn lead_of(
 
 /// What `finalize` settles: the cursor's own maps (the fold) or copies (fold-on).
 pub(crate) struct Finishing {
-    pub own: bool,
     pub members: OMap<String, Member>,
     pub tasks: OMap<i64, Task>,
     pub facts: OMap<String, Fact>,
@@ -497,8 +506,8 @@ pub(crate) struct Finishing {
 pub struct Cursor {
     pub(crate) now: i64,
     pub(crate) forward: HashSet<i64>,
-    pub(crate) from: Option<FoldBase>,
-    pub(crate) base_asks_list: Vec<Rc<Message>>,
+    pub(crate) base_rules: Option<Option<i64>>,
+    pub(crate) base_asks_list: Vec<Arc<Message>>,
     pub(crate) after: i64,
     pub(crate) members: OMap<String, Member>,
     pub(crate) signed: HashSet<String>,
@@ -548,11 +557,11 @@ pub struct Cursor {
     pub(crate) askers: HashMap<i64, String>,
     pub(crate) decisions: HashSet<i64>,
     pub(crate) settled_by: HashMap<i64, HashSet<String>>,
-    pub(crate) holding: Vec<Rc<Message>>,
+    pub(crate) holding: Vec<Arc<Message>>,
     pub(crate) holds_of: OMap<i64, Vec<i64>>,
     pub(crate) timed: OSet<i64>,
-    pub(crate) perm_replies: HashMap<i64, Vec<Rc<Message>>>,
-    pub(crate) perm_by_seq: HashMap<i64, Rc<Message>>,
+    pub(crate) perm_replies: HashMap<i64, Vec<Arc<Message>>>,
+    pub(crate) perm_by_seq: HashMap<i64, Arc<Message>>,
     pub(crate) thread_of: OMap<i64, i64>,
     pub(crate) thread_people: OMap<i64, OSet<String>>,
     pub(crate) ask_heads: OMap<i64, AskHead>,
@@ -588,7 +597,7 @@ pub struct Cursor {
     pub(crate) landing_steps: Option<Vec<StepSpec>>,
     pub(crate) seen: HashSet<i64>,
     pub(crate) doubled: HashSet<i64>,
-    pub(crate) stepped: Vec<Rc<Message>>,
+    pub(crate) stepped_asks: Vec<Arc<Message>>,
     /// `stepAt`: None is Infinity (before the first step).
     pub(crate) step_at: Option<i64>,
 }
@@ -661,7 +670,7 @@ impl Cursor {
     ) -> Cursor {
         let now = 0;
         let from = given.cloned();
-        let after = from.as_ref().map_or(-1, |f| f.n);
+        let after = starts_after(given);
         let ahead = |since: i64| since >= after;
         let mut members: OMap<String, Member> = OMap::new();
         let signed: HashSet<String> = roster
@@ -901,7 +910,7 @@ impl Cursor {
         let mut c = Cursor {
             now,
             forward: HashSet::new(),
-            from: None,
+            base_rules: None,
             base_asks_list: Vec::new(),
             after,
             members,
@@ -991,7 +1000,7 @@ impl Cursor {
             landing_steps: None,
             seen: HashSet::new(),
             doubled: HashSet::new(),
-            stepped: Vec::new(),
+            stepped_asks: Vec::new(),
             step_at: None,
         };
         let names: Vec<String> = c.members.keys().cloned().collect();
@@ -1173,10 +1182,10 @@ impl Cursor {
                 .map(|(seq, by)| (*seq, by.iter().cloned().collect()))
                 .collect();
             c.base_asks = f.asks.iter().map(|a| a.seq).collect();
-            c.base_asks_list = f.asks.iter().cloned().map(Rc::new).collect();
+            c.base_asks_list = f.asks.iter().cloned().map(Arc::new).collect();
         }
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
-            if is_ask(a) && a.permission().is_none() {
+            if is_question(a) {
                 c.askers.insert(a.seq, a.from.clone());
                 if a.esc.unwrap_or(false) {
                     c.decisions.insert(a.seq);
@@ -1201,6 +1210,7 @@ impl Cursor {
                 .iter()
                 .map(|(seq, p)| (*seq, p.iter().cloned().collect()))
                 .collect();
+            c.room_of = f.room_of.iter().cloned().collect();
             c.ask_heads = f
                 .ask_heads
                 .iter()
@@ -1210,7 +1220,7 @@ impl Cursor {
                     if c.deleted.contains_key(&h.id) {
                         h.words = DELETED.to_owned();
                     }
-                    (h.id, h)
+                    (h.id, with_room(h, &c.room_of, &c.tasks))
                 })
                 .collect();
             c.specs = f
@@ -1307,12 +1317,10 @@ impl Cursor {
         }
         for (id, r) in known.iter() {
             if !c.rooms.contains_key(id) {
-                c.rooms
-                    .insert(id.clone(), without_deleted_name(r.clone(), &c.deleted));
+                c.rooms.insert(id.clone(), named_by_number(r.clone()));
             }
         }
         if let Some(f) = &from {
-            c.room_of = f.room_of.iter().cloned().collect();
             c.place_of = f.place_of.iter().cloned().collect();
             c.charter = f.charter.clone();
             c.compact = f.compact.clone();
@@ -1386,9 +1394,9 @@ impl Cursor {
         for id in ids {
             c.time_task(id);
         }
-        c.from = from;
+        c.base_rules = from.map(|f| f.rules);
         for m in messages {
-            c.step(Rc::new(m.clone()));
+            c.step(Arc::new(m.clone()));
         }
         c
     }
@@ -1527,7 +1535,7 @@ impl Cursor {
     }
 
     /// `stillOpen(m)`, reading `members` (the cursor's, or the finishing copy).
-    pub(crate) fn still_open_in(&self, m: &Rc<Message>, members: &OMap<String, Member>) -> bool {
+    pub(crate) fn still_open_in(&self, m: &Arc<Message>, members: &OMap<String, Member>) -> bool {
         if !is_ask(m) {
             return false;
         }
@@ -1548,7 +1556,7 @@ impl Cursor {
                     let by_seq = self
                         .perm_by_seq
                         .get(&r.seq)
-                        .is_some_and(|x| Rc::ptr_eq(x, r));
+                        .is_some_and(|x| Arc::ptr_eq(x, r));
                     permission_answer_in(m, r, &self.trust, members, by_seq).is_some()
                 })
             });
@@ -1566,7 +1574,7 @@ impl Cursor {
         }
     }
 
-    pub(crate) fn still_open(&self, m: &Rc<Message>) -> bool {
+    pub(crate) fn still_open(&self, m: &Arc<Message>) -> bool {
         self.still_open_in(m, &self.members)
     }
 
@@ -1576,14 +1584,13 @@ impl Cursor {
         tasks: &'a OMap<i64, Task>,
         members: &'a OMap<String, Member>,
         leases: &'a OMap<String, Lease>,
-        open_members: &OMap<String, Member>,
     ) -> ClockView<'a> {
         ClockView {
             tasks,
             open_asks: self
                 .holding
                 .iter()
-                .filter(|m| self.still_open_in(m, open_members))
+                .filter(|m| self.still_open_in(m, members))
                 .map(|m| (m.seq, m.holds.as_deref().unwrap_or(&[])))
                 .collect(),
             github: &self.github,
@@ -1595,7 +1602,7 @@ impl Cursor {
     }
 
     pub(crate) fn clock_view(&self) -> ClockView<'_> {
-        self.clock_view_of(&self.tasks, &self.members, &self.leases, &self.members)
+        self.clock_view_of(&self.tasks, &self.members, &self.leases)
     }
 
     fn in_line_ids(&self) -> Vec<i64> {
@@ -1699,17 +1706,7 @@ impl Cursor {
         }
         let room = match self.rooms.get(&spec_room_id(ask)) {
             Some(r) => r.clone(),
-            None => without_deleted_name(
-                spec_room(
-                    &self.rooms,
-                    ask,
-                    &spec.text,
-                    self.ask_heads.get(&ask),
-                    by,
-                    at,
-                ),
-                &self.deleted,
-            ),
+            None => spec_room(ask, by, at),
         };
         let mut next = spec.clone();
         next.room = Some(room.id.clone());
@@ -1772,11 +1769,13 @@ impl Cursor {
     }
 
     /// One message folded in.
-    pub fn step(&mut self, m: Rc<Message>) {
+    pub fn step(&mut self, m: Arc<Message>) {
         if m.seq <= self.after {
             return;
         }
-        self.stepped.push(m.clone());
+        if is_ask(&m) {
+            self.stepped_asks.push(m.clone());
+        }
         for r in m.re.iter().flatten() {
             if *r > m.seq {
                 self.forward.insert(*r);
@@ -1799,7 +1798,7 @@ impl Cursor {
         }
     }
 
-    fn step_body(&mut self, m: &Rc<Message>) -> Step {
+    fn step_body(&mut self, m: &Arc<Message>) -> Step {
         self.head = self.head.max(m.seq);
         let at = m.rts.unwrap_or(m.ts);
         self.step_at = Some(at);
@@ -2399,8 +2398,10 @@ impl Cursor {
             self.thread_of.insert(m.seq, root);
             note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
             if member_person {
-                self.ask_heads
-                    .insert(m.seq, ask_head_of(m.seq, &m.from, &m.body, at));
+                self.ask_heads.insert(
+                    m.seq,
+                    ask_head_of(m.seq, &m.from, &m.body, at, self.room_of.get(&m.seq)),
+                );
             }
             let people = self.thread_people.entry(root).or_default();
             people.insert(m.from.clone());
@@ -2430,7 +2431,7 @@ impl Cursor {
         self.rejected.insert(seq, why);
     }
 
-    fn step_event(&mut self, m: &Rc<Message>, ev: Ev, at: i64) -> Step {
+    fn step_event(&mut self, m: &Arc<Message>, ev: Ev, at: i64) -> Step {
         let op = ev.op();
         let seq = m.seq;
         let member_person = is_person(&self.members[&m.from]);
@@ -2505,10 +2506,6 @@ impl Cursor {
                             self.ask_heads.insert(t, head);
                         }
                         without_deleted(&mut self.duty_notes, &self.deleted);
-                        if let Some(room) = self.rooms.get(&spec_room_id(t)).cloned() {
-                            self.rooms
-                                .insert(room.id.clone(), without_deleted_name(room, &self.deleted));
-                        }
                     }
                 }
             }
@@ -2697,7 +2694,7 @@ impl Cursor {
                     let open: Vec<i64> = self
                         .base_asks_list
                         .iter()
-                        .chain(self.stepped.iter())
+                        .chain(self.stepped_asks.iter())
                         .filter(|a| self.still_open(a))
                         .map(|a| a.seq)
                         .collect();
@@ -3056,10 +3053,10 @@ impl Cursor {
     }
 
     /// The open asks now: `[...(from?.asks ?? []), ...stepped].filter(stillOpen)`.
-    pub(crate) fn open_asks_in(&self, members: &OMap<String, Member>) -> Vec<Rc<Message>> {
+    pub(crate) fn open_asks_in(&self, members: &OMap<String, Member>) -> Vec<Arc<Message>> {
         self.base_asks_list
             .iter()
-            .chain(self.stepped.iter())
+            .chain(self.stepped_asks.iter())
             .filter(|m| self.still_open_in(m, members))
             .cloned()
             .collect()
@@ -3073,7 +3070,6 @@ impl Cursor {
             keep(self.base(&open_asks));
         }
         let mut v = Finishing {
-            own: true,
             members: std::mem::take(&mut self.members),
             tasks: std::mem::take(&mut self.tasks),
             facts: std::mem::take(&mut self.facts),
@@ -3107,7 +3103,7 @@ impl Cursor {
     pub(crate) fn state_now(
         &self,
         the_lead: Option<String>,
-        open_asks: Vec<Rc<Message>>,
+        open_asks: Vec<Arc<Message>>,
     ) -> ChannelState {
         ChannelState {
             members: self.members.clone(),
@@ -3225,10 +3221,9 @@ impl Cursor {
                 v.leases.delete(&name);
             }
         }
-        let clock_members = if v.own { &v.members } else { &self.members };
         for (id, when) in last_ends(&left) {
             let Some(t) = v.tasks.get(&id) else { continue };
-            let view = self.clock_view_of(&v.tasks, clock_members, &v.leases, clock_members);
+            let view = self.clock_view_of(&v.tasks, &v.members, &v.leases);
             let clock = rolled(&view, t, when, Some(when));
             if clock == t.clock {
                 continue;
@@ -3263,7 +3258,7 @@ impl Cursor {
     }
 
     /// What `keep` gets: the base the next fold resumes from.
-    fn base(&self, open_asks: &[Rc<Message>]) -> FoldBase {
+    fn base(&self, open_asks: &[Arc<Message>]) -> FoldBase {
         let head = self.head;
         let hw = self.hw;
         let cut = head - KEEP_SEQS;
@@ -3611,8 +3606,8 @@ impl Cursor {
                 .map(|(s, p)| (*s, p.clone()))
                 .collect(),
             folded: Some(EVENT_OPS_VERSION),
-            rules: Some(match &self.from {
-                Some(f) => f.rules.unwrap_or(0).min(FOLD_RULES),
+            rules: Some(match self.base_rules {
+                Some(rules) => rules.unwrap_or(0).min(FOLD_RULES),
                 None => FOLD_RULES,
             }),
             skipped: self.skipped.then_some(true),

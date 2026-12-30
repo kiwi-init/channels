@@ -25,22 +25,22 @@ beforeAll(async () => {
   ];
 });
 
-describe("the main chat kept to the coordinator and people", () => {
+describe("the orchestrator's chat kept to it and people", () => {
   test("the op takes on/off and reads as words", async () => {
     const base = { v: 1 as const, id: "x", from: "jon", body: "", ts: 1, sig: "s", pk: "p" };
     expect(wellFormed({ ...base, kind: "event", ev: { op: "main.lead.set", on: true } })).toBe(true);
     expect(wellFormed({ ...base, kind: "event", ev: { op: "main.lead.set", on: "yes" } })).toBe(false);
-    expect(describeEvent(await on())).toContain("coordinator");
+    expect(describeEvent(await on())).toContain("orchestrator");
   });
 
-  test("off by default: any agent posts in the main chat", async () => {
+  test("off by default: any agent posts in the orchestrator's chat", async () => {
     const said = await put("win", { body: "pushed the fix" });
     const log = [said];
     expect(fold(log, roster).mainLeadOnly).toBe(false);
     expect(refused(log, said)).toBeUndefined();
   });
 
-  test("on: another agent's post in the main chat is refused; the lead's and a person's aren't", async () => {
+  test("on: another agent's post in the orchestrator's chat is refused; the lead's and a person's aren't", async () => {
     const switched = await on();
     const agent = await put("win", { body: "pushed the fix" });
     const lead = await put("owl", { body: "win pushed the fix" });
@@ -64,7 +64,7 @@ describe("the main chat kept to the coordinator and people", () => {
     expect(refused(log, under)).toBeUndefined();
   });
 
-  test("on: a reply under a main-chat message stays in the main chat, so it's refused", async () => {
+  test("on: a reply under a message there stays in the orchestrator's chat, so it's refused", async () => {
     const switched = await on();
     const lead = await put("owl", { body: "status?" });
     const reply = await put("win", { body: "fine", re: [lead.seq] });

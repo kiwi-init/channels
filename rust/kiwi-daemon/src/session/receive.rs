@@ -95,14 +95,15 @@ impl Reader {
             return None;
         };
         let inner = private_room::open_letter(&self.rooms.room_id, &letter, &key);
-        let Some(inner) = inner.filter(wire::well_formed) else {
+        let Some(sent) = inner.filter(|s| wire::well_formed(&s.value)) else {
             self.malformed.insert(m.seq);
             return None;
         };
+        let inner = &sent.value;
         if inner.get("from").and_then(Value::as_str) != Some(m.from.as_str()) {
             return None;
         }
-        let sig_ok = kiwi_proto::identity::verify(&inner);
+        let sig_ok = sent.verify();
         let mut opened = wire::received(
             inner.as_object()?,
             m.seq,

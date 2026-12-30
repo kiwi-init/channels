@@ -21,6 +21,7 @@ import { agyHere, codexAncestor, deepcodeAncestor, geminiAncestor, kimiAncestor,
 import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
 import { dropSeats, type LaunchRecord } from "./config/file.ts";
 import { pinnedFor } from "./harness-bin.ts";
+import { LOOP_ENV } from "./hooks/loop-wait.ts";
 import { holdsSeat, seatHeldAway, seatHolds, seatRefusal, upLaunch } from "./hold.ts";
 import { pidAlive, processStart } from "./pid.ts";
 import { omit } from "@kiwi/core/omit.ts";
@@ -306,8 +307,10 @@ export interface SeatOptions {
   proven?: true;
 }
 
+const lastingSession = (session: string | undefined): boolean => !!session && !/-pid-\d+$/.test(session);
+
 function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
-  if (launch !== null || (!!b.session && b.session === who.session && !/-pid-\d+$/.test(b.session))) return true;
+  if (launch !== null || (b.session === who.session && lastingSession(b.session))) return true;
   return sameProcess(b, who);
 }
 
@@ -323,7 +326,7 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
   const place = truePlace(env);
   let moved: Binding[] = [];
   updateConfig((c) => {
-    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && s.session === b.session) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
+    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && (s.session === b.session || b.session === session)) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
     moved = from.map((b) => ({ ...omit(b, "model"), session, ...(who.model ? { model: who.model } : {}), ...place, seen: now }));
     store(
       c,
@@ -344,12 +347,28 @@ export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: 
 export function processGone(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean | null {
   if (!b.pid) return null;
   if (!alive(b.pid)) return true;
-  return b.started ? start(b.pid) !== b.started : null;
+  if (!b.started) return null;
+  const now = start(b.pid);
+  return now === null ? null : now !== b.started;
+}
+
+export function paneOwnerGone(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean {
+  return processGone(b, alive, start) ?? !!(b.pid && b.started);
 }
 
 export function processRunning(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean {
   return !!b.pid && processGone(b, alive, start) !== true;
 }
+
+const otherSeat = (cfg: Config, session: string, b: Binding): Binding | undefined =>
+  Object.keys(cfg.bindings ?? {})
+    .flatMap((d) => seatsAt(cfg, d))
+    .find((o) => o.session === session && cfg.channels[o.alias] && !sameSeat(o, b));
+
+const unprovenEnd = (b: Binding): string => (b.pid && b.started ? `process ${b.pid} still runs, and when it started can't be read` : "the seat recorded no process it could check");
+
+const launched = (b: Binding, env: Record<string, string | undefined>): boolean => !!b.upKey && b.upKey === upLaunch(env);
+const withinLaunch = (b: Binding, env: Record<string, string | undefined>): boolean => upLaunch(env) === null || launched(b, env) || holdsSeat(b, env);
 
 export function rejoinSeat(from: string, alias: string, as: string | undefined, who: Here, live: readonly Listener[], env: Record<string, string | undefined> = process.env): Rejoin | null {
   const session = realSession(who);
@@ -360,7 +379,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   let dir = "";
   let found: Binding[] = [];
   for (let d = resolve(home); !tooBroad(d) && !found.length; d = dirname(d)) {
-    const here = seatsAt(cfg, d).filter((b) => b.alias === alias && (as ? b.as === as : b.harness === who.harness));
+    const here = seatsAt(cfg, d).filter((b) => b.alias === alias && withinLaunch(b, env) && (as ? b.as === as : b.harness === who.harness));
     if (here.length) {
       dir = d;
       found = here;
@@ -368,13 +387,11 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   }
   if (found.length !== 1) return null;
   const b = found[0]!;
-  if (b.session === session) return { kind: "same", seat: b };
+  if (b.session === session || holdsSeat(b, env) || (b.loop && env[LOOP_ENV])) return { kind: "same", seat: b };
   if (b.harness && b.harness !== who.harness) return null;
   const name = `${b.as} in ${alias}`;
   if (seatHeldAway(cfg, alias, b.as, env)) return { kind: "refused", why: `${name} is held by its loop or a kiwi up start` };
-  const other = Object.keys(cfg.bindings ?? {})
-    .flatMap((d) => seatsAt(cfg, d))
-    .find((o) => o.session === session && cfg.channels[o.alias] && !sameSeat(o, b));
+  const other = otherSeat(cfg, session, b);
   if (other) return { kind: "refused", why: `this session is already ${other.as} in ${other.alias}, and one session takes one seat` };
   const listener = live.find((l) => l.alias === alias && l.as === b.as && l.session !== session && !(who.pid && l.pid === who.pid));
   if (listener)
@@ -382,25 +399,27 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
       kind: "refused",
       why: `${name} is still listened for by another session${listener.pid ? ` in process ${listener.pid}` : ""}${listener.session ? ` (session ${listener.session})` : ""}: end that session (quit it, or \`kill ${listener.pid ?? "PID"}\`), then join again`,
     };
-  if (!sameProcess(b, who)) {
+  const listening = (al: string, name: string): boolean => live.some((l) => l.alias === al && l.as === name);
+  const mayMove = (x: Binding): boolean => sameProcess(x, who) || processGone(x) === true || (launched(x, env) && !heldElsewhere(x, who, listening));
+  if (!mayMove(b)) {
     const gone = processGone(b);
     if (gone === false) return { kind: "refused", why: `${name} belongs to another session whose process ${b.pid} still runs: end that session, then join again` };
-    if (gone === null)
-      return {
-        kind: "refused",
-        why: b.harness
-          ? `nothing shows ${name}'s old session ended (the seat recorded no process it could check): join once with the channel's code and ${asFlag(b.as)} to take it back`
-          : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and recorded no process it could check): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
-      };
+    return {
+      kind: "refused",
+      why: b.harness
+        ? `nothing shows ${name}'s old session ended (${unprovenEnd(b)}): join once with the channel's code and ${asFlag(b.as)} to take it back`
+        : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and ${unprovenEnd(b)}): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
+    };
   }
   if (!b.harness) return { kind: "legacy", seat: b };
   const now = Date.now();
   let moved: Binding | null = null;
   updateConfig((c) => {
-    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && (sameProcess(x, who) || processGone(x) === true));
-    if (!was || seatHeldAway(c, alias, b.as, env)) return;
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && withinLaunch(x, env) && mayMove(x));
+    if (!was || seatHeldAway(c, alias, b.as, env) || otherSeat(c, session, b)) return;
     const next: Binding = {
       ...omit(was, "pid", "started", "model", "harnessSession", "mcode", "loop", "upKey"),
+      ...(launched(was, env) && was.upKey ? { upKey: was.upKey } : {}),
       session,
       ...(who.harness ? { harness: who.harness } : {}),
       ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
@@ -425,9 +444,9 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
 
 export type LegacySeat = { kind: "upgraded"; seat: Binding } | { kind: "left"; alias: string; seats: { as: string; code: string }[] } | { kind: "ambiguous"; alias: string; names: string[] };
 
-function harnesslessSeats(cfg: Config, from: string, alias: string, as?: string): { dir: string; seats: Binding[] } {
+function harnesslessSeats(cfg: Config, from: string, alias: string, as: string | undefined, env: Record<string, string | undefined>): { dir: string; seats: Binding[] } {
   for (let d = resolve(seatHome(cfg, from)); !tooBroad(d); d = dirname(d)) {
-    const seats = seatsAt(cfg, d).filter((b) => b.alias === alias && !b.harness && (!as || b.as === as));
+    const seats = seatsAt(cfg, d).filter((b) => b.alias === alias && !b.harness && withinLaunch(b, env) && (!as || b.as === as));
     if (seats.length) return { dir: d, seats };
   }
   return { dir: "", seats: [] };
@@ -441,7 +460,7 @@ export function upgradeLegacySeat(from: string, alias: string, as: string | unde
   const cfg = loadConfig();
   const code = cfg.channels[alias]?.code;
   if (!harness || !code) return null;
-  const { dir, seats } = harnesslessSeats(cfg, from, alias, as);
+  const { dir, seats } = harnesslessSeats(cfg, from, alias, as, env);
   const proven = seats.filter((b) => sameAgent(b, who, null));
   if (proven.length > 1) return { kind: "ambiguous", alias, names: proven.map((b) => b.as) };
   if (!proven.length) {
@@ -452,7 +471,7 @@ export function upgradeLegacySeat(from: string, alias: string, as: string | unde
   const place = truePlace(env);
   let upgraded: Binding | null = null;
   updateConfig((c) => {
-    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && !x.harness && sameAgent(x, who, null));
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && !x.harness && withinLaunch(x, env) && sameAgent(x, who, null));
     if (!was || seatHeldAway(c, b.alias, b.as, env)) return;
     const next: Binding = { ...omit(was, "plain", "tmux"), harness, ...place };
     upgraded = next;
@@ -529,12 +548,17 @@ function startOf(pid: number | undefined): { started?: string } {
   return started ? { started } : {};
 }
 
+const HOLDER = ["session", "upKey", "pid", "started"] as const;
+
+const sameHolder = (was: Binding | undefined, now: Binding | undefined): boolean => !was === !now && HOLDER.every((k) => was?.[k] === now?.[k]);
+
 export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
   const dir = seatHome(loadConfig(), from);
   const who = opts.who ?? here();
   const env = opts.env ?? process.env;
   const launch = upLaunch(env);
   const takes = opts.claim === undefined || opts.claim === true;
+  const isMine = (b: Binding) => !!who.session && b.session === who.session && (launch === null || b.upKey === launch);
   const live = opts.listeners?.() ?? [];
   const listening = (alias: string, as: string) => live.some((l) => l.alias === alias && l.as === as);
   // A listener this very session started (its session, or its harness's process).
@@ -589,18 +613,25 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         as: heard.as,
         ...(who.harness ? { harness: who.harness } : {}),
         ...(who.session ? { session: who.session } : {}),
-        ...(who.pid ? { pid: who.pid } : {}),
+        ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
         at: Date.now(),
         seen: Date.now(),
       };
       let held = false;
+      let got = seat;
+      const mineIn = (c: Config) => seatsAt(c, d).find((b) => sameSeat(b, seat));
       if (takes)
         updateConfig((c) => {
-          held = seatHeldAway(c, seat.alias, seat.as);
+          const now = mineIn(c);
+          held = seatHeldAway(c, seat.alias, seat.as) || !sameHolder(mineIn(cfg), now);
+          if (now && isMine(now)) {
+            got = now;
+            return void (held = false);
+          }
           const holds = seatHolds(c, seat.alias, seat.as);
           if (!held) store(c, d, [...seatsAt(c, d).filter((b) => !(b.alias === seat.alias && b.as === seat.as)), { ...seat, ...(holds ? { holds } : {}) }]);
         });
-      return held ? [] : [seat];
+      return held ? [] : [got];
     }
     if (!seats.length) continue;
     // A plain terminal in a folder with one agent acts as that agent, as before seats.
@@ -636,6 +667,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       const rest = omit(pick, "pid", "model", "harnessSession", "mcode", "loop", "started", "upKey", "tmux");
       const taken: Binding = {
         ...rest,
+        ...(launch !== null ? { upKey: launch } : {}),
         session: who.session,
         ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
         ...(who.model ? { model: who.model } : {}),
@@ -646,8 +678,14 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       };
       const taker = who.session;
       let held = false;
+      let got = taken;
       updateConfig((c) => {
-        held = seatHeldAway(c, pick.alias, pick.as);
+        const now = seatsAt(c, d).find((b) => sameSeat(b, pick));
+        held = seatHeldAway(c, pick.alias, pick.as) || !sameHolder(pick, now);
+        if (now && isMine(now)) {
+          got = now;
+          return void (held = false);
+        }
         if (held) return;
         store(
           c,
@@ -659,7 +697,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
           noteTook(c, { alias: pick.alias, as: pick.as, from: pick.session, to: taker, dir: d, quiet: Date.now() - (pick.seen ?? pick.at ?? Date.now()), at: Date.now() });
         }
       });
-      return held ? [] : [taken];
+      return held ? [] : [got];
     }
     return [pick];
   }
@@ -798,10 +836,13 @@ export function bindingFor(dir: string, opts: SeatOptions = {}): Binding | null 
 function keepSeen(dir: string, mine: Binding[], who: Here, seenOnly = false): Binding[] {
   const moved = (m: Binding) => !seenOnly && !!who.pid && m.pid !== who.pid;
   const unstarted = (m: Binding) => !seenOnly && !!who.pid && m.pid === who.pid && !m.started;
-  const stale = mine.filter((m) => moved(m) || unstarted(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
+  const start = !seenOnly && who.pid && mine.some((m) => m.pid === who.pid && m.started) ? processStart(who.pid) : null;
+  const restarted = (m: Binding) => !!start && m.pid === who.pid && !!m.started && m.started !== start && lastingSession(m.session);
+  const renewed = (m: Binding) => moved(m) || unstarted(m) || restarted(m);
+  const stale = mine.filter((m) => renewed(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
   if (!stale.length) return mine;
   const now = Date.now();
-  const fresh = (b: Binding): Binding => (moved(b) || unstarted(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
+  const fresh = (b: Binding): Binding => (renewed(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
   updateConfig((c) =>
     store(
       c,

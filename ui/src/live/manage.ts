@@ -8,6 +8,7 @@ import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { retireRole } from "~/live/role-seats"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -22,6 +23,7 @@ import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
 import { cleanRoomName, roomProblem, roomsAfter } from "@kiwi/app/rooms.ts"
+import { changeRepos } from "~/live/repo-changes"
 import { roomProblemWords } from "~/live/room-problem"
 import { SENT } from "~/sent"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
@@ -89,7 +91,10 @@ async function scopesFor(run: Run, name: string, scopes: Scope[]): Promise<void>
 }
 
 export async function setRole(code: string, name: string, role: string | null): Promise<void> {
-  const { run } = agentManager(code, name)
+  const { m } = agentManager(code, name)
+  await retireRole(code, m.pk)
+  const { run, m: now } = agentManager(code, name)
+  if (now.pk !== m.pk) throw new Error(t("live.run.not.member", { name }))
   await event(run, role ? `made ${name} ${role}` : `cleared ${name}'s role`, { op: "role.set", member: name, role })
 }
 
@@ -119,6 +124,7 @@ export async function removeMember(code: string, name: string): Promise<void> {
   const run = plainly(() => need(code))
   if (!run.isOwner && !sponsorsAgent(run.state.members, run.me, name)) throw new Plain(t("live.manage.remove.owner.only"))
   const m = plainly(() => memberOf(run, name))
+  await retireRole(code, m.pk)
   const held = heldBy(run.state, name)
   const called = nameIn(run.state, name)
   const lead = run.state.lead && run.state.lead !== name ? [run.state.lead] : undefined
@@ -183,12 +189,6 @@ export async function setPowers(code: string, name: string, powers: Partial<Powe
   await run.refreshRoster()
 }
 
-async function setRepos(run: Run, repos: string[]): Promise<void> {
-  if (run.isOwner) await run.ch.setGithubRepos(repos)
-  const since = await event(run, repos.length ? `repos: ${repos.join(", ")}` : "cleared the channel's repos", { op: "repos.set", repos })
-  if (run.isOwner) await run.ch.setRepos({ list: repos, since })
-}
-
 export async function setSpecsOnly(code: string, on: boolean): Promise<void> {
   await event(owner(code), on ? "turned on Tasks only from approved specs" : "turned off Tasks only from approved specs", { op: "specs.only.set", on })
 }
@@ -230,7 +230,7 @@ export async function setTapToAnswer(code: string, on: boolean): Promise<void> {
 }
 
 export async function setMainLeadOnly(code: string, on: boolean): Promise<void> {
-  await event(owner(code), on ? "the main chat is for the coordinator and people" : "every agent posts in the main chat again", { op: "main.lead.set", on })
+  await event(owner(code), on ? "the orchestrator's chat is for it and people" : "every agent posts in the orchestrator's chat again", { op: "main.lead.set", on })
 }
 
 export async function askCheckpoints(code: string, running: readonly string[]): Promise<void> {
@@ -270,13 +270,9 @@ export async function setHold(code: string, on: boolean, note?: string): Promise
   await run.ch.setHold({ on, ...(note ? { note } : {}), since })
 }
 
-export const addRepo = (code: string, repo: string): Promise<void> => setRepos(setup(code), [...new Set([...setup(code).state.repos, repo.trim()])])
+export const addRepo = (code: string, repo: string): Promise<void> => changeRepos(code, (repos) => [...new Set([...repos, repo.trim()])])
 
-export const removeRepo = (code: string, repo: string): Promise<void> =>
-  setRepos(
-    setup(code),
-    setup(code).state.repos.filter((r) => r !== repo)
-  )
+export const removeRepo = (code: string, repo: string): Promise<void> => changeRepos(code, (repos) => repos.filter((r) => r !== repo))
 
 async function roomFolded(run: () => Run | null, room: { id: string; name: string }): Promise<void> {
   for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (run()?.state.rooms.get(room.id)?.name === room.name) return

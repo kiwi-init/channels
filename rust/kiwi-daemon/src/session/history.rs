@@ -104,6 +104,7 @@ pub struct Page {
     pub through: i64,
     /// Seqs whose payload didn't open or parse (history.ts ch.malformed).
     pub malformed: Vec<i64>,
+    pub unopened: Vec<(i64, i64)>,
 }
 
 impl Page {
@@ -136,16 +137,16 @@ pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
         env.get("iv").and_then(Value::as_str).ok_or(false)?,
         env.get("ct").and_then(Value::as_str).ok_or(false)?,
     );
-    let p = kiwi_proto::crypto::open(key, &a.room, iv, ct).ok_or(false)?;
-    if !p.is_object() {
+    let p = kiwi_proto::crypto::open_sent(key, &a.room, iv, ct).ok_or(false)?;
+    if !p.value.is_object() {
         return Err(true);
     }
     Ok(Opened {
         seq,
         rts: ts as i64,
         occ: env.get("occ").and_then(Value::as_str).map(str::to_string),
-        sig_ok: kiwi_proto::identity::verify(&p),
-        payload: p,
+        sig_ok: p.verify(),
+        payload: p.value,
     })
 }
 
@@ -331,7 +332,12 @@ async fn take(a: &mut Access, envelopes: &[Value], since: &mut i64, page: &mut P
         match open_envelope(a, env) {
             Ok(o) => page.opened.push(o),
             Err(true) => page.malformed.push(at),
-            Err(false) => {}
+            Err(false) => {
+                let e = env.get("e").and_then(Value::as_i64).unwrap_or(0);
+                if a.key(e).is_none() {
+                    page.unopened.push((at, e));
+                }
+            }
         }
         *since = at;
         if *since == page.through + 1 {

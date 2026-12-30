@@ -20,7 +20,7 @@ const calls: unknown[][] = []
 const answers = {
   answerQuestion: (...a: unknown[]) => void calls.push(["question", ...a]),
   answerPermission: (...a: unknown[]) => void calls.push(["permission", ...a]),
-  approveTask: (...a: unknown[]) => void calls.push(["task", ...a]),
+  approveTask: (...a: unknown[]) => calls.push(["task", ...a]) > 0,
   approveSpec: (...a: unknown[]) => void calls.push(["spec", ...a]),
 }
 
@@ -43,7 +43,7 @@ describe("the palette lists what needs you, with its answers in the row", () => 
     ]),
     home("here", [
       { id: "1", at: 2, what: "cobalt wants to edit a file", text: "a.ts", act: { kind: "allow" } },
-      { id: "2", at: 3, what: "Review T4", text: "Icons", act: { kind: "approve-task", task: 4 } },
+      { id: "2", at: 3, what: "Review T4", text: "Icons", act: { kind: "approve-task", task: 4, on: { seen: 4, round: 2, at: "abc" } } },
       { id: "3", at: 4, what: "Approve spec #7", text: "Palette", act: { kind: "approve-spec", ask: 7, v: 2 } },
       { id: "4", at: 5, what: "Wants to join", text: "nova", act: { kind: "open" } },
     ]),
@@ -66,7 +66,7 @@ describe("the palette lists what needs you, with its answers in the row", () => 
     expect(calls).toEqual([
       ["permission", "here", "1", true],
       ["permission", "here", "1", false],
-      ["task", "here", 4, true],
+      ["task", "here", 4, true, { seen: 4, round: 2, at: "abc" }],
       ["spec", "here", 7, 2],
       ["question", "other", "9", "yes"],
       ["question", "other", "9", "no"],

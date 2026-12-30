@@ -4,24 +4,43 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::js;
 use crate::personality::asks_people;
+use crate::room_rules::sent_here;
 use crate::serde_util::OMap;
 use crate::state::people::{answers_ask, is_person};
 use crate::state::places::place_key;
 use crate::state::specs::commented_spec;
 use crate::state::types::{AskHead, ChannelState, Place, Spec, Task};
-use crate::wire::{Message, Step, ignored, is_decision_kind, well_formed_area};
+use crate::wire::{GENERAL_ROOM, Message, Step, ignored, is_decision_kind, well_formed_area};
 
 const ASK_WORDS_MAX: usize = 200;
 
-pub fn ask_head_of(seq: i64, from: &str, body: &str, at: i64) -> AskHead {
+pub fn ask_head_of(seq: i64, from: &str, body: &str, at: i64, room: Option<&String>) -> AskHead {
     AskHead {
         id: seq,
         by: from.to_owned(),
         words: js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned(),
         at,
+        room: room.cloned(),
         goal: None,
         goal_by: None,
     }
+}
+
+pub fn with_room(
+    mut head: AskHead,
+    room_of: &OMap<i64, String>,
+    tasks: &OMap<i64, Task>,
+) -> AskHead {
+    if let Some(room) = room_of.get(&head.id) {
+        head.room = Some(room.clone());
+    } else if tasks.contains_key(&head.id) {
+        head.room = Some(GENERAL_ROOM.to_owned());
+    }
+    head
+}
+
+pub fn ask_words<'a>(state: &ChannelState, head: &'a AskHead, me: Option<&str>) -> Option<&'a str> {
+    sent_here(state, head.room.as_deref()?, me?).then_some(head.words.as_str())
 }
 
 /// What `askOfMessage` and `fileTask` look things up in: `Pick<ChannelState, "askHeads" |
@@ -99,6 +118,7 @@ pub fn file_task(
             by: task.created_by.clone(),
             words: js::slice_to(&task.title, ASK_WORDS_MAX).to_owned(),
             at,
+            room: Some(GENERAL_ROOM.to_owned()),
             goal: None,
             goal_by: None,
         }),

@@ -251,6 +251,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -2,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -514,6 +515,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -2,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -626,7 +628,7 @@
           "step": "pointer on the toggle",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -634,7 +636,7 @@
           "step": "pointer outside",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -642,7 +644,7 @@
           "step": "pointer on document",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -950,6 +952,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -1,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -1196,7 +1199,7 @@
           }
         },
         {
-          "step": "unmounted while open: signing out",
+          "step": "unmounted while open: signing out, and the demo naming you again",
           "open": false,
           "changed": "channel -> settings",
           "errors": [],
@@ -1206,6 +1209,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -2,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -1323,7 +1327,7 @@
           "step": "pointer on the toggle",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -1331,7 +1335,7 @@
           "step": "pointer outside",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -1339,7 +1343,7 @@
           "step": "pointer on document",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -1423,7 +1427,7 @@
           "step": "typed, then pointer outside",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {},
           "folder": "renamed by a click outside folder, 3 channels, closed"
@@ -1719,6 +1723,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -2,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -1982,6 +1987,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -2,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -2094,7 +2100,7 @@
           "step": "pointer on the toggle",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -2102,7 +2108,7 @@
           "step": "pointer outside",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -2110,7 +2116,7 @@
           "step": "pointer on document",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -2418,6 +2424,7 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
+            "window blur bubble": -1,
             "window keydown bubble": -1,
             "window keydown capture": -1,
             "window pointerdown capture": 1,
@@ -2664,9 +2671,9 @@
           }
         },
         {
-          "step": "unmounted while open: signing out",
+          "step": "unmounted while open: signing out, and the demo naming you again",
           "open": false,
-          "changed": "channel -> signed out",
+          "changed": "channel -> settings",
           "errors": [],
           "owned": {},
           "calls": 0,
@@ -2674,8 +2681,9 @@
             "document keydown bubble": -1,
             "document keydown capture": -1,
             "document pointerdown bubble": -1,
-            "window keydown bubble": -4,
-            "window keydown capture": -2,
+            "window blur bubble": -1,
+            "window keydown bubble": -2,
+            "window keydown capture": -1,
             "window pointerdown capture": 1,
             "window resize bubble": -2
           }
@@ -2689,13 +2697,7 @@
           "owned": {},
           "calls": 0,
           "listeners": {
-            "document keydown bubble": -1,
-            "document keydown capture": -1,
-            "document pointerdown bubble": -1,
-            "window keydown bubble": -4,
-            "window keydown capture": -2,
-            "window pointerdown capture": 1,
-            "window resize bubble": -2
+            "window pointerdown capture": 1
           }
         },
         {
@@ -2707,13 +2709,7 @@
           "owned": {},
           "calls": 0,
           "listeners": {
-            "document keydown bubble": -1,
-            "document keydown capture": -1,
-            "document pointerdown bubble": -1,
-            "window keydown bubble": -4,
-            "window keydown capture": -2,
-            "window pointerdown capture": 1,
-            "window resize bubble": -2
+            "window pointerdown capture": 1
           }
         }
       ]
@@ -2803,7 +2799,7 @@
           "step": "pointer on the toggle",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -2811,7 +2807,7 @@
           "step": "pointer outside",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -2819,7 +2815,7 @@
           "step": "pointer on document",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {}
         },
@@ -2903,7 +2899,7 @@
           "step": "typed, then pointer outside",
           "open": false,
           "prevented": false,
-          "seen": ["window capture", "html capture", "html bubble", "window bubble"],
+          "seen": ["window capture"],
           "errors": [],
           "listeners": {},
           "folder": "renamed by a click outside folder, 3 channels, closed"

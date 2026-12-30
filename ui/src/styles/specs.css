@@ -757,7 +757,7 @@
   font-size: var(--t-ui);
 }
 
-.inside-add .btn {
+.board-new.inside-add .btn {
   height: var(--ctl-sm);
 }
 

@@ -43,6 +43,8 @@ export function withClaim(held: readonly ListClaim[], next: ListClaim): ListClai
   return !first.early && first.account === next.account && continuesList(next.links, first.links) ? [next] : [...held];
 }
 
+export const vouchingAccount = (claims: readonly ListClaim[]): string | null => (claims.length === 1 ? claims[0]!.account : null);
+
 function trusted(kept: unknown[] | null, claims: readonly ListClaim[]): unknown[] | null {
   const vouched = claims.length === 1 ? claims[0]!.links : null;
   return vouched && !(kept && continuesList(kept, vouched)) ? vouched : kept;

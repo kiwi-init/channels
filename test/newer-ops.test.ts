@@ -8,8 +8,8 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import { EVENT_OPS_VERSION, isQuiet, knownOp, outgrown, PROTOCOL_VERSION, wellFormed, type Event, type Message, type NewerEvent } from "@kiwi/core/protocol.ts";
 import { openSnapshot, sealSnapshot } from "@kiwi/core/snapshot.ts";
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
-import { outgrownCache } from "../src/agent/state.ts";
 import { logLines } from "@kiwi/app/log-export.ts";
+import { outgrownCache } from "../src/config/cache.ts";
 
 const T0 = 1_760_000_000_000;
 const fixture = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "newer-ops-log.json"), "utf8")) as {

@@ -19,7 +19,7 @@ pub fn resolve_home() -> (PathBuf, Option<PathBuf>) {
     (user.join(".channels"), Some(user.join(".kiwi")))
 }
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     #[cfg(windows)]
     let var = "USERPROFILE";
     #[cfg(not(windows))]

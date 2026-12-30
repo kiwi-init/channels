@@ -5,18 +5,20 @@
 //! its tmux pane (wake_pane.rs) and Codex's queue (codex_queue.rs). Each wake is a wake.log row.
 
 use crate::agent::{JoinedActivity, WAKE_DELAY, WAKE_GAP};
+use crate::claude_bg::Look;
 use crate::codex_queue::{Books, Flight, World, key_of, ran_why};
 use crate::hooks::config::Config;
-use crate::hooks::procs::Env;
+use crate::hooks::procs::{Env, System};
 use crate::hooks::reach::kimi_server;
 use crate::joined_activity::{ReadConfig, Reads};
+use crate::wake_pane::{Typed, untyped};
 use kiwi_core::wake::{
     WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, wake_argv, wake_key, wake_path,
     wake_prompt, wake_words,
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 const WAKE_RUN: Duration = Duration::from_secs(60);
@@ -94,8 +96,17 @@ async fn post(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<(u16,
     }
 }
 
+fn passes(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429 | 500..=599)
+}
+
+pub(crate) fn retry_after(tries: u32) -> Duration {
+    let minutes = 1u64 << tries.saturating_sub(1).min(5);
+    crate::relay::jitter(Duration::from_secs(60 * minutes.min(30)))
+}
+
 /// kimi-server.ts promptKimi.
-async fn prompt_kimi(origin: &str, token: &str, session: &str, text: &str) -> Option<String> {
+async fn prompt_kimi(origin: &str, token: &str, session: &str, text: &str) -> Typed {
     let url = format!(
         "{origin}/api/v1/sessions/{}/prompts",
         crate::hooks::marks::encode_uri_component(session)
@@ -103,73 +114,99 @@ async fn prompt_kimi(origin: &str, token: &str, session: &str, text: &str) -> Op
     let auth = format!("Bearer {token}");
     let body = json!({ "content": [{ "type": "text", "text": text }] });
     match post(&url, &[("authorization", auth.as_str())], &body).await {
-        Ok((status, b)) if (200..300).contains(&status) && b.get("code") == Some(&json!(0)) => None,
-        Ok((status, b)) => Some(format!(
-            "Kimi's server answered {status}{}",
-            b.get("msg")
-                .and_then(Value::as_str)
-                .map(|m| format!(": {}", kiwi_core::js::slice_to(m, 160)))
-                .unwrap_or_default()
-        )),
-        Err(why) => Some(format!("Kimi's server unreachable: {why}")),
+        Ok((status, b)) if (200..300).contains(&status) && b.get("code") == Some(&json!(0)) => {
+            Ok(())
+        }
+        Ok((status, b)) => untyped(
+            format!(
+                "Kimi's server answered {status}{}",
+                b.get("msg")
+                    .and_then(Value::as_str)
+                    .map(|m| format!(": {}", kiwi_core::js::slice_to(m, 160)))
+                    .unwrap_or_default()
+            ),
+            passes(status),
+        ),
+        Err(why) => untyped(format!("Kimi's server unreachable: {why}"), true),
     }
 }
 
 /// wake.ts postWake.
-async fn post_wake(
-    hook: &Value,
-    alias: &str,
-    agent: &str,
-    unread: usize,
-    prompt: &str,
-) -> Option<String> {
+async fn post_wake(hook: &Value, alias: &str, agent: &str, unread: usize, prompt: &str) -> Typed {
     let Some(url) = hook.get("url").and_then(Value::as_str) else {
-        return Some("no webhook set".into());
+        return untyped("no webhook set", false);
     };
+    if !crate::session::http::callable(url) {
+        return untyped(
+            "Kiwi can't call the saved webhook address: set it again with kiwi wake webhook",
+            false,
+        );
+    }
     let auth = hook.get("authorization").and_then(Value::as_str);
     let headers: Vec<(&str, &str)> = auth.map(|a| vec![("authorization", a)]).unwrap_or_default();
     let body = json!({ "channel": alias, "agent": agent, "unread": unread, "prompt": prompt });
     match post(url, &headers, &body).await {
-        Ok((status, _)) if (200..300).contains(&status) => None,
-        Ok((status, _)) => Some(format!("webhook answered {status}")),
-        Err(why) => Some(format!("webhook unreachable: {why}")),
+        Ok((status, _)) if (200..300).contains(&status) => Ok(()),
+        Ok((status, _)) => untyped(format!("webhook answered {status}"), passes(status)),
+        Err(why) => untyped(format!("webhook unreachable: {why}"), true),
     }
 }
 
-fn has_way_with(read: &ReadConfig, alias: &str, agent: &str, env: impl FnOnce() -> Env) -> bool {
+fn has_way_with(
+    read: &ReadConfig,
+    alias: &str,
+    agent: &str,
+    look: Look,
+    env: impl Fn() -> Env,
+) -> bool {
     read.records
         .get(&(alias.to_owned(), agent.to_owned()))
-        .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, env))
+        .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, look, env))
         .is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Ways {
     pub reads: Arc<Reads>,
-    waiting: Arc<Mutex<HashSet<(String, String)>>>,
+    store: crate::store::Store,
 }
 
 impl Ways {
-    pub(crate) fn waits(&self, alias: &str, agent: &str) {
-        if let Ok(mut waiting) = self.waiting.lock() {
-            waiting.insert((alias.to_owned(), agent.to_owned()));
+    pub(crate) fn new(store: crate::store::Store) -> Ways {
+        Ways {
+            reads: Arc::default(),
+            store,
         }
     }
 
-    fn waited(&self, alias: &str, agent: &str) -> bool {
-        self.waiting
-            .lock()
-            .is_ok_and(|mut w| w.remove(&(alias.to_owned(), agent.to_owned())))
+    pub(crate) fn clock(&self) -> u64 {
+        self.store.wait_clock()
+    }
+
+    pub(crate) async fn waits(&self, home: &std::path::Path, alias: &str, agent: &str, since: u64) {
+        self.store.note_wait(alias, agent, since);
+        let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
+        let gone = crate::codex_queue::off_thread(move || seat_gone(&home, &seat, &name)).await;
+        if gone == Some(true) {
+            self.forget(alias, agent);
+        }
+    }
+
+    pub(crate) fn settled(&self, alias: &str, agent: &str, read_at: u64) {
+        self.store.wait_over(alias, agent, read_at);
+    }
+
+    pub(crate) fn forget(&self, alias: &str, agent: &str) {
+        self.store.drop_waits(alias, Some(agent));
     }
 
     pub(crate) fn late(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
-        let seat = (alias.to_owned(), agent.to_owned());
-        self.waiting.lock().is_ok_and(|w| w.contains(&seat))
+        self.store.wait_due(alias, agent)
             && self
                 .reads
                 .config(home)
-                .is_some_and(|read| has_way_with(&read, alias, agent, daemon_env))
-            && self.waited(alias, agent)
+                .is_some_and(|read| has_way_with(&read, alias, agent, Look::Known, daemon_env))
+            && self.store.take_wait(alias, agent)
     }
 
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
@@ -178,7 +215,7 @@ impl Ways {
         crate::codex_queue::off_thread(move || {
             reads
                 .config(&home)
-                .is_some_and(|read| has_way_with(&read, &seat, &name, daemon_env))
+                .is_some_and(|read| has_way_with(&read, &seat, &name, Look::Now, daemon_env))
         })
         .await
         .unwrap_or(false)
@@ -190,12 +227,13 @@ impl Ways {
         home: &std::path::Path,
         alias: &str,
         agent: &str,
+        since: u64,
     ) -> bool {
         if self.open(home, alias, agent).await {
-            self.waited(alias, agent);
+            self.store.take_wait(alias, agent);
             return true;
         }
-        self.waits(alias, agent);
+        self.waits(home, alias, agent, since).await;
         let looked = tokio::time::Instant::now();
         starts_reading(runners, alias, agent).await;
         tokio::time::sleep_until(looked + WAKE_DELAY).await;
@@ -208,6 +246,19 @@ impl Ways {
         }
         false
     }
+}
+
+fn seat_gone(home: &std::path::Path, alias: &str, agent: &str) -> bool {
+    let Ok(cfg) = crate::hooks::config::load(home) else {
+        return false;
+    };
+    let room = crate::hooks::config::channel(&cfg, alias)
+        .and_then(|c| c.get("roomId"))
+        .and_then(Value::as_str);
+    room.is_none_or(|room| {
+        let key = crate::session::join::identity_path(home, room, agent);
+        matches!(key.try_exists(), Ok(false))
+    })
 }
 
 async fn starts_reading(runners: &crate::runner_live::Runners, alias: &str, agent: &str) {
@@ -243,12 +294,9 @@ pub(crate) async fn unread(
     alias: &str,
     agent: &str,
 ) -> Option<Vec<Unread>> {
-    let wanted = tokio::time::timeout(
-        crate::codex_queue::UNREAD_CHECK,
-        runners.wanted(alias, agent),
-    )
-    .await
-    .ok()??;
+    let wanted = runners
+        .wanted_within(alias, agent, crate::codex_queue::UNREAD_CHECK)
+        .await?;
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
     crate::codex_queue::off_thread(move || {
         let gone = wanted.ended.is_some_and(|at| {
@@ -276,34 +324,75 @@ fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
 pub(crate) async fn wake<W: World>(w: &W, books: &Books, unread: Vec<Unread>, cursor: i64) -> bool {
-    let mut flight = None;
-    let mut unread = unread;
+    let (mut flight, mut tries) = (None, 0);
+    let (mut unread, mut read_at) = (unread, w.since());
     loop {
-        let mut wait = match attempt(w, books, &mut flight, unread, cursor).await {
+        let tried = attempt(w, books, &mut flight, unread, cursor).await;
+        if !matches!(tried, Attempt::Failed) {
+            tries = 0;
+        }
+        let mut wait = match tried {
             Attempt::NoWay => return false,
-            Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => return true,
+            Attempt::Joined => return true,
+            Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => {
+                over(w, read_at);
+                return true;
+            }
             Attempt::Done => WAKE_GAP,
             Attempt::Later(wait) => wait,
+            Attempt::Failed => {
+                if let Some(store) = w.store() {
+                    store.keep_wait(w.alias(), w.agent(), w.since());
+                }
+                tries += 1;
+                let nudged = async {
+                    match &flight {
+                        Some(f) => f.nudged().await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = tokio::time::sleep(retry_after(tries)) => {}
+                    () = nudged => {}
+                }
+                Duration::ZERO
+            }
         };
         unread = loop {
             tokio::time::sleep(wait).await;
             if !w.current() {
                 return true;
             }
-            match w.unread().await {
+            let now = w.store().map_or(0, |s| s.wait_clock());
+            let left = w.unread().await;
+            if left.is_some() {
+                read_at = now;
+            }
+            match left {
                 None => wait = WAKE_GAP,
                 Some(left) if !left.is_empty() => break left,
-                Some(_) if flight.as_ref().is_none_or(Flight::lands) => return true,
+                Some(_) if flight.as_ref().is_none_or(Flight::lands) => {
+                    over(w, read_at);
+                    return true;
+                }
                 Some(_) => wait = WAKE_DELAY,
             }
         };
     }
 }
 
+fn over<W: World>(w: &W, read_at: u64) {
+    if let Some(store) = w.store() {
+        store.wait_over(w.alias(), w.agent(), read_at);
+    }
+}
+
 enum Attempt {
     NoWay,
     Done,
+    Joined,
     Later(Duration),
+    Failed,
 }
 
 async fn attempt<W: World>(
@@ -314,8 +403,15 @@ async fn attempt<W: World>(
     cursor: i64,
 ) -> Attempt {
     let (home, alias, agent) = (w.home(), w.alias(), w.agent());
+    let key = key_of(w);
+    if flight.is_none() {
+        *flight = books.take_off(&key);
+    }
+    if flight.is_none() {
+        return Attempt::Joined;
+    }
     let count = unread.len();
-    let env = daemon_env();
+    let env = w.env();
     let prepared = {
         let (home, alias, agent, env) = (
             home.to_path_buf(),
@@ -359,21 +455,22 @@ async fn attempt<W: World>(
         Ok(Some(true)) => return Attempt::NoWay,
         Ok(None) | Err(_) => {
             row(WakeVia::from(via).as_str(), "skipped", Some(HOLDER_UNKNOWN));
-            return Attempt::Done;
+            return Attempt::Failed;
         }
     }
     let prompt = wake_prompt(alias, agent);
-    let (word, why) = match via {
+    let (word, tried) = match via {
         WakeCommand::CodexQueue => {
+            *flight = None;
             crate::codex_queue::fire(w, books, &session, &prompt, unread).await;
             return Attempt::Done;
         }
         WakeCommand::KimiServer => {
-            let why = match kimi {
+            let tried = match kimi {
                 Some(k) => prompt_kimi(&k.origin, &k.token, &session, &prompt).await,
-                None => Some("Kimi's server for this session is gone".into()),
+                None => untyped("Kimi's server for this session is gone", false),
             };
-            ("kimi-server", why)
+            ("kimi-server", tried)
         }
         WakeCommand::Webhook => (
             "webhook",
@@ -386,41 +483,44 @@ async fn attempt<W: World>(
             )
             .await,
         ),
-        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => {
-            let key = key_of(w);
-            if flight.is_none() {
-                *flight = books.take_off(&key);
-            }
-            if flight.is_none() {
-                return Attempt::Done;
-            }
+        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping | WakeCommand::ClaudeResume => {
             let word = WakeVia::from(via).as_str();
             let to = format!("{word} {session}");
             if books.waits_to_be_read(&key, &to, &unread, w.now()) {
                 return Attempt::Later(WAKE_GAP);
             }
-            let why = if via == WakeCommand::TmuxTyping {
-                match w.type_in(&record, &prompt).await {
+            let ran = |why: Option<String>| match why {
+                None => Ok(()),
+                Some(why) => untyped(why, false),
+            };
+            let tried = match via {
+                WakeCommand::TmuxTyping => match w.type_in(&record, &prompt).await {
                     Err(e) if e.retry => return Attempt::Later(TYPE_RETRY),
-                    typed => typed.err().map(|e| e.why),
+                    typed => typed,
+                },
+                WakeCommand::ClaudeResume => {
+                    crate::claude_bg::resume(w, env, &session, &prompt).await
                 }
-            } else {
-                run_command(w, via, &session, &prompt).await
+                _ => ran(run_command(w, via, &session, &prompt).await),
             };
             if !w.current() {
                 return Attempt::Done;
             }
-            if why.is_none() {
+            if tried.is_ok() {
                 books.handed(&key, to, unread, w.now());
             }
-            (word, why)
+            (word, tried)
         }
     };
-    row(
-        word,
-        if why.is_none() { "ok" } else { "failed" },
-        why.as_deref(),
-    );
+    match tried {
+        Ok(()) => row(word, "ok", None),
+        Err(e) => {
+            row(word, "failed", Some(&e.why));
+            if e.retry {
+                return Attempt::Failed;
+            }
+        }
+    }
     Attempt::Done
 }
 
@@ -436,7 +536,7 @@ async fn run_command<W: World>(
     match w.exe(&argv[0]).await {
         Ok(exe) => {
             argv[0] = exe;
-            ran_why(&w.run(argv).await)
+            ran_why(&w.run(argv, None).await)
         }
         Err(why) => Some(why),
     }
@@ -464,7 +564,7 @@ fn pane_of(record: &Value) -> Option<String> {
 fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Option<Prepared> {
     let cfg = crate::hooks::config::load(home).ok()?;
     let rec = record_for(&cfg, alias, agent)?;
-    prepared(&cfg, rec, alias, agent, || env.clone())
+    prepared(&cfg, rec, alias, agent, Look::Now, || env.clone())
 }
 
 fn prepared(
@@ -472,7 +572,8 @@ fn prepared(
     rec: Value,
     alias: &str,
     agent: &str,
-    env: impl FnOnce() -> Env,
+    look: Look,
+    env: impl Fn() -> Env,
 ) -> Option<Prepared> {
     if !crate::hooks::reach::wake_on(cfg, alias, agent) {
         return None;
@@ -491,6 +592,7 @@ fn prepared(
         harness_session: s("harnessSession"),
         served: kimi.is_some(),
         held: false,
+        asleep: crate::claude_bg::asleep(&rec, look, &env, &System),
         tmux_pane: pane_of(&rec),
     };
     let hook = cfg
@@ -546,6 +648,7 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
             served: harness == Some(WakeHarness::Kimi)
                 && pid.is_some_and(|p| kimi_server(&env, p).is_some()),
             held: r.get("hold").is_some(),
+            asleep: crate::claude_bg::asleep(r, Look::Known, &|| env.clone(), &System),
             tmux_pane: pane_of(r),
         }
     });
@@ -671,6 +774,7 @@ pub(crate) fn record_runs(r: &Value, procs: &dyn crate::hooks::procs::Procs) -> 
 mod tests {
     use super::*;
     use crate::hooks::procs::fake::FakeProcs;
+    use std::sync::Mutex;
 
     fn bound(home: &std::path::Path, record: Value) {
         std::fs::write(
@@ -705,7 +809,7 @@ mod tests {
             let config = json!({ "channels": {}, "bindings": { "/w": seat }, "wakeHooks": hooks, "wakeOff": off });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
             let read = Reads::default().config(h).unwrap();
-            has_way_with(&read, "main", "wren", || env.clone())
+            has_way_with(&read, "main", "wren", Look::Now, || env.clone())
         };
         let ways = [
             json!({ "harness": "codex", "session": "t1" }),
@@ -752,6 +856,10 @@ mod tests {
         }
 
         async fn with(said: &[&str]) -> Seats {
+            Seats::noted(said, &[]).await
+        }
+
+        async fn noted(said: &[&str], notes: &[&str]) -> Seats {
             use crate::session::state::tests::{envelope, record, relay_with};
             let home = tempfile::tempdir().unwrap();
             let h = home.path();
@@ -777,6 +885,9 @@ mod tests {
                 },
             });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
+            let before = crate::store::Store::open(&crate::paths::store_path(h)).unwrap();
+            notes.iter().for_each(|n| before.note_wait("main", n, 0));
+            drop(before);
             let daemon = crate::Daemon::start(h, crate::Plugins::default())
                 .await
                 .unwrap();
@@ -848,6 +959,10 @@ mod tests {
             self.daemon.shared.stop();
             self.daemon.wait().await;
         }
+
+        fn saved(&self) -> Vec<String> {
+            self.daemon.shared.store.doc_keys("waiting-wakes").unwrap()
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -914,9 +1029,8 @@ mod tests {
         }
 
         async fn waits(&self, agent: &str) {
-            let seat = ("main".to_owned(), agent.to_owned());
             soon("the message was never kept for later", || {
-                self.sup.ways.waiting.lock().unwrap().contains(&seat)
+                self.daemon.shared.store.wait_due("main", agent)
             })
             .await;
         }
@@ -1004,6 +1118,100 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_way_that_comes_after_a_restart_wakes_once() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::noted(&["hello", "@gone look"], &["gone"]).await;
+        seats.reads_to("gone", 0);
+        seats.beacon("gone");
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        assert!(posts.lock().unwrap().is_empty());
+        assert!(seats.opened().is_empty(), "a restart opened a channel");
+        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
+        seats.gets_a_way("gone", &url);
+        seats.beacon("gone");
+        woken_once(&posts).await;
+        assert!(seats.saved().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_first_look_that_takes_too_long_after_a_restart_is_tried_again() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::noted(&["hello", "@gone look"], &["gone"]).await;
+        seats.reads_to("gone", 0);
+        seats.gets_a_way("gone", &url);
+        let seat = seats.daemon.shared.session("main", "gone").unwrap();
+        let held = seat.lock().await;
+        let before = Arc::strong_count(&seat);
+        let harness: &dyn crate::agent::Harness = &*seats.sup;
+        assert!(harness.joined_reach("main", "gone", false).late);
+        seats.sup.wake_joined("main".into(), "gone".into());
+        soon("nobody came to read the channel", || {
+            Arc::strong_count(&seat) > before
+        })
+        .await;
+        assert!(!seats.daemon.shared.store.wait_due("main", "gone"));
+        tokio::time::pause();
+        tokio::time::advance(crate::codex_queue::UNREAD_CHECK + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        seats.waits("gone").await;
+        assert!(posts.lock().unwrap().is_empty());
+        drop(held);
+        assert!(harness.joined_reach("main", "gone", false).late);
+        seats.sup.wake_joined("main".into(), "gone".into());
+        woken_once(&posts).await;
+        assert!(seats.saved().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_with_nothing_unread_is_not_woken_after_a_restart() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::noted(&["hello", "for nobody"], &["gone"]).await;
+        seats.reads_to("gone", 2);
+        seats.gets_a_way("gone", &url);
+        seats.beacon("gone");
+        soon("the seat is still kept for later", || {
+            seats.saved().is_empty()
+        })
+        .await;
+        assert!(posts.lock().unwrap().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_that_left_or_ended_keeps_no_note() {
+        let seats = Seats::noted(&["hello"], &["gone", "wayless", "codex"]).await;
+        let (home, shared) = (seats.home.path(), seats.daemon.shared.clone());
+        use crate::session::people::{Forgot, forget_gone, forget_member, seat_here};
+        let gone = seat_here(home, "ROOM", "gone");
+        forget_member(home, &shared.store, "main", "gone", &gone).unwrap();
+        assert_eq!(
+            seats.saved(),
+            [r#"["main","codex"]"#, r#"["main","wayless"]"#]
+        );
+        let ways = &seats.sup.ways;
+        ways.waits(home, "main", "gone", ways.clock()).await;
+        assert!(!shared.store.wait_due("main", "gone"));
+        let under_way = ways.clock();
+        crate::cmds::run::forget_for_good(&shared, "main", "wayless");
+        ways.waits(home, "main", "wayless", under_way).await;
+        assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
+        let under_way = ways.clock();
+        let harness: &dyn crate::agent::Harness = &*seats.sup;
+        harness.seat_gone("main", "codex", None);
+        ways.waits(home, "main", "codex", under_way).await;
+        assert!(seats.saved().is_empty());
+        ways.waits(home, "main", "codex", ways.clock()).await;
+        assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
+        let codex = seat_here(home, "ROOM", "codex");
+        let forgot = forget_gone(home, &shared.store, "main", "codex", &codex, true);
+        assert!(matches!(forgot, Ok(Forgot::Channel(_))), "{forgot:?}");
+        assert!(seats.saved().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn hooks_are_no_late_way() {
         let mut seats = Seats::start().await;
         seats.message_for("wayless");
@@ -1069,7 +1277,7 @@ mod tests {
             home.path(),
             json!({ "alias": "main", "as": "wren", "at": 1 }),
         );
-        let ways = Ways::default();
+        let ways = Ways::new(crate::store::Store::memory().unwrap());
         let looks = (0..30).map(|_| {
             let (ways, home) = (ways.clone(), home.path().to_path_buf());
             tokio::spawn(async move { ways.open(&home, "main", "wren").await })

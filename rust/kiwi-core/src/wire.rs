@@ -1126,6 +1126,10 @@ fn nat(x: Option<&Value>) -> bool {
     crate::checks::safe_integer(x).is_some_and(|v| v >= 0)
 }
 
+fn round_pin(x: &Value) -> bool {
+    filled(Some(x), 204) && !x.as_str().is_some_and(has_line_break)
+}
+
 /// A safe integer above zero.
 fn pos(x: Option<&Value>) -> bool {
     crate::checks::safe_integer(x).is_some_and(|v| v > 0)
@@ -1278,6 +1282,7 @@ pub const MAX_HOLDS: usize = 20;
 const MAX_PICTURE_BYTES: usize = 24 * 1024;
 const MAX_REACTION: usize = 16;
 const DEVICE_LIST_MAX: usize = 1024;
+const DEVICE_BRANCHES_MAX: usize = 16;
 const KEEP_MAX: usize = 64;
 const MAX_CHECKPOINT_AGENTS: usize = 64;
 const MAX_CHECKPOINT_TASKS: usize = 64;
@@ -1561,6 +1566,18 @@ fn well_formed_checkpoint_ask(e: &Map<String, Value>) -> bool {
 }
 
 /// `isDeviceKeep`.
+fn is_device_links(x: &Value) -> bool {
+    x.as_array().is_some_and(|l| {
+        !l.is_empty() && l.len() <= DEVICE_LIST_MAX && l.iter().all(Value::is_object)
+    })
+}
+
+fn is_device_branches(x: &Value) -> bool {
+    x.as_array().is_some_and(|b| {
+        !b.is_empty() && b.len() <= DEVICE_BRANCHES_MAX && b.iter().all(is_device_links)
+    })
+}
+
 fn is_device_keep(x: &Value) -> bool {
     let Some(k) = x.as_object() else {
         return false;
@@ -1703,6 +1720,8 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("seen"), |x| nat(Some(x)))
                 && opt(g("why"), |x| str_ok(Some(x), 500))
+                && (g("round").is_none() || pos(g("round")))
+                && opt(g("at"), round_pin)
         }
         "task.update" => {
             let state = g("state");
@@ -1718,9 +1737,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                     || (is_true(g("claim")) && g("review").is_some_and(Value::is_string)))
                 && (verdict.is_none() || one_of(verdict, &["approved", "rejected"]))
                 && (g("round").is_none() || pos(g("round")))
-                && opt(g("at"), |x| {
-                    filled(Some(x), 204) && !x.as_str().is_some_and(has_line_break)
-                })
+                && opt(g("at"), round_pin)
                 && opt(g("run"), update_run)
                 && (g("summary").is_none()
                     || (state == Some(&Value::from("review"))
@@ -1745,6 +1762,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                         && verdict.is_none()
                         && filled(g("close"), 500)))
                 && opt(g("kept"), is_kept_evidence)
+                && (g("link").is_none() || pos(g("link")))
                 && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("seen"), |x| nat(Some(x)))
                 && opt(g("proof"), update_proof)
@@ -1979,9 +1997,9 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                         .is_some_and(|n| !crate::js::trim(n).is_empty()))
         }
         "devices" => {
-            g("links").and_then(Value::as_array).is_some_and(|l| {
-                !l.is_empty() && l.len() <= DEVICE_LIST_MAX && l.iter().all(Value::is_object)
-            }) && opt(g("keep"), is_device_keep)
+            g("links").is_some_and(is_device_links)
+                && opt(g("branches"), is_device_branches)
+                && opt(g("keep"), is_device_keep)
         }
         _ => return None,
     };

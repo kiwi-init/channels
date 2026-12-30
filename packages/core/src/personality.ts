@@ -1,3 +1,4 @@
+import { cutText } from "./whole-text.ts";
 import type { Frozen } from "./state/types.ts";
 import type { Scope } from "./scopes.ts";
 
@@ -107,12 +108,12 @@ export function personaLines(p: Frozen<Persona>, now = false): string[] {
 }
 
 export function carriedPersona(lead: boolean, role: string | undefined, about: string | undefined, scopes: readonly Scope[]): Persona | undefined {
-  const name = role?.replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
+  const name = role === undefined ? undefined : cutText(role.replace(/\s+/g, " ").trim(), MAX_NAME);
   if (!lead && !name && !about?.trim()) return undefined;
   const capabilities = CAPABILITIES.filter(
     (c) => (c === "write" && scopes.includes("post")) || (c === "tasks" && scopes.includes("tasks")) || (c === "notes" && scopes.includes("facts")) || (c === "assign" && lead),
   );
-  return { name: lead ? "Lead" : name || "Member", role: lead ? "lead" : "builder", capabilities, areas: [], instructions: (about ?? "").slice(0, MAX_INSTRUCTIONS) };
+  return { name: lead ? "Lead" : name || "Member", role: lead ? "lead" : "builder", capabilities, areas: [], instructions: cutText(about ?? "", MAX_INSTRUCTIONS) };
 }
 
 function personaLabel(p: Pick<Persona, "name" | "role"> | undefined): string | undefined {

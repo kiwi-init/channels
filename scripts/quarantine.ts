@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 export interface Rules {
   models: string[];
+  allow: string[];
   vouchers: string[];
 }
 
@@ -65,10 +66,11 @@ const tokens = (s: string): string[] =>
 
 export function quarantined(model: string, rules: Rules): boolean {
   const t = tokens(model);
-  return rules.models.some((m) => {
+  const named = (m: string): boolean => {
     const p = tokens(m);
     return p.length > 0 && t.some((_, i) => p.every((x, j) => t[i + j] === x));
-  });
+  };
+  return rules.models.some(named) && !rules.allow.some(named);
 }
 
 export function disclosed(text: string): string[] {
@@ -157,7 +159,7 @@ export function plan(s: State, rules: Rules, bot: string): Plan {
 export function readRules(raw: string): Rules {
   const r = record(JSON.parse(raw));
   const strings = (x: unknown): string[] => list(x).filter((v): v is string => typeof v === "string" && v.trim() !== "");
-  return { models: strings(r.models), vouchers: strings(r.vouchers) };
+  return { models: strings(r.models), allow: strings(r.allow), vouchers: strings(r.vouchers) };
 }
 
 async function pages(api: Api, path: string, max: number): Promise<unknown[]> {

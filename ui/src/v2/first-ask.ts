@@ -1,15 +1,15 @@
-import { useEffect } from "react"
+import { useEffect, useMemo, useSyncExternalStore } from "react"
 
 import { haptic } from "~/kit/haptic"
 import { store } from "~/live/value"
 import type { Channel, Where } from "~/model"
 import { useActions } from "~/nav"
 
-export type Starting = { kind: "starting"; at: number; log?: string } | { kind: "failed"; why: string }
+export type Starting = { kind: "starting"; at: number; log?: string; on?: string } | { kind: "failed"; why: string }
 
 export const starts = store<ReadonlyMap<string, Starting>>(new Map())
 export const firstAsks = store<ReadonlyMap<string, string>>(new Map())
-const GENERAL: Where = { kind: "room", room: "general" }
+export const GENERAL: Where = { kind: "room", room: "general" }
 
 export function holdFirstAsk(code: string, text: string | null): void {
   const next = new Map(firstAsks.get())
@@ -23,6 +23,35 @@ export function mark(code: string, s: Starting | null): void {
   if (s) next.set(code, s)
   else next.delete(code)
   starts.set(next)
+}
+
+export type StartCardState = "card" | "form" | "away"
+
+const startCards = store<ReadonlyMap<string, StartCardState>>(new Map())
+const awayKey = (code: string): string => `kiwi:v2:start-away:${code}`
+
+function keptAway(code: string): boolean {
+  try {
+    return localStorage.getItem(awayKey(code)) !== null
+  } catch {
+    // Storage can be off: the card shows again each time the app opens.
+    return false
+  }
+}
+
+export function setStartCard(code: string, state: StartCardState): void {
+  startCards.set(new Map(startCards.get()).set(code, state))
+  try {
+    if (state === "away") localStorage.setItem(awayKey(code), "1")
+    else localStorage.removeItem(awayKey(code))
+  } catch {
+    // Storage can be off: the choice lasts until the app closes.
+  }
+}
+
+export function useStartCard(code: string): StartCardState {
+  const said = useSyncExternalStore(startCards.subscribe, startCards.get, startCards.get).get(code)
+  return useMemo(() => said ?? (keptAway(code) ? "away" : "card"), [said, code])
 }
 
 export function joinedNow(code: string): { ours: boolean; ask?: string } {

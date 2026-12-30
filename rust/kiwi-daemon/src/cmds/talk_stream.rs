@@ -19,7 +19,9 @@ use crate::session::http;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::hook_text::docs::doc_wake_line;
-use kiwi_core::hook_text::reach::{GROK_LISTENER_ENDS, GROK_SHOWS, woken_by};
+use kiwi_core::hook_text::reach::{
+    GROK_LISTENER_ENDS, GROK_SHOWS, LISTENS_ON, LISTENS_ONCE, woken_by,
+};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -32,6 +34,8 @@ const POLL: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(400);
 /// A webhook POST gives up after this long (TS: 10 s).
 const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) const SAYS_LISTENING: &str = "says-listening";
 
 fn flag(c: &CmdParams, k: &str) -> bool {
     c.args.get(k).and_then(Value::as_bool) == Some(true)
@@ -123,6 +127,7 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     let started = Instant::now();
     let mut got = 0usize;
     let mut first_at: Option<Instant> = None;
+    let mut says = flag(c, SAYS_LISTENING) && mode != Mode::Read;
     // The holds the seat had when this listener opened it (TS seatRefusal's `opened`).
     let opened = crate::hooks::seats::seat_holds(&cfg, &alias, &agent);
     loop {
@@ -152,7 +157,17 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         // A relay that is down (or not up yet) doesn't end a listener: it keeps trying (#reconnect).
         let n = match hand(shared, &seat, &alias, &agent, &mc, c, f, None).await {
             Err(e) if mode != Mode::Read && e.error.starts_with("couldn't reach ") => 0,
-            r => r?,
+            r => {
+                let n = r?;
+                if std::mem::take(&mut says) && n == 0 {
+                    f.err(if mode == Mode::Once {
+                        LISTENS_ONCE
+                    } else {
+                        LISTENS_ON
+                    });
+                }
+                n
+            }
         };
         if n > 0 {
             if mode == Mode::Once {
@@ -283,15 +298,13 @@ pub(crate) async fn hand(
     for m in u.messages.iter().filter(|_| !failed) {
         match hook {
             None => {
-                let trust = u.state.trust.get(&m.seq).copied();
-                let line = kiwi_core::format::delivered_message(
-                    m,
-                    "channels",
-                    trust,
-                    Some(&u.state),
-                    Some(&me),
-                );
-                f.line(&line);
+                let to = kiwi_core::request::Reader {
+                    state: &u.state,
+                    me: &me,
+                    now: now_ms(),
+                    mc: "channels",
+                };
+                f.line(&kiwi_core::request::handed_message(m, &u.linked, &to, None));
             }
             Some(h) => {
                 if !h.post(f, alias, m, &u.state).await {

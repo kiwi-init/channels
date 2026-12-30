@@ -1,7 +1,8 @@
+import { whole } from "../whole-text.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { open } from "../crypto.ts";
+import { openSent } from "../crypto.ts";
 
 const rooms = () => import("../private-room.ts");
 import { verify } from "../identity.ts";
@@ -16,7 +17,8 @@ interface PageOffer {
   next: number;
 }
 
-export function received(p: WirePayload, seq: number, rts: number | undefined, sigOk: boolean, rocc?: string): Message {
+export function received(sent: WirePayload, seq: number, rts: number | undefined, sigOk: boolean, rocc?: string): Message {
+  const p = whole(sent);
   const { ev, rts: claimedRts, rocc: claimedRocc, ...rest } = p as WirePayload & { rts?: unknown; rocc?: unknown };
   void [claimedRts, claimedRocc];
   const imgs = Array.isArray(p.imgs) ? p.imgs.filter(rasterAttachment) : undefined;
@@ -85,8 +87,10 @@ export class ChannelHistory {
     }),
 
     decrypt: Effect.fn("Channel.decrypt")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
-      const m = yield* this.received(env, () => this.waitForKey(env));
-      return m && (yield* this.ch.fx.unseal(m));
+      const sent = yield* this.received(env, () => this.waitForKey(env));
+      const m = sent && (yield* this.ch.fx.unseal(sent));
+      if (!sent && this.ch.malformed.has(env.seq)) this.ch.skipped.add(env.seq);
+      return m;
     }),
 
     decryptToShow: Effect.fn("Channel.decryptToShow")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
@@ -182,9 +186,11 @@ export class ChannelHistory {
       noKey?.();
       return null;
     }
-    const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
+    const sent = yield* Effect.promise(() => openSent(key, this.ch.roomId, env.iv, env.ct).catch(() => null));
+    if (!sent) return null;
+    const p = sent.payload;
     if (!wellFormed(p)) {
-      if (p !== null) this.ch.malformed.add(env.seq);
+      this.ch.malformed.add(env.seq);
       return null;
     }
     return received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined);
@@ -203,7 +209,7 @@ export class ChannelHistory {
       this.ch.malformed.add(m.seq);
       return null;
     }
-    if (inner.from !== m.from) {
+    if (whole({ from: inner.from }).from !== m.from) {
       this.ch.malformed.add(m.seq);
       return null;
     }

@@ -141,7 +141,11 @@ pub struct Proc {
 }
 
 /// This machine's processes, from `ps`.
+/// None on Windows: the `ps` found there is Git's, and it refuses `-o`.
 pub fn processes() -> Vec<Proc> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let Ok(out) = Command::new("ps")
         .args(["-A", "-o", "pid=,ppid=,args="])
         .env("LC_ALL", "C")

@@ -17,12 +17,15 @@ pub trait Probe {
     fn start(&self, pid: i64) -> Option<String>;
     /// When this computer started, Unix ms.
     fn boot(&self) -> Option<i64>;
+    /// When this process started, Unix ms. Only Windows is asked.
+    fn created(&self, pid: i64) -> Option<i64>;
 }
 
 /// `sessionLiveness`.
 pub fn session_liveness(b: &Record, probe: &dyn Probe) -> Liveness {
     let platform = probe.platform();
-    if platform != "linux" && platform != "darwin" {
+    let windows = platform == "win32";
+    if !windows && platform != "linux" && platform != "darwin" {
         return Liveness::Unknown(format!(
             "kiwi up can't tell whether a session still runs on {platform}"
         ));
@@ -45,14 +48,28 @@ pub fn session_liveness(b: &Record, probe: &dyn Probe) -> Liveness {
     if seen < boot {
         return Liveness::Dead;
     }
-    if let Some(pid) = pid {
-        return if probe.alive(pid) {
-            Liveness::Alive
-        } else {
-            Liveness::Dead
-        };
+    let Some(pid) = pid else {
+        return Liveness::Unknown("its session records no process to check".into());
+    };
+    if !probe.alive(pid) {
+        return Liveness::Dead;
     }
-    Liveness::Unknown("its session records no process to check".into())
+    if windows {
+        let last = n(b, "at").max(n(b, "seen")).unwrap_or(0);
+        return since(pid, last, probe);
+    }
+    Liveness::Alive
+}
+
+/// A process that started after the seat was last seen only reuses the number of the seat's own.
+fn since(pid: i64, last: i64, probe: &dyn Probe) -> Liveness {
+    match probe.created(pid) {
+        None => Liveness::Unknown(format!(
+            "Windows didn't say when process {pid} started, so it can't be told from a later process with the same number"
+        )),
+        Some(at) if at <= last => Liveness::Alive,
+        Some(_) => Liveness::Dead,
+    }
 }
 
 #[cfg(test)]
@@ -73,6 +90,9 @@ mod tests {
         }
         fn boot(&self) -> Option<i64> {
             self.1
+        }
+        fn created(&self, _pid: i64) -> Option<i64> {
+            None
         }
     }
 
@@ -114,8 +134,72 @@ mod tests {
             Liveness::Unknown(_)
         ));
         assert_eq!(
-            session_liveness(&rec(json!({"session": "x"})), &P("win32", None)),
-            Liveness::Unknown("kiwi up can't tell whether a session still runs on win32".into())
+            session_liveness(&rec(json!({"session": "x"})), &P("freebsd", None)),
+            Liveness::Unknown("kiwi up can't tell whether a session still runs on freebsd".into())
         );
+    }
+
+    struct W {
+        boot: Option<i64>,
+        created: Option<i64>,
+    }
+    impl Probe for W {
+        fn platform(&self) -> &str {
+            "win32"
+        }
+        fn alive(&self, pid: i64) -> bool {
+            pid == 42
+        }
+        fn start(&self, pid: i64) -> Option<String> {
+            (pid == 42).then(|| "win:7".into())
+        }
+        fn boot(&self) -> Option<i64> {
+            self.boot
+        }
+        fn created(&self, _pid: i64) -> Option<i64> {
+            self.created
+        }
+    }
+
+    #[test]
+    fn on_windows_a_later_process_only_reuses_the_number() {
+        use Liveness::{Alive, Dead};
+        let w = |created: i64| W {
+            boot: Some(1000),
+            created: Some(created),
+        };
+        let says = |v: serde_json::Value, w: W| session_liveness(&rec(v), &w);
+        assert_eq!(
+            says(json!({"pid": 42, "at": 2000, "seen": 9000}), w(1500)),
+            Alive
+        );
+        assert_eq!(says(json!({"pid": 42, "at": 1500}), w(1500)), Alive);
+        assert_eq!(
+            says(json!({"pid": 42, "at": 2000, "seen": 9000}), w(5000)),
+            Alive
+        );
+        assert_eq!(
+            says(json!({"pid": 42, "at": 9000, "seen": 2000}), w(5000)),
+            Alive
+        );
+        assert_eq!(
+            says(json!({"pid": 42, "at": 2000, "seen": 3000}), w(5000)),
+            Dead
+        );
+        assert_eq!(says(json!({"pid": 42, "seen": 2000}), w(5000)), Dead);
+        assert_eq!(says(json!({"pid": 43, "at": 2000}), w(1500)), Dead);
+        assert_eq!(says(json!({"pid": 42, "at": 500}), w(400)), Dead);
+        assert_eq!(says(json!({}), w(1500)), Dead);
+        assert_eq!(says(json!({"pid": 42, "started": "win:7"}), w(5000)), Alive);
+        assert_eq!(says(json!({"pid": 42, "started": "win:8"}), w(1500)), Dead);
+        let unsure =
+            |v, boot, created| matches!(says(v, W { boot, created }), Liveness::Unknown(_));
+        assert!(unsure(json!({"pid": 42, "at": 2000}), Some(1000), None));
+        assert!(unsure(json!({"pid": 42, "at": 2000}), None, Some(1500)));
+        assert!(unsure(
+            json!({"session": "s", "at": 2000}),
+            Some(1000),
+            None
+        ));
     }
 }

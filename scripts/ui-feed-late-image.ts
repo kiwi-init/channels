@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { px, rests, topRow, wheelUp } from "./feed-place.ts";
 import { engineOf, openStage } from "./feed-stage.ts";
-import { say } from "./perf-ui.ts";
+import { say } from "./drive-app.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`A picture arrives after its line is on screen, and its row grows from the placeholder to the picture.
@@ -40,7 +40,7 @@ const picture = (page: Page): Promise<string> =>
 
 const spotAbove = (page: Page): Promise<number | null> =>
   page.evaluate(() => {
-    const feed = document.querySelector<HTMLElement>(".main .feed");
+    const feed = document.querySelector<HTMLElement>(".v2-main .feed");
     const row = feed?.querySelector(".msg-image-spot")?.closest<HTMLElement>("[data-seq]");
     return feed && row ? feed.getBoundingClientRect().top - row.getBoundingClientRect().bottom : null;
   });
@@ -49,7 +49,7 @@ const shown = (page: Page, pictures: number): Promise<boolean> =>
   page
     .waitForFunction(
       (pictures) => {
-        const feed = document.querySelector(".main .feed");
+        const feed = document.querySelector(".v2-main .feed");
         const all = [...(feed?.querySelectorAll<HTMLImageElement>(".msg-image img") ?? [])];
         return !!feed && !feed.querySelector(".msg-image-spot") && all.length >= pictures && all.every((img) => img.complete && img.naturalWidth > 0);
       },
@@ -98,7 +98,7 @@ try {
   const { page } = stage;
   const shot = join(stage.dir, "shot.png");
   writeFileSync(shot, Buffer.from(await picture(page), "base64"));
-  const spot = page.locator(".main .feed .msg-image-spot");
+  const spot = page.locator(".v2-main .feed .msg-image-spot");
   const opened = await rests(page, (p) => p.pill === "");
 
   await hold(page);
@@ -122,7 +122,7 @@ try {
   await page.evaluate(
     () =>
       new Promise<void>((done) => {
-        const feed = document.querySelector<HTMLElement>(".main .feed");
+        const feed = document.querySelector<HTMLElement>(".v2-main .feed");
         const row = feed?.querySelector<HTMLElement>(".msg-image")?.closest<HTMLElement>("[data-seq]");
         if (!feed || !row) throw new Error("no picture row");
         const was = row.getBoundingClientRect().height;
@@ -149,7 +149,7 @@ try {
     await page.waitForTimeout(70);
   }
   await page
-    .locator(".main article.msg")
+    .locator(".v2-main article.msg")
     .filter({ hasText: `later line ${AFTER - 1}` })
     .first()
     .waitFor({ timeout: 30_000 });
