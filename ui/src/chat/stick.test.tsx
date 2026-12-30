@@ -218,6 +218,7 @@ const saved = {
   node: Reflect.get(globalThis, "Node"),
   element: Reflect.get(globalThis, "HTMLElement"),
   field: Reflect.get(globalThis, "HTMLTextAreaElement"),
+  style: Reflect.get(globalThis, "getComputedStyle"),
   act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
 }
 
@@ -227,6 +228,7 @@ beforeAll(() => {
   Reflect.set(globalThis, "Node", FakeElement)
   Reflect.set(globalThis, "HTMLElement", FakeElement)
   Reflect.set(globalThis, "HTMLTextAreaElement", FakeField)
+  Reflect.set(globalThis, "getComputedStyle", () => ({ paddingBottom: `${feed().pad}px` }))
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
   Reflect.set(
     globalThis,
@@ -252,6 +254,7 @@ afterAll(() => {
   Reflect.set(globalThis, "Node", saved.node)
   Reflect.set(globalThis, "HTMLElement", saved.element)
   Reflect.set(globalThis, "HTMLTextAreaElement", saved.field)
+  Reflect.set(globalThis, "getComputedStyle", saved.style)
   Reflect.set(globalThis, "ResizeObserver", saved.observer)
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", saved.act)
 })
@@ -874,6 +877,61 @@ describe("useStick in a thread doc", () => {
       docLine(f)
       expect(f.top).toBe(f.max)
     }
+    await act(async () => root.unmount())
+  })
+
+  test("a list that only appears with its first message is watched from then on", async () => {
+    const f = new Feed(100)
+    current = f
+    const Late = ({ shown }: { shown: boolean }) => {
+      const s = useStick()
+      s.scroller.current ??= f.box as unknown as HTMLDivElement
+      s.spacer.current ??= f.spacer as unknown as HTMLDivElement
+      s.content.current = shown ? (f.list as unknown as HTMLDivElement) : null
+      return null
+    }
+    const root = createRoot(container() as unknown as HTMLElement)
+    await act(async () => root.render(<Late shown={false} />))
+    expect(f.observers.size).toBe(0)
+    await act(async () => root.render(<Late shown />))
+    expect(f.observers.size).toBe(1)
+    docLine(f)
+    expect(f.top).toBe(f.max)
+    await act(async () => root.render(<Late shown={false} />))
+    expect(f.observers.size).toBe(0)
+    await act(async () => root.unmount())
+  })
+
+  test("when the writing box grows a lot, a reader at the end stays at the end, also after touching the feed", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    f.fire("pointerdown")
+    f.fireDoc("pointerup")
+    later()
+    stick.remember()
+    f.pad += 263
+    f.resized()
+    expect(f.top).toBe(f.max)
+    f.pad -= 263
+    f.layout()
+    f.resized()
+    expect(f.top).toBe(f.max)
+    await act(async () => root.unmount())
+  })
+
+  test("when the writing box grows while you read further up, nothing moves", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -400)
+    const at = f.top
+    f.pad += 263
+    f.resized()
+    expect(f.top).toBe(at)
+    f.pad -= 263
+    f.resized()
+    expect(f.top).toBe(at)
     await act(async () => root.unmount())
   })
 
