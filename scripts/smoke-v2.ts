@@ -291,6 +291,7 @@ process.exit(0);`,
   await page.reload();
   const chatOf = (name: string) => rail.locator(".v2-agent-open", { hasText: name }).click();
   await chatOf(AGENT);
+  await rail.getByRole("button", { name: /^Earlier conversations/ }).click();
   const lost = page.locator(".v2-main .msg", { hasText: "answers something unknown" }).first();
   await lost.waitFor({ timeout: 15000 });
   await page.locator(".v2-main .thread-doc").first().waitFor({ state: "attached", timeout: 15000 });
