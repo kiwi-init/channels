@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, webkit, type Browser, type Page } from "playwright-core";
+import { chromium, webkit, type Browser, type Locator, type Page } from "playwright-core";
 import { serveDist } from "./serve-dist.ts";
 
 const at = process.argv.indexOf("--dist");
@@ -11,8 +11,8 @@ const engine = process.argv.includes("--chromium") ? "chromium" : "webkit";
 
 const server = serveDist(dist);
 
-const ROW = '.pg-row:has(> a.pg-main[href^="kiwi-page:spec:"])';
-const KEY = `${ROW} > a.pg-main`;
+const LINE = ".v2-spec-line";
+const WORKERS = ["flint", "pixel", "win"];
 
 const nameState = (page: Page, sel: string) =>
   page.evaluate((pick: string) => {
@@ -35,9 +35,17 @@ const waitNamed = (page: Page, sel: string) =>
 async function tabTo(page: Page, sel: string, scope: string, has: string): Promise<boolean> {
   await page.mouse.move(0, 0);
   const want: [string, string, string] = [sel, scope, has];
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 200; i++) {
     await page.keyboard.press("Tab");
     if (await page.evaluate(([s, w, h]: [string, string, string]) => (document.activeElement?.matches(s) && !!document.activeElement.closest(w)?.querySelector(h)) ?? false, want)) return true;
+  }
+  return false;
+}
+
+async function tabToLine(page: Page, line: Locator): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    await page.keyboard.press("Tab");
+    if (await line.evaluate((el) => el === document.activeElement)) return true;
   }
   return false;
 }
@@ -45,58 +53,31 @@ async function tabTo(page: Page, sel: string, scope: string, has: string): Promi
 async function run(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=specs`);
-    await page.waitForSelector(`${ROW} .spec-face`, { timeout: 60_000 });
+    const openedBy = async (key: string): Promise<string | null> => {
+      await page.goto(`http://127.0.0.1:${server.port}/?shot=specs&v2=1`);
+      const line = page.locator(LINE).filter({ hasText: "Drafts survive a restart" });
+      await line.waitFor({ timeout: 60_000 });
+      const meta = await line.locator(".v2-spec-line-meta").innerText();
+      if (!WORKERS.every((name) => meta.includes(name))) return `the board doesn't name who works on the spec (got "${meta}")`;
+      const inside = await page.locator(LINE).locator("button, a[href], input, select, textarea, [tabindex]").count();
+      if (inside > 0) return `${inside} focusable elements sit inside the board's lines`;
+      if (!(await tabToLine(page, line))) return "the Tab key never reaches the spec on the board";
+      await page.keyboard.press(key);
+      await page.waitForSelector(".spec-page", { timeout: 10_000 });
+      return null;
+    };
+    const unopened = (await openedBy("Enter")) ?? (await openedBy(" "));
+    if (unopened) return unopened;
+
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general&v2=1`);
+    await page.waitForSelector(".spec-card-main .spec-face", { timeout: 60_000 });
     await page.waitForTimeout(600);
 
     const stray = await page.evaluate(() => [...document.querySelectorAll(".spec-face")].filter((f) => !f.closest(".spec-card-faces")).length);
-    if (stray > 0) return `${stray} named avatars live outside the specs rows and cards`;
+    if (stray > 0) return `${stray} named avatars live outside the spec cards`;
+    const nested = await page.locator(".spec-card-main").locator("button, a[href], input, select, textarea, [tabindex]").count();
+    if (nested > 0) return `${nested} focusable elements sit inside the card buttons`;
 
-    const nested = await page.evaluate(
-      (row: string) =>
-        [...document.querySelectorAll(`${row} > a.pg-main, ${row} .spec-card-faces, .spec-card-main`)].flatMap((b) => [
-          ...b.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, [tabindex]"),
-        ]).length,
-      ROW,
-    );
-    if (nested > 0) return `${nested} focusable elements sit inside the row and card buttons`;
-
-    const rest = await nameState(page, `${ROW} .spec-face-name`);
-    if (!rest?.text.trim()) return "the row's worker avatar has no name";
-    if (rest.opacity !== "0") return `the name tag is visible at rest (opacity ${rest.opacity})`;
-
-    const row = page.locator(ROW).filter({ hasText: "Drafts survive a restart" }).first();
-    await row.locator(".spec-face").first().hover();
-    try {
-      await waitNamed(page, `${ROW} .spec-face-name`);
-    } catch {
-      const hover = await nameState(page, `${ROW} .spec-face-name`);
-      return `hovering a worker avatar leaves its name hidden (opacity ${hover?.opacity}, clip ${hover?.clip})`;
-    }
-
-    if (!(await tabTo(page, KEY, ROW, ".spec-faces-all"))) return "the Tab key never reaches a specs row";
-    try {
-      await waitNamed(page, `${ROW} .spec-faces-all`);
-    } catch {
-      const keyed = await nameState(page, `${ROW} .spec-faces-all`);
-      return `keyboard focus on the row leaves the names hidden (opacity ${keyed?.opacity}, clip ${keyed?.clip})`;
-    }
-    const keyed = await nameState(page, `${ROW} .spec-faces-all`);
-    if (!keyed?.text.includes(",")) return `keyboard focus shows one combined line, not each avatar's tag (got "${keyed?.text}")`;
-    const single = await nameState(page, `${ROW} .spec-face-name`);
-    if (single && single.opacity !== "0") return "keyboard focus on the row reveals the per-avatar tags, which stamp over each other";
-
-    await page.keyboard.press("Enter");
-    await page.waitForSelector(".spec-page", { timeout: 10_000 });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=specs`);
-    await page.waitForSelector(`${ROW} .spec-face`, { timeout: 60_000 });
-    if (!(await tabTo(page, KEY, ROW, ".spec-faces-all"))) return "the Tab key never reaches a specs row again";
-    await page.keyboard.press(" ");
-    await page.waitForSelector(".spec-page", { timeout: 10_000 });
-
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general`);
-    await page.waitForSelector(".spec-card-main .spec-face", { timeout: 60_000 });
-    await page.waitForTimeout(600);
     const cardRest = await nameState(page, ".spec-card-main .spec-face-name");
     if (!cardRest?.text.trim()) return "the card's worker avatar has no name";
     if (cardRest.opacity !== "0") return `the card's name tag is visible at rest (opacity ${cardRest.opacity})`;
@@ -107,13 +88,17 @@ async function run(browser: Browser): Promise<string | null> {
       const cardHover = await nameState(page, ".spec-card-main .spec-face-name");
       return `hovering a card avatar leaves its name hidden (opacity ${cardHover?.opacity}, clip ${cardHover?.clip})`;
     }
-    if (!(await tabTo(page, ".spec-card-main", ".spec-card-main", ".spec-faces-all"))) return "the Tab key never reaches a spec card";
+    if (!(await tabTo(page, ".spec-card-main", ".spec-card-main", ".spec-face"))) return "the Tab key never reaches a spec card";
     try {
-      await waitNamed(page, ".spec-card-main .spec-faces-all");
+      await waitNamed(page, ".spec-card-main:focus .spec-faces-all");
     } catch {
-      const cardKeyed = await nameState(page, ".spec-card-main .spec-faces-all");
+      const cardKeyed = await nameState(page, ".spec-card-main:focus .spec-faces-all");
       return `keyboard focus on a card leaves the names hidden (opacity ${cardKeyed?.opacity}, clip ${cardKeyed?.clip})`;
     }
+    const cardNames = await nameState(page, ".spec-card-main:focus .spec-faces-all");
+    if (!cardNames?.text.trim()) return "keyboard focus on a card shows no names";
+    const single = await nameState(page, ".spec-card-main:focus .spec-face-name");
+    if (single && single.opacity !== "0") return "keyboard focus on a card reveals the per-avatar tags, which stamp over each other";
     return null;
   } finally {
     await page.close();

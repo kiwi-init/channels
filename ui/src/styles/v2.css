@@ -72,7 +72,8 @@
 .v2-bar button,
 .v2-bar a,
 .v2-bar input,
-.v2-bar .v2-anchor {
+.v2-bar .v2-anchor,
+.v2-bar .search-pop {
   -webkit-app-region: no-drag;
 }
 

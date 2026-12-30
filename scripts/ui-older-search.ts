@@ -133,14 +133,14 @@ try {
   expect(await conversation("atlas"), "and coming back shows the latest messages again");
 
   await page.keyboard.press("ControlOrMeta+k");
-  await page.locator(".v2-palette input").fill("relay dumb");
+  await page.locator(".v2-palette input").fill("the relay dumb");
   await page
     .locator(".v2-palette")
-    .getByRole("option", { name: /relay dumb/ })
+    .getByRole("option", { name: /the relay dumb/ })
     .last()
     .click();
-  await listIsFor("relay dumb");
-  expect((await box.inputValue()) === "relay dumb", "the command palette hands its words to the search with one click");
+  await listIsFor("the relay dumb");
+  expect((await box.inputValue()) === "the relay dumb", "the command palette hands its words to the search with one click");
 } finally {
   await browser.close();
   await server.stop(true);
