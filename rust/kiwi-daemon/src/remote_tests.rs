@@ -271,7 +271,7 @@ async fn another_computer_starts_nothing_without_the_leads_word_and_a_folder_of_
 async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
     let w = world().await;
     let shared = &w.daemon.shared;
-    let key = led_key(ROOM, "fox");
+    let key = seat_key(ROOM, "fox");
     let by = json!({ "at": crate::store::now_ms(), "lead": "x", "by": "y" });
     shared.store.put_receipt(LED, &key, &by).unwrap();
     assert!(led_open(shared, ROOM, "Fox"));
@@ -281,4 +281,44 @@ async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
     assert!(!led_open(shared, ROOM, "fox"));
     prune(shared, crate::store::now_ms());
     assert!(shared.store.doc(LED, &key).unwrap().is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_start_cut_off_while_joining_leaves_no_key_and_no_taken_handle() {
+    let w = world().await;
+    let shared = &w.daemon.shared;
+    set(shared, true).await.unwrap();
+    let path = |handle: &str| identity_path(w.home.path(), ROOM, handle);
+    let runs = json!({ "alias": "main", "as": "owl", "dir": "/", "harness": "claude" });
+    let main = json!({ "channels": { "main": { "roomId": ROOM } } });
+    std::fs::create_dir_all(w.home.path().join("agents")).unwrap();
+    std::fs::write(
+        w.home.path().join("agents/runners.json"),
+        json!([runs]).to_string(),
+    )
+    .unwrap();
+    std::fs::write(w.home.path().join("config.json"), main.to_string()).unwrap();
+    for handle in ["fox", "owl", "bee"] {
+        let key = Identity::generate(handle);
+        crate::session::join::save_identity(w.home.path(), ROOM, &key).unwrap();
+    }
+    for handle in ["fox", "owl"] {
+        let who = json!({ "room": ROOM, "handle": handle });
+        let key = seat_key(ROOM, handle);
+        shared.store.put_receipt(JOINING, &key, &who).unwrap();
+    }
+    let by = json!({ "at": crate::store::now_ms(), "lead": "x", "by": "y" });
+    let led = seat_key(ROOM, "fox");
+    shared.store.put_receipt(LED, &led, &by).unwrap();
+    assert_eq!(w.why(w.args()).await, "taken");
+
+    forget_unfinished(shared);
+    assert!(!path("fox").exists());
+    assert!(path("owl").exists() && path("bee").exists());
+    assert_eq!(shared.store.doc(LED, &led).unwrap(), None);
+    assert!(shared.store.doc_keys(JOINING).unwrap().is_empty());
+    let args = w.args();
+    let nonce = read_invite(args["invite"].as_str().unwrap()).unwrap().nonce;
+    shared.store.put_receipt(NONCES, &nonce, &by).unwrap();
+    assert_eq!(w.why(args).await, "invite");
 }

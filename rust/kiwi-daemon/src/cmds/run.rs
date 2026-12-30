@@ -122,6 +122,14 @@ fn drop_seat(path: &Path, alias: &str, name: &str) {
     }
 }
 
+pub(crate) fn has_runner(home: &Path, room: &str, name: &str) -> bool {
+    let cfg = config::load(home).unwrap_or_default();
+    let room_of = |alias: &str| config::channel(&cfg, alias)?.get("roomId")?.as_str();
+    read_runners(home)
+        .iter()
+        .any(|r| r.as_ == name && room_of(&r.alias) == Some(room))
+}
+
 pub(super) fn forget_runner(home: &Path, alias: &str, name: &str) {
     drop_seat(&runners_path(home), alias, name);
 }
@@ -1106,9 +1114,25 @@ async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             usage()
         )));
     }
-    let (alias, name) = resolve_seat_off_thread(shared, c, None, "--stop").await?;
+    let joining = arg(c, "code")
+        .and_then(kiwi_proto::crypto::decode_join_code)
+        .zip(arg(c, "as"));
+    let called_off = joining.is_some_and(|(jc, name)| shared.joining.call_off(&jc.room_id, name));
+    let (alias, name) = match resolve_seat_off_thread(shared, c, None, "--stop").await {
+        Err(_) if called_off => {
+            let name = arg(c, "as").unwrap_or_default();
+            return done(
+                format!("stopped {name} before it joined"),
+                json!({ "handle": name, "stopped": "stopped" }),
+            );
+        }
+        seat => seat?,
+    };
     let ran = runs_in(shared, &alias, &name);
-    let (how, turn) = stop_runner(shared, &alias, &name).await;
+    let (how, turn) = match stop_runner(shared, &alias, &name).await {
+        ("not-running", turn) if called_off => ("stopped", turn),
+        stopped => stopped,
+    };
     if how != "not-running" {
         if let Some(ran) = ran {
             keep_stopped(shared, &alias, &name, ran, turn).await;

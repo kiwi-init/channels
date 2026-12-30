@@ -620,12 +620,12 @@ pub fn keep_in(c: &mut config::Config, alias: &str, relay: &str, room: &str, j: 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const ROOM: &str = "0123456789abcdef0123456789abcdef";
+    pub(crate) const ROOM: &str = "0123456789abcdef0123456789abcdef";
 
     #[test]
     fn a_key_file_with_another_name_or_no_key_is_neither_used_nor_replaced() {
@@ -662,7 +662,7 @@ mod tests {
 
     /// A relay stand-in: `/info` for `owner`, `/requests` answered by an owner that checks
     /// the invite nonce, shows its half of the code, then lets the joiner in once it reveals.
-    async fn relay(
+    pub(crate) async fn relay(
         owner: Identity,
         key: String,
         nonce: String,

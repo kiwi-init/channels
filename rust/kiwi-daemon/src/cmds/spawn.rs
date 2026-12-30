@@ -382,9 +382,14 @@ struct SpawnTask {
     log_path: PathBuf,
     caller_env: Env,
     gate: Option<crate::remote::Gate>,
+    called_off: crate::seat_turns::CalledOff,
 }
 
 async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
+    if task.called_off.is_set() {
+        append_log(&task.log_path, "not started: stopped while it was joining");
+        return false;
+    }
     let Some(gate) = &task.gate else {
         return true;
     };
@@ -413,6 +418,19 @@ fn forget_key(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Ide
     if let Some(tree) = &task.worktree {
         let root = crate::paths::agents_dir(&shared.home);
         crate::worktree::remove(tree, &root, &shared.folders_in_use());
+    }
+}
+
+fn undo(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+    forget_key(shared, task, made);
+    if task.gate.is_some() {
+        crate::remote::not_started(shared, &task.room_id, &task.handle);
+    }
+}
+
+fn undo_remote(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+    if task.gate.is_some() {
+        undo(shared, task, made);
     }
 }
 
@@ -732,14 +750,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(j) => j,
         Err(e) => {
             append_log(&task.log_path, &format!("join failed: {e}"));
-            if task.gate.is_some() {
-                forget_key(&shared, &task, &made);
-            }
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
     if !still_allowed(&shared, &task).await {
-        return forget_key(&shared, &task, &made);
+        return undo(&shared, &task, &made);
     }
 
     let mut probe = crate::session::history::Access::from_channel(
@@ -770,11 +785,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(Ok(alias)) => alias,
         Ok(Err(e)) => {
             append_log(&task.log_path, &e);
-            return;
+            return undo_remote(&shared, &task, &made);
         }
         Err(e) => {
             append_log(&task.log_path, &format!("couldn't keep the channel ({e})"));
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
     shared
@@ -792,7 +807,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(t) => t,
         Err(e) => {
             append_log(&task.log_path, &e);
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
     let started = crate::hooks::procs::start_off_thread(std::process::id());
@@ -803,7 +818,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                 &task.log_path,
                 &format!("couldn't read this daemon's start time ({e})"),
             );
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
     let turn = shared.turns.start(&alias, &task.handle);
@@ -822,7 +837,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     if let Err(e) = bound {
         shared.turns.settled(&alias, &task.handle, turn);
         append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
-        return;
+        return undo_remote(&shared, &task, &made);
     }
     append_log(
         &task.log_path,
@@ -831,6 +846,9 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     shared.turns.if_last(&alias, &task.handle, turn, || {
         write_runner_entry(&shared.home, &alias, &task);
     });
+    if task.gate.is_some() {
+        crate::remote::joined(&shared, &task.room_id, &task.handle);
+    }
 
     let still = || shared.turns.is_last(&alias, &task.handle, turn);
     let mut uncleared = joined.resumed.then_some(super::run::Uncleared::UNREAD);
@@ -953,7 +971,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     if !still_allowed(&shared, &task).await {
         shared.turns.if_last(&alias, &task.handle, turn, || {
             super::run::forget_runner(&shared.home, &alias, &task.handle);
-            forget_key(&shared, &task, &made);
+            undo(&shared, &task, &made);
         });
         shared.turns.settled(&alias, &task.handle, turn);
         super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
@@ -1104,6 +1122,7 @@ async fn from_app(
 
     let task = SpawnTask {
         code: code.to_string(),
+        called_off: shared.joining.begin(&jc.room_id, &handle),
         room_id: jc.room_id,
         owner_fp: jc.owner_fp,
         relay,
@@ -1549,6 +1568,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
+        called_off: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
     wait_joined(shared, c, &seat, &handle_wait, lines, data).await
@@ -1847,6 +1867,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
+        called_off: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -2607,6 +2628,7 @@ mod tests {
             log_path: home.join("fox.log"),
             caller_env: Env::new(),
             gate: None,
+            called_off: Default::default(),
         }
     }
 

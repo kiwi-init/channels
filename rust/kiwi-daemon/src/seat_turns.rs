@@ -2,7 +2,8 @@
 //! while (its host's facts, the relay), so a start gives way to a stop that came after it.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Turn(u64);
@@ -101,9 +102,65 @@ impl SeatTurns {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct CalledOff(Arc<AtomicBool>);
+
+impl CalledOff {
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Joining(Mutex<BTreeMap<(String, String), Starts>>);
+
+type Starts = Vec<Weak<AtomicBool>>;
+
+impl Joining {
+    pub(crate) fn begin(&self, room: &str, name: &str) -> CalledOff {
+        let start = CalledOff::default();
+        let mut all = self.0.lock().unwrap();
+        all.retain(|_, starts| {
+            starts.retain(|s| s.strong_count() > 0);
+            !starts.is_empty()
+        });
+        all.entry((room.to_string(), name.to_string()))
+            .or_default()
+            .push(Arc::downgrade(&start.0));
+        start
+    }
+
+    pub(crate) fn call_off(&self, room: &str, name: &str) -> bool {
+        let all = self.0.lock().unwrap();
+        let starts = all.get(&(room.to_string(), name.to_string()));
+        let mut any = false;
+        for start in starts.into_iter().flatten().filter_map(Weak::upgrade) {
+            start.store(true, Ordering::SeqCst);
+            any = true;
+        }
+        any
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_calls_off_only_the_starts_under_way_for_that_seat() {
+        let joining = Joining::default();
+        let (fox, twin) = (joining.begin("r1", "fox"), joining.begin("r1", "fox"));
+        let other = joining.begin("r2", "fox");
+        assert!(joining.call_off("r1", "fox"));
+        assert_eq!(
+            (fox.is_set(), twin.is_set(), other.is_set()),
+            (true, true, false)
+        );
+        let later = joining.begin("r1", "fox");
+        assert!(!later.is_set());
+        drop((fox, twin, later));
+        assert!(!joining.call_off("r1", "fox"));
+    }
 
     #[test]
     fn a_start_gives_way_to_a_stop_that_came_after_it() {

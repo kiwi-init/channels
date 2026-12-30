@@ -125,6 +125,7 @@ impl Seat {
             log_path: tmp.path().join("fox.log"),
             caller_env: Env::new(),
             gate: None,
+            called_off: Default::default(),
         };
         let d = Daemon::start(&home, Plugins::default()).await.unwrap();
         let seat = Seat {
@@ -228,4 +229,92 @@ async fn a_stop_after_such_a_rejoin_keeps_its_own_note() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(seat.note().await, Some(new));
     seat.close().await;
+}
+
+async fn stopped_while_joining(kept_before: bool) {
+    use crate::session::join::tests::{ROOM, relay};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let bin = tmp.path().join("claude");
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let key_file = j::identity_path(&home, ROOM, "fork-1");
+    if kept_before {
+        j::save_identity(&home, ROOM, &Identity::generate("fork-1")).unwrap();
+    }
+
+    let owner = Identity::generate("owner");
+    let channel_key = kiwi_proto::crypto::new_channel_key();
+    let name = Some("fork-1");
+    let invite =
+        crate::invite::mint_invite(&owner, ROOM, name, Some("Fork"), None, now_ms()).unwrap();
+    let nonce = j::peek_invite(&invite).unwrap().nonce;
+    let (url, seen) = relay(owner.clone(), channel_key, nonce).await;
+    let code = kiwi_proto::crypto::encode_join_code(&kiwi_proto::crypto::JoinCode {
+        room_id: ROOM.into(),
+        owner_fp: crate::session::info::owner_fingerprint(&owner.pk).unwrap(),
+    })
+    .unwrap();
+    let asks = |path: &[&str], args: Value| CmdParams {
+        path: path.iter().map(|p| p.to_string()).collect(),
+        args: args.as_object().cloned().unwrap(),
+        env: serde_json::from_value(json!({ "PATH": tmp.path() })).unwrap(),
+        cwd: tmp.path().to_path_buf(),
+        json: true,
+        ..CmdParams::default()
+    };
+
+    let d = Daemon::start(&home, Plugins::default()).await.unwrap();
+    let start = json!({
+        "code": code, "as": "fork-1", "folder": tmp.path(), "invite": invite,
+        "harness": "claude", "relay": url,
+    });
+    let said = from_app(&d.shared, &asks(&["agent", "spawn"], start), &code, None).await;
+    let log = PathBuf::from(said.unwrap()["data"]["place"].as_str().unwrap());
+    let until = async |done: &dyn Fn() -> bool| {
+        let wait = async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), wait)
+            .await
+            .expect("it gets there");
+    };
+    until(&|| {
+        let seen = seen.lock().unwrap();
+        seen.iter().any(|l| l.starts_with("POST"))
+    })
+    .await;
+
+    let stop = asks(
+        &["run"],
+        json!({ "stop": true, "code": code, "as": "fork-1" }),
+    );
+    let said = Box::pin(crate::cmds::run::cmd(&d.shared, &stop)).await;
+    assert_eq!(said.unwrap()["data"]["stopped"], "stopped");
+
+    until(&|| std::fs::read_to_string(&log).is_ok_and(|l| l.contains("not started"))).await;
+    until(&|| !d.shared.joining.call_off(ROOM, "fork-1")).await;
+    assert!(d.shared.agents.lock().unwrap().is_empty());
+    assert!(!home.join("agents/runners.json").exists());
+    assert_eq!(key_file.exists(), kept_before);
+    assert!(
+        Box::pin(crate::cmds::run::cmd(&d.shared, &stop))
+            .await
+            .is_err()
+    );
+    d.shared.stop();
+    d.wait().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stop_while_the_agent_is_still_joining_calls_the_start_off() {
+    stopped_while_joining(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_start_called_off_leaves_a_key_that_was_there_before_it() {
+    stopped_while_joining(true).await;
 }

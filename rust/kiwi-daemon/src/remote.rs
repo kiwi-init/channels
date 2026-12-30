@@ -19,6 +19,7 @@ const RECEIPTS: &str = "remote-starts";
 const NONCES: &str = "remote-invites";
 const FOLDERS: &str = "remote-folders";
 const LED: &str = "remote-led";
+const JOINING: &str = "remote-joining";
 pub(crate) const COMPUTER_VERBS: [&str; 3] = ["places", "start", "stop"];
 const RECEIPT_KEEP_MS: i64 = 30 * 24 * 60 * 60_000;
 const START_FRESH_MS: i64 = 60_000;
@@ -128,19 +129,56 @@ async fn led_places(shared: &Arc<Shared>, room: &str) -> Value {
 }
 
 fn led_open(shared: &Shared, room: &str, handle: &str) -> bool {
-    let row = shared.store.doc(LED, &led_key(room, handle)).ok().flatten();
+    let row = shared
+        .store
+        .doc(LED, &seat_key(room, handle))
+        .ok()
+        .flatten();
     row.is_some_and(|r| r.get("ended").is_none())
 }
 
-fn led_key(room: &str, handle: &str) -> String {
+fn seat_key(room: &str, handle: &str) -> String {
     format!("{room}/{}", handle.to_lowercase())
+}
+
+pub(crate) fn joined(shared: &Shared, room: &str, handle: &str) {
+    let _ = shared.store.drop_doc(JOINING, &seat_key(room, handle));
+}
+
+pub(crate) fn not_started(shared: &Shared, room: &str, handle: &str) {
+    joined(shared, room, handle);
+    if led_open(shared, room, handle) {
+        let _ = shared.store.drop_doc(LED, &seat_key(room, handle));
+    }
+}
+
+pub(crate) fn forget_unfinished(shared: &Shared) {
+    for key in shared.store.doc_keys(JOINING).unwrap_or_default() {
+        let who = shared.store.doc(JOINING, &key).ok().flatten();
+        let text = |k: &str| who.as_ref()?.get(k)?.as_str();
+        let (Some(room), Some(handle)) = (text("room"), text("handle")) else {
+            let _ = shared.store.drop_doc(JOINING, &key);
+            continue;
+        };
+        if cmds::run::has_runner(&shared.home, room, handle) {
+            joined(shared, room, handle);
+            continue;
+        }
+        let keys = crate::keys::ProtoKeys {
+            home: shared.home.clone(),
+        };
+        if let Some(id) = keys.identity(room, handle) {
+            crate::session::join::drop_made(&shared.home, room, &id);
+        }
+        not_started(shared, room, handle);
+    }
 }
 
 async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -> Value {
     let Some(handle) = args.get("handle").and_then(Value::as_str) else {
         return no("bad-args");
     };
-    let key = led_key(room, handle);
+    let key = seat_key(room, handle);
     let Ok(row) = shared.store.doc(LED, &key) else {
         return no("failed");
     };
@@ -536,7 +574,12 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         .put_receipt(NONCES, &go.nonce, &json!({ "at": now, "id": ask.id }))
         .and_then(|()| shared.store.put_receipt(RECEIPTS, &ask.id, &began))
         .and_then(|()| {
-            let key = led_key(&go.room, &go.handle);
+            let who = json!({ "room": go.room, "handle": go.handle });
+            let key = seat_key(&go.room, &go.handle);
+            shared.store.put_receipt(JOINING, &key, &who)
+        })
+        .and_then(|()| {
+            let key = seat_key(&go.room, &go.handle);
             match &led {
                 Some(led) => {
                     let by = json!({ "at": now, "lead": led.lead, "by": ask.signer });
@@ -560,7 +603,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         }
         Err(e) => {
             crate::log(format!("a start asked by another computer failed: {e}"));
-            let _ = shared.store.drop_doc(LED, &led_key(&go.room, &go.handle));
+            not_started(shared, &go.room, &go.handle);
             no("failed")
         }
     };
@@ -598,7 +641,7 @@ async fn ready(
     if gate.led()
         && shared
             .store
-            .doc(LED, &led_key(&go.room, &go.handle))
+            .doc(LED, &seat_key(&go.room, &go.handle))
             .map_err(|_| "failed")?
             .is_some()
     {
