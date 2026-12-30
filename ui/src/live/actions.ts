@@ -395,7 +395,10 @@ export function makeActions(): Actions {
     },
     bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
     deleteUnmade: async (code) => (await tried(t("live.actions.delete.failed"), () => deleteUnmade(code).then(() => true))) ?? false,
-    finishCreating: async () => void (await tried(t("live.actions.finish.failed"), finishCreating)),
+    finishCreating: async (code) => {
+      await tried(t("live.actions.finish.failed"), finishCreating)
+      return code !== undefined && !!loadMember(code)
+    },
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),

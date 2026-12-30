@@ -1,0 +1,1026 @@
+{
+ "note": "Bases saved by the TypeScript core at b8a1fa107, under fold rules 37. Do not regenerate with a newer core.",
+ "now": 1760003600000,
+ "roster": [
+  {
+   "name": "jow",
+   "pk": "pk-jow",
+   "owner": true,
+   "at": 0,
+   "active": true,
+   "kind": "human"
+  },
+  {
+   "name": "lead",
+   "pk": "pk-lead",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent",
+   "role": "lead"
+  },
+  {
+   "name": "spare",
+   "pk": "pk-spare",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  },
+  {
+   "name": "zed",
+   "pk": "pk-zed",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  },
+  {
+   "name": "ann",
+   "pk": "pk-ann",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  }
+ ],
+ "cases": [
+  {
+   "name": "a landing task closed without naming its step, base saved before it",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000001000,
+     "rts": 1760000001000,
+     "ops": 38,
+     "ev": {
+      "op": "numbered.set",
+      "on": true
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000002000,
+     "rts": 1760000002000,
+     "ops": 38,
+     "ev": {
+      "op": "task.add",
+      "title": "work",
+      "owner": "ann",
+      "review": "spare",
+      "steps": [
+       {
+        "words": "merge",
+        "by": "spare"
+       },
+       {
+        "words": "release",
+        "by": "spare"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000003000,
+     "rts": 1760000003000,
+     "ops": 38,
+     "ev": {
+      "op": "task.hold",
+      "task": 2,
+      "on": 2,
+      "hold": "hold-ann",
+      "place": {
+       "computer": "laptop",
+       "path": "/w/ann",
+       "branch": null,
+       "head": "1111111111111111111111111111111111111111"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000004000,
+     "rts": 1760000004000,
+     "ops": 38,
+     "ev": {
+      "op": "task.update",
+      "task": 2,
+      "state": "review",
+      "at": "1111111111111111111111111111111111111111",
+      "on": 3
+     }
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000005000,
+     "rts": 1760000005000,
+     "ops": 38,
+     "ev": {
+      "op": "task.update",
+      "task": 2,
+      "state": "done",
+      "verdict": "approved",
+      "round": 1,
+      "at": "1111111111111111111111111111111111111111",
+      "seen": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6",
+     "seq": 6,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000006000,
+     "rts": 1760000006000,
+     "ops": 38,
+     "ev": {
+      "op": "task.update",
+      "task": 2,
+      "state": "done",
+      "close": "not needed",
+      "seen": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m7",
+     "seq": 7,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "msg",
+     "body": "next",
+     "ts": 1760000007000,
+     "rts": 1760000007000,
+     "ops": 38
+    }
+   ],
+   "base": {
+    "n": 5,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1760000001000,
+      "messages": 1,
+      "ops": {
+       "pk-jow": 38
+      }
+     },
+     {
+      "name": "lead",
+      "role": "lead",
+      "lastSeen": 1760000002000,
+      "messages": 1,
+      "ops": {
+       "pk-lead": 38
+      }
+     },
+     {
+      "name": "spare",
+      "lastSeen": 1760000005000,
+      "messages": 1,
+      "ops": {
+       "pk-spare": 38
+      }
+     },
+     {
+      "name": "zed",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "ann",
+      "lastSeen": 1760000004000,
+      "messages": 2,
+      "ops": {
+       "pk-ann": 38
+      }
+     }
+    ],
+    "lead": "lead",
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "numbered": 1,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-lead",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-spare",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-zed",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-ann",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 2,
+      "title": "work",
+      "state": "landing",
+      "owner": "ann",
+      "createdBy": "lead",
+      "createdAt": 1760000002000,
+      "createdRts": 1760000002000,
+      "updatedAt": 1760000005000,
+      "notes": [],
+      "review": "spare",
+      "workedBy": [
+       "ann"
+      ],
+      "rounds": [
+       {
+        "n": 1,
+        "at": "1111111111111111111111111111111111111111",
+        "by": "ann",
+        "seq": 4,
+        "ts": 1760000004000,
+        "rts": 1760000004000,
+        "result": {
+         "kind": "approved",
+         "by": "spare",
+         "seq": 5,
+         "ts": 1760000005000,
+         "rts": 1760000005000
+        }
+       }
+      ],
+      "stepCount": 2,
+      "steps": [
+       {
+        "id": "s1",
+        "words": "merge",
+        "by": "spare",
+        "progress": {
+         "kind": "open"
+        }
+       },
+       {
+        "id": "s2",
+        "words": "release",
+        "by": "spare",
+        "progress": {
+         "kind": "open"
+        }
+       }
+      ],
+      "assigned": {
+       "seq": 3,
+       "since": 2,
+       "hold": "hold-ann",
+       "place": {
+        "computer": "laptop",
+        "path": "/w/ann",
+        "branch": null,
+        "head": "1111111111111111111111111111111111111111"
+       }
+      },
+      "approvedBy": "spare",
+      "clock": {
+       "key": "spare|land|s1|",
+       "seq": 5,
+       "at": 1760000005000
+      },
+      "touched": {
+       "ann": 1760000004000
+      }
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [],
+    "authors": {
+     "names": [],
+     "runs": []
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ],
+     [
+      5,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1760000001000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1760000002000,
+      1
+     ],
+     [
+      "m3",
+      3,
+      1760000003000,
+      2
+     ],
+     [
+      "m4",
+      4,
+      1760000004000,
+      2
+     ],
+     [
+      "m5",
+      5,
+      1760000005000,
+      3
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-lead",
+     "pk-ann",
+     "pk-spare"
+    ],
+    "sentFloors": [],
+    "hw": 1760000005000,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [],
+    "specs": [],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [],
+    "threadPeople": [],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     }
+    ],
+    "secret": [],
+    "roomOf": [],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ],
+     [
+      5,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 37
+   }
+  },
+  {
+   "name": "a landing task closed without naming its step, base saved after it",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000001000,
+     "rts": 1760000001000,
+     "ops": 38,
+     "ev": {
+      "op": "numbered.set",
+      "on": true
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000002000,
+     "rts": 1760000002000,
+     "ops": 38,
+     "ev": {
+      "op": "task.add",
+      "title": "work",
+      "owner": "ann",
+      "review": "spare",
+      "steps": [
+       {
+        "words": "merge",
+        "by": "spare"
+       },
+       {
+        "words": "release",
+        "by": "spare"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000003000,
+     "rts": 1760000003000,
+     "ops": 38,
+     "ev": {
+      "op": "task.hold",
+      "task": 2,
+      "on": 2,
+      "hold": "hold-ann",
+      "place": {
+       "computer": "laptop",
+       "path": "/w/ann",
+       "branch": null,
+       "head": "1111111111111111111111111111111111111111"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000004000,
+     "rts": 1760000004000,
+     "ops": 38,
+     "ev": {
+      "op": "task.update",
+      "task": 2,
+      "state": "review",
+      "at": "1111111111111111111111111111111111111111",
+      "on": 3
+     }
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000005000,
+     "rts": 1760000005000,
+     "ops": 38,
+     "ev": {
+      "op": "task.update",
+      "task": 2,
+      "state": "done",
+      "verdict": "approved",
+      "round": 1,
+      "at": "1111111111111111111111111111111111111111",
+      "seen": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6",
+     "seq": 6,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000006000,
+     "rts": 1760000006000,
+     "ops": 38,
+     "ev": {
+      "op": "task.update",
+      "task": 2,
+      "state": "done",
+      "close": "not needed",
+      "seen": 2
+     }
+    },
+    {
+     "v": 1,
+     "id": "m7",
+     "seq": 7,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "msg",
+     "body": "next",
+     "ts": 1760000007000,
+     "rts": 1760000007000,
+     "ops": 38
+    }
+   ],
+   "base": {
+    "n": 6,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1760000006000,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 38
+      }
+     },
+     {
+      "name": "lead",
+      "role": "lead",
+      "lastSeen": 1760000002000,
+      "messages": 1,
+      "ops": {
+       "pk-lead": 38
+      }
+     },
+     {
+      "name": "spare",
+      "lastSeen": 1760000005000,
+      "messages": 1,
+      "ops": {
+       "pk-spare": 38
+      }
+     },
+     {
+      "name": "zed",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "ann",
+      "lastSeen": 1760000004000,
+      "messages": 2,
+      "ops": {
+       "pk-ann": 38
+      }
+     }
+    ],
+    "lead": "lead",
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "numbered": 1,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-lead",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-spare",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-zed",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-ann",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 2,
+      "title": "work",
+      "state": "done",
+      "owner": "ann",
+      "createdBy": "lead",
+      "createdAt": 1760000002000,
+      "createdRts": 1760000002000,
+      "updatedAt": 1760000006000,
+      "notes": [
+       {
+        "seq": 6,
+        "by": "jow",
+        "ts": 1760000006000,
+        "text": "not needed"
+       }
+      ],
+      "review": "spare",
+      "workedBy": [
+       "ann"
+      ],
+      "rounds": [
+       {
+        "n": 1,
+        "at": "1111111111111111111111111111111111111111",
+        "by": "ann",
+        "seq": 4,
+        "ts": 1760000004000,
+        "rts": 1760000004000,
+        "result": {
+         "kind": "approved",
+         "by": "spare",
+         "seq": 5,
+         "ts": 1760000005000,
+         "rts": 1760000005000
+        }
+       }
+      ],
+      "stepCount": 2,
+      "steps": [
+       {
+        "id": "s1",
+        "words": "merge",
+        "by": "spare",
+        "progress": {
+         "kind": "open"
+        }
+       },
+       {
+        "id": "s2",
+        "words": "release",
+        "by": "spare",
+        "progress": {
+         "kind": "open"
+        }
+       }
+      ],
+      "assigned": {
+       "seq": 3,
+       "since": 2,
+       "hold": "hold-ann",
+       "place": {
+        "computer": "laptop",
+        "path": "/w/ann",
+        "branch": null,
+        "head": "1111111111111111111111111111111111111111"
+       }
+      },
+      "approvedBy": "spare",
+      "closedWith": "not needed",
+      "closedSeq": 6,
+      "touched": {
+       "ann": 1760000004000
+      }
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [],
+    "authors": {
+     "names": [],
+     "runs": []
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ],
+     [
+      5,
+      "verified"
+     ],
+     [
+      6,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1760000001000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1760000002000,
+      1
+     ],
+     [
+      "m3",
+      3,
+      1760000003000,
+      2
+     ],
+     [
+      "m4",
+      4,
+      1760000004000,
+      2
+     ],
+     [
+      "m5",
+      5,
+      1760000005000,
+      3
+     ],
+     [
+      "m6",
+      6,
+      1760000006000,
+      0
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-lead",
+     "pk-ann",
+     "pk-spare"
+    ],
+    "sentFloors": [],
+    "hw": 1760000006000,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [],
+    "specs": [],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [],
+    "threadPeople": [],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     }
+    ],
+    "secret": [],
+    "roomOf": [],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ],
+     [
+      5,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ],
+     [
+      6,
+      {
+       "kind": "task",
+       "task": 2
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 37
+   }
+  }
+ ]
+}

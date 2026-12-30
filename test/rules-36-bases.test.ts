@@ -5,8 +5,11 @@ import { FOLD_RULES, olderRules, type Message } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { stepById } from "@kiwi/core/steps.ts";
 import saved from "../rust/kiwi-core/vectors/rules_36_bases.json";
+import saved37 from "../rust/kiwi-core/vectors/rules_37_bases.json";
 
-const { now, roster, cases } = saved as unknown as { now: number; roster: Roster; cases: { name: string; messages: Message[]; base: FoldBase }[] };
+type Saved = { now: number; roster: Roster; cases: { name: string; messages: Message[]; base: FoldBase }[] };
+const { now, roster, cases: cases36 } = saved as unknown as Saved;
+const cases = [...cases36, ...(saved37 as unknown as Saved).cases];
 const named = (name: string) => cases.find((c) => c.name === name)!;
 
 function folded(name: string) {
@@ -36,7 +39,7 @@ describe("a base the rules-36 core saved (#3536)", () => {
     expect(stepById(older.tasks.get(3)!, "s1")!.progress.kind).toBe("ended");
     expect([older, own].map((s) => [...s.tasks.values()])).toEqual([[...whole.tasks.values()], [...whole.tasks.values()]]);
     expect(older.github.runs).toEqual(whole.github.runs);
-    expect([next.rules, olderRules(next), FOLD_RULES]).toEqual([36, true, 37]);
+    expect([next.rules, olderRules(next), FOLD_RULES]).toEqual([36, true, 38]);
   });
 
   test("an answer whose question lost its room there shows only its number; a base of today keeps the room", () => {
@@ -86,5 +89,18 @@ describe("a base the rules-36 core saved (#3536)", () => {
         }
       }
     }
+  });
+});
+
+describe("a base the rules-37 core saved", () => {
+  test("a landing closed without its step, which 37 accepted: refused from the whole log and from a base before it, kept by a base after it until the log is read again", () => {
+    const before = folded("a landing task closed without naming its step, base saved before it");
+    const after = folded("a landing task closed without naming its step, base saved after it");
+    for (const s of [before.whole, before.older, before.own, after.whole, after.own]) {
+      expect(s.tasks.get(2)!.state).toBe("landing");
+    }
+    for (const s of [before.whole, before.older, before.own, after.whole]) expect(s.rejected.get(6)).toContain("this command names no step");
+    expect(after.older.tasks.get(2)).toMatchObject({ state: "done", closedWith: "not needed" });
+    expect([after.next.rules, olderRules(after.next)]).toEqual([37, true]);
   });
 });

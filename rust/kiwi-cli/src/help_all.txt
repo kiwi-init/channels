@@ -171,6 +171,7 @@ Agents
                                                  reason, a run it waits on with who is behind it, or a question whose
                                                  first option ends it; the word merge ends when the PR merges
      task landed T7 [--step ID] [--link URL] ["note"]   the current step is done (its mover, the lead or a person);
+                                                 without --step an agent ends the step it was last shown;
                                                  a retry names the same --step, so it never ends the next one
      task steps T7 [add "words" | remove ID | move ID [--before ID] | by ID NAME | skip ID "why" | wait ID 24h "why" | hold ID "why" | unhold ID | run ID RUN]
                                                  its steps with their ids; the lead or a person changes them, and that

@@ -1,4 +1,5 @@
 import type { Event } from "../protocol.ts";
+import { currentStep, stepText, type LandingStep } from "../steps.ts";
 import type { TaskPlace } from "../task-place.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
 import { openRound, revisedOut, taskId } from "./tasks.ts";
@@ -57,8 +58,24 @@ function decisionRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent
   return `${withWhom(numbered, task)}${round}: nothing changed, look at it again and decide`;
 }
 
-export function holderRefusal(numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
-  if (numbered === null) return null;
+export const landingStep = (task: Frozen<Task>): Frozen<LandingStep> | undefined => (task.state === "landing" ? currentStep(task) : undefined);
+
+function stepRefusal(task: Frozen<Task>, ev: NumberedEvent): string | null {
+  if (ev.op !== "task.delete" && !(ev.op === "task.update" && (ev.state === "done" || ev.state === "cancelled"))) return null;
+  const open = landingStep(task);
+  if (ev.step === open?.id) return null;
+  const id = taskId(task.id);
+  if (!open) return `${id} was at step ${ev.step} and has no step open now: nothing changed, look at it again and decide`;
+  const now = `${id} is at step ${stepText(open)} now`;
+  return ev.step === undefined
+    ? `${now}, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back`
+    : `${now}, not at ${ev.step}: nothing changed, look at it again and decide`;
+}
+
+export const holderRefusal = (numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null =>
+  numbered === null ? null : (assignmentRefusal(numbered, task, ev, from) ?? stepRefusal(task, ev));
+
+function assignmentRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
   if (from.person) return decisionRefusal(numbered, task, ev);
   if (ev.op === "task.update" && ev.note !== undefined && only(ev, NOTE_FIELDS)) return null;
   const current = assignmentOf(numbered, task);

@@ -9,7 +9,6 @@ import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
-import { useStillHere } from "~/kit/still-here"
 import { announce } from "~/kit/toasts"
 import { CommandBox, useJoinCommand } from "~/modals/add-agent"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
@@ -20,6 +19,7 @@ import { notePlace } from "~/live/remote-places"
 import { harnessesOn, lookAt, RemoteFolder, subscribeLooks, useOthers } from "~/v2/remote-folder"
 import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
+import { useMaking, type Half } from "~/v2/make-channel"
 import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { firstAsks, holdFirstAsk, mark, setStartCard, starts, useStartCard, type StartCardState } from "~/v2/first-ask"
@@ -261,11 +261,22 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   )
 }
 
+function halfWords({ at, relay }: Half, name: string, asked: boolean): string {
+  if (at === "made") return t("v2.new.half.made", { name })
+  if (at === "missing") return t("v2.new.half.missing", { name, relay })
+  return asked ? t("v2.new.half.still", { relay }) : t("v2.new.half.waiting", { name, relay })
+}
+
 let keptName = ""
+
+function dropKept(name: string): void {
+  if (keptName === name) keptName = ""
+}
 
 export function NewProjectSheet() {
   const go = useGo()
   const actions = useActions()
+  const { app } = useApp()
   const [name, setName] = useState(() => keptName)
   const [typed, setTyped] = useState(() => !!keptName)
   const [filled, setFilled] = useState("")
@@ -277,32 +288,31 @@ export function NewProjectSheet() {
     setName(auto)
     setFilled(auto)
   }
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<string | null>(null)
-  const here = useStillHere()
-  const close = () => !busy && go({ to: "dialog", dialog: null })
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
-  useEscape(true, close, { modal: true })
   const title = name.trim()
   const kits = useKits(pick)
-  const ready = !!title && pickReady(pick) && !busy
-  const create = async () => {
-    if (!ready) return
-    setFailed(null)
-    setBusy(true)
-    try {
-      const code = await actions.newChannel(title)
-      if (keptName === name) keptName = ""
+  const { busy, failed, half, offered, asked, create, submit, here } = useMaking({
+    title,
+    picks: JSON.stringify(pick),
+    ready: !!title && pickReady(pick),
+    app,
+    actions,
+    enter: (code) => {
+      dropKept(name)
       if (here.current) go({ to: "channel", code })
       else announce(t("v2.new.made", { name: title }))
       if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
       else keepPick(pick)
-    } catch (err) {
-      if (!here.current) return announce(t("v2.new.not.made", { name: title, why: plainWhy(err) }), "error")
-      setBusy(false)
-      setFailed(plainWhy(err))
-    }
+    },
+  })
+  const ready = !!title && pickReady(pick) && !busy
+  const close = () => !busy && go({ to: "dialog", dialog: null })
+  useEscape(true, close, { modal: true })
+  const goLabel = () => {
+    if (busy) return t(busy === "making" ? "v2.new.making" : "v2.new.half.finishing")
+    if (!offered) return t("v2.new.create")
+    return t(offered.at === "made" ? "v2.new.half.open" : "v2.new.half.finish")
   }
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, close, !name.trim())}>
@@ -311,7 +321,7 @@ export function NewProjectSheet() {
           className="v2-new-form"
           onSubmit={(e) => {
             e.preventDefault()
-            void create()
+            void submit()
           }}
         >
           <div className="v2-new-head">
@@ -340,12 +350,23 @@ export function NewProjectSheet() {
           </label>
           <CoordinatorFields pick={pick} set={set} />
           {failed && <p className="v2-new-failed">{failed}</p>}
+          {half && (
+            <p className="v2-new-note" role="status">
+              {halfWords(half, title, asked)}
+            </p>
+          )}
           <footer className="v2-new-foot">
-            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
-              {t("v2.new.join.instead")}
-            </button>
+            {offered ? (
+              <button type="button" className="v2-new-quiet" disabled={!ready} onClick={() => void create()}>
+                {t("v2.new.half.another")}
+              </button>
+            ) : (
+              <button type="button" className="v2-new-quiet" disabled={!!busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
+                {t("v2.new.join.instead")}
+              </button>
+            )}
             <button type="submit" className="v2-new-go" disabled={!ready}>
-              {busy ? t("v2.new.making") : t("v2.new.create")}
+              {goLabel()}
             </button>
           </footer>
         </form>

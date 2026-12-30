@@ -1691,7 +1691,7 @@ button.v2-step-line:hover,
 
 .v2-sheet {
   display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr);
+  grid-template-columns: 15rem minmax(0, 1fr);
   width: min(50rem, calc(100vw - 32px));
   height: min(38rem, calc(100vh - 64px));
   border-radius: var(--r-win);
@@ -5717,10 +5717,6 @@ button.v2-step-line:hover,
 .v2-scrim.is-previewing {
   background: transparent;
   transition: background var(--quick);
-}
-
-.v2-sheet {
-  grid-template-columns: 15rem minmax(0, 1fr);
 }
 
 .v2-sheet-detail {
