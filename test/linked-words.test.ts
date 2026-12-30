@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
+import { REENTRY_MAX, reentryText } from "@kiwi/core/reentry.ts";
+import { AgentSession, runAgent } from "../src/agent.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
 import { daemonSock, stopDaemon } from "../src/daemon.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -26,6 +28,7 @@ let server: ReturnType<typeof startRelay> | undefined;
 let owner: Channel;
 let me: Identity;
 let ids: Identity[];
+let code: string;
 
 const pick = (id: Identity | undefined) => {
   if (!id?.xpk) throw new Error("no exchange key");
@@ -44,6 +47,7 @@ beforeAll(async () => {
     ids.map((id) => ({ ...id, info: { name: id.name } })),
   );
   owner = new Channel(made.access, relay, me);
+  code = made.code;
   await owner.send("", { ev: { op: "role.set", member: "lead", role: "Lead" } });
   const seats = await Promise.all(ids.map(async (id) => [id.name, { ...(await Channel.resume(relay, made.code, id)), relay, code: made.code, as: id.name }] as const));
   saveConfig({ channels: Object.fromEntries(seats) });
@@ -59,6 +63,14 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true });
   rmSync(dataDir, { recursive: true, force: true });
 });
+
+async function opening(name: string): Promise<string> {
+  const id = ids.find((i) => i.name === name);
+  if (!id) throw new Error(`no seat ${name}`);
+  const session = new AgentSession(name, { ...owner.access, relay: owner.relay, code }, id, () => {});
+  const { state, messages } = await runAgent(session.state());
+  return reentryText(state, name, Date.now(), REENTRY_MAX, "kiwi", await runAgent(session.startMessages(messages, state))) ?? "";
+}
 
 async function kiwi(as: string, ...args: string[]): Promise<{ out: string; err: string; code: number }> {
   const p = spawnOwned(kiwiCmd(["-c", as, "--as", as, ...args]), {
@@ -150,16 +162,17 @@ test("a private correction is read by the agent that can open it, and by nobody 
 
   const wake = await kiwi("finch", "listen", "--now", "--for-me");
   await stopDaemon(daemonSock(home)).catch(() => {});
-  const after = [
-    await kiwi("finch", "brief"),
-    await kiwi("finch", "task", "show", `T${task}`),
-    await kiwi("finch", "task", "start", `T${task}`),
-    await kiwi("finch", "task"),
-    await kiwi("finch", "log", "-n", "50"),
-  ];
+  const after = [await kiwi("finch", "task", "show", `T${task}`), await kiwi("finch", "task", "start", `T${task}`), await kiwi("finch", "task"), await kiwi("finch", "log", "-n", "50")];
   expect(wake.out).toContain(`#${letter} can't be opened here`);
-  expect(after[1]?.out).toContain(`#${letter} can't be opened here`);
-  expect([wake, ...after].filter((r) => /blue pot|party planning/.test(r.out + r.err))).toEqual([]);
+  expect(after[0]?.out).toContain(`#${letter} can't be opened here`);
+  const start = await opening("finch");
+  expect(start).toContain(`#${letter} can't be opened here`);
+  expect(
+    [wake, ...after]
+      .map((r) => r.out + r.err)
+      .concat(start)
+      .filter((text) => /blue pot|party planning/.test(text)),
+  ).toEqual([]);
   expect((await kiwi("wren", "task", "show", `T${task}`)).out).toContain(PRIVATE);
 });
 
@@ -199,18 +212,24 @@ test("a message of a members-only room reaches an owner outside it as a number, 
   await kiwi("lead", "task", "link", `T${task}`, String(under));
   const wake = await kiwi("finch", "listen", "--now", "--for-me");
   await stopDaemon(daemonSock(home)).catch(() => {});
-  const [show, start, request, brief, json, tasks] = [
+  const [show, start, request, json, tasks] = [
     await kiwi("finch", "task", "show", `T${task}`),
     await kiwi("finch", "task", "start", `T${task}`),
     await kiwi("finch", "task", "show", `T${asked}`),
-    await kiwi("finch", "brief"),
     await kiwi("finch", "task", "show", `T${task}`, "--json"),
     await kiwi("finch", "task"),
   ];
   for (const { out } of [wake, show, start]) for (const seq of [said, under]) expect(out).toContain(`linked #${seq} is from a room you are not in`);
   expect(request.out).toContain(`request #${said} is from a room you are not in`);
   expect(JSON.parse(json.out).words.later).toEqual([said, under].map((seq) => ({ kind: "outside", seq })));
-  expect([wake, show, start, request, brief, json, tasks].filter((r) => /blue pot|spare keys/.test(r.out + r.err))).toEqual([]);
+  const brief = await opening("finch");
+  for (const seq of [said, under]) expect(brief).toContain(`linked #${seq} is from a room you are not in`);
+  expect(
+    [wake, show, start, request, json, tasks]
+      .map((r) => r.out + r.err)
+      .concat(brief)
+      .filter((text) => /blue pot|spare keys/.test(text)),
+  ).toEqual([]);
 
   await owner.send("", { to: ["wren"], ev: { op: "task.update", task, owner: "wren" } });
   await kiwi("wren", "listen", "--now");
