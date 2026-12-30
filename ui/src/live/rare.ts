@@ -128,6 +128,7 @@ export async function approveSpec(code: string, ask: number, v: number): Promise
   const spec = run.state.specs.get(ask)
   if (!spec) throw new Error(t("live.rare.no.spec", { ask: String(ask) }))
   if (spec.v !== v) throw new Error(t("live.rare.spec.changed"))
+  if (spec.approved?.v === v) return
   await event(run, `approved the spec of #${ask}`, { op: "spec.approve", ask, v })
   announce(t("live.rare.approved"))
 }
@@ -192,6 +193,7 @@ export async function approveTask(code: string, id: number, approve: boolean, wh
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
+  if (approve && task.state === "done") return
   if (approve) await sends(run, approving(task), closedDigest(run.state, [...run.messages], task, { by: run.me }))
   else await sends(run, sendBackTask(task, why?.trim() || SENT.sentBack))
 }

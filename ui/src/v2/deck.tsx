@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import type { Draft } from "~/chat/composer"
+import type { Loan } from "~/chat/drafts"
 import { useReplying } from "~/chat/reply"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -67,7 +68,12 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   )
 }
 
-type Held = { ask: string; text: string; shown: string; until: number; typed: boolean }
+type Held = { ask: string; text: string; shown: string; until: number; loan?: Loan | undefined }
+
+export async function sendHeld({ ask, text, loan }: Pick<Held, "ask" | "text" | "loan">, open: boolean, answer: (ask: string, text: string) => Promise<boolean>): Promise<void> {
+  if (open && (await answer(ask, text))) loan?.gone()
+  else loan?.back()
+}
 
 function DecisionDeck({
   channel,
@@ -92,35 +98,34 @@ function DecisionDeck({
     sending.current = held
   }, [held])
   const code = channel.code
-  const answer = actions.answerQuestion
+  const { answerQuestion } = actions
+  const send = useCallback((now: Held) => void sendHeld(now, open.current.has(now.ask), (id, text) => answerQuestion(code, id, text)), [answerQuestion, code, open])
   useEffect(() => {
     if (!held) return
     const timer = window.setTimeout(() => {
       haptic("levelChange")
       sending.current = null
-      answer(code, held.ask, held.text)
+      send(held)
       setHeld(null)
     }, held.until - Date.now())
     return () => window.clearTimeout(timer)
-  }, [held, code, answer])
-  const back = draft.back
+  }, [held, send])
   useEffect(
     () => () => {
       const now = sending.current
       if (!now) return
       sending.current = null
-      if (open.current.has(now.ask)) answer(code, now.ask, now.text)
-      else if (now.typed) back(now.text)
+      send(now)
     },
-    [code, answer, open, back]
+    [send]
   )
-  const pick = (text: string, label: string, typed = false) => {
+  const pick = (text: string, label: string, loan?: Loan) => {
     haptic("generic")
-    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS, typed })
+    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS, loan })
   }
   const undo = () => {
     haptic("alignment")
-    if (held?.typed) back(held.text)
+    held?.loan?.back()
     setHeld(null)
   }
   const options = ask.options.map((o, i) => ({ raw: wordsRaw(o), ...optionParts(wordsPlain(o, channel.nicknames), i) }))
@@ -202,8 +207,7 @@ function DecisionDeck({
             disabled={busy}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`, true)
-              draft.clear()
+              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`, draft.lend())
             }}
           >
             <span className="v2-chip-label">{t("v2.decide.typed")}</span>

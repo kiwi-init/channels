@@ -885,7 +885,7 @@ export interface Actions {
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void
   answerPermission(code: string, id: string, allow: boolean): void
-  answerQuestion(code: string, id: string, text: string): void
+  answerQuestion(code: string, id: string, text: string): Promise<boolean>
   overrule(code: string, id: string, text: string): void
   answerStep(code: string, id: string, reply: StepReply): void
   answerJoin(code: string, id: string, letIn: boolean, choice?: JoinChoice): void

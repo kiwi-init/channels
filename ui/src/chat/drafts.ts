@@ -47,8 +47,11 @@ function newestThatFit(all: Iterable<[string, string]>): [string, string][] {
   return kept
 }
 
+export type Loan = { back: () => boolean; gone: () => void }
+
 class Kept extends Map<string, string> {
   private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly lent = new Set<{ key: string; text: string }>()
 
   constructor(
     private readonly on: Shelf | null,
@@ -81,6 +84,24 @@ class Kept extends Map<string, string> {
     return had
   }
 
+  lend(key: string): Loan {
+    const loan = { key, text: this.get(key) ?? "" }
+    this.lent.add(loan)
+    this.set(key, "")
+    const end = (): boolean => {
+      const had = this.lent.delete(loan)
+      if (had) this.soon()
+      return had
+    }
+    return { back: end, gone: () => void end() }
+  }
+
+  private withLent(): Map<string, string> {
+    const all = new Map<string, string>(this)
+    for (const { key, text } of this.lent) all.set(key, [text, all.get(key) ?? ""].filter((words) => words.trim()).join("\n\n"))
+    return all
+  }
+
   flush = (): void => {
     if (this.timer === null) return
     clearTimeout(this.timer)
@@ -94,7 +115,7 @@ class Kept extends Map<string, string> {
   private write(): void {
     this.timer = null
     if (!this.on) return
-    const kept = newestThatFit(this)
+    const kept = newestThatFit(this.withLent())
     try {
       if (kept.length) this.on.setItem(SAVED, JSON.stringify(Object.fromEntries(kept)))
       else this.on.removeItem(SAVED)
@@ -104,7 +125,7 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Map<string, string> & { flush: () => void }
+export type KeptDrafts = Map<string, string> & { flush: () => void; lend: (key: string) => Loan }
 
 export const keptDrafts = (on: Shelf | null, waitMs = WRITE_MS, before: Shelf | null = null): KeptDrafts => new Kept(on, waitMs, before)
 

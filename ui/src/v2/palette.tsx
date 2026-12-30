@@ -306,7 +306,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const last = own.at(-1)
   const answering = useAnswering()
   const away = new Set([...held.map((h) => h.id), ...answering])
-  const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
+  const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key) || leaving.has(item.key))
   const q = query.trim()
   const shownItems = q ? ranked(all, q) : all
   const search: PaletteItem | null =
@@ -329,23 +329,26 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   useEffect(() => {
     list.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" })
   }, [at])
+  const stay = (key: string) =>
+    setLeaving((was) => {
+      const next = new Map(was)
+      next.delete(key)
+      return next
+    })
   const answer = (item: PaletteItem, chip: number) => {
     const act = item.acts?.[chip]
     if (!act || leaving.has(item.key)) return
     haptic("generic")
     field.current?.focus()
     setLeaving((was) => new Map(was).set(item.key, chip))
-    setTimeout(() => {
-      holdInPalette(item.key, act.label, act.run)
-      setLeaving((was) => {
-        const next = new Map(was)
-        next.delete(item.key)
-        return next
-      })
-    }, LEAVE_MS)
+    holdInPalette(item.key, act.label, act.run)
+    setTimeout(() => stay(item.key), LEAVE_MS)
   }
   const undo = () => {
-    if (last && undoHeld(last.id)) haptic("levelChange")
+    if (last && undoHeld(last.id)) {
+      stay(last.id)
+      haptic("levelChange")
+    }
     field.current?.focus()
   }
   const keys = (e: ReactKeyboardEvent) => {

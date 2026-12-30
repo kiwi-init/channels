@@ -113,6 +113,11 @@ async function palette(): Promise<void> {
   expect(await removed.isVisible(), "the undo key in the palette leaves the removal alone");
 
   await asks.first().locator(".v2-palette-act").first().click();
+  await page.keyboard.press(`${mod}+z`);
+  await page.waitForTimeout(400);
+  expect((await asks.count()) === before && !(await bar.isVisible()), "the undo key right after a pick in the palette takes that pick back");
+
+  await asks.first().locator(".v2-palette-act").first().click();
   expect(await shows(bar), "an answer picked in the palette offers Undo there");
   await bar.getByRole("button", { name: "Undo" }).click();
   await bar.waitFor({ state: "detached", timeout: 3000 });
@@ -133,6 +138,12 @@ async function typed(): Promise<void> {
   expect(await fills(text, ""), "a typed answer leaves the text box while it is held");
   await deck.getByRole("button", { name: "Undo" }).click();
   expect(await fills(text, answer), "Undo gives the typed answer back to the text box");
+
+  await send.click();
+  await deck.getByRole("button", { name: "Undo" }).waitFor();
+  await page.reload();
+  await deck.waitFor();
+  expect(await fills(text, answer), "a typed answer still held when the window closes is in the text box at the next start");
 
   const other = (await deck.locator(".v2-chip-label").nth(1).innerText()).trim();
   await send.click();

@@ -1246,11 +1246,13 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(stepReplyText(reply)), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
         })),
-      answerQuestion: (code, id, text) =>
+      answerQuestion: async (code, id, text) => {
         edit(code, (c) => ({
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(text), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
-        })),
+        }))
+        return true
+      },
       overrule: (code, id, text) =>
         edit(code, (c) => ({
           ...c,

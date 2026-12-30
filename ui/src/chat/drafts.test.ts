@@ -93,6 +93,23 @@ describe("a draft survives a quit, an update or a crash (T1756)", () => {
     expect(on.box.size).toBe(0)
   })
 
+  test("a typed answer that is only held is still saved, and leaves once it has gone out", () => {
+    const on = shelf()
+    const before = keptDrafts(on)
+    const key = composerKey("c9", { kind: "room", room: "general" })
+    before.set(key, "only on the runner")
+    const loan = before.lend(key)
+    expect(before.get(key)).toBe("")
+    expect(keptDrafts(on).get(key)).toBe("only on the runner")
+    before.set(key, "and another thing")
+    before.flush()
+    expect(keptDrafts(on).get(key)).toBe("only on the runner\n\nand another thing")
+    loan.gone()
+    before.flush()
+    expect(keptDrafts(on).get(key)).toBe("and another thing")
+    expect(loan.back()).toBe(false)
+  })
+
   test("a sent draft doesn't come back when the page dies right after sending", () => {
     const on = shelf()
     const before = keptDrafts(on)

@@ -144,15 +144,15 @@ export function makeActions(): Actions {
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
     answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
-    answerQuestion: (code, id, text) =>
-      attempt(t("live.actions.not.answered"), () =>
+    answerQuestion: async (code, id, text) =>
+      (await tried(t("live.actions.not.answered"), () =>
         answerOnce(code, id, async () => {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
           return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
         })
-      ),
+      )) ?? false,
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)

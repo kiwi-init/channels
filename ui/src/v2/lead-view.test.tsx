@@ -22,14 +22,14 @@ void mock.module("~/chat/conversation", () => ({
   }: {
     channel: Channel
     keep?: (m: Message) => boolean
-    deck?: (draft: { text: string; clear: () => void; back: (text: string) => void }) => ReactNode
+    deck?: (draft: { text: string; lend: () => { back: () => boolean; gone: () => void } }) => ReactNode
     placeholder?: string
   }) => (
     <section>
       {channel.messages.filter(keep).map((m) => (
         <p key={m.seq}>{wordsRaw(m.text)}</p>
       ))}
-      {deck?.({ text: "", clear: () => {}, back: () => {} })}
+      {deck?.({ text: "", lend: () => ({ back: () => false, gone: () => {} }) })}
       <textarea placeholder={placeholder} />
     </section>
   ),

@@ -17,15 +17,19 @@ function settled(code: string, id: string): boolean {
   return !!run && !run.state.openAsks.some((a) => a.seq === ask) && run.messages.some((m) => m.seq === ask)
 }
 
-export async function answerOnce(code: string, id: string, send: () => Promise<number | void>): Promise<void> {
+export async function answerOnce(code: string, id: string, send: () => Promise<number | void>): Promise<boolean> {
   const key = heldKey(code, id)
-  if (answering.has(key) || settled(code, id)) return
+  if (answering.has(key) || settled(code, id)) return false
   show(new Set([...answering, key]))
+  const free = () => show(new Set([...answering].filter((k) => k !== key)))
   try {
     const seq = await send()
-    if (typeof seq === "number") await whenLandedOrClosed(code, seq)
-  } finally {
-    show(new Set([...answering].filter((k) => k !== key)))
+    if (typeof seq === "number") void whenLandedOrClosed(code, seq).finally(free)
+    else free()
+    return true
+  } catch (err) {
+    free()
+    throw err
   }
 }
 

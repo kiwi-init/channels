@@ -15,7 +15,8 @@ import { asksOf } from "~/live/map"
 import { publish, publishHome, type Run } from "~/live/store"
 import type { Ask, Channel } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
-import { Deck } from "~/v2/deck"
+import { keptDrafts } from "~/chat/drafts"
+import { Deck, sendHeld } from "~/v2/deck"
 
 const solo: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } },
@@ -85,7 +86,7 @@ function room(ask: Wire, roster: Roster = solo) {
     show,
     atHome: () => publishHome("c", { channel: { code: "c" } as never, run: run() }),
     card: () => draw((q, ch) => <QuestionCard channel={ch} ask={q} />),
-    deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", clear: () => {}, back: () => {} }} />),
+    deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", lend: () => ({ back: () => false, gone: () => {} }) }} />),
     land: (m: Wire) => {
       messages = [...messages, m]
       show()
@@ -165,6 +166,58 @@ describe("one pick sends one answer", () => {
     actions.answerQuestion("c", "1", "A: yes")
     await settled()
     expect(r.sent).toEqual([])
+  })
+
+  describe("typed words leave the draft only when the answer has gone out", () => {
+    const typed = () => {
+      const drafts = keptDrafts(null)
+      drafts.set("k", "only on the runner")
+      const loan = drafts.lend("k")
+      const fate: string[] = []
+      return {
+        fate,
+        held: { ask: "1", text: "only on the runner", loan: { back: () => (fate.push("back"), loan.back()), gone: () => void fate.push("gone") } },
+      }
+    }
+    const answer = (id: string, text: string) => actions.answerQuestion("c", id, text)
+
+    test("a slow answer from elsewhere is still on its way: this one is skipped and the words come back", async () => {
+      const r = opened(choice)
+      void actions.answerQuestion("c", "1", "B: no")
+      const { fate, held } = typed()
+      await sendHeld(held, true, answer)
+      expect(fate).toEqual(["back"])
+      r.sent[0]?.fail(new Error("offline"))
+      await settled()
+      expect(r.sent.map((s) => s.body)).toEqual(["B: no"])
+      expect(fate).toEqual(["back"])
+    })
+
+    test("they go once the relay took the answer, before it lands", async () => {
+      const r = opened(choice)
+      const { fate, held } = typed()
+      const going = sendHeld(held, true, answer)
+      await settled()
+      expect(fate).toEqual([])
+      r.sent[0]?.ok(2)
+      await going
+      expect(fate).toEqual(["gone"])
+      expect(off(r.card())).toBe(2)
+    })
+
+    test("they come back when the send fails, and when the question is no longer open", async () => {
+      const r = opened(choice)
+      const failed = typed()
+      const going = sendHeld(failed.held, true, answer)
+      await settled()
+      r.sent[0]?.fail(new Error("offline"))
+      await going
+      expect(failed.fate).toEqual(["back"])
+      const closed = typed()
+      await sendHeld(closed.held, false, answer)
+      expect(closed.fate).toEqual(["back"])
+      expect(r.sent).toHaveLength(1)
+    })
   })
 
   test("a send that fails says so and the options work again", async () => {
