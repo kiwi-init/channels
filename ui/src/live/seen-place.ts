@@ -20,9 +20,15 @@ export const isGeneral = (where: Where): boolean => where.kind === "room" && whe
 export function marksOf(state: ChannelState, where: Where, me: string, upTo: number, split: boolean): Record<string, number> {
   const here = { [seenKeyOf(state, where, me)]: upTo }
   if (!split) return here
-  if (isGeneral(where) && state.lead) return { ...here, [asideKey(rootOf(state.lead, state.members))]: upTo }
   const other = where.kind === "dm" ? state.members.get(where.with) : undefined
-  return other && !isPerson(other) ? { ...here, [asideKey(other.name)]: upTo } : here
+  return other && !isPerson(other) && other.name !== state.lead ? { ...here, [asideKey(other.name)]: upTo } : here
+}
+
+export function shownOfLead(messages: readonly Wire[], state: Pick<ChannelState, "members" | "lead">, writer: AsideOf): Record<string, number> {
+  if (!state.lead) return {}
+  const agent = rootOf(state.lead, state.members)
+  const last = messages.findLast((m) => writer(m) === agent)
+  return last ? { [asideKey(agent)]: last.seq } : {}
 }
 
 export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {

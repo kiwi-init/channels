@@ -61,7 +61,7 @@ import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
-import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
+import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, shownOfLead, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
 import { closeOpened, markGone, publish, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
@@ -667,9 +667,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markSeenIn(roomId, marksOf(state, where, me, lastHere, split))
+    markSeenIn(roomId, { ...marksOf(state, where, me, lastHere, split), ...(split && writer && isGeneral(where) ? shownOfLead(messages, state, writer) : {}) })
     if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
-  }, [where, lastHere, roomId, me, shown, state, split, caughtUp])
+  }, [where, lastHere, roomId, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])
   useEffect(() => {

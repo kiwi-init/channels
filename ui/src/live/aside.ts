@@ -14,28 +14,51 @@ function leadOnlyAt(state: ChannelState, messages: readonly Wire[]): (seq: numbe
   return (seq) => turns.findLast((turn) => turn.seq < seq)?.on ?? before
 }
 
-function ledSince(state: ChannelState, messages: readonly Wire[]): ReadonlyMap<string, number> {
-  const roles = new Map<string, number>()
-  const since = new Map<string, number>()
-  const first = (at: Map<string, number>, name: string, seq: number) => at.set(name, Math.min(at.get(name) ?? seq, seq))
-  for (const m of messages) {
-    if (!m.ev || ignored(state.trust.get(m.seq)) || state.rejected.has(m.seq)) continue
-    if (m.ev.op === "role.set" && isLeadRole(m.ev.role ?? undefined)) first(roles, m.ev.member, m.seq)
-    if (m.ev.op === "lead.duty") first(since, m.ev.to, m.seq)
+type LeadChange = { seq: number; who: string } & ({ by: "role"; leads: boolean } | { by: "persona"; leads: boolean; led: boolean } | { by: "duty" })
+
+function leadChange(m: Wire): LeadChange | undefined {
+  const ev = m.ev
+  if (ev?.op === "role.set") return { seq: m.seq, who: ev.member, by: "role", leads: isLeadRole(ev.role ?? undefined) }
+  if (ev?.op === "scope.set" && ev.lead !== undefined) return { seq: m.seq, who: ev.member, by: "persona", leads: ev.lead, led: !!ev.wasLead }
+  return ev?.op === "lead.duty" ? { seq: m.seq, who: ev.to, by: "duty" } : undefined
+}
+
+function leadersAt(state: ChannelState, messages: readonly Wire[]): ((seq: number) => ReadonlySet<string>) | undefined {
+  const changes = messages.flatMap((m) => {
+    const change = ignored(state.trust.get(m.seq)) || state.rejected.has(m.seq) ? undefined : leadChange(m)
+    return change ? [change] : []
+  })
+  const given = new Set(changes.flatMap((c) => (c.by === "role" && c.leads ? [c.who] : [])))
+  const personas = new Set<string>()
+  for (const m of state.members.values()) {
+    const change = changes.find((c) => c.by === "persona" && c.who === m.name)
+    if (change?.by === "persona" ? change.led : isLeadRole(m.persona?.role) && !given.has(m.name)) personas.add(m.name)
   }
-  for (const [name, seq] of roles) first(since, name, seq)
-  for (const m of state.members.values()) if (isLeadRole(m.persona?.role) && !roles.has(m.name)) since.set(m.name, 0)
-  if (state.lead && !since.has(state.lead)) since.set(state.lead, 0)
-  return since
+  let role = state.lead && !changes.some((c) => c.who === state.lead) ? state.lead : undefined
+  let duty: LeadChange | undefined
+  const home = () => (personas.size ? personas : role === undefined ? [] : [role])
+  const lastDuty = changes.findLast((c) => c.by === "duty")?.seq
+  const turns = [{ seq: 0, who: new Set(home()) }]
+  for (const c of changes) {
+    if (c.by === "duty") duty = c
+    else if (c.by === "persona") personas[c.leads ? "add" : "delete"](c.who)
+    else if (c.leads) role = c.who
+    else if (role === c.who) role = undefined
+    const dutyOver = duty?.seq === lastDuty && state.duty?.since !== lastDuty
+    turns.push({ seq: c.seq, who: new Set([...(duty ? [duty.who] : []), ...(!duty || dutyOver ? home() : [])]) })
+  }
+  if (state.lead) turns.at(-1)?.who.add(state.lead)
+  if (turns.every((turn) => !turn.who.size)) return undefined
+  return (seq) => turns.findLast((turn) => turn.seq < seq)?.who ?? new Set()
 }
 
 export function writtenAside(state: ChannelState, messages: readonly Wire[]): AsideOf {
-  const led = ledSince(state, messages)
-  if (!led.size) return () => undefined
+  const leaders = leadersAt(state, messages)
+  if (!leaders) return () => undefined
   const ruled = leadOnlyAt(state, messages)
   const known = new Map<number, string | undefined>()
   const writer = (m: Wire): string | undefined => {
-    if (m.kind === "event" || m.seq > (led.get(m.from) ?? Number.POSITIVE_INFINITY) || ignored(state.trust.get(m.seq))) return undefined
+    if (m.kind === "event" || leaders(m.seq).has(m.from) || ignored(state.trust.get(m.seq))) return undefined
     const from = state.members.get(m.from)
     if (!from || isPerson(from) || (state.placeOf.get(m.seq) ?? MAIN).kind !== "main" || shownRoomOf(state, m) !== GENERAL_ROOM) return undefined
     return ruled(m.seq) && !m.esc && !m.permission ? undefined : rootOf(m.from, state.members)
