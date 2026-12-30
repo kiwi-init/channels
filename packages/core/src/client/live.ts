@@ -17,7 +17,6 @@ import {
   cleanActivity,
   goneHow,
   isReach,
-  readUnarmed,
   MORE_REFUSED,
   EVENT_OPS_VERSION,
   OPS_PARAM,
@@ -30,6 +29,7 @@ import {
   type ReadMark,
   type ServerFrame,
 } from "../protocol.ts";
+import { readUnarmed } from "../protocol-checks.ts";
 import { parseOccurrence } from "../checkpoint-schedule.ts";
 import { DocHub, type DocStore, type ThreadKeys } from "../doc/hub.ts";
 import { docKeysFor, type RoomsHere } from "../doc/threads.ts";

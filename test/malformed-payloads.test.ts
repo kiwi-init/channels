@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_BODY_LENGTH, malformationOf, PROTOCOL_VERSION, wellFormed, type Event } from "@kiwi/core/protocol.ts";
+import { MAX_BODY_LENGTH, PROTOCOL_VERSION, type Event } from "@kiwi/core/protocol.ts";
+import { malformationOf, wellFormed } from "@kiwi/core/protocol-checks.ts";
 
 const base = { v: PROTOCOL_VERSION, id: "m1", from: "dev", body: "hi", kind: "msg", ts: 1_765_000_000_000 };
 const event = (ev: Record<string, unknown>) => ({ ...base, body: "", kind: "event", ev });

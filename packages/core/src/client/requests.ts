@@ -23,7 +23,7 @@ import {
   type Member,
   type MemberInfo,
 } from "../membership.ts";
-import { cleanCard } from "../protocol.ts";
+import { cleanCard } from "../protocol-checks.ts";
 import { BadName, Rejected } from "../refusals.ts";
 import { commitTo, joinCheckCode, ownerNonceStatement, spendAuto, type SigningBudget } from "../sas.ts";
 import { canPost, scopesOf, wireScopes } from "../scopes.ts";

@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pack from "../site/reactions/index.json";
-import { isGifReaction, wellFormedEvent, wellFormedReaction } from "@kiwi/core/protocol.ts";
+import { isGifReaction, wellFormedEvent, wellFormedReaction } from "@kiwi/core/protocol-checks.ts";
 
 describe("gif reactions", () => {
   test("a reaction is an emoji or a gif key, nothing else", () => {

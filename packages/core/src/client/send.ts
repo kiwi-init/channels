@@ -18,13 +18,7 @@ import {
   MAX_IMAGES,
   EVENT_OPS_VERSION,
   PROTOCOL_VERSION,
-  fileAttachment,
-  rasterAttachment,
-  malformationOf,
-  wellFormed,
   wellFormedChoices,
-  wellFormedHandoff,
-  wellFormedHolds,
   wellFormedAfter,
   wellFormedSendId,
   type DecisionKind,
@@ -40,6 +34,7 @@ import {
   type Step,
   type StepReply,
 } from "../protocol.ts";
+import { fileAttachment, rasterAttachment, malformationOf, wellFormed, wellFormedHandoff, wellFormedHolds } from "../protocol-checks.ts";
 import type { PermissionReply, PermissionSettled, PermissionShown } from "../permission.ts";
 import { MissingKey, Rejected } from "../refusals.ts";
 import type { ChannelCore } from "./core.ts";

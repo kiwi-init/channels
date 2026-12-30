@@ -2,7 +2,8 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import type { CheckArtifact, CheckAsk } from "@kiwi/core/checks.ts";
 import { formatStatus, reviewRuleWarning } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { FOLD_RULES, PROTOCOL_VERSION, wellFormed, type Event, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { FOLD_RULES, PROTOCOL_VERSION, type Event, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 
 const T0 = 1_760_000_000_000;

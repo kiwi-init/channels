@@ -22,7 +22,7 @@ import { readDoing, readSessionAnswer, type AgentDoing, type SessionAnswer, type
 import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { readListNotes, type ListNote } from "@kiwi/core/list-notes.ts";
-import { isDeviceKeep } from "@kiwi/core/protocol.ts";
+import { isDeviceKeep } from "@kiwi/core/protocol-checks.ts";
 import type { MachineCert } from "@kiwi/core/person.ts";
 
 import type { KeepView } from "./bridge.ts";
