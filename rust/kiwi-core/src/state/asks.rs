@@ -7,8 +7,8 @@ use crate::personality::asks_people;
 use crate::room_rules::sent_here;
 use crate::serde_util::OMap;
 use crate::state::people::{answers_ask, is_person};
-use crate::state::places::place_key;
-use crate::state::specs::commented_spec;
+use crate::state::places::{Whereabouts, place_key};
+use crate::state::specs::{commented_spec, talk_of};
 use crate::state::types::{AskHead, ChannelState, Place, Spec, Task};
 use crate::wire::{GENERAL_ROOM, Message, Step, ignored, is_decision_kind, well_formed_area};
 
@@ -50,6 +50,7 @@ pub struct AskLookup<'a> {
     pub ask_heads: &'a OMap<i64, AskHead>,
     pub thread_of: &'a OMap<i64, i64>,
     pub place_of: &'a OMap<i64, Place>,
+    pub older: Option<&'a OMap<i64, Whereabouts>>,
     pub tasks: &'a OMap<i64, Task>,
     pub specs: &'a OMap<i64, Spec>,
 }
@@ -61,9 +62,31 @@ impl<'a> AskLookup<'a> {
             ask_heads: &state.ask_heads,
             thread_of: &state.thread_of,
             place_of: &state.place_of,
+            older: None,
             tasks: &state.tasks,
             specs: &state.specs,
         }
+    }
+
+    pub fn top_of(&self, seq: i64) -> i64 {
+        if let Some(root) = self.thread_of.get(&seq) {
+            return *root;
+        }
+        if let Some(then) = self.older.and_then(|o| o.get(&seq)) {
+            return then.root.unwrap_or(seq);
+        }
+        if self.older.is_none() || self.place_of.contains_key(&seq) {
+            return seq;
+        }
+        talk_of(self.specs, seq).unwrap_or(seq)
+    }
+
+    pub fn place_at(&self, seq: i64) -> Option<&'a Place> {
+        let older = self.older;
+        self.place_of
+            .get(&seq)
+            .or_else(|| Some(&older?.get(&seq)?.place))
+            .or_else(|| older.and_then(|_| talk_of(self.specs, seq).map(|_| &Place::Main)))
     }
 }
 
@@ -71,10 +94,10 @@ pub fn ask_of_message(look: &AskLookup, seq: i64) -> Option<i64> {
     if let Some(spec) = commented_spec(look.specs, seq) {
         return Some(spec);
     }
-    let root = look.thread_of.get(&seq).copied().unwrap_or(seq);
+    let root = look.top_of(seq);
     let said: &[i64] = if root == seq { &[seq] } else { &[seq, root] };
     for s in said {
-        let held = match look.place_of.get(s) {
+        let held = match look.place_at(*s) {
             Some(Place::Task { task }) => look.tasks.get(task).and_then(|t| t.ask),
             _ => None,
         };

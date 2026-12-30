@@ -48,11 +48,14 @@ use crate::state::people::{
     AskShape, LEAD, MAIN_LEAD_ONLY, ON_HOLD, allowed_on_hold, answers_ask, answers_lead_ask,
     answers_lead_owned, answers_shape, escalation_targets, is_lead_role, is_person, same_author,
 };
-use crate::state::places::{dm_place, summarize};
+use crate::state::places::{
+    RoomThen, Whereabouts, dm_place, pack_places, summarize, unpack_places,
+};
 use crate::state::repos::repos_of;
 use crate::state::rooms::{named_by_number, room_name, spec_room, spec_room_id};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
+    talk_of,
 };
 use crate::state::tasks::{
     FromWho, ReviewMark, back_to_review, check_change_refusal, close_cancelled,
@@ -580,6 +583,7 @@ pub struct Cursor {
     pub(crate) room_of: OMap<i64, String>,
     rooms_kept_after: i64,
     room_unknown: OMap<i64, ()>,
+    older: OMap<i64, Whereabouts>,
     pub(crate) place_of: OMap<i64, Place>,
     pub(crate) line_left: Vec<(i64, i64)>,
     // FoldCtx fields the events write.
@@ -986,6 +990,7 @@ impl Cursor {
             room_of: OMap::new(),
             rooms_kept_after: 0,
             room_unknown: OMap::new(),
+            older: OMap::new(),
             place_of: OMap::new(),
             line_left: Vec::new(),
             charter: None,
@@ -1210,6 +1215,11 @@ impl Cursor {
                 .collect();
             c.room_of = f.room_of.iter().cloned().collect();
             c.rooms_kept_after = f.n - KEEP_SEQS;
+            c.older = f
+                .older_places
+                .as_ref()
+                .map(unpack_places)
+                .unwrap_or_default();
             c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
             c.ask_heads = f
                 .ask_heads
@@ -1695,13 +1705,23 @@ impl Cursor {
         }
     }
 
+    fn room_at(&self, seq: i64) -> Option<&String> {
+        self.room_of
+            .get(&seq)
+            .or_else(|| self.older.get(&seq)?.known_room())
+    }
+
+    fn place_at(&self, seq: i64) -> Option<Place> {
+        self.ask_lookup().place_at(seq).cloned()
+    }
+
     fn open_spec_room(&mut self, ask: i64, by: &str, at: i64) {
         let Some(spec) = self.specs.get(&ask) else {
             return;
         };
         if spec.room.is_some()
-            || self.room_of.get(&ask).map_or(GENERAL_ROOM, String::as_str) != GENERAL_ROOM
-            || !matches!(self.place_of.get(&ask).unwrap_or(&Place::Main), Place::Main)
+            || self.room_at(ask).map_or(GENERAL_ROOM, String::as_str) != GENERAL_ROOM
+            || !matches!(self.place_at(ask).unwrap_or(Place::Main), Place::Main)
         {
             return;
         }
@@ -1719,13 +1739,17 @@ impl Cursor {
         self.room_unknown.contains_key(&seq)
             || (seq <= self.rooms_kept_after
                 && !self.room_of.contains_key(&seq)
-                && !self.tasks.contains_key(&seq))
+                && !self.tasks.contains_key(&seq)
+                && self
+                    .older
+                    .get(&seq)
+                    .is_none_or(|w| w.room == RoomThen::Unknown))
     }
 
     fn spec_room_of(&self, m: &Message, parent: Option<i64>) -> Option<String> {
-        let parent_place = parent.and_then(|p| self.place_of.get(&p));
+        let parent_place = parent.and_then(|p| self.place_at(p));
         let task = match parent_place {
-            Some(Place::Task { task }) => Some(*task),
+            Some(Place::Task { task }) => Some(task),
             _ => {
                 if parent.is_none() {
                     m.task
@@ -1735,16 +1759,7 @@ impl Cursor {
             }
         };
         let talk = match (parent, parent_place) {
-            (Some(p), Some(Place::Main)) => {
-                if self.specs.contains_key(&p) {
-                    Some(p)
-                } else {
-                    self.specs
-                        .values()
-                        .find(|s| s.comments.iter().flatten().any(|c| c.seq == p))
-                        .map(|s| s.ask)
-                }
-            }
+            (Some(p), Some(Place::Main)) => talk_of(&self.specs, p),
             _ => None,
         };
         let ask = match task {
@@ -2003,7 +2018,7 @@ impl Cursor {
         }
         if m.kind != "event" {
             let parent = earlier_parent(m);
-            let inherited = parent.and_then(|p| self.room_of.get(&p).cloned());
+            let inherited = parent.and_then(|p| self.room_at(p).cloned());
             let from_spec = inherited
                 .clone()
                 .filter(|i| self.rooms.get(i).is_some_and(|r| r.spec.is_some()));
@@ -2047,7 +2062,7 @@ impl Cursor {
                 && m.permission().is_none()
                 && Some(m.from.as_str()) != self.lead_now().as_deref()
             {
-                let parent_at = parent.and_then(|p| self.place_of.get(&p));
+                let parent_at = parent.and_then(|p| self.place_at(p));
                 let to_one = m.to.as_ref().filter(|t| t.len() == 1).map(|t| t[0].clone());
                 let in_main = match parent_at {
                     Some(p) => matches!(p, Place::Main),
@@ -2067,7 +2082,7 @@ impl Cursor {
                     return Ok(());
                 }
             }
-            if parent.is_some_and(|p| self.lost_room(p)) {
+            if room == said && parent.is_some_and(|p| self.lost_room(p)) {
                 self.room_unknown.insert(m.seq, ());
             }
             self.room_of.insert(m.seq, room.clone());
@@ -2205,7 +2220,7 @@ impl Cursor {
                     }
                 }
             }
-            let parent_place = parent.and_then(|p| self.place_of.get(&p).cloned());
+            let parent_place = parent.and_then(|p| self.place_at(p));
             let to = m.to.as_ref().filter(|t| t.len() == 1).map(|t| t[0].clone());
             let pair = match to.as_deref() {
                 Some(to)
@@ -2411,7 +2426,7 @@ impl Cursor {
             let parent = earlier_parent(m);
             let root = match parent {
                 None => m.seq,
-                Some(p) => self.thread_of.get(&p).copied().unwrap_or(p),
+                Some(p) => self.ask_lookup().top_of(p),
             };
             self.thread_of.insert(m.seq, root);
             note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
@@ -2531,9 +2546,7 @@ impl Cursor {
         }
         if op == "ask.close" {
             let ask = ev.i64("ask");
-            let place = ask
-                .and_then(|a| self.place_of.get(&a).cloned())
-                .unwrap_or(Place::Main);
+            let place = ask.and_then(|a| self.place_at(a)).unwrap_or(Place::Main);
             self.place_of.insert(seq, place);
             let asker = ask.and_then(|a| self.askers.get(&a).cloned());
             let shown = jsv(ev.get("ask"));
@@ -3065,6 +3078,7 @@ impl Cursor {
             ask_heads: &self.ask_heads,
             thread_of: &self.thread_of,
             place_of: &self.place_of,
+            older: Some(&self.older),
             tasks: &self.tasks,
             specs: &self.specs,
         }
@@ -3365,6 +3379,23 @@ impl Cursor {
             .filter(|(s, _)| **s <= cut)
             .map(|(s, p)| (*s, p.clone()))
             .collect();
+        let mut older = self.older.clone();
+        for (seq, place) in self.place_of.iter().filter(|(s, _)| **s <= cut) {
+            let room = match self.room_of.get(seq) {
+                _ if self.room_unknown.contains_key(seq) => RoomThen::Unknown,
+                Some(room) => RoomThen::Known(room.clone()),
+                None => RoomThen::None,
+            };
+            let at = Whereabouts {
+                place: place.clone(),
+                room,
+                root: self.thread_of.get(seq).copied().filter(|root| root != seq),
+            };
+            older.insert(*seq, at);
+        }
+        let older_places = Some(older)
+            .filter(|o| !o.is_empty())
+            .and_then(|o| serde_json::to_value(pack_places(&o)).ok());
         FoldBase {
             n: head,
             members: self
@@ -3644,6 +3675,7 @@ impl Cursor {
                 .map(|(s, r)| (*s, r.clone()))
                 .collect(),
             room_unknown: Some(kept_unknown).filter(|k| !k.is_empty()),
+            older_places,
             place_of: self
                 .place_of
                 .iter()
