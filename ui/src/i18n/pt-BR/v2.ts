@@ -214,6 +214,7 @@ export default {
   "v2.sched.cancel": "Cancelar",
   "v2.sched.save": "Salvar",
   "v2.sched.create": "Agendar",
+  "v2.sched.both": "Salva como {name}, mas {was} não foi removida. As duas existem agora.",
   "v2.ov.title": "Visão geral",
   "v2.ov.agents": "Agentes",
   "v2.ov.agents.sub": "{working} trabalhando agora",

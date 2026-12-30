@@ -214,6 +214,7 @@ export default {
   "v2.sched.cancel": "취소",
   "v2.sched.save": "저장",
   "v2.sched.create": "예약",
+  "v2.sched.both": "{name}(으)로 저장했지만 {was}은(는) 삭제되지 않았습니다. 지금은 둘 다 있습니다.",
   "v2.ov.title": "개요",
   "v2.ov.agents": "에이전트",
   "v2.ov.agents.sub": "{working}개 작업 중",
