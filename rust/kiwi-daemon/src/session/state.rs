@@ -151,6 +151,7 @@ pub struct Session {
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
     pub(super) unsaved: Unsaved,
+    pub(super) drop_owed: Option<i64>,
     pub(super) pool: Arc<Pool>,
     pub(super) history: u64,
     keys: Option<PathBuf>,
@@ -239,6 +240,7 @@ impl Session {
             behind: Behind::default(),
             unopened: Unopened::default(),
             unsaved: Unsaved::default(),
+            drop_owed: None,
             history: 0,
             start_missing: false,
             floors_old: false,
@@ -466,8 +468,12 @@ impl Session {
         for o in &page.opened {
             if let Some(m) = self.reader.message(o) {
                 out.push(self.reader.settle(&m));
+            } else if !self.reader.letters.contains_key(&o.seq) {
+                self.unopened.skip([o.seq]);
             }
         }
+        let closed = page.malformed.iter().chain(&page.unreadable);
+        self.unopened.skip(closed.copied());
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
@@ -615,7 +621,7 @@ impl Session {
                 self.partial = true;
                 self.base = None;
                 self.behind.rebuilt();
-                let _ = store.log_change(&room, Change::DropGapped { first });
+                self.drop_owed = Some(first);
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
                 let _ = store.log_change(&room, Change::KeepBase { base: &base });
@@ -640,7 +646,7 @@ impl Session {
             self.fetched = true;
         }
         let log = rows::messages(self.log.as_deref().unwrap_or_default());
-        if !self.note_waiting(store) {
+        if !self.drops_what_it_owes(store) {
             return Ok(log);
         }
         let above = match self.start_missing {
@@ -648,14 +654,11 @@ impl Session {
             false => self.saved,
         };
         let rows = self.shared_form(&log, above);
+        let over = self.start_missing && !rows.is_empty();
+        if !self.save_piece(store, &rows, over) {
+            return Ok(log);
+        }
         if !rows.is_empty() {
-            let done = match self.start_missing {
-                true => store.log_change(&room, Change::Merge { rows: &rows }),
-                false => store.log_append(&room, &rows),
-            };
-            if !done.unwrap_or(false) {
-                return Ok(log);
-            }
             self.saved = self.held;
         }
         self.start_missing = false;

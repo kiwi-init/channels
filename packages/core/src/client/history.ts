@@ -87,8 +87,11 @@ export class ChannelHistory {
     }),
 
     decrypt: Effect.fn("Channel.decrypt")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
-      const m = yield* this.received(env, () => this.waitForKey(env));
-      return m && (yield* this.ch.fx.unseal(m));
+      const sent = yield* this.received(env, () => this.waitForKey(env));
+      const m = sent && (yield* this.ch.fx.unseal(sent));
+      if (m || this.ch.letters?.has(env.seq) || this.ch.unopened.has(env.seq)) this.ch.skipped.delete(env.seq);
+      else if (Number.isSafeInteger(env.seq)) this.ch.skipped.add(env.seq);
+      return m;
     }),
 
     decryptToShow: Effect.fn("Channel.decryptToShow")({ self: this }, function* (this: ChannelHistory, env: Envelope) {

@@ -12,13 +12,15 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { appendCache, Cache, forgetIdentity, loadIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
-import { changeCache, clearOutgrown, forgetCache, loadCache, noteUnopened, readBase, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
+import { changeCache, clearOutgrown, forgetCache, loadCache, readBase, readUnopened, WAITS_BEHIND, savePiece, type Unopened, type Writer } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
 import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
+
+const noteUnopened = (roomId: string, waiting: Unopened, settled: readonly number[], by?: Writer) => savePiece(roomId, { rows: [], over: false, waiting, settled, skipped: [] }, by);
 
 setDefaultTimeout(60_000);
 
@@ -559,7 +561,7 @@ for (const step of [1, 2, 3, 4])
         ...cache,
         append: (...a: Parameters<typeof cache.append>) => writes(cache.append(...a)),
         change: (...a: Parameters<typeof cache.change>) => writes(cache.change(...a)),
-        noteUnopened: (...a: Parameters<typeof cache.noteUnopened>) => writes(cache.noteUnopened(...a)),
+        save: (...a: Parameters<typeof cache.save>) => writes(cache.save(...a)),
       }));
     };
     const whole = async (bodiesNow: string[]) => {
@@ -871,4 +873,46 @@ test("the saved history is not trimmed past a message that still waits for its k
   noteUnopened(s.roomId, [], [last]);
   expect(existsSync(join(home, "cache", `${s.roomId}.jsonl.unopened`))).toBe(false);
   expect(changeCache(s.roomId, { kind: "trim", base })).toBe(true);
+});
+
+test("nothing newer is saved while the drop after a gap fails, and it is made up for later", async () => {
+  await s.ownerCh.send("zero");
+  await s.ownerCh.send("one");
+  const ahead = reader(wren);
+  await ahead.read();
+  const held = readCache(s.roomId).at(-1)!.seq;
+  changeCache(s.roomId, { kind: "keepBase", base: { n: held - 1 } as FoldBase });
+  await s.ownerCh.send("gone from the relay");
+  await s.ownerCh.send("two");
+  const fx = ahead.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
+  const { history } = fx;
+  fx.history = (since) => Effect.map(history(since), (page) => ({ ...page, first: held + 2, messages: page.messages.filter((m) => m.seq !== held + 1) }));
+  const failing = Effect.updateService(Cache, (cache) => ({
+    ...cache,
+    change: (...a: Parameters<typeof cache.change>) => (a[1].kind === "dropGapped" ? Effect.die(new Error("busy")) : cache.change(...a)),
+  }));
+  await runAgent(failing(ahead.session.state()));
+  expect(readCache(s.roomId).at(-1)!.seq).toBe(held);
+  expect(readBase(s.roomId)?.n).toBe(held - 1);
+  await ahead.read();
+  expect(readBase(s.roomId)).toBeNull();
+  expect(readCache(s.roomId).at(-1)!.seq).toBe(held + 2);
+});
+
+test("a message that can't be read is remembered as skipped, together with the page it came in", async () => {
+  await s.ownerCh.send("one");
+  const first = reader(wren);
+  await first.read();
+  const held = readCache(s.roomId).at(-1)!.seq;
+  changeCache(s.roomId, { kind: "keepBase", base: { n: held } as FoldBase });
+  const fx = first.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
+  const { decrypt } = fx;
+  fx.decrypt = (env) => decrypt(env.seq === held + 1 ? { ...env, ct: "AAAA" } : env);
+  await s.ownerCh.send("torn on the way");
+  await s.ownerCh.send("two");
+  expect(await first.read()).toContain("two");
+  const kept = readCache(s.roomId).flatMap((m) => (m.seq > held ? [m.seq] : []));
+  expect(kept).toEqual([held + 2]);
+  expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 3 })).toBe(true);
+  expect(readBase(s.roomId)?.n).toBe(held);
 });

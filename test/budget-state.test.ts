@@ -105,7 +105,7 @@ const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<
     append: (roomId: string, messages: Message[]) => Effect.sync(() => appendCache(roomId, messages)),
     clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+    save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: () => Effect.succeed(true),
   };
   const was = process.env.KIWI_HOME;
@@ -176,7 +176,7 @@ describe("one fetch of the log per agent command", () => {
         }),
       clearOutgrown: () => Effect.succeed(null),
       unopened: () => Effect.succeed([]),
-      noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+      save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
       change: () => Effect.succeed(true),
     };
     const was = process.env.KIWI_HOME;
