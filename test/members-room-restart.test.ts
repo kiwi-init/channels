@@ -11,7 +11,7 @@ import { asSent, type Message } from "@kiwi/core/protocol.ts";
 import { fold, rosterOf } from "@kiwi/core/state.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
-import { acceptSeat, channelAccess, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, channelAccess, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
 import { joinDevice, joinPerson, setupChannel } from "./owner.ts";
@@ -38,6 +38,11 @@ function memHost(store: { seats: ChannelIdentityView[] }): KeyHost {
     save: async (entry) => void (store.seats = acceptSeat(store.seats, entry)),
     access: async (code, pk, access) => void (store.seats = withAccess(store.seats, code, pk, access)),
     forget: async (code) => void (store.seats = store.seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(store.seats, code, how, relay);
+      if (next) store.seats = next;
+      return !!next;
+    },
     prove: async () => null,
     githubToken: async () => null,
     person: () => null,

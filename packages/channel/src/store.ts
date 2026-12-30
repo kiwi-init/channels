@@ -83,6 +83,11 @@ export async function forgetPending(code: string): Promise<void> {
   changed();
 }
 
+export async function deleteUnmade(code: string): Promise<void> {
+  await ops().deleteUnmade(code);
+  changed();
+}
+
 export function pendingChannels(): PendingJoin[] {
   return entries().flatMap((e) => asPending(e) ?? []);
 }

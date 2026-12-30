@@ -215,20 +215,11 @@ enum WorktreeOutcome {
 }
 
 fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> WorktreeOutcome {
-    let top = match Command::new("git")
-        .quiet()
-        .arg("-C")
-        .arg(from)
-        .args(["rev-parse", "--show-toplevel"])
-        .stdin(Stdio::null())
-        .output()
-    {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => return WorktreeOutcome::NotRepo,
+    let top = match crate::worktree::repo_top(from) {
+        Ok(Some(top)) => top,
+        Ok(None) => return WorktreeOutcome::NotRepo,
+        Err(why) => return WorktreeOutcome::Failed(why),
     };
-    if top.is_empty() {
-        return WorktreeOutcome::NotRepo;
-    }
     if let Some(parent) = dir.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -273,18 +264,10 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
     }
 }
 
-fn top_of(dir: &Path) -> Option<PathBuf> {
-    let out = Command::new("git")
-        .quiet()
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    std::fs::canonicalize(top).ok()
+fn top_of(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let top = crate::worktree::repo_top(dir)?;
+    top.map(|t| std::fs::canonicalize(&t).map_err(|e| format!("{}: {e}", t.display())))
+        .transpose()
 }
 
 fn agent_log_path(home: &Path, handle: &str) -> PathBuf {
@@ -382,37 +365,76 @@ struct SpawnTask {
     log_path: PathBuf,
     caller_env: Env,
     gate: Option<crate::remote::Gate>,
+    start: crate::seat_turns::Start,
 }
 
-async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
+const CALLED_OFF: &str = "not started: stopped while it was joining";
+
+async fn still_allowed(shared: &Shared, task: &SpawnTask) -> Result<(), String> {
     let Some(gate) = &task.gate else {
-        return true;
+        return Ok(());
     };
     match Box::pin(gate.open(shared)).await {
-        Ok(()) => true,
-        Err(why) => {
-            append_log(
-                &task.log_path,
-                &format!(
-                    "not started: another computer asked for it, and that is no longer allowed ({why})"
-                ),
-            );
-            false
-        }
+        Ok(()) => Ok(()),
+        Err(why) => Err(format!(
+            "not started: another computer asked for it, and that is no longer allowed ({why})"
+        )),
     }
 }
 
-fn forget_made(home: &Path, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+type Made = OnceLock<kiwi_proto::Identity>;
+
+fn forget_made(home: &Path, task: &SpawnTask, made: &Made, unused: impl FnOnce() -> bool) {
     if let Some(id) = made.get() {
-        j::drop_made(home, &task.room_id, id);
+        j::drop_made_if(home, &task.room_id, id, unused);
     }
 }
 
-fn forget_key(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
-    forget_made(&shared.home, task, made);
-    if let Some(tree) = &task.worktree {
-        let root = crate::paths::agents_dir(&shared.home);
-        crate::worktree::remove(tree, &root, &shared.folders_in_use());
+/// Takes back what a start that came to nothing made, unless another start of that name may
+/// use it by now.
+fn undo(
+    shared: &Shared,
+    task: &SpawnTask,
+    made: &Made,
+    turn: Option<(&str, crate::seat_turns::Turn)>,
+    why: &str,
+) {
+    append_log(&task.log_path, why);
+    let unused = || {
+        let last = |(alias, turn)| shared.turns.is_last_start(alias, &task.handle, turn);
+        turn.is_none_or(last) && hosted_in(shared, &task.room_id, &task.handle).is_none()
+    };
+    let take_back = || {
+        if !unused() {
+            return;
+        }
+        forget_made(&shared.home, task, made, unused);
+        if let Some(tree) = &task.worktree {
+            let root = crate::paths::agents_dir(&shared.home);
+            crate::worktree::remove(tree, &root, &shared.folders_in_use());
+        }
+        if task.gate.is_some() {
+            crate::remote::not_started(shared, &task.room_id, &task.handle);
+        }
+    };
+    shared
+        .joining
+        .if_only(&task.start, &task.room_id, &task.handle, take_back);
+    if let Some(gate) = &task.gate {
+        gate.told.failed(why);
+    }
+}
+
+fn give_up(
+    shared: &Shared,
+    task: &SpawnTask,
+    made: &Made,
+    turn: Option<(&str, crate::seat_turns::Turn)>,
+    why: &str,
+) {
+    match task.gate {
+        Some(_) => undo(shared, task, made, turn, why),
+        None => append_log(&task.log_path, why),
     }
 }
 
@@ -731,15 +753,14 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     {
         Ok(j) => j,
         Err(e) => {
-            append_log(&task.log_path, &format!("join failed: {e}"));
-            if task.gate.is_some() {
-                forget_key(&shared, &task, &made);
-            }
-            return;
+            return give_up(&shared, &task, &made, None, &format!("join failed: {e}"));
         }
     };
-    if !still_allowed(&shared, &task).await {
-        return forget_key(&shared, &task, &made);
+    if task.start.is_called_off() {
+        return undo(&shared, &task, &made, None, CALLED_OFF);
+    }
+    if let Err(why) = still_allowed(&shared, &task).await {
+        return undo(&shared, &task, &made, None, &why);
     }
 
     let mut probe = crate::session::history::Access::from_channel(
@@ -769,12 +790,16 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     let alias = match kept {
         Ok(Ok(alias)) => alias,
         Ok(Err(e)) => {
-            append_log(&task.log_path, &e);
-            return;
+            return give_up(&shared, &task, &made, None, &e);
         }
         Err(e) => {
-            append_log(&task.log_path, &format!("couldn't keep the channel ({e})"));
-            return;
+            return give_up(
+                &shared,
+                &task,
+                &made,
+                None,
+                &format!("couldn't keep the channel ({e})"),
+            );
         }
     };
     shared
@@ -791,22 +816,28 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     let token = match new_token() {
         Ok(t) => t,
         Err(e) => {
-            append_log(&task.log_path, &e);
-            return;
+            return give_up(&shared, &task, &made, None, &e);
         }
     };
     let started = crate::hooks::procs::start_off_thread(std::process::id());
     let started = match crate::timed(&say, "reading this daemon's start time", started).await {
         Ok(started) => started,
         Err(e) => {
-            append_log(
-                &task.log_path,
+            return give_up(
+                &shared,
+                &task,
+                &made,
+                None,
                 &format!("couldn't read this daemon's start time ({e})"),
             );
-            return;
         }
     };
-    let turn = shared.turns.start(&alias, &task.handle);
+    let turn = shared
+        .joining
+        .hand_over(&task.start, || shared.turns.start(&alias, &task.handle));
+    let Some(turn) = turn else {
+        return undo(&shared, &task, &made, None, CALLED_OFF);
+    };
     let bound = {
         let (home, alias, task, token) = (
             shared.home.clone(),
@@ -820,17 +851,24 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         crate::timed(&say, "holding the seat", bind).await
     };
     if let Err(e) = bound {
-        shared.turns.settled(&alias, &task.handle, turn);
-        append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
-        return;
+        let why = format!("couldn't hold the seat ({e})");
+        give_up(&shared, &task, &made, Some((&alias, turn)), &why);
+        return shared.turns.settled(&alias, &task.handle, turn);
     }
     append_log(
         &task.log_path,
         &format!("holding {} in {alias}", task.handle),
     );
-    shared.turns.if_last(&alias, &task.handle, turn, || {
+    let listed = shared.turns.if_last(&alias, &task.handle, turn, || {
         write_runner_entry(&shared.home, &alias, &task);
     });
+    if listed.is_none() {
+        super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
+        return undo(&shared, &task, &made, Some((&alias, turn)), CALLED_OFF);
+    }
+    if let Some(gate) = &task.gate {
+        gate.told.joined();
+    }
 
     let still = || shared.turns.is_last(&alias, &task.handle, turn);
     let mut uncleared = joined.resumed.then_some(super::run::Uncleared::UNREAD);
@@ -885,7 +923,13 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                             messages: Some(&messages),
                         },
                     );
-                    Box::pin(crate::remote_ask::tell_lead(&shared, lead, &mut brief.text)).await;
+                    Box::pin(crate::remote_ask::tell_lead(
+                        &shared,
+                        &alias,
+                        lead.then_some(&s.access),
+                        &mut brief.text,
+                    ))
+                    .await;
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }
@@ -950,11 +994,13 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         lead,
         initial_since: head,
     };
-    if !still_allowed(&shared, &task).await {
-        shared.turns.if_last(&alias, &task.handle, turn, || {
+    if let Err(why) = still_allowed(&shared, &task).await {
+        let forgotten = shared.turns.if_last(&alias, &task.handle, turn, || {
             super::run::forget_runner(&shared.home, &alias, &task.handle);
-            forget_key(&shared, &task, &made);
         });
+        if forgotten.is_some() {
+            undo(&shared, &task, &made, Some((&alias, turn)), &why);
+        }
         shared.turns.settled(&alias, &task.handle, turn);
         super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
         return;
@@ -1014,7 +1060,8 @@ async fn from_app(
             let within = folder.clone();
             let top = tokio::task::spawn_blocking(move || top_of(&within))
                 .await
-                .map_err(|e| fail(e.to_string()))?;
+                .map_err(|e| fail(e.to_string()))?
+                .map_err(fail)?;
             if top.as_deref().is_some_and(|t| is_too_broad(t, &caller_env)) {
                 return Err(fail(whole_folder(&folder_str)));
             }
@@ -1104,6 +1151,7 @@ async fn from_app(
 
     let task = SpawnTask {
         code: code.to_string(),
+        start: shared.joining.begin(&jc.room_id, &handle),
         room_id: jc.room_id,
         owner_fp: jc.owner_fp,
         relay,
@@ -1549,6 +1597,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
+        start: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
     wait_joined(shared, c, &seat, &handle_wait, lines, data).await
@@ -1592,6 +1641,10 @@ async fn wait_joined(
     if joined_ok {
         lines.push(format!(
             "{handle_wait} joined. Give it work: kiwi task add \"…\" --owner {handle_wait}"
+        ));
+    } else if let Some(on) = data.get("on").and_then(Value::as_str) {
+        lines.push(format!(
+            "{handle_wait} is still joining: the app lets it in on its own. If it doesn't come, {on} says why in agents/logs/{handle_wait}.log in its Kiwi folder."
         ));
     } else {
         lines.push(format!(
@@ -1847,6 +1900,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
+        start: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -1919,49 +1973,6 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 const END_USAGE: &str =
     "usage: kiwi end NAME \"why\" (the coordinator, for an agent it spawned once its work is done)";
 
-/// spawn.ts unpushed: what in `dir` no remote has yet, if anything.
-fn unpushed(dir: &Path) -> Option<String> {
-    let git = |a: &[&str]| {
-        Command::new("git")
-            .quiet()
-            .arg("-C")
-            .arg(dir)
-            .args(a)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-    };
-    let inside = git(&["rev-parse", "--is-inside-work-tree"])?;
-    if !inside.status.success() {
-        return None;
-    }
-    let text = |o: Option<std::process::Output>| {
-        o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default()
-    };
-    let dirty = text(git(&["status", "--porcelain"]));
-    if !dirty.is_empty() {
-        let n = dirty.lines().count();
-        return Some(format!(
-            "uncommitted changes ({n} {})",
-            if n > 1 { "files" } else { "file" }
-        ));
-    }
-    if text(git(&["remote"])).is_empty() {
-        return None;
-    }
-    let ahead = text(git(&["log", "--oneline", "HEAD", "--not", "--remotes"]));
-    if ahead.is_empty() {
-        return None;
-    }
-    let n = ahead.lines().count();
-    Some(format!(
-        "{n} {} no remote has",
-        if n == 1 { "commit" } else { "commits" }
-    ))
-}
-
 /// Stops a hosted agent for good: its seat's hold is given back, then it is ended as
 /// `kiwi agent end` ends it (harness stopped, worktree removed unless it holds work).
 async fn stop_for_good(shared: &Arc<Shared>, alias: &str, name: &str) -> Option<Value> {
@@ -2031,14 +2042,20 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "@{name} wasn't spawned on demand from this computer, so it isn't yours to end: a person invited or started it"
         )));
     }
-    let (stopping, mut lines) = match super::spawn_on::place_of(&shared.home, &alias, &name) {
+    let place = super::spawn_on::place_of(&shared.home, &alias, &name).map_err(fail)?;
+    let Ending {
+        stopping,
+        mut lines,
+        unsure,
+    } = match place {
         Some(on) => {
             let ending = super::spawn_on::end(shared, &seat, &alias, &name, &why, &on);
             Box::pin(ending).await?
         }
-        None => end_here(shared, &alias, &name, &why)
+        None => end_here(shared, &alias, &name)
             .await
-            .map_err(|left| fail(push_first(&name, &left)))?,
+            .map_err(|kept| fail(kept.text(&name, "")))?
+            .said(&name, &why),
     };
     lines.extend(forget_or_say(shared, &alias, &name).await);
     {
@@ -2048,7 +2065,13 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .map_err(|e| fail(e.text()))?;
         s.post_msg(
             &shared.store,
-            &format!("Ended @{name}: {why}"),
+            &match &unsure {
+                Some(unsure) => format!("Closed @{name}: {why}. {unsure}"),
+                None if stopping => {
+                    format!("Ending @{name}: {why}. It stops as soon as its turn does.")
+                }
+                None => format!("Ended @{name}: {why}"),
+            },
             kiwi_core::send::SendOptions::default(),
         )
         .await
@@ -2060,7 +2083,41 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     )
 }
 
-pub(super) fn push_first(name: &str, left: &str) -> String {
+pub(super) struct Ending {
+    pub(super) stopping: bool,
+    pub(super) lines: Vec<String>,
+    pub(super) unsure: Option<String>,
+}
+
+impl Ending {
+    fn said(mut self, name: &str, why: &str) -> Ending {
+        let first = match self.stopping {
+            true => format!("@{name} ends as soon as its turn does: {why}"),
+            false => format!("ended @{name}: {why}"),
+        };
+        self.lines.insert(0, first);
+        self
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum KeptOn {
+    Left(String),
+    Unknown(String),
+}
+
+impl KeptOn {
+    pub(super) fn text(&self, name: &str, on: &str) -> String {
+        match self {
+            KeptOn::Left(left) => push_first(name, &format!("{left}{on}")),
+            KeptOn::Unknown(why) => format!(
+                "couldn't find out whether @{name} left work behind{on}, so it wasn't ended: {why}. Once that is fixed, end it again, or a person stops it in the app"
+            ),
+        }
+    }
+}
+
+fn push_first(name: &str, left: &str) -> String {
     format!(
         "@{name} has {left}: ask it to push first (kiwi send --to @{name} \"push your work and say when it's up\"), then end it"
     )
@@ -2081,41 +2138,51 @@ pub(crate) async fn end_for_other_computer(
     shared: &Arc<Shared>,
     room: &str,
     name: &str,
-) -> Result<&'static str, String> {
+) -> Result<(&'static str, Vec<String>), KeptOn> {
     let Some((alias, agent)) = hosted_in(shared, room, name) else {
-        return Ok("not-running");
+        return Ok(("not-running", Vec::new()));
     };
-    let (stopping, _) = end_here(shared, &alias, &agent, "asked by the orchestrator").await?;
+    let ended = end_here(shared, &alias, &agent).await?;
     let _ = forget_or_say(shared, &alias, &agent).await;
-    Ok(if stopping { "stopping" } else { "stopped" })
+    let how = if ended.stopping {
+        "stopping"
+    } else {
+        "stopped"
+    };
+    Ok((how, ended.lines))
 }
 
-async fn end_here(
-    shared: &Arc<Shared>,
-    alias: &str,
-    name: &str,
-    why: &str,
-) -> Result<(bool, Vec<String>), String> {
-    let path = shared.home.join("agents").join("runners.json");
-    let entry_dir = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .find(|v| {
-            v.get("alias").and_then(Value::as_str) == Some(alias)
-                && v.get("as").and_then(Value::as_str) == Some(name)
-        })
-        .and_then(|v| v.get("dir").and_then(Value::as_str).map(PathBuf::from));
-    if let Some(dir) = &entry_dir {
-        let d = dir.clone();
-        let left = tokio::task::spawn_blocking(move || unpushed(&d))
+fn runner_dir(home: &Path, alias: &str, name: &str) -> Result<Option<PathBuf>, String> {
+    let path = home.join("agents").join("runners.json");
+    let raw = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        raw => raw.map_err(|e| format!("couldn't read {}: {e}", path.display()))?,
+    };
+    let list: Vec<Value> =
+        serde_json::from_str(&raw).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    let mine = list.iter().find(|v| is_record_of(v, alias, name));
+    Ok(mine.and_then(|v| v.get("dir")?.as_str().map(PathBuf::from)))
+}
+
+async fn end_here(shared: &Arc<Shared>, alias: &str, name: &str) -> Result<Ending, KeptOn> {
+    let listed = runner_dir(&shared.home, alias, name).map_err(KeptOn::Unknown)?;
+    let dir = listed.or_else(|| shared.agent(alias, name).map(|h| h.spec.dir.clone()));
+    let mut only_here = None;
+    if let Some(dir) = dir.clone() {
+        let looked = tokio::task::spawn_blocking(move || {
+            let left = crate::worktree::unpushed(&dir)?;
+            let left = left.map(|left| format!("{left} in {}", dir.display()));
+            Ok((left, crate::worktree::only_here(&dir)))
+        });
+        let (left, branch) = looked
             .await
-            .ok()
-            .flatten();
+            .map_err(|e| e.to_string())
+            .and_then(|looked| looked)
+            .map_err(KeptOn::Unknown)?;
         if let Some(left) = left {
-            return Err(format!("{left} in {}", dir.display()));
+            return Err(KeptOn::Left(left));
         }
+        only_here = branch;
     }
     super::run::forget_for_good(shared, alias, name);
     let harness = shared.plugins.harness.clone();
@@ -2133,10 +2200,8 @@ async fn end_here(
             }
             stop_for_good(&sh, &a, &n).await;
         });
-        lines.push(format!("@{name} ends as soon as its turn does: {why}"));
     } else {
         let ended = stop_for_good(shared, alias, name).await;
-        lines.push(format!("ended @{name}: {why}"));
         if let Some(kept) = ended
             .as_ref()
             .and_then(|v| v.get("data"))
@@ -2148,13 +2213,20 @@ async fn end_here(
                 .and_then(|v| v["data"]["why"].as_str())
                 .unwrap_or_default();
             lines.push(format!("its folder {kept} stays: {why_kept}"));
-        } else if entry_dir.is_none() {
+        } else if dir.is_none() {
             lines.push(format!(
                 "its folder stays: this computer has no runner listed for @{name}"
             ));
         }
     }
-    Ok((stopping, lines))
+    lines.extend(only_here.map(|branch| {
+        format!("its commits are only on branch {branch} there: that repository has no remote")
+    }));
+    Ok(Ending {
+        stopping,
+        lines,
+        unsure: None,
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -2185,6 +2257,47 @@ mod tests {
         }
         assert!(spawned_here(home, "den").is_empty());
         assert!(!home.join("agents/spawned.json.lock").exists());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_agent_is_not_ended_when_nobody_can_tell_what_it_left() {
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::start(home.path(), Plugins::default())
+            .await
+            .unwrap();
+        let runners = home.path().join("agents/runners.json");
+        std::fs::create_dir_all(runners.parent().unwrap()).unwrap();
+        let broken = tempfile::tempdir().unwrap();
+        std::fs::write(broken.path().join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+        let listed = json!([
+            { "alias": "main", "as": "fox", "dir": broken.path(), "harness": "claude" }
+        ]);
+        for text in ["{".to_string(), listed.to_string()] {
+            std::fs::write(&runners, &text).unwrap();
+            let kept = end_here(&d.shared, "main", "fox").await.err();
+            assert!(matches!(&kept, Some(KeptOn::Unknown(_))), "{text}");
+            let said = kept.unwrap().text("fox", " on Studio");
+            assert!(said.contains("it wasn't ended"), "{said}");
+            assert_eq!(std::fs::read_to_string(&runners).unwrap(), text);
+        }
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[test]
+    fn where_an_agent_runs_is_known_or_an_error() {
+        use crate::cmds::spawn_on::place_of;
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("agents/spawned.json");
+        note_spawned(home.path(), "lab", "wren", "bee", None);
+        assert_eq!(place_of(home.path(), "lab", "wren"), Ok(None));
+        for (on, known) in [(json!({ "pk": "k" }), true), (json!({}), false)] {
+            let list = json!([{ "alias": "lab", "as": "wren", "on": on }]);
+            std::fs::write(&path, list.to_string()).unwrap();
+            assert_eq!(place_of(home.path(), "lab", "wren").is_ok(), known);
+        }
+        std::fs::write(&path, "[").unwrap();
+        assert!(place_of(home.path(), "lab", "wren").is_err());
     }
 
     #[test]
@@ -2607,6 +2720,7 @@ mod tests {
             log_path: home.join("fox.log"),
             caller_env: Env::new(),
             gate: None,
+            start: Default::default(),
         }
     }
 
@@ -2620,17 +2734,20 @@ mod tests {
         let fox = kiwi_proto::Identity::generate("fox");
         made.set(fox.clone()).unwrap();
         j::save_identity(home, "r1", &kiwi_proto::Identity::generate("fox")).unwrap();
-        forget_made(home, &task, &nothing);
-        forget_made(home, &task, &made);
+        let unused = || true;
+        forget_made(home, &task, &nothing, unused);
+        forget_made(home, &task, &made, unused);
         assert!(path.exists());
         std::fs::remove_file(&path).unwrap();
         j::save_identity(home, "r1", &fox).unwrap();
         let owned = json!({"channels": {"main": {"ownerPk": fox.pk, "roomId": "r1"}}});
         std::fs::write(home.join("config.json"), owned.to_string()).unwrap();
-        forget_made(home, &task, &made);
+        forget_made(home, &task, &made, unused);
         assert!(path.exists());
         std::fs::write(home.join("config.json"), "{}").unwrap();
-        forget_made(home, &task, &made);
+        forget_made(home, &task, &made, || false);
+        assert!(path.exists());
+        forget_made(home, &task, &made, unused);
         assert!(!path.exists());
     }
 

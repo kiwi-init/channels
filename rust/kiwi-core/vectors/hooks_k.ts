@@ -198,7 +198,7 @@ cases.forEach((c, i) => {
     const pick = si === 0 ? msgs : si === 1 ? msgs.slice(-3) : msgs.slice(-12);
     const k = (i + si) % DOC_SETS.length;
     const docs = docsFor(k, me);
-    const session = { alias: `docs${k}`, me, unread: () => Effect.succeed({ messages: pick, state, commit: () => Effect.void }) } as never;
+    const session = { alias: `docs${k}`, me, unread: () => Effect.succeed({ messages: pick, state, commit: () => Effect.void }), linkedMessages: () => Effect.succeed(pick) } as never;
     const unread = BUDGETS.map((max) => {
       Date.now = () => now;
       try {

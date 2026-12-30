@@ -1,6 +1,6 @@
 use super::spawn::{
-    Installed, change_spawned, forget_spawned, is_record_of, note_spawned, pick_model_for,
-    push_first, random_index,
+    Ending, Installed, KeptOn, change_spawned, forget_spawned, is_record_of, note_spawned,
+    pick_model_for, random_index,
 };
 use super::{Failure, arg, fail};
 use crate::remote_ask::{Asking, Lost, knows, link};
@@ -54,16 +54,25 @@ fn refusal(why: &str, label: &str) -> String {
     }
 }
 
-fn answered(said: Value, label: &str) -> Result<Value, String> {
+pub(crate) fn answered(said: Value, label: &str) -> Result<Value, String> {
     if said.get("ok") == Some(&Value::Bool(true)) {
         return Ok(said);
     }
     let why = said.get("why").and_then(Value::as_str).unwrap_or("failed");
     let why: String = why.chars().filter(|c| !c.is_control()).take(40).collect();
-    Err(refusal(&why, label))
+    Err(match (why.as_str(), left_of(&said)) {
+        ("failed", Some(left)) => format!("{label} couldn't start it: {left}"),
+        _ => refusal(&why, label),
+    })
 }
 
-fn words(said: &Value, key: &str) -> Vec<String> {
+fn left_of(said: &Value) -> Option<String> {
+    let left = said.get("left")?.as_str()?;
+    let plain = left.chars().map(|c| if c.is_control() { ' ' } else { c });
+    Some(plain.take(400).collect())
+}
+
+pub(crate) fn words(said: &Value, key: &str) -> Vec<String> {
     let all = said.get(key).and_then(Value::as_array);
     all.into_iter()
         .flatten()
@@ -160,13 +169,9 @@ pub(super) async fn start(
     let place = json!({ "pk": there.to.device, "label": label });
     remember(shared, &w, &handle, place).await;
     let forget = || forget_spawned(&shared.home, w.alias, &handle);
-    match there.ask(ask("start", args)).await {
-        Ok(said) => {
-            if let Err(why) = answered(said, &label) {
-                let _ = forget();
-                return Err(fail(why));
-            }
-        }
+    let said = there.ask(ask("start", args)).await;
+    match said.and_then(|said| start_answered(said, &label)) {
+        Ok(()) => {}
         Err(Lost::Never(why)) => {
             let _ = forget();
             return Err(fail(why));
@@ -199,6 +204,16 @@ pub(super) async fn start(
     })
 }
 
+/// A computer that says "unknown" still works on the start, so it may come.
+fn start_answered(said: Value, label: &str) -> Result<(), Lost> {
+    let unsure = said.get("why").and_then(Value::as_str) == Some("unknown");
+    match answered(said, label) {
+        Ok(_) => Ok(()),
+        Err(why) if unsure => Err(Lost::Unsure(why)),
+        Err(why) => Err(Lost::Never(why)),
+    }
+}
+
 async fn remember(shared: &Arc<Shared>, w: &Want<'_>, handle: &str, place: Value) {
     let home = shared.home.clone();
     let [alias, me, handle] = [w.alias, w.me, handle].map(str::to_string);
@@ -214,11 +229,23 @@ async fn remember(shared: &Arc<Shared>, w: &Want<'_>, handle: &str, place: Value
     .await;
 }
 
-pub(super) fn place_of(home: &Path, alias: &str, handle: &str) -> Option<String> {
-    let raw = std::fs::read_to_string(home.join("agents").join("spawned.json")).ok()?;
-    let list: Vec<Value> = serde_json::from_str(&raw).ok()?;
-    let entry = list.iter().find(|v| is_record_of(v, alias, handle))?;
-    entry.get("on")?.get("pk")?.as_str().map(str::to_string)
+pub(super) fn place_of(home: &Path, alias: &str, handle: &str) -> Result<Option<String>, String> {
+    let path = home.join("agents").join("spawned.json");
+    let unread = |e: String| {
+        format!(
+            "couldn't read where @{handle} runs in {}: {e}",
+            path.display()
+        )
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|e| unread(e.to_string()))?;
+    let list: Vec<Value> = serde_json::from_str(&raw).map_err(|e| unread(e.to_string()))?;
+    let entry = list.iter().find(|v| is_record_of(v, alias, handle));
+    let Some(on) = entry.and_then(|e| e.get("on")) else {
+        return Ok(None);
+    };
+    let pk = on.get("pk").and_then(Value::as_str);
+    pk.map(|pk| Some(pk.to_string()))
+        .ok_or_else(|| unread("its computer has no key there".into()))
 }
 
 pub(super) async fn end(
@@ -228,14 +255,18 @@ pub(super) async fn end(
     name: &str,
     why: &str,
     on: &str,
-) -> Result<(bool, Vec<String>), Failure> {
-    if !knows(shared, on).await {
-        return Ok((
-            false,
-            vec![format!(
+) -> Result<Ending, Failure> {
+    if !knows(shared, on).await.map_err(fail)? {
+        return Ok(Ending {
+            stopping: false,
+            lines: vec![format!(
                 "the computer @{name} was started on isn't one of yours any more, so nothing was stopped there: if it still runs, stop it on that computer"
             )],
-        ));
+            unsure: Some(
+                "Its computer isn't one of yours any more, so nothing was stopped there and it may still run."
+                    .into(),
+            ),
+        });
     }
     let there = link(shared, on).await.map_err(fail)?;
     let label = there.to.label.replace(char::is_control, " ");
@@ -257,12 +288,17 @@ pub(super) async fn end(
         })
         .await
         .map_err(|e| fail(e.text()))?;
-    if said.get("why").and_then(Value::as_str) == Some("unpushed") {
-        let left = said.get("left").and_then(Value::as_str);
-        let left = left
-            .unwrap_or("unpushed work")
-            .replace(char::is_control, " ");
-        return Err(fail(push_first(name, &format!("{left} on {label}"))));
+    let kept = match said.get("why").and_then(Value::as_str) {
+        Some("unpushed") => Some(KeptOn::Left(
+            left_of(&said).unwrap_or_else(|| "unpushed work".into()),
+        )),
+        Some("unchecked") => Some(KeptOn::Unknown(
+            left_of(&said).unwrap_or_else(|| "it didn't say why".into()),
+        )),
+        _ => None,
+    };
+    if let Some(kept) = kept {
+        return Err(fail(kept.text(name, &format!(" on {label}"))));
     }
     if said.get("why").and_then(Value::as_str) == Some("not-yours") {
         let _ = forget_spawned(&shared.home, alias, name);
@@ -271,26 +307,34 @@ pub(super) async fn end(
         )));
     }
     let said = answered(said, &label).map_err(fail)?;
-    Ok(match said.get("stopped").and_then(Value::as_str) {
-        Some("stopping") => (
-            true,
-            vec![format!(
-                "@{name} on {label} ends as soon as its turn does: {why}"
-            )],
-        ),
-        Some("stopped") => (false, vec![format!("ended @{name} on {label}: {why}")]),
-        _ => (
-            false,
-            vec![format!(
-                "@{name} isn't running on {label} and won't start there: {why}"
-            )],
-        ),
+    let stopped = said.get("stopped").and_then(Value::as_str);
+    let first = match stopped {
+        Some("stopping") => format!("@{name} on {label} ends as soon as its turn does: {why}"),
+        Some("stopped") => format!("ended @{name} on {label}: {why}"),
+        _ => format!("@{name} isn't running on {label} and won't start there: {why}"),
+    };
+    Ok(Ending {
+        stopping: stopped == Some("stopping"),
+        lines: std::iter::once(first)
+            .chain(words(&said, "notes"))
+            .collect(),
+        unsure: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_the_other_computer_still_works_on_may_come() {
+        let said = |v: Value| start_answered(v, "Studio");
+        assert!(said(json!({ "ok": true, "handle": "fox" })).is_ok());
+        let unknown = said(json!({ "ok": false, "why": "unknown" }));
+        assert!(matches!(unknown, Err(Lost::Unsure(_))));
+        let failed = said(json!({ "ok": false, "why": "failed", "left": "join failed" }));
+        assert!(matches!(failed, Err(Lost::Never(_))));
+    }
 
     #[test]
     fn a_folder_is_one_the_project_already_uses_there() {

@@ -41,6 +41,7 @@ import { moverWords, quietWords, TROUBLES, useTaskNow } from "~/tasks/mover"
 import { TONES } from "~/tasks/tones"
 import { useAsShown } from "~/tasks/as-shown"
 import { roundWords } from "~/tasks/round-words"
+import { reasonKey, useReason } from "~/tasks/drafts"
 import { SendBack } from "~/tasks/send-back"
 import { useShown, type Live } from "~/tasks/settled"
 import { personGo } from "~/person-go"
@@ -500,7 +501,7 @@ function Review({ channel, task, live }: { channel: Channel; task: Task; live: L
         <p className="task-review-ask">{ask}</p>
         {summary}
         {sending ? (
-          <SendBack onSend={sendBack} onCancel={() => setSending(false)} />
+          <SendBack reason={reasonKey(channel.code, task.id, "send-back")} onSend={sendBack} onCancel={() => setSending(false)} />
         ) : (
           <div className="actions">
             {task.youReview === "verdict" && (
@@ -638,7 +639,7 @@ function State({ channel, task, live, may }: { channel: Channel; task: Task; liv
 export function Cancel({ channel, task, live, open, onClose }: { channel: Channel; task: Task; live: Live; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
-  const [why, setWhy] = useState("")
+  const [why, setWhy] = useReason(reasonKey(channel.code, task.id, "cancel"))
   const [asShown, lookAgain] = useAsShown(open, live.on, task.onScreen)
   const close = () => {
     setWhy("")
@@ -659,7 +660,7 @@ export function Cancel({ channel, task, live, open, onClose }: { channel: Channe
           if (!why.trim()) return
           if (!actions.cancelTask(channel.code, task.id, why.trim(), asShown)) return lookAgain()
           toast(t("panels.task.cancelled", { task: String(task.id) }))
-          close()
+          onClose()
         }}
       >
         <input

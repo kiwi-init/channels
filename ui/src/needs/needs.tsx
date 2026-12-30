@@ -24,6 +24,8 @@ import SettledList from "~/needs/settled"
 import { nickname } from "~/names"
 import { useAsShown } from "~/tasks/as-shown"
 import { targetWords } from "~/tasks/round-words"
+import { useDisplayed, type Displayed } from "~/tasks/displayed"
+import { reasonKey } from "~/tasks/drafts"
 import { SendBack } from "~/tasks/send-back"
 import { useSettled } from "~/tasks/settled"
 import { isOpen, openAsks } from "~/needs/open"
@@ -34,7 +36,7 @@ import { authored, esc, face, type Stranger } from "~/panes/engine"
 import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
 import { cutText } from "~/kit/cut-text"
 
-const Looks = createContext<Pick<ReturnType<typeof useSettled>, "on" | "press">>({ on: () => undefined, press: (_, send) => send(undefined) })
+const Looks = createContext<ReturnType<typeof useSettled> & Pick<Displayed, "watch">>({ on: () => undefined, press: (_, send) => send(undefined), watch: () => undefined })
 
 export function NeedsYou({ channel, tactile = false }: { channel: Channel; tactile?: boolean }) {
   const go = useGo()
@@ -42,8 +44,12 @@ export function NeedsYou({ channel, tactile = false }: { channel: Channel; tacti
   const now = useNow(TASK_TICK_MS)
   const built = useMemo(() => needsText(channel, go, tag, now, tactile), [channel, go, tag, now, tactile])
   const look = useMemo(() => ({ stranger: strangerOf(channel) }), [channel])
-  const { on, press } = useSettled(new Map(channel.asks.flatMap((a) => (a.kind === "review" ? [[String(a.task), channel.tasks.find((k) => k.id === a.task)?.onScreen] as const] : []))), "unseen")
-  const looks = useMemo(() => ({ on, press }), [on, press])
+  const { displayed, missed, watch } = useDisplayed()
+  const { on, press } = useSettled(new Map(channel.asks.flatMap((a) => (a.kind === "review" ? [[String(a.task), channel.tasks.find((k) => k.id === a.task)?.onScreen] as const] : []))), "unseen", {
+    displayed,
+    missed,
+  })
+  const looks = useMemo(() => ({ on, press, watch }), [on, press, watch])
   return (
     <PageFrame kind="needs">
       <Looks value={looks}>
@@ -377,13 +383,13 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
   }
   if (sending)
     return (
-      <div className="needs-foot">
-        <SendBack onSend={(why) => decide(false, why)} onCancel={() => setSending(false)} />
+      <div className="needs-foot" ref={looks.watch} data-decides={key}>
+        <SendBack reason={reasonKey(channel.code, ask.task, "send-back")} onSend={(why) => decide(false, why)} onCancel={() => setSending(false)} />
         {about}
       </div>
     )
   return (
-    <div className="needs-foot">
+    <div className="needs-foot" ref={looks.watch} data-decides={key}>
       <button type="button" className="btn is-primary" onClick={() => decide(true)}>
         {t("needs.review.approve")}
       </button>

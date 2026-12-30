@@ -15,6 +15,7 @@ export default {
   "live.decide.unsent": "nada foi enviado.",
   "live.decide.refused": "foi enviado, mas o canal recusou.",
   "live.decide.now.new": "{task} acabou de aparecer aqui.",
+  "live.decide.now.gone": "{task} não está mais aqui.",
   "live.decide.now.owner": "{task} foi reatribuída e agora está com {name}.",
   "live.decide.now.round": "{task} agora está na rodada {n} em {at}.",
   "live.decide.now.no.round": "{task} não tem revisão aberta agora.",
@@ -284,6 +285,7 @@ export default {
   "live.account.sign.in.desktop": "só o app para desktop mantém um login",
   "live.account.signed.out": "Você saiu do relay. Sua chave e seus canais continuam neste computador",
   "live.join.not.invite": "Isso não é um convite. Os códigos começam com mc2-",
+  "live.join.no.answer": "O relay não respondeu a tempo. Tente de novo daqui a pouco.",
   "live.join.name.first": "Diga seu nome primeiro",
   "live.join.signed.in.asked": {
     one: "Você entrou como {name}. Pediu para entrar em {count} canal",

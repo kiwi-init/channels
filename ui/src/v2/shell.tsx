@@ -36,7 +36,7 @@ import { isSideKey } from "~/shell/side"
 import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
-import { AsideList } from "~/v2/aside-list"
+import { AsideList, UnmadeList } from "~/v2/aside-list"
 import { useAppCan } from "~/live/app-can"
 import { AgentSession } from "~/v2/agent-rows"
 import { agentAlso, agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
@@ -274,7 +274,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </SheetGuard>
         )}
         {nav.dialog === "join" && (
-          <SheetGuard close={closeDialog}>
+          <SheetGuard key={nav.invited} close={closeDialog}>
             <JoinSheet />
           </SheetGuard>
         )}
@@ -799,6 +799,7 @@ function Home() {
             </div>
           </>
         )}
+        <UnmadeList unmade={app.unmade ?? []} />
         <AsideList aside={app.aside ?? []} />
       </div>
     </main>

@@ -64,7 +64,7 @@ export function closeTopLayer(): boolean {
 }
 
 function escapeTop(e: KeyboardEvent) {
-  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || nativeOverlayOpen()) return
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || nativeOverlayOpen()) return
   const top = topLayer()
   if (!top) return
   if (!top.modal && dialogOpen()) return

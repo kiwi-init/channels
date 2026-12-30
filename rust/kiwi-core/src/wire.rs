@@ -1762,6 +1762,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                         && verdict.is_none()
                         && filled(g("close"), 500)))
                 && opt(g("kept"), is_kept_evidence)
+                && (g("link").is_none() || pos(g("link")))
                 && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("seen"), |x| nat(Some(x)))
                 && opt(g("proof"), update_proof)

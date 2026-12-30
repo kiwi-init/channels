@@ -86,6 +86,7 @@ export default {
   "events.task.renamed": "{task} の名前を「{title}」に変えました",
   "events.task.rewrote": "{task} の本文を書き直しました",
   "events.task.proof": "{task} に証拠を追加しました: {proof} {url}{note}",
+  "events.task.linked": "{task} に #{seq} を関連付けました{note}",
   "events.task.noted": "{task} にメモしました{note}",
   "events.review.anyone": "まだ関わっていない人がレビュー",
   "events.review.by": "{name} がレビュー",

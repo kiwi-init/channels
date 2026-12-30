@@ -8,8 +8,11 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { tasksFrom } from "~/live/map"
+import { waits } from "~/live/answering"
 import { publish } from "~/live/store"
-import type { Actions, Task } from "~/model"
+import type { Actions, Seen, Task } from "~/model"
+import { reasonKey, reasonNow, setReason } from "~/tasks/drafts"
+import { forgetKeptWords } from "~/v2/kept-words"
 
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", display: "Jow" },
@@ -26,6 +29,8 @@ let log: Wire[] = []
 let said: { text: string; tone: string }[] = []
 let before: (() => void) | undefined
 let stop = () => {}
+let lags = false
+const LAND_MS = waits.land
 
 const now = () => fold(log, roster, log.length)
 const task = () => now().tasks.get(TASK)
@@ -47,7 +52,7 @@ async function send(body: string, opts: SendOptions): Promise<number> {
   before?.()
   before = undefined
   const seq = put("jow", opts, body)
-  setTimeout(show, 1)
+  if (!lags) setTimeout(show, 1)
   return seq
 }
 
@@ -87,7 +92,7 @@ function sentAgain(): void {
   show()
 }
 
-type Decision = { name: string; press: (a: Actions, on: Task["onScreen"]) => boolean; went: () => boolean }
+type Decision = { name: string; press: (a: Actions, on: Seen) => boolean; went: () => boolean }
 const DECISIONS: Decision[] = [
   { name: "approve", press: (a, on) => a.approveTask("c1", TASK, true, on), went: () => task()?.state === "done" },
   { name: "send back", press: (a, on) => a.approveTask("c1", TASK, false, on, "tests"), went: () => task()?.rounds.at(-1)?.result.kind === "rejected" },
@@ -100,10 +105,14 @@ beforeEach(() => {
   log = []
   said = []
   before = undefined
+  lags = false
+  waits.land = LAND_MS
   stop = onAnnounce((text, tone) => void said.push({ text, tone }))
 })
 
 afterEach(() => {
+  waits.land = LAND_MS
+  forgetKeptWords()
   stop()
   publish(null)
 })
@@ -180,6 +189,53 @@ describe("a person's decision counts for what their screen showed", () => {
     expect(said[0]?.text).toBe(`Not approved: nothing was sent. T2 is now in round 2 at ${SECOND.slice(0, 9)}. Check it and press again.`)
   })
 
+  test("a refusal for another reason says that reason, and not to press again", async () => {
+    post("jow", { op: "numbered.set", on: true })
+    post("owl", { op: "task.add", title: "Work", owner: "win", steps: [{ words: "deploy", by: "jow" }] })
+    show()
+    expect(makeActions().finishTask("c1", TASK, screen().onScreen)).toBe(true)
+    await settle()
+    expect(task()?.state).toBe("todo")
+    expect(said.map((s) => s.text)).toEqual([expect.stringContaining("it was sent, but the channel refused it. T2 lands by its step (deploy): approve it, or close it with a reason")])
+    expect(said[0]?.text).not.toContain("press again")
+  })
+
+  for (const d of DECISIONS)
+    test(`${d.name}: a press on something not seen yet sends nothing and says so, also when the task is gone by then`, async () => {
+      start(true, "review")
+      const length = log.length
+      expect(d.press(makeActions(), "unseen")).toBe(false)
+      expect(log).toHaveLength(length)
+      expect(said.at(-1)?.text).toContain("nothing was sent. T2 has only just appeared here.")
+      const { numbered } = now()
+      const held = task()
+      if (!held || numbered === null) throw new Error("no numbered task")
+      post("jow", { op: "task.delete", task: TASK, seen: seenBy(numbered, held), round: 1, at: FIRST })
+      show()
+      for (const on of ["unseen", undefined] as const) {
+        expect(d.press(makeActions(), on)).toBe(false)
+        expect(said.at(-1)?.text).toContain("nothing was sent. T2 isn't here any more.")
+      }
+      expect(log).toHaveLength(length + 1)
+    })
+
+  for (const d of DECISIONS)
+    test(`${d.name}: a press on something not seen yet is refused, also when numbering is turned off before it is sent`, async () => {
+      start(true, "review")
+      post("jow", { op: "numbered.set", on: false })
+      show()
+      expect(screen().onScreen).toBeUndefined()
+      const length = log.length
+      expect(d.press(makeActions(), "unseen")).toBe(false)
+      await settle()
+      expect(log).toHaveLength(length)
+      expect(d.went()).toBe(false)
+      expect(said.map((s) => s.text)).toEqual([expect.stringContaining("nothing was sent. T2 has only just appeared here. Check it and press again.")])
+      expect(d.press(makeActions(), screen().onScreen)).toBe(true)
+      await settle()
+      expect(d.went()).toBe(true)
+    })
+
   test("a screen that carries nothing is refused while numbering is on", () => {
     start(true, "doing")
     const length = log.length
@@ -187,6 +243,122 @@ describe("a person's decision counts for what their screen showed", () => {
     expect(log).toHaveLength(length)
     expect(said[0]?.text).toContain("nothing was sent. T2 has only just appeared here. Check it")
   })
+})
+
+describe("a task that is gone, and a typed reason", () => {
+  const gone = () => {
+    const { numbered } = now()
+    const held = task()
+    const open = held?.rounds.at(-1)
+    if (!held || numbered === null) throw new Error("no numbered task")
+    post("jow", { op: "task.delete", task: TASK, seen: seenBy(numbered, held), ...(open ? { round: open.n, at: open.at } : {}) })
+    expect(task()).toBeUndefined()
+  }
+  const REASONS = [
+    { what: "send-back", press: (on: Task["onScreen"]) => makeActions().approveTask("c1", TASK, false, on, "tests are missing") },
+    { what: "cancel", press: (on: Task["onScreen"]) => makeActions().cancelTask("c1", TASK, "tests are missing", on) },
+  ] as const
+
+  for (const d of DECISIONS) {
+    test(`${d.name}: a delete that wins just before it says that the decision was sent and refused`, async () => {
+      start(true, "review")
+      before = gone
+      expect(d.press(makeActions(), screen().onScreen)).toBe(true)
+      await settle()
+      expect(said.map((s) => s.text)).toEqual([expect.stringMatching(/: it was sent, but the channel refused it\. T2 isn't here any more\.$/)])
+    })
+
+    test(`${d.name}: on a task that is already gone it says that nothing was sent`, async () => {
+      start(true, "review")
+      const on = screen().onScreen
+      expect(d.press(makeActions(), on)).toBe(true)
+      gone()
+      show()
+      const length = log.length
+      expect(d.press(makeActions(), on)).toBe(false)
+      await settle()
+      expect(log).toHaveLength(length)
+      expect(said).toHaveLength(2)
+      for (const s of said) expect(s.text).toMatch(/: nothing was sent\. T2 isn't here any more\.$/)
+    })
+  }
+
+  for (const { what, press } of REASONS) {
+    const key = reasonKey("c1", TASK, what)
+
+    test(`${what}: the typed reason stays through a refusal by the app and by the channel, and goes once it counted`, async () => {
+      start(true, "review")
+      setReason(key, "tests are missing ")
+      const old = screen().onScreen
+      expect(press(old)).toBe(true)
+      moves()
+      await settle()
+      expect(reasonNow(key)).toBe("tests are missing ")
+      sentAgain()
+      before = () => {
+        const on = task()?.assigned?.seq
+        if (on !== undefined) post("mac", { op: "task.update", task: TASK, state: "review", at: FIRST, on })
+      }
+      expect(press(screen().onScreen)).toBe(true)
+      await settle()
+      expect(said.at(-1)?.text).toContain("it was sent, but the channel refused it. T2 is now in round 3")
+      expect(reasonNow(key)).toBe("tests are missing ")
+      expect(press(screen().onScreen)).toBe(true)
+      await settle()
+      expect(reasonNow(key)).toBe("")
+    })
+
+    test(`${what}: a reason typed while the one before is on its way stays`, async () => {
+      start(true, "review")
+      setReason(key, "tests are missing")
+      expect(press(screen().onScreen)).toBe(true)
+      setReason(key, "and the docs")
+      await settle()
+      expect(reasonNow(key)).toBe("and the docs")
+    })
+
+    for (const numbered of [true, false])
+      test(`${what}: with numbering ${numbered ? "on" : "off"} the reason stays while the channel hasn't shown the decision, and goes when it has`, async () => {
+        start(numbered, "review")
+        setReason(key, "tests are missing")
+        lags = true
+        waits.land = 5
+        const { length } = log
+        expect(press(screen().onScreen)).toBe(true)
+        await settle()
+        expect(reasonNow(key)).toBe("tests are missing")
+        expect(said.filter((s) => s.tone === "error")).toEqual([])
+        lags = false
+        waits.land = LAND_MS
+        log = log.slice(0, length)
+        expect(press(screen().onScreen)).toBe(true)
+        await settle()
+        expect(reasonNow(key)).toBe("")
+      })
+
+    test(`${what}: a typed reason goes with the person who signs out, and with its channel`, () => {
+      const other = reasonKey("c2", TASK, what)
+      setReason(key, "tests are missing")
+      setReason(other, "too early")
+      forgetKeptWords("c1")
+      expect([reasonNow(key), reasonNow(other)]).toEqual(["", "too early"])
+      forgetKeptWords()
+      expect(reasonNow(other)).toBe("")
+    })
+  }
+})
+
+test("with numbering off a refused send-back keeps its reason and says why", async () => {
+  start(false, "review")
+  const key = reasonKey("c1", TASK, "send-back")
+  setReason(key, "tests are missing")
+  before = () => void post("win", { op: "task.update", task: TASK, state: "review", at: SECOND })
+  expect(makeActions().approveTask("c1", TASK, false, undefined, "tests are missing")).toBe(true)
+  await settle()
+  expect(now().rejected.size).toBe(1)
+  expect(reasonNow(key)).toBe("tests are missing")
+  expect(said.at(-1)).toMatchObject({ tone: "error" })
+  expect(said.at(-1)?.text).toContain("it was sent, but the channel refused it.")
 })
 
 describe("a landing step and closing without landing", () => {

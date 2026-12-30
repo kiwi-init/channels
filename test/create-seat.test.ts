@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
-import { acceptSeat, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, movedRelay, publicChannel, settleSeat, STILL_MAKING, withAccess } from "../desktop/src/seats.ts";
+import { Channel } from "@kiwi/core/client.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
 
@@ -36,6 +37,15 @@ function memHost(opts: { relay?: () => string; failSaveWithAccess?: boolean } = 
     },
     access: async (code, pk, access) => void (store.seats = withAccess(store.seats, code, pk, access)),
     forget: async (code) => void (store.seats = store.seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(store.seats, code, how, host.relay());
+      if (!next) return false;
+      const entry = next.find((c) => c.code === code);
+      if (entry) store.saves.push(entry);
+      if (opts.failSaveWithAccess && entry?.access) throw new Error("the disk is full");
+      store.seats = next;
+      return true;
+    },
     prove: async () => null,
     githubToken: async () => null,
     person: () => null,
@@ -73,15 +83,113 @@ test("a save that fails after the relay made the channel leaves the owner key, a
   expect(members.find((m) => m.owner)?.pk).toBe(store.seats[0]!.pk);
 });
 
-test("a create that never reached the relay is forgotten on the next start, once the relay says it has no such channel", async () => {
+test("a create that never reached the relay keeps its key, marked once the relay says it has no such channel, and is finished if the relay has it later", async () => {
   const offline = memHost({ relay: () => "http://127.0.0.1:9" });
   await expect(new Keyring(offline.host).create("plans", null, null)).rejects.toThrow();
   expect(offline.store.seats.map((s) => s.creating)).toEqual([true]);
 
   const { host, store } = memHost();
   store.seats = offline.store.seats;
-  await new Keyring(host).finishCreating();
+  const keyring = new Keyring(host);
+  await keyring.finishCreating();
+  await keyring.finishCreating();
+  const [left] = offline.store.seats;
+  if (!left) throw new Error("the seat is gone");
+  expect(store.seats).toEqual([{ ...left, unmade: true }]);
+  expect(store.saves).toHaveLength(1);
+  expect(publicChannel(store.seats[0]!)).toMatchObject({ unmade: true, name: "plans" });
+
+  await Channel.create(relay, { name: left.idName!, pk: left.pk, sk: left.sk, xpk: left.xpk!, xsk: left.xsk! }, { name: "human", role: "owner" }, [], left.roomId!, null, "plans");
+  await keyring.finishCreating();
+  expect(store.seats).toHaveLength(1);
+  expect(store.seats[0]).toMatchObject({ pk: left.pk, sk: left.sk });
+  expect(store.seats[0]!.access).toBeTruthy();
+  expect(store.seats[0]).not.toHaveProperty("unmade");
+  expect(store.seats[0]).not.toHaveProperty("creating");
+});
+
+async function unmade() {
+  const offline = memHost({ relay: () => "http://127.0.0.1:9" });
+  await expect(new Keyring(offline.host).create("plans", null, null)).rejects.toThrow();
+  const { host, store } = memHost();
+  store.seats = offline.store.seats;
+  const keyring = new Keyring(host);
+  await keyring.finishCreating();
+  const seat = store.seats[0]!;
+  const appears = () => Channel.create(relay, { name: seat.idName!, pk: seat.pk, sk: seat.sk, xpk: seat.xpk!, xsk: seat.xsk! }, { name: "human", role: "owner" }, [], seat.roomId!, null, "plans");
+  return { host, store, keyring, seat, code: seat.code!, appears };
+}
+
+test("deleting the key of a half-made channel never takes one that got finished meanwhile", async () => {
+  const { store, keyring, code, appears } = await unmade();
+  await appears();
+  await keyring.finishCreating();
+  await expect(keyring.deleteUnmade(code)).rejects.toThrow("its key was kept");
+  expect(store.seats[0]!.access).toBeTruthy();
+});
+
+test("an answer that comes after the key was deleted brings nothing back", async () => {
+  const { host, store, keyring, code, appears } = await unmade();
+  await appears();
+  let first = true;
+  const slow = new Keyring({
+    ...host,
+    settle: async (c, how) => {
+      if (first) {
+        first = false;
+        await keyring.deleteUnmade(code);
+      }
+      return host.settle(c, how);
+    },
+  });
+  await slow.finishCreating();
+  expect(first).toBe(false);
   expect(store.seats).toEqual([]);
+});
+
+test("an answer from the relay the app has left finishes the channel there, and one from another relay changes nothing", async () => {
+  const { store, seat, code } = await unmade();
+  const made = await new Keyring(memHost().host).create("other", null, null);
+  const access = { ...made.access!, keys: {} };
+  const elsewhere = "https://elsewhere.example";
+  const moved = movedRelay(store.seats, relay, elsewhere);
+  expect(settleSeat(moved, code, { kind: "made", pk: seat.pk, relay, access }, elsewhere)).toMatchObject([{ relay, pk: seat.pk, access }]);
+  expect(settleSeat(moved, code, { kind: "made", pk: seat.pk, relay: elsewhere, access }, elsewhere)).toBeNull();
+  expect(settleSeat(moved, code, { kind: "unmade", pk: "other", relay }, elsewhere)).toBeNull();
+});
+
+test("only a channel the relay doesn't have can be deleted this way", async () => {
+  const { host } = memHost();
+  const keyring = new Keyring(host);
+  const { code } = await keyring.create("plans", null, null);
+  await expect(keyring.deleteUnmade(code!)).rejects.toThrow("its key was kept");
+});
+
+test("asking to join a half-made channel never replaces its owner's key, whatever name asks", async () => {
+  const { store, keyring, seat, code, appears } = await unmade();
+  await appears();
+  for (const name of [seat.idName!, "somebody"]) await expect(keyring.requestJoin(code, name)).rejects.toThrow(STILL_MAKING);
+  const asks = { label: "somebody", pk: "other", sk: "other", code, requestId: "r" };
+  expect(() => acceptSeat(store.seats, asks)).toThrow(STILL_MAKING);
+  expect(() => acceptSeat(store.seats, { ...asks, pk: seat.pk, sk: seat.sk })).toThrow(STILL_MAKING);
+  expect(store.seats).toEqual([seat]);
+});
+
+test("a channel still being created is left to its own create", async () => {
+  const { host, store } = memHost();
+  let during: Promise<void> | undefined;
+  const save = host.save;
+  const keyring: Keyring = new Keyring({
+    ...host,
+    save: async (entry) => {
+      await save(entry);
+      during ??= keyring.finishCreating();
+      await during;
+    },
+  });
+  await keyring.create("plans", null, null);
+  expect(store.saves.some((s) => s.unmade)).toBe(false);
+  expect(store.seats[0]!.access).toBeTruthy();
 });
 
 test("the owner's GitHub token goes to the relay only to connect repos, never to clear them", async () => {

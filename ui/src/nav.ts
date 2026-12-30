@@ -31,6 +31,7 @@ export interface Nav {
   dialog: Dialog
   section: Section
   invite?: string
+  invited: number
   github?: GithubView
   spec?: number
   part?: SpecPart
@@ -69,6 +70,7 @@ export const startNav = (channel: string | null): Nav => ({
   modal: null,
   dialog: null,
   section: "account",
+  invited: 0,
   back: [],
   ahead: [],
   visit: 0,
@@ -180,7 +182,7 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
       }
     }
     case "invite":
-      return { ...nav, page: "channel", modal: null, dialog: "join", invite: go.code }
+      return { ...nav, page: "channel", modal: null, dialog: "join", invite: go.code, invited: nav.invited + 1 }
     case "settings":
       return { ...nav, page: "settings", section: go.section ?? nav.section, modal: null, dialog: null, invite: undefined }
     case "back":

@@ -91,7 +91,7 @@ export async function machineOnline(asker: Asker, machinePk: string): Promise<bo
 }
 
 function fromMachine<T>(asked: Asked, read: (result: Record<string, unknown>) => T | null): FromMachine<T> {
-  if (!asked.ok) return { ok: false, detail: asked.detail, why: asked.why };
+  if (!asked.ok) return { ok: false, detail: asked.detail, ...(asked.why === "failed" ? {} : { why: asked.why }) };
   const result = asked.result && typeof asked.result === "object" ? (asked.result as Record<string, unknown>) : null;
   const value = result?.["ok"] === true ? read(result) : null;
   if (value !== null) return { ok: true, value };
@@ -105,6 +105,7 @@ export async function settingsOn(asker: Asker, machine: Machine): Promise<FromMa
 }
 
 export async function placesOn(asker: Asker, machine: Machine): Promise<FromMachine<RemotePlaces>> {
+  if ((await machineOnline(asker, machine.pk)) === false) return { ok: false, why: "no-answer", detail: NO_ANSWER };
   return fromMachine(await askMachine(asker, machine, "places", {}, { timeoutMs: PLACES_MS }), readRemotePlaces);
 }
 

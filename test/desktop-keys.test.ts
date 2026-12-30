@@ -7,7 +7,7 @@ import type { ChannelIdentityView, ChannelOps, DocEvent, FollowEvent, KeysAsk, K
 import { snapshotOf } from "../desktop/src/guard.ts";
 import { editable, Keyring, type KeyHost } from "../desktop/src/keyring.ts";
 import { serveKeys } from "../desktop/src/keys-server.ts";
-import { acceptSeat, mergePublicChannels, migrateEntries, movedRelay, publicChannel, REQUEST_GONE, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, mergePublicChannels, migrateEntries, movedRelay, publicChannel, REQUEST_GONE, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { fromWire, toWire } from "../desktop/src/wire.ts";
 import { remoteOps } from "@kiwi/channel/channel-remote.ts";
 import { Channel, ChannelGone } from "@kiwi/core/client.ts";
@@ -50,6 +50,11 @@ function memHost(person: Identity | null): { host: KeyHost; store: Store } {
     save: async (entry, approvedRequest) => void (store.seats = acceptSeat(store.seats, entry, approvedRequest)),
     access: async (code, pk, access) => void (store.seats = withAccess(store.seats, code, pk, access)),
     forget: async (code) => void (store.seats = store.seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(store.seats, code, how, relay);
+      if (next) store.seats = next;
+      return !!next;
+    },
     prove: async (code, memberPk) => (person ? { person: await provePerson(person, decodeJoinCode(code).roomId, memberPk) } : null),
     githubToken: async () => null,
     person: () => person?.pk ?? null,

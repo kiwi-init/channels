@@ -2,7 +2,7 @@ use super::history;
 use super::relay_api::Refusal;
 use super::state::Session;
 use kiwi_core::ChannelState;
-use kiwi_core::request::{start_seqs, word_seqs};
+use kiwi_core::request::{linked_seqs, start_seqs, word_seqs};
 use kiwi_core::state::Task;
 use kiwi_core::wire::{Message, ignored};
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,6 +149,28 @@ impl Session {
         state: &ChannelState,
     ) -> Vec<Message> {
         let seqs = start_seqs(state, self.me()).into_iter().collect();
+        self.soon_at(seqs, messages, state).await
+    }
+
+    pub async fn linked_messages(
+        &mut self,
+        handed: &[Message],
+        messages: &[Message],
+        state: &ChannelState,
+    ) -> Vec<Message> {
+        let seqs = linked_seqs(state, self.me(), handed);
+        match seqs.is_empty() {
+            true => Vec::new(),
+            false => self.soon_at(seqs, messages, state).await,
+        }
+    }
+
+    async fn soon_at(
+        &mut self,
+        seqs: BTreeSet<i64>,
+        messages: &[Message],
+        state: &ChannelState,
+    ) -> Vec<Message> {
         let known = messages.iter().map(|m| (m.seq, m.clone())).collect();
         let fetch = self.held_or_fetched(seqs, known, state);
         match tokio::time::timeout(START, fetch).await {

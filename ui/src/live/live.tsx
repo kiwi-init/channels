@@ -80,7 +80,7 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
           title: r.state === "pending" ? pendingTitle(r.code) : r.title,
           ...(icon ? { icon } : {}),
           state: STATE[r.state],
-          unread: n ? (n.open ? n.count : n.fresh ? 1 : 0) : 0,
+          unread: n ? (n.open ? n.count : n.fresh ? "some" : 0) : 0,
           needsYou: n?.needs ?? 0,
           last: r.ts,
           ...(n && "muted" in n ? { muted: true as const } : {}),
@@ -157,9 +157,10 @@ export function useLive(open: string | null): App {
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
   const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
+  const unmade = useMemo(() => asideOf(kept.channels.filter((c) => c.unmade)) ?? [], [kept.channels])
   return useMemo(
-    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
-    [account, channels, home, channel, gone, aside, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
+    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
+    [account, channels, home, channel, gone, aside, unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
   )
 }
 

@@ -84,7 +84,7 @@ export const ungrouped = (folders: readonly Folder[], id: string): Folder[] => f
 export function folderNews(tiles: readonly ChannelTile[], on: string | null): { needsYou: number; unread: boolean; holdsOn: boolean } {
   return {
     needsYou: tiles.reduce((n, t) => n + t.needsYou, 0),
-    unread: tiles.some((t) => t.unread > 0 && t.code !== on),
+    unread: tiles.some((t) => t.unread !== 0 && t.code !== on),
     holdsOn: on !== null && tiles.some((t) => t.code === on),
   }
 }

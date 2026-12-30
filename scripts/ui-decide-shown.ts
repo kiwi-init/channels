@@ -85,8 +85,8 @@ async function inTurn(run: () => Promise<void>): Promise<void> {
 
 const on = (...check: Parameters<typeof onPage>): Promise<void> => inTurn(() => onPage(...check));
 
-async function onPage(screen: Screen, run: (page: Page, root: Locator) => Promise<void>): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" });
+async function onPage(screen: Screen, run: (page: Page, root: Locator) => Promise<void>, deviceScaleFactor = 1): Promise<void> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.setDefaultTimeout(LOAD_MS);
   await pageErrors(page, (e) => fails.push(`${screen.name}: page threw: ${e}`));
@@ -149,6 +149,27 @@ const inPanel: Press[] = [
   { what: "ending the landing step", target: (root) => root.getByText("Mark done", { exact: true }).nth(1), counted: (root) => ended(root, 1) },
 ];
 
+const report = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) =>
+        new IntersectionObserver((_, watcher) => {
+          watcher.disconnect();
+          done();
+        }).observe(document.body),
+      ),
+  );
+const drawn = async (page: Page) => {
+  await report(page);
+  await report(page);
+  await page.waitForTimeout(50);
+};
+const nextRound = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("demo:next-round")));
+const shownAgain = async (page: Page) => {
+  await drawn(page);
+  await page.clock.runFor(SETTLE_MS);
+};
+
 const decide = async (page: Page, root: Locator, press: Press) => {
   await press.target(root, page).click();
   if (press.wait) await page.clock.runFor(press.wait);
@@ -161,6 +182,7 @@ async function direct(screen: Screen, press: Press): Promise<void> {
     await decide(page, root, press);
     expect(await said(refusals(page, 2)), `${at}: a press right after a change is refused and says what changed`);
     expect(await press.target(root, page).isVisible(), `${at}: the refused press decided nothing`);
+    if (screen === PALETTE) await shownAgain(page);
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: the next press counts`);
   });
@@ -225,6 +247,7 @@ async function away(screen: Screen, press: Press): Promise<void> {
     await seen(page, "visible");
     await decide(page, root, press);
     expect(await said(refusals(page, 2)), `${at}: a change made while away is not seen yet`);
+    if (screen === PALETTE) await shownAgain(page);
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: the next press counts`);
   });
@@ -242,6 +265,7 @@ async function returning(screen: Screen, press: Press, state: "visible" | "hidde
     await seen(page, "visible");
     await decide(page, root, press);
     expect(await said(page.getByText(/nothing was sent\. T14 (is now in round 2|has only just appeared)/)), `${at}: the first press is refused`);
+    if (screen === PALETTE) await shownAgain(page);
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: the next press counts`);
   });
@@ -288,6 +312,176 @@ async function dialog(screen: Screen, box: Box): Promise<void> {
   });
 }
 
+async function searchedAway(): Promise<void> {
+  const at = "palette, a search that hides the review";
+  await on(PALETTE, async (page, root) => {
+    const search = root.getByRole("combobox");
+    await search.fill("nothing here");
+    await said(root.getByText(/round \d at/), "hidden");
+    await nextRound(page);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await search.fill("");
+    await approve.target(root, page).click();
+    await page.clock.runFor(PALETTE_MS);
+    expect(await said(page.getByText(/nothing was sent\. T14 (is now in round 2|has only just appeared)/)), `${at}: a change made meanwhile is not seen when the row is back`);
+    await shownAgain(page);
+    await approve.target(root, page).click();
+    await page.clock.runFor(PALETTE_MS);
+    expect(await approve.counted(root), `${at}: a second later a press counts`);
+  });
+}
+
+async function scrolledAway(): Promise<void> {
+  const at = "Needs you, scrolled away";
+  await on(NEEDS, async (page, root) => {
+    const press = approve.target(root, page);
+    await page.setViewportSize({ width: 1440, height: 600 });
+    const scroll = (top: number) =>
+      press.evaluate((el, to) => {
+        for (let up = el.parentElement; up; up = up.parentElement) if (up.scrollHeight > up.clientHeight && /auto|scroll/.test(getComputedStyle(up).overflowY)) return void (up.scrollTop = to);
+      }, top);
+    await drawn(page);
+    await scroll(5000);
+    await drawn(page);
+    expect(await press.evaluate((el) => el.getBoundingClientRect().bottom < 0), `${at}: the card is out of sight`);
+    await nextRound(page);
+    await drawn(page);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await scroll(0);
+    await drawn(page);
+    await press.click();
+    expect(await said(refusals(page, 2)), `${at}: a change made out of sight is not seen yet`);
+    await press.click();
+    expect(await approve.counted(root), `${at}: the next press counts`);
+  });
+}
+
+async function belowTheFold(): Promise<void> {
+  const at = "Needs you, a card below the fold";
+  const context = await browser.newContext({ viewport: { width: 1440, height: 600 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  try {
+    await page.addInitScript(() => {
+      const style = new CSSStyleSheet();
+      style.replaceSync(".page-text::before { content: ''; display: block; height: 1500px }");
+      document.adoptedStyleSheets = [style];
+    });
+    await page.goto(`http://127.0.0.1:${server.port}/?${NEEDS.query}`);
+    const root = NEEDS.root(page);
+    const press = button(root, "Approve");
+    await root.getByText("round 1 at b81d07e55").first().waitFor();
+    await drawn(page);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    expect(await press.evaluate((el) => el.getBoundingClientRect().top > window.innerHeight), `${at}: it starts out of sight`);
+    await press.scrollIntoViewIfNeeded();
+    await drawn(page);
+    await press.click();
+    expect(await said(page.getByText("nothing was sent. T14 has only just appeared")), `${at}: a press right after it came into view is refused`);
+    await press.click();
+    expect(await approve.counted(root), `${at}: the next press counts`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function smallWindow(what: string, css: string): Promise<void> {
+  const at = `Needs you in a small window, ${what}`;
+  await on(NEEDS, async (page, root) => {
+    await page.setViewportSize({ width: 900, height: 420 });
+    await page.addStyleTag({ content: css });
+    const foot = root.locator('.needs-foot[data-decides="14"]');
+    const [whole, view] = await foot.evaluate((el) => [(el.closest(".pg-card") ?? el).getBoundingClientRect().height, window.innerHeight]);
+    expect((whole ?? 0) > (view ?? 0), `${at}: the card is taller than the window`);
+    await foot.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await drawn(page);
+    await changed(page, root, 2);
+    await drawn(page);
+    await page.clock.runFor(SETTLE_MS);
+    await button(root, "Approve").evaluate((el) => el instanceof HTMLElement && el.click());
+    expect(await approve.counted(root), `${at}: a second after a change a press counts at once`);
+    expect((await refusals(page, 2).count()) === 0, `${at}: and nothing is refused`);
+  });
+}
+
+async function atTheCutoff(): Promise<void> {
+  const at = "Needs you, a last row taller than its view, around the cutoff";
+  await on(NEEDS, async (page, root) => {
+    await page.setViewportSize({ width: 900, height: 420 });
+    await page.addStyleTag({ content: ".needs-foot { padding-block: 500px !important }" });
+    const foot = root.locator('.needs-foot[data-decides="14"]');
+    const press = () => button(root, "Approve").evaluate((el) => el instanceof HTMLElement && el.click());
+    const showing = async (past: number) => {
+      const [visible, cutoff, height] = await foot.evaluate((el, more) => {
+        const scrolls = (up: Element | null): Element =>
+          !up ? document.documentElement : /auto|scroll/.test(getComputedStyle(up).overflowY) && up.scrollHeight > up.clientHeight ? up : scrolls(up.parentElement);
+        const scroller = scrolls(el.parentElement);
+        const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+        const wanted = 0.9 * scroller.clientHeight;
+        scroller.scrollTop += el.getBoundingClientRect().top - (top + scroller.clientHeight - wanted - more);
+        return [top + scroller.clientHeight - el.getBoundingClientRect().top, wanted, el.getBoundingClientRect().height];
+      }, past);
+      await drawn(page);
+      return { past: (visible ?? 0) - (cutoff ?? 0), share: Math.abs(past / (height ?? 1)) };
+    };
+    const over = await showing(4);
+    expect(over.past > 0 && over.past < 6 && over.share < 0.01, `${at}: it starts just over it`);
+    await changed(page, root, 2);
+    await page.clock.runFor(SETTLE_MS / 2);
+    const under = await showing(-4);
+    expect(under.past < 0 && under.past > -6, `${at}: then it is just under it`);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await press();
+    expect(await said(refusals(page, 2)), `${at}: just under it the time stops`);
+    await changed(page, root, 3);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await showing(4);
+    await page.clock.runFor(SETTLE_MS);
+    await press();
+    expect(await approve.counted(root), `${at}: just over it the time runs`);
+    expect((await refusals(page, 3).count()) === 0, `${at}: and nothing is refused`);
+  });
+}
+
+async function zoomed(screen: Screen, scale: number, zoom: number): Promise<void> {
+  const at = `${screen.name}, ${scale} device pixels, zoom ${zoom}`;
+  await on(
+    screen,
+    async (page, root) => {
+      await page.addStyleTag({ content: `:root { zoom: ${zoom} }` });
+      await changed(page, root, 2);
+      await approve.target(root, page).scrollIntoViewIfNeeded();
+      await shownAgain(page);
+      await approve.target(root, page).click();
+      if (screen === PALETTE) await page.clock.runFor(PALETTE_MS);
+      expect(await approve.counted(root), `${at}: a second after a change a press counts at once`);
+      expect((await refusals(page, 2).count()) === 0, `${at}: and nothing is refused`);
+    },
+    scale,
+  );
+}
+
+async function lateRefusal(screen: Screen, box: Box): Promise<void> {
+  const at = `${screen.name}, ${box.what}, refused after the box closed`;
+  await on(screen, async (page, root) => {
+    const why = page.getByRole("textbox", { name: box.why });
+    const send = button(page.locator(".task-sendback, dialog"), box.send);
+    await page.evaluate(() => window.dispatchEvent(new Event("demo:refuse-next")));
+    await box.open(root, page);
+    await why.fill("The outline is too thin");
+    await send.click();
+    await page.clock.runFor(500);
+    expect(await said(page.getByText("it was sent, but the channel refused it")), `${at}: the note says so`);
+    expect(await said(why, "hidden"), `${at}: the box is closed`);
+    await box.open(root, page);
+    expect((await why.inputValue()) === "The outline is too thin", `${at}: the reason is there again`);
+    await send.click();
+    await page.clock.runFor(500);
+    expect(await said(button(root, "Approve"), "hidden"), `${at}: and it counts`);
+  });
+}
+
 async function undoTime(): Promise<void> {
   const at = "palette, a change while Undo is offered";
   await on(PALETTE, async (page, root) => {
@@ -295,6 +489,7 @@ async function undoTime(): Promise<void> {
     await changed(page, root, 2);
     await page.clock.runFor(PALETTE_MS);
     expect(await said(refusals(page, 2)), `${at}: the approval is refused, it was for the round before`);
+    await shownAgain(page);
     await approve.target(root, page).click();
     await page.clock.runFor(PALETTE_MS);
     expect(await approve.counted(root), `${at}: the next press counts`);
@@ -307,6 +502,8 @@ try {
     direct(NEEDS, approve),
     direct(PALETTE, { ...approve, wait: PALETTE_MS }),
     undoTime(),
+    searchedAway(),
+    scrolledAway(),
     dialog(NEEDS, back),
     openedStep(PANEL),
     openedStep(DETAIL),
@@ -319,6 +516,31 @@ try {
     ...inPanel.slice(0, 1).flatMap((press) => [away(PANEL, press), away(DETAIL, press)]),
     away(NEEDS, approve),
     away(PALETTE, { ...approve, wait: PALETTE_MS }),
+  ]);
+  await Promise.all([
+    ...boxes(fromMenu)
+      .slice(0, 2)
+      .map((box) => lateRefusal(PANEL, box)),
+    ...boxes(fromPage)
+      .slice(0, 2)
+      .map((box) => lateRefusal(DETAIL, box)),
+    lateRefusal(NEEDS, back),
+  ]);
+  await Promise.all([
+    belowTheFold(),
+    atTheCutoff(),
+    smallWindow("a long card", ".pg-card { padding-top: 900px !important }"),
+    smallWindow("a last row that doesn't fit", ".needs-foot { padding-block: 500px !important }"),
+    ...[NEEDS, PALETTE].flatMap((screen) =>
+      (
+        [
+          [1.1, 1],
+          [1.25, 1.1],
+          [1.5, 0.9],
+          [1.75, 1.33],
+        ] as const
+      ).map(([scale, zoom]) => zoomed(screen, scale, zoom)),
+    ),
   ]);
   await Promise.all(
     (["hidden", "visible"] as const).flatMap((state) => [

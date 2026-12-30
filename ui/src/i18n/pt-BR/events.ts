@@ -86,6 +86,7 @@ export default {
   "events.task.renamed": "renomeou {task} para “{title}”",
   "events.task.rewrote": "reescreveu o texto de {task}",
   "events.task.proof": "adicionou prova a {task}: {proof} {url}{note}",
+  "events.task.linked": "vinculou #{seq} a {task}{note}",
   "events.task.noted": "anotou em {task}{note}",
   "events.review.anyone": "revisão por quem não trabalhou nela",
   "events.review.by": "revisão de {name}",

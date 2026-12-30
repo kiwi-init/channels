@@ -23,6 +23,7 @@ import { withDepartedDms } from "./departed-dms.ts"
 import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
 import { numberedDemo, withNumbered } from "~/demo/numbered"
+import { reasonKey, reasonTaken } from "~/tasks/drafts"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
@@ -111,6 +112,7 @@ interface State {
   signIn?: GithubSignIn | null
   gone?: GoneChannel
   aside?: AsideChannel[]
+  unmade?: AsideChannel[]
 }
 
 const HARNESSES: App["harnesses"] = [
@@ -1046,6 +1048,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       channels,
       prefs,
       seq: 1000,
+      unmade: [{ code: "plans", title: "plans", relay: "https://relay.example.com", here: true }],
       aside: [
         { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
         { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
@@ -1053,7 +1056,8 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     }
   if (scenario === "closed" || scenario === "removed")
     return { account: DEMO_ACCOUNT, tiles: DEMO_TILES.filter((t) => t.code !== "studio"), channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: scenario } }
-  const tiles = scenario === "side-unread" ? DEMO_TILES.map((t) => (t.code === "interlinked" ? { ...t, unread: 4 } : t.code === "landing" ? { ...t, unread: 2 } : t)) : DEMO_TILES
+  const tiles =
+    scenario === "side-unread" ? DEMO_TILES.map((t) => (t.code === "interlinked" ? { ...t, unread: "some" as const } : t.code === "landing" ? { ...t, unread: "some" as const } : t)) : DEMO_TILES
   const plain: State = { account: DEMO_ACCOUNT, tiles, channels, prefs, seq: 1000 }
   if (scenario === "doc-busy" && DEMO_FROZEN) return Array.from({ length: BUSY_FROZEN_STEPS }, (_, i) => i + 1).reduce(busyStep, plain)
   if (scenario === "ci-live" && DEMO_FROZEN) return Array.from({ length: CI_FROZEN_STEPS }, (_, i) => i).reduce(ciStep, plain)
@@ -1381,8 +1385,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             }),
           }))
         ),
-      approveTask: (code, id, approve, _on, why) =>
-        went(
+      approveTask: (code, id, approve, _on, why) => {
+        reasonTaken(reasonKey(code, id, "send-back"), why ?? "")
+        return went(
           edit(code, (c) => ({
             ...c,
             asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
@@ -1398,7 +1403,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 : t
             ),
           }))
-        ),
+        )
+      },
       addTask: (code, ask, title) =>
         edit(code, (c) => {
           const id = Math.max(0, ...c.tasks.map((t) => t.id)) + 1
@@ -1440,8 +1446,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             tasks: c.tasks.map((t) => (t.id === id ? { ...t, status: "done", closedWith: wrote(why), updatedAt: Date.now() } : t)),
           }))
         ),
-      cancelTask: (code, id, why) =>
-        went(
+      cancelTask: (code, id, why) => {
+        reasonTaken(reasonKey(code, id, "cancel"), why)
+        return went(
           edit(code, (c, seq) => ({
             ...c,
             tasks: c.tasks.map((t) =>
@@ -1458,7 +1465,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 : t
             ),
           }))
-        ),
+        )
+      },
       assignTask: (code, id, to, why) =>
         edit(code, (c, seq) => ({
           ...c,
@@ -1718,6 +1726,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         }))
         return "aside"
       },
+      deleteUnmade: async (code) => {
+        setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => c.code !== code) }))
+        return true
+      },
       bringBack: async (code) => {
         setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
         return true
@@ -1740,6 +1752,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           .replace(/^https?:\/\/\S*#/, "")
         if (code.includes("gone")) return { code, owner: null, state: "gone" }
         if (code.includes("slow")) await new Promise((r) => setTimeout(r, 1500))
+        if (code.includes("silent")) throw new Error("The relay didn't answer in time.")
         if (code.includes("mine")) return { code: "reedy", owner: "maya", state: "member" }
         return { code, owner: "maya", state: "ok" }
       },
@@ -1955,6 +1968,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     channel,
     ...(state.gone && state.gone.code === open ? { gone: state.gone } : {}),
     aside: state.aside ?? [],
+    unmade: state.unmade ?? [],
     prefs: state.prefs,
     harnesses: HARNESSES,
     personas: PERSONAS,

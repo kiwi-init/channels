@@ -16,7 +16,7 @@ import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-bas
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { startSeqs, wordSeqs } from "@kiwi/core/request.ts";
+import { linkedSeqs, startSeqs, wordSeqs } from "@kiwi/core/request.ts";
 import { findRoom, fold, nextExpiry, noRoom, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor, type Frozen, type Task } from "@kiwi/core/state.ts";
 import { asKept, LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
@@ -607,12 +607,21 @@ export class SessionState {
   });
 
   readonly startMessages = Effect.fn("AgentSession.startMessages")({ self: this }, function* (this: SessionState, messages: readonly Message[], state: ChannelState) {
-    return yield* this.messagesAt(startSeqs(state, this.me), messages, state).pipe(
+    return yield* this.soonAt(startSeqs(state, this.me), messages, state);
+  });
+
+  readonly linkedMessages = Effect.fn("AgentSession.linkedMessages")({ self: this }, function* (this: SessionState, handed: readonly Message[], state: ChannelState) {
+    const seqs = linkedSeqs(state, this.me, handed);
+    return seqs.length ? yield* this.soonAt(seqs, this.log ?? [], state) : [];
+  });
+
+  private soonAt(seqs: readonly number[], messages: readonly Message[], state: ChannelState): Effect.Effect<readonly Message[], never, Relay> {
+    return this.messagesAt(seqs, messages, state).pipe(
       Effect.timeoutOption(START_MS),
       Effect.map((got) => Option.getOrElse(got, () => messages)),
       Effect.orElseSucceed(() => messages),
     );
-  });
+  }
 
   readonly earlier = Effect.fn("AgentSession.earlier")(
     { self: this },

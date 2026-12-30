@@ -79,9 +79,9 @@ The conversation stays where you left it. Each line below is one promise, the ch
 
 | The feed promises | The check that fails | Words in that check |
 | --- | --- | --- |
-| Lines posted in a room while you sit in another count on its row | `scripts/ui-feed-unread.ts` | `lines posted in #general show as` |
+| Lines posted in a room while you sit in another count on its row | `scripts/ui-feed-unread.ts` | `lines posted in the chat show as` |
 | Opening that room puts the New line in view, right above the first unread line | `scripts/ui-feed-unread.ts` | `puts the New line in view, right above the first unread line` |
-| Reading them clears the count | `scripts/ui-feed-unread.ts` | `reading them clears the count on #general's row` |
+| Reading them clears the count | `scripts/ui-feed-unread.ts` | `reading them clears the count on the channel's row` |
 | Scrolled up, lines that arrive leave the row you read on its pixel and the button counts them | `scripts/ui-feed-unread.ts` | `lines arrive and the button reads` |
 | A click on that button ends at the bottom with nothing unread | `scripts/ui-feed-unread.ts` | `ends at the bottom with the button gone and nothing unread` |
 | Each room has its own unread count and read mark | `packages/app/src/rooms.test.ts` | `each room has its own unread count and read mark` |

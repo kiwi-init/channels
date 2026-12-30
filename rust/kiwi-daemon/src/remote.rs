@@ -19,6 +19,7 @@ const RECEIPTS: &str = "remote-starts";
 const NONCES: &str = "remote-invites";
 const FOLDERS: &str = "remote-folders";
 const LED: &str = "remote-led";
+const JOINED_SOON: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const COMPUTER_VERBS: [&str; 3] = ["places", "start", "stop"];
 const RECEIPT_KEEP_MS: i64 = 30 * 24 * 60 * 60_000;
 const START_FRESH_MS: i64 = 60_000;
@@ -128,19 +129,29 @@ async fn led_places(shared: &Arc<Shared>, room: &str) -> Value {
 }
 
 fn led_open(shared: &Shared, room: &str, handle: &str) -> bool {
-    let row = shared.store.doc(LED, &led_key(room, handle)).ok().flatten();
+    let row = shared
+        .store
+        .doc(LED, &seat_key(room, handle))
+        .ok()
+        .flatten();
     row.is_some_and(|r| r.get("ended").is_none())
 }
 
-fn led_key(room: &str, handle: &str) -> String {
+fn seat_key(room: &str, handle: &str) -> String {
     format!("{room}/{}", handle.to_lowercase())
+}
+
+pub(crate) fn not_started(shared: &Shared, room: &str, handle: &str) {
+    if led_open(shared, room, handle) {
+        let _ = shared.store.drop_doc(LED, &seat_key(room, handle));
+    }
 }
 
 async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -> Value {
     let Some(handle) = args.get("handle").and_then(Value::as_str) else {
         return no("bad-args");
     };
-    let key = led_key(room, handle);
+    let key = seat_key(room, handle);
     let Ok(row) = shared.store.doc(LED, &key) else {
         return no("failed");
     };
@@ -152,7 +163,7 @@ async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -
         return no("failed");
     }
     let mut end = spawn::end_for_other_computer(shared, room, handle).await;
-    if end == Ok("not-running") {
+    if end.as_ref().is_ok_and(|(how, _)| *how == "not-running") {
         tokio::time::sleep(SETTLE).await;
         end = spawn::end_for_other_computer(shared, room, handle).await;
     }
@@ -160,11 +171,14 @@ async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -
         let _ = shared.store.put_receipt(LED, &key, row);
     }
     match end {
-        Ok(stopped) => {
+        Ok((stopped, notes)) => {
             note(&shared.home, &["ended", handle, room]);
-            json!({ "ok": true, "stopped": stopped })
+            json!({ "ok": true, "stopped": stopped, "notes": notes })
         }
-        Err(left) => json!({ "ok": false, "why": "unpushed", "left": left }),
+        Err(spawn::KeptOn::Left(left)) => json!({ "ok": false, "why": "unpushed", "left": left }),
+        Err(spawn::KeptOn::Unknown(why)) => {
+            json!({ "ok": false, "why": "unchecked", "left": why })
+        }
     }
 }
 
@@ -326,20 +340,17 @@ async fn stop(shared: &Arc<Shared>, args: &Map<String, Value>) -> Value {
     let (Some(code), Some(handle), 2) = (text("code"), text("handle"), args.len()) else {
         return no("bad-args");
     };
-    if decode_join_code(code).is_none() || !kiwi_core::member_record::name_ok(handle) {
+    let Some(jc) = decode_join_code(code).filter(|_| kiwi_core::member_record::name_ok(handle))
+    else {
         return no("bad-args");
-    }
-    let c = CmdParams {
-        path: vec!["run".into()],
-        args: serde_json::from_value(json!({ "stop": true, "code": code, "as": handle }))
-            .unwrap_or_default(),
-        cwd: shared.home.clone(),
-        json: true,
-        ..CmdParams::default()
     };
-    match cmds::run::cmd(shared, &c).await {
-        Ok(v) => json!({ "ok": true, "stopped": v["data"]["stopped"] }),
-        Err(_) => json!({ "ok": true, "stopped": "not-running" }),
+    use cmds::run::InRoom;
+    match cmds::run::stop_in_room(shared, &jc.room_id, handle).await {
+        Ok(InRoom::NotJoined) => json!({ "ok": true, "stopped": "not-running" }),
+        Ok(InRoom::BeforeItJoined) => json!({ "ok": true, "stopped": "stopped" }),
+        Ok(InRoom::Stopped { how, .. }) => json!({ "ok": true, "stopped": how }),
+        Ok(InRoom::Overtaken { .. }) => no("newer"),
+        Err(_) => no("failed"),
     }
 }
 
@@ -448,8 +459,50 @@ fn prune(shared: &Shared, now: i64) {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Outcome {
+    Joining,
+    Joined,
+    Failed(String),
+}
+
+#[derive(Clone)]
+pub(crate) struct Told(tokio::sync::watch::Sender<Outcome>);
+
+impl Default for Told {
+    fn default() -> Told {
+        Told(tokio::sync::watch::Sender::new(Outcome::Joining))
+    }
+}
+
+impl Told {
+    pub(crate) fn joined(&self) {
+        self.0.send_replace(Outcome::Joined);
+    }
+
+    pub(crate) fn failed(&self, why: &str) {
+        self.0.send_replace(Outcome::Failed(why.into()));
+    }
+}
+
+type Outcomes = tokio::sync::watch::Receiver<Outcome>;
+
+/// Why a start failed, when that shows within `JOINED_SOON`. One that still joins then has not failed.
+async fn failed_soon(mut seen: Outcomes) -> Option<String> {
+    let settled = seen.wait_for(|o| *o != Outcome::Joining);
+    match tokio::time::timeout(JOINED_SOON, settled).await {
+        Ok(Ok(outcome)) => match &*outcome {
+            Outcome::Failed(why) => Some(why.clone()),
+            Outcome::Joined | Outcome::Joining => None,
+        },
+        Ok(Err(_)) => Some("it stopped before it joined".into()),
+        Err(_) => None,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Gate {
+    pub(crate) told: Told,
     signer: String,
     folder: PathBuf,
     led: Option<Led>,
@@ -509,7 +562,7 @@ impl Gate {
 }
 
 async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
-    let _held = shared.remote_gate.lock().await;
+    let held = shared.remote_gate.lock().await;
     let now = crate::store::now_ms();
     let digest = digest(&ask.args);
     match shared.store.doc(RECEIPTS, &ask.id) {
@@ -536,7 +589,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         .put_receipt(NONCES, &go.nonce, &json!({ "at": now, "id": ask.id }))
         .and_then(|()| shared.store.put_receipt(RECEIPTS, &ask.id, &began))
         .and_then(|()| {
-            let key = led_key(&go.room, &go.handle);
+            let key = seat_key(&go.room, &go.handle);
             match &led {
                 Some(led) => {
                     let by = json!({ "at": now, "lead": led.lead, "by": ask.signer });
@@ -549,7 +602,16 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         return no("failed");
     }
     let folder = gate.folder.to_string_lossy().into_owned();
-    let answer = match launch(shared, &go, &folder, gate).await {
+    let launched = launch(shared, &go, &folder, gate).await;
+    drop(held);
+    let started = match launched {
+        Ok(seen) => failed_soon(seen).await.map_or(Ok(()), Err),
+        Err(e) => {
+            not_started(shared, &go.room, &go.handle);
+            Err(e)
+        }
+    };
+    let answer = match started {
         Ok(()) => {
             if led.is_none() {
                 grant(shared, &folder, &go.room, now);
@@ -560,8 +622,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         }
         Err(e) => {
             crate::log(format!("a start asked by another computer failed: {e}"));
-            let _ = shared.store.drop_doc(LED, &led_key(&go.room, &go.handle));
-            no("failed")
+            json!({ "ok": false, "why": "failed", "left": e })
         }
     };
     let mut done = began;
@@ -589,6 +650,7 @@ async fn ready(
         return Err("folder");
     }
     let gate = Gate {
+        told: Told::default(),
         signer: ask.signer.clone(),
         folder,
         led,
@@ -598,7 +660,7 @@ async fn ready(
     if gate.led()
         && shared
             .store
-            .doc(LED, &led_key(&go.room, &go.handle))
+            .doc(LED, &seat_key(&go.room, &go.handle))
             .map_err(|_| "failed")?
             .is_some()
     {
@@ -631,7 +693,12 @@ async fn ready(
     Ok((go, gate))
 }
 
-async fn launch(shared: &Arc<Shared>, go: &Start, folder: &str, gate: Gate) -> Result<(), String> {
+async fn launch(
+    shared: &Arc<Shared>,
+    go: &Start,
+    folder: &str,
+    gate: Gate,
+) -> Result<Outcomes, String> {
     let relay = pairing::read_only(&shared.home)?
         .and_then(|m| m.get("relay")?.as_str().map(str::to_string))
         .ok_or("this computer has no relay")?;
@@ -659,9 +726,10 @@ async fn launch(shared: &Arc<Shared>, go: &Start, folder: &str, gate: Gate) -> R
         json: true,
         ..CmdParams::default()
     };
+    let seen = gate.told.0.subscribe();
     spawn::from_other_computer(shared, &c, gate)
         .await
-        .map(drop)
+        .map(|_| seen)
         .map_err(|e| e.error)
 }
 
