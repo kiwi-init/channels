@@ -131,6 +131,7 @@ export default {
   "live.channel.dm.waits": "与 {name} 的私信房间尚未就绪",
   "live.channel.dm.left": "{name} 已不在频道中",
   "live.channel.dm.update": "需要先更新应用才能给 {name} 发消息",
+  "live.channel.dm.old": "{name} 的应用版本过旧，需要对方先更新才能接收私信",
   "live.channel.message.gone": "该消息已不存在",
   "live.actions.not.taken.back": "消息未撤回",
   "live.channel.already.read": "编排者已收到。消息进入频道后可以编辑或删除。",

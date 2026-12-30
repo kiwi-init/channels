@@ -121,6 +121,7 @@ const words = {
   "live.channel.dm.waits": "the room for direct messages with {name} isn't there yet",
   "live.channel.dm.left": "{name} isn't in the channel any more",
   "live.channel.dm.update": "your app has to be updated before it can write to {name}",
+  "live.channel.dm.old": "{name}'s app is too old for direct messages like this, it has to be updated first",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

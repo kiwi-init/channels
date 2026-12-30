@@ -131,6 +131,7 @@ export default {
   "live.channel.dm.waits": "{name}님과의 다이렉트 메시지 방이 아직 준비되지 않았습니다",
   "live.channel.dm.left": "{name}님은 더 이상 채널에 없습니다",
   "live.channel.dm.update": "{name}님에게 쓰려면 앱을 업데이트해야 합니다",
+  "live.channel.dm.old": "{name}님의 앱이 오래되어 다이렉트 메시지를 보내려면 상대방이 먼저 업데이트해야 합니다",
   "live.channel.message.gone": "그 메시지는 더 이상 없습니다",
   "live.actions.not.taken.back": "메시지를 되돌리지 못했습니다",
   "live.channel.already.read": "오케스트레이터가 이미 받았습니다. 채널에 올라오면 편집하거나 삭제하세요.",

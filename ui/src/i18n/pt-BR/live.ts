@@ -131,6 +131,7 @@ export default {
   "live.channel.dm.waits": "a sala das mensagens diretas com {name} ainda não está pronta",
   "live.channel.dm.left": "{name} não está mais no canal",
   "live.channel.dm.update": "seu app precisa ser atualizado para escrever a {name}",
+  "live.channel.dm.old": "o app de {name} é antigo demais para mensagens diretas e precisa ser atualizado antes",
   "live.channel.message.gone": "essa mensagem não existe mais",
   "live.actions.not.taken.back": "O envio não foi desfeito",
   "live.channel.already.read": "O orquestrador já recebeu. Edite ou exclua quando a mensagem estiver no canal.",

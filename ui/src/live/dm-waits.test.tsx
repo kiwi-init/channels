@@ -160,19 +160,19 @@ const ways = () => sent.map((o) => [o.room, o.to, o.dm])
 
 for (const how of ["the open channel", "a channel you just left"] as const)
   describe(`a direct message to a person, from ${how}`, () => {
-    const waits: [string, Start][] = [
-      ["while the channel still loads", { state: empty, roster: [], settled: false }],
-      ["when their room can't be made", { makeDm: () => Promise.reject(new Rejected("no")) }],
-      ["when making their room isn't something the app can do", { makeDm: () => Promise.reject(new Error("no such call: makeDm")) }],
-      ["when their app is too old for a room", { roster: [jow, { ...ana, xpk: undefined } as unknown as Roster[number], bot] }],
-      ["when they have left", { state: empty, roster: [jow] }],
+    const waits: [string, Start, string][] = [
+      ["while the channel still loads", { state: empty, roster: [], settled: false }, "the room for direct messages with ana isn't there yet"],
+      ["when their room can't be made", { makeDm: () => Promise.reject(new Rejected("no")) }, "the room for direct messages with ana isn't there yet"],
+      ["when making their room isn't something the app can do", { makeDm: () => Promise.reject(new Error("no such call: makeDm")) }, "your app has to be updated before it can write to ana"],
+      ["when their app is too old for a room", { roster: [jow, { ...ana, xpk: undefined } as unknown as Roster[number], bot] }, "ana's app is too old for direct messages like this, it has to be updated first"],
+      ["when they have left", { state: empty, roster: [jow] }, "ana isn't in the channel any more"],
     ]
-    for (const [when, at] of waits)
-      test(`waits in the list ${when}`, async () => {
+    for (const [when, at, why] of waits)
+      test(`waits in the list ${when}, and says why`, async () => {
         await open(how, at)
         expect(await post(toAna)).toBeInstanceOf(Error)
         expect(sent).toEqual([])
-        expect(unsentIn(me)).toMatchObject([{ where: toAna, text: "the plan", failed: expect.any(String) }])
+        expect(unsentIn(me)).toMatchObject([{ where: toAna, text: "the plan", failed: why }])
       })
 
     test("goes to their room", async () => {

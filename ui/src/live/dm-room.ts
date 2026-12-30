@@ -9,7 +9,8 @@ export async function roomMadeFor({ ch, dmOnce, people, roster, settled }: DmFro
   if (!settled) throw waits()
   if (!dmInRoom({ people }, other)) throw new Error(t("live.channel.dm.left", { name: other }))
   const seat = roster.find((r) => r.active && r.name === other)
-  if (!seat?.xpk) throw waits()
+  if (!seat) throw waits()
+  if (!seat.xpk) throw new Error(t("live.channel.dm.old", { name: other }))
   const { name, pk, xpk } = seat
   const room = await dmOnce(other, async () => {
     if (!(await appCan("makeDm"))) return undefined

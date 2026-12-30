@@ -131,6 +131,7 @@ export default {
   "live.channel.dm.waits": "{name} とのダイレクトメッセージ用のルームがまだ準備できていません",
   "live.channel.dm.left": "{name} はもうチャンネルにいません",
   "live.channel.dm.update": "{name} に書き込むにはアプリの更新が必要です",
+  "live.channel.dm.old": "{name} のアプリが古いため、ダイレクトメッセージを送るには先に相手側の更新が必要です",
   "live.channel.message.gone": "そのメッセージはもうありません",
   "live.actions.not.taken.back": "メッセージを取り消せませんでした",
   "live.channel.already.read": "オーケストレーターにすでに届いています。チャンネルに届いたら編集または削除できます。",
