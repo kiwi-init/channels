@@ -17,15 +17,23 @@ test("a command gets the test's home under both names, whatever the session arou
   expect(process.env["CHANNELS_HOME"]).toBeUndefined();
 });
 
-const NAMES_HOME = /\bKIWI_HOME\b["'\]]*\s*(?::(?!\s*undefined)|\?\?=|=(?![=>]))/g;
+const NAMES_HOME = /\b(?:KIWI|CHANNELS)_HOME\b["'\]]*\s*(?::(?!\s*undefined)|\?\?=|=(?![=>]))/g;
 const MOVES_HOME = /\{[^{}]*\.\.\.process\.env\b[^{}]*\b(?:HOME|USERPROFILE): [^{}]*\}/g;
 
 const insideOwnHome = (text: string, at: number): boolean => {
   const from = text.lastIndexOf("ownHome(", at);
   if (from < 0) return false;
-  const between = text.slice(from + "ownHome".length, at);
-  return between.split("(").length > between.split(")").length;
+  let depth = 0;
+  for (const mark of text.slice(from + "ownHome".length, at)) {
+    if (mark === "(") depth++;
+    if (mark === ")" && --depth === 0) return false;
+  }
+  return true;
 };
+
+const RUNS_CLI = /\bkiwiCmd\(|["'`/]src\/cli\/main\.ts\b/;
+const RUNS_NO_CLI = ["scripts/build-cli.ts"];
+const NAMES_ITS_OWN = "desktop/scripts/el.ts";
 
 const looseHomes = (text: string): string[] => [
   ...[...text.matchAll(NAMES_HOME)].filter((m) => !insideOwnHome(text, m.index)).map((m) => m[0]),
@@ -35,14 +43,18 @@ const looseHomes = (text: string): string[] => [
 test("every launch in a script gives Kiwi a home under both names, or takes both away", () => {
   const root = join(import.meta.dir, "..");
   const scripts = ["scripts", "desktop/scripts"].flatMap((dir) => [...new Bun.Glob("**/*.ts").scanSync(join(root, dir))].map((name) => `${dir}/${name.replaceAll("\\", "/")}`));
-  const own = scripts.filter((name) => !/\/(eb-[^/]+|[^/]+-eb|el)\.ts$/.test(name));
+  const own = scripts.filter((name) => name !== NAMES_ITS_OWN && !/^desktop\/scripts\/(eb|eb-[^/]+|[^/]+-eb)\.ts$/.test(name));
   expect(own.length).toBeGreaterThan(80);
   expect(own.flatMap((name) => looseHomes(readFileSync(join(root, name), "utf8")).map((loose) => `${name}: ${loose}`))).toEqual([]);
+  const inherits = (name: string, text: string) => RUNS_CLI.test(text) && !text.includes("ownHome(") && !RUNS_NO_CLI.includes(name);
+  expect(own.filter((name) => inherits(name, readFileSync(join(root, name), "utf8")))).toEqual([]);
 
   const guarded = "spawn(cmd, { env: ownHome({ ...process.env, KIWI_HOME: join(a, b), HOME: a }) });";
   expect(looseHomes(guarded)).toEqual([]);
   for (const loose of [
     "spawn(cmd, { env: { ...process.env, KIWI_HOME: home } });",
+    "const env = ownHome({ KIWI_HOME: a }); spawn(cmd, { env: { ...process.env, KIWI_HOME: b } });",
+    "spawn(cmd, { env: { ...process.env, CHANNELS_HOME: home } });",
     "process.env.KIWI_HOME = home;",
     'process.env["KIWI_HOME"] ??= home;',
     "const env = { ...process.env, HOME: home };",
