@@ -370,20 +370,32 @@ test("signing out ends a check on its way: no signed request leaves after it, ev
   }
 });
 
-test("a creation that fails after the app stopped keeps its key and asks nothing more", async () => {
+const whileCreating: [string, (keyring: Keyring, sign: (out: boolean) => void) => void, number][] = [
+  ["the app stopped", (keyring) => keyring.stopAll(), 0],
+  ["signing out", (_, sign) => sign(true), 0],
+  ["signing out and in again", (_, sign) => (sign(true), sign(false)), 1],
+];
+
+test.each(whileCreating)("a creation that fails after %s keeps its key, and is checked again only by an app that is signed in", async (_, meanwhile, checks) => {
   await heldRelay(async ({ host, store, after }) => {
     store.seats = [];
+    let out = false;
     let refuse: () => void = () => {};
     const create = spyOn(Channel, "create").mockImplementation(() => new Promise((_, fail) => (refuse = () => fail(new TypeError("no relay")))));
     try {
-      const keyring = new Keyring(host);
+      const keyring = new Keyring({ ...host, signedOut: () => out });
       const made = keyring.create("plans", null, null).catch((e: unknown) => e);
       for (let i = 0; i < 200 && !create.mock.calls.length; i++) await new Promise((r) => setImmediate(r));
-      keyring.stopAll();
+      meanwhile(keyring, (now) => {
+        out = now;
+        if (out) keyring.quiet();
+        else void keyring.finishCreating();
+      });
       refuse();
       expect(await made).toBeInstanceOf(TypeError);
       expect(store.seats).toMatchObject([{ creating: true, unanswered: true }]);
-      expect(await after(600_000)).toBe(0);
+      expect(await after(600_000)).toBe(checks);
+      keyring.stopAll();
     } finally {
       create.mockRestore();
     }
