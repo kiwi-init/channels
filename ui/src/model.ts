@@ -634,6 +634,7 @@ export interface HomeChannel {
   red: number
   agents: HomeAgent[]
   loading?: true
+  behind?: true
 }
 
 export interface ChannelTile {

@@ -12,7 +12,6 @@ import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
 import { keptWhenLost, type StoredMember } from "@kiwi/channel/store.ts"
 import { useIcons } from "@kiwi/app/icons.ts"
-import { markSeen, setOpenNews } from "@kiwi/channel/news.ts"
 import { lastPreview } from "@kiwi/app/preview.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
@@ -81,6 +80,7 @@ import { usePictures } from "~/live/pictures"
 import { isMuted } from "~/live/mute"
 import { noteOwned } from "~/live/owned"
 import { usePrefs } from "~/live/prefs"
+import { useNewsHere } from "~/live/question-count"
 import { stateIn } from "~/agent-state"
 import { busyOf, reachedOf, receiptsOf, withReceipts } from "~/live/receipts"
 import { checkpointRoundOf } from "~/live/checkpoints"
@@ -755,15 +755,11 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     if (task !== null && lastInTask && shown) markSeenIn(roomId, { [placeKey({ kind: "task", task })]: lastInTask })
   }, [task, lastInTask, roomId, shown])
 
-  const needs = useMemo(() => openAsks(asks).length, [asks])
+  const needs = useMemo(() => openAsks({ asks: everyAsk }).length, [everyAsk])
   const top = Math.max(live.head, messages.at(-1)?.seq ?? 0)
   const unreadHere = rooms.reduce((n, r) => n + (r.muted ? r.mentions : r.unread), 0) + directs.reduce((n, d) => n + d.unread, 0)
-  useEffect(() => {
-    if (top > 0 && shown) markSeen(roomId, top, needs)
-  }, [roomId, top, needs, shown])
   const mentionsHere = rooms.reduce((n, r) => n + r.mentions, 0) + directs.reduce((n, d) => n + d.unread, 0) + [...taskMentions.values()].reduce((n, k) => n + k, 0)
-  useEffect(() => setOpenNews({ room: roomId, unread: unreadHere, needs, mentions: mentionsHere }), [roomId, unreadHere, needs, mentionsHere])
-  useEffect(() => () => setOpenNews(null), [roomId])
+  useNewsHere({ room: roomId, unread: unreadHere, needs, mentions: mentionsHere, top, shown, whole: caughtUp })
 
   useEffect(() => {
     const last = lastPreview(messages, (seq) => state.trust.get(seq))

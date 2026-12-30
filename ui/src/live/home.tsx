@@ -46,6 +46,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     isOwner,
     gone,
     ready,
+    caughtUp,
     send,
     refreshRequests,
     refreshRoster,
@@ -88,8 +89,9 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         facts,
         turns,
         ...(ready ? {} : { loading: true as const }),
+        ...(ready && !caughtUp ? { behind: true as const } : {}),
       }),
-    [code, title, lead, people, asks.asks, specs, tasks, nicknames, facts, turns, ready]
+    [code, title, lead, people, asks.asks, specs, tasks, nicknames, facts, turns, ready, caughtUp]
   )
 
   const post = useCallback(

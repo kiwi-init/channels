@@ -234,3 +234,8 @@ describe("takeTurns", () => {
     expect(takeTurns([])).toEqual([])
   })
 })
+
+test("a channel whose history is not all in says so, so its count is not taken as final", () => {
+  expect(homeOf(channel({ behind: true })).behind).toBe(true)
+  expect(homeOf(channel({})).behind).toBeUndefined()
+})
