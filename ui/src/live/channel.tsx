@@ -22,7 +22,25 @@ import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
 import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, nextResend, ownMedia, Pace, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
+import {
+  capUnsent,
+  changeUnsent,
+  landedOut,
+  lateFrom,
+  newSendId,
+  nextUnsentKey,
+  owedAgain,
+  nextResend,
+  ownMedia,
+  Pace,
+  resendDue,
+  resendOf,
+  retryUnsent,
+  tooLate,
+  typedAgain,
+  unsentBlock,
+  unsentIn,
+} from "~/live/unsent"
 import {
   asksOf,
   directsOf,
@@ -563,6 +581,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     },
     [pending, discard, post, code, pace]
   )
+  const late = lateFrom(pending)
+  useEffect(() => {
+    if (late === null) return
+    const timer = setTimeout(() => setPending((list) => tooLate(list, Date.now())), Math.max(0, late - Date.now()))
+    return () => clearTimeout(timer)
+  }, [late, setPending])
   const relayUp = connection === "live"
   const leadUp = !!line.reach?.takes
   const canGo = (p: Pending): boolean => (p.direct ? leadUp : relayUp)

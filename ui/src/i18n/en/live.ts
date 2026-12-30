@@ -119,6 +119,7 @@ export default {
   "live.account.cant.approve": "this Channels app can't approve devices: update it",
   "live.channel.theirs": "Only the two of them write in their direct messages",
   "live.channel.not.sent": "Not sent: {why}.",
+  "live.unsent.too.late": "the app closed before it was sent, and that was too long ago to send it without asking you",
   "live.channel.message.gone": "that message is gone",
   "live.actions.not.taken.back": "Message not taken back",
   "live.channel.already.read": "The orchestrator already has it. Edit or delete it once it's in the channel.",
