@@ -147,7 +147,7 @@ function Instructions({ channel }: { channel: Channel }) {
     if (busy) return
     if (!waiting) return stop()
     const ok = await saveDraft(code, GOAL, waiting, (text) => app.actions.setGoal(code, text))
-    if (here.current && ok && !drafts.get(code, GOAL)) setOpen(false)
+    if (here.current && ok) setOpen(false)
   }
   return (
     <section className={cx("v2-ov-instr", editing && "is-editing")}>

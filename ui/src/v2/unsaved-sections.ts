@@ -79,16 +79,19 @@ function catchUp(code: string, notes: readonly MemoryNote[], goal: string): void
   }
 }
 
+export function catchUpOn({ code, facts, goal, loading }: Pick<Channel, "code" | "facts" | "goal" | "loading">): void {
+  if (loading) return showing(null)
+  showing({ code, facts })
+  if (drafts.in(code).size) catchUp(code, notesOf(facts), goal ?? "")
+  if (scheduleDrafts.in(code).size) catchUpSchedules(code, schedulesIn(facts))
+}
+
 export function useCatchUp(channel: Channel | null): void {
-  const code = channel?.code
-  const facts = channel?.facts
-  const goal = channel?.goal ?? ""
+  const { code, facts, goal, loading } = channel ?? {}
   useEffect(() => {
-    showing(code === undefined ? null : { code, facts })
-    if (code !== undefined && drafts.in(code).size) catchUp(code, notesOf(facts), goal)
-    if (code !== undefined && scheduleDrafts.in(code).size) catchUpSchedules(code, schedulesIn(facts))
+    if (code !== undefined) catchUpOn({ code, facts, goal, loading })
     return () => showing(null)
-  }, [code, facts, goal])
+  }, [code, facts, goal, loading])
 }
 
 export function useUnsavedSections(channel: Channel): ReadonlySet<ChannelTab> {

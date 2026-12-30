@@ -67,7 +67,7 @@ export async function saveDraft(code: string, field: string, draft: Draft, save:
   const sending: Draft = { ...draft, saving: true }
   drafts.keep(code, field, sending)
   const ok = await save(draft.text.trim())
-  if (drafts.get(code, field) !== sending) return ok
+  if (drafts.get(code, field) !== sending) return false
   if (ok) drafts.drop(code, field)
   else drafts.keep(code, field, { text: draft.text, base: draft.base })
   return ok
