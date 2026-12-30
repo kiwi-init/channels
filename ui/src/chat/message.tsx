@@ -1,7 +1,8 @@
+import "~/i18n/en/chat-message"
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 
-import { isGifReaction } from "@kiwi/core/protocol.ts"
+import { isGifReaction } from "@kiwi/core/protocol-checks.ts"
 
 import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
@@ -15,18 +16,17 @@ import { FlatFeed, opensThread } from "~/chat/flat"
 import { quotedExcerpt } from "~/chat/quote"
 import { preview, replyTo, useReplying } from "~/chat/reply"
 import { Body } from "~/chat/body"
-import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
 import { ago, clock } from "~/kit/time"
 import { memberOf, type Channel, type Image, type ImageSpot, type Message, type Person, type Sign } from "~/model"
 import { openMessage as showMessage } from "~/live/open-message"
-import { limitWords } from "~/live/refused"
 import { useAct } from "~/nav"
 import { nickname, roleWord } from "~/names"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 import { withNames } from "~/chat/linked"
+import { Unsent } from "~/chat/unsent-line"
 import { showMenu } from "~/kit/menu-open"
 import { later } from "~/kit/later"
 import { loadSpecCard, specCardNow } from "~/specs/card-load"
@@ -173,32 +173,6 @@ function Reacts({ channel, m }: { channel: Channel; m: Message }) {
   )
 }
 
-const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat.message.not.sent.limit" : channel.connection !== "live" ? "chat.message.not.sent.offline" : "chat.message.not.sent")
-
-function Unsent({ channel, m }: { channel: Channel; m: Message }) {
-  const { actions } = useAct()
-  if (m.preparing)
-    return (
-      <p className="msg-failed is-preparing" role="status">
-        {t("chat.message.preparing")}
-      </p>
-    )
-  if (m.failed === undefined) return null
-  return (
-    <p className="msg-failed" role="status" title={m.failed}>
-      {t(m.lostImages ? "chat.message.attachments.lost" : m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
-      {(!m.lostImages || (m.lostImages === "choice" && !!wordsRaw(m.text).trim())) && (
-        <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
-          {t(m.lostImages ? "chat.message.send.without" : "chat.message.retry")}
-        </button>
-      )}
-      <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>
-        {t(m.lostImages ? "chat.message.remove" : m.block !== undefined ? "chat.message.back.to.draft" : "chat.message.delete")}
-      </button>
-    </p>
-  )
-}
-
 function AskLead({ channel, m, ask }: { channel: Channel; m: Message; ask: NonNullable<Sign["ask"]> }) {
   const { actions } = useAct()
   return (
@@ -285,6 +259,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   if (x === y) return true
   const { seq, from, ask, task } = b.m
   return (
+    (b.m.waits !== "left" || x.people === y.people) &&
     x.code === y.code &&
     x.you === y.you &&
     x.connection === y.connection &&

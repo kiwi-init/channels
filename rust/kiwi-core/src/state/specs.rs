@@ -376,6 +376,16 @@ pub fn commented_spec(specs: &OMap<i64, Spec>, seq: i64) -> Option<i64> {
         .map(|s| s.ask)
 }
 
+pub fn talk_of(specs: &OMap<i64, Spec>, seq: i64) -> Option<i64> {
+    if specs.contains_key(&seq) {
+        return Some(seq);
+    }
+    specs
+        .values()
+        .find(|s| s.comments.iter().flatten().any(|c| c.seq == seq))
+        .map(|s| s.ask)
+}
+
 pub fn note_spec_comment(
     specs: &mut OMap<i64, Spec>,
     parent: Option<i64>,

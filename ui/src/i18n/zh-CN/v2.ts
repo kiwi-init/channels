@@ -86,6 +86,7 @@ export default {
   "v2.new.folder": "文件夹",
   "v2.new.folder.whole": "这是整个主文件夹或磁盘，智能体无法在这里工作。请选择项目自己的文件夹。",
   "v2.people.earlier": "更早的对话 ({count})",
+  "v2.people.others": "他人之间的私信 ({count})",
   "v2.people.access.reads": "只读",
   "v2.people.access.member": "成员",
   "v2.people.access.trusted": "信任",

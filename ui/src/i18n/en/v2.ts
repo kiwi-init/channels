@@ -87,6 +87,7 @@ const words = {
   "v2.new.folder": "Folder",
   "v2.new.folder.whole": "That's a whole home folder or disk, which no agent can work in. Choose your project's own folder.",
   "v2.people.earlier": "Earlier conversations ({count})",
+  "v2.people.others": "Others' direct messages ({count})",
   "v2.people.access.reads": "Reads",
   "v2.people.access.member": "Member",
   "v2.people.access.trusted": "Trusted",

@@ -59,6 +59,7 @@ export default {
   "chat.message.deleted": "消息已删除",
   "chat.message.not.sent": "发送失败",
   "chat.message.not.sent.offline": "发送失败：没有连接",
+  "chat.message.not.sent.why": "发送失败：{why}",
   "chat.message.not.sent.limit": "发送失败：今天的消息已用完",
   "chat.message.not.confirmed": "未确认：可能已经送达",
   "chat.message.attachments.lost": "未确认，且无法读取附件",

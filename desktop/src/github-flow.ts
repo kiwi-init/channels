@@ -1,5 +1,6 @@
 import { pollToken, startDevice, type DeviceStart, type PollDeps } from "@kiwi/core/github-device.ts";
-import { isRasterMime, wellFormedPicture, type MemberPicture } from "@kiwi/core/protocol.ts";
+import { isRasterMime, type MemberPicture } from "@kiwi/core/protocol.ts";
+import { wellFormedPicture } from "@kiwi/core/protocol-checks.ts";
 
 import type { GithubRepoView } from "./bridge.ts";
 import { within } from "./within.ts";

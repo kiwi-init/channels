@@ -248,7 +248,7 @@ export function Conversation({
   useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
     const here = reply?.key === key ? reply : null
-    return { quoting: here?.quoting ?? null, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
+    return { quoting: here?.quoting ?? null, chosen: here, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
   }, [reply, key])
   const doc = docOf(channel, where)
   const placeName =

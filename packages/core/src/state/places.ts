@@ -1,6 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { mentionsOf } from "../changes.ts";
 import { GENERAL_ROOM, ignored, type Trust } from "../protocol.ts";
+import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { rootOf } from "../room-rules.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
@@ -21,6 +22,35 @@ export function placeFromKey(key: string): Place | null {
 
 export function dmPlace(a: string, b: string): Place {
   return { kind: "dm", with: a < b ? [a, b] : [b, a] };
+}
+
+const UNKNOWN_ROOM = "?";
+
+export interface Whereabouts {
+  place: Place;
+  room?: string | null | undefined;
+  root?: number | undefined;
+}
+
+const keyOf = ({ place, room, root }: Whereabouts): string => `${room === null ? UNKNOWN_ROOM : (room ?? "")} ${root ?? ""} ${placeKey(place)}`;
+
+function fromKey(key: string): Whereabouts | null {
+  const [, room, root, where] = /^(\S*) (\d*) (.+)$/.exec(key) ?? [];
+  const place = where === undefined ? null : placeFromKey(where);
+  return place && { place, ...(room ? { room: room === UNKNOWN_ROOM ? null : room } : {}), ...(root ? { root: Number(root) } : {}) };
+}
+
+export const packPlaces = (at: ReadonlyMap<number, Whereabouts>): Authors => packAuthors(new Map([...at].map(([seq, where]) => [seq, keyOf(where)])));
+
+export function unpackPlaces(packed: unknown): Map<number, Whereabouts> {
+  const read = new Map<string, Whereabouts | null>();
+  const at = new Map<number, Whereabouts>();
+  for (const [seq, key] of unpackAuthors(packed) ?? []) {
+    let where = read.get(key);
+    if (where === undefined) read.set(key, (where = fromKey(key)));
+    if (where) at.set(seq, where);
+  }
+  return at;
 }
 
 export function threadMembers(state: Pick<ChannelState, "members" | "tasks" | "lead">, place: Frozen<Place>): string[] {

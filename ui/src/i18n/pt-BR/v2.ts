@@ -86,6 +86,7 @@ export default {
   "v2.new.folder": "Pasta",
   "v2.new.folder.whole": "Essa é uma pasta pessoal inteira ou um disco, onde nenhum agente consegue trabalhar. Escolha a pasta do seu projeto.",
   "v2.people.earlier": "Conversas anteriores ({count})",
+  "v2.people.others": "Mensagens diretas de outros ({count})",
   "v2.people.access.reads": "Só lê",
   "v2.people.access.member": "Membro",
   "v2.people.access.trusted": "Confiável",

@@ -181,6 +181,8 @@ pub async fn request(
     }
 }
 
+const READ_BYTES: usize = 8192;
+
 async fn exchange(
     u: &Url,
     method: &str,
@@ -244,15 +246,13 @@ async fn over<S: AsyncRead + AsyncWrite + Unpin>(
         if raw.len() > 64 * 1024 {
             return Err(("the relay's answer had no end to its headers".into(), true));
         }
-        let mut buf = [0u8; 8192];
-        let n = s.read(&mut buf).await.map_err(broke)?;
+        let n = read_on(&mut s, &mut raw).await.map_err(broke)?;
         if n == 0 {
             return Err((
                 "the relay's answer broke off before it was complete".into(),
                 true,
             ));
         }
-        raw.extend_from_slice(&buf[..n]);
     };
     let head_text = String::from_utf8_lossy(&raw[..end]).into_owned();
     let mut lines = head_text.split("\r\n");
@@ -301,11 +301,10 @@ async fn over<S: AsyncRead + AsyncWrite + Unpin>(
         rest
     } else {
         // Until the connection closes.
-        let mut buf = [0u8; 8192];
         loop {
-            match s.read(&mut buf).await {
+            match read_on(&mut s, &mut rest).await {
                 Ok(0) => break,
-                Ok(n) => rest.extend_from_slice(&buf[..n]),
+                Ok(_) => {}
                 // A peer that closes without a TLS close_notify still sent the whole body.
                 Err(_) => break,
             }
@@ -365,19 +364,37 @@ async fn read_chunked<S: AsyncRead + Unpin>(
 }
 
 async fn fill<S: AsyncRead + Unpin>(s: &mut S, buf: &mut Vec<u8>) -> Option<()> {
-    let mut b = [0u8; 8192];
-    let n = s.read(&mut b).await.ok()?;
-    if n == 0 {
-        return None;
-    }
-    buf.extend_from_slice(&b[..n]);
-    Some(())
+    let n = read_on(s, buf).await.ok()?;
+    (n > 0).then_some(())
+}
+
+async fn read_on<S: AsyncRead + Unpin>(s: &mut S, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+    buf.reserve(READ_BYTES);
+    s.take(READ_BYTES as u64).read_buf(buf).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn a_request_carries_no_read_buffer_through_its_callers() {
+        let asked = request("http://127.0.0.1:1", "GET", &[], None, Duration::ZERO);
+        let bytes = std::mem::size_of_val(&asked);
+        assert!(bytes < READ_BYTES / 2, "{bytes} bytes");
+    }
+
+    #[tokio::test]
+    async fn one_read_takes_no_more_than_it_may_however_much_room_there_is() {
+        let sent = vec![7u8; READ_BYTES * 3];
+        let mut from = sent.as_slice();
+        let mut got = Vec::with_capacity(READ_BYTES * 4);
+        assert_eq!(read_on(&mut from, &mut got).await.unwrap(), READ_BYTES);
+        assert_eq!(got.len(), READ_BYTES);
+        while read_on(&mut from, &mut got).await.unwrap() > 0 {}
+        assert_eq!(got, sent);
+    }
 
     #[test]
     fn urls() {

@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { wellFormed, type Event, type GithubNote, type KeptEvidence, type Message } from "@kiwi/core/protocol.ts";
+import { type Event, type GithubNote, type KeptEvidence, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
 import { compareHeads, gitIn, type Git } from "../src/approval-kept.ts";
 

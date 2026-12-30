@@ -37,6 +37,14 @@ const focus = (page: Page): Promise<Focus> =>
 const here = (page: Page) => page.locator(".v2-bar .v2-crumb-title").innerText();
 const row = (page: Page, name: string) => page.locator(".v2-rail-row.is-plain, .v2-agent-open", { hasText: new RegExp(`(^|[A-Z])${name}`) }).first();
 const tile = (page: Page, name: string) => page.locator(".v2-side-item > .v2-side-row", { hasText: name });
+const inReplies = (page: Page) => page.evaluate(() => document.activeElement instanceof HTMLTextAreaElement && !!document.activeElement.closest(".panel"));
+const replies = async (page: Page, open: (page: Page) => Promise<void>) => {
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1`);
+  await page.locator(".v2-main .msg-thread").first().waitFor();
+  await open(page);
+  await page.locator(".panel .composer textarea").waitFor();
+  await settle(page);
+};
 const settle = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 try {
@@ -262,6 +270,12 @@ try {
     false,
   );
 
+  const mouse = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await pageErrors(mouse, (e) => fails.push(`page threw: ${e}`));
+  await replies(mouse, async (p) => p.locator(".v2-main .msg-thread").first().click());
+  expect(await inReplies(mouse), "with a mouse, opening the replies of a message puts the cursor in the reply panel's box");
+  await mouse.close();
+
   const touch = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
   const tap = await touch.newPage();
   await pageErrors(tap, (e) => fails.push(`page threw: ${e}`));
@@ -275,6 +289,25 @@ try {
   await tile(tap, "interlinked").tap();
   await settle(tap);
   expect((await focus(tap)).tag !== "TEXTAREA", "nor does a channel switch");
+  await replies(tap, async (p) => p.locator(".v2-main .msg-thread").first().tap());
+  now = await focus(tap);
+  expect(now.tag !== "TEXTAREA", `nor does opening the replies of a message (focus on ${now.tag} ${now.label})`);
+  await tap.locator(".panel .thread-root .msg-body").click({ button: "right" });
+  await tap.getByRole("menuitem", { name: "Reply", exact: true }).tap();
+  await tap.locator(".panel .compose-reply").waitFor();
+  await settle(tap);
+  expect(await inReplies(tap), "with a coarse pointer, Reply on a message there puts the cursor in the reply panel's box");
+  await tap.locator(".panel-head").getByRole("button", { name: "Close", exact: true }).tap();
+  await tap.locator(".panel").waitFor({ state: "detached" });
+  await tap.locator(".v2-main .msg-thread").first().tap();
+  await tap.locator(".panel .compose-reply").waitFor();
+  await settle(tap);
+  now = await focus(tap);
+  expect(now.tag !== "TEXTAREA", `opening those replies again, with the reply still waiting there, doesn't (focus on ${now.tag} ${now.label})`);
+  await tap.locator(".panel .thread-root .msg-body").click({ button: "right" });
+  await tap.getByRole("menuitem", { name: "Reply", exact: true }).tap();
+  await settle(tap);
+  expect(await inReplies(tap), "and choosing Reply again does");
   await touch.close();
 } finally {
   await browser.close();

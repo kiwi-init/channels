@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
-import { wellFormed, type Message as Wire } from "@kiwi/core/protocol.ts"
+import { type Message as Wire } from "@kiwi/core/protocol.ts"
+import { wellFormed } from "@kiwi/core/protocol-checks.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { messagesOf, roomsOf } from "~/live/map"
 

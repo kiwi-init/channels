@@ -3,6 +3,7 @@ import { createContext, use, useCallback, useContext, useEffect } from "react"
 
 import { handingBack } from "~/kit/hand-back"
 import { dialogOpen } from "~/kit/keys"
+import { onTouch } from "~/kit/touch"
 import type { Account, Actions, App, Channel, ChannelTile, Prefs, Where } from "~/model"
 import { keepPlace, keptPlace, spotAt, spotKey, whereKey, type Spot, type Tab } from "~/places"
 
@@ -358,7 +359,7 @@ export function useGoToType(): (channel: string, to: Go) => void {
   return useCallback(
     (channel: string, to: Go) => {
       forget()
-      if ((to.to === "channel" || to.to === "where") && !matchMedia("(pointer: coarse)").matches) {
+      if ((to.to === "channel" || to.to === "where") && !onTouch()) {
         const from = document.activeElement
         intent = { channel, where: to.to === "where" ? whereKey(to.where) : null, from, at: performance.now() }
         stop = new AbortController()

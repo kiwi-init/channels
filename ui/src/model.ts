@@ -473,6 +473,7 @@ export interface Message {
   done?: true
   pending?: boolean
   failed?: string
+  waits?: DmWaits
   unsure?: true
   lostImages?: "choice" | "unwritten"
   preparing?: true
@@ -875,6 +876,15 @@ export interface Held {
   giveBack: (why: string, place: () => void) => Promise<void>
 }
 
+export interface DmAim {
+  pk: string
+  person: boolean
+}
+
+export const DM_WAITS = ["soon", "left", "old", "update", "other", "unclear"] as const
+
+export type DmWaits = (typeof DM_WAITS)[number]
+
 export interface SendExtras {
   replyTo?: number
   replyId?: string
@@ -887,6 +897,8 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  aim?: DmAim
+  dmRoom?: string
   direct?: true
   inChannel?: true
   byItself?: true

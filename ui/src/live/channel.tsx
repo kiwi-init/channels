@@ -48,7 +48,7 @@ import {
 } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf } from "~/live/unsent-shelf"
-import { inRoom, keptOrBoxed, overRelay, staysInBox } from "~/live/over-relay"
+import { keptOrBoxed, overRelay, sendRow, staysInBox } from "~/live/over-relay"
 import {
   asksOf,
   directsOf,
@@ -94,7 +94,6 @@ import { useRolesWait } from "~/live/role-seats"
 import { closeOpened, markGone, publish, staying, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
 import { useSharedHere } from "~/live/shared"
-import { appCan } from "~/live/app-can"
 import { useMarksSync } from "~/live/read-sync"
 import { BackInBox, dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
@@ -103,7 +102,7 @@ import { arrived, attached, composerKey, giveBack, onlyDirect, takeReturned, use
 import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
-import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
+import { aimAt, dmRoomFor, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
@@ -154,6 +153,13 @@ export function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Excl
   const { block, ...rest } = opts
   const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where))
   return th ? { ...rest, block: { th, id: block.id } } : rest
+}
+
+export function withDmRoom(opts: SendExtras, had: Pending | undefined, state: ChannelState, me: string, where: Where): SendExtras {
+  if (where.kind !== "dm") return opts
+  const aim = opts.aim ?? (had ? had.aim : aimAt(state, where.with))
+  const room = opts.dmRoom ?? had?.dmRoom ?? (aim?.person ? dmRoomFor(state, me, aim.pk) : undefined)
+  return { ...opts, ...(aim ? { aim } : {}), ...(room === undefined ? {} : { dmRoom: room }) }
 }
 
 const nameOf = (item: { name: string }): string => item.name
@@ -475,25 +481,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       const typed = extras.block?.id
       if (again && typed) queueMicrotask(() => takeOutBlock(typed, code))
       const meant = inDoc(state, me, where, again ? resendOf(again) : { ...before, ...extras })
-      const opts = aimed(meant, messages, line.turns)
+      const id = meant.id ?? extras.held ?? newSendId()
+      const had = unsentIn(owner).find((p) => p.id === id)
+      const key = had?.key ?? nextUnsentKey()
+      const opts = withDmRoom(aimed(meant, messages, line.turns), had, state, me, where)
       const imgs = opts.images?.length ? { imgs: opts.images } : {}
-      const id = opts.id ?? extras.held ?? newSendId()
-      const key = unsentIn(owner).find((p) => p.id === id)?.key ?? nextUnsentKey()
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...imgs }
-      const sealedIn = async (other: string): Promise<string | undefined> => {
-        const had = dmRoomOf(state, me, other)
-        if (had || !dmInRoom(channel, other)) return had
-        return dmOnce(other, async () => {
-          const seat = roster.find((r) => r.active && r.name === other)
-          if (!seat?.xpk || !(await appCan("makeDm"))) return undefined
-          try {
-            return await ch.makeDm({ name: seat.name, pk: seat.pk, xpk: seat.xpk })
-          } catch (err) {
-            if (/no such call|not a call|unknown call/i.test(err instanceof Error ? err.message : String(err))) return undefined
-            throw err
-          }
-        })
-      }
       const landed = new Set(messages.map((m) => m.seq))
       const next = rowOf(where, body, id, key, opts)
       const out = {
@@ -545,12 +538,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
         blockBack: !!again,
-        send: (stillGoes) =>
-          inTurn(async () => {
-            const room = where.kind === "dm" ? await sealedIn(where.with) : undefined
-            stillGoes()
-            return send(body, room ? inRoom(room, id, opts) : plain)
-          }),
+        send: (stillGoes) => inTurn(() => sendRow({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, next, opts, plain, stillGoes)),
         refused: (words) => words,
         failed: (err, why, inBox) => {
           if (inBox) announce(t("live.channel.not.sent", { why }), "error")
@@ -560,7 +548,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         },
       })
     },
-    [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, channel, roster, ch, code, owner, line, member]
+    [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, roster, ready, rosterIn, caughtUp, ch, code, owner, line, member]
   )
 
   const discard = useCallback(
@@ -577,14 +565,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     (where: Where, text: string, extras: SendExtras): Held => {
       const before = comesBack(extras)
       const id = extras.held ?? before?.id ?? newSendId()
-      const key = unsentIn(owner).find((p) => p.id === id)?.key ?? nextUnsentKey()
-      const row = rowOf(where, text.trim(), id, key, aimed({ ...before, ...extras }, messages, line.turns))
+      const had = unsentIn(owner).find((p) => p.id === id)
+      const row = rowOf(where, text.trim(), id, had?.key ?? nextUnsentKey(), withDmRoom(aimed({ ...before, ...extras }, messages, line.turns), had, state, me, where))
       const picturesOnly = (row.images ?? []).every((f) => isRasterMime(f.mime))
       setPending((list) => withRow(list, picturesOnly ? row : { ...row, images: [], lostImages: true }))
       void keptOrBoxed(owner, row)
       return { id, giveBack: async (why, place) => void (await returnUnsent(owner, id, why, place)) }
     },
-    [setPending, comesBack, owner, messages, line]
+    [setPending, comesBack, owner, messages, line, state, me]
   )
   const [pace] = useState(() => new Pace())
   const goAgain = useCallback(

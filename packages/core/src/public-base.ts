@@ -1,5 +1,7 @@
-import type { Message } from "./protocol.ts";
+import { omit } from "./omit.ts";
+import { GENERAL_ROOM, PLACES_RULES, type Message } from "./protocol.ts";
 import { publicView } from "./room-rules.ts";
+import { packPlaces, unpackPlaces } from "./state/places.ts";
 import { fold, type FoldBase, type GuardFloor, type RoomsFloor, type Roster } from "./state.ts";
 
 export interface PublicFold {
@@ -63,10 +65,23 @@ export function publicBoard(base: FoldBase): FoldBase {
   return board;
 }
 
+export const withoutPlaces = (base: FoldBase): FoldBase => ({ ...omit(base, "olderPlaces"), rules: Math.min(base.rules ?? 0, PLACES_RULES - 1) });
+
+function openPlaces(base: FoldBase, unverifiedTo: number): FoldBase {
+  if (!base.olderPlaces) return base;
+  const open = new Set([GENERAL_ROOM, ...base.rooms.map((r) => r.id)]);
+  for (const [id] of base.secret ?? []) open.delete(id);
+  const all = unpackPlaces(base.olderPlaces);
+  const told = new Map([...all].filter(([seq, { room }]) => (typeof room === "string" ? open.has(room) : seq > unverifiedTo)));
+  if (told.size === all.size) return base;
+  return { ...withoutPlaces(base), ...(told.size ? { olderPlaces: packPlaces(told) } : {}) };
+}
+
 export function publicBase({ messages, roster, now, rooms, guard, from }: PublicFold): FoldBase | null {
   const verified = !from || verifiedPublic(from);
   const kept: { base?: FoldBase } = {};
   fold(publicView(messages), roster, now, rooms, guard, verified ? from : publicBoard(from), (b) => void (kept.base = b));
   if (!kept.base) return null;
-  return verified && coversSealed(kept.base) ? { ...kept.base, publicOnly: true } : kept.base;
+  const base = openPlaces(kept.base, verified ? 0 : from.n);
+  return verified && coversSealed(base) ? { ...base, publicOnly: true } : base;
 }

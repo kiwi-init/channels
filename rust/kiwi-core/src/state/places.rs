@@ -1,12 +1,14 @@
 //! Port of packages/core/src/state/places.ts.
 
 use indexmap::{IndexMap, IndexSet};
+use serde_json::Value;
 
 use crate::changes::mentions_of;
 use crate::js;
 use crate::js::digits_number as js_number;
 use crate::room_rules::root_of;
 use crate::serde_util::OMap;
+use crate::state::authors::{Authors, pack_authors, unpack_authors};
 use crate::state::tasks::task_id;
 use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
 use crate::wire::{GENERAL_ROOM, TaskState, Trust, ignored};
@@ -47,6 +49,69 @@ pub fn dm_place(a: &str, b: &str) -> Place {
     Place::Dm {
         with: with.map(str::to_owned),
     }
+}
+
+const UNKNOWN_ROOM: &str = "?";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RoomThen {
+    None,
+    Unknown,
+    Known(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Whereabouts {
+    pub place: Place,
+    pub room: RoomThen,
+    pub root: Option<i64>,
+}
+
+impl Whereabouts {
+    pub fn known_room(&self) -> Option<&String> {
+        match &self.room {
+            RoomThen::Known(room) => Some(room),
+            RoomThen::None | RoomThen::Unknown => None,
+        }
+    }
+
+    fn key(&self) -> String {
+        let room = match &self.room {
+            RoomThen::None => "",
+            RoomThen::Unknown => UNKNOWN_ROOM,
+            RoomThen::Known(room) => room,
+        };
+        let root = self.root.map(|r| r.to_string()).unwrap_or_default();
+        format!("{room} {root} {}", place_key(&self.place))
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        let mut parts = key.splitn(3, ' ');
+        let (room, root, place) = (parts.next()?, parts.next()?, parts.next()?);
+        if !root.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Whereabouts {
+            place: place_from_key(place)?,
+            room: match room {
+                "" => RoomThen::None,
+                UNKNOWN_ROOM => RoomThen::Unknown,
+                room => RoomThen::Known(room.to_owned()),
+            },
+            root: Some(root).filter(|r| !r.is_empty()).map(js_number),
+        })
+    }
+}
+
+pub fn pack_places(at: &OMap<i64, Whereabouts>) -> Authors {
+    pack_authors(&at.iter().map(|(seq, w)| (*seq, w.key())).collect())
+}
+
+pub fn unpack_places(packed: &Value) -> OMap<i64, Whereabouts> {
+    let keyed = unpack_authors(packed).unwrap_or_default().into_iter();
+    keyed
+        .filter_map(|(seq, key)| Some((seq, Whereabouts::from_key(&key)?)))
+        .collect()
 }
 
 /// `threadMembers`: reads the state's members, tasks and lead.
