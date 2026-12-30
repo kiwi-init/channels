@@ -73,6 +73,7 @@ export function folded(messages: Message[], roster: Roster, now: number, roomsFl
     const theLead = i.finalize(v, at);
     const github: GithubState = {
       prs: shownAs("prs"),
+      ...(ctx.github.past ? { past: ctx.github.past } : {}),
       checks: shownAs("githubChecks"),
       issues: shownAs("issues"),
       rules: shownAs("rules"),

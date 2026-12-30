@@ -34,10 +34,12 @@ use crate::state::clocks::{
 use crate::state::duty_notes::{
     DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
 };
-use crate::state::github::{link_safe, pr_key, releases_from, repo_key, run_key};
+use crate::state::github::{
+    link_safe, past_from, past_of, pr_key, releases_from, repo_key, run_key,
+};
 use crate::state::landing_steps::{
-    StepMark, check_answered, check_closed, check_step, has_open_steps, migrate_checks,
-    question_answered, question_watched, seed_steps,
+    StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
+    question_watched, seed_steps,
 };
 use crate::state::lead::handover_checkpoint_refusal;
 use crate::state::leases::settle;
@@ -288,9 +290,6 @@ pub fn id_hash(id: &str) -> i64 {
 fn card(t: &Task) -> Task {
     let mut c = t.clone();
     c.detail = None;
-    if !has_open_steps(t) {
-        c.proof = None;
-    }
     c.from = None;
     c.areas = None;
     c.touched = None;
@@ -1334,6 +1333,7 @@ impl Cursor {
                     .iter()
                     .map(|p| (pr_key(&p.repo, p.number), link_safe(p)))
                     .collect();
+                c.github.past = past_from(&g.past);
                 c.github.checks = g
                     .checks
                     .iter()
@@ -3295,6 +3295,7 @@ impl Cursor {
             .filter(|t| !carded(t))
             .filter_map(|t| t.issue.as_ref().map(|i| pr_key(&i.repo, i.number)))
             .collect();
+        let keeps_pr = |p: &GithubPr| p.state == PrState::Open || !closed_long_ago(p.at, hw);
         let kept_threads: Vec<(i64, i64)> = self
             .thread_of
             .iter()
@@ -3355,9 +3356,10 @@ impl Cursor {
                     .github
                     .prs
                     .values()
-                    .filter(|p| p.state == PrState::Open || !closed_long_ago(p.at, hw))
+                    .filter(|p| keeps_pr(p))
                     .cloned()
                     .collect(),
+                past: past_of(&self.github, keeps_pr),
                 checks: self
                     .github
                     .checks

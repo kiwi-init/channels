@@ -870,6 +870,94 @@ describe("a person's decision", () => {
       }
     });
 
+    const bothWays = (cut: number) => {
+      let base: FoldBase | undefined;
+      fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+      return [undefined, base].map((from) => fold(log, roster, clock + seq, undefined, undefined, from));
+    };
+
+    test("a task closed without steps knows its pull request when steps come after the cut", async () => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      const other = await add("ann");
+      const t = await send("owl", { op: "task.add", title: "Ship", owner: "ann" });
+      await head(t, NEXT, true, 8, "elsewhere");
+      await send("ann", { op: "task.update", task: t, proof: { url: "https://github.com/o/r/pull/8" }, on: t });
+      await send("jon", { op: "task.update", task: t, state: "done", close: "later" });
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await send("jon", { op: "task.update", task: t, state: "doing" });
+      await send("jon", { op: "task.update", task: t, then: "merge" });
+      await on();
+      const { numbered, tasks } = fold(log, roster, clock + seq);
+      const seen = seenBy(numbered!, tasks.get(t)!);
+      const old = await decision(yes(t, HEAD), seen);
+      const good = await decision(yes(t, NEXT), seen);
+      for (const now of bothWays(cut)) {
+        expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+        expect(now.rejected.get(good)).toBeUndefined();
+      }
+    });
+
+    test.each(["merged", "closed"])("a late report doesn't open a pull request again that %s long ago", async (end) => {
+      const t = await landing();
+      const other = await add("ann");
+      const report = (state: "open" | "closed", sha: string, happened: number, number = 7) =>
+        send("jon", {
+          op: "github",
+          items: [{ event: "pull_request", repo: "o/r", number, state, merged: state === "closed" && end === "merged", branch: `T${t}-ship`, sha, at: clock + seq, happened }],
+        });
+      const start = clock;
+      await report("open", HEAD, start);
+      await report("closed", HEAD, start + 2000);
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await report("open", NEXT, start + 1000);
+      const good = await decision(yes(t, HEAD), seenNow(t));
+      for (const now of bothWays(cut)) {
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.rounds).toMatchObject([{ n: 1, at: HEAD }]);
+      }
+    });
+
+    test("a pull request closed long ago and opened again is the one it was", async () => {
+      const t = await landing();
+      const other = await add("ann");
+      await head(t, HEAD, false);
+      const first = log.length;
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await head(t, NEXT);
+      const [whole, resumed] = bothWays(cut);
+      expect(whole!.github.prs.get("o/r#7")).toMatchObject({ state: "open", seq: log[first - 1]!.seq });
+      expect(resumed!.github.prs.get("o/r#7")).toEqual(whole!.github.prs.get("o/r#7")!);
+    });
+
+    test("a pull request older than the task isn't its own after the cut either", async () => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      await on();
+      const mine = seq + 3;
+      await head(mine, HEAD);
+      await head(mine, HEAD, false);
+      const t = await send("owl", { op: "task.add", title: "Ship", owner: "ann", then: "merge" });
+      expect(t).toBe(mine);
+      const other = await add("ann");
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await head(t, NEXT);
+      const good = await decision(yes(t, HEAD), seenNow(t));
+      for (const now of bothWays(cut)) expect(now.rejected.get(good)).toBeUndefined();
+    });
+
     test("with two open pull requests the person names the commit", async () => {
       const t = await landing();
       await head(t, NEXT);

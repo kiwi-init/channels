@@ -24,7 +24,7 @@ import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
 import { allowedOnHold, answersAsk, answersLeadAsk, answersLeadOwned, escalationTargets, isLeadRole, isPerson, LEAD, MAIN_LEAD_ONLY, ON_HOLD, sameAuthor } from "./people.ts";
 import { answerChecks, checkFrom, closeCheck, openCheck, replaceRefusal, type CheckState } from "./checks.ts";
-import { checkAnswered, checkClosed, checkStep, hasOpenSteps, migrateChecks, questionAnswered, questionWatched, seedSteps } from "./landing-steps.ts";
+import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered, questionWatched, seedSteps } from "./landing-steps.ts";
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
@@ -34,7 +34,7 @@ import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./a
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
-import { linkSafe, prKey, releasesFrom, repoKey, runKey } from "./github.ts";
+import { linkSafe, pastFrom, pastOf, prKey, releasesFrom, repoKey, runKey, type GithubPr } from "./github.ts";
 import { reposOf } from "./repos.ts";
 import { namedByNumber, roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
@@ -135,10 +135,7 @@ function idHash(id: string): number {
   return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
-function card(t: Task): Task {
-  const kept = hasOpenSteps(t) ? t : omit(t, "proof");
-  return { ...omit(kept, "detail", "from", "areas", "touched", "source", "posters", "past"), notes: [], rounds: t.rounds.slice(-1) };
-}
+const card = (t: Task): Task => ({ ...omit(t, "detail", "from", "areas", "touched", "source", "posters", "past"), notes: [], rounds: t.rounds.slice(-1) });
 
 function earlierParent(m: Message): number | undefined {
   const parent = m.re?.[0];
@@ -563,6 +560,7 @@ export function cursor(
     repos: reposOf(from?.repos ?? []),
     github: {
       prs: shown(from?.github?.prs.map((p) => [prKey(p.repo, p.number), linkSafe(p)] as const)),
+      ...(from?.github?.past?.length ? { past: pastFrom(from.github.past) } : {}),
       checks: shown(from?.github?.checks.map(([k, runs]) => [k, new Map(runs.map((r) => [r.name, linkSafe(r)]))] as const)),
       issues: shown(from?.github?.issues?.map((i) => [prKey(i.repo, i.number), linkSafe(i)] as const)),
       rules: shown(from?.github?.rules?.map((r) => [repoKey(r.repo), r] as const)),
@@ -1114,6 +1112,8 @@ export function cursor(
     const keptSent = [...queue].map(([id, pk]): [string, number, number, number] => [id, sent.get(id)!, sentAt.get(id)!, keyIndex.get(pk) ?? keyIndex.set(pk, keyIndex.size).size - 1]);
     const carded = (t: Task) => (t.state === "done" || t.cancelled) && closedLongAgo(t.updatedAt, hw);
     const taskIssues = new Set([...tasks.values()].flatMap((t) => (t.issue && !carded(t) ? [prKey(t.issue.repo, t.issue.number)] : [])));
+    const keepsPr = (p: Pick<GithubPr, "state" | "at">) => p.state === "open" || !closedLongAgo(p.at, hw);
+    const past = pastOf(ctx.github, keepsPr);
     const recent = <T>(pairs: Iterable<[number, T]>) => [...pairs].filter(([seq]) => seq > cut);
     const keptThreads = recent(threadOf);
     const keptRoots = new Set(keptThreads.map(([, root]) => root));
@@ -1147,7 +1147,8 @@ export function cursor(
         compactProposal: ctx.compactProposal,
         repos: ctx.repos,
         github: {
-          prs: [...ctx.github.prs.values()].filter((p) => p.state === "open" || !closedLongAgo(p.at, hw)),
+          prs: [...ctx.github.prs.values()].filter(keepsPr),
+          ...(past.length ? { past } : {}),
           checks: [...ctx.github.checks].map(([k, runs]) => [k, [...runs.values()]]),
           issues: [...ctx.github.issues.values()].filter((i) => i.state === "open" || !closedLongAgo(i.at, hw) || taskIssues.has(prKey(i.repo, i.number))),
           rules: [...ctx.github.rules.values()],
