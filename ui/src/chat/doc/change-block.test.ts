@@ -55,7 +55,7 @@ describe("the app's edit and delete reach the message's block in the doc (T1742)
     const secret = said(doc, "the staging password is hunter2")
     const opened: Opened[] = []
     const docs = new Map([["task:7", "th7"]])
-    expect(await changeBlock(relay(doc, opened), docs, { th: "th7", id: secret }, null, QUICK)).toEqual({ kind: "done" })
+    expect(await changeBlock(relay(doc, opened), docs, { th: "th7", id: secret }, () => null, QUICK)).toBe("done")
     expect(texts(doc)).toEqual(["on it"])
     await settle()
     expect(opened).toEqual([{ thread: "task:7", th: "th7", closed: true }])
@@ -65,7 +65,7 @@ describe("the app's edit and delete reach the message's block in the doc (T1742)
     const doc = new Y.Doc()
     const id = said(doc, "merged in #12")
     const opened: Opened[] = []
-    expect(await changeBlock(relay(doc, opened), new Map([["main", "th1"]]), { th: "th1", id }, "merged in #13", QUICK)).toEqual({ kind: "done" })
+    expect(await changeBlock(relay(doc, opened), new Map([["main", "th1"]]), { th: "th1", id }, () => "merged in #13", QUICK)).toBe("done")
     expect(texts(doc)).toEqual(["merged in #13"])
   })
 
@@ -73,10 +73,10 @@ describe("the app's edit and delete reach the message's block in the doc (T1742)
     const doc = new Y.Doc()
     const id = said(doc, "still here")
     const opened: Opened[] = []
-    expect(await changeBlock(relay(doc, opened), new Map(), { th: "th1", id }, null, QUICK)).toEqual({ kind: "no-doc" })
+    expect(await changeBlock(relay(doc, opened), new Map(), { th: "th1", id }, () => null, QUICK)).toBe("no-doc")
     expect(opened).toEqual([])
-    expect(await changeBlock(relay(doc, opened), new Map([["main", "th1"]]), { th: "th1", id: "nope" }, null, QUICK)).toEqual({ kind: "done" })
-    expect(await changeBlock(relay(doc, opened, "the channel was removed"), new Map([["main", "th1"]]), { th: "th1", id }, null, QUICK)).toMatchObject({ kind: "late" })
+    expect(await changeBlock(relay(doc, opened), new Map([["main", "th1"]]), { th: "th1", id: "nope" }, () => null, { wait: 30, linger: 0 })).toBe("done")
+    expect(await changeBlock(relay(doc, opened, "the channel was removed"), new Map([["main", "th1"]]), { th: "th1", id }, () => null, QUICK)).toBe("late")
     expect(texts(doc)).toEqual(["still here"])
   })
 })
@@ -119,22 +119,19 @@ function ending(p: Promise<BlockChange>): { end: BlockChange | null } {
   return seen
 }
 
-const again = (end: BlockChange): Promise<BlockChange> => {
-  if (end.kind !== "late") throw new Error(`nothing to try again: ${end.kind}`)
-  return end.again()
-}
+const SHORT = { wait: 40, linger: 0 }
 
 describe("a document that opens before all of it is here (#3789)", () => {
   test("a deletion waits for its line, takes it out when it comes, and doesn't wait for the rest", async () => {
     const elsewhere = new Y.Doc()
     const id = said(elsewhere, "the staging password is hunter2")
     const half = halfHere()
-    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, null, QUICK))
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, () => null, QUICK))
     await pause(30)
     expect(seen.end).toBeNull()
     half.arrives(elsewhere)
     await pause(10)
-    expect(seen.end).toEqual({ kind: "done" })
+    expect(seen.end).toBe("done")
     expect(texts(half.host)).toEqual([])
   })
 
@@ -143,13 +140,13 @@ describe("a document that opens before all of it is here (#3789)", () => {
     const id = said(elsewhere, "merged in #12")
     const half = halfHere()
     half.arrives(elsewhere)
-    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, "merged in #13", QUICK))
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, () => "merged in #13", QUICK))
     await pause(30)
     expect(seen.end).toBeNull()
     expect(texts(half.host)).toEqual(["merged in #12"])
     half.whole()
     await pause(10)
-    expect(seen.end).toEqual({ kind: "done" })
+    expect(seen.end).toBe("done")
     expect(texts(half.host)).toEqual(["merged in #13"])
   })
 
@@ -160,39 +157,76 @@ describe("a document that opens before all of it is here (#3789)", () => {
     const elsewhere = new Y.Doc()
     const id = said(elsewhere, "old words")
     const half = halfHere()
-    const end = await changeBlock(half.open, MAIN, { th: "th1", id }, text, { wait: 30, linger: 0 })
-    expect(end.kind).toBe("late")
+    expect(await changeBlock(half.open, MAIN, { th: "th1", id }, () => text, SHORT)).toBe("late")
     half.arrives(elsewhere)
     half.whole()
     await pause(20)
     expect(texts(half.host)).toEqual(["old words"])
-    expect(await again(end)).toEqual({ kind: "done" })
+    expect(await changeBlock(half.open, MAIN, { th: "th1", id }, () => text, SHORT)).toBe("done")
     expect(texts(half.host)).toEqual([...after])
-    expect(half.opens).toBe(2)
   })
 
-  test("trying an older change again never writes over a newer one", async () => {
+  test("the words are the ones the message has when they are written, not when the wait began", async () => {
     const elsewhere = new Y.Doc()
     const id = said(elsewhere, "first")
     const half = halfHere()
-    const older = await changeBlock(half.open, MAIN, { th: "th1", id }, "second", { wait: 30, linger: 0 })
-    half.arrives(elsewhere)
-    half.whole()
-    expect(await changeBlock(half.open, MAIN, { th: "th1", id }, "third", QUICK)).toEqual({ kind: "done" })
-    expect(await again(older)).toEqual({ kind: "done" })
-    expect(texts(half.host)).toEqual(["third"])
-  })
-
-  test("two edits that wait together leave the words of the last one", async () => {
-    const elsewhere = new Y.Doc()
-    const id = said(elsewhere, "first")
-    const half = halfHere()
-    const both = [changeBlock(half.open, MAIN, { th: "th1", id }, "second", QUICK), changeBlock(half.open, MAIN, { th: "th1", id }, "third", QUICK)]
+    let words: string | null = "second"
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, () => words, QUICK))
     await pause(20)
+    words = "third"
     half.arrives(elsewhere)
     half.whole()
-    expect(await Promise.all(both)).toEqual([{ kind: "done" }, { kind: "done" }])
+    await pause(10)
+    expect(seen.end).toBe("done")
     expect(texts(half.host)).toEqual(["third"])
+  })
+
+  test("a message deleted while its edit waits loses its line", async () => {
+    const elsewhere = new Y.Doc()
+    const id = said(elsewhere, "first")
+    const half = halfHere()
+    let words: string | null = "second"
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, () => words, QUICK))
+    await pause(20)
+    words = null
+    half.arrives(elsewhere)
+    await pause(10)
+    expect(seen.end).toBe("done")
+    expect(texts(half.host)).toEqual([])
+  })
+})
+
+describe("a line the sender's computer hasn't handed over yet (#3789)", () => {
+  test.each([
+    ["a deletion", null, []],
+    ["an edit", "new words", ["new words"]],
+  ] as const)("%s in a whole document keeps looking and reaches the line when it lands", async (_, text, after) => {
+    const elsewhere = new Y.Doc()
+    const id = said(elsewhere, "old words")
+    const half = halfHere()
+    half.whole()
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, () => text, QUICK))
+    await pause(40)
+    expect(seen.end).toBeNull()
+    half.arrives(elsewhere)
+    await pause(10)
+    expect(seen.end).toBe("done")
+    expect(texts(half.host)).toEqual([...after])
+  })
+
+  test.each([
+    ["a deletion", null],
+    ["an edit", "new words"],
+  ] as const)("%s of a line a whole document never gets is done after the wait, and writes nothing", async (_, text) => {
+    const half = halfHere()
+    said(half.host, "somebody else's")
+    half.whole()
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id: "gone" }, () => text, SHORT))
+    await pause(20)
+    expect(seen.end).toBeNull()
+    await pause(40)
+    expect(seen.end).toBe("done")
+    expect(texts(half.host)).toEqual(["somebody else's"])
   })
 })
 
@@ -206,20 +240,36 @@ describe("a document with a part no key can open (#3789)", () => {
     const half = halfHere()
     half.arrives(elsewhere)
     half.unreadable()
-    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, text, { wait: 10_000, linger: 0 }))
+    const seen = ending(changeBlock(half.open, MAIN, { th: "th1", id }, () => text, { wait: 10_000, linger: 0 }))
     await pause(50)
-    expect(seen.end).toEqual({ kind: "done" })
+    expect(seen.end).toBe("done")
     expect(texts(half.host)).toEqual([...after])
   })
 
   test.each([
     ["an edit", "new words"],
     ["a deletion", null],
-  ] as const)("%s of a line that isn't in the part that can be read says so, with nothing to try again", async (_, text) => {
+  ] as const)("%s of a line that isn't in the part that can be read can't be helped by trying again", async (_, text) => {
     const half = halfHere()
     said(half.host, "somebody else's")
     half.unreadable()
-    expect(await changeBlock(half.open, MAIN, { th: "th1", id: "hidden" }, text, { wait: 40, linger: 0 })).toEqual({ kind: "unreadable" })
+    expect(await changeBlock(half.open, MAIN, { th: "th1", id: "hidden" }, () => text, SHORT)).toBe("stuck")
     expect(texts(half.host)).toEqual(["somebody else's"])
+  })
+})
+
+describe("a document that can't be opened (#3789)", () => {
+  test.each([
+    ["the channel was closed", { kind: "gone", why: "closed" }, "stuck"],
+    ["this seat was removed", { kind: "gone", why: "removed" }, "stuck"],
+    ["a newer Channels writes there", { kind: "other", message: "restart", tag: "old-writer" }, "stuck"],
+    ["the relay can't be reached", { kind: "unreachable", message: "offline" }, "late"],
+  ] as const)("%s", async (_, error, end) => {
+    const open = (_thread: string, _th: string, on: (e: DocEvent) => void) => {
+      const { pipe } = heldPipe()
+      queueMicrotask(() => on({ _tag: "Failed", error }))
+      return pipe
+    }
+    expect(await changeBlock(open, MAIN, { th: "th1", id: "b" }, () => null, QUICK)).toBe(end)
   })
 })

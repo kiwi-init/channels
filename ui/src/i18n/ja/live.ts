@@ -282,6 +282,7 @@ export default {
   "live.rare.place.unknown": "そのメッセージの場所がわからないため、何も送信しませんでした",
   "live.rare.doc.not.deleted": "メッセージは削除されましたが、その内容はこのチャットのドキュメントに残っています",
   "live.rare.doc.not.edited": "メッセージは編集されましたが、このチャットのドキュメントには前の内容が残っています",
+  "live.rare.doc.not.changed": "変更した {count} 件のメッセージの前の内容が、このチャットのドキュメントに残っています",
   "live.rare.doc.again": "もう一度試す",
   "live.rare.message.not.loaded": "そのメッセージは読み込まれていません",
   "live.rare.step.gone": "その手順はもうありません",

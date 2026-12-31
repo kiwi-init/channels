@@ -70,6 +70,7 @@ const words = {
   "live.rare.place.unknown": "Channels can't tell where that message is, so nothing was sent",
   "live.rare.doc.not.deleted": "The message is deleted, but its words are still in this chat's document",
   "live.rare.doc.not.edited": "The message is edited, but this chat's document still has the old words",
+  "live.rare.doc.not.changed": "{count} changed messages still have their old words in this chat's document",
   "live.rare.doc.again": "Try again",
   "live.rare.message.not.loaded": "that message isn't loaded",
   "live.rare.step.gone": "that step is gone",

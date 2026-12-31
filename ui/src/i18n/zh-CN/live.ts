@@ -282,6 +282,7 @@ export default {
   "live.rare.place.unknown": "无法确定该消息所在的位置，因此没有发送任何内容",
   "live.rare.doc.not.deleted": "消息已删除，但其内容仍在此聊天的文档中",
   "live.rare.doc.not.edited": "消息已编辑，但此聊天的文档中仍是旧内容",
+  "live.rare.doc.not.changed": "{count} 条已更改的消息在此聊天的文档中仍是旧内容",
   "live.rare.doc.again": "重试",
   "live.rare.message.not.loaded": "该消息尚未加载",
   "live.rare.step.gone": "该步骤已不存在",

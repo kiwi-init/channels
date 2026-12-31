@@ -1,0 +1,66 @@
+import "~/i18n/en/live-later"
+import type { BlockChange } from "~/chat/doc/change-block"
+import { t } from "~/i18n/i18n"
+import { announce } from "~/kit/toasts"
+
+export interface DocChange {
+  chat: string
+  id: string
+  isGone: () => boolean
+  start: () => Promise<BlockChange>
+}
+
+interface Late {
+  change: DocChange
+  helps: boolean
+}
+
+const newest = new Map<string, symbol>()
+const late = new Map<string, Map<string, Late>>()
+const showing = new Map<string, () => void>()
+
+async function settle(change: DocChange): Promise<boolean> {
+  const { chat, id } = change
+  const turn = Symbol(id)
+  newest.set(id, turn)
+  const end = await change.start()
+  if (newest.get(id) !== turn) return false
+  newest.delete(id)
+  const open = late.get(chat) ?? new Map<string, Late>()
+  const was = open.delete(id)
+  const isOpen = end === "late" || end === "stuck"
+  if (isOpen) open.set(id, { change, helps: end === "late" })
+  if (open.size) late.set(chat, open)
+  else late.delete(chat)
+  return was || isOpen
+}
+
+function wordsFor(open: readonly Late[]): string {
+  if (open.length > 1) return t("live.rare.doc.not.changed", { count: open.length })
+  return t(open[0]?.change.isGone() ? "live.rare.doc.not.deleted" : "live.rare.doc.not.edited")
+}
+
+async function tryAgain(chat: string): Promise<void> {
+  const open = late.get(chat)
+  late.delete(chat)
+  await Promise.all([...(open?.values() ?? [])].filter((l) => l.helps).map((l) => settle(l.change)))
+  if (late.has(chat)) show(chat)
+}
+
+function show(chat: string): void {
+  const open = [...(late.get(chat)?.values() ?? [])]
+  if (!open.length) return showing.get(chat)?.()
+  const lasts = {
+    key: `doc-late:${chat}`,
+    until: (over: () => void) => {
+      showing.set(chat, over)
+      return () => void (showing.get(chat) === over && showing.delete(chat))
+    },
+    closed: () => void late.delete(chat),
+  }
+  announce(wordsFor(open), "error", open.some((l) => l.helps) ? { label: t("live.rare.doc.again"), run: () => void tryAgain(chat), lasts } : { lasts })
+}
+
+export async function followDocChange(change: DocChange): Promise<void> {
+  if (await settle(change)) show(change.chat)
+}

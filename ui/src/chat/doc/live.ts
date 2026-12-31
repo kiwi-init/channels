@@ -443,18 +443,26 @@ export interface LiveDocTimes {
   linger: number
 }
 
-export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "never"; arrival: Arrived }
+export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "never"; arrival: Arrived; isFinal: boolean; doc: Y.Doc }
 
 export const NOT_YET = Symbol("not-yet")
+
+const isForGood = (e: WireError): boolean => e.kind === "gone" || (e.kind === "other" && e.tag === "old-writer")
 
 export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc, arrival: Arrived) => boolean | typeof NOT_YET): Promise<LiveDocEnd> {
   return new Promise((done) => {
     let failed = false
+    let isFinal = false
     let settled = false
     let running = false
     let late: ReturnType<typeof setTimeout> | null = null
     let off: (() => void) | null = null
-    const live = new LiveDoc(open, th, () => void (failed = true))
+    const watched: OpenDoc = (at, on) =>
+      open(at, (e) => {
+        if (e._tag === "Failed") isFinal = isForGood(e.error)
+        on(e)
+      })
+    const live = new LiveDoc(watched, th, () => void (failed = true))
     const finish = (end: LiveDocEnd): void => {
       if (settled) return
       settled = true
@@ -464,7 +472,7 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       setTimeout(() => live.destroy(), end.kind === "ran" && end.changed ? times.linger : 0)
       done(end)
     }
-    const never = (): void => finish({ kind: "never", arrival: live.arrival })
+    const never = (): void => finish({ kind: "never", arrival: live.arrival, isFinal, doc: live.doc })
     const look = (): void => {
       if (settled || running || !live.isReady) return
       if (failed) return never()
