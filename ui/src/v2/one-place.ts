@@ -18,8 +18,8 @@ export function placeIn(channel: Led | null | undefined, where: Where): Where {
   return direct && sameWhere(direct, where) ? LEAD_CHAT : where
 }
 
-export function useOnePlace(on: boolean, channel: Channel | null, nav: Nav, go: (go: Go) => void): { nav: Nav; go: (go: Go) => void } {
-  const here = on && channel?.code === nav.channel ? channel : null
+export function useOnePlace(channel: Channel | null, nav: Nav, go: (go: Go) => void): { nav: Nav; go: (go: Go) => void } {
+  const here = channel?.code === nav.channel ? channel : null
   const latest = useRef(here)
   useEffect(() => {
     latest.current = here

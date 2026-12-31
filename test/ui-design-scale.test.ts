@@ -73,10 +73,10 @@ describe("the top bar's controls float", () => {
     }
   });
 
-  test("the chrome is flat: the bar's tabs, the rail's tiles and Settings' back button carry no float", () => {
+  test("the chrome is flat: Settings' back button and a panel's close carry no float", () => {
     const controls: [string, string][] = [
       [settings, ".set-back"],
-      [shell, ".tile"],
+      [shell, ".panel-head > .icon-btn"],
     ];
     for (const [css, selector] of controls) {
       const body = rule(css, selector);
@@ -91,40 +91,5 @@ describe("the top bar's controls float", () => {
     expect(body).toContain("background: color-mix(in srgb, var(--bg-3) 68%, transparent)");
     expect(body).toContain("backdrop-filter: blur(18px)");
     expect(body).toContain("box-shadow: var(--shadow-float)");
-  });
-
-  test("the + tile, the gear and a panel's close stay quiet; the gear takes the chosen wash while Settings is open", () => {
-    for (const selector of [".tile.is-add,\n.tile.is-waiting", ".rail-gear"]) {
-      expect(rule(shell, selector)).toContain("background: none");
-      expect(rule(shell, selector)).not.toContain("shadow-float");
-    }
-    expect(rule(shell, ".panel-head > .icon-btn")).not.toContain("var(--float)");
-    expect(rule(shell, ".rail-gear.is-on")).toContain("background: var(--wash-2)");
-  });
-});
-
-describe("the shell is one grid", () => {
-  const shell = readFileSync(join(STYLES, "shell.css"), "utf8");
-  const rule = (selector: string): string => {
-    const at = shell.indexOf(`\n${selector} {`);
-    return at < 0 ? "" : shell.slice(at, shell.indexOf("}", at));
-  };
-
-  test("three columns, the two sides the same width, so the work is on the window's centre", () => {
-    expect(rule(".app")).toContain("grid-template-columns: var(--nav-w) minmax(0, 1fr) var(--side-w)");
-    expect(rule(".top")).toContain("grid-template-columns: subgrid");
-  });
-
-  test("the channel tiles are the sidebar's first row, not a column of their own", () => {
-    expect(rule(".rail")).toContain("grid-column: 1");
-    expect(rule(".rail")).toContain("flex-wrap: wrap");
-    expect(shell).not.toContain("--rail-w");
-  });
-
-  test("no state moves the sidebar button, and a hidden sidebar gives up its column without animating the grid", () => {
-    expect(/\.is-bare[^{};]*\.top-(?:lead|drawer)(?![\w-])[^{};]*\{/.test(shell)).toBe(false);
-    expect(shell).toContain(":root[data-bare] .app {\n  grid-template-columns: 0px minmax(0, 1fr) var(--side-w);");
-    expect(shell).not.toContain(":has(.chan");
-    expect(shell).not.toContain("transition: grid-template-columns");
   });
 });

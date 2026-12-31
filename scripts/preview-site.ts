@@ -32,8 +32,6 @@ const ok = await edit(join(out, "index.html"), (html) =>
   html
     .replaceAll(' href="/', ' href="./')
     .replaceAll(' src="/', ' src="./')
-    // A preview is always the v2 look: the shell reads data-v2 like ?v2=1.
-    .replace('<html lang="en">', '<html lang="en" data-v2="1">')
     .replace(
       "<title>Channels</title>",
       '<title>Channels v2 preview</title>\n    <meta name="claude:search" content="A live, clickable preview of the Channels v2 desktop app running on sample data. Open channels, read the feed, try routing cards and settings as in the real app.">',

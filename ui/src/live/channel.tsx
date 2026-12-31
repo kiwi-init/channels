@@ -17,7 +17,7 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
-import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
+import { apartFrom, writtenAside } from "~/live/aside"
 import { readTogether, splitAsides, useAsidesFrom, useShownHere, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
@@ -110,7 +110,6 @@ import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
 import { openAsks } from "~/needs/open"
-import { v2Wanted } from "~/v2/flag"
 
 const ADMIT_SPAWNED_MS = 1_500
 
@@ -296,8 +295,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const settled = useKept(asks.settled, idOf)
   const from = roomsFrom(roomId)
   const { muted } = usePrefs()
-  const [apart] = useState(keepsApart)
-  const split = apart && !!state.lead
+  const split = !!state.lead
   const asidesAt = useAsidesFrom(roomId)
   const together = useTogetherAt(roomId)
   const here = useShownHere(roomId)
@@ -760,7 +758,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (!isOwner || !ready || connection !== "live") return
     void import("~/live/manage")
-      .then((m) => (m.takeFresh(code) ? Promise.all([m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
+      .then((m) => (m.takeFresh(code) ? Promise.all([m.setTapToAnswer(code, true), m.setMainLeadOnly(code, true)]) : undefined))
       .catch(() => {
         // The switches stay off; the owner turns them on in the channel's settings.
       })
@@ -774,8 +772,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
-    if (!firstVisit.current && apart) splitAsides(roomId)
-  }, [apart, messages, roomId])
+    if (!firstVisit.current) splitAsides(roomId)
+  }, [messages, roomId])
   const takenOver = useRef(false)
   useEffect(() => {
     if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return

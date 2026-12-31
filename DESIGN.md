@@ -842,7 +842,7 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
 
 ## 16. v2: the #371 system
 
-v2 (`ui/src/v2/`, `?v2=1`, or `--v2` on the desktop app) has one look, set by
+v2 (`ui/src/v2/`) has one look, set by
 `:root[data-ui="v2"]` at the end of `tokens.css`. It comes from Search
 (github.com/driceroland/Search), with the Claude Code desktop app as the
 reference. Where it disagrees with an older section here, this one wins for v2.

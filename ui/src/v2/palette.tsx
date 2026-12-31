@@ -7,6 +7,7 @@ import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Reac
 import { harnessName } from "@kiwi/app/harness.ts"
 
 import { stateIn } from "~/agent-state"
+import { draftedWith } from "~/chat/drafted"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -165,7 +166,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
         },
       })
     }
-    for (const direct of earlierOf(channel, listed))
+    for (const direct of earlierOf(channel, listed, draftedWith(channel.code)))
       items.push({
         key: `d${direct.with}`,
         group: "people",

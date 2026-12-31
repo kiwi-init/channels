@@ -1,61 +1,46 @@
 import "~/i18n/en/shell-view"
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
-import "~/i18n/en/v2"
 import "~/styles/panes.css"
-import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import { Suspense, useCallback, useMemo, type ReactNode } from "react"
 
 import { Body } from "~/chat/body"
 import { useNames, useTaskIds } from "~/chat/conversation"
-import { STATUS_WORDS } from "~/kit/bits"
-import { GlyphIcon } from "~/kit/icons"
 import { later } from "~/kit/later"
 import { openMessage } from "~/live/open-message"
-import type { Actions, Ask, Channel, CheckpointAgent, PullRequest, Spec, Task, TaskStatus } from "~/model"
+import type { Actions, Channel, CheckpointAgent, PullRequest, Task } from "~/model"
 import { useAct, useApp } from "~/nav"
 import { clock, useNow } from "~/kit/time"
 import { useSightMemo } from "~/live/sight"
-import { lanesOf, nowOf } from "~/now"
+import { lanesOf } from "~/now"
 import { inert, pieces, seal, useLookup, type Lookup, type Seal } from "~/panes/engine"
-import { usePane } from "~/panes/place"
-import type { DetailView, View } from "~/panes/place"
-import { statusOf } from "~/shell/sidebar"
+import type { View } from "~/panes/place"
+import { statusOf } from "~/shell/status-of"
 import { viewImage as openImage } from "~/chat/image-view"
-import { wordsPlain, wordsRaw, wrote } from "~/words"
+import { wordsPlain, wrote } from "~/words"
 import { t, wordsVersion } from "~/i18n/i18n"
 import { TASK_TICK_MS } from "~/tasks/tick"
 
-const Detail = later(() => import("~/panes/detail").then((m) => m.Detail))
 const NeedsYou = later(() => import("~/needs/needs").then((m) => m.NeedsYou))
 const SpecsView = later(() => import("~/specs/view").then((m) => m.SpecsView))
 
-type BoardView = Extract<View, { kind: "now" } | { kind: "agents" } | { kind: "github" }>
-
-const isDetail = (view: View): view is DetailView => view.kind === "task" || view.kind === "pr" || view.kind === "issue"
-
-const viewKey = (view: View): string =>
-  `${view.kind}:${view.kind === "task" ? view.task : view.kind === "spec" ? view.ask : view.kind === "pr" || view.kind === "issue" ? `${view.repo}/${view.number}` : ""}`
+type BoardView = Extract<View, { kind: "agents" } | { kind: "github" }>
 
 export interface Maker {
   seal: Seal
-  act: (label: string, run: () => void, mark?: typeof OUT) => string
+  act: (label: string, run: () => void) => string
   field: (id: string, render: () => ReactNode) => string
   fields: ReadonlyMap<string, () => ReactNode>
 }
 
 export const newTag = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")
 
-export const OUT = "kiwi:out"
-
-const pageMark = (name: string): ReactNode | undefined => (name === OUT ? <GlyphIcon glyph={ArrowSquareOutGlyph} size={12} /> : undefined)
-
 export function maker(tag = newTag()): Maker {
   const s = seal()
   const fields = new Map<string, () => ReactNode>()
   return {
     seal: s,
-    act: (label, run, mark) => `[${mark ? `\`${mark}\` ` : ""}${inert(label).replace(/[[\]\\]/g, "\\$&")}](${s.key(run)})`,
+    act: (label, run) => `[${inert(label).replace(/[[\]\\]/g, "\\$&")}](${s.key(run)})`,
     field: (id, render) => {
       const name = `${tag}-${id}`
       fields.set(name, render)
@@ -67,12 +52,8 @@ export function maker(tag = newTag()): Maker {
 
 const NO_FIELDS: ReadonlyMap<string, () => ReactNode> = new Map()
 
-const ORDER: readonly TaskStatus[] = ["waiting", "doing", "review", "landing", "todo"]
-const BAR: readonly TaskStatus[] = ["done", "landing", "review", "doing", "waiting", "todo"]
-const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 export const join = (parts: readonly string[]): string => parts.filter(Boolean).join("\n\n")
-export const section = (title: string, lines: readonly string[], gap = "\n"): string => (lines.length ? `## ${title}\n\n${lines.join(gap)}` : "")
-const live = (channel: Channel): Task[] => channel.tasks.filter((x) => !x.archived && !x.cancelled)
+const section = (title: string, lines: readonly string[], gap = "\n"): string => (lines.length ? `## ${title}\n\n${lines.join(gap)}` : "")
 export const steps = (task: Task): string => {
   const all = task.steps?.filter((s) => s.state !== "skipped") ?? []
   return all.length ? ` · ${all.filter((s) => s.state === "done").length}/${all.length}` : ""
@@ -85,28 +66,8 @@ export const card = (parts: readonly string[]): string =>
     .map((line) => (line ? `> ${line}` : ">"))
     .join("\n")
 export const taskRow = (channel: Channel, task: Task, more = ""): string => `- ${link(wordsPlain(task.title, channel.nicknames), `kiwi-task:${task.id}`)}${more}`
-const specRow = (channel: Channel, spec: Spec, more: string): string => `- ${link(wordsPlain(spec.title, channel.nicknames), `kiwi-msg:${spec.ask}`)} · ${more}`
 export const prTail = (pr: PullRequest): string => `${pr.state === "draft" || pr.state === "closed" ? ` · ${pr.state}` : ""}${pr.checks === "none" || pr.state === "merged" ? "" : ` · ${pr.checks}`}`
-export const prRow = (pr: PullRequest): string => `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${prTail(pr)}`
-
-function nowPage(channel: Channel): string {
-  const now = nowOf(channel)
-  const open = live(channel).filter((x) => x.status !== "done")
-  const working = now.working.length + now.more
-  const counts = [working ? t("tasks.now.in.progress.count", { count: working }) : "", now.doneCount ? t("tasks.now.done.today.count", { count: now.doneCount }) : ""].filter(Boolean).join(" · ")
-  const count = (status: TaskStatus): number => (status === "done" ? now.doneCount : open.filter((x) => x.status === status).length)
-  const bar = open.length + now.doneCount ? ["```kiwi-bar", ...BAR.filter((status) => count(status)).map((status) => `${status} ${count(status)}`), "```"].join("\n") : ""
-  const groups = ORDER.map((status) =>
-    section(
-      cap(STATUS_WORDS[status]),
-      open
-        .filter((x) => x.status === status)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((x) => taskRow(channel, x, steps(x)))
-    )
-  )
-  return join([`# ${t("panes.now")}`, counts, bar, now.next ?? "", ...groups, open.length ? "" : t("panes.page.empty")])
-}
+const prRow = (pr: PullRequest): string => `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${prTail(pr)}`
 
 function owedWords(agent: Extract<CheckpointAgent, { state: "pending" }>): string {
   return [...agent.tasks.map((id) => `T${id}`), ...(agent.lead ? [t("panes.page.checkpoints.channel")] : [])].join(", ")
@@ -158,48 +119,9 @@ function githubPage(channel: Channel): string {
   ])
 }
 
-function held(channel: Channel, id: number): string {
-  const task = channel.tasks.find((x) => x.id === id)
-  return task ? taskRow(channel, task, steps(task)) : `T${id}`
-}
-
-export function askCard(channel: Channel, a: Ask, actions: Actions, m: Maker): string {
-  const code = channel.code
-  if (a.kind === "permission")
-    return card([
-      `### ${t("panes.page.runs", { name: `@${a.from}`, tool: a.tool })}`,
-      `\`${a.title.replaceAll("`", "'")}\``,
-      inert(a.summary ?? ""),
-      [
-        a.canAllow ? main(m.act(t("panes.page.allow"), () => actions.answerPermission(code, a.id, true))) : "",
-        a.canDeny ? m.act(t("panes.page.deny"), () => actions.answerPermission(code, a.id, false)) : "",
-      ]
-        .filter(Boolean)
-        .join(" "),
-    ])
-  if (a.kind === "question")
-    return card([
-      `### ${t("panes.page.asks", { name: `@${a.from}` })}`,
-      inert(wordsRaw(a.text)),
-      a.openToAll ? t("v2.ask.open.to.all") : "",
-      a.options.map((o) => `- ${m.act(wordsRaw(o), () => actions.answerQuestion(code, a.id, wordsRaw(o)))}`).join("\n"),
-    ])
-  if (a.kind === "join")
-    return card([
-      `### ${t("panes.page.joins", { name: a.name })}`,
-      `${main(m.act(t("panes.page.let.in"), () => actions.answerJoin(code, a.id, true)))} ${m.act(t("panes.page.decline"), () => actions.answerJoin(code, a.id, false))}`,
-    ])
-  if (a.kind === "review") return card([`### ${t("panes.page.review", { name: `@${a.from}` })}`, held(channel, a.task)])
-  if (a.kind === "spec") {
-    const spec = channel.specs?.find((s) => s.ask === a.ask)
-    return card([`### ${t("panes.page.spec")}`, spec ? specRow(channel, spec, spec.stage) : `#${a.ask}`])
-  }
-  return card([`### ${t("panes.page.quiet", { name: `@${a.from}` })}`, held(channel, a.task)])
-}
-
 function boardText(channel: Channel, view: BoardView, actions: Actions): { md: string; seal: Seal } {
   const m = maker()
-  const md = view.kind === "now" ? nowPage(channel) : view.kind === "agents" ? agentsPage(channel, actions, m) : githubPage(channel)
+  const md = view.kind === "agents" ? agentsPage(channel, actions, m) : githubPage(channel)
   return { md, seal: m.seal }
 }
 
@@ -207,10 +129,9 @@ export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { chan
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const { go } = useAct()
-  const pane = usePane()
   const text = useMemo(() => wrote(md), [md])
   const find = useLookup(channel)
-  const draw = useMemo(() => pieces({ ...find, ...look }, pageMark, seal.owns, (name) => fields.get(name)?.()), [find, seal, fields, look])
+  const draw = useMemo(() => pieces({ ...find, ...look }, undefined, seal.owns, (name) => fields.get(name)?.()), [find, seal, fields, look])
   const code = channel.code
   const specs = channel.specs
   const onPage = useCallback(
@@ -221,11 +142,10 @@ export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { chan
       const to = url.slice("kiwi-page:".length)
       const spec = /^spec:(\d+)(?::(spec|inside|result))?$/.exec(to)
       if (spec) return go({ to: "spec", ask: Number(spec[1]), part: spec[2] === "inside" || spec[2] === "result" ? spec[2] : "spec" })
-      if (to === "now") return pane?.show({ kind: "now" })
       if (to === "specs") return go({ to: "spec", ask: null })
       if (to === "agents" || to === "github" || to === "needs") return go({ to: "tab", tab: to })
     },
-    [seal, go, pane]
+    [seal, go]
   )
   const onMessage = useCallback((seq: number) => (specs?.some((s) => s.ask === seq) ? go({ to: "spec", ask: seq, part: "spec" }) : openMessage(code, seq)), [specs, go, code])
   return <Body text={text} seq={Number.MAX_SAFE_INTEGER} names={names} tasks={tasks} onImage={openImage} onMessage={onMessage} onPage={onPage} draw={draw} />
@@ -253,12 +173,7 @@ export function Page({ channel, view }: { channel: Channel; view: View }) {
         <SpecsView channel={channel} />
       </Suspense>
     )
-  if (!isDetail(view)) return <Board channel={channel} view={view} />
-  return (
-    <Suspense fallback={null}>
-      <Detail key={viewKey(view)} channel={channel} view={view} />
-    </Suspense>
-  )
+  return <Board channel={channel} view={view} />
 }
 
 function Board({ channel, view }: { channel: Channel; view: BoardView }) {

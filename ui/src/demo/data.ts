@@ -50,8 +50,6 @@ export const DEMO_PREFS: Prefs = {
   darkTheme: "channels-dark",
   lightTheme: "channels-light",
   customThemes: [],
-  folders: [],
-  tabOrder: [],
 }
 
 export const DEMO_TILES: ChannelTile[] = [

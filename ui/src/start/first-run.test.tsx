@@ -8,7 +8,6 @@ import { t } from "~/i18n/i18n"
 import type { GithubSignIn } from "~/model"
 import { AppContext, startNav, type Ctx } from "~/nav"
 import { FirstRun } from "~/start/first-run"
-import { Welcome } from "~/start/welcome"
 
 const kept = new Map<string, string>()
 const before = { localStorage: globalThis.localStorage }
@@ -50,16 +49,12 @@ describe("a first run on a relay that can't be reached", () => {
   })
 })
 
-describe("Channels opens without an onboarding, in v1 and v2", () => {
-  test("a first run shows no intro and no name screen, whatever the look", () => {
+describe("Channels opens without an onboarding", () => {
+  test("a first run shows no intro and no name screen", () => {
     const html = render(<FirstRun />)
     expect(html).not.toContain("Welcome to Channels")
     expect(html).not.toContain("<input")
     expect(html).toContain("start-first")
-  })
-
-  test("an account with no channels lands on the empty home, not an intro", () => {
-    expect(render(<Welcome />)).not.toContain("Welcome to Channels")
   })
 
   test("the onboarding is gone from the source", () => {

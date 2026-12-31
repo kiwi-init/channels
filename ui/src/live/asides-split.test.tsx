@@ -109,7 +109,6 @@ beforeAll(() => {
   })
   set("window", globalThis)
   set("document", { hidden: false, documentElement: { dataset: {} }, addEventListener() {}, removeEventListener() {} })
-  set("location", { search: "?v2=1" })
   set("IS_REACT_ACT_ENVIRONMENT", true)
 })
 

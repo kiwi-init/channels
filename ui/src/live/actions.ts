@@ -45,7 +45,7 @@ const rare = () => import("~/live/rare")
 const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
-import { asideIn, keepsApart, writtenAside } from "~/live/aside"
+import { asideIn, writtenAside } from "~/live/aside"
 import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
@@ -167,17 +167,17 @@ export function makeActions(): Actions {
     loadImage: (code, spot) => loadPicture(code, spot),
     discard: (code, seq) => attempt(t("live.actions.remove.failed"), async () => need(code).discard(-seq)),
     takeBack: (code, id) => attempt(t("live.actions.not.taken.back"), () => need(code).takeBack(id)),
-    leaveRoom: (code, room) =>
-      attempt(t("live.actions.leave.room.failed"), async () => {
+    leaveRoom: (code, room, name) =>
+      worked(t("live.actions.leave.room.failed"), async () => {
         await (await manage()).leaveRoom(code, room)
-        announce(t("live.actions.left.room"))
+        announce(t("live.actions.left.room", { room: name }))
       }),
     markRead: (code, where) => {
       const run = openedRun(code)
       if (!run) return
-      const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
+      const last = lastIn(run.messages, run.state, run.me, where, asideIn(run.state, run.messages))
       if (!last) return
-      const split = keepsApart() && !!run.state.lead
+      const split = !!run.state.lead
       readPlace(run.roomId, run.state, where, run.me, last, run.messages, split ? writtenAside(run.state, run.messages) : undefined)
       if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
@@ -307,11 +307,6 @@ export function makeActions(): Actions {
     setResetWaived: (code, name, waived) => attempt(t("live.actions.not.changed"), async () => (await manage()).setResetWaived(code, name, waived)),
     setLanding: (code, then) => attempt(t("live.actions.landing.not.changed"), async () => (await manage()).setLanding(code, then)),
     renameRoom: (code, id, typed) => worked(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
-    setIcon: (code, file) =>
-      attempt(t("live.actions.icon.not.changed"), async () => {
-        const run = owner(code)
-        await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
-      }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
     startCoordinator: async (code, pick) => {
       const id = crypto.randomUUID()

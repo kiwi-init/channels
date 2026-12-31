@@ -31,7 +31,6 @@ import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
 import { CALM_CHANNELS, CALM_TILES } from "~/demo/home-calm"
-import { openedTab, TABS_3, TABS_8 } from "~/demo/tabs"
 import { DEMO_FROZEN } from "~/demo/shots"
 import { notAnsweringWhy, placedWhy, type LauncherAnswer, type UpChoices, type UpOutcome, type UpPick } from "@kiwi/core/up-outcome.ts"
 import type {
@@ -64,7 +63,6 @@ import { keepDemoDocLines, withDemoDocLines } from "~/demo/doc-lines"
 import { muteKey } from "~/live/mute"
 import { wordsRaw, wrote } from "~/words"
 import { demoRound, withCheckpoints } from "~/demo/checkpoints"
-import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
 import { demoSave, playedBySomeone, withFact } from "~/demo/someone"
@@ -696,8 +694,6 @@ export type Scenario =
   | "own-bubbles"
   | "room-threads"
   | "markdown-nodes"
-  | "tabs-3"
-  | "tabs-8"
   | "signs"
   | "theirs"
   | "handoff"
@@ -1038,11 +1034,6 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "github-signed-in") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "signed-in", login: "ojowwalker77" } }
   if (scenario === "github-gate") return { ...initial("full", look), signIn: { stage: "sign-in", code: null, problem: null } }
   if (scenario === "no-channels") return { account: DEMO_ACCOUNT, tiles: [], channels: new Map(), prefs, seq: 1000 }
-  if (scenario === "tabs-3" || scenario === "tabs-8") {
-    const base = initial("full", look)
-    const { folders, tabOrder } = ownPrefs()
-    return { ...base, prefs: { ...base.prefs, folders, tabOrder }, tiles: scenario === "tabs-3" ? TABS_3 : TABS_8 }
-  }
   if (scenario === "relay-away")
     return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels: new Map([...channels].map(([code, c]) => [code, { ...c, connection: "reconnecting" }])), prefs, seq: 1000 }
   if (scenario === "relay-lost") return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: "closed", lost: true } }
@@ -1138,8 +1129,6 @@ function specsStep(s: State, n: number): State {
 
 const SLOW_OPEN_MS = 1500
 
-const tabsDemo = (scenario: Scenario): boolean => scenario === "tabs-3" || scenario === "tabs-8"
-
 export function useDemo(scenario: Scenario, open: string | null, look: Partial<Prefs> = {}, usage: Partial<Usage> = {}): App {
   const [state, setState] = useState(() => {
     const s = initial(scenario, look)
@@ -1161,12 +1150,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   }, [scenario, open])
   const shown = scenario !== "slow-open" || arrived === open ? open : null
 
-  const [left, setLeft] = useState(open)
   const [aside] = useState(() => holding<OldPrivate | null>(oldPrivateAtFirst(scenario)))
-  if (left !== open) {
-    setLeft(open)
-    if (tabsDemo(scenario) && open) setState((s) => ({ ...s, tiles: openedTab(s.tiles, open, left) }))
-  }
 
   useEffect(() => {
     if (scenario !== "ci-live" || DEMO_FROZEN) return
@@ -1288,7 +1272,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       docImage: (_code, img) => demoImage(img),
       docFile: (_code, f) => demoFile(f),
       setAgentColor: (code, name, color) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, color: color ?? undefined } : p)) })),
-      leaveRoom: (code, room) => edit(code, (c) => ({ ...c, rooms: c.rooms.filter((r) => r.id !== room) })),
+      leaveRoom: async (code, room) => {
+        edit(code, (c) => ({ ...c, rooms: c.rooms.filter((r) => r.id !== room) }))
+        return true
+      },
       markChannelRead: (code) => {
         edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => ({ ...r, unread: 0, mentions: 0 })), directs: c.directs.map((d) => ({ ...d, unread: 0 })) }))
         setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, unread: 0 } : t)) }))
@@ -1637,11 +1624,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, name: name.trim().replace(/^#/, "") } : r)) }))
         return true
       },
-      setIcon: (code, file) => {
-        const icon = file ? URL.createObjectURL(file) : undefined
-        edit(code, (c) => ({ ...c, icon }))
-        setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, icon } : t)) }))
-      },
       exportHistory: async (code, kind) => announce(`Saved ${code} ${kind === "log" ? "log.jsonl" : "transcript.md"} to Downloads`),
       startCoordinator: async (code, pick) => {
         const log = "~/.kiwi/agents/logs/calm-heron.log"
@@ -1823,7 +1805,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       setPrefs: (p) => {
         if (p.reduceTransparency !== undefined) setAccessibilityOption("reduce-transparency", p.reduceTransparency)
-        if (tabsDemo(scenario) && (p.folders || p.tabOrder)) setOwnPrefs({ ...(p.folders ? { folders: p.folders } : {}), ...(p.tabOrder ? { tabOrder: p.tabOrder } : {}) })
         setState((s) => ({ ...s, prefs: { ...s.prefs, ...p } }))
       },
       searchOlder: async (...[, query, before]: Parameters<Actions["searchOlder"]>) => demoOlder(query, before),

@@ -8,7 +8,7 @@ import { noteSaved } from "~/chat/older"
 import type { Quoting, Target } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
-import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
+import { entriesUnder, isKeptFiles, ownerOf, storage, takeFiles, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
 import { answerOf, dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
 import type { Lent, SendExtras, Upload, Where } from "~/model"
 import { keysHint } from "~/kit/keys"
@@ -103,6 +103,28 @@ class Kept extends Map<string, string> {
     return saved !== undefined && saved !== (this.seen.get(key) ?? null)
   }
 
+  savedAt(key: string): number {
+    return this.onDisk().find((one) => one.key === key)?.at ?? 0
+  }
+
+  copy(from: string, to: string): boolean {
+    this.flush()
+    const text = this.get(from) ?? ""
+    const at = Math.max(Date.now(), ...this.onDisk().map((saved) => saved.at + 1))
+    if (this.on && !this.save(to, text, at)) return false
+    super.set(to, text)
+    this.touched.add(to)
+    this.waiting.delete(to)
+    return true
+  }
+
+  showAgain(key: string): void {
+    const saved = this.savedNow(key)
+    if (saved === undefined || this.waiting.has(key)) return
+    this.seen.set(key, saved)
+    super.set(key, saved === null ? "" : entryIn(key, saved).text)
+  }
+
   isFree(key: string): boolean {
     this.flush()
     return !this.get(key)?.trim() && !this.onDisk().some((saved) => saved.key === key && saved.text.trim())
@@ -195,7 +217,10 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isOtherOnDisk" | "isFree" | "isTouched" | "takeIn" | "showSaved">
+export type KeptDrafts = Pick<
+  Kept,
+  keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isOtherOnDisk" | "savedAt" | "copy" | "showAgain" | "isFree" | "isTouched" | "takeIn" | "showSaved"
+>
 
 export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 
@@ -211,7 +236,7 @@ if (typeof addEventListener === "function") {
 export type FileShelf = {
   all(): Promise<[string, unknown][]>
   put(key: string, kept: KeptFiles): Promise<void>
-  drop(key: string): Promise<void>
+  drop(key: string, onlyAt?: number): Promise<void>
 }
 
 type Whose = (key: string) => { owner: string; since: number } | null
@@ -231,7 +256,11 @@ const fileShelf = (): FileShelf | null =>
     ? {
         all: () => everyIn("files"),
         put: (key, kept) => change(({ files }) => void files.put(kept, key)),
-        drop: (key) => change(({ files }) => void files.delete(key)),
+        drop: (key, onlyAt) =>
+          change(({ files }) => {
+            if (onlyAt === undefined) files.delete(key)
+            else takeFiles(files, { key, files: onlyAt })
+          }),
       }
     : null
 
@@ -257,11 +286,10 @@ class Attached extends Map<string, Upload[]> {
     super.delete(key)
     super.set(key, files)
     this.touched.add(key)
-    const at = (this.newest = Math.max(Date.now(), this.newest + 1))
-    this.stamps.set(key, at)
-    const owner = this.whose(key)?.owner
+    const kept = this.keptAs(key, files)
+    this.stamps.set(key, kept.at)
     this.write(
-      (on) => on.put(key, { files, at, ...(owner === undefined ? {} : { owner }) }).then(() => void this.unsaved.delete(key)),
+      (on) => on.put(key, kept).then(() => void this.unsaved.delete(key)),
       () => void this.unsaved.add(key)
     )
     const oldest = this.size > KEEP_FILES ? this.keys().next().value : undefined
@@ -274,6 +302,44 @@ class Attached extends Map<string, Upload[]> {
     this.stamps.delete(key)
     this.write((on) => on.drop(key))
     return super.delete(key)
+  }
+
+  copy(files: Upload[], to: string): Promise<number | null> {
+    const kept = this.keptAs(to, files)
+    return new Promise((done) => {
+      if (!this.on) return done(kept.at)
+      this.write(
+        (on) => on.put(to, kept).then(() => done(kept.at)),
+        () => done(null)
+      )
+    })
+  }
+
+  async isCopyThere(key: string, at: number): Promise<boolean> {
+    const saved = await this.savedNow(key)
+    return this.on === null || saved?.at === at
+  }
+
+  dropCopy(key: string, at: number): void {
+    this.write((on) => on.drop(key, at))
+  }
+
+  takeIn(key: string, files: Upload[], at: number): void {
+    super.set(key, files)
+    this.touched.add(key)
+    this.stamps.set(key, at)
+    this.unsaved.delete(key)
+  }
+
+  async showAgain(key: string): Promise<void> {
+    const shown = this.get(key)
+    const saved = await this.savedNow(key)
+    if (!this.on || this.unsaved.has(key) || this.get(key) !== shown) return
+    if (saved) this.takeIn(key, saved.files, saved.at)
+    else {
+      super.delete(key)
+      this.stamps.delete(key)
+    }
   }
 
   lend(key: string): Lent {
@@ -303,6 +369,12 @@ class Attached extends Map<string, Upload[]> {
   async isFree(key: string): Promise<boolean> {
     const saved = await this.savedNow(key)
     return !this.get(key)?.length && !saved
+  }
+
+  private keptAs(key: string, files: Upload[]): KeptFiles {
+    this.newest = Math.max(Date.now(), this.newest + 1)
+    const owner = this.whose(key)?.owner
+    return { files, at: this.newest, ...(owner === undefined ? {} : { owner }) }
   }
 
   private async savedNow(key: string): Promise<KeptFiles | null> {
@@ -347,7 +419,7 @@ class Attached extends Map<string, Upload[]> {
   }
 }
 
-export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "isOtherOnDisk" | "isFree">
+export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "isOtherOnDisk" | "copy" | "isCopyThere" | "dropCopy" | "takeIn" | "showAgain" | "isFree">
 
 export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}, first: Promise<boolean> = Promise.resolve(true), whose: Whose = () => null): KeptAttached =>
   new Attached(on, onLoad, first, whose)
@@ -418,8 +490,18 @@ export function boxHolds(key: string): "nothing" | "words" | "more" {
   return drafts.get(key)?.trim() ? "words" : "nothing"
 }
 
+const replySaved = (key: string): Returned | undefined => returnedOnDisk().find(([name]) => name === key)?.[1]
+
+export async function showAgain(key: string): Promise<void> {
+  await attached.showAgain(key)
+  drafts.showAgain(key)
+  const saved = replySaved(key)
+  if (saved) returned.set(key, saved)
+  noteBack(key)
+}
+
 export function isReplyOtherOnDisk(key: string): boolean {
-  const [saved, known] = [returnedOnDisk().find(([name]) => name === key)?.[1], returned.get(key)]
+  const [saved, known] = [replySaved(key), returned.get(key)]
   return saved !== undefined && (saved.id !== known?.id || saved.replyTo !== known.replyTo || saved.replyId !== known.replyId)
 }
 
@@ -482,6 +564,10 @@ export function arrived(key: string, id: string): void {
   const line = returned.get(key)
   const text = drafts.get(key) ?? ""
   if (line?.same !== undefined && (text !== text.trim() || line.same !== sameness(text, attached.get(key), answerOf(line)))) return
+  emptyBox(key)
+}
+
+export function emptyBox(key: string): void {
   takeReturned(key)
   replies.delete(key)
   drafts.set(key, "")

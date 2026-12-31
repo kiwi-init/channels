@@ -17,7 +17,6 @@ import { useNav } from "~/nav"
 import { nickname } from "~/names"
 import { toned, type Lookup } from "~/panes/engine"
 import { join, link, maker, newTag, PageFrame, PageText, type Maker } from "~/panes/page"
-import { dragOut } from "~/panes/place"
 import { SpecMark } from "~/specs/card"
 import { faceOf, needsYou, tasksOf, workersOf } from "~/specs/read"
 import { useTaskNow } from "~/tasks/mover"
@@ -191,10 +190,6 @@ export const specsLook = (channel: Channel, on: number | null): Partial<Lookup> 
     const spec = specAt(channel, url)
     return spec ? <SpecFaces channel={channel} spec={spec} /> : undefined
   },
-  drag: (url) => {
-    const spec = specAt(channel, url)
-    return spec ? dragOut({ page: { at: "spec", ask: spec.ask } }, wordsPlain(spec.title, channel.nicknames)) : undefined
-  },
   fold: (url, open) => {
     const spec = specAt(channel, url)
     if (!spec) return undefined
@@ -203,7 +198,7 @@ export const specsLook = (channel: Channel, on: number | null): Partial<Lookup> 
   },
 })
 
-export function SpecList({ channel }: { channel: Channel }) {
+function SpecList({ channel }: { channel: Channel }) {
   const nav = useNav()
   const now = useTaskNow()
   const [tag] = useState(newTag)

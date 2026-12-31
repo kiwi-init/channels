@@ -4,7 +4,7 @@ import type { Online } from "@kiwi/channel/online.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { peopleOf } from "~/live/map"
 import type { Channel, Person } from "~/model"
-import { statusOf } from "~/shell/sidebar"
+import { statusOf } from "~/shell/status-of"
 
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", display: "Jow" },

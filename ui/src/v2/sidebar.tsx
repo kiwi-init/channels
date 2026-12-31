@@ -13,7 +13,7 @@ import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
 import { walkRows } from "~/v2/arrows"
-import { V2_PALETTE } from "~/v2/flag"
+import { V2_PALETTE } from "~/v2/palette-call"
 import { readLater, useReading } from "~/v2/read-later"
 import { askedTiles, leadGone, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
 import { HistoryArrows } from "~/v2/history"
@@ -118,17 +118,13 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
     const tile = app.channels.find((c) => c.code === code)
     if (!tile) return
     const there = (modal: Parameters<typeof go>[0]) => after(() => (go({ to: "channel", code }), go(modal)))
-    void import("~/shell/rail-menu").then((m) =>
+    void import("~/shell/channel-menu").then((m) =>
       openMenu.set(
-        m.railMenu({ kind: "channel", code }, at, {
-          noFolders: true,
-          folders: [],
-          channels: [],
-          save: () => {},
-          title: () => tile.title,
-          muted: (c) => app.prefs.muted.includes(c),
-          setMute: (c, on) => app.actions.setMute(c, null, on),
-          read: tile.unread !== 0 ? (c) => app.actions.markChannelRead(c, tile.head) : null,
+        m.channelMenu(at, {
+          title: tile.title,
+          muted: app.prefs.muted.includes(code),
+          setMute: (on) => app.actions.setMute(code, null, on),
+          read: tile.unread !== 0 ? () => app.actions.markChannelRead(code, tile.head) : null,
           settings: () => there({ to: "modal", modal: { kind: "channel" } }),
           own: tile.own,
           invite: () => there({ to: "modal", modal: { kind: "invite" } }),

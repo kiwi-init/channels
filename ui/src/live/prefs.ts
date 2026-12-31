@@ -3,10 +3,9 @@ import { useMemo, useSyncExternalStore } from "react"
 import { setAccessibilityOption, useAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { setAppearance, setTextFont, setTextSize, useAppearance, useTextFont, useTextSize, type TextSize } from "@kiwi/app/theme.ts"
 import type { CustomTheme, Prefs } from "~/model"
-import { cleanCodes, cleanFolders } from "~/shell/rail-items"
-import { cleanThemes, deletedTheme, movedDark, savedTheme, type ThemePrefs } from "~/theme/themes"
+import { cleanThemes, deletedTheme, movedDark, savedTheme } from "~/theme/themes"
 
-type Own = Pick<Prefs, "muted" | "darkTheme" | "lightTheme" | "customThemes" | "folders" | "tabOrder">
+type Own = Pick<Prefs, "muted" | "darkTheme" | "lightTheme" | "customThemes">
 
 const KEY = "ui.prefs"
 const MOVED = "ui.prefs.oled"
@@ -17,8 +16,6 @@ const DEFAULTS: Own = {
   darkTheme: "channels-dark",
   lightTheme: "channels-light",
   customThemes: [],
-  folders: [],
-  tabOrder: [],
 }
 const SIZES: readonly TextSize[] = ["small", "default", "large", "larger", "largest"]
 const listeners = new Set<() => void>()
@@ -34,8 +31,13 @@ export function readPrefs(store: Store): Own {
     darkTheme: typeof raw.darkTheme === "string" ? movedDark(raw.darkTheme, moved) : DEFAULTS.darkTheme,
     lightTheme: typeof raw.lightTheme === "string" ? raw.lightTheme : DEFAULTS.lightTheme,
     customThemes: cleanThemes(raw.customThemes),
-    folders: cleanFolders(raw.folders),
-    tabOrder: cleanCodes(raw.tabOrder),
+  }
+  if (Object.keys(raw).some((key) => !(key in read))) {
+    try {
+      store.setItem(KEY, JSON.stringify(read))
+    } catch {
+      // Without room it is tried again at the next start; what is old in it is never read.
+    }
   }
   if (!moved.oled || !moved.cinder || !moved.channels) {
     try {
@@ -72,10 +74,9 @@ function writeOwn(next: Own): void {
 
 export const ownPrefs = (): Own => readOwn()
 
-export function storedThemePrefs(): ThemePrefs {
+export function storedMode(): Prefs["theme"] {
   const mode = document.documentElement.dataset.theme
-  const { darkTheme, lightTheme, customThemes } = readOwn()
-  return { theme: mode === "dark" || mode === "light" ? mode : "system", darkTheme, lightTheme, customThemes }
+  return mode === "dark" || mode === "light" ? mode : "system"
 }
 
 export function usePrefs(): Prefs {
@@ -101,7 +102,7 @@ export function setPrefs(p: Partial<Prefs>): void {
   if (Object.keys(changed).length) writeOwn({ ...readOwn(), ...changed })
 }
 
-const OWN_KEYS = ["muted", "darkTheme", "lightTheme", "customThemes", "folders", "tabOrder"] as const satisfies readonly (keyof Own)[]
+const OWN_KEYS = ["muted", "darkTheme", "lightTheme", "customThemes"] as const satisfies readonly (keyof Own)[]
 
 export const saveTheme = (theme: CustomTheme): void => writeOwn({ ...readOwn(), ...savedTheme(readOwn(), theme) })
 

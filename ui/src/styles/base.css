@@ -59,7 +59,6 @@ blockquote {
 .tile img,
 .folder-mini img,
 .palette-tile img,
-.cset-tile img,
 .msg-images img,
 .md img[role="button"],
 .react-gif img,
@@ -803,10 +802,6 @@ kbd {
   width: min(400px, calc(100vw - 32px));
 }
 
-.modal.is-wide {
-  width: min(720px, calc(100vw - 32px));
-}
-
 .modal::backdrop {
   background: var(--scrim);
   animation: fade var(--slow) var(--ease);
@@ -849,15 +844,6 @@ kbd {
   align-self: start;
 }
 
-.modal-tabs {
-  grid-column: 1 / -1;
-  margin-top: 4px;
-}
-
-.modal.has-tabs > .modal-head {
-  border-bottom: 1px solid var(--line);
-}
-
 .modal-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -867,10 +853,6 @@ kbd {
   padding: 0 24px 24px;
   overflow: hidden auto;
   overscroll-behavior: contain;
-}
-
-.modal.has-tabs > .modal-body {
-  padding-top: 20px;
 }
 
 .modal-form {
@@ -1560,11 +1542,6 @@ html .panel-sub {
 
 .av-face[data-color] {
   background: none;
-}
-
-.modal-seg {
-  display: flex;
-  width: max-content;
 }
 
 .modal-end {

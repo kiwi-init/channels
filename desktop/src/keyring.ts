@@ -56,7 +56,7 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 
 const OLDER_PAGE = 500;
 const DOC_SYNC_MS = 4_000;
-const OLD_WRITER = "A newer Channels writes in this thread. Switch to the new look or restart Channels to keep typing";
+const OLD_WRITER = "A newer Channels writes in this thread. Restart Channels to keep typing";
 import { channelAccess, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
 
 export interface KeyHost {

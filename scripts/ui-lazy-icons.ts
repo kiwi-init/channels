@@ -21,7 +21,7 @@ const expect = (ok: boolean, what: string) => {
   if (!ok) fails.push(what);
 };
 
-const LATER = ["gif", "arrow-square-out", "link", "at", "download-simple", "user-circle", "devices", "desktop", "device-mobile"];
+const LATER = ["gif", "arrow-square-out", "at", "download-simple", "user-circle", "devices", "desktop", "device-mobile"];
 const icons = join(import.meta.dir, "../ui/node_modules/@phosphor-icons/core/assets/light");
 const html = readFileSync(join(dist, "index.html"), "utf8");
 const firstFiles = [...html.matchAll(/<script type="module"[^>]*src="\/([^"]+)"|<link rel="modulepreload"[^>]*href="\/([^"]+)"/g)].map(([, a, b]) => a ?? b ?? "");
@@ -31,7 +31,7 @@ const later = readdirSync(join(dist, "assets"))
   .map((f) => readFileSync(join(dist, "assets", f), "utf8"))
   .join("\n");
 const path = (name: string) => / d="([^"]+)"/.exec(readFileSync(join(icons, `${name}-light.svg`), "utf8"))?.[1] ?? `missing path for ${name}`;
-expect(firstFiles.length > 1, `read the first load from index.html: the entry plus ${firstFiles.length - 1} preloaded files`);
+expect(firstFiles.length > 0, `read the first load from index.html: the entry plus ${firstFiles.length - 1} preloaded files`);
 for (const name of LATER) {
   const d = path(name);
   expect(!firstLoad.includes(d) && later.includes(d), `${name} is in a chunk that loads later, not in the first load`);

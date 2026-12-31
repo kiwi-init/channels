@@ -4,7 +4,7 @@ import { Modal } from "~/kit/modal"
 import { openOutside } from "~/kit/outside"
 import type { Usage } from "~/model"
 import { useActions, useOpenChannel } from "~/nav"
-import { UsageBar } from "~/usage/meter"
+import { UsageBar } from "~/usage/bar"
 import { closeLimit, useUsage, type LimitHit } from "~/usage/store"
 import { canUpgrade, fairUse, paidPlanLine, resetsIn, upgradeLabel } from "~/usage/words"
 

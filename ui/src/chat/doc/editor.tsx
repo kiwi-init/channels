@@ -7,14 +7,12 @@ import type { Node } from "prosemirror-model"
 import { EditorState, Plugin, type Transaction } from "prosemirror-state"
 import { Decoration, DecorationSet, EditorView, type DecorationSource, type NodeView } from "prosemirror-view"
 import { yCursorPlugin, ySyncPlugin, ySyncPluginKey } from "y-prosemirror"
-import * as Y from "yjs"
 
 import { blockAt, continues, emptyHidden, isEmpty, unreply, type Made } from "~/chat/doc/blocks"
 import { filesOf } from "~/chat/doc/files-of"
 import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
-import { docTag, holdDoc, LiveDoc, type Arrived, type Poster, type Shared } from "~/chat/doc/live"
-import { noteTyping, setTypingFocus, tracingTyping, type TypingFocus } from "~/kit/typing-hook"
+import { holdDoc, LiveDoc, type Arrived, type Poster, type Shared } from "~/chat/doc/live"
 import { linksPlugin } from "~/chat/doc/links"
 import { fileView, imageView, putAll, type DocMedia } from "~/chat/doc/media"
 import { blocksOf, richBlocks } from "@kiwi/core/doc/blocks.ts"
@@ -159,7 +157,6 @@ class BlockView implements NodeView, Painted {
     this.dom.append(this.head, this.contentDOM, this.foot)
     this.shown.set(this.dom, this)
     this.paint()
-    noteTyping(() => ({ what: "line mounted", block: attrsOf(node).id }))
   }
 
   private paint(): void {
@@ -195,7 +192,6 @@ class BlockView implements NodeView, Painted {
   }
 
   destroy(): void {
-    noteTyping(() => ({ what: "line unmounted", block: attrsOf(this.node).id }))
     this.heads.drop(this.head)
     this.feet.drop(this.foot)
     this.shown.delete(this.dom)
@@ -294,53 +290,6 @@ function remote(tr: Transaction): boolean {
   return !!meta && typeof meta === "object" && "isChangeOrigin" in meta && !!meta.isChangeOrigin
 }
 
-function lineLength(doc: Node, id: string): number {
-  let len = -1
-  doc.forEach((n) => {
-    if (attrsOf(n).id === id) len = n.textContent.length
-  })
-  return len
-}
-
-function storedLength(node: Y.XmlElement | Y.XmlText | Y.XmlHook): number {
-  if (node instanceof Y.XmlText) return node.length
-  if (!(node instanceof Y.XmlElement)) return 0
-  return node.toArray().reduce((n, c) => n + storedLength(c), 0)
-}
-
-function textLength(node: Node): number {
-  let n = 0
-  node.descendants((c) => void (n += c.isText ? (c.text?.length ?? 0) : 0))
-  return n
-}
-
-function focusOf(view: EditorView, doc: Y.Doc): TypingFocus | null {
-  const here = blockAt(view.state)
-  const id = here ? attrsOf(here.node).id : ""
-  if (!here || !id) return null
-  const el = doc
-    .getXmlFragment(FRAGMENT)
-    .toArray()
-    .find((n) => n instanceof Y.XmlElement && n.getAttribute("id") === id)
-  return { block: id, doc: docTag(doc), editor: textLength(here.node), stored: el ? storedLength(el) : -1 }
-}
-
-function noteEdit(before: EditorState, after: EditorState, tr: Transaction, doc: Y.Doc): void {
-  const here = blockAt(before)
-  const id = here ? attrsOf(here.node).id : ""
-  const meta: unknown = tr.getMeta(ySyncPluginKey)
-  const undo = !!meta && typeof meta === "object" && "isUndoRedoOperation" in meta && !!meta.isUndoRedoOperation
-  noteTyping(() => ({
-    what: remote(tr) ? "editor redrew from the doc" : "edit",
-    origin: remote(tr) ? (undo ? "undo" : "doc") : "you",
-    block: id,
-    before: lineLength(before.doc, id),
-    after: lineLength(after.doc, id),
-    count: tr.steps.length,
-    doc: docTag(doc),
-  }))
-}
-
 function caretBuilder(seen: Map<number, { key: string; at: number }>) {
   return (user: { name: string; color: string; tone?: string }, clientId: number): HTMLElement => {
     const el = document.createElement("span")
@@ -416,7 +365,6 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
       const next = this.state.apply(tr)
       if (tr.docChanged && !remote(tr)) own?.touched(before.doc, next.doc)
       this.updateState(next)
-      if (tr.docChanged && tracingTyping()) noteEdit(before, this.state, tr, shared.doc)
       if (tr.selectionSet || tr.docChanged) shareSelection(this, shared, me)
     },
   })
@@ -574,11 +522,7 @@ function ThreadDoc({ channel, where, thread, shared, arrival, media = null }: { 
     })
     const v = built.view
     view.current = v
-    noteTyping(() => ({ what: "editor mounted" }))
-    const unfocus = setTypingFocus(() => focusOf(v, shared.doc))
     return () => {
-      noteTyping(() => ({ what: "editor unmounted", count: 0 }))
-      unfocus()
       built.stop()
       v.destroy()
       view.current = null

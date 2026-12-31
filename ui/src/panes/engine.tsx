@@ -4,7 +4,7 @@ import CircleDashedGlyph from "@phosphor-icons/core/light/circle-dashed-light.sv
 import MinusCircleGlyph from "@phosphor-icons/core/light/minus-circle-light.svg"
 import SpinnerGapGlyph from "@phosphor-icons/core/light/spinner-gap-light.svg"
 import XCircleGlyph from "@phosphor-icons/core/light/x-circle-light.svg"
-import { Fragment, useMemo, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react"
+import { Fragment, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import type { ASTNode } from "react-native-enriched-markdown/lib/typescript/src/web/types"
 
 import type { Draw, DrawTools } from "~/chat/markdown"
@@ -13,7 +13,6 @@ import { IssueMark, PrMark } from "~/github/parts"
 import { Avatar, Count, cx, Dot, statusWord } from "~/kit/bits"
 import { GlyphIcon, Icon, type Glyph } from "~/kit/icons"
 import { memberOf, type Channel, type ChannelTile, type Issue, type Person, type PullRequest, type Task } from "~/model"
-import { Face } from "~/shell/rail"
 
 export interface Lookup {
   task: (id: number) => Task | undefined
@@ -25,7 +24,6 @@ export interface Lookup {
   on?: (url: string) => boolean
   lead?: (url: string) => ReactNode | undefined
   trail?: (url: string) => ReactNode | undefined
-  drag?: (url: string) => { onPointerDown: (e: PointerEvent) => void } | undefined
   fold?: (url: string, open: boolean) => string | undefined
 }
 
@@ -331,6 +329,10 @@ function Lead({ url, find }: { url: string; find: Lookup }) {
   return <Icon name="spec" size={14} />
 }
 
+function Face({ tile }: { tile: ChannelTile }) {
+  return tile.icon ? <img src={tile.icon} alt="" /> : <span>{tile.title.slice(0, 1).toUpperCase()}</span>
+}
+
 function Trail({ url, find }: { url: string; find: Lookup }) {
   if (!url.startsWith("kiwi-task:")) return null
   const owner = find.task(Number(after(url, "kiwi-task:")))?.owner
@@ -498,7 +500,7 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
       <li key={key} className={cx("pg-item", toggle !== null && shown && "is-open")}>
         <div className={cx("pg-row", line.length > 0 && "is-two", on && "is-on")}>
           {url ? (
-            <a className="pg-main" href={url} title={label} aria-current={on || undefined} onClick={open(tools, url)} onKeyDown={spaced} onAuxClick={held} {...find.drag?.(url)}>
+            <a className="pg-main" href={url} title={label} aria-current={on || undefined} onClick={open(tools, url)} onKeyDown={spaced} onAuxClick={held}>
               {inner}
             </a>
           ) : (

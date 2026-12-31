@@ -30,31 +30,15 @@ const expect = (ok: boolean, what: string) => {
   else fails.push(what);
 };
 
-const PANE = JSON.stringify({
-  kiwi: {
-    root: {
-      kind: "split",
-      id: "split-1",
-      dir: "row",
-      ratio: 0.5,
-      a: { kind: "leaf", id: "main", nav: null },
-      b: { kind: "leaf", id: "pane-1", nav: { tab: "chat", where: { kind: "task", task: 0 } }, doc: { kind: "panel", panel: { kind: "task", task: 14 } } },
-    },
-    focus: "main",
-  },
-});
-
 interface Screen {
   name: string;
   query: string;
-  panes?: true;
   root: (page: Page) => Locator;
   ready?: (page: Page) => Promise<unknown>;
 }
 
 const button = (root: Locator, name: string) => root.getByRole("button", { name, exact: true });
 const PANEL: Screen = { name: "panel", query: "shot=task-numbered&v2=1", root: (page) => page.locator(".panel") };
-const DETAIL: Screen = { name: "split page", query: "shot=channel-numbered", panes: true, root: (page) => page.locator(".page.is-task") };
 const NEEDS: Screen = {
   name: "Needs you",
   query: "shot=needs-numbered&v2=1",
@@ -92,7 +76,6 @@ async function onPage(screen: Screen, run: (page: Page, root: Locator) => Promis
   page.setDefaultTimeout(LOAD_MS);
   const trace = tracePage(page);
   await pageErrors(page, (e) => fails.push(`${screen.name}: page threw: ${e}`));
-  if (screen.panes) await page.addInitScript((saved) => localStorage.setItem("mc.panes", saved), PANE);
   await page.clock.install();
   try {
     await page.goto(`http://127.0.0.1:${server.port}/?${screen.query}`);
@@ -288,7 +271,7 @@ const fromMenu = (item: string) => async (root: Locator, page: Page) => {
 const fromPage = (item: string) => (root: Locator) => button(root, item).click();
 
 const back: Box = { what: "Send back", open: fromPage("Send back"), why: "What needs to change?", send: "Send" };
-const boxes = (open: typeof fromMenu | typeof fromPage): Box[] => [
+const boxes = (open: typeof fromMenu): Box[] => [
   back,
   { what: "Cancel", open: open("Cancel…"), why: "Why it's cancelled", send: "Cancel task" },
   { what: "Delete", open: open("Delete…"), send: "Delete task" },
@@ -526,20 +509,14 @@ try {
     scrolledAway(),
     dialog(NEEDS, back),
     openedStep(PANEL),
-    openedStep(DETAIL),
     twoWindows(),
   ]);
   await Promise.all([
-    ...inPanel.map((press) => direct(DETAIL, press)),
     ...boxes(fromMenu).map((box) => dialog(PANEL, box)),
-    ...boxes(fromPage).map((box) => dialog(DETAIL, box)),
     ...boxes(fromMenu)
       .slice(1)
       .map((box) => boxOverStep(PANEL, box)),
-    ...boxes(fromPage)
-      .slice(1)
-      .map((box) => boxOverStep(DETAIL, box)),
-    ...inPanel.slice(0, 1).flatMap((press) => [away(PANEL, press), away(DETAIL, press)]),
+    ...inPanel.slice(0, 1).map((press) => away(PANEL, press)),
     away(NEEDS, approve),
     away(PALETTE, { ...approve, wait: PALETTE_MS }),
   ]);
@@ -547,9 +524,6 @@ try {
     ...boxes(fromMenu)
       .slice(0, 2)
       .map((box) => lateRefusal(PANEL, box)),
-    ...boxes(fromPage)
-      .slice(0, 2)
-      .map((box) => lateRefusal(DETAIL, box)),
     lateRefusal(NEEDS, back),
   ]);
   await Promise.all([
@@ -570,7 +544,7 @@ try {
   ]);
   await Promise.all(
     (["hidden", "visible"] as const).flatMap((state) => [
-      ...inPanel.slice(0, 1).flatMap((press) => [returning(PANEL, press, state), returning(DETAIL, press, state)]),
+      ...inPanel.slice(0, 1).map((press) => returning(PANEL, press, state)),
       returning(NEEDS, approve, state),
       returning(PALETTE, { ...approve, wait: PALETTE_MS }, state),
     ]),

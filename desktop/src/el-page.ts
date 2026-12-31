@@ -49,7 +49,7 @@ export const isPageUrl = (url: string): boolean => ours(url)?.pathname === INDEX
 
 export const pageUrl = (search = ""): string => (search ? `${PAGE_URL}?${search.replace(/^\?/, "")}` : PAGE_URL);
 
-export const pageSearch = (v2: boolean, wm: WindowManager | null): string => new URLSearchParams({ v2: v2 ? "1" : "0", ...(wm ? { wm } : {}) }).toString();
+export const pageSearch = (wm: WindowManager | null): string => new URLSearchParams(wm ? { wm } : {}).toString();
 
 export type Served = { kind: "page" } | { kind: "file"; file: string; type: string } | { kind: "missing" };
 
