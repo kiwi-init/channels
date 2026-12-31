@@ -243,7 +243,6 @@ const whole = (ctx: Ctx | null): Ctx => {
 }
 
 export const NavContext = createContext<Nav | undefined>(undefined)
-export const TilesContext = createContext<ChannelTile[] | undefined>(undefined)
 export const PrefsContext = createContext<Prefs | undefined>(undefined)
 export const AccountContext = createContext<Account | null | undefined>(undefined)
 export const NamesContext = createContext<ReadonlyMap<string, string> | null | undefined>(undefined)

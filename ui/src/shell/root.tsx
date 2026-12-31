@@ -7,7 +7,7 @@ import { Boundary } from "~/kit/boundary"
 import { later } from "~/kit/later"
 import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
-import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext, withoutGone } from "~/nav"
+import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, withoutGone } from "~/nav"
 import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
@@ -151,15 +151,13 @@ function Parts({ ctx, children }: { ctx: Ctx; children: ReactNode }) {
   return (
     <AppContext value={ctx}>
       <NavContext value={nav}>
-        <TilesContext value={app.channels}>
-          <PrefsContext value={app.prefs}>
-            <AccountContext value={app.account}>
-              <OpenContext value={app.channel}>
-                <NamesContext value={app.channel?.nicknames ?? null}>{children}</NamesContext>
-              </OpenContext>
-            </AccountContext>
-          </PrefsContext>
-        </TilesContext>
+        <PrefsContext value={app.prefs}>
+          <AccountContext value={app.account}>
+            <OpenContext value={app.channel}>
+              <NamesContext value={app.channel?.nicknames ?? null}>{children}</NamesContext>
+            </OpenContext>
+          </AccountContext>
+        </PrefsContext>
       </NavContext>
     </AppContext>
   )
@@ -221,7 +219,6 @@ function useTheme(app: App) {
   const { theme, reduceMotion } = app.prefs
   useLayoutEffect(() => {
     const root = document.documentElement
-    root.dataset.ui = "v2"
     const frame = requestAnimationFrame(() => {
       showMode(theme)
       if (reduceMotion) root.dataset.motion = "reduced"

@@ -1,7 +1,9 @@
 import { describe, expect, mock, test } from "bun:test"
+import { renderToStaticMarkup } from "react-dom/server"
 
 import * as shim from "~/chat/react-native"
-import type { Ask, Channel } from "~/model"
+import type { App, Ask, Channel } from "~/model"
+import { AppContext, startNav, type Ctx } from "~/nav"
 import { wrote } from "~/words"
 
 void mock.module("react-native", () => shim)
@@ -30,10 +32,17 @@ describe("authored text can't reach a page's actions (#2397 review)", () => {
     const actsOf = async (ask: Ask) => {
       const channel = { ...base, you: "jow", people: [], asks: [ask] } as unknown as Channel
       const { md, m } = needsText(channel, () => {}, "c".repeat(24), 0)
-      return { labels: (await links(md)).filter((l) => l.url.startsWith("kiwi-do:")).map((l) => l.label), fields: m.fields.size }
+      return { labels: (await links(md)).filter((l) => l.url.startsWith("kiwi-do:")).map((l) => l.label), fields: [...m.fields.keys()] }
     }
     const text = forged("kiwi-do:a0")
+    expect(await actsOf(plain)).toEqual({ labels: [], fields: [expect.stringMatching(/-permission-p1$/)] })
     expect(await actsOf({ ...plain, summary: text, title: text })).toEqual(await actsOf(plain))
+    const { md, m } = needsText({ ...base, you: "jow", people: [], asks: [{ ...plain, summary: text, title: text }] } as unknown as Channel, () => {}, "c".repeat(24), 0)
+    expect(md).toContain([...m.fields.keys()][0] ?? "none")
+    const app = { channels: [], prefs: {}, actions: {} } as unknown as App
+    const ctx: Ctx = { app, nav: startNav("c"), go: () => {}, toast: () => {} }
+    const drawn = renderToStaticMarkup(<AppContext value={ctx}>{[...m.fields.values()].map((draw) => draw())}</AppContext>)
+    expect([...drawn.matchAll(/<button[^>]*>([^<]+)</g)].map((b) => b[1])).toEqual(["Deny", "Allow"])
   })
 
   test("a guessed or another page's action key is not this page's", () => {
