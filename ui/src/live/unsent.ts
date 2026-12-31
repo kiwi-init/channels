@@ -146,7 +146,7 @@ whenForgotten((member) => {
   forgetBoxes(member)
   forgetNews(member.access.roomId)
   forgetSeen(member.access.roomId)
-  forgetAsides(member.access.roomId, member.identity.pk)
+  forgetAsides(member.access.roomId)
   return forgetUnsent(ownerOf(member.access.roomId, member.identity.pk))
 })
 

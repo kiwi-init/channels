@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client"
 
 import type * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
-import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
+import { asideKey, markSeenIn, seenIn, shownKey, shownMark } from "@kiwi/app/threads.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { dmPlace, fold, placeKey, type Roster } from "@kiwi/core/state.ts"
 import { unreadIn } from "~/chat/conversation"
@@ -330,22 +330,25 @@ const owl = () => openedChannel("kiwi")?.directs.find((d) => d.with === "owl")
 const handed = [event(20, { op: "lead.standby", name: "win", on: true }), event(21, { op: "lead.duty", to: "win", from: 0 }), said(30, "owl")]
 const roleGone = event(40, { op: "role.set", member: "owl", role: null })
 
-test.each(["open", "menu"])("an agent's chat read (%s) where only the end is loaded tells other devices nothing, so an older unread post of the former orchestrator stays unread", async (way) => {
-  const room = `split-end-only-${way}`
-  markSeenIn(room, { main: 5 })
-  const ch = await opened(room, { messages: handed, lead: "win" })
-  expect(owl()?.unread).toBe(1)
-  if (way === "open") await ch.show(owlChat)
-  else await act(async () => makeActions().markRead("kiwi", owlChat))
-  expect(owl()).toMatchObject({ unread: 0, asideSeen: 30 })
-  expect(seenIn(room)["aside:owl"]).toBeUndefined()
-  await ch.now({ messages: [...handed, roleGone, said(50, "owl")], lead: "win" }, null)
-  expect(owl()).toMatchObject({ unread: 1, asideSeen: 30 })
-  await ch.now({ messages: [said(10, "owl"), ...handed, roleGone, said(50, "owl")], lead: "win" }, null)
-  expect(owl()?.unread).toBe(3)
-  await ch.show(owlChat)
-  expect(owl()?.unread).toBe(0)
-})
+test.each(["open", "menu"])(
+  "an agent's chat read (%s) where only the end is loaded tells other devices only that part, so an older unread post of the former orchestrator stays unread",
+  async (way) => {
+    const room = `split-end-only-${way}`
+    markSeenIn(room, { main: 5 })
+    const ch = await opened(room, { messages: handed, lead: "win" })
+    expect(owl()?.unread).toBe(1)
+    if (way === "open") await ch.show(owlChat)
+    else await act(async () => makeActions().markRead("kiwi", owlChat))
+    expect(owl()).toMatchObject({ unread: 0, asideSeen: 30 })
+    expect(seenIn(room)["aside:owl"]).toBeUndefined()
+    await ch.now({ messages: [...handed, roleGone, said(50, "owl")], lead: "win" }, null)
+    expect(owl()).toMatchObject({ unread: 1, asideSeen: 30 })
+    await ch.now({ messages: [said(10, "owl"), ...handed, roleGone, said(50, "owl")], lead: "win" }, null)
+    expect(owl()?.unread).toBe(3)
+    await ch.show(owlChat)
+    expect(owl()?.unread).toBe(0)
+  }
+)
 
 const directly = { ...direct(35), from: "owl", pk: "pk-owl" } as Wire
 
@@ -378,7 +381,7 @@ test("a direct message read doesn't pass for the agent's posts, and its mark sti
   const ch = await opened(room, { messages: [handed[0], handed[1], directly, said(36, "owl")].flatMap((m) => m ?? []), lead: "win" })
   await ch.show(owlChat)
   expect(owl()).toMatchObject({ unread: 0, seen: 35, asideSeen: 36 })
-  expect(seenIn(room)).toEqual({ main: 5, [placeKey(dmPlace("jow", "owl"))]: 35 })
+  expect(seenIn(room)).toEqual({ main: 5, [placeKey(dmPlace("jow", "owl"))]: 35, [shownKey("owl")]: shownMark({ from: 20, upTo: 36 }) })
 })
 
 test("once the orchestrator's chat was read too, what is read in an agent's chat is told to the other devices", async () => {
@@ -391,6 +394,41 @@ test("once the orchestrator's chat was read too, what is read in an agent's chat
   await ch.show(general)
   await ch.show(owlChat)
   expect(seenIn(room)).toMatchObject({ main: 35, "aside:owl": 30 })
+})
+
+test.each(["open", "menu"])("an agent's chat read (%s) on a device with only the end of the history is read on the other device too, up to what comes in later before it", async (way) => {
+  const [phone, laptop] = [`split-part-phone-${way}`, `split-part-laptop-${way}`]
+  for (const room of [phone, laptop]) markSeenIn(room, { main: 5 })
+  const ch = await opened(phone, { messages: handed, lead: "win" })
+  if (way === "open") await ch.show(owlChat)
+  else await act(async () => makeActions().markRead("kiwi", owlChat))
+  await act(async () => root?.unmount())
+  spy?.mockRestore()
+  const other = await opened(laptop, { messages: [said(10, "owl"), ...handed], lead: "win" })
+  expect([owl()?.unread, other.one()]).toEqual([1, { unread: 1, fresh: [10] }])
+  await act(async () => markSeenIn(laptop, { ...seenIn(phone) }))
+  expect([owl()?.unread, other.one()]).toEqual([0, { unread: 1, fresh: [10] }])
+  await other.now({ messages: [said(10, "owl"), ...handed, roleGone], lead: "win" }, null)
+  expect(owl()?.unread).toBe(2)
+})
+
+test("a post of the agent that loads only after the shown part was told is unread, and so is what follows it", async () => {
+  const [phone, laptop] = ["split-late-phone", "split-late-laptop"]
+  for (const room of [phone, laptop]) markSeenIn(room, { main: 5 })
+  const roster: Roster = everyone.map((r) => ({ ...r, role: r.name === "win" ? "lead" : undefined }))
+  const end = [said(30, "owl")]
+  const ch = await opened(phone, { messages: end, lead: "win", roster })
+  expect(owl()?.unread).toBe(1)
+  await ch.show(owlChat)
+  await act(async () => root?.unmount())
+  spy?.mockRestore()
+  const other = await opened(laptop, { messages: end, lead: "win", roster })
+  await act(async () => markSeenIn(laptop, { ...seenIn(phone) }))
+  expect(owl()?.unread).toBe(0)
+  await other.now({ messages: [said(15, "owl"), ...end], lead: "win", roster }, null)
+  expect(owl()?.unread).toBe(2)
+  await other.show(owlChat)
+  expect(owl()?.unread).toBe(0)
 })
 
 describe("however the lead changes, a post nobody saw stays unread and never moves into the orchestrator's chat", () => {
@@ -429,11 +467,12 @@ describe("however the lead changes, a post nobody saw stays unread and never mov
         const upTo = lastIn(messages, state, "jow", where, asideOf)
         if (!upTo) return
         const apart = state.lead ? { messages, seen: seenIn(room), writer: writtenAside(state, messages) } : undefined
-        const marks = marksOf(state, where, "jow", upTo, apart)
-        markSeenIn(room, vouchedFor(marks, seenIn(room), messages).told)
+        const told = vouchedFor(marksOf(state, where, "jow", upTo, apart), seenIn(room), messages)
+        markSeenIn(room, told)
         const posts = messages.filter((m) => m.kind !== "event" && !m.dm)
         const there = where.kind === "dm" ? where.with : undefined
-        const shownThere = (m: { seq: number; aside?: string }) => posts.some((x) => asideOf(x) === there && (x.seq === m.seq || (m.aside === there && x.seq > m.seq)))
+        const isToldWhole = there === undefined || told[asideKey(there)] !== undefined
+        const shownThere = (m: { seq: number; aside?: string }) => posts.some((x) => asideOf(x) === there && (x.seq === m.seq || (isToldWhole && m.aside === there && x.seq > m.seq)))
         for (const m of openedChannel("kiwi")?.messages ?? []) {
           if (m.where.kind === "room" && (shownThere(m) || (isGeneral(where) && !m.aside && m.seq <= upTo))) seen.add(m.seq)
         }

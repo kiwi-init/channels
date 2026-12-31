@@ -169,7 +169,7 @@ export function makeActions(): Actions {
       if (!last) return
       const split = keepsApart() && !!run.state.lead
       const apart = split ? { messages: run.messages, seen: seenIn(run.roomId), writer: writtenAside(run.state, run.messages) } : undefined
-      markRead(run.roomId, run.ch.pk, marksOf(run.state, where, run.me, last, apart), run.messages)
+      markRead(run.roomId, marksOf(run.state, where, run.me, last, apart), run.messages)
       if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
