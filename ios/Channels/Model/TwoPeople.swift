@@ -5,15 +5,16 @@
     @MainActor
     enum TwoPeople {
         private static let made = !UserDefaults.standard.bool(forKey: "noRoom")
+        private static let withPicture = UserDefaults.standard.bool(forKey: "withPicture")
 
         static func start(_ model: AppModel, _ engine: Engine) {
             guard var room = model.rooms.values.first else { return }
             let place = room.dmKey(with: "ana")
             let start = Date.now.timeIntervalSince1970 * 1000 - 10 * 60_000
-            func line(_ seq: Int, _ from: String, _ body: String, choices: [String] = [], membersOnly: Bool = false) -> MessageView {
+            func line(_ seq: Int, _ from: String, _ body: String, choices: [String] = [], membersOnly: Bool = false, images: Int = 0) -> MessageView {
                 MessageView(
                     seq: seq, from: from, at: start + Double(seq - 900) * 60_000, kind: "msg", body: body, event: false, mine: from == room.me, quote: nil,
-                    choices: choices, chosen: nil, waiting: !choices.isEmpty, images: 0, task: nil, reactions: [], shown: body, plain: body,
+                    choices: choices, chosen: nil, waiting: !choices.isEmpty, images: images, task: nil, reactions: [], shown: body, plain: body,
                     membersOnly: membersOnly)
             }
             let question = line(902, "ana", "Which day do we ship?", choices: ["Tuesday", "Thursday"])
@@ -22,7 +23,8 @@
             ]
             let away = UserDefaults.standard.string(forKey: "answerWhileAway")
             let second = line(903, "ana", "Who writes the post?", choices: ["Me", "You"])
-            let messages = [line(901, "ana", "The release notes are ready."), question] + (made ? inside : []) + (away == nil ? [] : [second])
+            let sketch = withPicture ? [line(904, "ana", "A first sketch.", images: 1)] : []
+            let messages = [line(901, "ana", "The release notes are ready."), question] + (made ? inside : []) + (away == nil ? [] : [second]) + sketch
             room.members.append(
                 MemberView(
                     name: "ana", display: "Ana", kind: "human", role: nil, owner: false, lead: false, color: nil, here: true, activity: nil, sponsor: nil,
@@ -49,6 +51,7 @@
             model.demoSends = true
             if UserDefaults.standard.bool(forKey: "answerOut") { keepAnAnswer(model, spot) }
             model.unsent = mine()
+            if withPicture { model.unsent.wipe() }
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 model.hold(model.unsent.claim("jow") ?? [:])
                 if let sign = UserDefaults.standard.string(forKey: "photoWith") {
@@ -65,6 +68,7 @@
                 let sign = UserDefaults.standard.string(forKey: "retryWith")
                 engine.standIn = { request in
                     if request["op"] as? String == "answer" { MovingReview.note(request) }
+                    if request["op"] as? String == "image" { return try JSONEncoder().encode(black(16).data.base64EncodedString()) }
                     if let sign { try await signed(sign) }
                     return Data("905".utf8)
                 }
@@ -88,8 +92,9 @@
             Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
         }
 
-        private static func black() -> Attached {
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }
+        private static func black(_ height: CGFloat = 64) -> Attached {
+            let size = CGSize(width: 64, height: height)
+            let image = UIGraphicsImageRenderer(size: size).image { $0.fill(CGRect(origin: .zero, size: size)) }
             return Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())
         }
 

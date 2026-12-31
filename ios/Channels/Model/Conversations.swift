@@ -409,6 +409,9 @@ extension AppModel {
             if kept.count != list.count { pending[id] = kept }
         }
         dropLandedAnswers(code, room)
+        guard room.connection == .live else { return }
+        let open = Set(room.asks.map(\.seq))
+        endPicks(code) { !open.contains($0) }
     }
 
     private func dropLandedAnswers(_ code: String, _ room: RoomView) {

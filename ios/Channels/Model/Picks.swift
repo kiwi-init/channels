@@ -42,9 +42,25 @@ extension AppModel {
         picks.removeAll { $0.spot == spot && $0.row == row }
     }
 
+    func endPicks(_ code: String, where over: (Int) -> Bool) {
+        picks.removeAll { $0.spot.code == code && $0.row == nil && $0.seq.map(over) == true }
+    }
+
     func leaveBox(_ spot: Spot) {
         for item in answers[spot.id] ?? [] where item.failed && item.blank { throwAway(item, spot) }
         endPicks(spot, nil)
+    }
+
+    func leavePlaces() {
+        for code in rooms.keys {
+            for id in answers.keys where id.hasPrefix("\(code)|") { leaveBox(Spot(code: code, place: String(id.dropFirst(code.count + 1)))) }
+        }
+        picks.removeAll { $0.row == nil }
+    }
+
+    func comingBack(_ spot: Spot) -> Pending? {
+        guard !picks.contains(where: { $0.spot == spot && $0.row == nil && $0.state != .failed }) else { return nil }
+        return refused(spot).first
     }
 
     private func ready(_ picture: PhotoSource) async -> Attached? {

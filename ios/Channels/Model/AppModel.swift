@@ -53,7 +53,11 @@ final class AppModel {
     var linking: Linking = .idle
     var relinkAsked = false
     var path: [Route] = [] {
-        didSet { if path != oldValue { stay() } }
+        didSet {
+            guard path != oldValue else { return }
+            stay()
+            if path.places != oldValue.places { leavePlaces() }
+        }
     }
     var tab: AppTab = .chats {
         didSet { if tab != oldValue { stay() } }
@@ -543,6 +547,7 @@ final class AppModel {
     }
 
     func answer(_ code: String, seq: Int, text: String, saidOpen: Bool, item: Pending? = nil) async throws {
+        endPicks(code) { $0 == seq }
         var request: [String: Any] = ["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen]
         if let item, let answer = item.answer {
             request["imgs"] = outgoing(item.attached)

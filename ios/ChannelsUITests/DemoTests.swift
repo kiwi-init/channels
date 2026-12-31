@@ -238,6 +238,29 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testLookingAtAPictureTakesNothingFromTheBox() throws {
+        let photo = sign()
+        let app = try whileAway("refused", ["-openAgain", "YES", "-withPicture", "YES", "-photoWith", photo.path])
+        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        let plus = app.buttons["Add photos"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 5))
+        plus.tap()
+        XCTAssertTrue(slots(app).firstMatch.waitForExistence(timeout: 5))
+        plus.tap()
+        XCTAssertTrue(slots(app).element(boundBy: 1).waitForExistence(timeout: 5), "two pictures are loading")
+        app.buttons["picture"].firstMatch.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the picture from the conversation fills the screen")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(slots(app).count, 2, "both are still loading")
+        try Data().write(to: photo)
+        XCTAssertTrue(slots(app).firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(pictures(app).count, 2, "both are in the box")
+        app.terminate()
+    }
+
+    @MainActor
     private func whileAway(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
         let app = try twoPeople(["-noRoom", "YES", "-answerWhileAway", how] + more)
         XCTAssertTrue(app.staticTexts["Which day do we ship?"].firstMatch.waitForExistence(timeout: 15), "the question")

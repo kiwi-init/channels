@@ -1,4 +1,5 @@
 import CryptoKit
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -16,6 +17,30 @@ private final class Gate {
             if let end { return try end.get() }
             try await Task.sleep(for: .milliseconds(5))
         }
+    }
+}
+
+@MainActor
+@Observable
+private final class Seen {
+    var covered = false
+    @ObservationIgnored var came = 0
+    @ObservationIgnored var went = 0
+    @ObservationIgnored var above = false
+}
+
+private struct Below: View {
+    @Bindable var seen: Seen
+
+    var body: some View {
+        Color.clear
+            .onAppear { seen.came += 1 }
+            .onDisappear { seen.went += 1 }
+            .fullScreenCover(isPresented: $seen.covered) {
+                Color.clear
+                    .onAppear { seen.above = true }
+                    .onDisappear { seen.above = false }
+            }
     }
 }
 
@@ -239,6 +264,90 @@ final class AnswerTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty)
         model.openPicker(spot(model), nil, nil)
         XCTAssertEqual(model.picks.map(\.state), [.open], "the next pick starts without the old notice")
+    }
+
+    func testAPictureForAQuestionThatIsAnsweredGoesNowhere() async throws {
+        for how in ["a tapped choice", "from outside"] {
+            let model = try start()
+            let gate = Gate()
+            let other = Gate()
+            pick(model, 903, [picture(other)])
+            pick(model, 902, [picture(gate)])
+            if how == "from outside" {
+                model.rooms[spot(model).code]?.asks.removeAll { $0.seq == 902 }
+                model.settle(spot(model).code)
+            } else {
+                relay = {}
+                try await model.answer(spot(model).code, seq: 902, text: "One", saidOpen: false)
+            }
+            XCTAssertEqual(model.picks.map(\.seq), [903], how)
+            gate.open()
+            try await quiet()
+            XCTAssertTrue(model.draft(spot(model).code, place).isEmpty, how)
+            other.open()
+            try await until("the other question's picture landed") { model.draft(spot(model).code, place).attached.count == 1 }
+        }
+    }
+
+    func testAPictureOfAQuestionStaysWhileTheChannelIsNotLive() async throws {
+        let model = try start()
+        pick(model, 902, [picture(Gate())])
+        model.rooms[spot(model).code]?.connection = .connecting
+        model.rooms[spot(model).code]?.asks = []
+        model.settle(spot(model).code)
+        XCTAssertEqual(model.picks.map(\.seq), [902])
+    }
+
+    func testOnlyAnotherPlaceEndsAPick() async throws {
+        let model = try start()
+        let here = spot(model)
+        let gate = Gate()
+        model.path = [.place(here)]
+        try await refuse(model, 903, "me")
+        write(model, "")
+        pick(model, nil, [picture(gate)])
+        model.path.append(.tasks(here.code))
+        model.tab = .needs
+        XCTAssertEqual(model.picks.map(\.state), [.loading])
+        XCTAssertEqual(rows(model).count, 1)
+        model.path.append(.place(Spot(code: here.code)))
+        XCTAssertTrue(model.picks.isEmpty)
+        XCTAssertTrue(rows(model).isEmpty, "a cleared answer goes too")
+        gate.open()
+        try await quiet()
+        XCTAssertTrue(model.draft(here.code, place).isEmpty)
+    }
+
+    func testARefusedAnswerComesBackAfterACancelledPicker() async throws {
+        let model = try start()
+        try await refuse(model, 902, "Tuesday")
+        model.openPicker(spot(model), nil, nil)
+        XCTAssertNil(model.comingBack(spot(model)), "not while the picker is open")
+        model.chosen([])
+        XCTAssertTrue(model.picks.isEmpty)
+        XCTAssertEqual(model.comingBack(spot(model))?.body, "Tuesday")
+    }
+
+    func testAViewComesAgainAsOftenAsACoverSentItAway() async throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw XCTSkip("no screen") }
+        let seen = Seen()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Below(seen: seen))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await until("the view is there") { seen.came == 1 }
+        seen.covered = true
+        try await until("the cover is there") { seen.above }
+        try await Task.sleep(for: .seconds(1))
+        let went = seen.went
+        seen.covered = false
+        try await until("the cover is gone") { !seen.above }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(seen.came, went + 1)
+        let note = XCTAttachment(string: "A full-screen cover called onDisappear of the view below it \(went) times.")
+        note.name = "what a cover does"
+        note.lifetime = .keepAlways
+        add(note)
     }
 
     private func unsent() -> Unsent {

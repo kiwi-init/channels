@@ -48,8 +48,7 @@ struct ConversationScreen: View {
 
     private var comesBack: UUID? {
         guard answering == nil, sendingBack == nil, replyTo == nil, !typing else { return nil }
-        guard !model.picks.contains(where: { $0.spot == spot && $0.row == nil && $0.state != .failed }) else { return nil }
-        return model.refused(spot).first?.id
+        return model.comingBack(spot)?.id
     }
 
     var body: some View {
@@ -150,10 +149,7 @@ struct ConversationScreen: View {
                 }
             }
         }
-        .onDisappear {
-            visible = false
-            model.leaveBox(spot)
-        }
+        .onDisappear { visible = false }
         .onChange(of: typing) { _, now in if now { model.stay() } }
         .onChange(of: replyTo?.seq) { _, _ in model.stay() }
         .onChange(of: answering?.seq) { _, _ in model.stay() }
