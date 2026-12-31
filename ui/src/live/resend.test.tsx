@@ -1347,15 +1347,16 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(wired[0]?.cid).not.toBe(id)
   })
 
-  test("when the changed reply can't be saved, the old one doesn't come back after a restart", async () => {
+  test("when the changed reply can't be saved, the draft keeps its id and person rather than losing them with the reply", async () => {
     const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
     expect(await ch.toDraft()).toBeNull()
     const full = spyOn(storage, "setItem").mockImplementation(() => {
       throw new Error("QuotaExceededError")
     })
     spies.push(full)
     keepsReply(box, { seq: 9, from: "jow" })
-    expect(returnedOnDisk()).toEqual([])
+    expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 7 }]])
     expect(replyBack(box)).toBe(9)
   })
 

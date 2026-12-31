@@ -406,7 +406,7 @@ export function keepsReply(key: string, to: Answered | null): void {
   delete plain.replyFrom
   const next = !to ? plain : to.seq > 0 ? { ...plain, replyTo: to.seq } : to.local ? { ...plain, replyId: to.local.id, replyFrom: to.from } : plain
   returned.set(key, next)
-  if (next.same !== undefined && !keepReturned(key, next) && !keepReturned(key, plain)) dropReturned(key)
+  if (next.same !== undefined && !keepReturned(key, next)) keepReturned(key, plain)
 }
 
 export const replyBack = (key: string): number | undefined => returned.get(key)?.replyTo
