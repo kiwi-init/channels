@@ -2,10 +2,11 @@ import * as Effect from "effect/Effect";
 import { connect } from "node:net";
 import { ChannelGone, reason, RelayError, type Channel } from "@kiwi/core/client.ts";
 import { brokenAnswer, standsIn } from "@kiwi/core/client/relay.ts";
+import { knob } from "../knob.ts";
 
 const ONE_TRY_MS = 10_000;
 export const BETWEEN_TRIES_MS = 2_000;
-export const TRIES_FOR_MS = 30_000;
+export const TRIES_FOR_MS = knob("KIWI_RELAY_TRIES_MS", 30_000);
 
 export type Reach = { kind: "there" } | { kind: "away"; why: string };
 

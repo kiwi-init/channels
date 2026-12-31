@@ -20,16 +20,34 @@ afterAll(() => {
 
 const START = (dataDir: string, port = 0) => startRelay({ port, hostname: "127.0.0.1", dataDir });
 
-async function run(relay: string, home: string, ...args: string[]) {
-  const p = spawnOwned(kiwiCmd(args), {
+const SHORT_WAIT = { KIWI_RELAY_TRIES_MS: "1000" };
+
+const spawn = (relay: string, home: string, args: string[], wait: { KIWI_RELAY_TRIES_MS?: string } = SHORT_WAIT) =>
+  spawnOwned(kiwiCmd(args), {
     cwd: home,
-    env: { ...process.env, KIWI_HOME: home, CHANNELS_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1" },
+    env: { ...process.env, KIWI_HOME: home, CHANNELS_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1", ...wait },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
+
+async function run(relay: string, home: string, ...args: string[]) {
+  const p = spawn(relay, home, args);
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return { code: await p.exited, out, err };
+}
+
+async function runUntilItWaits(p: ReturnType<typeof spawn>, then: () => void | Promise<void>) {
+  const out = new Response(p.stdout).text();
+  let err = "";
+  let waits = false;
+  for await (const part of p.stderr) {
+    err += new TextDecoder().decode(part);
+    if (waits || !err.includes("until then nothing is changed")) continue;
+    waits = true;
+    await then();
+  }
+  return { code: await p.exited, out: await out, err };
 }
 
 interface Kept {
@@ -137,13 +155,22 @@ describe("an owner's channel whose relay is gone", () => {
     }
   });
 
-  test("is set aside after 30 s of errors too, says so even when silence follows, and comes back", async () => {
+  test("waits 30 s for the relay by itself, and stays when the relay is back before that", async () => {
+    const before = { config: config(at.home), keys: keys(at.home) };
+    let back: ReturnType<typeof Bun.serve> | undefined;
+    const here = await runUntilItWaits(spawn(at.relay, at.home, [...asOwner, "leave", "--here"], {}), () => {
+      back = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: () => Response.json({ error: "not a member of this channel" }, { status: 403 }) });
+    });
+    await back?.stop(true);
+    expect(here.err).toContain("Trying for 30 s whether it comes back; until then nothing is changed");
+    expect([here.code, here.err]).toEqual([1, expect.stringContaining('still has "away"')]);
+    expect({ config: config(at.home), keys: keys(at.home) }).toEqual(before);
+  });
+
+  test("is set aside after a whole wait of errors too, says so even when silence follows, and comes back", async () => {
     const before = { config: config(at.home), keys: keys(at.home) };
     const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: () => Response.json({ error: "bad gateway", tag: "Internal" }, { status: 502 }) });
-    const leaving = run(at.relay, at.home, ...asOwner, "leave", "--here");
-    await Bun.sleep(15_000);
-    await other.stop(true);
-    const aside = await leaving;
+    const aside = await runUntilItWaits(spawn(at.relay, at.home, [...asOwner, "leave", "--here"]), () => other.stop(true));
     expect(aside.code).toBe(0);
     expect(aside.err).toContain("until then nothing is changed");
     expect(aside.out).toContain(`the relay at ${at.relay} answers with errors (`);
