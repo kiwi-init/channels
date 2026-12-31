@@ -304,20 +304,14 @@ export function formerOf(state: ChannelState, me: string): Person[] {
 
 const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
 
-export function asideReadIn(held: readonly Wire[], writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
-  const known = new Map<string, number>()
-  const readOf = (agent: string): number => {
-    const read = asideSeenAt(seen, agent, asidesFrom, together)
-    const part = shownPart(seen, agent)
-    if (!part || part.upTo <= read) return read
-    return held.some((m) => m.seq > read && m.seq < part.from && writer(m) === agent) ? read : part.upTo
-  }
+export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, together: number, here?: ReadonlySet<number>): (m: Wire) => number | undefined {
   return (m) => {
     const agent = writer(m)
     if (agent === undefined) return undefined
-    const read = known.get(agent) ?? readOf(agent)
-    known.set(agent, read)
-    return read
+    const part = shownPart(seen, agent)
+    const read = asideSeenAt(seen, agent, asidesFrom, together)
+    const shown = part && part.from <= m.seq ? Math.max(read, part.upTo) : read
+    return here?.has(m.seq) ? Math.max(shown, m.seq) : shown
   }
 }
 
@@ -360,13 +354,14 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, held = messages): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, here?: ReadonlySet<number>): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
   const unread = new Map<string, number>()
   const marks = new Map<string, number>()
   const asides = new Map<string, number>()
+  const asideNews = new Set<string>()
   for (const m of messages) {
     const place = state.placeOf.get(m.seq)
     if (place?.kind !== "dm" || !place.with.includes(me) || ignored(state.trust.get(m.seq))) continue
@@ -384,15 +379,17 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
-  const readAt = asideOf && asideReadIn(held, asideOf, seen, asidesFrom, together)
+  const readAt = asideOf && asideReadIn(asideOf, seen, asidesFrom, together, here)
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     const read = readAt?.(m)
     if (!other || read === undefined) continue
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
-    asides.set(other, read)
-    if (m.seq > read) unread.set(other, (unread.get(other) ?? 0) + 1)
+    if (!asideNews.has(other)) asides.set(other, read)
+    if (m.seq <= read) continue
+    asideNews.add(other)
+    unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue

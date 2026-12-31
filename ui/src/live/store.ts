@@ -18,7 +18,6 @@ export interface Run {
   ch: ChannelLink
   state: ChannelState
   messages: readonly Wire[]
-  unbrokenFrom: number
   roster: readonly RosterMember[]
   requests: readonly JoinRequest[]
   send: (body: string, opts: SendOptions) => Promise<number>

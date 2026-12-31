@@ -45,7 +45,19 @@ export function readTogether(room: string, upTo: number): void {
   if (upTo > togetherAt(room)) keep(togetherKey(room), upTo)
 }
 
+const NONE_SHOWN: ReadonlySet<number> = new Set()
+const shown = new Map<string, ReadonlySet<number>>()
+export const shownHere = (room: string): ReadonlySet<number> => shown.get(room) ?? NONE_SHOWN
+
+export function noteShown(room: string, posts: readonly number[]): void {
+  const was = shownHere(room)
+  if (posts.every((seq) => was.has(seq))) return
+  shown.set(room, new Set([...was, ...posts]))
+  for (const l of listeners) l()
+}
+
 export function forgetAsides(room: string): void {
+  shown.delete(room)
   for (const key of [splitKey(room), togetherKey(room)]) {
     known.delete(key)
     try {
@@ -68,4 +80,5 @@ function useKeptAt<T>(room: string, read: (room: string) => T): T {
 }
 
 export const useAsidesFrom = (room: string): number | undefined => useKeptAt(room, asidesFrom)
+export const useShownHere = (room: string): ReadonlySet<number> => useKeptAt(room, shownHere)
 export const useTogetherAt = (room: string): number => useKeptAt(room, togetherAt)

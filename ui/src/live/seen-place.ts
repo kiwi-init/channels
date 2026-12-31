@@ -3,6 +3,7 @@ import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
+import { noteShown } from "~/live/asides-from"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
@@ -56,19 +57,39 @@ function shownNow(seen: Readonly<Record<string, number>>, agent: string, from: n
   return shownMark(joins ? { from: Math.min(was.from, from), upTo: Math.max(was.upTo, upTo) } : { from, upTo })
 }
 
-export function vouchedFor(marks: Readonly<Record<string, number>>, seen: Readonly<Record<string, number>>, first: number): Record<string, number> {
+function unbrokenFrom(messages: readonly Wire[]): number {
+  let from = messages.at(-1)?.seq ?? 0
+  for (const { seq } of [...messages].reverse()) {
+    if (seq < from - 1) break
+    from = seq
+  }
+  return from
+}
+
+export function vouchedFor(marks: Readonly<Record<string, number>>, seen: Readonly<Record<string, number>>, messages: readonly Wire[]): Record<string, number> {
   const general = roomSeenKey(GENERAL_ROOM)
+  const first = unbrokenFrom(messages)
   if (first <= Math.max(seenAt(seen, general), marks[general] ?? 0) + 1) return { ...marks }
   return Object.fromEntries(
     Object.entries(marks).flatMap(([key, upTo]) => {
       const agent = asideOfKey(key)
       if (agent === undefined) return [[key, upTo]]
-      return [[shownKey(agent), shownNow(seen, agent, Math.min(first, upTo), upTo)]]
+      return upTo < first ? [] : [[shownKey(agent), shownNow(seen, agent, first, upTo)]]
     })
   )
 }
 
-export const markRead = (room: string, marks: Readonly<Record<string, number>>, first: number): void => markSeenIn(room, vouchedFor(marks, seenIn(room), first))
+export const markRead = (room: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void => markSeenIn(room, vouchedFor(marks, seenIn(room), messages))
+
+export function readPlace(room: string, state: ChannelState, where: Where, me: string, upTo: number, messages: readonly Wire[], writer?: AsideOf): void {
+  const agent = writer && agentIn(state, where)
+  if (agent !== undefined)
+    noteShown(
+      room,
+      messages.flatMap((m) => (writer?.(m) === agent ? [m.seq] : []))
+    )
+  markRead(room, marksOf(state, where, me, upTo, writer && { messages, seen: seenIn(room), writer }), messages)
+}
 
 export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {
   const marks: Record<string, number> = {}
