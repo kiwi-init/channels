@@ -1,6 +1,6 @@
 use crate::store::Store;
-use serde_json::json;
-use std::collections::HashMap;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 const NOTES: &str = "waiting-wakes";
 
@@ -16,6 +16,7 @@ struct Wait {
 pub(crate) struct Waits {
     seats: Option<HashMap<Seat, Wait>>,
     clock: Clock,
+    closed_panes: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -47,10 +48,27 @@ fn key_of(seat: &Seat) -> String {
     json!(seat).to_string()
 }
 
+fn pane_of(record: &Value) -> String {
+    let tmux = &record["tmux"];
+    let server = &tmux["where"]["server"];
+    let (pid, started) = (&record["pid"], &record["started"]);
+    json!([tmux["socket"], tmux["pane"], server, pid, started]).to_string()
+}
+
 impl Store {
+    pub(crate) fn note_closed(&self, record: &Value) {
+        let mut held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
+        held.closed_panes.insert(pane_of(record));
+    }
+
+    pub(crate) fn is_closed(&self, record: &Value) -> bool {
+        let held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
+        held.closed_panes.contains(&pane_of(record))
+    }
+
     fn waiting<T>(&self, f: impl FnOnce(&mut HashMap<Seat, Wait>, &mut Clock) -> T) -> T {
         let mut held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
-        let Waits { seats, clock } = &mut *held;
+        let Waits { seats, clock, .. } = &mut *held;
         let seats = seats.get_or_insert_with(|| {
             self.doc_keys(NOTES)
                 .unwrap_or_default()

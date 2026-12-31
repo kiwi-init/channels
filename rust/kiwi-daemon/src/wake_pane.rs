@@ -296,9 +296,17 @@ pub fn paste_shown(before: &str, now: &str, prompt: &str, harness: Option<WakeHa
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    GiveUp,
+    Again,
+    PaneGone,
+    Unanswered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Untyped {
     pub why: String,
-    pub retry: bool,
+    pub next: Next,
 }
 
 pub type Typed = Result<(), Untyped>;
@@ -306,19 +314,36 @@ pub type Typed = Result<(), Untyped>;
 pub(crate) fn untyped(why: impl Into<String>, retry: bool) -> Typed {
     Err(Untyped {
         why: why.into(),
-        retry,
+        next: if retry { Next::Again } else { Next::GiveUp },
     })
 }
 
-fn gone() -> Typed {
-    untyped(PromptState::Gone.why(), false)
+pub(crate) fn gone() -> Typed {
+    Err(Untyped {
+        why: PromptState::Gone.why().into(),
+        next: Next::PaneGone,
+    })
+}
+
+pub(crate) fn unanswered() -> Typed {
+    Err(Untyped {
+        why: "tmux didn't answer about its pane".into(),
+        next: Next::Unanswered,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Server {
+    Holds(String),
+    NoPane,
+    Unanswered,
 }
 
 pub(crate) trait Pane: Sync {
     fn screen(&self) -> impl Future<Output = Option<String>> + Send;
     fn paste(&self, text: &str) -> impl Future<Output = bool> + Send;
     fn enter(&self) -> impl Future<Output = bool> + Send;
-    fn server(&self) -> impl Future<Output = Option<String>> + Send;
+    fn server(&self) -> impl Future<Output = Server> + Send;
     fn process_gone(&self) -> impl Future<Output = bool> + Send;
 }
 
@@ -335,8 +360,12 @@ pub const WAITS: Waits = Waits {
     poll: Duration::from_millis(100),
 };
 
-async fn still_own<P: Pane>(pane: &P, server: &str) -> bool {
-    pane.server().await.as_deref() == Some(server) && !pane.process_gone().await
+async fn still_own<P: Pane>(pane: &P, server: &str) -> Typed {
+    match pane.server().await {
+        Server::Unanswered => unanswered(),
+        Server::Holds(now) if now == server && !pane.process_gone().await => Ok(()),
+        Server::Holds(_) | Server::NoPane => gone(),
+    }
 }
 
 async fn paste_landed<P: Pane>(
@@ -378,18 +407,17 @@ pub(crate) async fn type_seat_pane<P: Pane>(
         .get("harness")
         .and_then(Value::as_str)
         .and_then(WakeHarness::parse);
-    if !still_own(pane, server).await {
-        return gone();
-    }
+    still_own(pane, server).await?;
     let before = pane.screen().await;
     tokio::time::sleep(waits.still).await;
     let ready = pane.screen().await;
-    if !still_own(pane, server).await {
-        return gone();
-    }
+    still_own(pane, server).await?;
     let state = prompt_state(before.as_deref(), ready.as_deref(), harness);
+    if state == PromptState::Gone {
+        return unanswered();
+    }
     if state != PromptState::Ready {
-        return untyped(state.why(), state != PromptState::Gone);
+        return untyped(state.why(), true);
     }
     if !pane.paste(prompt).await {
         return untyped("tmux didn't type into its pane", true);
@@ -402,9 +430,7 @@ pub(crate) async fn type_seat_pane<P: Pane>(
         waits,
     )
     .await;
-    if !still_own(pane, server).await {
-        return gone();
-    }
+    still_own(pane, server).await?;
     if pane.enter().await {
         Ok(())
     } else {
@@ -481,13 +507,22 @@ impl Pane for TmuxPane {
             .is_some()
     }
 
-    async fn server(&self) -> Option<String> {
+    async fn server(&self) -> Server {
         let format = "#{pane_id}\t#{start_time}";
         let said = self
             .tmux(&["display-message", "-p", "-t", &self.pane, format])
-            .await?;
-        let (id, server) = said.trim_end_matches(['\r', '\n']).split_once('\t')?;
-        (id == self.pane).then(|| server.to_owned())
+            .await;
+        let Some(said) = said else {
+            return match no_server(&self.socket) {
+                true => Server::NoPane,
+                false => Server::Unanswered,
+            };
+        };
+        match said.trim_end_matches(['\r', '\n']).split_once('\t') {
+            Some((id, server)) if id == self.pane => Server::Holds(server.to_owned()),
+            Some(_) => Server::NoPane,
+            None => Server::Unanswered,
+        }
     }
 
     async fn process_gone(&self) -> bool {
@@ -499,6 +534,18 @@ impl Pane for TmuxPane {
             .await
             .unwrap_or(true)
     }
+}
+
+#[cfg(unix)]
+fn no_server(socket: &str) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    std::os::unix::net::UnixStream::connect(socket)
+        .is_err_and(|e| matches!(e.kind(), ConnectionRefused | NotFound))
+}
+
+#[cfg(not(unix))]
+fn no_server(_socket: &str) -> bool {
+    false
 }
 
 fn process_gone(procs: &dyn Procs, pid: u32, started: Option<&str>) -> bool {
@@ -700,7 +747,7 @@ mod tests {
     #[derive(Default)]
     struct St {
         screens: VecDeque<Option<String>>,
-        server: Option<String>,
+        server: Option<Server>,
         gone: bool,
         gone_after_paste: bool,
         did: Vec<String>,
@@ -712,7 +759,7 @@ mod tests {
         fn showing(screens: &[Option<String>]) -> FakePane {
             FakePane(Mutex::new(St {
                 screens: screens.iter().cloned().collect(),
-                server: Some("17".into()),
+                server: Some(Server::Holds("17".into())),
                 ..St::default()
             }))
         }
@@ -743,8 +790,9 @@ mod tests {
             self.0.lock().unwrap().did.push("Enter".into());
             true
         }
-        async fn server(&self) -> Option<String> {
-            self.0.lock().unwrap().server.clone()
+        async fn server(&self) -> Server {
+            let st = self.0.lock().unwrap();
+            st.server.clone().unwrap_or(Server::Unanswered)
         }
         async fn process_gone(&self) -> bool {
             self.0.lock().unwrap().gone
@@ -768,28 +816,26 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_pane_that_isnt_at_an_empty_prompt_is_never_typed_into() {
         let shot = |name| Some(screen("agy", name));
-        for (screens, why, retry) in [
-            (vec![shot("busy")], "it's in the middle of a turn", true),
+        let not = |why: &str| untyped(why, true);
+        for (screens, want) in [
+            (vec![shot("busy")], not("it's in the middle of a turn")),
             (
                 vec![shot("trust")],
-                "it's asking a question on its screen",
-                true,
+                not("it's asking a question on its screen"),
             ),
             (
                 vec![shot("draft")],
-                "someone has started typing at its prompt",
-                true,
+                not("someone has started typing at its prompt"),
             ),
             (
                 vec![shot("busy"), shot("idle")],
-                "its screen is still changing",
-                true,
+                not("its screen is still changing"),
             ),
-            (vec![None], "its tmux pane is gone", false),
+            (vec![None], unanswered()),
         ] {
             let pane = FakePane::showing(&screens);
             let said = type_seat_pane(&pane, &agy_seat(), PROMPT, QUICK).await;
-            assert_eq!(said, untyped(why, retry));
+            assert_eq!(said, want);
             assert!(pane.did().is_empty());
         }
     }
@@ -798,10 +844,19 @@ mod tests {
     async fn a_pane_that_is_no_longer_the_seats_gets_no_text_and_no_enter() {
         let idle = || FakePane::showing(&[Some(screen("agy", "idle"))]);
         let other_server = idle();
-        other_server.0.lock().unwrap().server = Some("99".into());
+        other_server.0.lock().unwrap().server = Some(Server::Holds("99".into()));
+        let closed = idle();
+        closed.0.lock().unwrap().server = Some(Server::NoPane);
+        let silent = idle();
+        silent.0.lock().unwrap().server = None;
+        assert_eq!(
+            type_seat_pane(&silent, &agy_seat(), PROMPT, QUICK).await,
+            unanswered()
+        );
+        assert!(silent.did().is_empty());
         let exited = idle();
         exited.0.lock().unwrap().gone = true;
-        for pane in [other_server, exited] {
+        for pane in [other_server, closed, exited] {
             assert_eq!(
                 type_seat_pane(&pane, &agy_seat(), PROMPT, QUICK).await,
                 gone()
@@ -820,7 +875,7 @@ mod tests {
         let said = type_seat_pane(&older, &record, PROMPT, QUICK).await;
         let why = said.unwrap_err();
         assert!(why.why.contains("older Kiwi") && why.why.contains("rejoin"));
-        assert!(!why.retry);
+        assert_eq!(why.next, Next::GiveUp);
         assert!(older.did().is_empty());
     }
 
@@ -897,7 +952,17 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             read = std::fs::read_to_string(&got);
         }
+        let more = ["-S", &socket, "new-window", "-d", "-P", "-F", "#{pane_id}"];
+        let second = tmux(&[&more[..], &["sleep 30"]].concat()).unwrap();
+        let mut other = record.clone();
+        other["tmux"]["pane"] = json!(second);
+        let _ = tmux(&["-S", &socket, "kill-pane", "-t", &second]);
+        let after_close = type_in(&Env::new(), &other, PROMPT).await;
+        let broken = [("KIWI_TMUX".to_owned(), "/nonexistent/tmux".to_owned())].into();
+        let not_asked = type_in(&broken, &record, PROMPT).await;
         let _ = tmux(&["-S", &socket, "kill-server"]);
+        assert_eq!(after_close, gone());
+        assert_eq!(not_asked, unanswered());
         assert_eq!(said, Ok(()));
         assert_eq!(read.unwrap(), PROMPT);
         assert_eq!(type_in(&Env::new(), &record, PROMPT).await, gone());
