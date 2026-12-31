@@ -230,6 +230,7 @@ function keepsLine({ state, savedPlaces }: Run, m: Message, walked: string | und
 interface Pressed {
   at: number
   text: string | null
+  held: number
 }
 
 const pressed = new Map<string, Pressed>()
@@ -239,6 +240,17 @@ function wordsNow(state: Run["state"], key: string, seq: number): string | null 
   const theirs = state.edits.get(seq)
   if (state.deleted.has(seq) || !mine || mine.text === null) return null
   return theirs && theirs.seq > mine.at ? theirs.body : mine.text
+}
+
+function press(key: string, at: number, text: string | null): () => void {
+  const was = pressed.get(key)
+  const last = was && was.at >= at ? was : { at, text }
+  pressed.set(key, { ...last, held: (was?.held ?? 0) + 1 })
+  return () => {
+    const now = pressed.get(key)
+    if (now && now.held > 1) pressed.set(key, { ...now, held: now.held - 1 })
+    else pressed.delete(key)
+  }
 }
 
 export async function change(code: string, seq: number, text: string | null): Promise<void> {
@@ -253,7 +265,7 @@ export async function change(code: string, seq: number, text: string | null): Pr
   if (!original.block) return
   const { block } = original
   const key = `${code}\n${seq}`
-  if ((pressed.get(key)?.at ?? 0) < at) pressed.set(key, { at, text: text === null ? null : text.trim() })
+  const over = press(key, at, text === null ? null : text.trim())
   const now = (): Run => openedRun(code) ?? run
   await followDocChange({
     chat: `${code}\n${block.th}`,
@@ -266,6 +278,7 @@ export async function change(code: string, seq: number, text: string | null): Pr
         block,
         () => (keepsLine(now(), original, room) ? wordsNow(now().state, key, seq) : null)
       ),
+    over,
   })
 }
 

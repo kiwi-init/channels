@@ -443,7 +443,7 @@ export interface LiveDocTimes {
   linger: number
 }
 
-export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "never"; arrival: Arrived; isFinal: boolean; doc: Y.Doc }
+export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "refused"; isFinal: boolean } | { kind: "never"; arrival: Arrived; isFinal: boolean; doc: Y.Doc }
 
 export const NOT_YET = Symbol("not-yet")
 
@@ -479,7 +479,9 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       running = true
       try {
         const changed = run(live.doc, live.arrival)
-        if (changed !== NOT_YET) finish({ kind: "ran", changed })
+        if (changed === NOT_YET) return
+        const isTooOld = writerFloor(live.doc) > DOC_LEVEL
+        finish(changed && (failed || isTooOld) ? { kind: "refused", isFinal: isFinal || isTooOld } : { kind: "ran", changed })
       } finally {
         running = false
       }

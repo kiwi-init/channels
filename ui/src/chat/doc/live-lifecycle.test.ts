@@ -68,6 +68,7 @@ let destroys = 0
 let offs = 0
 let mutations = 0
 let mutationResult: boolean | "throw" = true
+let whileWriting = (): void => {}
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 10; i++) await Promise.resolve()
@@ -90,6 +91,7 @@ beforeEach(() => {
   offs = 0
   mutations = 0
   mutationResult = true
+  whileWriting = () => {}
   const destroy = LiveDoc.prototype.destroy
   const whenReady = LiveDoc.prototype.whenReady
   spies.push(
@@ -110,6 +112,7 @@ beforeEach(() => {
     spies.push(
       spyOn(blocks, name).mockImplementation(() => {
         mutations++
+        whileWriting()
         if (mutationResult === "throw") throw new Error("change failed")
         return mutationResult
       })
@@ -123,6 +126,18 @@ afterEach(() => {
 
 for (const caller of callers)
   describe(`${caller.name}: the LiveDoc lifecycle (#2422)`, () => {
+    test("a document that refuses the change while it is written answers false at once, and nothing lingers", async () => {
+      const o = opener()
+      whileWriting = () => o.emit({ _tag: "Failed", error: { kind: "other", message: "restart", tag: "old-writer" } })
+      const t = track(caller.start(o))
+      await flush()
+      o.emit({ _tag: "Ready" })
+      await flush()
+      expect(t.state).toBe(false)
+      jest.advanceTimersByTime(60_000)
+      expect([mutations, offs, destroys]).toEqual([1, 1, 1])
+    })
+
     test("ready then a change: settles true at once, unsubscribes, and destroys exactly once at the 5 s linger", async () => {
       const o = opener()
       const t = track(caller.start(o))

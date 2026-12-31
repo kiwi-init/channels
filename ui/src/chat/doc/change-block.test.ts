@@ -3,6 +3,7 @@ import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
 import { agentBlock } from "@kiwi/core/doc/agent.ts"
 import { blocksOf } from "@kiwi/core/doc/blocks.ts"
+import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
@@ -271,5 +272,55 @@ describe("a document that can't be opened (#3789)", () => {
       return pipe
     }
     expect(await changeBlock(open, MAIN, { th: "th1", id: "b" }, () => null, QUICK)).toBe(end)
+  })
+})
+
+describe("a document a newer Channels writes in (#3789)", () => {
+  const gated = (doc: Y.Doc, refused: string[], tell: (say: () => void) => void) => (_thread: string, _th: string, on: (e: DocEvent) => void) =>
+    pipeDoc(
+      doc,
+      new Awareness(doc),
+      on,
+      Promise.resolve(),
+      {
+        level: DOC_LEVEL,
+        refused: () => {
+          refused.push("refused")
+          tell(() => on({ _tag: "Failed", error: { kind: "other", message: "restart", tag: "old-writer" } }))
+        },
+      },
+      { whole: Promise.resolve(), unreadable: new Promise<void>(() => {}), patienceMs: 5 }
+    )
+
+  test.each([
+    ["an edit refused while it is written", "new words", (say: () => void) => say()],
+    ["a deletion refused while it is written", null, (say: () => void) => say()],
+    ["an edit whose refusal comes back later", "new words", (say: () => void) => void setTimeout(say, 5)],
+    ["a deletion whose refusal comes back later", null, (say: () => void) => void setTimeout(say, 5)],
+  ] as const)("%s says so and can't be helped by trying again", async (_, text, tell) => {
+    const doc = new Y.Doc()
+    const id = said(doc, "old words")
+    raiseWriterFloor(doc, DOC_LEVEL + 1)
+    const refused: string[] = []
+    expect(await changeBlock(gated(doc, refused, tell), MAIN, { th: "th1", id }, () => text, SHORT)).toBe("stuck")
+    expect(refused).toEqual(["refused"])
+    expect(texts(doc)).toEqual(["old words"])
+  })
+
+  test("a line that isn't in it any more needs no word", async () => {
+    const doc = new Y.Doc()
+    said(doc, "somebody else's")
+    raiseWriterFloor(doc, DOC_LEVEL + 1)
+    const refused: string[] = []
+    expect(
+      await changeBlock(
+        gated(doc, refused, (say) => say()),
+        MAIN,
+        { th: "th1", id: "gone" },
+        () => null,
+        SHORT
+      )
+    ).toBe("done")
+    expect(refused).toEqual([])
   })
 })

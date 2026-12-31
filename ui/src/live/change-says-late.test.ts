@@ -95,6 +95,14 @@ const event = (seq: number, ev: object): void => {
 let whole: Promise<void>
 let unreadable: Promise<void>
 
+const opensAnew = (): void => {
+  let toWhole = (): void => {}
+  let toUnreadable = (): void => {}
+  whole = new Promise<void>((done) => (toWhole = done))
+  unreadable = new Promise<void>((done) => (toUnreadable = done))
+  arrive = { whole: toWhole, unreadable: toUnreadable }
+}
+
 beforeEach(() => {
   jest.useFakeTimers()
   said = []
@@ -113,11 +121,7 @@ beforeEach(() => {
   })
   host = new Y.Doc()
   const lines = ["old words", "other words"].map((text) => say(host, text))
-  let toWhole = (): void => {}
-  let toUnreadable = (): void => {}
-  whole = new Promise<void>((done) => (toWhole = done))
-  unreadable = new Promise<void>((done) => (toUnreadable = done))
-  arrive = { whole: toWhole, unreadable: toUnreadable }
+  opensAnew()
   messages = lines.map((id, i) => ({ v: 1, id: `m${i + 1}`, seq: i + 1, from: "jow", pk: "pk-jow", sigOk: true, ts: 1000, kind: "msg", body: texts()[i], block: { th: "th1", id } }) as Wire)
   shown()
 })
@@ -289,6 +293,51 @@ test("a notice the person closed isn't counted again", async () => {
   actions.editMessage("c", 2, "new words")
   await passes(16_000)
   expect(notices().at(-1)).toEqual([notEdited(), again()])
+})
+
+test("Try again repeats what it can help, and what it can't help stays in the notice", async () => {
+  host = new Y.Doc()
+  arrive.unreadable()
+  actions.deleteMessage("c", 1)
+  await passes(16_000)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
+  opensAnew()
+  host = new Y.Doc()
+  newBlockWithId(host, messages[1]!.block!.id, "other words")
+  actions.editMessage("c", 2, "new words")
+  await passes(16_000)
+  const two = [t("live.rare.doc.not.changed", { count: 2 }), again()]
+  expect(notices().at(-1)).toEqual(two)
+  said.at(-1)!.action!.run!()
+  await passes(16_000)
+  expect(notices().at(-1)).toEqual(two)
+  arrive.whole()
+  said.at(-1)!.action!.run!()
+  await passes(100)
+  expect(texts()).toEqual(["new words"])
+  expect(notices().at(-1)).toEqual([notDeleted(), undefined])
+  expect([said.length, over]).toEqual([4, 0])
+})
+
+test("an older edit that still waits when the newer one has landed doesn't take the line out", async () => {
+  const slow = new Y.Doc()
+  const landed = host
+  host = slow
+  actions.editMessage("c", 1, "second words")
+  await passes(1_000)
+  const slowArrives = arrive
+  opensAnew()
+  host = landed
+  arrive.whole()
+  actions.editMessage("c", 1, "third words")
+  await passes(100)
+  expect(texts()).toEqual(["third words", "other words"])
+  Y.applyUpdate(slow, Y.encodeStateAsUpdate(landed))
+  slowArrives.whole()
+  await passes(100)
+  expect(blocksOf(slow).map((b) => b.text)).toEqual(["third words", "other words"])
+  await passes(60_000)
+  expect(said).toEqual([])
 })
 
 test("a change that reaches the document says nothing", async () => {

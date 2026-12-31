@@ -8,6 +8,7 @@ export interface DocChange {
   id: string
   isGone: () => boolean
   start: () => Promise<BlockChange>
+  over: () => void
 }
 
 interface Late {
@@ -24,15 +25,21 @@ async function settle(change: DocChange): Promise<boolean> {
   const turn = Symbol(id)
   newest.set(id, turn)
   const end = await change.start()
-  if (newest.get(id) !== turn) return false
+  if (newest.get(id) !== turn) {
+    change.over()
+    return false
+  }
   newest.delete(id)
   const open = late.get(chat) ?? new Map<string, Late>()
-  const was = open.delete(id)
+  const was = open.get(id)
+  open.delete(id)
+  was?.change.over()
   const isOpen = end === "late" || end === "stuck"
   if (isOpen) open.set(id, { change, helps: end === "late" })
+  else change.over()
   if (open.size) late.set(chat, open)
   else late.delete(chat)
-  return was || isOpen
+  return was !== undefined || isOpen
 }
 
 function wordsFor(open: readonly Late[]): string {
@@ -40,10 +47,19 @@ function wordsFor(open: readonly Late[]): string {
   return t(open[0]?.change.isGone() ? "live.rare.doc.not.deleted" : "live.rare.doc.not.edited")
 }
 
-async function tryAgain(chat: string): Promise<void> {
+function forget(chat: string): void {
   const open = late.get(chat)
   late.delete(chat)
-  await Promise.all([...(open?.values() ?? [])].filter((l) => l.helps).map((l) => settle(l.change)))
+  for (const { change } of open?.values() ?? []) change.over()
+}
+
+async function tryAgain(chat: string): Promise<void> {
+  const open = late.get(chat)
+  if (!open) return
+  const again = [...open.values()].filter((l) => l.helps).map((l) => l.change)
+  for (const { id } of again) open.delete(id)
+  if (!open.size) late.delete(chat)
+  await Promise.all(again.map(settle))
   if (late.has(chat)) show(chat)
 }
 
@@ -56,7 +72,7 @@ function show(chat: string): void {
       showing.set(chat, over)
       return () => void (showing.get(chat) === over && showing.delete(chat))
     },
-    closed: () => void late.delete(chat),
+    closed: () => forget(chat),
   }
   announce(wordsFor(open), "error", open.some((l) => l.helps) ? { label: t("live.rare.doc.again"), run: () => void tryAgain(chat), lasts } : { lasts })
 }

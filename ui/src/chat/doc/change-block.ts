@@ -30,6 +30,7 @@ export async function changeBlock(open: OpenThreadDoc, docs: ReadonlyMap<string,
       }
     )
     if (end.kind === "ran") return "done"
+    if (end.kind === "refused") return end.isFinal ? "stuck" : "late"
     if (end.isFinal || end.arrival === "unreadable") return "stuck"
     return end.arrival === "whole" && !blocksOf(end.doc).some((b) => b.id === block.id) ? "done" : "late"
   } catch {
