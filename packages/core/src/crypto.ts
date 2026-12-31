@@ -109,18 +109,49 @@ export async function seal(key: string, roomId: string, payload: object, opts: {
   return { iv: b64url(iv), ct: b64url(new Uint8Array(ct)) };
 }
 
-/** Decrypt an envelope to its JSON payload, or null if it isn't valid for this channel. */
-export async function open(key: string, roomId: string, iv: string, ct: string): Promise<unknown> {
-  return (await openSent(key, roomId, iv, ct))?.payload ?? null;
+export const MAX_DEPTH = 127;
+
+function tooDeep(text: string, levels: number): boolean {
+  if (text.length < 2 * levels) return false;
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (quoted) {
+      if (c === 92) i++;
+      else if (c === 34) quoted = false;
+    } else if (c === 34) quoted = true;
+    else if (c === 91 || c === 123) {
+      if (++depth > levels) return true;
+    } else if (c === 93 || c === 125) depth--;
+  }
+  return false;
 }
 
-export async function openSent(key: string, roomId: string, iv: string, ct: string): Promise<{ payload: unknown } | null> {
+function readSent(bytes: Uint8Array, levels: number): { payload: unknown } | null {
+  const text = dec.decode(bytes);
+  const deep = tooDeep(text, levels);
+  try {
+    const payload: unknown = JSON.parse(text);
+    return { payload: deep ? null : payload };
+  } catch (err) {
+    // Text that is no JSON was never a message, but one that is only too deep for this parser is a refused one.
+    return deep && err instanceof RangeError ? { payload: null } : null;
+  }
+}
+
+/** Decrypt an envelope to its JSON payload, or null if it isn't valid for this channel. */
+export async function open(key: string, roomId: string, iv: string, ct: string, levels = MAX_DEPTH): Promise<unknown> {
+  return (await openSent(key, roomId, iv, ct, levels))?.payload ?? null;
+}
+
+export async function openSent(key: string, roomId: string, iv: string, ct: string, levels = MAX_DEPTH): Promise<{ payload: unknown } | null> {
   try {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv), additionalData: enc.encode(roomId) }, await aesKey(key), fromB64url(ct));
     const bytes = new Uint8Array(pt);
-    if (bytes[0] !== PACKED) return { payload: JSON.parse(dec.decode(bytes)) };
+    if (bytes[0] !== PACKED) return readSent(bytes, levels);
     const plain = await inflate(bytes.subarray(1));
-    return plain ? { payload: JSON.parse(dec.decode(plain)) } : null;
+    return plain && readSent(plain, levels);
   } catch {
     return null;
   }
