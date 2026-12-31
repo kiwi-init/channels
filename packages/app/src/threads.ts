@@ -67,6 +67,37 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   for (const l of seenListeners) l();
 }
 
+const sentKey = (room: string) => `mc.places-sent.${room}`;
+const sentCache = new Map<string, string>();
+
+function printOf(marks: Readonly<Record<string, number>>): string {
+  const text = JSON.stringify(marks);
+  let sum = 0;
+  for (let i = 0; i < text.length; i++) sum = (Math.imul(sum, 31) + text.charCodeAt(i)) | 0;
+  return `${text.length}:${sum}`;
+}
+
+export function isSent(room: string, marks: Readonly<Record<string, number>>): boolean {
+  if (!Object.keys(marks).length) return true;
+  let sent = sentCache.get(room);
+  try {
+    sent ??= localStorage.getItem(sentKey(room)) ?? undefined;
+  } catch {
+    // Without storage, what was sent is known until the page reloads.
+  }
+  return sent === printOf(marks);
+}
+
+export function noteSent(room: string, marks: Readonly<Record<string, number>>): void {
+  const print = printOf(marks);
+  sentCache.set(room, print);
+  try {
+    localStorage.setItem(sentKey(room), print);
+  } catch {
+    // Not kept: after a restart these marks are sent once more.
+  }
+}
+
 export const READ_FLOOR = "floor";
 export const asideKey = (agent: string): string => `aside:${agent}`;
 const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
@@ -112,10 +143,12 @@ export function roomsFrom(room: string): number {
 export function forgetSeen(room: string): void {
   seenCache.delete(room);
   roomsFromCache.delete(room);
+  sentCache.delete(room);
   dropWrite(seenKey(room));
   try {
     localStorage.removeItem(seenKey(room));
     localStorage.removeItem(roomsFromKey(room));
+    localStorage.removeItem(sentKey(room));
   } catch {
     // Without storage there is nothing on the disk to forget.
   }
