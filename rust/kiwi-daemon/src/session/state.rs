@@ -1034,7 +1034,8 @@ impl Session {
             return None;
         }
         let pool = self.pool.clone();
-        let _one = pool.turns.trims.lock().await;
+        let one = tokio::time::timeout(WAITS, pool.turns.trims.lock()).await;
+        let _one = one.ok()?;
         let above: Vec<Message> = above.cloned().collect();
         let sealed_at = messages
             .iter()
@@ -1579,7 +1580,7 @@ pub(crate) mod tests {
         server.abort();
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(start_paused = true)]
     async fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
         let id = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
@@ -1605,12 +1606,18 @@ pub(crate) mod tests {
         let _ = trims.await;
 
         let another = pool.turns.trims.lock().await;
-        let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
-        let soon = Duration::from_millis(300);
-        let early = tokio::time::timeout(soon, trims.as_mut()).await;
-        assert!(early.is_err(), "it didn't wait for the other");
+        let began = tokio::time::Instant::now();
+        let trimmed = crew[1].trim(&store, &log, &nobody, 0, 5_000).await;
+        assert!(trimmed.is_none());
+        assert_eq!(began.elapsed(), WAITS);
         drop(another);
-        let _ = trims.await;
+        let began = tokio::time::Instant::now();
+        let trims = crew[1].trim(&store, &log, &nobody, 0, 5_000);
+        let _ = tokio::join!(trims, async {
+            tokio::task::yield_now().await;
+            assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
+        });
+        assert_eq!(began.elapsed(), Duration::ZERO);
     }
 
     #[tokio::test]
@@ -1669,6 +1676,22 @@ pub(crate) mod tests {
         (relay, asked, server)
     }
 
+    async fn hears_from_start(asked: &Mutex<Vec<String>>, wanted: usize) -> usize {
+        let heard = || {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|a| a.contains("since=0&")).count()
+        };
+        let mut looks = 0;
+        while heard() < wanted && looks < 1_000 {
+            looks += 1;
+            let moment = || std::thread::sleep(Duration::from_millis(5));
+            tokio::task::spawn_blocking(moment).await.unwrap();
+        }
+        let heard = heard();
+        asked.lock().unwrap().clear();
+        heard
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_silent_relay_costs_everybody_one_wait_at_most() {
         let id = kiwi_proto::Identity::generate("wren");
@@ -1677,16 +1700,12 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
         keep_older_base(&store);
-        let from_start = || {
-            let asked = std::mem::take(&mut *asked.lock().unwrap());
-            asked.iter().filter(|a| a.contains("since=0&")).count()
-        };
 
         let mut single = crew(&id, &key, relay.clone(), dir.path());
         let began = tokio::time::Instant::now();
         let _ = single[0].state(&store, 5_000).await;
         let alone = began.elapsed().as_secs();
-        assert_eq!(from_start(), 1);
+        assert_eq!(hears_from_start(&asked, 1).await, 1);
 
         let mut crew = crew(&id, &key, relay, dir.path());
         let [first, wakes, wakes_too, writes, comes_late] = &mut crew[..] else {
@@ -1714,7 +1733,7 @@ pub(crate) mod tests {
         let without_its_own = alone - 30;
         let wrote = (alone + 5, without_its_own + 2);
         assert_eq!(ends, (cut_off, went_on, went_on, wrote.0, wrote.1));
-        assert_eq!(from_start(), 2);
+        assert_eq!(hears_from_start(&asked, 2).await, 2);
         server.abort();
     }
 
