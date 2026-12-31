@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { detectModel } from "../src/card.ts";
 import { harnessActivity, harnessModel } from "../src/harness.ts";
 import { processStart } from "../src/pid.ts";
-import { cleanActivity } from "@kiwi/core/protocol.ts";
+import { cleanActivity } from "@kiwi/core/activity.ts";
 import { cleanCard } from "@kiwi/core/protocol-checks.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "kiwi-harness-"));

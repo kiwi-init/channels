@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanActivity } from "@kiwi/core/protocol.ts";
+import { cleanActivity } from "@kiwi/core/activity.ts";
 import { cleanCard } from "@kiwi/core/protocol-checks.ts";
 import { inlineText } from "@kiwi/core/names.ts";
 import * as base from "./fixtures/text-sanitizers.ts";

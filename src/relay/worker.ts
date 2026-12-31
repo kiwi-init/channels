@@ -7,7 +7,8 @@
 
 import { DurableObject } from "cloudflare:workers";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, CLOSE_UPDATE, GONE_WORDS, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
+import { GONE_WORDS } from "@kiwi/core/gone.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, CLOSE_UPDATE, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { MUX_PATH, muxSession, refusedCode, type DialRoom } from "./mux.ts";
 import { NotFound, Refused, TooMany, UpdateRequired } from "./failures.ts";
 import { githubHumanAuth, Human, NO_ONE, type HumanAuth } from "./human.ts";

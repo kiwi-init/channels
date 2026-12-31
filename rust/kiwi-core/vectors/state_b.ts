@@ -20,7 +20,6 @@ import {
   addRelease,
   applyGithub,
   dropRelease,
-  githubNews,
   linkSafe,
   prChecks,
   prKey,
@@ -33,6 +32,7 @@ import {
   succeededBy,
   type GithubState,
 } from "../../../packages/core/src/state/github.ts";
+import { githubNews } from "../../../packages/core/src/state/github-news.ts";
 import { handoverCheckpointRefusal, leadCheckpointKeyRefusal } from "../../../packages/core/src/state/lead.ts";
 import { free, leftAt, nextIn, placeIn, settle, take } from "../../../packages/core/src/state/leases.ts";
 import { bareAt, memberNamed, readsAsHandle } from "../../../packages/core/src/state/mentions.ts";

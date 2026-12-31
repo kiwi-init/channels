@@ -4,7 +4,7 @@ import { generateIdentity, sign, verify } from "@kiwi/core/identity.ts";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold } from "@kiwi/core/state.ts";
 import { checkedUpTo, issuesToPost, linksToPost, tasksToClose } from "./review-checks.ts";
-import { closeFromGithub } from "./task-actions.ts";
+import { closeFromGithub } from "./review-chores.ts";
 
 describe("posting review checks from the owner's app", () => {
   test("with Write to GitHub on, a PR on branch T<n>-… is linked back once, and not on the first look", async () => {

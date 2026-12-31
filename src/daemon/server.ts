@@ -2,7 +2,8 @@ import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "
 import { getRandomValues, timingSafeEqual } from "node:crypto";
 import type { Socket } from "bun";
 import type { Channel, PresenceFields, Probe } from "@kiwi/core/client.ts";
-import { AFTER_SKEW_MS, cleanActivity, KEEP_MAX, type Activity, type Message } from "@kiwi/core/protocol.ts";
+import { cleanActivity } from "@kiwi/core/activity.ts";
+import { AFTER_SKEW_MS, KEEP_MAX, type Activity, type Message } from "@kiwi/core/protocol.ts";
 import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdentity, saveAccess, updateConfig, writePrivate, type Config } from "../config.ts";
 import { readCursor } from "../config/cursors.ts";
 import { savedIdentityKey } from "../config/identities.ts";
