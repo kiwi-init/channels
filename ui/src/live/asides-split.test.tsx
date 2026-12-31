@@ -350,11 +350,14 @@ test.each(["open", "menu"])("an agent's chat read (%s) where only the end is loa
 const directly = { ...direct(35), from: "owl", pk: "pk-owl" } as Wire
 
 test.each([
-  ["open", handed],
-  ["menu", handed],
-  ["open", [...handed, directly]],
-])("after a restart with the whole history, an older unread post of the former orchestrator is unread on both devices (%s)", async (way, end) => {
-  const [here, there] = [`split-restart-here-${way}-${end.length}`, `split-restart-there-${way}-${end.length}`]
+  ["open", handed, []],
+  ["menu", handed, []],
+  ["open", [...handed, directly], []],
+  ["open", handed, [said(5)]],
+  ["menu", handed, [said(5)]],
+  ["open", [...handed, directly], [said(5)]],
+])("after a restart with the whole history, an older unread post of the former orchestrator is unread on both devices (%s)", async (way, end, start) => {
+  const [here, there] = [`split-restart-here-${way}-${end.length}-${start.length}`, `split-restart-there-${way}-${end.length}-${start.length}`]
   for (const room of [here, there]) {
     kept.set(`kiwi:asides-from:${room}`, "5")
     markSeenIn(room, { main: 5 })
@@ -367,7 +370,7 @@ test.each([
   for (const room of [here, there]) {
     await act(async () => root?.unmount())
     spy?.mockRestore()
-    await opened(room, { messages: [said(10, "owl"), ...end, roleGone], lead: "win" })
+    await opened(room, { messages: [...start, said(10, "owl"), ...end, roleGone], lead: "win" })
     expect(owl()).toMatchObject({ unread: 2, asideSeen: 5 })
   }
 })
