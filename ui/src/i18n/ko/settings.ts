@@ -101,8 +101,6 @@ export default {
   "settings.sections.relay.change.ask": "{relay}의 릴레이로 옮길까요?",
   "settings.sections.relay.change.sub": "Channels가 다시 불러와 그곳에 연결합니다.",
   "settings.sections.relay.change.yes": "릴레이 변경",
-  "settings.sections.debug": "디버그 옵션",
-  "settings.sections.debug.hint": "명령 팔레트에 추적 도구를 추가해 버그 리포트용으로 스크롤이나 입력을 기록합니다. 이 컴퓨터에만 적용됩니다.",
   "settings.sections.candidates": "릴리스 후보 받기",
   "settings.sections.candidates.hint": "다음 버전을 누구보다 먼저 써 봅니다. 이 컴퓨터에만 적용됩니다.",
   "settings.sections.candidates.on.ask": "릴리스 후보를 받을까요?",

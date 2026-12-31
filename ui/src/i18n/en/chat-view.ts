@@ -23,7 +23,6 @@ const words = {
   "chat.conversation.show.them": "Show them",
   "chat.conversation.only.write": "Only {names} write here.",
   "chat.conversation.more.working": ", {count} more working",
-  "chat.events.updates": "Activity",
   "chat.feed.image.loading": "Loading image…",
   "chat.left.out.fold": { one: "{count} message left out: {why}", other: "{count} messages left out: {why}" },
   "chat.left.out.bad.signature": "bad signature",

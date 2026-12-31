@@ -102,8 +102,6 @@ const words = {
   "settings.sections.relay.change.ask": "Move to the relay at {relay}?",
   "settings.sections.relay.change.sub": "Channels reloads and connects there.",
   "settings.sections.relay.change.yes": "Change relay",
-  "settings.sections.debug": "Debug options",
-  "settings.sections.debug.hint": "Adds trace tools to the command palette, to record scrolling or typing for a bug report. On this computer only.",
   "settings.sections.candidates": "Get release candidates",
   "settings.sections.candidates.hint": "Try the next version before everyone else. On this computer only.",
   "settings.sections.candidates.on.ask": "Get release candidates?",

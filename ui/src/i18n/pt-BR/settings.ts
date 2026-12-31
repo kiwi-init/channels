@@ -101,8 +101,6 @@ export default {
   "settings.sections.relay.change.ask": "Mudar para o relay em {relay}?",
   "settings.sections.relay.change.sub": "O Channels recarrega e se conecta lá.",
   "settings.sections.relay.change.yes": "Mudar de relay",
-  "settings.sections.debug": "Opções de depuração",
-  "settings.sections.debug.hint": "Adiciona ferramentas de trace à paleta de comandos, para gravar a rolagem ou a digitação num relatório de bug. Só neste computador.",
   "settings.sections.candidates": "Receber versões candidatas",
   "settings.sections.candidates.hint": "Experimente a próxima versão antes de todo mundo. Só neste computador.",
   "settings.sections.candidates.on.ask": "Receber versões candidatas?",

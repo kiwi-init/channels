@@ -101,8 +101,6 @@ export default {
   "settings.sections.relay.change.ask": "切换到 {relay} 的中继吗？",
   "settings.sections.relay.change.sub": "Channels 会重新加载并连接到那里。",
   "settings.sections.relay.change.yes": "更换中继",
-  "settings.sections.debug": "调试选项",
-  "settings.sections.debug.hint": "在命令面板中添加跟踪工具，用于录制滚动或输入以提交问题报告。仅限这台电脑。",
   "settings.sections.candidates": "获取候选版本",
   "settings.sections.candidates.hint": "抢先试用下一个版本。仅限这台电脑。",
   "settings.sections.candidates.on.ask": "获取候选版本？",

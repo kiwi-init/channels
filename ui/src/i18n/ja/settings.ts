@@ -101,8 +101,6 @@ export default {
   "settings.sections.relay.change.ask": "{relay} のリレーに切り替えますか?",
   "settings.sections.relay.change.sub": "Channels は再読み込みしてそこに接続します。",
   "settings.sections.relay.change.yes": "リレーを変更",
-  "settings.sections.debug": "デバッグオプション",
-  "settings.sections.debug.hint": "コマンドパレットにトレースツールを追加し、バグ報告用にスクロールや入力を記録できます。このコンピューターだけに適用されます。",
   "settings.sections.candidates": "リリース候補を受け取る",
   "settings.sections.candidates.hint": "次のバージョンを、ほかの人より先に試せます。このコンピューターだけに適用されます。",
   "settings.sections.candidates.on.ask": "リリース候補を受け取りますか？",

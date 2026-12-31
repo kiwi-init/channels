@@ -158,7 +158,6 @@ export default {
   "chat.drafts.back.stash": "未发送：{why}。已暂存：{keys} 可取回{lost}。",
   "chat.drafts.lost.image": "；图片无法暂存",
   "chat.drafts.lost.images": "；{count} 张图片无法暂存",
-  "chat.events.updates": "动态",
   "chat.feed.image.loading": "正在加载图片…",
   "chat.feed.notes.hold.you": "它们会阅读，但在你恢复前不会行动。",
   "chat.feed.notes.hold.owner": "它们会阅读，但在 {name} 恢复前不会行动。",
