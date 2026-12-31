@@ -66,6 +66,18 @@ test.each([
   expect([under("r:maya"), under("r:sam"), under("r")]).toEqual([values, none, none]);
 });
 
+const three = [seat("maya", 5), seat("sam"), seat("ana", 1)];
+test.each([
+  ["listed first to last", three],
+  ["listed last to first", three.toReversed()],
+])("an account without a time is from an app older than the times, so it counts as the oldest (%s)", async (_, order) => {
+  seats(order);
+  oldMarks();
+  const { readerOf } = await openWindow();
+  for (const { pk } of order) readerOf("r", pk);
+  expect(["maya", "sam", "ana"].map((pk) => under(`r:${pk}`))).toEqual([none, values, none]);
+});
+
 test("a move that stopped halfway goes on for the same account, in whichever window and after a restart", async () => {
   seats([seat("maya", 1), seat("sam", 2)]);
   oldMarks();
