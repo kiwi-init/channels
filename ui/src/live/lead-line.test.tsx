@@ -1,18 +1,21 @@
 import "~/i18n/en/v2"
 
-import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, spyOn, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import type { LeadTurn, TurnAnswer, TurnReach, TurnSend } from "@kiwi/core/lead-turns.ts"
 import { attached, composerKey, drafts } from "~/chat/drafts"
 import { OpenMember } from "~/live/channel"
 import { openedChannel, openedRun } from "~/live/store"
-import { restoreUnsent } from "~/live/unsent"
+import { restoreUnsent, unsentIn } from "~/live/unsent"
+import { ownerOf } from "~/live/unsent-shelf"
+import "~/live/where-is"
 import type { SendExtras, Where } from "~/model"
 import { wordsRaw } from "~/words"
 
@@ -25,12 +28,18 @@ const roster: Roster = [
 const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
 const state = { ...fold([], roster, NOW), lead: "atlas" }
 
+const onRelay: Wire[] = []
+
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
 function handleOf(connection: "live" | "reconnecting", send: Answer): channels.ChannelHandle {
   const none = async () => {}
   return {
-    ch: { syncMarks: () => new Promise(() => {}) },
+    ch: {
+      syncMarks: () => new Promise(() => {}),
+      olderRows: async (before: number, limit: number) => ({ rows: onRelay.filter((m) => m.seq < before).slice(-limit), done: true }),
+      openRows: async (rows: readonly Wire[]) => rows,
+    },
     connection,
     gone: null,
     messages: [],
@@ -103,6 +112,7 @@ afterAll(() => {
 beforeEach(() => {
   drafts.clear()
   kept.clear()
+  onRelay.length = 0
   restoreUnsent(null)
   jest.useFakeTimers({ now: NOW })
 })
@@ -121,7 +131,7 @@ const REACH: TurnReach = { takes: true, images: true, midTurn: "after" }
 function daemon(reach: TurnReach = REACH) {
   const turns = new Map<string, LeadTurn>()
   const sends: TurnSend[] = []
-  const state = { reach, silent: false, lost: false, refuse: null as TurnAnswer | null }
+  const state = { reach, silent: false, lost: false, refuse: null as TurnAnswer | null, hold: null as Promise<void> | null }
   const take = (s: TurnSend): LeadTurn => {
     const { id, body, to, re, reIds } = s
     const had = turns.get(id)
@@ -137,6 +147,7 @@ function daemon(reach: TurnReach = REACH) {
     leadReach: async () => state.reach,
     leadSend: async (s: TurnSend) => {
       sends.push(s)
+      await state.hold
       if (state.refuse) return state.refuse
       if (state.silent) throw new Error("no answer")
       const turn = take(s)
@@ -163,17 +174,25 @@ function daemon(reach: TurnReach = REACH) {
 
 async function opened(send: Answer = offline) {
   const relayed: string[] = []
-  const handle = handleOf("reconnecting", (body, opts) => {
+  const wired: SendOptions[] = []
+  let handle = handleOf("reconnecting", (body, opts) => {
     relayed.push(body)
+    wired.push(opts)
     return send(body, opts)
   })
   spies.push(spyOn(channels, "useChannel").mockImplementation(() => handle))
   root = createRoot(container() as unknown as HTMLElement)
-  await act(async () => root?.render(<OpenMember member={member} view={{ where: null, task: null, thread: null }} />))
+  const draw = () => act(async () => root?.render(<OpenMember member={member} view={{ where: null, task: null, thread: null }} />))
+  await draw()
   const rows = () => (openedChannel("kiwi")?.messages ?? []).map((m) => `${m.from}: ${wordsRaw(m.text)}${m.failed === undefined ? "" : " (failed)"}`)
   return {
     relayed,
+    wired,
     rows,
+    lands: async (...messages: Wire[]) => {
+      handle = { ...handle, messages, head: messages.at(-1)?.seq ?? 0 }
+      await draw()
+    },
     messages: () => openedChannel("kiwi")?.messages ?? [],
     say: async (text: string, extras: SendExtras = {}) => {
       await act(async () => {
@@ -281,6 +300,192 @@ test("a reply to a message the channel doesn't have yet names it by its ID", asy
   await ch.say("thanks", { replyTo: ch.messages()[1]!.seq })
   expect(d.sends[1]).toMatchObject({ body: "thanks", reIds: [`${d.sends[0]!.id}-r`] })
   expect(d.sends[1]!.re).toBeUndefined()
+})
+
+describe("a reply to a message that isn't in the channel yet, while the orchestrator can't take it (#3669)", () => {
+  const wire = (id: string, seq: number, from: string, body: string) => ({ v: 1, id, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body, ts: NOW, rts: NOW }) as Wire
+
+  async function answered() {
+    const d = daemon()
+    const ch = await opened(async () => 9)
+    await ch.say("ship it")
+    const id = d.sends[0]!.id
+    d.answer(id, "Shipped.")
+    await ch.pass(3_000)
+    d.state.refuse = { refused: "not_here", why: "away" }
+    return { d, ch, id, reply: ch.messages()[1]!.seq }
+  }
+
+  test("goes out once its target has a number, as a reply and to the one it answers", async () => {
+    const { ch, id, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.pass(20_000)
+    expect(ch.relayed).toEqual([])
+    expect(ch.rows()).toContain("jow: thanks")
+    await ch.lands(wire(id, 4, "jow", "ship it"), wire(`${id}-r`, 5, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [5], to: ["atlas"] }])
+  })
+
+  test("doesn't hold up what is written after it", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.say("and the notes?")
+    expect(ch.relayed).toEqual(["and the notes?"])
+  })
+
+  test("goes out at once and without it when the target was taken back", async () => {
+    const { d, ch, id, reply } = await answered()
+    const turn = d.turns.get(id)!
+    d.turns.set(id, { ...turn, reply: { ...turn.reply!, copy: { state: "none" } } })
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    expect(ch.relayed).toEqual(["thanks"])
+    expect(ch.wired[0]!.re).toBeUndefined()
+  })
+
+  test("still finds a target that was refused and copied again within the minute", async () => {
+    const { d, ch, id, reply } = await answered()
+    const turn = d.turns.get(id)!
+    d.turns.set(id, { ...turn, reply: { ...turn.reply!, copy: { state: "refused" } } })
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    await ch.pass(20_000)
+    expect(ch.relayed).toEqual([])
+    await ch.lands(wire(`${id}-r`, 5, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [5], to: ["atlas"] }])
+  })
+
+  test("never answers somebody else's message that came first under the same id", async () => {
+    const { ch, id, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.lands(wire(`${id}-r`, 5, "win", "mine now"))
+    expect(ch.relayed).toEqual([])
+    await ch.lands(wire(`${id}-r`, 5, "win", "mine now"), wire(`${id}-r`, 6, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [6], to: ["atlas"] }])
+  })
+
+  test("is still addressed when only the number of its target is known", async () => {
+    const { d, ch, id, reply } = await answered()
+    const turn = d.turns.get(id)!
+    await ch.say("thanks", { replyTo: reply })
+    onRelay.push(wire(`${id}-r`, 5, "atlas", "Shipped."))
+    d.turns.set(id, { ...turn, reply: { ...turn.reply!, copy: { state: "published", seq: 5 } } })
+    await ch.pass(3_000)
+    expect(ch.wired).toMatchObject([{ re: [5], to: ["atlas"] }])
+  })
+
+  test("doesn't go out when its target landed in another conversation", async () => {
+    const { ch, id, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.lands({ ...wire(`${id}-r`, 5, "atlas", "Shipped."), room: "design" })
+    await ch.pass(1_000)
+    expect(ch.wired).toEqual([])
+    expect(unsentIn(ownerOf("room", "pk-jow"))).toEqual([])
+    expect(drafts.get(composerKey("kiwi", general))).toBe("thanks")
+  })
+
+  test("says what it waits for after five seconds", async () => {
+    const { ch, id, reply } = await answered()
+    const waits = () => ch.messages().find((m) => wordsRaw(m.text) === "thanks")?.awaits
+    await ch.say("thanks", { replyTo: reply })
+    expect(waits()).toBeUndefined()
+    await ch.pass(2_000)
+    expect(waits()).toBe(true)
+    await ch.lands(wire(id, 4, "jow", "ship it"), wire(`${id}-r`, 5, "atlas", "Shipped."))
+    expect(waits()).toBeUndefined()
+  })
+
+  test("an image goes along when the target is there", async () => {
+    const { ch, id, reply } = await answered()
+    const image = { name: "a.png", mime: "image/png", data: "aGk=" }
+    await ch.say("this one", { replyTo: reply, images: [image] })
+    await ch.lands(wire(`${id}-r`, 5, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [5], imgs: [image] }])
+  })
+
+  test("doesn't start to wait when the refusal comes after the channel was closed", async () => {
+    const { d, ch, reply } = await answered()
+    let refuse = () => {}
+    d.state.hold = new Promise<void>((r) => (refuse = r))
+    await ch.say("thanks", { replyTo: reply })
+    await act(async () => root?.unmount())
+    root = null
+    await act(async () => refuse())
+    for (let i = 0; i < 70; i++) await act(async () => void jest.advanceTimersByTime(1_000))
+    expect(ch.relayed).toEqual([])
+    expect(unsentIn(ownerOf("room", "pk-jow"))).toMatchObject([{ text: "thanks", failed: "Couldn't send", replyFrom: "atlas" }])
+  })
+
+  test("stays when the channel closes while it is in line behind another message", async () => {
+    const d = daemon()
+    let through = (seq: number) => void seq
+    const ch = await opened(() => new Promise<number>((r) => (through = r)))
+    await ch.say("ship it")
+    const id = d.sends[0]!.id
+    d.answer(id, "Shipped.")
+    await ch.pass(3_000)
+    d.state.refuse = { refused: "not_here", why: "away" }
+    const reply = ch.messages()[1]!.seq
+    await ch.say("first")
+    await ch.say("thanks", { replyTo: reply })
+    await ch.lands(wire(`${id}-r`, 5, "atlas", "Shipped."))
+    expect(ch.relayed).toEqual(["first"])
+    await act(async () => root?.unmount())
+    root = null
+    await act(async () => through(9))
+    for (let i = 0; i < 5; i++) await act(async () => void jest.advanceTimersByTime(1_000))
+    expect(ch.relayed).toEqual(["first"])
+    expect(unsentIn(ownerOf("room", "pk-jow")).filter((p) => p.failed)).toMatchObject([{ text: "thanks" }])
+  })
+
+  test("waits a minute for a target that is on its way, then the words go without it", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.pass(50_000)
+    expect(ch.relayed).toEqual([])
+    await ch.pass(12_000)
+    expect(ch.relayed).toEqual(["thanks"])
+  })
+
+  test("finds its target by its author even when the turn left the list while it was written", async () => {
+    const { d, ch, id, reply } = await answered()
+    d.turns.clear()
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    expect(ch.relayed).toEqual([])
+    await ch.lands(wire(`${id}-r`, 5, "win", "mine now"))
+    expect(ch.relayed).toEqual([])
+    await ch.lands(wire(`${id}-r`, 5, "win", "mine now"), wire(`${id}-r`, 6, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [6], to: ["atlas"] }])
+  })
+
+  test("waits only ten seconds for one nobody knows", async () => {
+    const { d, ch, reply } = await answered()
+    d.turns.clear()
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    expect(ch.relayed).toEqual([])
+    await ch.pass(8_000)
+    expect(ch.relayed).toEqual(["thanks"])
+  })
+
+  test("never goes out when the channel closes while it waits, and is still there as unsent", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await act(async () => root?.unmount())
+    root = null
+    for (let i = 0; i < 70; i++) await act(async () => void jest.advanceTimersByTime(1_000))
+    expect(ch.relayed).toEqual([])
+    expect(unsentIn(ownerOf("room", "pk-jow"))).toMatchObject([{ text: "thanks", failed: "Couldn't send" }])
+  })
+
+  test("an image as an answer to a local reply never carries a local thread number", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("this one", { replyTo: reply, inThread: ch.messages()[0]!.seq, images: [{ name: "a.png", mime: "image/png", data: "aGk=" }] })
+    await ch.pass(61_000)
+    expect(ch.relayed).toEqual(["this one"])
+    expect(ch.wired[0]!.re).toBeUndefined()
+  })
 })
 
 test("a message taken back before it's read returns to the box, with its image", async () => {

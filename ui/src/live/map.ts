@@ -557,6 +557,8 @@ export interface Pending {
   side?: true
   replyTo?: number
   replyId?: string
+  replyFrom?: string
+  awaits?: true
   seq?: number
   failed?: string
   resend?: true
@@ -779,7 +781,7 @@ export function messagesOf(
             ...(p.unsure ? { unsure: true as const } : {}),
             ...(p.lostImages ? { lostImages: p.byHand ? ("choice" as const) : ("unwritten" as const) } : {}),
           }
-        : { pending: true, ...(p.byHand ? { preparing: true as const } : {}) }),
+        : { pending: true, ...(p.byHand ? { preparing: true as const } : {}), ...(p.awaits && !p.resend && p.seq === undefined ? { awaits: true as const } : {}) }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),

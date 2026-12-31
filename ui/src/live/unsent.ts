@@ -411,6 +411,7 @@ export const rowOf = (where: Where, text: string, id: string, key: number, opts:
   ...(opts.side ? { side: true as const } : {}),
   ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
   ...(opts.replyId !== undefined ? { replyId: opts.replyId } : {}),
+  ...(opts.replyFrom !== undefined ? { replyFrom: opts.replyFrom } : {}),
   ...(opts.images?.length ? { images: opts.images } : {}),
   ...(opts.block ? { block: opts.block } : {}),
   ...(opts.media ? { media: opts.media } : {}),
@@ -445,6 +446,7 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.side ? { side: true as const } : {}),
   ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),
   ...(p.replyId !== undefined ? { replyId: p.replyId } : {}),
+  ...(p.replyFrom !== undefined ? { replyFrom: p.replyFrom } : {}),
   ...(p.images?.length ? { images: p.images } : {}),
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
@@ -547,8 +549,14 @@ export function resendDue(owner: Owner, now: number, retry: (key: number) => Pro
 async function resendPass(owner: Owner, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string>, dueAt: (p: Pending) => number): Promise<void> {
   changeUnsent(owner, (list) => landedOut(list, landed))
   const due = unsentIn(owner).filter((p) => dueAgain(p, now) && dueAt(p) <= now && canTell(owner, p))
-  for (const { key } of due.sort((a, b) => dueAt(a) - dueAt(b))) {
+  for (const { key, replyId } of due.sort((a, b) => dueAt(a) - dueAt(b))) {
     if (!unsentIn(owner).some((p) => p.key === key && dueAgain(p, now))) continue
+    if (replyId !== undefined) {
+      void retry(key).catch(() => {
+        // It says so on its own row, and its next try has its own time.
+      })
+      continue
+    }
     try {
       await retry(key)
     } catch (err) {
