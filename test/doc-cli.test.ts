@@ -6,7 +6,7 @@ import { Channel } from "@kiwi/core/client.ts";
 import * as Y from "yjs";
 import { appendToBlock, blocksOf, markBack, markPosted, markSent, newBlock, newDocId } from "@kiwi/core/doc/blocks.ts";
 import { startRelay } from "../src/relay/bun.ts";
-import { docOnlyText, docPlaceOf, readDoc, writeBlock } from "../src/agent/docs.ts";
+import { docKeepsMessage, docOnlyText, docPlaceOf, readDoc, writeBlock } from "../src/agent/docs.ts";
 import type { Place } from "@kiwi/core/state.ts";
 import { setupChannel, type OwnerSetup } from "./owner.ts";
 
@@ -14,11 +14,35 @@ setDefaultTimeout(30_000);
 
 describe("where a send goes: the doc of its place, when one is open (T570)", () => {
   const th = newDocId();
-  const state: Parameters<typeof docPlaceOf>[0] = {
+  const state: Parameters<typeof docPlaceOf>[0] & Parameters<typeof docKeepsMessage>[0] = {
     docs: new Map([
       ["task:7", th],
       ["main", "m".repeat(22)],
     ]),
+    roomOf: new Map([
+      [23, "hut00001"],
+      [24, "design"],
+    ]),
+    rooms: new Map([
+      ["general", { id: "general", name: "general", createdBy: null, at: 0 }],
+      ["design", { id: "design", name: "design", createdBy: "jow", at: 0 }],
+      ["hut00001", { id: "hut00001", name: "hut", createdBy: "jow", at: 0, members: [{ name: "jow", pk: "pk-jow" }] }],
+      [
+        "pair0001",
+        {
+          id: "pair0001",
+          name: "",
+          createdBy: "jow",
+          at: 0,
+          dm: true,
+          members: [
+            { name: "jow", pk: "pk-jow" },
+            { name: "lead", pk: "pk-lead" },
+          ],
+        },
+      ],
+    ]),
+    members: new Map(),
   };
   test("a task thread and #general with a doc open take the block; a DM, another room or a thread without one don't", () => {
     expect(docPlaceOf(state, { task: 7 })).toEqual({ key: "task:7", th });
@@ -27,7 +51,7 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
     expect(docPlaceOf(state, { task: 8 })).toBeNull();
     expect(docPlaceOf(state, { dm: true })).toBeNull();
     expect(docPlaceOf(state, { room: "design" })).toBeNull();
-    expect(docPlaceOf({ docs: new Map() }, {})).toBeNull();
+    expect(docPlaceOf({ docs: new Map(), rooms: new Map(), members: new Map() }, {})).toBeNull();
   });
 
   const main: Place = { kind: "main" };
@@ -49,6 +73,24 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
     const parent = { lands: undefined, place: main };
     expect(docPlaceOf(state, { parent })).toEqual(generalDoc);
     expect(docPlaceOf(state, { room: "design", parent })).toBeNull();
+  });
+
+  test("a task's doc takes only what the whole channel is sent: a room with its own members, one nobody knows or a parent nobody knows leaves the doc out", () => {
+    const under = (lands: string | undefined) => ({ parent: { lands, place: inTask(7) } });
+    expect(docPlaceOf(state, under("design"))).toEqual({ key: "task:7", th });
+    expect(docPlaceOf(state, { task: 7, room: "#general" })).toEqual({ key: "task:7", th });
+    for (const where of [under("hut00001"), under("nowhere"), { task: 7, room: "hut" }, { task: 7, room: "#Hut" }, { ...under(undefined), room: "hut00001" }, { task: 7, room: "nowhere" }])
+      expect(docPlaceOf(state, where)).toBeNull();
+  });
+
+  test("an edit is written into the doc only when the doc may hold the message", () => {
+    const at = { key: "task:7", th };
+    expect([20, 23, 24].map((seq) => docKeepsMessage(state, at, { seq }))).toEqual([true, false, true]);
+    expect(docKeepsMessage(state, at, { seq: 11, room: "hut00001" })).toBe(false);
+    expect(docKeepsMessage(state, { key: "room:hut00001", th }, { seq: 23 })).toBe(true);
+    const direct = { seq: 30, room: "pair0001" };
+    expect(["dm:jow~lead", "dm:jow~maya", "main", "task:7", "room:hut00001"].map((key) => docKeepsMessage(state, { key, th }, direct))).toEqual([true, false, false, false, false]);
+    expect(docKeepsMessage(state, { key: "dm:jow~lead", th }, { seq: 23 })).toBe(false);
   });
 });
 

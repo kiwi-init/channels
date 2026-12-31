@@ -70,7 +70,7 @@ import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
 import type { Filed } from "@kiwi/core/state/places.ts";
 import { partnerIn, shutOut, straysTo, threadRoute, type Unsent, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
-import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
+import { addressed, blockMedia, docKeepsMessage, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, notShown, oneLook, type Agent } from "./shared.ts";
 
@@ -509,7 +509,9 @@ export class SessionMessaging extends SessionListen {
       const at = docPlaceOfMessage(state, original);
       if (at && original.block) {
         const id = original.block.id;
-        yield* Effect.tryPromise(() => (body === null ? dropBlock(this.ch, state.head, at, id) : editBlock(this.ch, state.head, at, id, body))).pipe(Effect.ignore);
+        yield* Effect.tryPromise(() => (body === null || !docKeepsMessage(state, at, original) ? dropBlock(this.ch, state.head, at, id) : editBlock(this.ch, state.head, at, id, body))).pipe(
+          Effect.ignore,
+        );
       }
       return done;
     },

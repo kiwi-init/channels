@@ -5,9 +5,10 @@ import { agentBlock } from "@kiwi/core/doc/agent.ts";
 import { blocksOf, mediaOfBlock, removeBlock, rewriteBlock, threadText, type BlockMedia } from "@kiwi/core/doc/blocks.ts";
 import { laterLines } from "@kiwi/core/doc/ends.ts";
 import type { ThreadDoc } from "@kiwi/core/doc/thread-doc.ts";
-import { docThread } from "@kiwi/core/doc/threads.ts";
-import { GENERAL_ROOM } from "@kiwi/core/protocol.ts";
+import { docTakesRoom, docThread } from "@kiwi/core/doc/threads.ts";
+import { GENERAL_ROOM, type Message } from "@kiwi/core/protocol.ts";
 import { MAIN, type ChannelState, type Place } from "@kiwi/core/state.ts";
+import { findRoom, roomOfMessage } from "@kiwi/core/state/rooms.ts";
 import type { DocWakeItem } from "../config/doc-wakes.ts";
 import { mentionsOf } from "@kiwi/core/changes.ts";
 import { EVERYONE } from "./shared.ts";
@@ -33,18 +34,23 @@ export function addressed(text: string, to: readonly string[] | undefined): stri
   return named.length ? `${named.map((n) => `@${n}`).join(" ")} ${text}` : text;
 }
 
+const GENERAL_TYPED = /^\s*#?general\s*$/i;
+
+const isGeneral = (room: string | undefined): boolean => !room || GENERAL_TYPED.test(room);
+
 function landing(where: Destination): { place: Frozen<Place>; general: boolean } {
   const place = where.parent?.place ?? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task });
-  const room = where.parent?.lands ?? where.room;
-  return { place, general: place.kind === "main" && !where.dm && (!room || room.toLowerCase() === GENERAL_ROOM) };
+  return { place, general: place.kind === "main" && !where.dm && isGeneral(where.parent?.lands ?? where.room) };
 }
 
 export const goesToGeneral = (where: Destination): boolean => landing(where).general;
 
-export function docPlaceOf(state: Pick<ChannelState, "docs">, where: Destination): DocPlace | null {
+export function docPlaceOf(state: Pick<ChannelState, "docs" | "rooms" | "members">, where: Destination): DocPlace | null {
   const { place, general } = landing(where);
   if (where.dm || (place.kind !== "task" && !general)) return null;
   const key = docThread(place);
+  const idOf = (room: string | undefined): string => (!room || isGeneral(room) ? GENERAL_ROOM : (findRoom(state, room)?.id ?? room));
+  if (![where.room, where.parent?.lands].every((room) => docTakesRoom(state, key, idOf(room)))) return null;
   const th = state.docs.get(key);
   return th ? { key, th } : null;
 }
@@ -125,6 +131,9 @@ export function docPlaceOfMessage(state: Pick<ChannelState, "docs" | "placeOf" |
   const key = place.kind === "main" ? docThread({ kind: "room", room: state.roomOf.get(m.seq) ?? GENERAL_ROOM }) : docThread(place);
   return { key, th: m.block.th };
 }
+
+export const docKeepsMessage = (state: Pick<ChannelState, "rooms" | "roomOf" | "members">, at: DocPlace, m: Pick<Message, "seq" | "room">): boolean =>
+  docTakesRoom(state, at.key, roomOfMessage(state, m));
 
 export function docOnlyText(doc: Y.Doc): string {
   const blocks = blocksOf(doc);

@@ -14,6 +14,7 @@ use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
 use kiwi_core::room_rules::is_person;
 use kiwi_core::send::SendOptions;
+use kiwi_core::state::rooms::{find_room, open_to_all};
 use kiwi_core::state::types::Place;
 use kiwi_core::wire::GENERAL_ROOM;
 use kiwi_proto::doc::yrs::{Doc, ReadTxn, StateVector, Transact};
@@ -45,6 +46,11 @@ fn place_key(p: &Place) -> String {
     }
 }
 
+fn is_general(room: Option<&str>) -> bool {
+    room.map(|r| r.trim().trim_start_matches('#'))
+        .is_none_or(|r| r.is_empty() || r.eq_ignore_ascii_case(GENERAL_ROOM))
+}
+
 fn landing(
     task: Option<i64>,
     dm: bool,
@@ -57,9 +63,7 @@ fn landing(
         (None, None) => Place::Main,
     };
     let room = parent.and_then(|p| p.lands.as_deref()).or(room);
-    let general = !dm
-        && place == Place::Main
-        && room.is_none_or(|r| r.is_empty() || r.eq_ignore_ascii_case(GENERAL_ROOM));
+    let general = !dm && place == Place::Main && is_general(room);
     (place, general)
 }
 
@@ -83,6 +87,15 @@ pub fn doc_place_of(
 ) -> Option<DocPlace> {
     let (place, general) = landing(task, dm, room, parent);
     if dm || !(general || matches!(place, Place::Task { .. })) {
+        return None;
+    }
+    let open = |room: Option<&str>| {
+        is_general(room)
+            || room
+                .and_then(|r| find_room(state, r.trim().trim_start_matches('#')))
+                .is_some_and(|known| open_to_all(state, &known.id))
+    };
+    if !open(room) || !open(parent.and_then(|p| p.lands.as_deref())) {
         return None;
     }
     let key = place_key(&place);
@@ -503,30 +516,52 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_has_a_doc_only_where_its_message_is() {
+    fn a_reply_has_a_doc_only_where_its_message_is_and_everyone_is_sent_it() {
         let mut s = ChannelState::default();
         s.docs.insert("main".into(), "th1".into());
         s.docs.insert("task:3".into(), "th3".into());
-        let doc = |place: Place, room: Option<&str>, named: Option<&str>| {
+        let doc = |s: &ChannelState, place: Place, lands: Option<&str>, named: Option<&str>| {
             let parent = Whereabouts {
                 room: None,
-                lands: room.map(str::to_owned),
+                lands: lands.map(str::to_owned),
                 place,
                 start: 12,
                 kept: true,
                 agrees: true,
             };
-            doc_place_of(&s, None, false, named, Some(&parent)).map(|d| d.key)
+            doc_place_of(s, None, false, named, Some(&parent)).map(|d| d.key)
         };
         let main = || Place::Main;
         let task = || Place::Task { task: 3 };
         let with = ["jow".to_owned(), "lead".to_owned()];
-        assert_eq!(doc(main(), Some("general"), None).as_deref(), Some("main"));
-        assert_eq!(doc(main(), None, None).as_deref(), Some("main"));
-        assert_eq!(doc(task(), Some("r1"), None).as_deref(), Some("task:3"));
-        assert_eq!(doc(main(), Some("r1"), None), None);
-        assert_eq!(doc(main(), None, Some("r1")), None);
-        assert_eq!(doc(Place::Dm { with }, Some("general"), None), None);
+        for room in [
+            json!({"id": "r1", "name": "design", "createdBy": "jow", "at": 0}),
+            json!({"id": "hut00001", "name": "hut", "createdBy": "jow", "at": 0,
+                "members": [{"name": "jow", "pk": "pk-jow"}]}),
+        ] {
+            let room: kiwi_core::state::types::Room = serde_json::from_value(room).unwrap();
+            s.rooms.insert(room.id.clone(), room);
+        }
+        assert_eq!(
+            doc(&s, main(), Some("general"), None).as_deref(),
+            Some("main")
+        );
+        assert_eq!(doc(&s, main(), None, None).as_deref(), Some("main"));
+        assert_eq!(doc(&s, main(), Some("r1"), None), None);
+        assert_eq!(doc(&s, main(), None, Some("r1")), None);
+        assert_eq!(doc(&s, Place::Dm { with }, Some("general"), None), None);
+        for (lands, named, open) in [
+            (None, None, true),
+            (Some("r1"), None, true),
+            (None, Some("#general"), true),
+            (None, Some("design"), true),
+            (Some("hut00001"), None, false),
+            (None, Some("#Hut"), false),
+            (None, Some("nowhere"), false),
+        ] {
+            let at = doc(&s, task(), lands, named);
+            assert_eq!(at.is_some(), open, "{lands:?} {named:?}");
+        }
     }
 
     #[test]

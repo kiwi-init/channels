@@ -9,6 +9,11 @@ export const roomOfMessage = (state: Pick<ChannelState, "roomOf">, m: Pick<Messa
 
 export const messageSentTo = (state: Pick<ChannelState, "roomOf" | "rooms" | "members">, m: Pick<Message, "seq" | "room">, name: string): boolean => sentHere(state, roomOfMessage(state, m), name);
 
+export function openToAll(state: Pick<ChannelState, "rooms">, id: string): boolean {
+  const room = state.rooms.get(id);
+  return id === GENERAL_ROOM || (room !== undefined && room.members === undefined);
+}
+
 export const OUTSIDE_ROOM = "from a room you are not in";
 
 export const unlessOutside = (state: Parameters<typeof messageSentTo>[0], messages: readonly Pick<Message, "seq" | "room">[], me: string, text: string): string =>

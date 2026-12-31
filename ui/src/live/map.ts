@@ -14,6 +14,7 @@ import { moverOf, type Mover } from "@kiwi/core/mover.ts"
 import { currentStep, stepMove, type LandingStep } from "@kiwi/core/steps.ts"
 import { runSight } from "@kiwi/core/state/landing-steps.ts"
 import { sharedWith } from "@kiwi/core/state/reset.ts"
+import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
@@ -591,6 +592,8 @@ function whereOf(state: ChannelState, m: Wire, seat: string): Where {
   return other ? { kind: "dm", with: other } : { kind: "room", room: shownRoomOf(state, m) }
 }
 
+const isApart = (state: ChannelState, m: Wire, where: Where): boolean => where.kind === "task" && !openToAll(state, roomOfMessage(state, m))
+
 interface Thread {
   replies: number
   last: number
@@ -747,6 +750,7 @@ export function messagesOf(
       where,
       ...(m.to?.length ? { to: m.to } : {}),
       ...(seen.rooms.get(roomOfMessage(seen, m))?.dm ? { membersOnly: true as const } : {}),
+      ...(isApart(seen, m, where) ? { apart: true as const } : {}),
       ...(gone ? { deleted: true as const } : changed ? { edited: changed.at } : {}),
       ...(!gone && editable(m) && sameAuthor(seen.members.get(m.from), seen.members.get(me)) ? { canChange: true as const } : {}),
       ...(said ? { said } : {}),
@@ -768,12 +772,16 @@ export function messagesOf(
   }
   for (const p of pending) {
     if (p.seq !== undefined && bySeq.has(p.seq)) continue
+    const answered = p.replyTo ?? p.inThread
+    const parent = answered === undefined ? undefined : bySeq.get(answered)
+    const apart = p.where.kind === "task" && (parent ? isApart(state, parent, p.where) : answered !== undefined || p.replyId !== undefined)
     out.push({
       seq: -p.key,
       from: me,
       at: p.at,
       text: wrote(p.text),
       where: p.where,
+      ...(apart ? { apart: true as const } : {}),
       ...(p.failed !== undefined
         ? {
             failed: p.failed,
