@@ -9,7 +9,7 @@ import { Channel, eachLive } from "@kiwi/core/client.ts";
 import { newRoomId } from "@kiwi/core/crypto.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { handleFor } from "@kiwi/core/membership.ts";
+import { handleFor } from "@kiwi/core/names.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import type { Activity } from "@kiwi/core/protocol.ts";

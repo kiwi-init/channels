@@ -1,7 +1,7 @@
 import type { Frozen } from "@kiwi/core/state.ts"
 import { freeHandle, seededPick } from "@kiwi/core/handles.ts"
 import type { JoinRequest, Member as RosterMember } from "@kiwi/core/membership.ts"
-import { nameKey, runsLine } from "@kiwi/core/membership.ts"
+import { nameKey, runsLine } from "@kiwi/core/names.ts"
 import type { Card, DocBlockRef, Event } from "@kiwi/core/protocol.ts"
 import { answersAsHuman, permissionAnswer } from "@kiwi/core/permission.ts"
 import { describeEvent, proofLabel } from "@kiwi/core/format.ts"

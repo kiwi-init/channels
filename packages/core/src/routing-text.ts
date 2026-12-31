@@ -1,5 +1,5 @@
 import type { Frozen } from "./state/types.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { BUSY_QUEUE, pickFor, type Candidate, type Reason, type Why } from "./routing.ts";
 import { isPerson, taskId, type ChannelState, type Task } from "./state.ts";
 import { missingFor } from "./needs.ts";

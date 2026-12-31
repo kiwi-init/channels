@@ -39,7 +39,7 @@ import { outsideRepos, reposOf } from "../../../packages/core/src/state/repos.ts
 import { same } from "../../../packages/core/src/state/same.ts";
 import { heldBefore, inOrderOfHappening } from "../../../packages/core/src/state/times.ts";
 import { mirrored, TrackedMap, unrecorded } from "../../../packages/core/src/state/tracked.ts";
-import { inlineText } from "../../../packages/core/src/membership.ts";
+import { inlineText } from "../../../packages/core/src/names.ts";
 
 // A small seeded generator, so the vectors are the same on every run.
 let seed = 0x5eed_b0b;

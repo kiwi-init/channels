@@ -1,5 +1,5 @@
 import type { Frozen } from "./state/types.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { ignored, type Message } from "./protocol.ts";
 import { checksOf, prLinks, proofPr, rulesText, taskPr } from "./prs.ts";
 import { openRound, prKey, rulesOf, type ChannelState, type GithubPr, type ReviewRound, type Task } from "./state.ts";

@@ -2,7 +2,7 @@ import type { Frozen } from "@kiwi/core/state.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import type { Channel } from "@kiwi/core/client.ts";
 import { LIVE_PATH, liveState, sealLive, type LiveState } from "@kiwi/core/live.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { speaking, type Activity, type Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState, Task } from "@kiwi/core/state/types.ts";
 import { needsPerson } from "@kiwi/core/work.ts";

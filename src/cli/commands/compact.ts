@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { existsSync, readFileSync } from "node:fs";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, session } from "../context.ts";
 

@@ -1,6 +1,6 @@
 import { asKept } from "@kiwi/core/as-kept.ts";
 import { cleanBody, describeEvent } from "@kiwi/core/format.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { asSent } from "@kiwi/core/protocol-checks.ts";
 import type { ChannelState, FoldBase } from "@kiwi/core/state.ts";
