@@ -35,6 +35,7 @@ use crate::state::clocks::{
 use crate::state::duty_notes::{
     DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
 };
+use crate::state::fold_events::says_gone;
 use crate::state::github::{
     link_safe, merged_before_from, merged_before_of, pr_key, releases_from, repo_key, run_key,
 };
@@ -139,7 +140,6 @@ fn spec_event(op: &str, ask: i64, ev: &Ev) -> SpecEvent {
         "spec.set" => SpecEvent::Set {
             ask,
             text: ev.str("text").unwrap_or("").to_owned(),
-            v: ev.i64("v"),
         },
         "spec.ready" => SpecEvent::Ready { ask, v },
         "spec.unready" => SpecEvent::Unready { ask, v },
@@ -609,6 +609,10 @@ pub struct Cursor {
     pub(crate) stepped_asks: Vec<Arc<Message>>,
     /// `stepAt`: None is Infinity (before the first step).
     pub(crate) step_at: Option<i64>,
+    seats: Vec<RosterMember>,
+    last_sign: HashMap<String, i64>,
+    step_seq: Option<i64>,
+    step_key: String,
 }
 
 /// `fold(messages, roster, now, roomsFloor, guardFloor)`.
@@ -815,12 +819,63 @@ impl Cursor {
                 .or_default()
                 .insert(r.pk.clone());
         }
-        let mut persona_lead: OMap<String, PersonaLead> = from
-            .as_ref()
-            .and_then(|f| f.persona_leads.clone())
-            .unwrap_or_default()
-            .into_iter()
+        let mut seats: Vec<RosterMember> = roster
+            .iter()
+            .filter(|r| r.kind != Some(MemberKind::Computer))
+            .cloned()
             .collect();
+        seats.sort_by_key(|r| r.at);
+        let left_keys: HashSet<&str> = roster
+            .iter()
+            .filter(|r| !r.active)
+            .map(|r| r.pk.as_str())
+            .collect();
+        let mut last_sign: HashMap<String, i64> = HashMap::new();
+        if !left_keys.is_empty() {
+            for m in messages {
+                let Some(pk) = m.pk.as_deref().filter(|p| !p.is_empty()) else {
+                    continue;
+                };
+                if m.seq <= after
+                    || !m.sig_ok
+                    || !keys_by_name.get(&m.from).is_some_and(|k| k.contains(pk))
+                {
+                    continue;
+                }
+                let mut heard = |pk: &str| {
+                    if left_keys.contains(pk) {
+                        let last = last_sign.entry(pk.to_owned()).or_insert(m.seq);
+                        *last = m.seq.max(*last);
+                    }
+                };
+                heard(pk);
+                if let Some(ev) = m.ev.as_ref().map(Ev).filter(|e| e.op() == "member.gone") {
+                    let gone_pk = ev.str("pk").unwrap_or("");
+                    if says_gone(&members, m, ev.str("member").unwrap_or(""), gone_pk) {
+                        heard(gone_pk);
+                    }
+                }
+            }
+        }
+        let mut persona_lead: OMap<String, PersonaLead> = match from.as_ref() {
+            Some(FoldBase {
+                lead_keys: Some(keys),
+                ..
+            }) => keys.iter().cloned().collect(),
+            Some(FoldBase {
+                persona_leads: Some(names),
+                ..
+            }) => names
+                .iter()
+                .flat_map(|(name, was)| {
+                    seats
+                        .iter()
+                        .filter(move |r| r.name == *name)
+                        .map(move |r| (r.pk.clone(), *was))
+                })
+                .collect(),
+            _ => OMap::new(),
+        };
         let mut powers: OMap<String, PowerFlags> = from
             .as_ref()
             .and_then(|f| f.powers.clone())
@@ -829,7 +884,7 @@ impl Cursor {
             .collect();
         struct LeadChange {
             seq: i64,
-            member: String,
+            pk: String,
             was: Option<bool>,
         }
         struct PowerChange {
@@ -848,11 +903,11 @@ impl Cursor {
                 if m.seq > after
                     && ev.op() == "scope.set"
                     && !ev.undef("wasLead")
-                    && !persona_lead.contains_key(&jsv(ev.get("member")))
+                    && !persona_lead.contains_key(&jsv(ev.get("pk")))
                 {
                     lead_changes.push(LeadChange {
                         seq: m.seq,
-                        member: jsv(ev.get("member")),
+                        pk: jsv(ev.get("pk")),
                         was: ev.bool("wasLead"),
                     });
                 }
@@ -896,9 +951,9 @@ impl Cursor {
                     && !accepted.rejected.contains_key(&seq)
             };
             for c in &lead_changes {
-                if !persona_lead.contains_key(&c.member) && took(c.seq) {
+                if !persona_lead.contains_key(&c.pk) && took(c.seq) {
                     if let Some(was) = c.was {
-                        persona_lead.insert(c.member.clone(), PersonaLead::Is(was));
+                        persona_lead.insert(c.pk.clone(), PersonaLead::Is(was));
                     }
                 }
             }
@@ -1014,6 +1069,10 @@ impl Cursor {
             doubled: HashSet::new(),
             stepped_asks: Vec::new(),
             step_at: None,
+            seats,
+            last_sign,
+            step_seq: None,
+            step_key: String::new(),
         };
         let names: Vec<String> = c.members.keys().cloned().collect();
         for name in names {
@@ -1428,22 +1487,19 @@ impl Cursor {
             && POWERS.iter().all(|p| self.held(pk, *p))
     }
 
-    fn logged(&self, member: &Member) -> Option<bool> {
-        match self.persona_lead.get(&member.name) {
-            Some(PersonaLead::Is(b)) => Some(*b),
-            _ => None,
+    fn signed_leads(&self, pk: &str, name: &str, persona: Option<&Persona>) -> bool {
+        match self.persona_lead.get(pk) {
+            Some(PersonaLead::Is(b)) => *b,
+            _ => self.signed.contains(name) && persona.is_some_and(|p| p.role == Role::Lead),
         }
     }
 
     fn home_leads(&self, member: &Member) -> bool {
         is_lead_role(member.role.as_deref())
-            || self.logged(member).unwrap_or_else(|| {
-                self.signed.contains(&member.name)
-                    && member
-                        .persona
-                        .as_ref()
-                        .is_some_and(|p| p.role == Role::Lead)
-            })
+            || match self.record_of.get(&self.step_key) {
+                Some(r) => self.signed_leads(&r.pk, &r.name, r.persona.as_ref()),
+                None => self.signed_leads(&member.pk, &member.name, member.persona.as_ref()),
+            }
     }
 
     /// `leads(member)`.
@@ -1464,28 +1520,50 @@ impl Cursor {
         self.members.get(name).is_some_and(|m| self.leads(m))
     }
 
-    pub(crate) fn present(&self, m: Option<&Member>) -> bool {
-        present_in(&self.gone, m)
+    fn present(&self, r: &RosterMember) -> bool {
+        if r.owner {
+            return r.active;
+        }
+        !self.gone.contains_key(&r.pk)
+            && (r.active
+                || self
+                    .step_seq
+                    .is_some_and(|s| self.last_sign.get(&r.pk).is_some_and(|last| s <= *last)))
+    }
+
+    fn seat_here(&self, name: &str) -> Option<&RosterMember> {
+        self.seats
+            .iter()
+            .find(|r| r.name == name && self.present(r))
     }
 
     fn agent_here(&self, name: &str) -> bool {
-        let who = self.members.get(name);
-        self.present(who) && !is_person(who.unwrap())
+        self.seat_here(name)
+            .is_some_and(|r| !r.owner && r.kind != Some(MemberKind::Human))
     }
 
-    fn rejoined(d: &Duty, who: &Member) -> bool {
-        d.at.is_some_and(|at| who.joined > at)
+    fn holder_of(&self, d: &Duty) -> Option<&RosterMember> {
+        match d.at {
+            None => self.seat_here(&d.lead),
+            Some(at) => self.seats.iter().rfind(|r| r.name == d.lead && r.at <= at),
+        }
     }
 
     fn holds(&self, d: &Duty) -> bool {
-        let who = self.members.get(&d.lead);
-        self.present(who) && !Self::rejoined(d, who.unwrap())
+        self.holder_of(d).is_some_and(|r| self.present(r))
+    }
+
+    fn left_unsaid(&self, d: &Duty) -> bool {
+        self.holder_of(d)
+            .is_some_and(|r| !r.active && !self.gone.contains_key(&r.pk))
     }
 
     fn held_when_sent(&self, d: &Duty, who: &Member) -> bool {
-        !self.present(Some(who))
-            || !Self::rejoined(d, who)
-            || self.step_at.is_some_and(|s| s < who.joined)
+        d.at.is_none()
+            || match self.holder_of(d) {
+                Some(r) => r.pk == self.step_key,
+                None => self.step_at.is_some_and(|s| s < who.joined),
+            }
     }
 
     pub(crate) fn live_duty(&self) -> Option<&Duty> {
@@ -1493,12 +1571,21 @@ impl Cursor {
     }
 
     pub(crate) fn home_lead(&self) -> Option<String> {
-        lead_of(
-            &self.members,
-            self.lead.as_deref(),
-            &self.signed,
-            &self.gone,
-        )
+        self.seats
+            .iter()
+            .find(|r| {
+                self.signed.contains(&r.name)
+                    && self.signed_leads(&r.pk, &r.name, r.persona.as_ref())
+                    && self.seat_here(&r.name).is_some_and(|x| x.pk == r.pk)
+            })
+            .map(|r| r.name.clone())
+            .or_else(|| {
+                self.lead
+                    .as_ref()
+                    .filter(|l| !l.is_empty() && !self.signed.contains(*l))
+                    .filter(|l| self.seat_here(l).is_some())
+                    .cloned()
+            })
     }
 
     pub(crate) fn duty_lead(&self, home: Option<String>) -> Option<String> {
@@ -1521,7 +1608,7 @@ impl Cursor {
     }
 
     fn stands_for(&self, name: &str) -> Option<String> {
-        if self.present(self.members.get(name)) {
+        if self.seat_here(name).is_some() {
             Some(name.to_owned())
         } else {
             self.owner_here()
@@ -1815,10 +1902,13 @@ impl Cursor {
             Some(m.seq),
             &self.owner_name,
         );
+        self.step_seq = Some(m.seq);
+        self.step_key = m.pk.clone().unwrap_or_default();
         if self.step_body(&m).is_err() {
             self.trust.insert(m.seq, Trust::Forged);
             self.rejected.insert(m.seq, "malformed message".to_owned());
         }
+        self.step_seq = None;
     }
 
     fn step_body(&mut self, m: &Arc<Message>) -> Step {
@@ -2670,8 +2760,7 @@ impl Cursor {
                     self.duty_left.delete(&name);
                 }
             } else {
-                let target = self.members.get(&name);
-                if !self.present(target) || is_person(target.unwrap()) {
+                if !self.agent_here(&name) {
                     self.reject(seq, format!("{name} isn't an agent here"));
                 } else {
                     self.standbys.insert(
@@ -2687,9 +2776,14 @@ impl Cursor {
         }
         if op == "lead.duty" {
             self.place_of.insert(seq, Place::Main);
-            let current = self.live_duty().map_or(0, |d| d.since);
-            let on_duty = self.lead_now();
             let home = self.home_lead();
+            let named = self
+                .duty
+                .as_ref()
+                .filter(|d| ev.i64("from") == Some(d.since) && self.left_unsaid(d))
+                .or_else(|| self.live_duty());
+            let current = named.map_or(0, |d| d.since);
+            let on_duty = named.map(|d| d.lead.clone()).or_else(|| home.clone());
             let to = jsv(ev.get("to"));
             let member = &self.members[&m.from];
             let member_owner = member.owner;
@@ -2713,7 +2807,7 @@ impl Cursor {
                 );
             } else if Some(to.as_str()) != home.as_deref() && !self.standbys.contains_key(&to) {
                 self.reject(seq, format!("{to} isn't an approved standby lead"));
-            } else if !self.present(self.members.get(&to)) {
+            } else if self.seat_here(&to).is_none() {
                 self.reject(seq, format!("{to} isn't here"));
             } else if Some(to.as_str()) == on_duty.as_deref() {
                 self.reject(seq, format!("{to} is already the lead on duty"));
@@ -3574,6 +3668,12 @@ impl Cursor {
                     .collect(),
             ),
             persona_leads: Some(
+                self.members
+                    .values()
+                    .filter_map(|m| Some((m.name.clone(), *self.persona_lead.get(&m.pk)?)))
+                    .collect(),
+            ),
+            lead_keys: Some(
                 self.persona_lead
                     .iter()
                     .map(|(k, v)| (k.clone(), *v))

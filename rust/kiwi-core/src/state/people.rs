@@ -106,6 +106,12 @@ pub fn own_seat(members: &OMap<String, Member>, by: &str, seat: &str) -> bool {
     mine.starts_with("person:") && person_of(target, &all) == mine
 }
 
+fn decides(members: &OMap<String, Member>, name: &str) -> bool {
+    members
+        .get(name)
+        .is_some_and(|m| m.answers_decisions == Some(true))
+}
+
 pub fn answers_decisions(members: &OMap<String, Member>, name: &str) -> bool {
     members
         .get(name)
@@ -146,7 +152,7 @@ pub struct AskShape<'a> {
 /// `answersAsk` over the shape of an ask (a message, or a step's question).
 pub fn answers_shape(members: &OMap<String, Member>, ask: AskShape, name: &str) -> bool {
     if ask.esc {
-        ask.to.iter().any(|t| t == name) || (ask.plain && answers_decisions(members, name))
+        ask.to.iter().any(|t| t == name) || (ask.plain && decides(members, name))
     } else {
         name != ask.from
     }
@@ -173,8 +179,8 @@ pub fn answers_lead_ask(
     name: &str,
 ) -> bool {
     lead == Some(name)
-        || members.get(name).is_some_and(|m| m.owner && m.active)
-        || (ask.plain && answers_decisions(members, name))
+        || members.get(name).is_some_and(|m| m.owner)
+        || (ask.plain && decides(members, name))
 }
 
 pub fn answers_lead_owned(members: &OMap<String, Member>, ask: &LeadOwned, name: &str) -> bool {

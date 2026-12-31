@@ -268,6 +268,13 @@ fn keep_approval(
     }
 }
 
+pub(crate) fn says_gone(members: &OMap<String, Member>, m: &Message, who: &str, pk: &str) -> bool {
+    members.get(&m.from).is_some_and(|x| x.owner)
+        || m.pk.as_deref() == Some(pk)
+        || sponsors_agent(members, &m.from, who)
+        || own_seat(members, &m.from, who)
+}
+
 impl Cursor {
     /// `assignRefusal(c, member, from, owner, next)`.
     fn assign_refusal(
@@ -516,11 +523,7 @@ impl Cursor {
             "member.gone" => {
                 let who = ev.str("member").unwrap_or("");
                 let gone_pk = ev.str("pk").unwrap_or("");
-                if !member.owner
-                    && m.pk.as_deref() != ev.str("pk")
-                    && !sponsors_agent(&self.members, &m.from, who)
-                    && !own_seat(&self.members, &m.from, who)
-                {
+                if !says_gone(&self.members, m, who, gone_pk) {
                     self.no(seq, "only the owner, the key itself, or the person it belongs to says a key is gone");
                 } else if !self
                     .keys_by_name
@@ -925,6 +928,7 @@ impl Cursor {
                 let refused = checkpoint_ask_refusal(
                     &AskView {
                         members: &self.members,
+                        gone: &self.gone,
                         trusted: &trusts,
                         checkpoint_daily: self.checkpoint_daily.as_ref(),
                         checkpoint_asks: &self.checkpoint_asks,
@@ -1055,6 +1059,7 @@ impl Cursor {
                 } else {
                     ev.get("scopes").and_then(read_scopes).unwrap_or_default()
                 };
+                let persona_key = key.clone();
                 self.scopes_by_key.insert(key.clone(), scopes.clone());
                 let persona = match ev.get("persona") {
                     None => None,
@@ -1076,11 +1081,11 @@ impl Cursor {
                             Value::String(s) if s == "roster" => PersonaLead::Roster,
                             _ => return Err(Malformed),
                         };
-                        self.persona_lead.insert(who, lead);
+                        self.persona_lead.insert(persona_key, lead);
                     }
                     None => {
                         if !ev.truthy("keepLead") {
-                            self.persona_lead.insert(who, PersonaLead::Roster);
+                            self.persona_lead.insert(persona_key, PersonaLead::Roster);
                         }
                     }
                 }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::js;
 use crate::serde_util::OMap;
 use crate::state::asks::{AskLookup, ask_of_message};
-use crate::state::people::{answers_decisions, is_person, same_author};
+use crate::state::people::{is_person, same_author};
 use crate::state::tasks::open_round;
 use crate::state::types::{
     AskHead, ChannelState, Member, MemberKind, Spec, SpecApproved, SpecBack, SpecComment, SpecMark,
@@ -133,10 +133,10 @@ pub fn judges_spec(members: &OMap<String, Member>, head_by: &str, name: &str) ->
     let Some(m) = members.get(name) else {
         return false;
     };
-    if !m.active || !is_person(m) {
-        return false;
-    }
-    m.owner || same_author(members.get(head_by), Some(m)) || answers_decisions(members, name)
+    is_person(m)
+        && (m.owner
+            || same_author(members.get(head_by), Some(m))
+            || m.answers_decisions == Some(true))
 }
 
 const JUDGES: &str = "only the person who asked, the owner or a person who answers decisions approves a spec or judges what it delivered";

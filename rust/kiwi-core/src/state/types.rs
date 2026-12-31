@@ -1737,6 +1737,8 @@ pub struct FoldBase {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona_leads: Option<Vec<(String, PersonaLead)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_keys: Option<Vec<(String, PersonaLead)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub powers: Option<Vec<(String, PowerFlags)>>,
     pub asks: Vec<Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

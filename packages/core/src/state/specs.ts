@@ -2,7 +2,7 @@ import { isEnded } from "../finished.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
 import { askOfMessage } from "./asks.ts";
-import { answersDecisions, isPerson, sameAuthor } from "./people.ts";
+import { isPerson, sameAuthor } from "./people.ts";
 import { openRound } from "./tasks.ts";
 import type { AskHead, ChannelState, Member, Spec, Task } from "./types.ts";
 
@@ -40,8 +40,8 @@ export function taskSpecRefusal(state: Pick<ChannelState, "specs" | "specsOnly" 
 
 export function judgesSpec(members: Frozen<ReadonlyMap<string, Member>>, head: Pick<AskHead, "by">, name: string): boolean {
   const m = members.get(name);
-  if (!m?.active || !isPerson(m)) return false;
-  return m.owner || sameAuthor(members.get(head.by), m) || answersDecisions(members, name);
+  if (!m || !isPerson(m)) return false;
+  return m.owner || sameAuthor(members.get(head.by), m) || !!m.answersDecisions;
 }
 
 const JUDGES = "only the person who asked, the owner or a person who answers decisions approves a spec or judges what it delivered";

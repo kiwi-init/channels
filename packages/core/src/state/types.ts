@@ -556,6 +556,7 @@ export interface FoldBase {
   hw?: number;
   placesBefore?: [Place, number, number][];
   personaLeads?: [string, PersonaLead][];
+  leadKeys?: [string, PersonaLead][];
   powers?: [string, Partial<Record<Power, boolean>>][];
   asks: Message[];
   askHeads?: AskHead[];

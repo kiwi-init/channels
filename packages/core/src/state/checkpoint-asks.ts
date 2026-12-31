@@ -38,6 +38,7 @@ export function checkpointAskFor(view: Frozen<BuildView>, running: (agent: strin
 
 interface AskView {
   members: Map<string, FoldMember>;
+  gone: ReadonlyMap<string, number>;
   trusted: (pk: string, member: FoldMember) => boolean;
   checkpointDaily: CheckpointDaily | null;
   checkpointAsks: CheckpointAsk[];
@@ -52,7 +53,7 @@ interface AskEvent {
 function namedRefusal(c: AskView, ev: AskEvent): string | null {
   for (const name of [...ev.asks.map((a) => a.agent), ...ev.unreachable]) {
     const named = c.members.get(name);
-    if (!named?.active) return `no member named ${name}`;
+    if (!named || c.gone.has(named.pk)) return `no member named ${name}`;
     if (!owesCheckpoints(named)) return `${name} isn't an agent: only agents are asked for checkpoints`;
   }
   return null;

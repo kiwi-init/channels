@@ -92,6 +92,9 @@ function assignRefusal(c: Pick<FoldCtx, "leads" | "onDuty">, member: FoldMember,
   return to ? `only the lead on duty or a person gives a task to ${to}` : "only the lead on duty or a person takes a task off its owner";
 }
 
+export const saysGone = (members: ReadonlyMap<string, FoldMember>, m: Pick<Message, "from" | "pk">, ev: { member: string; pk: string }): boolean =>
+  !!members.get(m.from)?.owner || m.pk === ev.pk || sponsorsAgent(members, m.from, ev.member) || ownSeat(members, m.from, ev.member);
+
 export interface FoldCtx {
   members: Map<string, FoldMember>;
   signed: ReadonlySet<string>;
@@ -279,8 +282,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
     }
 
     case "member.gone": {
-      if (!member.owner && m.pk !== ev.pk && !sponsorsAgent(members, m.from, ev.member) && !ownSeat(members, m.from, ev.member))
-        reject("only the owner, the key itself, or the person it belongs to says a key is gone");
+      if (!saysGone(members, m, ev)) reject("only the owner, the key itself, or the person it belongs to says a key is gone");
       else if (!c.keysByName.get(ev.member)?.has(ev.pk)) reject(`that key isn't one of ${ev.member}'s`);
       else if (!c.gone.has(ev.pk)) c.gone.set(ev.pk, m.seq);
       break;
@@ -600,8 +602,8 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const scopes = ev.scopes === null ? [...SCOPES] : (readScopes(ev.scopes) ?? []);
       scopesByKey.set(ev.pk, scopes);
       scopeSets.set(ev.pk, { seq: m.seq, scopes, ...(ev.persona !== undefined ? { persona: ev.persona === null ? null : cleanPersona(ev.persona) } : {}) });
-      if (ev.lead !== undefined) c.personaLead.set(ev.member, ev.lead);
-      else if (!ev.keepLead) c.personaLead.set(ev.member, "roster");
+      if (ev.lead !== undefined) c.personaLead.set(ev.pk, ev.lead);
+      else if (!ev.keepLead) c.personaLead.set(ev.pk, "roster");
       break;
     }
 

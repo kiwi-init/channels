@@ -39,7 +39,7 @@ describe("a base the rules-36 core saved (#3536)", () => {
     expect(stepById(older.tasks.get(3)!, "s1")!.progress.kind).toBe("ended");
     expect([older, own].map((s) => [...s.tasks.values()])).toEqual([[...whole.tasks.values()], [...whole.tasks.values()]]);
     expect(older.github.runs).toEqual(whole.github.runs);
-    expect([next.rules, olderRules(next), FOLD_RULES]).toEqual([36, true, 38]);
+    expect([next.rules, olderRules(next), FOLD_RULES]).toEqual([36, true, 39]);
   });
 
   test("an answer whose question lost its room there shows only its number; a base of today keeps the room", () => {
