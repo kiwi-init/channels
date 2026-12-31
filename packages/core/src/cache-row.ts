@@ -26,6 +26,7 @@ export async function packRow(key: string, roomId: string, epoch: number, messag
 export interface Unread {
   seq: number;
   unread: true;
+  later?: true;
 }
 
 export async function packEnvelope(key: string, roomId: string, epoch: number, env: Envelope, sigOk?: boolean): Promise<CachedRow> {
@@ -47,7 +48,7 @@ interface Opened {
 async function reopen(seq: number, raw: { ts: number; e: number; iv: string; ct: string; occ?: unknown }, ok: unknown, roomId: string, keys: Record<string, string>): Promise<Opened> {
   const key = keys[String(raw.e)];
   const p = key ? ((await open(key, roomId, raw.iv, raw.ct).catch(() => null)) as unknown) : null;
-  if (!wellFormed(p)) return { m: { seq, unread: true } };
+  if (!wellFormed(p)) return { m: { seq, unread: true, ...(!key && Object.keys(keys).every((e) => Number(e) < raw.e) ? { later: true as const } : {}) } };
   const occ = typeof raw.occ === "string" ? raw.occ : undefined;
   if (ok === CHECKED) return { m: received(p, seq, raw.ts, true, occ) };
   const sigOk = await verify(p);

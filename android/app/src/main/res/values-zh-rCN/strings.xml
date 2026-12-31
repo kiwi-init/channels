@@ -22,6 +22,7 @@
     <string name="check_page_shows">请确认页面上显示的是</string>
     <string name="chose">%1$s 选择了</string>
     <string name="close">关闭</string>
+    <string name="from_here_two_only">从这里开始，新消息只发送给你和 %1$s</string>
     <string name="updates">动态</string>
     <string name="connecting">正在连接…</string>
     <string name="connecting_lower">正在连接…</string>
@@ -73,6 +74,7 @@
     <string name="no_conversations">没有会话</string>
     <string name="no_messages_yet">还没有消息</string>
     <string name="not_delivered">未送达</string>
+    <string name="not_known_yet">这部手机还不知道你和 %1$s 是否有单独的对话，所以什么都没有发送。请稍后再试。</string>
     <string name="not_sent">未发送：%1$s</string>
     <string name="nothing_needs_you">没有待你处理的事</string>
     <string name="nothing_needs_you_lead">提问、决定和审核会显示在这里。</string>

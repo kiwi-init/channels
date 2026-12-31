@@ -94,6 +94,7 @@ data class MessageView(
     val plain: String = body,
     val step: StepView? = null,
     val stepAnswer: StepAnswer? = null,
+    val membersOnly: Boolean = false,
 ) {
     val myReaction: String? get() = reactions.firstOrNull { it.mine }?.emoji
     val millis: Long get() = at.toLong()
@@ -124,6 +125,7 @@ data class AskView(
     val place: String? = null,
     val shown: String = body,
     val plain: String = body,
+    val readByAll: Boolean = false,
 ) {
     val millis: Long get() = at.toLong()
 }
@@ -215,6 +217,7 @@ data class PlaceView(
     val task: Int? = null,
     val lastSeq: Int = 0,
     val last: MessageView? = null,
+    val membersOnly: Boolean = false,
 )
 
 @Serializable

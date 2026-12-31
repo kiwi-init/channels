@@ -181,7 +181,7 @@ export type JoinCheck = { status: "pending"; code: string | null } | { status: "
 export type FollowEvent =
   | { _tag: "Open"; kind?: OpenKind }
   | { _tag: "Message"; message: Message; row: CachedRow | null }
-  | { _tag: "Unread"; seq: number; row: CachedRow | null }
+  | { _tag: "Unread"; seq: number; row: CachedRow | null; later?: true }
   | { _tag: "Head"; seq: number }
   | { _tag: "Presence"; presence: Presence & { sigOk: boolean } }
   | { _tag: "Read"; reads: ReadMark[]; snapshot: boolean }
@@ -189,7 +189,7 @@ export type FollowEvent =
   | { _tag: "Roster" }
   | { _tag: "Request" }
   | { _tag: "Checkpoint"; occurrence: string; due: number }
-  | { _tag: "Synced" }
+  | { _tag: "Synced"; head: number }
   | { _tag: "Status"; line: string }
   | { _tag: "Down" }
   | { _tag: "Failed"; error: WireError };

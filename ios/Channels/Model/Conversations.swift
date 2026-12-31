@@ -40,6 +40,7 @@ struct Pending: Identifiable, Equatable {
     let at: Date
     var seq: Int?
     var failed = false
+    var why: String?
 }
 
 struct Feed {
@@ -239,6 +240,7 @@ extension AppModel {
     func retry(_ item: Pending, _ spot: Spot) {
         guard let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
         pending[spot.id]?[at].failed = false
+        pending[spot.id]?[at].why = nil
         deliver(item, spot)
     }
 
@@ -262,7 +264,10 @@ extension AppModel {
                 settle(spot.code)
             } catch {
                 Trouble.note("send", error)
-                if let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) { pending[spot.id]?[at].failed = true }
+                if let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) {
+                    pending[spot.id]?[at].failed = true
+                    if case EngineError.later = error { pending[spot.id]?[at].why = error.localizedDescription }
+                }
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }

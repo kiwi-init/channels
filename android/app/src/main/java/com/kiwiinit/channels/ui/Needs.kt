@@ -194,9 +194,10 @@ private fun NeedsYouRow(model: AppModel, room: RoomView, ask: AskView, open: (Sp
         sending = said
         failed = false
         view.buzz(Buzz.Tap)
+        val saidOpen = ask.readByAll
         scope.launch {
             try {
-                model.answer(room.code, ask.seq, said)
+                model.answer(room.code, ask.seq, said, saidOpen)
                 view.buzz(Buzz.Done)
                 text = ""
                 replying = false
@@ -221,6 +222,7 @@ private fun NeedsYouRow(model: AppModel, room: RoomView, ask: AskView, open: (Sp
             Text(askLabel(ask.label), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tone.decide)
         }
         Markdown(ask.shown, Inks(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, tone.wash2, false))
+        if (ask.readByAll) Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink3)
         for (choice in ask.choices) {
             Row(
                 Modifier.fillMaxWidth()

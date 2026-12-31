@@ -4,6 +4,7 @@ import UIKit
 struct Line: Identifiable {
     enum Kind {
         case time(Date)
+        case readers(twoOnly: Bool)
         case bubble(MessageView, first: Bool, last: Bool)
         case ask(AskView)
         case review(ReviewView)
@@ -40,10 +41,16 @@ struct Line: Identifiable {
                 prev = nil
             }
             let gap = lastAt.map { m.at - $0.at } ?? .infinity
+            let twoOnly = m.membersOnly == true
+            let changes = twoOnly != (lastAt?.membersOnly == true)
             let newDay = lastAt.map { !Calendar.current.isDate($0.date, inSameDayAs: m.date) } ?? true
             lastAt = m
             if newDay || gap > 15 * 60_000 {
                 out.append(Line(id: "t\(m.seq)", kind: .time(m.date)))
+                prev = nil
+            }
+            if changes {
+                out.append(Line(id: "w\(m.seq)", kind: .readers(twoOnly: twoOnly)))
                 prev = nil
             }
             let first = prev == nil || prev?.from != m.from || m.quote != nil
@@ -290,9 +297,25 @@ struct LineView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 14)
                 .padding(.bottom, 6)
+        case .readers(let twoOnly):
+            readers(twoOnly)
+                .type(.meta)
+                .foregroundStyle(Tone.ink3)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
         case .bubble(let m, let first, let last):
             BubbleRow(message: m, first: first, last: last, room: room, solo: solo, reply: reply, jump: jump, answer: answer)
         }
+    }
+
+    private func readers(_ twoOnly: Bool) -> Text {
+        guard twoOnly, let other = room.placeView(room.place).flatMap({ room.other(in: $0) }) ?? room.dmWith(room.place) else {
+            return Text("Everyone in the channel can read this")
+        }
+        return Text("From here on, new messages are sent to you and \(room.display(other)) alone")
     }
 }
 
@@ -333,6 +356,9 @@ struct PendingBubble: View {
                     }
                 if item.failed {
                     Text("Not Delivered").type(.stamp, .semibold).foregroundStyle(Tone.alert)
+                    if let why = item.why {
+                        Text(why).type(.stamp).foregroundStyle(Tone.ink3).multilineTextAlignment(.trailing)
+                    }
                 }
             }
         }
@@ -784,6 +810,7 @@ struct PollCard: View {
 
     private var open: Bool { poll.waiting && poll.chosen == nil }
     private var picked: String? { poll.chosen?.choice ?? sending }
+    private var readByAll: Bool { open && room.asks.contains { $0.seq == poll.seq && $0.readByAll == true } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -793,6 +820,9 @@ struct PollCard: View {
                 .padding(.bottom, 4)
             Markdown(text: poll.body)
                 .padding(.bottom, 10)
+            if readByAll {
+                Text("Everyone in the channel can read this").type(.meta).foregroundStyle(Tone.ink3).padding(.bottom, 10)
+            }
             Rectangle().fill(Tone.line).frame(height: 0.5)
             ForEach(poll.choices, id: \.self) { choice in
                 option(choice)
@@ -838,12 +868,13 @@ struct PollCard: View {
         let chosen = picked == choice
         return Button {
             guard open, sending == nil else { return }
+            let saidOpen = readByAll
             sending = choice
             failed = false
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             Task {
                 do {
-                    try await model.answer(room.code, seq: poll.seq, text: choice)
+                    try await model.answer(room.code, seq: poll.seq, text: choice, saidOpen: saidOpen)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 } catch {
                     sending = nil

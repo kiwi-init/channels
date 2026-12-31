@@ -134,7 +134,7 @@ describe("a phone's answer to a question (#2514)", () => {
   test("a tapped option goes out as a pick, so it answers even when the channel takes answers by tap", async () => {
     const ask = { seq: 1, from: "lead", ts: 1, kind: "ask", body: "Take it now?", to: ["jow-phone"], choices: ["A", "B"], esc: true, sigOk: true } as unknown as Message;
     const { room, sent } = await phoneAnswering(ask);
-    await room.answer(1, "A");
+    await room.answer(1, "A", false);
     room.stop();
     expect(sent).toHaveLength(1);
     expect(sent[0]?.body).toBe("A");
@@ -145,7 +145,7 @@ describe("a phone's answer to a question (#2514)", () => {
     const handed = { seq: 1, from: "wren", ts: 1, kind: "msg", body: handedOver("wren", "Count where?", { choices: ["A: after", "B: right"] }), to: ["lead"], sigOk: true } as unknown as Message;
     const relayed = { seq: 2, from: "lead", ts: 2, kind: "ask", body: "Count where?", to: ["jow-phone"], re: [1], choices: ["A: after", "B: right"], esc: true, sigOk: true } as unknown as Message;
     const { room, sent } = await phoneAnswering(handed, relayed);
-    await room.answer(2, "A");
+    await room.answer(2, "A", false);
     room.stop();
     expect(sent).toHaveLength(1);
     expect(sent[0]?.opts).toMatchObject({ to: ["lead", "wren"], re: [2, 1], kind: "msg", pick: true });
