@@ -2,6 +2,8 @@
 
 use crate::membership::inline_text;
 use crate::state::ChannelState;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The note of an agent a person stopped; any other text is why it was ended.
 pub const STOPPED: &str = "stopped";
@@ -21,11 +23,22 @@ pub fn is_ended(state: &ChannelState, name: &str) -> bool {
     ended_at(state, name).is_some()
 }
 
-pub fn all_ended(state: &ChannelState) -> Vec<String> {
-    let names = state.facts.keys().filter_map(|k| k.strip_prefix("ended."));
-    names
-        .filter(|name| is_ended(state, name))
-        .map(str::to_owned)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct End {
+    pub seq: i64,
+    pub at: i64,
+}
+
+pub type Ends = BTreeMap<String, End>;
+
+pub fn all_ended(state: &ChannelState) -> Ends {
+    let facts = state.facts.iter();
+    facts
+        .filter_map(|(key, fact)| {
+            let name = key.strip_prefix("ended.")?;
+            let at = ended_at(state, name)?;
+            Some((name.to_owned(), End { seq: fact.seq, at }))
+        })
         .collect()
 }
 

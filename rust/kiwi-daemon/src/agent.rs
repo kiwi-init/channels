@@ -517,7 +517,7 @@ async fn run(
                     // computer's admitter looks at the room now (seat.ts: watch with no grace).
                     if f.get("t").and_then(Value::as_str) == Some("request") {
                         if let Some(seat) = &seat {
-                            crate::admitter::watch_room(&seat.relay, &seat.room, 0);
+                            dialer.requested(seat);
                         }
                     }
                     if f.get("t").and_then(Value::as_str) == Some("epoch") {

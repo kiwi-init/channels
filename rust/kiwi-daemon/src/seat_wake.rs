@@ -328,6 +328,10 @@ pub(crate) async fn unread(
     .flatten()
 }
 
+pub(crate) fn is_back(record: &Value, ended: i64) -> bool {
+    back_since(record, ended, &System)
+}
+
 fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {
     record.get("at").and_then(Value::as_i64).unwrap_or(0) > ended || record_runs(record, procs)
 }

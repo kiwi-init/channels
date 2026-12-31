@@ -126,6 +126,9 @@ impl FakeRelay {
                 }
                 self.keys_for(member)
             }
+            None if head.contains(&format!("/v1/rooms/{ROOM}/members")) => {
+                ("200 OK", json!({"head": 3, "members": self.members()}))
+            }
             None => ("200 OK", json!({"head": 3})),
         };
         let text = body.to_string();
@@ -138,6 +141,37 @@ impl FakeRelay {
                 .as_bytes(),
             )
             .await;
+    }
+
+    fn members(&self) -> Vec<Value> {
+        let key = self.room.lock().unwrap().keys[&0].clone();
+        let all = std::iter::once(&self.owner).chain(&self.seats);
+        all.map(|who| {
+            let is_owner = who.pk == self.owner.pk;
+            let kind = if is_owner { "human" } else { "agent" };
+            let mut record = json!({"room": ROOM, "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": kind, "at": 1});
+            if is_owner {
+                record["owner"] = json!(true);
+            }
+            let signed = Value::Object(self.owner.sign(record.as_object().unwrap()).unwrap());
+            let ad = kiwi_core::member_record::record_ad(ROOM);
+            let sealed = kiwi_proto::crypto::seal_with(&key, &signed.to_string(), &ad).unwrap();
+            json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
+        })
+        .collect()
+    }
+
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) fn remove(&self, name: &str) {
+        self.room.lock().unwrap().removed.insert(name.to_string());
+        let _ = self.kicked.send(name.to_string());
+    }
+
+    pub(crate) fn say_request(&self) {
+        let _ = self.frames.send(json!({"t": "request"}).to_string());
     }
 
     fn messages(&self, head: &str) -> String {
@@ -345,7 +379,7 @@ impl FakeRelay {
         self.room.lock().unwrap().stalled.remove(name);
     }
 
-    fn rotate(&self, epoch: u64, key: &str) {
+    pub(crate) fn rotate(&self, epoch: u64, key: &str) {
         self.room
             .lock()
             .unwrap()

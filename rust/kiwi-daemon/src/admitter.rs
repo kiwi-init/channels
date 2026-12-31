@@ -56,6 +56,14 @@ pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn is_watched(relay: &str, room: &str) -> bool {
+    WATCHES
+        .lock()
+        .unwrap()
+        .contains_key(&format!("{relay} {room}"))
+}
+
 /// The room an `admit` verb names (readAdmitRoom): an http(s) relay, a 32-hex room and a
 /// 43-character owner key.
 pub fn room_of(p: &Value) -> Option<(String, String, String)> {
@@ -76,8 +84,8 @@ pub fn room_of(p: &Value) -> Option<(String, String, String)> {
 }
 
 /// Watch the channel whose room is `room` on `relay`, for its owner from config.
-pub fn watch_room(relay: &str, room: &str, grace_ms: i64) {
-    let Some(settings) = crate::settings::read(&crate::paths::kiwi_home()) else {
+pub fn watch_room(home: &std::path::Path, relay: &str, room: &str, grace_ms: i64) {
+    let Some(settings) = crate::settings::read(home) else {
         return;
     };
     let owner = settings

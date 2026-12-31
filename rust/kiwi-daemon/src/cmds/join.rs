@@ -1799,6 +1799,8 @@ async fn join_code(
     let seat = shared
         .session(&alias, &name)
         .ok_or_else(|| die(format!("{name} isn't in {alias} on this computer")))?;
+    let room = seat.lock().await.access.room.clone();
+    shared.ended.comes_back(&shared.store, &room, &name);
     // The TS daemon's seat sync: the new seat links now, so a message for it wakes it.
     shared.sync_seats();
     let mut s = seat.lock().await;

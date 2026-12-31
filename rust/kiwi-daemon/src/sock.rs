@@ -666,6 +666,10 @@ fn hosting(shared: &Shared, p: &Value) -> Result<Map<String, Value>, String> {
                     "none" => "the agent has no relay seat in the Rust daemon".into(),
                     _ => "the daemon is opening its relay stream".into(),
                 },
+                None if shared.rests(channel, a) => {
+                    "it was ended, so it has no relay stream until it joins or is started again"
+                        .into()
+                }
                 None => "the daemon hasn't picked up its local key yet".into(),
             };
             json!([a, note])

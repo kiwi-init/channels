@@ -135,7 +135,7 @@ pub struct Session {
     pub(super) start_missing: bool,
     floors_old: bool,
     pub(super) kept: Option<Shared>,
-    ended: (i64, Vec<String>),
+    ended: (i64, kiwi_core::finished::Ends),
     used: tokio::time::Instant,
     waits_from: Option<tokio::time::Instant>,
     pub(super) person: bool,
@@ -227,7 +227,7 @@ impl Session {
             start_missing: false,
             floors_old: false,
             kept: None,
-            ended: (0, Vec::new()),
+            ended: Default::default(),
             used: tokio::time::Instant::now(),
             waits_from: None,
         }
@@ -240,7 +240,7 @@ impl Session {
         session
     }
 
-    pub(crate) fn ended(&self) -> (&str, &(i64, Vec<String>)) {
+    pub(crate) fn ended(&self) -> (&str, &(i64, kiwi_core::finished::Ends)) {
         (&self.access.room, &self.ended)
     }
 

@@ -54,7 +54,13 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         if t >= seats_at {
             seats_at = t + SEATS;
-            shared.sync_seats();
+            if let Some(seat) = shared.tend_seats() {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let mut s = seat.lock().await;
+                    let _ = s.state_to_read(&shared.store, now_ms()).await;
+                });
+            }
             crate::cmds::run::retry_uncleared(&shared);
             let resting = shared.clone();
             tokio::task::spawn_blocking(move || resting.rest_sessions());

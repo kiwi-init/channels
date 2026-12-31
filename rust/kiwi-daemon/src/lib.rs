@@ -20,6 +20,9 @@ mod device_lists;
 pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
+mod ended_seats;
+#[cfg(test)]
+mod ended_tests;
 mod harness_model;
 pub mod harness_path;
 mod home;
@@ -155,6 +158,8 @@ pub struct Shared {
     pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) joining: seat_turns::Joining,
     pub(crate) device_marks: device_lists::Marks,
+    pub(crate) ended: ended_seats::EndedSeats,
+    seats_asked: Mutex<std::collections::HashSet<String>>,
     pub(crate) said: said::State,
     pub(crate) remote_gate: tokio::sync::Mutex<()>,
     remote_link: std::sync::atomic::AtomicBool,
@@ -230,7 +235,7 @@ impl Shared {
 
     pub(crate) fn rest_sessions(&self) {
         let seats: Vec<SeatSession> = self.sessions.lock().unwrap().values().cloned().collect();
-        let mut ended: BTreeMap<String, (i64, Vec<String>)> = BTreeMap::new();
+        let mut ended: BTreeMap<String, (i64, kiwi_core::finished::Ends)> = BTreeMap::new();
         for seat in &seats {
             if let Ok(s) = seat.try_lock() {
                 let (room, newest) = s.ended();
@@ -240,10 +245,13 @@ impl Shared {
                 }
             }
         }
+        for (room, (head, ends)) in ended.iter().filter(|(_, (head, _))| *head > 0) {
+            self.ended.learn(&self.store, room, *head, ends);
+        }
         for seat in seats {
             if let Ok(mut s) = seat.try_lock() {
                 let over = ended.get(s.ended().0);
-                let over = over.is_some_and(|(_, all)| all.iter().any(|name| name == s.me()));
+                let over = over.is_some_and(|(_, all)| all.contains_key(s.me()));
                 s.rest(&self.store, over);
             }
         }
@@ -275,6 +283,14 @@ impl Shared {
             .cloned()
     }
 
+    pub(crate) fn open_seat_in(&self, channel: &str) -> Option<AgentHandle> {
+        let agents = self.agents.lock().unwrap();
+        let mut here = agents
+            .iter()
+            .filter(|((ch, _), h)| ch == channel && h.state.lock().is_ok_and(|s| s.link == "open"));
+        here.next().map(|(_, h)| h.clone())
+    }
+
     pub fn close_seat(&self, alias: &str, agent: &str) {
         let key = (alias.to_string(), agent.to_string());
         self.agents.lock().unwrap().remove(&key);
@@ -292,6 +308,11 @@ impl Shared {
         // only the old connection). A different harness can't be handed over: end it first,
         // so its end can't land after the new agent's first wake.
         let key = (row.channel.clone(), row.agent.clone());
+        if spec.harness != "none"
+            && let Some(seat) = &spec.seat
+        {
+            self.ended.comes_back(&self.store, &seat.room, &row.agent);
+        }
         let old_harness = self
             .agents
             .lock()
@@ -386,13 +407,101 @@ impl Shared {
 
     pub fn sync_seats(&self) -> usize {
         *self.seats_synced.lock().unwrap() = store::now_ms();
+        self.open_seats(&self.places())
+    }
+
+    pub(crate) fn tend_seats(&self) -> Option<SeatSession> {
+        *self.seats_synced.lock().unwrap() = store::now_ms();
+        let places = self.places();
+        self.open_seats(&places);
+        self.close_ended_seats(&places);
+        self.unread_room(&places)
+    }
+
+    fn open_seats(&self, places: &[Place]) -> usize {
+        let mut rows = None;
+        let mut started = 0;
+        for place in places.iter().filter(|p| !p.rests && !p.has_seat()) {
+            // A stored agent without a seat gets one; otherwise a seat-only agent.
+            let rows = rows.get_or_insert_with(|| self.store.agents().unwrap_or_default());
+            let mut row = rows
+                .iter()
+                .find(|r| r.channel == place.alias && r.agent == place.name)
+                .cloned()
+                .unwrap_or(AgentRow {
+                    channel: place.alias.clone(),
+                    agent: place.name.clone(),
+                    dir: self.home.to_string_lossy().into_owned(),
+                    harness: "none".into(),
+                    model: None,
+                    effort: None,
+                    session: None,
+                    worktree: None,
+                    relay: None,
+                    room: None,
+                    brief: None,
+                    at: store::now_ms(),
+                });
+            row.relay = Some(place.relay.clone());
+            row.room = Some(place.room.clone());
+            self.host(&row);
+            started += 1;
+        }
+        started
+    }
+
+    pub(crate) fn seat_for(&self, channel: &str, agent: &str) -> Option<AgentHandle> {
+        self.agent(channel, agent).or_else(|| {
+            self.rests(channel, agent).then(|| self.sync_seats())?;
+            self.agent(channel, agent)
+        })
+    }
+
+    pub(crate) fn rests(&self, channel: &str, agent: &str) -> bool {
+        self.agent(channel, agent).is_none()
+            && settings::shown(&self.home).is_some_and(|settings| {
+                let ch = hooks::config::channel(&settings.cfg, channel);
+                let room = ch.and_then(|c| c.get("roomId")).and_then(Value::as_str);
+                room.is_some_and(|room| self.ended.end_of(&self.store, room, agent).is_some())
+            })
+    }
+
+    fn close_ended_seats(&self, places: &[Place]) {
+        let ended = places
+            .iter()
+            .filter(|p| p.rests && p.has_seat() && p.is_let_in());
+        let mut closed = 0;
+        for place in ended.take(CLOSED_AT_ONCE) {
+            let key = (place.alias.clone(), place.name.clone());
+            if let Some(h) = self.agents.lock().unwrap().remove(&key) {
+                h.tell(agent::Ctl::Stop);
+                closed += 1;
+            }
+        }
+        if closed > 0 {
+            log(format!("closed {closed} seats of agents that were ended"));
+        }
+    }
+
+    fn unread_room(&self, places: &[Place]) -> Option<SeatSession> {
+        let mut asked = self.seats_asked.lock().unwrap();
+        let place = places.iter().find(|p| {
+            let others = places.iter().filter(|o| o.room == p.room).count();
+            others > 1 && !self.ended.is_known(&self.store, &p.room) && !asked.contains(&p.room)
+        })?;
+        asked.insert(place.room.clone());
+        self.session(&place.alias, &place.name)
+    }
+
+    fn places(&self) -> Vec<Place> {
         let Some(settings) = settings::read(&self.home) else {
-            return 0;
+            return Vec::new();
         };
         let Some(channels) = settings.cfg.get("channels").and_then(Value::as_object) else {
-            return 0;
+            return Vec::new();
         };
-        let mut started = 0;
+        let awake = Awake::of(self);
+        let mut places: Vec<Place> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (alias, c) in channels {
             let (Some(room), Some(relay)) = (
@@ -424,47 +533,44 @@ impl Shared {
                 if pk == owner || !seen.insert((room.to_string(), pk.to_string())) {
                     continue;
                 }
-                if self.agents.lock().unwrap().iter().any(|((ch, ag), h)| {
-                    ch != alias
-                        && ag == name
-                        && h.spec.seat.as_ref().is_some_and(|s| s.room == room)
-                }) {
-                    continue;
-                }
-                let hosted = self.agent(alias, name);
-                if hosted.as_ref().is_some_and(|h| h.spec.seat.is_some()) {
-                    continue;
-                }
-                // A stored agent without a seat gets one; otherwise a seat-only agent.
-                let mut row = self
-                    .store
-                    .agents()
-                    .ok()
-                    .and_then(|rows| {
-                        rows.into_iter()
-                            .find(|r| r.channel == *alias && r.agent == name)
-                    })
-                    .unwrap_or(AgentRow {
-                        channel: alias.clone(),
-                        agent: name.to_string(),
-                        dir: self.home.to_string_lossy().into_owned(),
-                        harness: "none".into(),
-                        model: None,
-                        effort: None,
-                        session: None,
-                        worktree: None,
-                        relay: None,
-                        room: None,
-                        brief: None,
-                        at: store::now_ms(),
+                let elsewhere = |agents: &BTreeMap<(String, String), AgentHandle>| {
+                    let mut hosted = agents.iter().filter(|((ch, ag), h)| {
+                        ch != alias
+                            && ag == name
+                            && h.spec.seat.as_ref().is_some_and(|s| s.room == room)
                     });
-                row.relay = Some(relay.to_string());
-                row.room = Some(room.to_string());
-                self.host(&row);
-                started += 1;
+                    hosted.next().map(|((ch, _), h)| (ch.clone(), h.clone()))
+                };
+                let other = elsewhere(&self.agents.lock().unwrap());
+                let (alias, hosted) = match other {
+                    Some((ch, h)) => (ch, Some(h)),
+                    None => (alias.clone(), self.agent(alias, name)),
+                };
+                let end = self.ended.end_of(&self.store, room, name);
+                let rests = end.is_some_and(|end| {
+                    let runs_here = |h: &AgentHandle| h.spec.harness != "none" || h.spec.headless;
+                    let names = channels.iter().filter(|(_, c)| c["roomId"] == room);
+                    !hosted.as_ref().is_some_and(runs_here)
+                        && !names.into_iter().any(|(alias, _)| {
+                            awake.has(alias, name)
+                                || settings
+                                    .record(alias, name)
+                                    .is_some_and(|r| seat_wake::is_back(r, end.at))
+                        })
+                });
+                places.push(Place {
+                    alias,
+                    room: room.to_string(),
+                    relay: relay.to_string(),
+                    name: name.to_string(),
+                    hosted,
+                    rests,
+                });
             }
         }
-        started
+        places.sort_by(|a, b| (&a.room, &a.name).cmp(&(&b.room, &b.name)));
+        keep_one_seat(&mut places);
+        places
     }
 
     /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
@@ -502,6 +608,60 @@ impl Shared {
             .values()
             .map(|a| a.spec.dir.clone())
             .collect()
+    }
+}
+
+const CLOSED_AT_ONCE: usize = 10;
+
+struct Place {
+    alias: String,
+    room: String,
+    relay: String,
+    name: String,
+    hosted: Option<AgentHandle>,
+    rests: bool,
+}
+
+impl Place {
+    fn has_seat(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|h| h.spec.seat.is_some())
+    }
+
+    fn is_let_in(&self) -> bool {
+        let link = |h: &AgentHandle| h.state.lock().map(|s| s.link).unwrap_or_default();
+        self.hosted.as_ref().map(link) != Some("gone")
+    }
+}
+
+fn keep_one_seat(places: &mut [Place]) {
+    for here in places.chunk_by_mut(|a, b| a.room == b.room) {
+        if !here.iter().any(|p| !p.rests && p.is_let_in())
+            && let Some(first) = here.iter_mut().find(|p| p.is_let_in())
+        {
+            first.rests = false;
+        }
+    }
+}
+
+struct Awake(std::collections::HashSet<(String, String)>);
+
+impl Awake {
+    fn of(shared: &Shared) -> Awake {
+        let text = |l: &Value, k: &str| l.get(k).and_then(Value::as_str).map(str::to_string);
+        let held = shared.held.lock().unwrap().clone();
+        let held = held
+            .iter()
+            .filter_map(|(_, l)| Some((text(l, "channel")?, text(l, "agent")?)));
+        let planned = shared.store.schedules().unwrap_or_default();
+        let planned = planned.into_iter().map(|s| (s.channel, s.agent));
+        let rows = shared.store.agents().unwrap_or_default();
+        let rows = rows.into_iter().filter(|r| r.harness != "none");
+        let rows = rows.map(|r| (r.channel, r.agent));
+        Awake(held.chain(planned).chain(rows).collect())
+    }
+
+    fn has(&self, alias: &str, name: &str) -> bool {
+        self.0.contains(&(alias.to_string(), name.to_string()))
     }
 }
 
@@ -613,6 +773,8 @@ impl Daemon {
             turns: seat_turns::SeatTurns::default(),
             joining: seat_turns::Joining::default(),
             device_marks: device_lists::Marks::default(),
+            ended: ended_seats::EndedSeats::default(),
+            seats_asked: Mutex::default(),
             said: said::State::default(),
             remote_gate: tokio::sync::Mutex::default(),
             remote_link: std::sync::atomic::AtomicBool::default(),

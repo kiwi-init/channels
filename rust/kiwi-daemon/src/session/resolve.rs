@@ -742,11 +742,10 @@ pub(crate) fn tell_listening(shared: &crate::Shared, seats: &[(String, String)])
                     .any(|(_, l)| listening_seat(l).is_some_and(|(lc, la)| lc == *c && la == *a))
             })
             .unwrap_or(false);
-        let agent = shared
-            .agents
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&(c.clone(), a.clone())).cloned());
+        let agent = match on {
+            true => shared.seat_for(c, a),
+            false => shared.agent(c, a),
+        };
         if let Some(h) = agent {
             h.tell(crate::agent::Ctl::Listening(on));
         }
