@@ -136,9 +136,8 @@ fun RoomView.showing(key: String, feed: Feed?): RoomView = copy(place = key, mes
 fun RoomView.spotTitle(key: String): String {
     if (isRoomKey(key)) return "# ${placeView(key)?.title ?: "room"}"
     if (key.startsWith("task:")) return placeView(key)?.title ?: key.removePrefix("task:").let { "T$it" }
-    val head = lead
-    if (key == "main" || head == null) return title
-    return display(head)
+    if (key == "main") return title
+    return dmWith(key)?.let(::display) ?: placeView(key)?.title ?: title
 }
 
 fun AppModel.section(room: RoomView, many: Boolean): List<Row> {

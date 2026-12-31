@@ -294,7 +294,7 @@ private fun Header(
                 val dm = place?.let { room.other(it) }
                 if (dm != null) Face(dm, room.member(dm), 40.dp) else ChannelAvatar(room, 40.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(room.spotTitle(place?.key ?: "main"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(room.spotTitle(spot.place), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Status(room, place)
                 }
             }
