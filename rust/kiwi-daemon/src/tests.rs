@@ -351,7 +351,6 @@ async fn ending_an_agent_without_a_reason_forgets_its_role_or_says_that_it_could
     let h = home.path();
     let work = tempfile::tempdir().unwrap();
     let d = Daemon::start(h, Plugins::default()).await.unwrap();
-    let in_the_way = h.join(format!("agents/spawned.tmp{}", std::process::id()));
     for fails in [false, true] {
         let row = json!({ "channel": "main", "agent": "wren", "dir": work.path(), "harness": "none", "at": 1 });
         let row = serde_json::from_value(row).unwrap();
@@ -359,7 +358,8 @@ async fn ending_an_agent_without_a_reason_forgets_its_role_or_says_that_it_could
         d.shared.host(&row);
         note_spawned(h, "main", "wren", "bee", Some("security"));
         if fails {
-            std::fs::create_dir(&in_the_way).unwrap();
+            let file = h.join("agents/spawned.json");
+            paths::BLOCKED.lock().unwrap().push(file);
         }
         let ask = kiwi_ipc::CmdParams {
             path: vec!["agent".into(), "end".into()],

@@ -222,16 +222,11 @@ fn save_named(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    std::fs::create_dir_all(write).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(items.len());
     for (name, bytes) in items {
         let path = write.join(name);
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        crate::paths::write_private(&path, bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         out.push(shown.join(name).to_string_lossy().into_owned());
     }
     Ok(out)

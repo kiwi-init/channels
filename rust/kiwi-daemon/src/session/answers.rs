@@ -40,10 +40,9 @@ fn set_in(home: &Path, room: &str, what: &str, etag: &str, data: &Value) {
     if !super::people::identity_dir(home, room).exists() {
         return;
     }
-    let dir = dir(home, room);
-    let _ = std::fs::create_dir_all(&dir);
+    let file = dir(home, room).join(format!("{what}.json"));
     let body = serde_json::json!({ "etag": etag, "data": data }).to_string();
-    let _ = std::fs::write(dir.join(format!("{what}.json")), body);
+    let _ = crate::paths::write_note(&file, body.as_bytes());
 }
 
 #[cfg(test)]

@@ -221,6 +221,9 @@ impl Folder {
 }
 
 fn ours(folder: &str, name: &str, text: &str) -> bool {
+    if crate::paths::is_left_beside(name) {
+        return true;
+    }
     let parts: Vec<&str> = name.split('.').collect();
     let Some((ending, named)) = parts.split_last() else {
         return false;
@@ -382,7 +385,9 @@ mod tests {
             write(home.path(), &file.replace("SESSION", "a%20b"), text, OLD);
             write(home.path(), &file.replace("SESSION", "new"), text, RECENT);
         }
-        assert_eq!(prune(home.path(), &[]), KINDS.len());
+        write(home.path(), "listen-hooks/.42-7.kiwi-tmp", "", OLD);
+        write(home.path(), "hook-state/.42-8.kiwi-tmp", "", OLD);
+        assert_eq!(prune(home.path(), &[]), KINDS.len() + 2);
         let mut stay = KINDS.map(|(f, _)| f.replace("SESSION", "new"));
         stay.sort();
         assert_eq!(left(home.path()), stay);

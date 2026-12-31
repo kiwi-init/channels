@@ -71,7 +71,7 @@ pub fn note_heard(home: &Path, session: Option<&str>, alias: &str, agent: &str, 
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
         }
-        let _ = std::fs::write(heard_file(home, session), out);
+        let _ = crate::paths::write_note(&heard_file(home, session), out.as_bytes());
     }
 }
 

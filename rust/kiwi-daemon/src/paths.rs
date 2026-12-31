@@ -1,7 +1,10 @@
 //! Where the daemon keeps its files. Same names as the TypeScript daemon
 //! (src/daemon/protocol.ts, src/daemon/lock.ts) so either one finds the other.
 
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The home: `$CHANNELS_HOME`, else `$KIWI_HOME`, else `~/.channels`. The second value
 /// is the old `~/.kiwi` to fold into it, when the home is the default one.
@@ -47,31 +50,176 @@ pub fn agents_dir(home: &Path) -> PathBuf {
 
 /// Write a file only this user can read, atomically.
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_beside(path, data, 0o600)
+    write_beside(path, data, Rights::Mode(0o600), true)
+}
+
+pub fn write_note(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_beside(path, data, Rights::Mode(0o600), false)
 }
 
 pub fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_beside(path, data, 0o755)
+    write_beside(path, data, Rights::Mode(0o755), true)
 }
 
-#[cfg_attr(not(unix), allow(unused_variables))]
-fn write_beside(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
+pub fn write_keeping_rights(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let before = std::fs::metadata(path).ok().map(|m| m.permissions());
+    write_beside(
+        path,
+        data,
+        before.map_or(Rights::Usual, Rights::Before),
+        true,
+    )
+}
+
+enum Rights {
+    Mode(u32),
+    Before(std::fs::Permissions),
+    Usual,
+}
+
+const BESIDE: &str = ".kiwi-tmp";
+
+pub(crate) fn is_left_beside(name: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_suffix(BESIDE)?.split_once('-'))
+        .is_some_and(|(pid, count)| number(pid) && number(count))
+}
+
+fn write_beside(path: &Path, data: &[u8], rights: Rights, sync: bool) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    {
-        use std::io::Write;
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(mode);
-        }
-        let mut f = o.open(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
+    #[cfg(test)]
+    if BLOCKED.lock().unwrap().iter().any(|p| p == path) {
+        return Err(std::io::Error::other("blocked by a test"));
     }
-    std::fs::rename(&tmp, path)
+    let (tmp, file) = new_beside(path, &rights)?;
+    let written = fill(file, data, rights, sync).and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+fn new_beside(path: &Path, rights: &Rights) -> std::io::Result<(PathBuf, File)> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let mut new = File::options();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match rights {
+            Rights::Mode(mode) => new.mode(*mode),
+            Rights::Before(_) => new.mode(0o600),
+            Rights::Usual => &mut new,
+        };
+    }
+    #[cfg(not(unix))]
+    let _ = rights;
+    loop {
+        let count = WRITES.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{}-{count}{BESIDE}", std::process::id()));
+        match new.open(&tmp) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            opened => return opened.map(|file| (tmp, file)),
+        }
+    }
+}
+
+fn fill(mut file: File, data: &[u8], rights: Rights, sync: bool) -> std::io::Result<()> {
+    if let Rights::Before(rights) = rights {
+        let _ = file.set_permissions(rights);
+    }
+    file.write_all(data)?;
+    if sync { file.sync_all() } else { Ok(()) }
+}
+
+#[cfg(test)]
+pub(crate) static BLOCKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    type Write = fn(&Path, &[u8]) -> std::io::Result<()>;
+    const WRITERS: [Write; 4] = [
+        write_private,
+        write_note,
+        write_program,
+        write_keeping_rights,
+    ];
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn who_reads_a_file_while_it_is_written_reads_all_of_the_one_before() {
+        for write in WRITERS {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.b.heard");
+            write(&path, b"old").unwrap();
+            let mut reader = File::open(&path).unwrap();
+            write(&path, b"new").unwrap();
+            let mut read = String::new();
+            reader.read_to_string(&mut read).unwrap();
+            assert_eq!(read, "old");
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+            assert_eq!(names_in(dir.path()), ["a.b.heard"]);
+        }
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing_beside_the_file() {
+        for write in WRITERS {
+            let dir = tempfile::tempdir().unwrap();
+            let taken = dir.path().join("taken");
+            std::fs::create_dir(&taken).unwrap();
+            std::fs::write(taken.join("mine"), "kept").unwrap();
+            assert!(write(&taken, b"new").is_err());
+            assert_eq!(names_in(dir.path()), ["taken"]);
+        }
+    }
+
+    #[test]
+    fn two_files_that_differ_only_in_their_ending_are_written_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            for end in ["wakes", "told", "heard"] {
+                let path = dir.path().join(format!("wren.{end}"));
+                s.spawn(move || {
+                    for _ in 0..50 {
+                        write_note(&path, end.as_bytes()).unwrap();
+                        assert_eq!(std::fs::read_to_string(&path).unwrap(), end);
+                    }
+                });
+            }
+        });
+        assert_eq!(names_in(dir.path()).len(), 3);
+    }
+
+    #[test]
+    fn only_our_own_leftovers_are_known_as_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tmp, _) = new_beside(&dir.path().join("x.heard"), &Rights::Usual).unwrap();
+        assert!(is_left_beside(tmp.file_name().unwrap().to_str().unwrap()));
+        for name in [
+            "x.heard",
+            ".kiwi-tmp",
+            ".12.kiwi-tmp",
+            ".-.kiwi-tmp",
+            ".a-1.kiwi-tmp",
+            "12-1.kiwi-tmp",
+            ".12-1.kiwi-tmp.bak",
+        ] {
+            assert!(!is_left_beside(name), "{name}");
+        }
+    }
 }

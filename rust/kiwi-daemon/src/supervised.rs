@@ -1156,8 +1156,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let kiwi = dir.path().join("kiwi");
         put_shim(&kiwi, "old");
-        let beside = kiwi.with_extension(format!("tmp{}", std::process::id()));
-        std::fs::create_dir(beside).unwrap();
+        crate::paths::BLOCKED.lock().unwrap().push(kiwi.clone());
         put_shim(&kiwi, "new");
         assert!(starts_as(&kiwi, "old"));
     }
