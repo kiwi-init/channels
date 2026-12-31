@@ -559,6 +559,27 @@ async fn a_message_under_an_unknown_epoch_fetches_the_key_itself() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn settings_that_cannot_be_read_for_a_moment_lose_no_message() {
+    let k0 = new_channel_key();
+    let relay = FakeRelay::start(&["wren"], &k0).await;
+    let home = relay.home(&k0);
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    crate::settings::fails_after(home.path(), left.clone());
+    let (hub, rec) = (RelayHub::new(false), Arc::new(Rec::default()));
+    let seat = relay.host(home.path(), &hub, "wren", rec);
+    let mut feed = seat.feed.subscribe();
+    settled(&relay, &k0, 1).await;
+    for nth in 1..=6 {
+        left.store(nth, std::sync::atomic::Ordering::SeqCst);
+        let first = 4 + 3 * (nth as u64 - 1);
+        (first..first + 3).for_each(|seq| relay.post(seq, 0, &k0));
+        for seq in first..first + 3 {
+            assert_eq!(fed(&mut feed).await, seq, "read {nth} failed");
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn messages_no_key_opens_cost_a_fetch_or_two_and_block_nothing() {
     let k0 = new_channel_key();
     let relay = FakeRelay::start(&["wren"], &k0).await;

@@ -1035,7 +1035,14 @@ pub(crate) static LOOKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_
 pub(crate) async fn in_turn<T: Send + 'static>(
     look: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    let turn = LOOKS.acquire().await;
+    in_turn_of(&LOOKS, look).await
+}
+
+pub(crate) async fn in_turn_of<T: Send + 'static>(
+    looks: &tokio::sync::Semaphore,
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let turn = looks.acquire().await;
     let seen = off_thread(look).await;
     drop(turn);
     seen

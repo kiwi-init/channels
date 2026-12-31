@@ -60,8 +60,9 @@ pub trait Dialer: Send + Sync + 'static {
     fn open(&self, _seat: &SeatKey, frame: &Value) -> Option<Value> {
         Some(frame.clone())
     }
-    fn hear_msg(&self, seat: &SeatKey, frame: &Value) -> Option<Arc<Value>> {
-        self.open(seat, frame).map(Arc::new)
+    fn hear_msg(&self, seat: &SeatKey, frame: &Value) -> Result<Arc<Value>, Unheard> {
+        let opened = self.open(seat, frame).map(Arc::new);
+        opened.ok_or(Unheard::Never)
     }
     /// Open an `eph` frame (a presence beacon) with the channel's current key: the beacon
     /// without its epoch, and whether its signature checks out. None when it can't.
@@ -81,7 +82,7 @@ pub trait Dialer: Send + Sync + 'static {
     ) -> Option<String> {
         None
     }
-    fn lacks_key(&self, _seat: &SeatKey, _frame: &Value) -> Option<u64> {
+    fn lacks_key(&self, _seat: &SeatKey, _frame: &Value) -> Option<crate::rekey::Lacks> {
         None
     }
     fn refresh_keys(
@@ -91,6 +92,12 @@ pub trait Dialer: Send + Sync + 'static {
     ) -> Pending<'_, Result<bool, crate::rekey::NoKeys>> {
         Box::pin(async { Ok(false) })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unheard {
+    NotNow,
+    Never,
 }
 
 /// What a link tells the seat's owner.

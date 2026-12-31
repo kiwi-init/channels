@@ -309,21 +309,20 @@ pub(crate) async fn unread(
         .await?;
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
     crate::codex_queue::off_thread(move || {
-        let gone = wanted.ended.is_some_and(|at| {
-            !settings::read(&home)
-                .and_then(|read| read.record(&alias, &agent).cloned())
-                .is_some_and(|r| back_since(&r, at, &crate::hooks::procs::System))
-        });
-        if gone {
-            return vec![];
+        if let Some(at) = wanted.ended {
+            let read = settings::read(&home)?;
+            let record = read.record(&alias, &agent);
+            if !record.is_some_and(|r| back_since(r, at, &crate::hooks::procs::System)) {
+                return Some(vec![]);
+            }
         }
         let docs = crate::doc_wakes::DocWakes::new(&home, &alias, &agent).pending();
         let messages = wanted.seqs.into_iter().map(Unread::Message);
-        messages
-            .chain(docs.into_iter().map(|w| Unread::Doc(w.block)))
-            .collect()
+        let docs = docs.into_iter().map(|w| Unread::Doc(w.block));
+        Some(messages.chain(docs).collect())
     })
     .await
+    .flatten()
 }
 
 fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {
@@ -680,7 +679,7 @@ pub fn joined_how(shared: &crate::Shared, alias: &str, agent: &str) -> String {
 }
 
 pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath {
-    let read = settings::read(&shared.home).unwrap_or_default();
+    let read = settings::shown(&shared.home).unwrap_or_default();
     path_in(shared, &read.cfg, read.record(alias, agent), alias, agent)
 }
 
@@ -762,7 +761,7 @@ pub fn joined_activity(
                 && said("agent") == Some(agent)
         })
     });
-    let Some(read) = settings::read(&shared.home).filter(|_| !run) else {
+    let Some(read) = settings::shown(&shared.home).filter(|_| !run) else {
         return JoinedActivity::Reported;
     };
     JoinedActivity::Read(
@@ -788,7 +787,7 @@ fn joined_reach_with(
     working: bool,
     procs: &dyn crate::hooks::procs::Procs,
 ) -> crate::agent::JoinedReach {
-    let read = settings::read(&shared.home).unwrap_or_default();
+    let read = settings::shown(&shared.home).unwrap_or_default();
     let rec = read.record(alias, agent);
     let path = path_in(shared, &read.cfg, rec, alias, agent);
     let via = kiwi_core::wake::via_of(&path)
