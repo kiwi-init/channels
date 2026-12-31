@@ -658,7 +658,7 @@ mod tests {
             4096
         };
         let home = tempfile::tempdir().unwrap();
-        let mut dir = home.path().to_path_buf();
+        let mut dir = home.path().canonicalize().unwrap();
         while dir.as_os_str().len() < longest - 250 {
             dir.push("d".repeat(200));
         }

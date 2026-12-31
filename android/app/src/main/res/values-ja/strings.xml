@@ -22,6 +22,7 @@
     <string name="check_page_shows">ページに次の表示があるか確認してください</string>
     <string name="chose">%1$s が選択しました</string>
     <string name="close">閉じる</string>
+    <string name="from_here_two_only">ここから先の新しいメッセージは、あなたと %1$s だけに送られます</string>
     <string name="updates">更新</string>
     <string name="connecting">接続中…</string>
     <string name="connecting_lower">接続中…</string>
@@ -73,6 +74,7 @@
     <string name="no_conversations">会話はありません</string>
     <string name="no_messages_yet">まだメッセージはありません</string>
     <string name="not_delivered">未配信</string>
+    <string name="not_known_yet">この端末は、あなたと %1$s だけの会話があるかどうかをまだ確認できていないため、何も送信していません。少し待ってからもう一度お試しください。</string>
     <string name="not_sent">送信できませんでした: %1$s</string>
     <string name="nothing_needs_you">対応待ちはありません</string>
     <string name="nothing_needs_you_lead">質問、判断、レビューがここに表示されます。</string>

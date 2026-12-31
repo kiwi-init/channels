@@ -258,7 +258,7 @@ private fun SwipeRow(model: AppModel, row: ConversationRow, modifier: Modifier, 
 
 @Composable
 private fun RowMenu(model: AppModel, row: ConversationRow, close: () -> Unit, open: (Spot) -> Unit) {
-    val ask = row.asks.firstOrNull { it.choices.isNotEmpty() }
+    val ask = row.asks.firstOrNull { it.choices.isNotEmpty() && !it.readByAll }
     if (ask != null) {
         Text(
             stringResource(R.string.answer_who, row.room.display(ask.from)),
@@ -272,7 +272,7 @@ private fun RowMenu(model: AppModel, row: ConversationRow, close: () -> Unit, op
                 leadingIcon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
                 onClick = {
                     close()
-                    model.later { model.answer(row.spot.code, ask.seq, choice) }
+                    model.later { model.answer(row.spot.code, ask.seq, choice, saidOpen = false) }
                 },
             )
         }

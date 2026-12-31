@@ -10,13 +10,14 @@ import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`The composer in a thread doc keeps what writing in the doc had (T5115). In a fresh channel's chat:
-refused sends that come back late and out of order never overwrite the draft being typed and wait in the stash, and one
-refused into an empty composer comes back with its image; a PDF goes out as a file of its line; Edit and ↑ open your
+refused sends that come back late and out of order never overwrite the draft being typed: words wait in the stash, a line
+with an image stays until Back to draft, and one refused into an empty composer comes back with its image; a PDF goes out as a file of its line; Edit and ↑ open your
 line in the composer, Esc or leaving puts the draft back and saving changes the line in place; a pasted image goes out with its
 line while uploads are slow, also when you switch channels before they end; the / menu stays on screen at every width;
 ⌘/Ctrl+Enter sends with a suggestion open; and a refused answer comes back with what it answers, also after a character
 is changed and when this computer can't save anything, or stays a line; and a saved reply to a message that can't be found
-after a restart goes nowhere, above all not into the doc. The relay refuses on cue: the check answers the app's message posts.
+after a restart goes nowhere, above all not into the doc,
+until the reply is taken away in the box. The relay refuses on cue: the check answers the app's message posts.
 
   bun scripts/ui-composer-doc.ts [--webkit] [--dist=ui/dist-harness]
 
@@ -128,19 +129,30 @@ async function refusals(page: Page): Promise<void> {
     .locator(".v2-main .composer .stash-chip")
     .innerText()
     .catch(() => "no stash chip");
-  check("both refused lines wait in the stash", /2\s*stashed/.test(chip) ? null : `the stash chip says ${JSON.stringify(chip)}`);
-  const hint = await page
-    .locator(".v2-main .compose-hint")
-    .innerText()
-    .catch(() => "");
-  check("the stash cue says the refused line's image didn't fit", hint.includes("didn't fit") ? null : `the cue says ${JSON.stringify(hint)}`);
-  const left = (await lineOf(page, "refused A")).rows + (await lineOf(page, "refused B")).rows;
-  check("refused lines leave the doc", left ? `${left} refused line(s) still show` : null);
+  check("the refused words wait in the stash", /1\s*stashed/.test(chip) ? null : `the stash chip says ${JSON.stringify(chip)}`);
+  const lines = { a: (await lineOf(page, "refused A")).rows, b: (await lineOf(page, "refused B")).rows };
+  check("the refused line with an image stays a line, and the one with words only leaves the doc", lines.a === 1 && lines.b === 0 ? null : JSON.stringify(lines));
   await area.press("ControlOrMeta+Shift+S");
   await page.waitForTimeout(300);
   const brought = await area.inputValue();
-  check("⇧⌘S brings back the newest refusal", brought === "refused A, with an image" ? null : `the composer holds ${JSON.stringify(brought)}`);
+  check("⇧⌘S brings back the refused words", brought === "refused B" ? null : `the composer holds ${JSON.stringify(brought)}`);
   await area.fill("");
+  const returned = async (words: string, what: string) => {
+    await page
+      .waitForFunction(
+        (w) => document.querySelector<HTMLTextAreaElement>(".v2-main .composer textarea")?.value === w && document.querySelectorAll(".v2-main .composer .compose-file").length === 1,
+        words,
+        { timeout: 10000 },
+      )
+      .then(
+        () => check(what, null),
+        async () => check(what, `the composer holds ${JSON.stringify(await area.inputValue())} and ${await files.count()} file(s)`),
+      );
+    while ((await files.count()) > 0) await files.first().locator(".compose-file-x").click();
+    await area.fill("");
+  };
+  await page.locator(".v2-main article.msg", { hasText: "refused A" }).last().getByRole("button", { name: "Back to draft" }).click();
+  await returned("refused A, with an image", "Back to draft brings that line into the empty composer with its image");
 
   await area.click();
   await paste(page, "back.png");
@@ -149,16 +161,8 @@ async function refusals(page: Page): Promise<void> {
   await page.keyboard.press(SEND);
   await until("D's post", () => refusing.held.length >= 1);
   refusing.held.shift()?.();
-  await page.waitForTimeout(800);
+  await returned("refused D, back in the composer", "a refusal into an empty composer comes back with its image");
   refusing.on = false;
-  const back = await area.inputValue();
-  const images = await files.count();
-  check(
-    "a refusal into an empty composer comes back with its image",
-    back === "refused D, back in the composer" && images === 1 ? null : `the composer holds ${JSON.stringify(back)} and ${images} file(s)`,
-  );
-  while ((await files.count()) > 0) await files.first().locator(".compose-file-x").click();
-  await area.fill("");
 }
 
 async function pdf(page: Page): Promise<void> {
@@ -428,6 +432,36 @@ async function unseenAnswer(page: Page): Promise<void> {
   );
   for (const go of refusing.held.splice(0)) go();
   await page.waitForTimeout(500);
+  const bar = page.locator(".v2-main .compose-reply");
+  const named = async () => (await bar.locator(".compose-reply-text").allTextContents()).join("|");
+  const numbered = await named();
+  const lander = { id: "b".repeat(32), same: "[]", replyId: "c".repeat(32), replyFrom: "atlas" };
+  const saved = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .flatMap((k) => (k.startsWith("kiwi:back:") ? [localStorage.getItem(k) ?? ""] : []))
+        .join(),
+    );
+  await page.evaluate((row) => {
+    const name = Object.keys(localStorage).find((k) => k.startsWith("kiwi:back:"));
+    if (name) localStorage.setItem(name, JSON.stringify(row));
+  }, lander);
+  await page.reload();
+  await bar.waitFor({ timeout: 30000 });
+  const byAuthor = await named();
+  check(
+    "a reply whose message isn't here is shown by its number, or by its author while it hasn't landed",
+    numbered.includes("#9999") && byAuthor.includes("atlas") ? null : JSON.stringify({ numbered, byAuthor }),
+  );
+  const had = await saved();
+  await bar.locator(".compose-reply-x").click();
+  await bar.waitFor({ state: "detached" });
+  const left = await saved();
+  check(
+    "one press takes it away, also from what is saved, and leaves the words",
+    had.includes("replyId") && !left.includes("reply") && (await area.inputValue()) === lost ? null : JSON.stringify({ had, left }),
+  );
+  await writer.waitFor({ state: "attached", timeout: 15000 });
   await area.fill("");
   const own = "a line of its own";
   await say(page, own);

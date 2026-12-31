@@ -153,6 +153,7 @@ export function makeActions(): Actions {
       const run = need(code)
       return run.landsAt ? run.landsAt(where, re, held) : re
     },
+    numberOf: (code, { id, from }) => openedRun(code)?.messages.find((m) => m.id === id && m.from === from)?.seq,
     answersIn: async (code, where, seq) => (await tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).staysIn(need(code), seq, where).then(() => true))) ?? false,
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {

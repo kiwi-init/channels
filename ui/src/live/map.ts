@@ -20,7 +20,8 @@ import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
 import { sameSeats } from "~/live/board"
-import { aimAt, dmDocOf, dmRoomFor, dmRoomWith } from "~/live/dm"
+import { besideTheirRoom } from "@kiwi/app/dm.ts"
+import { dmDocOf, dmRoomWith } from "~/live/dm"
 import type { Key } from "~/i18n/en"
 import { t, wordsVersion } from "~/i18n/i18n"
 import { pickFor, taskAreas, taskCandidates } from "@kiwi/core/routing.ts"
@@ -1126,11 +1127,6 @@ function outsideRoom(state: ChannelState, m: Wire, me: string): boolean {
   const id = roomOfMessage(state, m)
   const room = state.rooms.get(id)
   return room ? !!room.members && !sentTo(room, me, state.members) : state.secret.has(id)
-}
-
-function besideTheirRoom(state: ChannelState, me: string, asker: string, m: Wire): boolean {
-  const who = aimAt(state, asker)
-  return !!who?.person && dmRoomFor(state, me, who.pk) !== undefined && openToAll(state, roomOfMessage(state, m))
 }
 
 function settledOf(

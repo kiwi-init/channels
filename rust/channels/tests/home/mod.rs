@@ -54,6 +54,17 @@ impl Home {
         self.run("daemon --json").status.success()
     }
 
+    pub fn up_after_hooks(&self, event: &str) -> bool {
+        let until = Instant::now() + Duration::from_secs(30);
+        while !self.up() {
+            if Instant::now() > until {
+                return false;
+            }
+            self.hook(event);
+        }
+        true
+    }
+
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.kiwi().join("daemon.log")).unwrap_or_default()
     }
