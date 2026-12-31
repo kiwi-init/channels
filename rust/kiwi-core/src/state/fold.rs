@@ -468,10 +468,6 @@ fn drain_guard(
     }
 }
 
-fn present_in(gone: &OMap<String, i64>, m: Option<&Member>) -> bool {
-    m.is_some_and(|m| m.active && (m.owner || !gone.contains_key(&m.pk)))
-}
-
 fn empower(m: &mut Member, [adds, answers, manages]: [Option<bool>; 3]) {
     if m.kind != Some(MemberKind::Human) || m.owner {
         return;
