@@ -14,7 +14,7 @@ import { returnUnsent, unsentIn } from "~/live/unsent"
 import { ownerOf } from "~/live/unsent-shelf"
 import type { Upload } from "~/model"
 
-export type FilesFrom = Pick<ChannelLink, "image" | "fileData">
+type FilesFrom = Pick<ChannelLink, "image" | "fileData">
 
 export interface BackFrom {
   files: FilesFrom
