@@ -40,9 +40,11 @@ import com.kiwiinit.channels.engine.wire
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -100,8 +102,12 @@ class Attached(val id: String, val image: ImageBitmap, val data: ByteArray, val 
 data class Draft(val text: String = "", val attached: List<Attached> = emptyList()) {
     val isEmpty: Boolean get() = text.isBlank() && attached.isEmpty()
 
+    fun before(later: Draft): Draft = Draft(listOf(text, later.text).filter { it.isNotBlank() }.joinToString("\n"), attached + later.attached)
+
     fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text })
 }
+
+class Returned(val draft: Draft, val why: String)
 
 data class Reason(val text: String, val on: ShownView)
 
@@ -168,6 +174,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
+    val returned = mutableStateMapOf<String, Returned>()
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
@@ -206,6 +213,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         pending.clear()
         pending.putAll(kept)
         sentAs.clear()
+        returned.clear()
     }
 
     private suspend fun startEngine(): Boolean {
@@ -312,6 +320,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     fun left(code: String) {
         unsent.leave(code)
         for (id in pending.keys.toList()) if (id.startsWith("$code|")) pending.remove(id)
+        for (id in returned.keys.toList()) if (id.startsWith("$code|")) returned.remove(id)
     }
 
     fun fresh(room: RoomView, key: String): Boolean {
@@ -492,6 +501,25 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 put("emoji", emoji?.let { JsonPrimitive(it) } ?: JsonNull)
             },
         )
+    }
+
+    fun answer(spot: Spot, seq: Int, given: Draft, re: Int?, saidOpen: Boolean): Deferred<Boolean> {
+        val account = unsent.owner
+        val beside = if (given.attached.isEmpty()) null else kept(spot, "", re, given.attached)
+        return scope.async {
+            try {
+                answer(spot.code, seq, given.text.trim(), saidOpen)
+            } catch (e: EngineException) {
+                if (unsent.owner == account) {
+                    if (beside != null) drop(beside, spot)
+                    returned[spot.id] = Returned(given.before(returned[spot.id]?.draft ?: Draft()), e.message.orEmpty())
+                    buzz.tryEmit(Buzz.Fail)
+                }
+                return@async false
+            }
+            if (beside != null && unsent.owner == account) post(spot, beside)
+            true
+        }
     }
 
     suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean) {
@@ -761,6 +789,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         rooms.clear()
         feeds.clear()
         drafts.clear()
+        returned.clear()
         sendingBack.clear()
         reasons.clear()
         pending.clear()

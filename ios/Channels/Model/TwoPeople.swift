@@ -36,6 +36,20 @@
             model.rooms[room.code] = room
             model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
             if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
+            if UserDefaults.standard.bool(forKey: "answerWhileAway") { leave(model, engine, Spot(code: room.code, place: place)) }
+        }
+
+        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot) {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }
+            model.keep(Draft(attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())]), spot.code, spot.place)
+            engine.standIn = { request in
+                guard request["op"] as? String == "answer" else { throw EngineError.refused(Demo.refusal) }
+                model.path = []
+                try await Task.sleep(for: .seconds(2))
+                model.path = [.place(spot)]
+                try await Task.sleep(for: .seconds(2))
+                throw EngineError.refused("no connection")
+            }
         }
 
         private static func refuse(_ model: AppModel, _ engine: Engine, _ room: RoomView, _ place: String) {

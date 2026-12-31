@@ -122,6 +122,8 @@ fun RoomView.dmWith(key: String): String? {
     return pair.firstOrNull { it != self }
 }
 
+fun RoomView.stillLoading(key: String): Boolean = dmWith(key) != null && placeView(key)?.to == null
+
 fun RoomView.reviewsIn(key: String): List<ReviewView> = if (key == "main") reviews else taskIn(key)?.let { task -> reviews.filter { it.task == task } } ?: emptyList()
 
 fun RoomView.needsIn(key: String): List<NeedView> {

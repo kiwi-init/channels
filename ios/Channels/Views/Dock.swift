@@ -76,7 +76,6 @@ struct Dock: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var choosing = false
     @State private var attached: [Attached] = []
-    @State private var drafting: Spot?
     @State private var sent: (text: String, at: Date)?
     @State private var sight = Sight()
 
@@ -105,7 +104,8 @@ struct Dock: View {
     }
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
-    private var canSend: Bool { !sending && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
+    private var loading: Bool { room.stillLoading(spot.place) }
+    private var canSend: Bool { !sending && !loading && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
 
     private var mention: String? {
         guard let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
@@ -156,6 +156,9 @@ struct Dock: View {
             error = nil
             answered = nil
             restore(new)
+        }
+        .onChange(of: model.returned[spot.id] != nil) { _, back in
+            if back { takeBack() }
         }
         .onChange(of: draft) { _, now in
             guard let sent else { return }
@@ -316,6 +319,7 @@ struct Dock: View {
 
     private var placeholder: String {
         if room.connection != .live { return spoken("Connecting…") }
+        if loading { return spoken("Loading this conversation…") }
         if sendingBack != nil { return spoken("What to change") }
         if let replyTo { return spoken("Reply to \(room.display(replyTo.from))") }
         if let answering { return spoken("Answer \(room.display(answering.from))") }
@@ -324,10 +328,20 @@ struct Dock: View {
     }
 
     private func restore(_ key: Spot) {
-        drafting = key
         let kept = model.draft(key.code, key.place)
         draft = kept.text
         attached = kept.attached
+        takeBack()
+    }
+
+    private func takeBack() {
+        guard let back = model.returned.removeValue(forKey: spot.id) else { return }
+        let now = back.draft.before(Draft(text: draft, attached: attached))
+        sent = nil
+        draft = now.text
+        attached = now.attached
+        error = back.why
+        if replyTo == nil && answering == nil && sendingBack == nil { replyTo = back.quoting }
     }
 
     private func complete(_ name: String) {
@@ -385,26 +399,12 @@ struct Dock: View {
         error = nil
         answered = nil
         Haptic.tap()
-        let from = spot
-        let typed = draft
-        let photos = attached
-        let quoting = replyTo
-        let saidOpen = readByAll
-        let beside = photos.isEmpty ? nil : model.kept(from, "", re: quoting?.seq, attached: photos)
-        clear(sent: text, from)
+        let out = model.answer(spot, seq: ask.seq, given: Draft(text: draft, attached: attached), quoting: replyTo, saidOpen: readByAll)
+        clear(sent: text, spot)
         attached = []
         replyTo = nil
         Task {
-            do {
-                try await model.answer(from.code, seq: ask.seq, text: text, saidOpen: saidOpen)
-                if answering?.seq == ask.seq { answering = nil }
-                if let beside { model.post(from, beside) }
-            } catch {
-                Trouble.note("send from the composer", error)
-                if let beside { model.drop(beside, from) }
-                self.error = error.localizedDescription
-                putBack(Draft(text: typed, attached: photos), quoting, from)
-            }
+            if await out.value, answering?.seq == ask.seq { answering = nil }
             sending = false
         }
     }
@@ -431,14 +431,6 @@ struct Dock: View {
         }
     }
 
-    private func putBack(_ unsent: Draft, _ quoting: MessageView?, _ key: Spot) {
-        if model.draft(key.code, key.place).isEmpty { model.keep(unsent, key.code, key.place) }
-        guard drafting == key, Draft(text: draft, attached: attached).isEmpty else { return }
-        sent = nil
-        draft = unsent.text
-        attached = unsent.attached
-        if replyTo == nil && answering == nil && sendingBack == nil { replyTo = quoting }
-    }
 }
 
 struct JumpButton: View {

@@ -26,11 +26,22 @@ struct Draft {
 
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty }
 
+    func before(_ later: Draft) -> Draft {
+        let words = [text, later.text].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return Draft(text: words.joined(separator: "\n"), attached: attached + later.attached)
+    }
+
     func without(_ sent: String) -> Draft {
         let start = text.drop(while: \.isWhitespace)
         let left = start.hasPrefix(sent) ? String(start.dropFirst(sent.count).drop(while: \.isWhitespace)) : text
         return Draft(text: left, attached: attached)
     }
+}
+
+struct Returned {
+    let draft: Draft
+    let quoting: MessageView?
+    let why: String
 }
 
 struct Reason {
@@ -75,6 +86,7 @@ final class AppModel {
     var seen: [String: Int] = UserDefaults.standard.dictionary(forKey: "seen") as? [String: Int] ?? [:]
     var placeSeen: [String: Int] = UserDefaults.standard.dictionary(forKey: "placeSeen") as? [String: Int] ?? [:]
     var drafts: [String: Draft] = [:]
+    var returned: [String: Returned] = [:]
     var sendingBack: [Spot: ReviewView] = [:]
     var reasons: [String: Reason] = [:]
     let covers = Covers()
@@ -261,6 +273,7 @@ final class AppModel {
         if let kept = unsent.claim(owner?["pk"] as? String) {
             pending = kept
             sentAs = [:]
+            returned = [:]
         }
         relay = saved["relay"] as? String ?? relay
         enrolled = device != nil
@@ -316,6 +329,7 @@ final class AppModel {
         case .left(let code):
             unsent.leave(code)
             pending = pending.filter { !$0.key.hasPrefix("\(code)|") }
+            returned = returned.filter { !$0.key.hasPrefix("\(code)|") }
         case .kept(let code, let sealed):
             Kept.save(code, sealed)
         case .log:
@@ -771,6 +785,7 @@ final class AppModel {
         rooms = [:]
         feeds = [:]
         drafts = [:]
+        returned = [:]
         sendingBack = [:]
         reasons = [:]
         pending = [:]

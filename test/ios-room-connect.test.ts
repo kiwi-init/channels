@@ -333,6 +333,24 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     }
   });
 
+  test("a name that changes hands while the room is being made holds the line", async () => {
+    let roster: unknown[] = seats;
+    let changes = (): void => {};
+    const makeDm = async () => (changes(), await wait(20), "dm000009");
+    const { room, asked, sent, hears, tells } = await phone({ roster: () => roster, makeDm });
+    hears(older);
+    tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    changes = () => {
+      roster = [seats[0], { ...seats[1], active: false }, { ...seats[1], pk: "pk-eve", xpk: "x-eve" }];
+      tells({ _tag: "Roster" });
+    };
+    const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now(), to: { pk: "pk-ana", person: true } };
+    await expect(room.send("yes", null, [], "dm:ana~me", line)).rejects.toThrow("More than one member here has been called ana");
+    expect([asked.length, sent]).toEqual([1, []]);
+    room.stop();
+  });
+
   test("a line for an agent doesn't go to a person who took the name, and one without a known person waits", async () => {
     const { room, sent, hears, tells } = await phone({ head: 2 });
     const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now() };

@@ -105,7 +105,7 @@ private fun dev(): RoomView {
         place = "main",
         places = listOf(
             PlaceView("main", "main", "channels-dev", lastSeq = 8, last = messages.last()),
-            PlaceView(LEAD_CHAT, "dm", "lively-swan", with = listOf("jow", "lively-swan"), lastSeq = 23, last = side.last()),
+            PlaceView(LEAD_CHAT, "dm", "lively-swan", with = listOf("jow", "lively-swan"), lastSeq = 23, last = side.last(), to = Aim("swan-key", person = false)),
             PlaceView(DESIGN_ROOM, "room", "design", lastSeq = 41, last = design().last()),
             PlaceView("task:24", "task", "T24", task = 24, lastSeq = 30),
         ),

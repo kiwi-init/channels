@@ -377,7 +377,12 @@ export class Room {
     else if (to !== undefined && !this.listed) await this.refreshRoster();
     this.flush();
     if (to !== undefined) this.stillMeant(name, to);
-    const room = this.roomShown(name) ?? (await this.madeFor(name));
+    let room = this.roomShown(name);
+    if (room === undefined) {
+      room = await this.madeFor(name);
+      this.flush();
+      if (to !== undefined) this.stillMeant(name, to);
+    }
     if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...more });
     const { words, ...link } = this.inside(this.state, room, body, re);
     return this.sendWoken(words, { kind: "msg", room, ...link, ...more });

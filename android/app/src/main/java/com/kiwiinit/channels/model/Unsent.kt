@@ -37,7 +37,8 @@ class Unsent(private val dir: File, private val forget: () -> Unit = {}, private
         val photos: List<Photo>,
     )
 
-    private var owner: String? = null
+    var owner: String? = null
+        private set
     private var next = 0
 
     private fun channel(owner: String, code: String) = File(File(dir, owner), hash(code))
@@ -111,6 +112,7 @@ class Unsent(private val dir: File, private val forget: () -> Unit = {}, private
 
     fun save(item: Pending, spot: Spot) {
         val mine = owner ?: return
+        if (spot.place.startsWith("dm:") && item.to == null) return
         val photos = item.attached.map { Photo(it.id, it.mime, Base64.encodeToString(it.data, Base64.NO_WRAP)) }
         try {
             val secret = key(rows(mine).isEmpty()) ?: throw IOException("the lines on this phone have no key")

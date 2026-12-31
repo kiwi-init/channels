@@ -21,7 +21,7 @@ struct Unsent {
     private let name: String
     private let key: (_ fresh: Bool) throws -> SymmetricKey?
     private let forget: () -> Void
-    private var owner: String?
+    private(set) var owner: String?
     private var next = 0
 
     init() {
@@ -126,7 +126,7 @@ struct Unsent {
     }
 
     mutating func save(_ item: Pending, _ spot: Spot) {
-        guard let owner else { return }
+        guard let owner, item.to != nil || !spot.place.hasPrefix("dm:") else { return }
         do {
             guard let secret = try key(rows(owner).isEmpty) else { throw EngineError.garbled }
             next += 1

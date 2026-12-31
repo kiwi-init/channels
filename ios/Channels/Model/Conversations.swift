@@ -154,7 +154,31 @@ extension RoomView {
     }
 }
 
+extension RoomView {
+    func stillLoading(_ key: String) -> Bool {
+        dmWith(key) != nil && placeView(key)?.to == nil
+    }
+}
+
 extension AppModel {
+    func answer(_ spot: Spot, seq: Int, given: Draft, quoting: MessageView?, saidOpen: Bool) -> Task<Bool, Never> {
+        let account = unsent.owner
+        let beside = given.attached.isEmpty ? nil : kept(spot, "", re: quoting?.seq, attached: given.attached)
+        return Task {
+            do {
+                try await answer(spot.code, seq: seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen)
+            } catch {
+                Trouble.note("send from the composer", error)
+                guard unsent.owner == account else { return false }
+                if let beside { drop(beside, spot) }
+                returned[spot.id] = Returned(draft: given.before(returned[spot.id]?.draft ?? Draft()), quoting: quoting, why: error.localizedDescription)
+                return false
+            }
+            if let beside, unsent.owner == account { post(spot, beside) }
+            return true
+        }
+    }
+
     func rows(_ filter: Filter = .all) -> [Row] {
         let live = channels
         let many = live.count > 1

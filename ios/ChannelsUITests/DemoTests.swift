@@ -149,6 +149,23 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testAnAnswerRefusedAfterTheScreenWasLeftIsBackInTheBoxOnce() throws {
+        let app = try twoPeople(["-answerWhileAway", "YES"])
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15), "the question")
+        answerAna(app)
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        field.tap()
+        field.typeText("Tuesday")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "the conversation is closed while the answer is out")
+        XCTAssertTrue(app.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason stands above the box")
+        XCTAssertEqual(field.value as? String, "Tuesday", "the words are back")
+        XCTAssertEqual(app.images.matching(identifier: "attached").count, 1, "the picture is back once")
+        XCTAssertFalse(app.staticTexts["Not Delivered"].exists, "and stands nowhere else")
+        add(shot(app, "two people answer back"))
+    }
+
+    @MainActor
     func testKeptLinesStayWithTheirAccountAndChannel() throws {
         try keepALine("oddPhoto")
         XCTAssertFalse(try keptLine("keyShut"), "a key that can't be read now shows nothing")
