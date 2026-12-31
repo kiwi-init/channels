@@ -5,7 +5,7 @@ import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
 
 const splitKey = (room: string): string => `kiwi:asides-from:${room}`
 const togetherKey = (room: string): string => `kiwi:asides-together:${room}`
-const hereKey = (room: string): string => `kiwi:asides-here:${room}`
+const hereKey = (room: string, pk: string): string => `kiwi:asides-here:${room}:${pk}`
 const known = new Map<string, number | undefined>()
 
 interface Part {
@@ -34,9 +34,9 @@ function partOf(value: unknown): Part | undefined {
   return typeof from === "number" && typeof upTo === "number" && Number.isSafeInteger(from) && Number.isSafeInteger(upTo) ? { from, upTo } : undefined
 }
 
-function storedParts(room: string): Parts {
+function storedParts(key: string): Parts {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(hereKey(room)) ?? "null")
+    const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
     if (typeof kept !== "object" || kept === null) return NONE
     return Object.fromEntries(
       Object.entries(kept).flatMap(([agent, value]) => {
@@ -76,31 +76,33 @@ export function readTogether(room: string, upTo: number): void {
   if (upTo > togetherAt(room)) keep(togetherKey(room), upTo)
 }
 
-export function partsHere(room: string): Parts {
-  let now = parts.get(room)
-  if (!now) parts.set(room, (now = storedParts(room)))
+export function partsHere(room: string, pk: string): Parts {
+  const key = hereKey(room, pk)
+  let now = parts.get(key)
+  if (!now) parts.set(key, (now = storedParts(key)))
   return now
 }
 
-export function shownHere(room: string, agent: string, from: number, upTo: number): void {
+export function shownHere(room: string, pk: string, agent: string, from: number, upTo: number): void {
   if (upTo < from) return
-  const was = partsHere(room)[agent]
+  const before = partsHere(room, pk)
+  const was = before[agent]
   const joins = was && from <= was.upTo + 1 && was.from <= upTo + 1
   const next = joins ? { from: Math.min(was.from, from), upTo: Math.max(was.upTo, upTo) } : { from, upTo }
   if (was?.from === next.from && was.upTo === next.upTo) return
-  const all = { ...partsHere(room), [agent]: next }
-  parts.set(room, all)
+  const all = { ...before, [agent]: next }
+  parts.set(hereKey(room, pk), all)
   try {
-    localStorage.setItem(hereKey(room), JSON.stringify(all))
+    localStorage.setItem(hereKey(room, pk), JSON.stringify(all))
   } catch {
     // Without storage the parts last until the page reloads.
   }
   for (const l of listeners) l()
 }
 
-export function forgetAsides(room: string): void {
-  parts.delete(room)
-  for (const key of [splitKey(room), togetherKey(room), hereKey(room)]) {
+export function forgetAsides(room: string, pk: string): void {
+  parts.delete(hereKey(room, pk))
+  for (const key of [splitKey(room), togetherKey(room), hereKey(room, pk)]) {
     known.delete(key)
     try {
       localStorage.removeItem(key)
@@ -123,4 +125,4 @@ function useKeptAt<T>(room: string, read: (room: string) => T): T {
 
 export const useAsidesFrom = (room: string): number | undefined => useKeptAt(room, asidesFrom)
 export const useTogetherAt = (room: string): number => useKeptAt(room, togetherAt)
-export const usePartsHere = (room: string): Parts => useKeptAt(room, partsHere)
+export const usePartsHere = (room: string, pk: string): Parts => useKeptAt(room, (id) => partsHere(id, pk))

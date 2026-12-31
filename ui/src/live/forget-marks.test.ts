@@ -37,7 +37,7 @@ test("who joins a channel after somebody left it on this device starts with no c
     roomsFrom(room)
     splitAsides(room)
     readTogether(room, 9)
-    shownHere(room, "win", 7, 9)
+    shownHere(room, "pk-maya", "win", 7, 9)
   }
   flushWrites()
   markSeenIn(ROOM, { main: 12 })
@@ -46,7 +46,7 @@ test("who joins a channel after somebody left it on this device starts with no c
   })
   await finishExits()
   flushWrites()
-  const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room), partsHere(room)]
+  const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room), partsHere(room, "pk-maya")]
   expect(left(ROOM)).toEqual([0, undefined, undefined, 0, {}])
   const kept = [...disk].filter(([key, value]) => `${key}${value}`.includes(ROOM))
   const exits = kept.filter(([key]) => key.startsWith("kiwi:unsent:out:")).map(([, value]) => JSON.parse(value))

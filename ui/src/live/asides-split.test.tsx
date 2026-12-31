@@ -42,7 +42,7 @@ function handleOf({ messages, lead, caughtUp = true, roster = everyone }: Now): 
   const none = async () => {}
   const state = { ...fold(messages, roster, NOW), lead }
   return {
-    ch: { syncMarks: () => new Promise(() => {}) },
+    ch: { pk: "pk-jow", syncMarks: () => new Promise(() => {}) },
     connection: "live",
     gone: null,
     messages,
@@ -347,6 +347,40 @@ test.each(["open", "menu"])("an agent's chat read (%s) where only the end is loa
   expect(owl()?.unread).toBe(0)
 })
 
+const directly = { ...direct(35), from: "owl", pk: "pk-owl" } as Wire
+
+test.each([
+  ["open", handed],
+  ["menu", handed],
+  ["open", [...handed, directly]],
+])("after a restart with the whole history, an older unread post of the former orchestrator is unread on both devices (%s)", async (way, end) => {
+  const [here, there] = [`split-restart-here-${way}-${end.length}`, `split-restart-there-${way}-${end.length}`]
+  for (const room of [here, there]) {
+    kept.set(`kiwi:asides-from:${room}`, "5")
+    markSeenIn(room, { main: 5 })
+  }
+  const ch = await opened(there, { messages: end, lead: "win" })
+  if (way === "open") await ch.show(owlChat)
+  else await act(async () => makeActions().markRead("kiwi", owlChat))
+  expect(owl()?.unread).toBe(0)
+  markSeenIn(here, { ...seenIn(there) })
+  for (const room of [here, there]) {
+    await act(async () => root?.unmount())
+    spy?.mockRestore()
+    await opened(room, { messages: [said(10, "owl"), ...end, roleGone], lead: "win" })
+    expect(owl()).toMatchObject({ unread: 2, asideSeen: 5 })
+  }
+})
+
+test("a direct message read doesn't pass for the agent's posts, and its mark still goes to the other devices", async () => {
+  const room = "split-direct-mark"
+  markSeenIn(room, { main: 5 })
+  const ch = await opened(room, { messages: [handed[0], handed[1], directly, said(36, "owl")].flatMap((m) => m ?? []), lead: "win" })
+  await ch.show(owlChat)
+  expect(owl()).toMatchObject({ unread: 0, seen: 35, asideSeen: 36 })
+  expect(seenIn(room)).toEqual({ main: 5, [placeKey(dmPlace("jow", "owl"))]: 35 })
+})
+
 test("once the orchestrator's chat was read too, what is read in an agent's chat is told to the other devices", async () => {
   const room = "split-end-told"
   markSeenIn(room, { main: 5 })
@@ -409,12 +443,16 @@ describe("however the lead changes, a post nobody saw stays unread and never mov
       const room = `walk-${name}-${walk}`
       const now = (): Now => ({ messages: [...log], roster: members, lead: fold(log, members, NOW).lead })
       markSeenIn(room, { main: 10 })
-      const ch = await opened(room, now())
+      let ch = await opened(room, now())
       for (const [i, step] of (LOGS[name] ?? []).entries()) {
         const seq = i + 11
         log.push(step.ev ? ({ ...said(seq, step.from), kind: "event", body: "", ev: step.ev } as Wire) : { ...said(seq, step.from), ...(step.dm ? { to: ["jow"], dm: true as const } : {}) })
         if (step.gone) members = members.map((r) => (r.name === step.gone ? { ...r, active: false } : r))
-        await ch.now(now(), null)
+        if (walk % 3 === 2 && next() % 4 === 0) {
+          await act(async () => root?.unmount())
+          spy?.mockRestore()
+          ch = await opened(room, now())
+        } else await ch.now(now(), null)
         const there = chats[next() % chats.length] ?? null
         if (there && walk % 2) await act(async () => otherDevice(there, log.slice(next() % log.length)))
         const chat = chats[next() % chats.length] ?? null
@@ -432,8 +470,9 @@ describe("however the lead changes, a post nobody saw stays unread and never mov
         const where = `${name}, walk ${walk}, after #${seq}`
         expect({ where, lost: at(undefined).filter((seq) => !seen.has(seq) && !fresh.includes(seq)) }).toEqual({ where, lost: [] })
         for (const who of ["owl", "win"]) {
-          const unseen = at(who).filter((seq) => !seen.has(seq)).length
-          expect({ where, who, short: unseen > (openedChannel("kiwi")?.directs.find((d) => d.with === who)?.unread ?? 0) }).toEqual({ where, who, short: false })
+          const unseen = at(who).filter((seq) => !seen.has(seq))
+          const direct = openedChannel("kiwi")?.directs.find((d) => d.with === who)
+          expect({ where, who, hidden: unseen.filter((seq) => seq <= (direct?.asideSeen ?? 0)), short: unseen.length > (direct?.unread ?? 0) }).toEqual({ where, who, hidden: [], short: false })
         }
       }
       await act(async () => root?.unmount())

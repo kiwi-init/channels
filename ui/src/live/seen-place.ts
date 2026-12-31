@@ -47,7 +47,8 @@ export function marksOf(
   const agent = apart && agentIn(state, where)
   const shown = agent === undefined ? undefined : apart?.messages.findLast((m) => apart.writer(m) === agent)
   if (!apart || agent === undefined || !shown) return here
-  return notPastUnread({ ...here, [asideKey(agent)]: shown.seq }, apart.messages, state, apart.seen, apart.writer)
+  const direct = where.kind === "dm" ? lastIn(apart.messages, state, me, where) : upTo
+  return notPastUnread({ ...(direct ? { [seenKeyOf(state, where, me)]: direct } : {}), [asideKey(agent)]: shown.seq }, apart.messages, state, apart.seen, apart.writer)
 }
 
 export function vouchedFor(
@@ -68,17 +69,17 @@ export function vouchedFor(
   }
 }
 
-export function markRead(room: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void {
+export function markRead(room: string, pk: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void {
   const { told, here } = vouchedFor(marks, seenIn(room), messages)
   markSeenIn(room, told)
-  for (const { agent, upTo } of here) shownHere(room, agent, messages[0]?.seq ?? 0, upTo)
+  for (const { agent, upTo } of here) shownHere(room, pk, agent, messages[0]?.seq ?? 0, upTo)
 }
 
 export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {
   const marks: Record<string, number> = {}
   for (const m of messages) {
     const agent = m.seq > from ? writer(m) : undefined
-    if (agent !== undefined && seen[placeKey(dmPlace(rootOf(me, state.members), agent))] === m.seq) marks[asideKey(agent)] = m.seq
+    if (agent !== undefined && seen[asideKey(agent)] === undefined && seen[placeKey(dmPlace(rootOf(me, state.members), agent))] === m.seq) marks[asideKey(agent)] = m.seq
   }
   return notPastUnread(marks, messages, state, seen, writer)
 }

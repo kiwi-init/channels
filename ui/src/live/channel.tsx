@@ -288,7 +288,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const split = apart && !!state.lead
   const asidesAt = useAsidesFrom(roomId)
   const together = useTogetherAt(roomId)
-  const here = usePartsHere(roomId)
+  const here = usePartsHere(roomId, ch.pk)
   const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
   const asideOf = useMemo(() => (split && writer ? apartFrom(state.lead, state, writer) : undefined), [split, writer, state])
   const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(messages, writer, seen, asidesAt, together, here)), [messages, writer, asidesAt, together, here, seen])
@@ -738,8 +738,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return
     takenOver.current = true
-    markRead(roomId, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt), messages)
-  }, [caughtUp, writer, asidesAt, messages, state, me, roomId])
+    markRead(roomId, ch.pk, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt), messages)
+  }, [caughtUp, writer, asidesAt, messages, state, me, roomId, ch])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))
@@ -752,9 +752,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markRead(roomId, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined), messages)
+    markRead(roomId, ch.pk, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined), messages)
     if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
-  }, [where, lastHere, roomId, me, shown, messages, state, writer, split, caughtUp])
+  }, [where, lastHere, roomId, ch, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])
   useEffect(() => {
