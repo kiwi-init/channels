@@ -1,5 +1,5 @@
 import type { Scenario } from "~/demo/provider"
-import type { Prefs, Usage } from "~/model"
+import type { Usage } from "~/model"
 import type { Nav } from "~/nav"
 
 export const DEMO_FROZEN = new URLSearchParams(location.search).has("frozen")
@@ -8,7 +8,6 @@ export interface Shot {
   scenario: Scenario
   channel: string | null
   nav?: Partial<Nav>
-  prefs?: Partial<Prefs>
   docs?: number
   streams?: boolean
   usage?: Partial<Usage>
