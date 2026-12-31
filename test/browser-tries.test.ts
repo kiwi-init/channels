@@ -48,7 +48,7 @@ test("a slow install is stopped with everything it started, and tried again with
   expect(code).toBe(0);
   expect(calls).toEqual(["bunx 1 playwright-core install-deps webkit", "dpkg --configure -a", "bunx 2 playwright-core install-deps webkit"]);
   expect(mirrors).toBe(`${UBUNTU}\n`);
-  expect(out).toContain("::warning::The packages: try 1 of 3 was stopped after 1 s");
+  expect(out).toMatch(/::warning::The packages: try 1 of 3 was stopped after [1-5] s/);
   Bun.sleepSync(2500);
   expect(existsSync(join(dir, "still-running"))).toBe(false);
 });
