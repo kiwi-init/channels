@@ -9,6 +9,7 @@ import { ownerFingerprint } from "../join-code.ts";
 import { MAX_NICKNAME } from "../protocol.ts";
 import { sign } from "../identity.ts";
 import { makeRecord, sealRecord, type Member, type MemberInfo, type PersonPowers } from "../membership.ts";
+import { leftUnsaid } from "../left-unsaid.ts";
 import { inlineText } from "../names.ts";
 import { omit } from "../omit.ts";
 import { Rejected, type OwnerOnly } from "../refusals.ts";
@@ -27,8 +28,6 @@ export type Reconciled = Pick<ChannelState, "members" | "scopeSets" | "roleSets"
 
 const UNSAID_AT_ONCE = 20;
 
-const leftUnsaid = (m: Member, state: Reconciled): boolean => !m.active && !m.owner && !m.unverified && !state.gone.has(m.pk);
-
 export interface MembersFx {
   unreached(): Effect.Effect<Unreachable | null, MemberRefusal, Relay>;
   leave(logged?: boolean): Effect.Effect<void, MemberRefusal | NotRemoved | StillListed, Relay>;
@@ -39,6 +38,7 @@ export interface MembersFx {
   updateNickname(m: Member, nickname: string | null): Effect.Effect<void, Refused, Relay>;
   updatePowers(m: Member, powers: PersonPowers): Effect.Effect<void, Refused, Relay>;
   reconcilePosting(state: Reconciled, members?: Member[]): Effect.Effect<string[], Refused, Relay>;
+  sayWhoLeft(pks: readonly string[], since: number): Effect.Effect<number, Refused, Relay>;
   remove(pk: string): Effect.Effect<void, ChannelGone | KeyNotRenewed | NotRemoved | StillListed | OwnerOnly, Relay>;
   cutDevices(list: DeviceList, keeps?: Keeps): Effect.Effect<Member[], Refused, Relay>;
   goneDevices(list: DeviceList, keeps?: Keeps): Effect.Effect<Member[], Refused, Relay>;
@@ -169,11 +169,6 @@ export class ChannelMembers {
         changed.push(m.pk);
       }
       if (cut.length) yield* this.rotation();
-      if (all.some((m) => leftUnsaid(m, state)))
-        for (const m of (yield* this.ch.fx.members()).filter((x) => leftUnsaid(x, state)).slice(0, UNSAID_AT_ONCE)) {
-          yield* this.ch.fx.send(`${m.name} left`, { kind: "event", ev: { op: "member.gone", member: m.name, pk: m.pk, why: "left without saying so" } });
-          changed.push(m.pk);
-        }
       for (let m of all) {
         if (!m.active || m.owner || m.unverified || state.gone.has(m.pk)) continue;
         const folded = state.members.get(m.name);
@@ -203,6 +198,18 @@ export class ChannelMembers {
         if (!changed.includes(m.pk)) changed.push(m.pk);
       }
       return changed;
+    }),
+
+    sayWhoLeft: Effect.fn("Channel.sayWhoLeft")({ self: this }, function* (this: ChannelMembers, pks: readonly string[], since: number) {
+      yield* this.ch.ownerOnly();
+      if (!pks.length) return 0;
+      const { messages } = yield* this.ch.fx.history(since);
+      const said = new Map(messages.flatMap((m) => (m.sigOk && m.ev?.op === "member.gone" ? [[m.ev.pk, m.seq]] : [])));
+      const members = yield* this.ch.fx.members();
+      const left = new Set(leftUnsaid(members, said));
+      const late = members.filter((m) => left.has(m.pk) && pks.includes(m.pk)).slice(0, UNSAID_AT_ONCE);
+      for (const m of late) yield* this.ch.fx.send(`${m.name} left`, { kind: "event", ev: { op: "member.gone", member: m.name, pk: m.pk, why: "left without saying so" }, cid: `${m.pk}-${m.at}` });
+      return late.length;
     }),
 
     remove: Effect.fn("Channel.remove")({ self: this }, function* (this: ChannelMembers, pk: string) {

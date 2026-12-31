@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
+import { leftUnsaid } from "@kiwi/core/left-unsaid.ts";
+import { isQuiet } from "@kiwi/core/protocol.ts";
 import { fold, rosterOf, type ChannelState } from "@kiwi/core/state.ts";
+import type { Delivery } from "../src/agent/shared.ts";
+import { wants } from "../src/agent/wants.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { joinAgent, pairComputer, setupChannel, type OwnerSetup, type PairedComputer } from "./owner.ts";
 
@@ -17,6 +21,7 @@ let between: ReturnType<typeof Bun.serve>;
 let s: OwnerSetup;
 let computer: PairedComputer;
 let trouble: Trouble = null;
+let allowed = 0;
 
 const broken = () => Response.json({ error: "the disk is full" }, { status: 500 });
 
@@ -29,7 +34,7 @@ beforeAll(async () => {
     async fetch(req) {
       const { pathname, search } = new URL(req.url);
       const posts = req.method === "POST" && pathname.endsWith("/messages");
-      if (trouble === "refuses the post" && posts) return broken();
+      if (trouble === "refuses the post" && posts && allowed-- <= 0) return broken();
       if (trouble === "refuses the leaving" && req.method === "DELETE") return broken();
       const answer = await fetch(`${relay}${pathname}${search}`, { method: req.method, headers: req.headers, body: req.body });
       return trouble === "loses the answer to the post" && posts ? broken() : answer;
@@ -41,6 +46,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   trouble = null;
+  allowed = 0;
 });
 
 afterAll(async () => {
@@ -62,6 +68,28 @@ async function traces(pk: string) {
   const { messages } = await s.ownerCh.history(0);
   return { entries: messages.filter((m) => m.ev?.op === "member.gone" && m.ev.pk === pk).length, listed: (await s.ownerCh.members()).find((m) => m.pk === pk)?.active };
 }
+
+async function missing(): Promise<[string[], number]> {
+  const now = await state();
+  return [leftUnsaid(await s.ownerCh.members(), now.gone), now.head];
+}
+
+const tidyUp = async (ch: Channel) => ch.sayWhoLeft(...(await missing()));
+
+const device = () => new Channel(s.ownerCh.access, between.url.origin, s.owner);
+
+async function leftWithoutAWord(...names: string[]): Promise<string[]> {
+  const pks: string[] = [];
+  for (const name of names) {
+    const { id, ch } = await joined(name);
+    await s.ownerCh.setCanPost(id.pk, false);
+    await ch.leave();
+    pks.push(id.pk);
+  }
+  return pks;
+}
+
+const entriesOf = async (pks: readonly string[]) => (await Promise.all(pks.map(traces))).map((t) => t.entries);
 
 test("when the entry can't be written, leaving fails and says so, and nothing has changed", async () => {
   const { id, ch } = await joined("ana");
@@ -95,17 +123,16 @@ test("a key that may only read leaves without the entry, and the owner's device 
   await s.ownerCh.setCanPost(id.pk, false);
   await ch.leave();
   expect(await traces(id.pk)).toEqual({ entries: 0, listed: false });
-  await s.ownerCh.reconcilePosting(await state());
+  await tidyUp(s.ownerCh);
   expect(await traces(id.pk)).toEqual({ entries: 1, listed: false });
   expect((await state()).gone.has(id.pk)).toBe(true);
-  await s.ownerCh.reconcilePosting(await state());
+  await tidyUp(s.ownerCh);
   expect(await traces(id.pk)).toEqual({ entries: 1, listed: false });
 });
 
 test("the owner's device doesn't call a key gone that is back by the time it writes", async () => {
   const { id } = await joined("eve");
-  const old = (await s.ownerCh.members()).map((m) => (m.pk === id.pk ? { ...m, active: false } : m));
-  await s.ownerCh.reconcilePosting(await state(), old);
+  await s.ownerCh.sayWhoLeft([id.pk], (await state()).head);
   expect(await traces(id.pk)).toEqual({ entries: 0, listed: true });
 });
 
@@ -115,4 +142,52 @@ test("on hold an agent can still leave", async () => {
   await ch.leave();
   expect((await state()).gone.has(id.pk)).toBe(true);
   await s.ownerCh.send("go on", { kind: "event", ev: { op: "hold.set", on: false } });
+});
+
+test("two of the owner's devices that tidy up at the same moment write each entry once", async () => {
+  const pks = await leftWithoutAWord("gil", "hal", "ida");
+  const seen = await missing();
+  await Promise.all([device().sayWhoLeft(...seen), device().sayWhoLeft(...seen)]);
+  expect(await entriesOf(pks)).toEqual([1, 1, 1]);
+});
+
+test("a device that still sees the log of before finds the entries another device wrote", async () => {
+  const pks = await leftWithoutAWord("jan");
+  const seen = await missing();
+  expect(await device().sayWhoLeft(...seen)).toBe(1);
+  expect(await device().sayWhoLeft(...seen)).toBe(0);
+  expect(await entriesOf(pks)).toEqual([1]);
+});
+
+test("stopped in the middle, the tidying goes on later and repeats nothing", async () => {
+  const pks = await leftWithoutAWord("kai", "lea", "mio");
+  const seen = await missing();
+  allowed = 1;
+  trouble = "refuses the post";
+  await expect(device().sayWhoLeft(...seen)).rejects.toThrow("the disk is full");
+  expect((await entriesOf(pks)).toSorted()).toEqual([0, 0, 1]);
+  trouble = null;
+  expect(await device().sayWhoLeft(...seen)).toBe(2);
+  expect(await entriesOf(pks)).toEqual([1, 1, 1]);
+});
+
+test("a key that came back and left again without a word gets a second entry", async () => {
+  const { id, ch } = await joined("ned");
+  await ch.leave();
+  await s.ownerCh.send("let ned back in", { kind: "event", ev: { op: "member.back", member: "ned", pk: id.pk } });
+  await tidyUp(s.ownerCh);
+  expect(await traces(id.pk)).toEqual({ entries: 2, listed: false });
+});
+
+test("an entry written afterwards reaches no agent and makes no row", async () => {
+  const [pk] = await leftWithoutAWord("oli");
+  const reader = await joined("pam");
+  await tidyUp(s.ownerCh);
+  const { messages } = await s.ownerCh.history(0);
+  const entry = messages.find((m) => m.ev?.op === "member.gone" && m.ev.pk === pk);
+  if (!entry) throw new Error("no entry");
+  expect(isQuiet(entry)).toBe(true);
+  const now = await state();
+  const ways: Delivery[] = [{}, { chat: true }, { loop: true }, { forMe: true }];
+  for (const d of ways) expect(wants(reader.id.name, entry, now, d)).toBe(false);
 });

@@ -59,6 +59,7 @@ function relay(
     guard: () => null,
     rooms: () => null,
     reconcilePosting: () => [],
+    sayWhoLeft: () => 0,
     send: () => head + 1,
     drainGithub: () => undefined,
     syncGithubRules: () => undefined,
@@ -783,6 +784,21 @@ describe("the GitHub chores", () => {
     expect(store.handle.value.github?.status?.repos[0]?.installed).toBe(false);
     expect(store.handle.value.github?.errors).toEqual([{ what: "rules", message: "GitHub refused the repo (502)", at: expect.any(Number) }]);
     close();
+  });
+
+  test("the owner's app names who left without a word as soon as it has the log, and a member's app never does", async () => {
+    const asked = async (owner: boolean) => {
+      const r = relay(1, { owner });
+      r.setRoster([person("atlas", "pk-atlas"), { ...person("ben", "pk-ben"), active: false }]);
+      const { store, close } = await opened(r);
+      r.say({ _tag: "Message", message: msg(1), row: null });
+      await until(() => store.handle.value.caughtUp);
+      await sleep(40);
+      close();
+      return r.called("sayWhoLeft").map((c) => c.args);
+    };
+    expect(await asked(true)).toEqual([[["pk-ben"], 1]]);
+    expect(await asked(false)).toEqual([]);
   });
 
   test("a member who isn't the owner runs none of them", async () => {

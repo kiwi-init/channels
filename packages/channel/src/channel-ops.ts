@@ -114,6 +114,7 @@ export class ChannelLink {
   updateNickname = (...a: Args<"updateNickname">) => this.c("updateNickname", ...a);
   updatePowers = (...a: Args<"updatePowers">) => this.c("updatePowers", ...a);
   reconcilePosting = (...a: Args<"reconcilePosting">) => this.c("reconcilePosting", ...a);
+  sayWhoLeft = (...a: Args<"sayWhoLeft">) => this.c("sayWhoLeft", ...a);
   rotateIfDue = () => this.c("rotateIfDue");
   snapshotIfDue = () => this.c("snapshotIfDue");
   docList = () => this.c("docList");

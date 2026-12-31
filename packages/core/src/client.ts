@@ -478,6 +478,10 @@ export class Channel {
     return run(this.fx.reconcilePosting(state, members));
   }
 
+  sayWhoLeft(pks: readonly string[], since: number): Promise<number> {
+    return run(this.fx.sayWhoLeft(pks, since));
+  }
+
   /** Remove a member and rotate the key so they can't read anything newer. */
   remove(pk: string): Promise<void> {
     return run(this.fx.remove(pk));
