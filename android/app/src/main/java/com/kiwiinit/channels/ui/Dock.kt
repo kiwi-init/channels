@@ -200,6 +200,8 @@ fun Dock(
     val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
+    val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
+    val readByAll = asked?.readByAll == true || (person?.isPerson == true && here?.membersOnly != true)
     val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()
@@ -238,7 +240,8 @@ fun Dock(
         error = null
         view.buzz(Buzz.Tap)
         val from = spot
-        val ask = answering
+        val ask = asked
+        val saidOpen = readByAll
         val review = sendingBack
         val re = replyTo?.seq
         val pictures = attached.mapIndexed { i, a -> Outgoing("photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}", a.mime, Base64.encodeToString(a.data, Base64.NO_WRAP)) }
@@ -251,7 +254,7 @@ fun Dock(
                 }
                 var body = text
                 if (ask != null) {
-                    model.answer(from.code, ask.seq, text)
+                    model.answer(from.code, ask.seq, text, saidOpen)
                     clearAnswer()
                     body = ""
                 }
@@ -289,12 +292,12 @@ fun Dock(
                 sendingBack.title,
                 under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
             ) { model.sendingBack.remove(spot) }
-        } else if (answering != null) {
-            Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, cancel = clearAnswer)
+        } else if (asked != null) {
+            Bar(Icons.Filled.PanTool, tone.decide, room.display(asked.from), asked.plain, cancel = clearAnswer)
         } else if (replyTo != null) {
             Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
         }
-        if (answering?.readByAll == true || (person?.isPerson == true && here?.membersOnly != true)) {
+        if (readByAll) {
             Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink2, modifier = Modifier.padding(horizontal = 8.dp))
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

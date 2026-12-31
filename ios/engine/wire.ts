@@ -41,7 +41,7 @@ export type Ask =
   | { op: "enrollCancel" }
   | { op: "send"; code: string; body: string; re: number | null; imgs: Picture[]; place?: string }
   | { op: "image"; code: string; seq: number; index: number }
-  | { op: "answer"; code: string; seq: number; text: string }
+  | { op: "answer"; code: string; seq: number; text: string; saidOpen: boolean }
   | { op: "answerStep"; code: string; seq: number; reply: StepReply }
   | { op: "react"; code: string; seq: number; emoji: string | null }
   | ({ op: "card"; code: string } & CardView)

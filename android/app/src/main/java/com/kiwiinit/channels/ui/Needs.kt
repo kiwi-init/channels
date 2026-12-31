@@ -194,9 +194,10 @@ private fun NeedsYouRow(model: AppModel, room: RoomView, ask: AskView, open: (Sp
         sending = said
         failed = false
         view.buzz(Buzz.Tap)
+        val saidOpen = ask.readByAll
         scope.launch {
             try {
-                model.answer(room.code, ask.seq, said)
+                model.answer(room.code, ask.seq, said, saidOpen)
                 view.buzz(Buzz.Done)
                 text = ""
                 replying = false

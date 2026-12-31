@@ -517,8 +517,8 @@ final class AppModel {
         try await engine.ask(["op": "react", "code": code, "seq": seq, "emoji": emoji ?? NSNull()])
     }
 
-    func answer(_ code: String, seq: Int, text: String) async throws {
-        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text])
+    func answer(_ code: String, seq: Int, text: String, saidOpen: Bool) async throws {
+        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen])
     }
 
     func answerStep(_ code: String, seq: Int, outcome: StepOutcome, note: String) async throws {

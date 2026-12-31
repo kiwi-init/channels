@@ -272,7 +272,7 @@ private fun RowMenu(model: AppModel, row: ConversationRow, close: () -> Unit, op
                 leadingIcon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
                 onClick = {
                     close()
-                    model.later { model.answer(row.spot.code, ask.seq, choice) }
+                    model.later { model.answer(row.spot.code, ask.seq, choice, saidOpen = false) }
                 },
             )
         }

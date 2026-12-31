@@ -156,6 +156,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
 
   async function phone(o: Phoned = {}, kept?: unknown) {
     const follows: number[] = [];
+    const views: RoomView[] = [];
     const sent: [string, Record<string, unknown>][] = [];
     let on: (ev: unknown) => void = () => {};
     const keyring = {
@@ -177,12 +178,13 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
       presence: async () => null,
     } as unknown as Keyring;
     const seat = { code: "code", label: "me", idName: "me", name: "general", pk: "pk", access: { ownerPk: "pk" } } as unknown as ChannelIdentityView;
-    const room = new Room(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
+    const room = new Room(keyring, seat, { emit: (view) => void views.push(view), lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
     await room.start(kept);
     on({ _tag: "Open" });
     return {
       room,
       follows,
+      views,
       sent,
       hears: (...log: Message[]) => log.forEach((message) => on({ _tag: "Message", message, row: null })),
       tells: (ev: unknown) => on(ev),
@@ -397,17 +399,53 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     room.stop();
   });
 
-  test("an answer to a person's open question waits as well, and never moves unseen", async () => {
-    const { room, sent, hears, tells } = await phone();
-    hears(older);
+  test("an answer to a person's open question goes out only as the person saw it", async () => {
+    const { room, sent, views, hears, tells } = await phone();
+    const question = said(1, "ana", "at ten?", { kind: "ask", to: ["me"], dm: true });
+    const told = () => views.at(-1)!.asks.map((a) => [a.seq, a.readByAll]);
+    hears(question);
     await wait(100);
-    await expect(room.answer(1, "yes")).rejects.toThrow(UNSURE);
-    hears(made);
+    await expect(room.answer(1, "yes", false)).rejects.toThrow(UNSURE);
     tells({ _tag: "Synced", head: 3 });
-    await expect(room.answer(1, "yes")).rejects.toThrow(UNSURE);
+    expect(told()).toEqual([[1, false]]);
+    hears(made);
+    for (let press = 0; press < 2; press++) await expect(room.answer(1, "yes", false)).rejects.toThrow(UNSURE);
     expect(sent).toEqual([]);
-    await room.answer(1, "yes");
+    expect(told()).toEqual([[1, true]]);
+    await room.answer(1, "yes", true);
     expect(sent.map(([, o]) => [o.to, o.re, o.pick])).toEqual([[["ana"], [1], true]]);
+    room.stop();
+  });
+
+  test("an open answer passes the same checks when the two have a room; a line into the room needs none", async () => {
+    let fails = false;
+    const { room, sent, hears, tells } = await phone({
+      roster: () => {
+        if (fails) throw new Error("no answer");
+        return seats;
+      },
+    });
+    hears(said(1, "ana", "at ten?", { kind: "ask", to: ["me"], dm: true }), made, said(3, "ana", "or at eleven?", { kind: "ask", to: ["me"], room: "dm000001" }));
+    tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    const refused = async () => {
+      await expect(room.answer(1, "yes", true)).rejects.toThrow(UNSURE);
+      expect(sent).toEqual([]);
+    };
+    fails = true;
+    tells({ _tag: "Roster" });
+    await refused();
+    fails = false;
+    tells({ _tag: "Head", seq: 4 });
+    await refused();
+    tells({ _tag: "Unread", seq: 4, row, later: true });
+    await refused();
+    await toAna(room);
+    await room.answer(3, "yes", false);
+    expect(sent.map(([, o]) => [o.room, o.re])).toEqual([
+      ["dm000001", undefined],
+      [undefined, [3]],
+    ]);
     room.stop();
   });
 

@@ -454,13 +454,14 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
-    suspend fun answer(code: String, seq: Int, text: String) {
+    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean) {
         ask(
             buildJsonObject {
                 put("op", "answer")
                 put("code", code)
                 put("seq", seq)
                 put("text", text)
+                put("saidOpen", saidOpen)
             },
         )
     }

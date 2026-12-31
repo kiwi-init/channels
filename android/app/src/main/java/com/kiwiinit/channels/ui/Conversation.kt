@@ -675,6 +675,7 @@ fun PollCard(model: AppModel, room: RoomView, poll: Poll, other: () -> Unit) {
     var sending by remember(poll.seq) { mutableStateOf<String?>(null) }
     var failed by remember(poll.seq) { mutableStateOf(false) }
     val open = poll.waiting && poll.chosen == null
+    val readByAll = open && room.asks.any { it.seq == poll.seq && it.readByAll }
     val picked = poll.chosen?.choice ?: sending
     Column(
         Modifier.widthIn(max = 300.dp)
@@ -690,7 +691,7 @@ fun PollCard(model: AppModel, room: RoomView, poll: Poll, other: () -> Unit) {
             modifier = Modifier.padding(bottom = 4.dp),
         )
         Markdown(poll.body, Inks(tone.onThem, MaterialTheme.colorScheme.primary, tone.wash2, false), Modifier.padding(bottom = 10.dp))
-        if (open && room.asks.any { it.seq == poll.seq && it.readByAll }) {
+        if (readByAll) {
             Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = Modifier.padding(bottom = 10.dp))
         }
         HorizontalDivider(color = tone.line)
@@ -703,7 +704,7 @@ fun PollCard(model: AppModel, room: RoomView, poll: Poll, other: () -> Unit) {
                     view.buzz(Buzz.Tap)
                     scope.launch {
                         try {
-                            model.answer(room.code, poll.seq, choice)
+                            model.answer(room.code, poll.seq, choice, readByAll)
                             view.buzz(Buzz.Done)
                         } catch (e: EngineException) {
                             sending = null

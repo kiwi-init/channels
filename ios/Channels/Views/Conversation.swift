@@ -868,12 +868,13 @@ struct PollCard: View {
         let chosen = picked == choice
         return Button {
             guard open, sending == nil else { return }
+            let saidOpen = readByAll
             sending = choice
             failed = false
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             Task {
                 do {
-                    try await model.answer(room.code, seq: poll.seq, text: choice)
+                    try await model.answer(room.code, seq: poll.seq, text: choice, saidOpen: saidOpen)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 } catch {
                     sending = nil

@@ -776,7 +776,7 @@ async function handle(ask: Ask): Promise<unknown> {
     case "image":
       return room(ask.code).image(ask.seq, ask.index);
     case "answer":
-      return room(ask.code).answer(ask.seq, ask.text);
+      return room(ask.code).answer(ask.seq, ask.text, ask.saidOpen);
     case "answerStep":
       return room(ask.code).answerStep(ask.seq, ask.reply);
     case "react":
