@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { b64url, fromB64url, openWith, sealWith } from "../crypto.ts";
+import { openWith, sealWith } from "../crypto.ts";
+import { b64url, fromB64url } from "../bytes.ts";
 import type { Identity } from "../identity.ts";
 import { DOC_THREAD_RE } from "../protocol.ts";
 import { newDocId } from "./blocks.ts";

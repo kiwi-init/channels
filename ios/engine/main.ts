@@ -1,6 +1,6 @@
 import { bookClient, BookRefused, followBooks, openBook, type BookAnswer, type ChannelBook } from "@kiwi/core/book.ts";
 import { Channel, ChannelGone, RelayError } from "@kiwi/core/client.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { claimDevice, continuesList, joinList, readDeviceList, readListSet, type DeviceLink, type ListSet } from "@kiwi/core/devices.ts";
 import { deniedIn, standingIn } from "@kiwi/core/device-standings.ts";
 import type { EnrollGrant } from "@kiwi/core/enroll.ts";

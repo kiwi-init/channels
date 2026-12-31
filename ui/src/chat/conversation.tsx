@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"

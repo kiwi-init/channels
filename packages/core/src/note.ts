@@ -1,4 +1,5 @@
-import { b64url, openWith, sealWith } from "./crypto.ts";
+import { openWith, sealWith } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import { sign, verify, type Identity } from "./identity.ts";
 
 export const NOTE_MAX_BYTES = 64 * 1024;

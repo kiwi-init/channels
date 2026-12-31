@@ -1,5 +1,5 @@
 import { verifyRequest } from "@kiwi/core/auth.ts";
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { continuesList, honouredList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { ASK_MAX_BYTES } from "@kiwi/core/machine-ask.ts";
 import { LINE_FRAME_MAX } from "@kiwi/core/machine-line.ts";

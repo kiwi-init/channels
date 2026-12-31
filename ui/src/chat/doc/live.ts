@@ -2,7 +2,7 @@ import "~/i18n/en/chat-later"
 import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
 
-import { b64url, fromB64url } from "@kiwi/core/crypto.ts"
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts"
 import { attachToBlock, blocksOf, markPosted, newBlock, removeBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { DOC_LEVEL, onWriterFloor, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"

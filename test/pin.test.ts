@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { b64url, fromB64url, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { ownerFingerprint } from "@kiwi/core/join-code.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { generateIdentity, sign, signedBy, verify, VerifyCouldNotRun } from "@kiwi/core/identity.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
-import { makePin, MAX_PIN, pinFits, pinned, readPin } from "@kiwi/core/pin.ts";
+import { makePin, MAX_PIN, pinFits, readPin } from "@kiwi/core/pin.ts";
+import { pinned } from "@kiwi/core/persona-pin.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 
 const room = "ef".repeat(16);

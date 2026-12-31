@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 import { useId, useState, type Ref } from "react"
 

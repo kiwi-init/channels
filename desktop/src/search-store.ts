@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { fromB64url } from "@kiwi/core/crypto.ts";
+import { fromB64url } from "@kiwi/core/bytes.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 
 import { sameRules, stampFor, type Fed } from "./search-feed.ts";

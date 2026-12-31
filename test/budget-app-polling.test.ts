@@ -8,7 +8,7 @@ import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
 import { acceptSeat, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { TEND_SAFETY_MS, tendOnPush, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { HEADS_SAFETY_MS, makeWatches } from "@kiwi/channel/watch.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { provePerson } from "@kiwi/core/person.ts";
 import { startRelay } from "../src/relay/bun.ts";

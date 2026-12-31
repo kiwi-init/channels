@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { b64url, fromB64url, openWith, sealWith } from "../crypto.ts";
+import { openWith, sealWith } from "../crypto.ts";
+import { b64url, fromB64url } from "../bytes.ts";
 import type { DocStore } from "../doc/hub.ts";
 import { DOC_THREAD_RE } from "../protocol.ts";
 

@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import type { AgentDoing, StepDoes, StepNow, ToolStep } from "@kiwi/core/agent-session.ts"
 
 import type { AgentState } from "~/agent-state"

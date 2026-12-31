@@ -1,4 +1,4 @@
-import { b64url } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 
 export async function sessionFingerprint(roomId: string, session: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`kiwi-session:${roomId}:${session}`)));

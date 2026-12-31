@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { Activity, memo, Suspense, useEffect, useLayoutEffect, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"

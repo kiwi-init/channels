@@ -1,5 +1,6 @@
 import { checkInvite, INVITE_REFUSED, type InviteCheck } from "../invite.ts";
-import { makePin, pinned, readPin } from "../pin.ts";
+import { makePin, readPin } from "../pin.ts";
+import { pinned } from "../persona-pin.ts";
 import { mintInvite as mintInviteToken, type InviteFor } from "../invite.ts";
 import { cleanPersona, personaScopes, type Personality } from "../personality.ts";
 import * as Effect from "effect/Effect";

@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import "~/i18n/en/specs"
 import "~/styles/tasks.css"
 import { useId, useState, type CSSProperties } from "react"

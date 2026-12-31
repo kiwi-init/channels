@@ -1,3 +1,4 @@
+import "~/i18n/en/live-view"
 import "~/i18n/en/live"
 import { useEffect, useEffectEvent, useMemo } from "react"
 

@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { Suspense, useCallback, useState } from "react"
 
 import { useActivity } from "~/chat/activity"

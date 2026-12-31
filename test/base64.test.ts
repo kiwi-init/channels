@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { b64url, fromB64url, fromBase64, toBase64 } from "@kiwi/core/crypto.ts";
+import { fromBase64, toBase64 } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 
 const every = Uint8Array.from({ length: 256 }, (_, i) => i);
 
