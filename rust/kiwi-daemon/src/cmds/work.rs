@@ -2209,9 +2209,7 @@ async fn schedule_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .iter()
         .filter(|x| !trusted.iter().any(|t| t.name == x.name))
         .collect();
-    let store = crate::builtin::schedules(shared)?;
-    let store_rows = store["data"].as_array().is_some_and(|a| !a.is_empty());
-    if all.is_empty() && !store_rows {
+    if all.is_empty() {
         return done(
             format!(
                 "no scheduled tasks yet: add one with {}",
@@ -2220,36 +2218,29 @@ async fn schedule_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             json!({ "tasks": [] }),
         );
     }
-    let mut sections: Vec<String> = Vec::new();
-    if !all.is_empty() {
-        let mut block = vec![format!(
-            "scheduled tasks ({}; the orchestrator runs each one when it's due):",
-            shown.len()
-        )];
-        block.extend(shown.iter().map(|s| {
-            schedule_line(
-                s,
-                fact_value(facts.get(&format!("{RAN_FACT}{}", s.name))),
-                now,
-            )
+    let mut block = vec![format!(
+        "scheduled tasks ({}; the orchestrator runs each one when it's due):",
+        shown.len()
+    )];
+    block.extend(shown.iter().map(|s| {
+        schedule_line(
+            s,
+            fact_value(facts.get(&format!("{RAN_FACT}{}", s.name))),
+            now,
+        )
+    }));
+    if !ignored.is_empty() {
+        block.push("set by someone other than a person or the orchestrator, so never run (only people and the orchestrator set scheduled tasks; kiwi schedule NAME --clear removes one):".to_owned());
+        block.extend(ignored.iter().map(|x| {
+            let by = facts
+                .get(&format!("{SCHEDULE_FACT}{}", x.name))
+                .map(|f| f.by.as_str())
+                .unwrap_or("?");
+            format!("  {} (by {by})", x.name)
         }));
-        if !ignored.is_empty() {
-            block.push("set by someone other than a person or the orchestrator, so never run (only people and the orchestrator set scheduled tasks; kiwi schedule NAME --clear removes one):".to_owned());
-            block.extend(ignored.iter().map(|x| {
-                let by = facts
-                    .get(&format!("{SCHEDULE_FACT}{}", x.name))
-                    .map(|f| f.by.as_str())
-                    .unwrap_or("?");
-                format!("  {} (by {by})", x.name)
-            }));
-        }
-        sections.push(block.join("\n"));
-    }
-    if store_rows {
-        sections.push(store["text"].as_str().unwrap_or("").to_owned());
     }
     done(
-        sections.join("\n"),
+        block.join("\n"),
         json!({ "tasks": shown.iter().map(|s| s.name.clone()).collect::<Vec<_>>() }),
     )
 }

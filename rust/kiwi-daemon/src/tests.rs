@@ -99,7 +99,7 @@ fn repo() -> tempfile::TempDir {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn socket_verbs_agents_schedules_leases() {
+async fn socket_verbs_agents_briefs_leases() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
     std::fs::write(h.join("config.json"), r#"{"channels":{}}"#).unwrap();
@@ -281,15 +281,7 @@ async fn socket_verbs_agents_schedules_leases() {
         1
     );
 
-    // A schedule due now wakes the agent through the harness.
-    let s = c
-        .cmd(
-            &["schedule", "add"],
-            json!({ "_": ["standup"], "agent": "wren", "channel": "main", "in": 0 }),
-            r.path(),
-        )
-        .await;
-    assert_eq!(s["ok"], true, "{s}");
+    a.tell(agent::Ctl::Brief("standup".to_owned().into()));
     for _ in 0..50 {
         if !rec.0.lock().unwrap().is_empty() {
             break;
@@ -300,10 +292,6 @@ async fn socket_verbs_agents_schedules_leases() {
     assert_eq!(
         (w[0].why.as_str(), w[0].unread, w[0].brief.as_deref()),
         ("standup", 3, Some("you review"))
-    );
-    assert!(
-        shared.store.schedules().unwrap().is_empty(),
-        "one-off dropped"
     );
 
     // Leases.

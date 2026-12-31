@@ -1157,7 +1157,6 @@ pub enum LockCmd {
 // ---------- schedule ----------
 
 #[derive(Args, Serialize, Debug)]
-#[command(args_conflicts_with_subcommands = true)]
 pub struct Schedule {
     /// A named task to set, change or read (leave out to list them)
     pub name: Option<String>,
@@ -1178,26 +1177,6 @@ pub struct Schedule {
     /// Remove it
     #[arg(long)]
     pub clear: bool,
-    #[command(subcommand)]
-    #[serde(flatten)]
-    pub cmd: Option<ScheduleCmd>,
-}
-
-#[derive(Subcommand, Serialize, Debug)]
-#[serde(tag = "sub", rename_all = "kebab-case")]
-pub enum ScheduleCmd {
-    /// A timed run: every 1h, at 09:00, cron
-    Add {
-        when: String,
-        what: String,
-        #[arg(long)]
-        agent: Option<String>,
-    },
-    /// Remove one
-    #[command(visible_alias = "remove")]
-    Drop { id: String },
-    /// Run one now
-    Run { id: String },
 }
 
 // ---------- channel ----------
