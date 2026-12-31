@@ -62,7 +62,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const area = useRef<HTMLTextAreaElement>(null)
   const s = useSuggest({ channel, id: key, text, area, onText: (value, at) => update(value, at) })
   const moved = s.moved
-  const answered = replyTo?.seq ?? inThread
+  const saved = quoting ? undefined : replyBack(key)
+  const answered = replyTo?.seq ?? saved ?? inThread
   const { busy, look, cancel } = useLookup<true>(`${key}:${answered}`)
   const box = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLFormElement>(null)
@@ -96,7 +97,6 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setFilesNow(attached.get(key) ?? [])
     if (got) area.current?.focus()
   }, [back, key, moved])
-  const saved = quoting ? undefined : replyBack(key)
   const missing = saved === undefined ? undefined : channel.messages.find((m) => m.seq === saved)
   const showReply = useEffectEvent(() => {
     if (missing && replyBack(key) === missing.seq) replying?.set(replyingTo(missing))
@@ -243,7 +243,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const sayer = () => (goesStraight(channel.direct, where, files) ? null : sayerFor(channel.code, doc, replyTo))
+    const answers = quoting || repliesTo(key, null) ? replyTo : "unseen"
+    const sayer = () => (goesStraight(channel.direct, where, files) ? null : sayerFor(channel.code, doc, answers))
     const had = sayer()
     const back = (t: string, f: readonly Upload[]) => {
       if (giveBack(key, t, f, stashText) === "stash") setCue({ key, back: false, left: 0, lost: f.length })
