@@ -467,7 +467,7 @@ fn seat_reach(d: &Daemon) -> Option<&'static str> {
         .and_then(|h| h.state.lock().unwrap().reach)
 }
 
-async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
+pub(crate) async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
     for _ in 0..500 {
         if seat_reach(d) == Some(want) {
             return;
@@ -477,7 +477,7 @@ async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
     panic!("the seat's reach never became {want}: {:?}", seat_reach(d));
 }
 
-async fn seated_daemon(h: &Path) -> Daemon {
+pub(crate) async fn seated_daemon(h: &Path) -> Daemon {
     std::fs::write(
         h.join("config.json"),
         json!({ "channels": { "main": { "roomId": "ROOM", "relay": "http://127.0.0.1:9", "keys": {} } } }).to_string(),
@@ -489,11 +489,11 @@ async fn seated_daemon(h: &Path) -> Daemon {
     d
 }
 
-fn sleeper() -> std::process::Child {
+pub(crate) fn sleeper() -> std::process::Child {
     Command::new("sleep").arg("60").spawn().unwrap()
 }
 
-fn end(mut child: std::process::Child) {
+pub(crate) fn end(mut child: std::process::Child) {
     child.kill().unwrap();
     child.wait().unwrap();
 }

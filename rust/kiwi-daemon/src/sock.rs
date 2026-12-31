@@ -202,12 +202,28 @@ where
             });
             continue;
         }
-        let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
+        let handling = handle(&shared, conn, peer, &out, id, &verb, &req);
+        tokio::pin!(handling);
+        let reply = tokio::select! {
+            reply = &mut handling => reply,
+            true = is_over(&mut full) => {
+                drop(r);
+                hang_up(&shared, conn, &gone_tx);
+                handling.await;
+                break;
+            }
+        };
         drop(ticket);
         if let Some(v) = reply {
             out.send(v);
         }
     }
+    hang_up(&shared, conn, &gone_tx);
+    drop(out);
+    let _ = writer.await;
+}
+
+fn hang_up(shared: &Arc<Shared>, conn: u64, gone: &watch::Sender<bool>) {
     let seats: Vec<(String, String)> = match shared.held.lock() {
         Ok(mut held) => {
             let seats = held
@@ -220,11 +236,9 @@ where
         }
         Err(_) => Vec::new(),
     };
-    crate::session::resolve::tell_listening(&shared, &seats);
+    crate::session::resolve::tell_listening(shared, &seats);
     shared.inflight.gone(conn);
-    let _ = gone_tx.send(true);
-    drop(out);
-    let _ = writer.await;
+    let _ = gone.send(true);
 }
 
 fn asks_again(verb: &str, req: &Value) -> bool {
@@ -968,8 +982,35 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::tests::Client;
+    use crate::tests::{Client, end, reach_of_seat_becomes, seated_daemon, sleeper};
     use std::time::Duration;
+
+    fn hosted(d: &crate::Daemon, h: &std::path::Path, name: &str) -> crate::agent::AgentHandle {
+        d.shared.host(&crate::store::AgentRow {
+            channel: "main".into(),
+            agent: name.into(),
+            dir: h.to_string_lossy().into_owned(),
+            harness: "none".into(),
+            model: None,
+            effort: None,
+            session: None,
+            worktree: None,
+            relay: None,
+            room: None,
+            brief: None,
+            at: crate::store::now_ms(),
+        })
+    }
+
+    async fn fills_the_queue(seat: &crate::agent::AgentHandle) -> u64 {
+        let text = "x".repeat(200);
+        let sent = MAX_QUEUED as u64 * 2;
+        for seq in 1..=sent {
+            crate::agent::push_for_test(seat, json!({ "seq": seq, "text": text }));
+            tokio::task::yield_now().await;
+        }
+        sent
+    }
 
     async fn hears_the_rest(c: &mut Client, mut last: u64) -> (u64, bool) {
         loop {
@@ -992,30 +1033,11 @@ mod tests {
         let d = crate::Daemon::start(h, crate::Plugins::default())
             .await
             .unwrap();
-        d.shared.host(&crate::store::AgentRow {
-            channel: "main".into(),
-            agent: "wren".into(),
-            dir: h.to_string_lossy().into_owned(),
-            harness: "none".into(),
-            model: None,
-            effort: None,
-            session: None,
-            worktree: None,
-            relay: None,
-            room: None,
-            brief: None,
-            at: crate::store::now_ms(),
-        });
-        let seat = d.shared.agent("main", "wren").unwrap();
+        let seat = hosted(&d, h, "wren");
         let from = |cursor: u64| json!({ "channel": "main", "as": "wren", "cursor": cursor });
         let mut slow = Client::new(h).await;
         assert_eq!(slow.call("listen", from(0)).await["stream"], true);
-        let text = "x".repeat(200);
-        let sent = MAX_QUEUED as u64 * 2;
-        for seq in 1..=sent {
-            crate::agent::push_for_test(&seat, json!({ "seq": seq, "text": text }));
-            tokio::task::yield_now().await;
-        }
+        let sent = fills_the_queue(&seat).await;
         let (last, ended) = hears_the_rest(&mut slow, 0).await;
         assert!(last < sent, "the queue never filled up");
         assert!(ended, "nothing more came and the connection stayed open");
@@ -1024,6 +1046,43 @@ mod tests {
         again.call("listen", from(sent - 1)).await;
         let (last, ended) = hears_the_rest(&mut again, sent - 1).await;
         assert_eq!((last, ended), (sent, false));
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_connection_ends_while_another_request_on_it_still_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = seated_daemon(h).await;
+        let seat = hosted(&d, h, "kit");
+        let session = sleeper();
+        let mut c = Client::new(h).await;
+        let kit = json!({ "channel": "main", "as": "kit", "cursor": 0, "kind": "listen" });
+        assert_eq!(c.call("hold", kit.clone()).await["ok"], true);
+        assert_eq!(c.call("listen", kit).await["stream"], true);
+        let held = || {
+            let all = d.shared.held.lock().unwrap();
+            all.iter().filter(|(_, l)| l["agent"] == "kit").count()
+        };
+        assert_eq!(held(), 1);
+        let input = json!({ "pid": session.id() });
+        c.send(
+            "hook",
+            json!({ "event": "test-listen", "input": input, "cwd": "/", "env": {} }),
+        )
+        .await;
+        reach_of_seat_becomes(&d, "listening").await;
+        let sent = fills_the_queue(&seat).await;
+        let (last, ended) = hears_the_rest(&mut c, 0).await;
+        assert!(last < sent, "the queue never filled up");
+        assert!(ended, "the waiting request kept the connection open");
+        assert_eq!(held(), 0, "the ended connection still holds a seat");
+        let wren = d.shared.agent("main", "wren").unwrap();
+        let reach = wren.state.lock().unwrap().reach;
+        assert_eq!(reach, Some("listening"), "the other request was cancelled");
+        end(session);
+        reach_of_seat_becomes(&d, "unreachable").await;
         d.shared.stop();
         d.wait().await;
     }
