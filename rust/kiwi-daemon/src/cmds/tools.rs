@@ -21,7 +21,6 @@ use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Answer this group's paths; `None` for any other path.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
@@ -700,55 +699,8 @@ fn set_harness_choice(home: &Path, choices: &[(&str, &str)]) -> Result<(), Strin
 }
 
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    write_whole(&behind_links(path), text).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn behind_links(path: &Path) -> PathBuf {
-    let next = |link: &PathBuf| {
-        let to = std::fs::read_link(link).ok()?;
-        Some(link.parent()?.join(to))
-    };
-    std::iter::successors(Some(path.to_path_buf()), next)
-        .take(40)
-        .last()
-        .unwrap_or_else(|| path.to_path_buf())
-}
-
-fn write_whole(real: &Path, text: &str) -> std::io::Result<()> {
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-    if let Some(dir) = real.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let rights = std::fs::metadata(real).ok().map(|m| m.permissions());
-    let mut tmp = real.as_os_str().to_owned();
-    tmp.push(format!(
-        ".{}-{}.kiwi-tmp",
-        std::process::id(),
-        WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
-    let tmp = PathBuf::from(tmp);
-    let written = fill(&tmp, text, rights).and_then(|()| std::fs::rename(&tmp, real));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
-}
-
-fn fill(tmp: &Path, text: &str, rights: Option<std::fs::Permissions>) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut new = std::fs::OpenOptions::new();
-    new.write(true).create_new(true);
-    #[cfg(unix)]
-    if rights.is_some() {
-        use std::os::unix::fs::OpenOptionsExt;
-        new.mode(0o600);
-    }
-    let mut file = new.open(tmp)?;
-    if let Some(rights) = rights {
-        let _ = file.set_permissions(rights);
-    }
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
+    crate::paths::write_keeping_rights(path, text.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn remove_if_exists(path: &Path) -> Result<(), String> {
@@ -1962,9 +1914,7 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
 
     let stage_dir = versions.join(&version);
     let staged = stage_dir.join(bin_file("channels"));
-    std::fs::create_dir_all(&stage_dir).map_err(|e| fail(e.to_string()))?;
-    std::fs::write(&staged, &binary).map_err(|e| fail(e.to_string()))?;
-    make_executable(&staged).map_err(fail)?;
+    crate::paths::write_program(&staged, &binary).map_err(|e| fail(e.to_string()))?;
     if !check_version(&staged, &version) {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(fail(
@@ -1978,7 +1928,7 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
     clear_old_links(&bin);
     let previous = linked_version(&bin, &versions);
     point_links(&staged, &bin).map_err(fail)?;
-    let _ = std::fs::write(bin.join(".current"), &version);
+    let _ = crate::paths::write_private(&bin.join(".current"), version.as_bytes());
 
     // Prune: only the new folder and the one the links pointed at before remain.
     let mut pruned = Vec::new();
@@ -2030,18 +1980,6 @@ async fn kiwi_daemon_http_request(
         std::time::Duration::from_secs(secs),
     )
     .await
-}
-
-#[cfg(unix)]
-fn make_executable(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) -> Result<(), String> {
-    Ok(())
 }
 
 /// Point channels, chn and kiwi in `bin` at the staged binary: a symlink made beside each link,
@@ -2179,16 +2117,16 @@ async fn fold_standalone(root: &Path, versions: &Path) -> Result<Option<String>,
     }
     let dir = versions.join(&v);
     let staged = dir.join(bin_file("channels"));
-    std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
-    std::fs::copy(&file, &staged).map_err(|e| fail(e.to_string()))?;
-    make_executable(&staged).map_err(fail)?;
+    std::fs::read(&file)
+        .and_then(|program| crate::paths::write_program(&staged, &program))
+        .map_err(|e| fail(e.to_string()))?;
     if !check_version(&staged, &v) {
         let _ = std::fs::remove_dir_all(&dir);
         return Ok(None);
     }
     clear_old_links(&bin);
     point_links(&staged, &bin).map_err(fail)?;
-    let _ = std::fs::write(bin.join(".current"), &v);
+    let _ = crate::paths::write_private(&bin.join(".current"), v.as_bytes());
     Ok(Some(v))
 }
 

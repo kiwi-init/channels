@@ -326,7 +326,8 @@ impl HeldSession {
         let marker = dir.join(format!("{safe}.pid.newer"));
         let since = crate::store::now_ms();
         let overtaken = || {
-            let _ = std::fs::write(&marker, crate::store::now_ms().to_string());
+            let _ =
+                crate::paths::write_note(&marker, crate::store::now_ms().to_string().as_bytes());
             None
         };
         for _ in 0..2 {

@@ -129,10 +129,8 @@ fn pending_file(
 /// delivered.ts noteDelivered: the seq this session's listeners handed it, kept at its highest.
 pub(super) fn note_delivered(home: &Path, alias: &str, agent: &str, session: &str, seq: i64) {
     let enc = super::marks::encode_uri_component;
-    let dir = home.join("listen-hooks");
-    let _ = std::fs::create_dir_all(&dir);
     let _writing = super::prune::writing();
-    let file = dir.join(format!(
+    let file = home.join("listen-hooks").join(format!(
         "{}.{}.{}.delivered",
         enc(alias),
         enc(agent),
@@ -146,9 +144,9 @@ pub(super) fn note_delivered(home: &Path, alias: &str, agent: &str, session: &st
                 .and_then(|n| n.parse::<i64>().ok())
         })
         .unwrap_or(0);
-    let _ = std::fs::write(
+    let _ = crate::paths::write_note(
         &file,
-        format!("{} 0 {} {}", seq.max(was), enc(alias), enc(agent)),
+        format!("{} 0 {} {}", seq.max(was), enc(alias), enc(agent)).as_bytes(),
     );
 }
 
@@ -741,14 +739,13 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             // Acked: delivered once the extension says this wake landed.
             let upto = u.reach(shown_to);
             let file = pending_file(&shared.home, &seat.alias, &seat.agent, &session, tok);
-            let _ = std::fs::create_dir_all(file.parent().unwrap_or(&shared.home));
             let handed = serde_json::to_string(&s.handed(&u, shown_to)).unwrap_or_default();
             let body: Vec<String> = [upto.to_string(), handed]
                 .into_iter()
                 .chain(shown_docs.iter().cloned())
                 .collect();
             let writing = super::prune::writing();
-            let _ = std::fs::write(&file, body.join("\n"));
+            let _ = crate::paths::write_note(&file, body.join("\n").as_bytes());
             drop(writing);
         } else if shown_to.is_some() || count == u.messages.len() {
             s.commit(&shared.store, &u, shown_to).await;

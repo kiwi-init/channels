@@ -222,16 +222,12 @@ fn save_named(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    std::fs::create_dir_all(write).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(items.len());
     for (name, bytes) in items {
         let path = write.join(name);
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        crate::paths::behind_links(&path)
+            .and_then(|file| crate::paths::write_private(&file, bytes))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         out.push(shown.join(name).to_string_lossy().into_owned());
     }
     Ok(out)
@@ -240,6 +236,56 @@ fn save_named(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn save(dir: &Path, text: &str) -> Result<Vec<String>, String> {
+        save_named(dir, &[("#42-report.pdf", text.into())], dir)
+    }
+
+    fn lock(file: &Path) -> std::fs::Permissions {
+        let before = std::fs::metadata(file).unwrap().permissions();
+        let mut locked = before.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(file, locked).unwrap();
+        before
+    }
+
+    #[test]
+    fn a_copy_the_person_made_read_only_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("#42-report.pdf");
+        save(dir.path(), "first").unwrap();
+        save(dir.path(), "second").unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"second");
+        let before = lock(&copy);
+        let why = save(dir.path(), "third").unwrap_err();
+        assert!(
+            why.contains("report.pdf") && why.contains("stays as it is"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read(&copy).unwrap(), b"second");
+        assert!(std::fs::metadata(&copy).unwrap().permissions().readonly());
+        std::fs::set_permissions(&copy, before).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_and_the_file_behind_it_is_written_unless_it_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("kept.pdf");
+        std::fs::write(&target, "mine").unwrap();
+        let link = dir.path().join("#42-report.pdf");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        save(dir.path(), "new").unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        lock(&target);
+        let why = save(dir.path(), "newer").unwrap_err();
+        assert!(why.contains("stays as it is"), "{why}");
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 1);
+    }
 
     fn item(name: &'static str) -> Item<'static> {
         Item {
