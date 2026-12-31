@@ -32,9 +32,6 @@ const { values } = parseArgs({
 const jobs = wholeNumber("jobs", values.jobs);
 const timeoutMs = wholeNumber("timeout", values.timeout) * 1000;
 const out = resolve(values.out);
-rmSync(join(out, "junit"), { recursive: true, force: true });
-rmSync(join(out, "calls.jsonl"), { force: true });
-mkdirSync(out, { recursive: true });
 
 function rustBin(): string {
   if (values.bin) return resolve(values.bin);
@@ -52,6 +49,8 @@ const files = readdirSync(join(root, "test"))
   .filter((f) => !only || only.some((o) => f.includes(o)))
   .sort();
 if (!files.length) throw new Error("rust-parity: no test file to compare");
+mkdirSync(out, { recursive: true });
+rmSync(join(out, "calls.jsonl"), { force: true });
 
 function runFile(file: string, mode: "ts" | "rust", nth: string): Promise<Run> {
   const report = join(out, "junit", `${file}.${mode}${nth}.xml`);
@@ -195,7 +194,7 @@ section(
 );
 section(
   "Known differences",
-  v.known.flatMap((k) => [`- ${k.file}: ${k.test}`, `  - wrong: ${k.wrong}. ${k.why}`, said(k.message)]),
+  v.known.flatMap((k) => [`- ${k.file}: ${k.test}`, `  - wrong: ${k.wrong}. ${k.why}${k.second === "not run" ? "" : ` First ${k.first}, then ${k.second}.`}`, said(k.message)]),
 );
 section(
   "Fail on TS, so not compared",

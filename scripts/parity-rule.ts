@@ -13,11 +13,12 @@ export type Input = { files: readonly string[]; whole: boolean; runs: readonly F
 type Seen = Outcome | "missing";
 
 export type Verdict = {
+  compared: number;
   tsPassed: number;
   rustPassed: number;
   unknown: Difference[];
   onlyOnce: Once[];
-  known: (Known & { message: string })[];
+  known: (Known & { message: string; first: Seen; second: Seen | "not run" })[];
   passesAgain: Known[];
   gone: Known[];
   leftOut: { file: string; test: string }[];
@@ -73,6 +74,7 @@ export function verdictOf(args: readonly string[], r: { stdout: string; stderr: 
   if (/isn't in the Rust daemon yet/.test(text)) return as("not yet");
   if (/^error: (unexpected argument|unrecognized subcommand)/m.test(text)) return as("refused");
   if (args.includes("--json") && !text.split("\n").some(isJsonObject)) return as("failed", `exit ${r.code} without a JSON answer: ${line}`);
+  if (!args.includes("--json") && r.code !== 0) return as("failed", `exit ${r.code}: ${line}`);
   return as("answered");
 }
 
@@ -118,6 +120,8 @@ function byTest(run: Run | null, repeated: ReadonlySet<string>): Map<string, Cas
 
 type Tests = ReadonlyMap<string, Case>;
 
+const seenIn = (tests: Tests, test: string): Seen => tests.get(test)?.outcome ?? "missing";
+
 function differs(ts: Tests, rust: Tests, test: string): boolean {
   const was = ts.get(test)?.outcome;
   const is = rust.get(test)?.outcome;
@@ -137,6 +141,7 @@ export function wantsRepeat({ file, ts, rust }: Pick<FileRun, "file" | "ts" | "r
 
 export function judge({ files, whole, runs, known, calls }: Input): Verdict {
   const v: Verdict = {
+    compared: 0,
     tsPassed: 0,
     rustPassed: 0,
     unknown: [],
@@ -162,6 +167,7 @@ export function judge({ files, whole, runs, known, calls }: Input): Verdict {
     for (const [test, { outcome, message }] of onTs) {
       if (outcome === "failed") v.failsOnTs.push({ file, test, message });
       if (outcome !== "passed") continue;
+      if ([onRust, onSecond].some((r) => ["passed", "failed"].includes(seenIn(r, test)))) v.compared++;
       if (onRust.get(test)?.outcome === "skipped") {
         v.leftOut.push({ file, test });
         continue;
@@ -176,9 +182,11 @@ export function judge({ files, whole, runs, known, calls }: Input): Verdict {
       const message = bad.get(test)?.message ?? MISSING;
       const entry = expected(known, file, onRust, test) ?? expected(known, file, onSecond, test);
       const missing = (first && !onRust.has(test)) || (second && !onSecond.has(test));
-      if (entry && !missing) v.known.push({ ...entry, message });
+      const saidFirst = seenIn(onRust, test);
+      const saidSecond = seenIn(onSecond, test);
+      if (entry && !missing) v.known.push({ ...entry, message, first: saidFirst, second: rustAgain ? saidSecond : "not run" });
       else if (first && second) v.unknown.push({ file, test, message });
-      else v.onlyOnce.push({ file, test, message, first: onRust.get(test)?.outcome ?? "missing", second: onSecond.get(test)?.outcome ?? "missing" });
+      else v.onlyOnce.push({ file, test, message, first: saidFirst, second: saidSecond });
     }
     for (const entry of known.filter((k) => k.file === file && !v.known.some((d) => d.file === k.file && d.test === k.test))) {
       const outcome = onRust.get(entry.test)?.outcome;
@@ -189,6 +197,6 @@ export function judge({ files, whole, runs, known, calls }: Input): Verdict {
   return v;
 }
 
-export const comparedNothing = (v: Verdict): boolean => v.tsPassed === 0;
+export const comparedNothing = (v: Verdict): boolean => v.compared === 0;
 
 export const isRed = (v: Verdict): boolean => comparedNothing(v) || v.unknown.length > 0 || v.unmeasured.length > 0 || v.refused.length > 0;

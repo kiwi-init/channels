@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AppCall,
@@ -19,6 +20,7 @@ import {
   wantsRepeat,
   wholeNumber,
 } from "../scripts/parity-rule.ts";
+import { spawnOwnedSync } from "./owned.ts";
 import { KNOWN } from "./parity-known.ts";
 
 type Said = [name: string, outcome: Outcome][];
@@ -53,7 +55,7 @@ describe("the rule of the Rust parity check", () => {
   test("a listed test that fails is green and stays in the report", () => {
     const v = check(run(passed, failed), [listed]);
     expect(isRed(v)).toBe(false);
-    expect(v.known).toEqual([{ ...listed, message: "one broke at 0" }]);
+    expect(v.known).toEqual([{ ...listed, message: "one broke at 0", first: "failed", second: "not run" }]);
   });
 
   test("a listed test that passes again is told, so the list gets shorter", () => {
@@ -67,6 +69,7 @@ describe("the rule of the Rust parity check", () => {
       const v = check(both, [listed]);
       expect([isRed(v), v.known.length, v.passesAgain.length, v.onlyOnce.length]).toEqual([false, 1, 0, 0]);
     }
+    expect(check(run(passed, passed, failed), [listed]).known[0]).toMatchObject({ first: "passed", second: "failed" });
   });
 
   test("a listed test that was renamed or is skipped is told", () => {
@@ -167,6 +170,10 @@ describe("only a complete result counts", () => {
   test("a run that compared nothing is red", () => {
     const v = judge({ files: ["a.test.ts"], whole: false, runs: [run(skipped, skipped)], known: [], calls: [] });
     expect([isRed(v), comparedNothing(v)]).toEqual([true, true]);
+    const never = run(measured(["one", "passed"], ["two", "skipped"]), measured(["two", "skipped"]), measured(["one", "skipped"], ["two", "skipped"]));
+    const alone = judge({ files: ["a.test.ts"], whole: false, runs: [never], known: [], calls: [] });
+    expect([isRed(alone), alone.compared, alone.onlyOnce.map((d) => [d.first, d.second])]).toEqual([true, 0, [["missing", "skipped"]]]);
+    expect(isRed(check(never))).toBe(false);
     expect(isRed(judge({ files: [], whole: true, runs: [], known: [], calls: [] }))).toBe(true);
   });
 
@@ -252,6 +259,10 @@ describe("a call of the app", () => {
     expect(said(["doctor", "--json"], `{"cut`, { code: 101 }).verdict).toBe("failed");
   });
 
+  test("without JSON is answered only by a clean exit", () => {
+    for (const code of [1, 101]) expect(said(["daemon", "start"], "", { code }).verdict).toBe("failed");
+  });
+
   test("is refused when Rust doesn't know it", () => {
     expect(said(["up", "--new", "--json"], "", { stderr: "error: unexpected argument '--new' found", code: 2 }).verdict).toBe("refused");
     expect(said(["up", "--json"], `{"ok":false,"error":"\\"up\\" isn't in the Rust daemon yet"}`).verdict).toBe("not yet");
@@ -265,6 +276,27 @@ describe("a call of the app", () => {
       expect([isRed(v), v.refused]).toEqual([true, [call(verdict)]]);
     }
   });
+});
+
+test("the script leaves files that aren't its own alone, also when it can't start", () => {
+  const out = mkdtempSync(join(tmpdir(), "kiwi-parity-out-"));
+  try {
+    mkdirSync(join(out, "junit"));
+    const others = [join(out, "junit", "theirs.xml"), join(out, "calls.jsonl")];
+    for (const f of others) writeFileSync(f, "theirs");
+    for (const wrong of [
+      ["--bin", join(out, "nothing")],
+      ["--bin", process.execPath, "--only", "no-such-test"],
+      ["--bin", process.execPath, "--jobs", "junk"],
+    ]) {
+      const r = spawnOwnedSync([process.execPath, join(import.meta.dir, "..", "scripts", "rust-parity.ts"), "--out", out, ...wrong], { env: process.env, stdout: "pipe", stderr: "pipe" });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr.toString()).toContain("rust-parity:");
+      expect(others.map((f) => readFileSync(f, "utf8"))).toEqual(["theirs", "theirs"]);
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });
 
 test("Bun's report is read with its names as they are written in the test", () => {
