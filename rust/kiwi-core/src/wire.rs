@@ -1993,6 +1993,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
             pos(g("ask"))
                 && matches!(verdict, Some("accepted" | "back" | "dropped"))
                 && opt(g("note"), |x| str_ok(Some(x), MAX_SPEC_NOTE))
+                && opt(g("v"), |x| pos(Some(x)))
                 && (verdict != Some("back")
                     || g("note")
                         .and_then(Value::as_str)

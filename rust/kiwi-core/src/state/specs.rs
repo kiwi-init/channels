@@ -52,6 +52,8 @@ pub enum SpecEvent {
         verdict: SpecVerdict,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v: Option<i64>,
     },
     #[serde(rename = "spec.delete")]
     Delete {
@@ -208,6 +210,7 @@ pub fn fold_spec(
                     backs: vec![],
                     comments: None,
                     changes: None,
+                    words_at: Some(seq),
                     room: None,
                 },
             );
@@ -234,6 +237,9 @@ pub fn fold_spec(
                 changes.push(seq);
                 next.changes = Some(tail(changes, MAX_BACKS));
             }
+        }
+        if moved_on(&spec.text, text) {
+            next.words_at = Some(seq);
         }
         next.text = text.clone();
         next.v = seq;
@@ -310,7 +316,9 @@ pub fn fold_spec(
             specs.insert(ask, next);
             None
         }
-        SpecEvent::Result { verdict, note, .. } => {
+        SpecEvent::Result {
+            verdict, note, v, ..
+        } => {
             if !judge {
                 if !lead || *verdict == SpecVerdict::Back {
                     return Some(JUDGES.to_owned());
@@ -325,6 +333,11 @@ pub fn fold_spec(
                         "#{ask}'s spec has boxes left to tick under Done when: the lead closes it once every one is ticked"
                     ));
                 }
+            }
+            if v.zip(spec.words_at).is_some_and(|(v, at)| v < at) {
+                return Some(format!(
+                    "#{ask}'s spec changed since that version: read it again, then decide"
+                ));
             }
             let mut next = spec;
             if *verdict == SpecVerdict::Back {
@@ -542,6 +555,19 @@ fn unticked(text: &str) -> String {
         })
         .collect();
     js::trim(&lines.join("\n")).to_owned()
+}
+
+fn moved_on(before: &str, after: &str) -> bool {
+    let marks = |text: &str| -> Vec<bool> {
+        text.split('\n')
+            .filter_map(|l| box_line(l).map(|(_, mark, _)| mark != ' '))
+            .collect()
+    };
+    unticked(before) != unticked(after)
+        || marks(before)
+            .iter()
+            .zip(marks(after))
+            .any(|(was, is)| *was && !is)
 }
 
 pub fn changed_after_approval(spec: &Spec, seq: i64) -> bool {

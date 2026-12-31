@@ -17,7 +17,7 @@ type SpecEvent =
   | { op: "spec.approve"; ask: number; v: number }
   | { op: "spec.ready"; ask: number; v: number }
   | { op: "spec.unready"; ask: number; v: number }
-  | { op: "spec.result"; ask: number; verdict: SpecVerdict; note?: string }
+  | { op: "spec.result"; ask: number; verdict: SpecVerdict; note?: string; v?: number }
   | { op: "spec.delete"; ask: number; why?: string };
 
 export const specLease = (ask: number): string => `spec/${ask}`;
@@ -70,13 +70,13 @@ export function foldSpec(
   if (ev.op === "spec.set") {
     if (ev.v !== undefined && ev.v !== spec?.v) return `#${ev.ask}'s spec changed since that version: read it again, then change it`;
     if (!spec) {
-      specs.set(ev.ask, { ask: ev.ask, text: ev.text, v: m.seq, by: m.from, at, started: mark, edits: 1, editors: [m.from], backs: [] });
+      specs.set(ev.ask, { ask: ev.ask, text: ev.text, v: m.seq, by: m.from, at, started: mark, edits: 1, editors: [m.from], backs: [], wordsAt: m.seq });
       return null;
     }
     const editors = spec.editors.includes(m.from) ? spec.editors : [...spec.editors, m.from].slice(-MAX_EDITORS);
     const keeps = spec.approved && !changedSinceApproval(spec) && (lead || judge) ? { approved: { ...spec.approved, v: m.seq, text: ev.text } } : {};
     const changes = spec.approved && unticked(ev.text) !== unticked(spec.text) ? { changes: [...(spec.changes ?? []), m.seq].slice(-MAX_BACKS) } : {};
-    specs.set(ev.ask, { ...spec, text: ev.text, v: m.seq, by: m.from, at, edits: spec.edits + 1, editors, ...keeps, ...changes });
+    specs.set(ev.ask, { ...spec, text: ev.text, v: m.seq, by: m.from, at, edits: spec.edits + 1, editors, ...keeps, ...changes, ...(movedOn(spec.text, ev.text) ? { wordsAt: m.seq } : {}) });
     return null;
   }
   if (!spec) return `#${ev.ask} has no spec yet`;
@@ -106,6 +106,7 @@ export function foldSpec(
     if (ev.verdict === "accepted" && !spec.approved) return `#${ev.ask}'s spec isn't approved: a person approves it before the lead closes it`;
     if (ev.verdict === "accepted" && !allTicked(spec.text)) return `#${ev.ask}'s spec has boxes left to tick under Done when: the lead closes it once every one is ticked`;
   }
+  if (ev.v !== undefined && spec.wordsAt !== undefined && ev.v < spec.wordsAt) return `#${ev.ask}'s spec changed since that version: read it again, then decide`;
   if (ev.verdict === "back") {
     if (!spec.approved) return `#${ev.ask}'s spec isn't approved, so nothing was delivered to send back`;
     specs.set(ev.ask, { ...spec, backs: [...spec.backs, { ...mark, note: ev.note ?? "" }].slice(-MAX_BACKS) });
@@ -178,6 +179,18 @@ export const unticked = (text: string): string =>
     .map((l) => l.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[ ] ${rest}`).trimEnd())
     .join("\n")
     .trim();
+
+const marksIn = (text: string): boolean[] =>
+  text
+    .split("\n")
+    .flatMap((l) => BOX_RE.exec(l)?.[2] ?? [])
+    .map((mark) => mark !== " ");
+
+function movedOn(before: string, after: string): boolean {
+  if (unticked(before) !== unticked(after)) return true;
+  const now = marksIn(after);
+  return marksIn(before).some((done, at) => done && !now[at]);
+}
 
 export function changedAfterApproval(spec: Frozen<Pick<Spec, "changes">>, seq: number): boolean {
   return !!spec.changes?.includes(seq);

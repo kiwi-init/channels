@@ -950,6 +950,8 @@ pub struct Spec {
     pub comments: Option<Vec<SpecComment>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "wordsAt")]
+    pub words_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
 }

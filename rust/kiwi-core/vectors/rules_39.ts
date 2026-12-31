@@ -25,6 +25,7 @@ interface Case {
   approved?: string | null;
   open?: number[];
   asked?: number[];
+  verdict?: string | null;
 }
 
 const raw = (seq: number, from: string, more: object, pk = `pk-${from}`): Raw => ({ v: 1, id: `m${seq}`, seq, from, pk, sigOk: true, ts: T + seq * 1000, rts: T + seq * 1000, ops: 37, ...more });
@@ -48,6 +49,11 @@ const chain = [only, standby(2, "win"), standby(3, "fox"), say(4, "owl"), duty(5
 const spec = [raw(1, "jow", { kind: "msg", body: "paint the fence" }), ev(2, "owl", { op: "spec.set", ask: 1, text: "# Fence\n\n- [ ] green\n" }), ev(3, "ann", { op: "spec.approve", ask: 1, v: 2 })];
 const question = [raw(1, "owl", { kind: "ask", body: "green or blue?", to: ["jow"], esc: true }), raw(2, "ann", { kind: "msg", body: "green", re: [1] })];
 const daily = [ev(1, "jow", { op: "checkpoint.ask", asks: [{ agent: "win", tasks: [7] }], unreachable: ["owl"] })];
+
+const write = (seq: number, text: string, v?: number) => ev(seq, "owl", { op: "spec.set", ask: 1, text, ...(v ? { v } : {}) });
+const judge = (seq: number, by: string, verdict: string, v?: number) => ev(seq, by, { op: "spec.result", ask: 1, verdict, ...(verdict === "back" ? { note: "the gate" } : {}), ...(v ? { v } : {}) });
+const spec39 = (more: Raw[]): Raw[] => [raw(1, "jow", { kind: "msg", body: "paint the fence" }), write(2, "# Fence\n\n- [x] green\n- [ ] dry"), ev(3, "jow", { op: "spec.approve", ask: 1, v: 2 }), ...more];
+const here = [jow, seat("owl", lead)];
 
 const cases: Case[] = [
   { name: "the lead leaves", roster: [jow, seat("owl", { ...lead, active: false }), seat("win")], messages: [only, say(2, "owl"), say(3, "win"), gone(4, "owl"), say(5, "win")], refused: [3, 5], lead: null, left: { "pk-owl": 4 } },
@@ -80,6 +86,15 @@ const cases: Case[] = [
   { name: "a person approves a spec and leaves", roster: [jow, seat("owl", lead), ann(false)], messages: [...spec, gone(4, "ann"), ev(5, "ann", { op: "spec.result", ask: 1, verdict: "dropped" })], refused: [5], lead: "owl", left: { "pk-ann": 4 }, approved: "ann" },
   { name: "a person answers for the owner and leaves", roster: [jow, seat("owl", lead), ann(false)], messages: [...question, gone(3, "ann")], refused: [], lead: "owl", left: { "pk-ann": 3 }, open: [] },
   { name: "one of the agents asked for a checkpoint leaves", roster: [jow, seat("owl", { active: false }), seat("win")], messages: [...daily, gone(2, "owl"), ev(3, "jow", { op: "checkpoint.ask", asks: [{ agent: "win", tasks: [7] }], unreachable: ["owl"] })], refused: [3], lead: null, left: { "pk-owl": 2 }, asked: [1] },
+  ...["accepted", "back", "dropped"].flatMap((verdict): Case[] => [
+    { name: `${verdict}, and the words changed meanwhile`, roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [ ] dry"), judge(5, "jow", verdict, 2)]), refused: [5], lead: "owl", verdict: null },
+    { name: `${verdict}, and a box was only ticked meanwhile`, roster: here, messages: spec39([write(4, "# Fence\n\n- [x] green\n- [x] dry"), judge(5, "jow", verdict, 2)]), refused: [], lead: "owl", verdict: verdict === "back" ? null : verdict },
+    { name: `${verdict}, and a tick was taken back meanwhile`, roster: here, messages: spec39([write(4, "# Fence\n\n- [ ] green\n- [ ] dry"), judge(5, "jow", verdict, 2)]), refused: [5], lead: "owl", verdict: null },
+    { name: `${verdict} without a version counts as before`, roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [ ] dry"), judge(5, "jow", verdict)]), refused: [], lead: "owl", verdict: verdict === "back" ? null : verdict },
+  ]),
+  { name: "a decision about the newest words, after an older one was refused", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] green\n- [ ] dry\n- [ ] gate"), judge(5, "jow", "accepted", 2), judge(6, "jow", "accepted", 4)]), refused: [5], lead: "owl", verdict: "accepted" },
+  { name: "words changed and changed back", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [ ] dry"), write(5, "# Fence\n\n- [x] green\n- [ ] dry"), judge(6, "jow", "accepted", 2)]), refused: [6], lead: "owl", verdict: null },
+  { name: "the lead closes a spec whose words changed", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [x] dry"), judge(5, "owl", "accepted", 2)]), refused: [5], lead: "owl", verdict: null },
 ];
 
 writeFileSync(join(import.meta.dir, "rules_39.json"), `${JSON.stringify({ now: T + 100_000, cases })}\n`);

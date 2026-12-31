@@ -234,6 +234,7 @@ export async function judgeSpec(code: string, read: SpecRead, verdict: "accepted
     ask,
     verdict,
     ...(clean ? { note: clean } : {}),
+    v: spec.v,
   })
   const sent = await specSent(code, seq)
   if (sent.kind === "landed") announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))

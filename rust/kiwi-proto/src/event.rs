@@ -1252,6 +1252,8 @@ pub enum Event {
         verdict: SpecVerdict,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v: Option<u64>,
         /// Fields this build doesn't know, kept as sent.
         #[serde(flatten)]
         rest: Map<String, Value>,

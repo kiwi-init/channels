@@ -71,6 +71,14 @@ impl Case {
             let asked: Vec<i64> = s.checkpoint_asks.iter().map(|a| a.seq).collect();
             assert_eq!(json!(asked), self.json["asked"], "{name}");
         }
+        if self.json.get("verdict").is_some() {
+            let result = s.specs[&1].result.as_ref();
+            assert_eq!(
+                json!(result.map(|r| r.verdict)),
+                self.json["verdict"],
+                "{name}"
+            );
+        }
     }
 }
 
@@ -90,7 +98,7 @@ fn saved(first: &[Message], roster: &Roster, now: i64) -> FoldBase {
 #[test]
 fn posts_handovers_and_decisions_are_judged_by_who_was_what_when_they_were_sent() {
     let (now, cases) = cases();
-    assert!(cases.len() >= 27);
+    assert!(cases.len() >= 44);
     for c in &cases {
         let roster = c.roster();
         c.check(&fold(&c.messages, &roster, now, None, None), "whole");
@@ -106,4 +114,22 @@ fn posts_handovers_and_decisions_are_judged_by_who_was_what_when_they_were_sent(
             c.check(&on, &format!("from a state saved after #{seq}"));
         }
     }
+}
+
+#[test]
+fn a_decision_on_a_spec_from_a_state_saved_before_counts_as_it_did() {
+    let (now, cases) = cases();
+    let c = cases
+        .iter()
+        .find(|c| c.name == "accepted, and the words changed meanwhile")
+        .unwrap();
+    let mut base = saved(&c.upto(4), &c.roster(), now);
+    base.rules = Some(38);
+    for spec in base.specs.iter_mut().flatten() {
+        spec.words_at = None;
+    }
+    let rest: Vec<Message> = c.messages.iter().filter(|m| m.seq > 4).cloned().collect();
+    let s = fold_with_base(&rest, &c.roster(), now, None, None, Some(&base), None);
+    assert!(refused_in(&s).is_empty());
+    assert!(s.specs[&1].result.is_some());
 }

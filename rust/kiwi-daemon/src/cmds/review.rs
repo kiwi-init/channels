@@ -541,6 +541,7 @@ async fn spec_end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "op": "spec.result",
             "ask": ask,
             "verdict": if sub == "close" { "accepted" } else { "dropped" },
+            "v": spec.v,
         });
         if let Some(n) = &note {
             e["note"] = json!(n);

@@ -265,6 +265,7 @@ export interface Spec {
   backs: (SpecMark & { note: string })[];
   comments?: { seq: number; by: string }[];
   changes?: number[];
+  wordsAt?: number;
   room?: string;
 }
 

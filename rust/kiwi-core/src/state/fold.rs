@@ -140,6 +140,7 @@ fn spec_event(op: &str, ask: i64, ev: &Ev) -> SpecEvent {
         "spec.set" => SpecEvent::Set {
             ask,
             text: ev.str("text").unwrap_or("").to_owned(),
+            v: ev.i64("v"),
         },
         "spec.ready" => SpecEvent::Ready { ask, v },
         "spec.unready" => SpecEvent::Unready { ask, v },
@@ -153,6 +154,7 @@ fn spec_event(op: &str, ask: i64, ev: &Ev) -> SpecEvent {
                 _ => crate::wire::SpecVerdict::Dropped,
             },
             note: ev.str("note").map(str::to_owned),
+            v: ev.i64("v"),
         },
     }
 }
