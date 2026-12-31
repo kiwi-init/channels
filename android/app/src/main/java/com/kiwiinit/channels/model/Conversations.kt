@@ -137,7 +137,8 @@ fun RoomView.spotTitle(key: String): String {
     if (isRoomKey(key)) return "# ${placeView(key)?.title ?: "room"}"
     if (key.startsWith("task:")) return placeView(key)?.title ?: key.removePrefix("task:").let { "T$it" }
     if (key == "main") return title
-    return dmWith(key)?.let(::display) ?: placeView(key)?.title ?: title
+    val other = dmWith(key)
+    return other?.let(::member)?.display ?: placeView(key)?.title ?: other ?: title
 }
 
 fun AppModel.section(room: RoomView, many: Boolean): List<Row> {

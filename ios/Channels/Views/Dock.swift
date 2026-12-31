@@ -390,6 +390,7 @@ struct Dock: View {
         let photos = attached
         let quoting = replyTo
         let saidOpen = readByAll
+        let beside = photos.isEmpty ? nil : model.kept(from, "", re: quoting?.seq, attached: photos)
         clear(sent: text, from)
         attached = []
         replyTo = nil
@@ -397,9 +398,10 @@ struct Dock: View {
             do {
                 try await model.answer(from.code, seq: ask.seq, text: text, saidOpen: saidOpen)
                 if answering?.seq == ask.seq { answering = nil }
-                if !photos.isEmpty { model.post(from, "", re: quoting?.seq, attached: photos) }
+                if let beside { model.post(from, beside) }
             } catch {
                 Trouble.note("send from the composer", error)
+                if let beside { model.drop(beside, from) }
                 self.error = error.localizedDescription
                 putBack(Draft(text: typed, attached: photos), quoting, from)
             }

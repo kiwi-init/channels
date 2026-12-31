@@ -174,7 +174,10 @@ function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null
   const code = seat.code;
   const room = new Room(ring, seat, {
     emit: (view) => shown(ring, view),
-    lost: (gone) => drop(gone),
+    lost: (gone) => {
+      post({ type: "left", code: gone });
+      drop(gone);
+    },
     person: personPk,
     log: (line) => post({ type: "log", line }),
     devices: (links) => heardList(ring, links),
@@ -448,6 +451,7 @@ async function leftForReal(current: () => boolean, seat: ChannelIdentityView, pe
 
 function forgetHidden(seat: ChannelIdentityView): void {
   if (!saved) return;
+  if (seat.code) post({ type: "left", code: seat.code });
   keep({ ...saved, hidden: (saved.hidden ?? []).filter((h) => h.seat.code !== seat.code) });
   const room = roomOfSeat(seat);
   if (room) bookAsked.delete(room);

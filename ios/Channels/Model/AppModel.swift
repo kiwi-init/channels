@@ -89,7 +89,6 @@ final class AppModel {
 
     @ObservationIgnored let engine = Engine()
     @ObservationIgnored var unsent = Unsent()
-    @ObservationIgnored private var unsentRead = false
     @ObservationIgnored private var booted = false
     @ObservationIgnored private var shut = false
     @ObservationIgnored private var keeping: Data?
@@ -193,6 +192,7 @@ final class AppModel {
     }
 
     private func resume() async {
+        if SignOut.unfinished { wipeStored() }
         switch Vault.load() {
         case .empty:
             shut = false
@@ -202,10 +202,6 @@ final class AppModel {
             phase = .broken(spoken("Channels can't read its sign-in: \(why.localizedDescription). Unlock this iPhone and it carries on."))
         case .found(let saved):
             shut = false
-            if !unsentRead {
-                unsentRead = true
-                pending = unsent.all()
-            }
             store(saved)
             await start(saved)
         }
@@ -262,6 +258,10 @@ final class AppModel {
         let device = saved["device"] as? [String: Any]
         let owner = saved["person"] as? [String: Any] ?? device?["person"] as? [String: Any]
         person = owner?["name"] as? String ?? ""
+        if let kept = unsent.claim(owner?["pk"] as? String) {
+            pending = kept
+            sentAs = [:]
+        }
         relay = saved["relay"] as? String ?? relay
         enrolled = device != nil
         joining = (saved["seats"] as? [[String: Any]] ?? []).count { $0["requestId"] != nil && ($0["access"] == nil || $0["access"] is NSNull) }
@@ -313,6 +313,9 @@ final class AppModel {
             pushSoon()
             liveSoon()
             if !demo { live.follow(rooms) }
+        case .left(let code):
+            unsent.leave(code)
+            pending = pending.filter { !$0.key.hasPrefix("\(code)|") }
         case .kept(let code, let sealed):
             Kept.save(code, sealed)
         case .log:
@@ -356,6 +359,7 @@ final class AppModel {
     func keepLink() async {
         do {
             let data = try await engine.ask(["op": "enrollFinish"])
+            SignOut.end()
             store(data)
             linking = .idle
             relinkAsked = false
@@ -490,7 +494,7 @@ final class AppModel {
         let pictures = item.attached.enumerated().map { i, a in ["name": "photo-\(i + 1).jpg", "mime": "image/jpeg", "data": a.data.base64EncodedString()] }
         var ask: [String: Any] = [
             "op": "send", "code": spot.code, "place": spot.place, "body": item.body, "imgs": pictures,
-            "line": ["id": item.id.uuidString, "at": (item.at.timeIntervalSince1970 * 1000).rounded()] as [String: Any],
+            "line": ["id": item.id.uuidString, "at": (item.at.timeIntervalSince1970 * 1000).rounded(), "to": item.to?.asked ?? NSNull()] as [String: Any],
         ]
         ask["re"] = item.re ?? NSNull()
         let data = try await engine.ask(ask)
@@ -746,17 +750,22 @@ final class AppModel {
         phase = .unlinked
     }
 
+    private func wipeStored() {
+        SignOut.begin()
+        unsent.wipe()
+        Kept.wipe()
+        push.forget()
+        LiveOpen.wipe()
+        if Vault.wipe() { SignOut.end() }
+    }
+
     func unlink() {
         if demo {
             endDemo()
             return
         }
-        Vault.wipe()
-        Kept.wipe()
-        unsent.wipe()
-        push.forget()
+        wipeStored()
         live.stop()
-        LiveOpen.wipe()
         keeping = nil
         unsaved = nil
         rooms = [:]

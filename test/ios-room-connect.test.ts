@@ -263,10 +263,11 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
 
   test("every try of a line has the same send id, and a line that arrived isn't sent again", async () => {
     const { room, sent, views, hears, tells } = await phone({ head: 2 });
-    const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now() };
+    const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now(), to: { pk: "pk-ana", person: true } };
     hears(older, made);
     tells({ _tag: "Synced", head: 2 });
     await wait(100);
+    expect(views.at(-1)!.places.find((p) => p.key === "dm:ana~me")?.to).toEqual(line.to);
     for (let press = 0; press < 2; press++) await room.send("yes", null, [], "dm:ana~me", line);
     await room.send("hi all", null, [], "main", line);
     expect(sent.map(([, o]) => [o.id, o.cid])).toEqual([
@@ -279,6 +280,71 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     expect(sent.length).toBe(3);
     room.open("dm:ana~me");
     expect(views.at(-1)!.messages.map((m) => m.line)).toEqual([null, line.id, null]);
+    room.stop();
+  });
+
+  test("a kept line goes only to the person it was written to", async () => {
+    const line = (pk: string, person = true) => ({ id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now(), to: { pk, person } });
+    const github = (handle: string) => ({ sponsor: { user: `github:${handle}`, handle: "ana" } });
+    const ana = { ...seats[1]!, ...github("ana") };
+    const say = (room: Room, to: ReturnType<typeof line>) => room.send("yes", null, [], "dm:ana~me", to);
+    const other = "More than one member here has been called ana";
+    const cases: [string, unknown[], string | null][] = [
+      ["the same seat", [ana], null],
+      [
+        "the same person on another device",
+        [
+          { ...ana, active: false },
+          { ...ana, pk: "pk-ana-2" },
+        ],
+        null,
+      ],
+      [
+        "somebody else has the name",
+        [
+          { ...ana, active: false },
+          { ...seats[1], ...github("eve"), pk: "pk-eve" },
+        ],
+        other,
+      ],
+      [
+        "an agent has the name",
+        [
+          { ...ana, active: false },
+          { ...seats[2], name: "ana" },
+        ],
+        other,
+      ],
+      ["they left, and the room for two is known", [{ ...ana, active: false }], null],
+      ["the members' list doesn't name them", [], UNSURE],
+    ];
+    for (const [what, named, why] of cases) {
+      const { room, sent, hears, tells } = await phone({ head: 2, roster: () => [seats[0], seats[2], ...named] });
+      hears(older, made);
+      tells({ _tag: "Synced", head: 2 });
+      await wait(100);
+      const went = await say(room, line("pk-ana")).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+      expect([what, went === null ? null : went.includes(why ?? "nothing") ? why : went]).toEqual([what, why]);
+      expect([what, sent.length]).toEqual([what, why === null ? 1 : 0]);
+      room.stop();
+    }
+  });
+
+  test("a line for an agent doesn't go to a person who took the name, and one without a known person waits", async () => {
+    const { room, sent, hears, tells } = await phone({ head: 2 });
+    const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now() };
+    hears(older, made);
+    tells({ _tag: "Synced", head: 2 });
+    await wait(100);
+    await expect(room.send("yes", null, [], "dm:ana~me", { ...line, to: { pk: "pk-old-bot", person: false } })).rejects.toThrow("More than one member");
+    await expect(room.send("yes", null, [], "dm:ana~me", { ...line, to: null })).rejects.toThrow(UNSURE);
+    await expect(room.send("yes", null, [], "dm:ana~me", line)).rejects.toThrow(UNSURE);
+    expect(sent).toEqual([]);
+    await room.send("yes", null, [], "dm:bot~me", { ...line, to: { pk: "pk-bot", person: false } });
+    expect(sent.length).toBe(1);
     room.stop();
   });
 

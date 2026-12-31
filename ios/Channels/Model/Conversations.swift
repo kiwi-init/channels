@@ -38,6 +38,7 @@ struct Pending: Identifiable, Equatable {
     let body: String
     let re: Int?
     let at: Date
+    var to: Aim?
     var attached: [Attached] = []
     var seq: Int?
     var failed = false
@@ -233,21 +234,29 @@ extension AppModel {
     }
 
     func post(_ spot: Spot, _ body: String, re: Int?, attached: [Attached] = []) {
-        let item = Pending(id: UUID(), body: body, re: re, at: .now, attached: attached)
+        post(spot, kept(spot, body, re: re, attached: attached))
+    }
+
+    func kept(_ spot: Spot, _ body: String, re: Int?, attached: [Attached]) -> Pending {
+        let item = Pending(id: UUID(), body: body, re: re, at: .now, to: rooms[spot.code]?.placeView(spot.place)?.to, attached: attached)
         if !demo || demoSends { unsent.save(item, spot) }
+        return item
+    }
+
+    func post(_ spot: Spot, _ item: Pending) {
         pending[spot.id, default: []].append(item)
         deliver(item, spot)
     }
 
     func retry(_ item: Pending, _ spot: Spot) {
-        guard let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
+        guard let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id && $0.failed }) else { return }
         pending[spot.id]?[at].failed = false
         pending[spot.id]?[at].why = nil
         deliver(item, spot)
     }
 
     func drop(_ item: Pending, _ spot: Spot) {
-        unsent.drop(item.id)
+        unsent.drop(item.id, spot.code)
         pending[spot.id]?.removeAll { $0.id == item.id }
     }
 
@@ -259,7 +268,7 @@ extension AppModel {
         Task {
             do {
                 let sent = try await send(spot, item)
-                unsent.drop(item.id)
+                unsent.drop(item.id, spot.code)
                 guard let seq = sent else {
                     pending[spot.id]?.removeAll { $0.id == item.id }
                     return
@@ -287,7 +296,7 @@ extension AppModel {
             let lines = Dictionary(shown.compactMap { m in m.line.map { ($0, m.seq) } }, uniquingKeysWith: { first, _ in first })
             let kept = list.filter { item in
                 guard let seq = lines[item.id.uuidString] else { return item.seq.map { !have.contains($0) } ?? true }
-                unsent.drop(item.id)
+                unsent.drop(item.id, code)
                 sentAs[code, default: [:]][seq] = item.id
                 return false
             }

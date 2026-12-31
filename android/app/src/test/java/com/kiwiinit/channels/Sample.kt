@@ -2,6 +2,7 @@ package com.kiwiinit.channels
 
 import android.app.Application
 import com.kiwiinit.channels.engine.ActivityView
+import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.AskView
 import com.kiwiinit.channels.engine.Chosen
 import com.kiwiinit.channels.engine.Connection
@@ -207,7 +208,7 @@ fun twoPeople(model: AppModel, room: Boolean = true) {
     ) + inside
     model.rooms[DEV] = dev.copy(
         members = dev.members + MemberView("ana", "Ana", "human", here = true),
-        places = dev.places + PlaceView(TWO_PEOPLE, "dm", "Ana", with = listOf("ana", "jow"), lastSeq = messages.last().seq, last = messages.last(), membersOnly = room),
+        places = dev.places + PlaceView(TWO_PEOPLE, "dm", "Ana", with = listOf("ana", "jow"), lastSeq = messages.last().seq, last = messages.last(), membersOnly = room, to = Aim("ana-key", person = true)),
         asks = dev.asks + AskView(question.seq, question.from, question.body, question.at, "Question for you", question.choices, place = TWO_PEOPLE, readByAll = room),
     )
     model.feeds["$DEV|$TWO_PEOPLE"] = Feed(messages, whole = true)

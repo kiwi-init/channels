@@ -1,6 +1,7 @@
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Step, StepReply } from "@kiwi/core/protocol.ts";
+import type { Aim } from "@kiwi/app/dm.ts";
 import type { ChannelIdentityView, PersonView, PublicPerson } from "../../desktop/src/bridge.ts";
 
 export interface Saved {
@@ -78,6 +79,7 @@ export type Push =
   | { type: "saved"; saved: Saved }
   | { type: "room"; room: RoomView }
   | { type: "gone"; code: string }
+  | { type: "left"; code: string }
   | { type: "log"; line: string }
   | { type: "removed"; by: string }
   | { type: "twoLists"; on: boolean }
@@ -115,6 +117,7 @@ interface QuoteView {
 export interface Line {
   id: string;
   at: number;
+  to?: Aim | null;
 }
 
 export interface MessageView {
@@ -262,6 +265,7 @@ export interface PlaceView {
   count: number;
   done: boolean;
   membersOnly: boolean;
+  to: Aim | null;
 }
 
 export type IconView = { kind: "robot"; robot: string } | { kind: "emoji"; emoji: string } | { kind: "image"; mime: string; data: string };

@@ -19,9 +19,12 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Spot
+import com.kiwiinit.channels.model.Unsent
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.Dock
 import com.kiwiinit.channels.ui.NeedsList
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -84,6 +87,20 @@ class AnswerTest {
     }
 
     @Test
+    fun aPhotoBesideAnAnswerIsKeptBeforeTheAnswerGoesOut() {
+        val dir = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "beside-test")
+        val kept = mutableListOf<Int>()
+        val lines = Unsent(dir) { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
+        withPhoto(lines, { kept += dir.walk().count { it.isFile } }) {}
+        compose.onNode(hasSetTextAction()).performTextInput("this one")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("answer", "send"), sent.map { it.getValue("op").jsonPrimitive.content })
+        assertEquals(listOf(1, 1), kept)
+        assertEquals(0, dir.walk().count { it.isFile })
+    }
+
+    @Test
     fun aPhotoAloneDoesNotAnswerAQuestion() {
         withPhoto {}
         compose.onNodeWithContentDescription("Attached photo").assertExists()
@@ -91,11 +108,13 @@ class AnswerTest {
         assertEquals(0, sent.size)
     }
 
-    private fun withPhoto(clearAnswer: () -> Unit) {
-        val model = sample(RuntimeEnvironment.getApplication()) { request ->
+    private fun withPhoto(unsent: Unsent = Unsent.onPhone(RuntimeEnvironment.getApplication()), asked: () -> Unit = {}, clearAnswer: () -> Unit) {
+        val model = sample(RuntimeEnvironment.getApplication(), unsent) { request ->
             sent += request
+            asked()
             if (request.getValue("op").jsonPrimitive.content == "send") JsonPrimitive(900) else JsonNull
         }
+        model.claim("jow-key")
         val spot = Spot(DEV)
         model.keep(Draft(attached = listOf(Attached("p1", ImageBitmap(4, 4), ByteArray(8), "image/jpeg"))), spot)
         val room = model.rooms.getValue(DEV)

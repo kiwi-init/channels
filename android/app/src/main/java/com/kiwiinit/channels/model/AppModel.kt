@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.kiwiinit.channels.R
+import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
@@ -37,6 +38,7 @@ import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.engine.StepOutcome
 import com.kiwiinit.channels.engine.wire
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -114,6 +116,7 @@ data class Pending(
     val failed: Boolean = false,
     val why: String? = null,
     val attached: List<Attached> = emptyList(),
+    val to: Aim? = null,
 )
 
 data class Feed(val messages: List<MessageView>, val whole: Boolean)
@@ -128,6 +131,12 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     var words = Words(app.resources)
     val vault = Vault(app)
+    private val signingOut = File(app.noBackupFilesDir, "signing-out")
+
+    init {
+        if (signingOut.exists()) wipeStored()
+    }
+
     val lock = Lock(app, vault.exists(), { phase != Phase.Unlinked }) { words }
     val buzz = MutableSharedFlow<Buzz>(extraBufferCapacity = 8)
 
@@ -181,7 +190,6 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
             if (saved.isEmpty()) {
                 phase = Phase.Unlinked
             } else {
-                readUnsent()
                 begin(saved)
             }
         }
@@ -193,7 +201,12 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         }
     }
 
-    fun readUnsent() = pending.putAll(unsent.all())
+    fun claim(account: String?) {
+        val kept = unsent.claim(account) ?: return
+        pending.clear()
+        pending.putAll(kept)
+        sentAs.clear()
+    }
 
     private suspend fun startEngine(): Boolean {
         val next = Engine(app, { words }, ::take, ::lost)
@@ -256,6 +269,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         val device = saved["device"] as? JsonObject
         val owner = (saved["person"] as? JsonObject) ?: (device?.get("person") as? JsonObject)
         person = (owner?.get("name") as? JsonPrimitive)?.contentOrNull ?: ""
+        claim((owner?.get("pk") as? JsonPrimitive)?.contentOrNull)
         enrolled = device != null
         waiting = (saved["seats"] as? JsonArray).orEmpty().count { seat ->
             val o = seat as? JsonObject
@@ -285,6 +299,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 if (room.connection == Connection.Live) pullOnce(room.code)
             }
             is Push.Gone -> rooms.remove(push.code)
+            is Push.Left -> left(push.code)
             is Push.Log, is Push.Fetch -> Unit
             is Push.TwoLists -> twoLists = push.on
             is Push.Removed -> {
@@ -292,6 +307,11 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 linking = Linking.Failed(words(R.string.removed_by, push.by))
             }
         }
+    }
+
+    fun left(code: String) {
+        unsent.leave(code)
+        for (id in pending.keys.toList()) if (id.startsWith("$code|")) pending.remove(id)
     }
 
     fun fresh(room: RoomView, key: String): Boolean {
@@ -369,6 +389,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         scope.launch {
             try {
                 val data = ask(buildJsonObject { put("op", "enrollFinish") }).toString().toByteArray()
+                signingOut.delete()
                 store(data)
                 linking = Linking.Idle
                 relinkAsked = false
@@ -433,6 +454,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 putJsonObject("line") {
                     put("id", item.id)
                     put("at", item.at)
+                    put("to", item.to?.let { wire.encodeToJsonElement(Aim.serializer(), it) } ?: JsonNull)
                 }
             },
         )
@@ -719,8 +741,21 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         }
     }
 
-    fun unlink() {
+    private fun wipeStored() {
+        try {
+            signingOut.createNewFile()
+        } catch (e: IOException) {
+            // Without the mark the wipe still runs now; only a wipe cut short wouldn't be finished at the next start.
+        }
+        unsent.wipe()
+        prefs.edit(commit = true) { clear() }
+        File(app.cacheDir, "shared").deleteRecursively()
         vault.wipe()
+        if (!vault.exists()) signingOut.delete()
+    }
+
+    fun unlink() {
+        wipeStored()
         keeping = null
         unsaved = null
         rooms.clear()
@@ -729,7 +764,6 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         sendingBack.clear()
         reasons.clear()
         pending.clear()
-        unsent.wipe()
         sentAs.clear()
         visited.clear()
         pictures.evictAll()
@@ -738,8 +772,6 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         heldUnread.clear()
         wroteMarks.clear()
         pulledMarks.clear()
-        prefs.edit { clear() }
-        File(app.cacheDir, "shared").deleteRecursively()
         person = ""
         enrolled = false
         waiting = 0
@@ -814,22 +846,29 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         while (visited.size > 12) visited.removeAt(visited.size - 1)
     }
 
-    fun post(spot: Spot, body: String, re: Int?, attached: List<Attached> = emptyList()) {
-        val item = Pending(id = UUID.randomUUID().toString(), body = body, re = re, at = System.currentTimeMillis(), attached = attached)
+    fun post(spot: Spot, body: String, re: Int?, attached: List<Attached> = emptyList()) = post(spot, kept(spot, body, re, attached))
+
+    fun kept(spot: Spot, body: String, re: Int?, attached: List<Attached>): Pending {
+        val to = rooms[spot.code]?.placeView(spot.place)?.to
+        val item = Pending(id = UUID.randomUUID().toString(), body = body, re = re, at = System.currentTimeMillis(), attached = attached, to = to)
         unsent.save(item, spot)
+        return item
+    }
+
+    fun post(spot: Spot, item: Pending) {
         pending[spot.id] = (pending[spot.id] ?: emptyList()) + item
         deliver(item, spot)
     }
 
     fun retry(item: Pending, spot: Spot) {
         val list = pending[spot.id] ?: return
-        if (list.none { it.id == item.id }) return
+        if (list.none { it.id == item.id && it.failed }) return
         pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = false, why = null) else it }
         deliver(item, spot)
     }
 
     fun drop(item: Pending, spot: Spot) {
-        unsent.drop(item.id)
+        unsent.drop(item.id, spot.code)
         pending[spot.id] = (pending[spot.id] ?: emptyList()).filter { it.id != item.id }
     }
 
@@ -837,7 +876,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         scope.launch {
             try {
                 val seq = send(spot, item)
-                unsent.drop(item.id)
+                unsent.drop(item.id, spot.code)
                 sentAs[spot.code] = (sentAs[spot.code] ?: emptyMap()) + (seq to item.id)
                 pending[spot.id] = (pending[spot.id] ?: emptyList()).map { if (it.id == item.id) it.copy(seq = seq) else it }
                 settle(spot.code)
@@ -854,7 +893,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     fun settle(code: String) {
         val room = rooms[code] ?: return
         val landed = landedLines(code, room.sideKey, room.side, pending.toMap(), feeds.toMap())
-        for (id in landed.values) unsent.drop(id)
+        for (id in landed.values) unsent.drop(id, code)
         if (landed.isNotEmpty()) sentAs[code] = (sentAs[code] ?: emptyMap()) + landed
         pending.putAll(settledPending(code, room.sideKey, room.side, pending.toMap(), feeds.toMap()))
     }

@@ -56,6 +56,24 @@ class Vault(context: Context, name: String = "linked", private val alias: String
         }
     }
 
+    fun kept(): ByteArray? {
+        if (!exists()) return null
+        return try {
+            val sealed = file.readFully()
+            if (sealed.size <= IV) throw IOException("the file is cut short")
+            unseal(made() ?: throw GeneralSecurityException("its key isn't in the keystore"), sealed)
+        } catch (e: GeneralSecurityException) {
+            // It is there and can't be opened now, which is not the same as none.
+            throw VaultException("the keystore couldn't open it (${e.message ?: "no reason given"})", e)
+        } catch (e: IOException) {
+            // It is there and can't be read now, which is not the same as none.
+            throw VaultException("the file can't be read (${e.message ?: "no reason given"})", e)
+        } catch (e: ProviderException) {
+            // The keystore failed this time, not for good.
+            throw VaultException("the keystore didn't answer (${e.message ?: "no reason given"})", e)
+        }
+    }
+
     fun save(data: ByteArray) {
         val out = try {
             file.startWrite()
@@ -96,8 +114,10 @@ class Vault(context: Context, name: String = "linked", private val alias: String
 
     private fun store(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
+    private fun made(): SecretKey? = store().getKey(alias, null) as? SecretKey
+
     private fun key(): SecretKey {
-        (store().getKey(alias, null) as? SecretKey)?.let { return it }
+        made()?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)

@@ -133,7 +133,11 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(later.staticTexts["Not Delivered"].waitForNonExistence(timeout: 5), "the second try goes out")
         let tries = try sends(log)
         XCTAssertEqual(tries.map { $0["body"] as? String }, ["Tuesday is fine", "Tuesday is fine"])
-        XCTAssertEqual(tries.map { ($0["imgs"] as? [Any])?.count }, [1, 1], "both tries carry the picture")
+        let photos = tries.map { ($0["imgs"] as? [[String: Any]])?.map { $0["data"] as? String } }
+        XCTAssertEqual(photos[0]?.count, 1, "the picture goes with the line")
+        XCTAssertEqual(photos[0], photos[1], "both tries carry the same picture")
+        let people = tries.map { (($0["line"] as? [String: Any])?["to"] as? [String: Any])?["pk"] as? String }
+        XCTAssertEqual(people, ["ana-key", "ana-key"], "both tries are meant for the same person")
         let ids = tries.map { ($0["line"] as? [String: Any])?["id"] as? String }
         XCTAssertNotNil(ids[0])
         XCTAssertEqual(ids[0], ids[1], "both tries are the same line")
@@ -142,6 +146,40 @@ final class DemoTests: XCTestCase {
         let last = try twoPeople(refused + ["-openAgain", "YES"])
         XCTAssertTrue(last.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15))
         XCTAssertFalse(last.staticTexts["Tuesday is fine"].exists, "a line that went out isn't kept")
+    }
+
+    @MainActor
+    func testKeptLinesStayWithTheirAccountAndChannel() throws {
+        try keepALine("oddPhoto")
+        XCTAssertFalse(try keptLine("keyShut"), "a key that can't be read now shows nothing")
+        XCTAssertTrue(try keptLine("hidden"), "the line is back at the next start, also when its channel was hidden")
+        XCTAssertFalse(try keptLine("left"), "a channel left for good takes its lines")
+        XCTAssertFalse(try keptLine("again"), "and they are gone")
+
+        try keepALine("photo")
+        XCTAssertFalse(try keptLine("otherAccount"), "another account never sees the line")
+        XCTAssertFalse(try keptLine("again"), "and it is gone")
+
+        try keepALine("photo")
+        XCTAssertFalse(try keptLine("keyGone"), "a sign-out cut short after its first step leaves nothing to read")
+        XCTAssertFalse(try keptLine("again"), "and the line is gone")
+    }
+
+    @MainActor
+    private func keepALine(_ start: String) throws {
+        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-keptStart", start])
+        XCTAssertTrue(app.staticTexts["Not Delivered"].waitForExistence(timeout: 15), "the line was refused")
+        app.terminate()
+    }
+
+    @MainActor
+    private func keptLine(_ start: String) throws -> Bool {
+        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-openAgain", "YES", "-keptStart", start])
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15), "the conversation")
+        let line = app.staticTexts["Tuesday is fine"].exists
+        XCTAssertEqual(app.images["unsentPhoto"].firstMatch.exists, line, "a line and its picture stay together")
+        app.terminate()
+        return line
     }
 
     private func sends(_ log: URL) throws -> [[String: Any]] {

@@ -292,6 +292,13 @@ struct NeedView: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+struct Aim: Codable, Sendable, Hashable {
+    let pk: String
+    let person: Bool
+
+    var asked: [String: Any] { ["pk": pk, "person": person] }
+}
+
 struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     let key: String
     let kind: String
@@ -304,6 +311,7 @@ struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     var count: Int? = nil
     var done: Bool? = nil
     var membersOnly: Bool? = nil
+    var to: Aim? = nil
 
     var id: String { key }
 }

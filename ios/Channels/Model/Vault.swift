@@ -55,7 +55,33 @@ enum Vault {
         guard added == errSecSuccess else { throw VaultError(status: added) }
     }
 
-    static func wipe(_ account: String = linked) {
-        SecItemDelete(query(account) as CFDictionary)
+    @discardableResult
+    static func wipe(_ account: String = linked) -> Bool {
+        let status = SecItemDelete(query(account) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+}
+
+enum SignOut {
+    private static let mark = URL.applicationSupportDirectory.appendingPathComponent("signing-out")
+
+    static var unfinished: Bool { FileManager.default.fileExists(atPath: mark.path) }
+
+    static func begin() {
+        do {
+            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            try Data().write(to: mark)
+        } catch {
+            Trouble.note("sign out: couldn't leave a mark", error)
+        }
+    }
+
+    static func end() {
+        guard unfinished else { return }
+        do {
+            try FileManager.default.removeItem(at: mark)
+        } catch {
+            Trouble.note("sign out: couldn't take the mark away", error)
+        }
     }
 }

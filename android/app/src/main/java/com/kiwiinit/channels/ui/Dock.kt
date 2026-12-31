@@ -243,7 +243,7 @@ fun Dock(
         val saidOpen = readByAll
         val review = sendingBack
         val re = replyTo?.seq
-        val photos = attached
+        val photos = if (ask != null && attached.isNotEmpty()) model.kept(from, "", re, attached) else null
         scope.launch {
             try {
                 if (review != null) {
@@ -254,7 +254,7 @@ fun Dock(
                 if (ask != null) {
                     model.answer(from.code, ask.seq, text, saidOpen)
                     clearAnswer()
-                    if (photos.isNotEmpty()) model.post(from, "", re, photos)
+                    if (photos != null) model.post(from, photos)
                 }
                 if (current == from) {
                     if (value.text.trim() == text) value = TextFieldValue("")
@@ -264,6 +264,7 @@ fun Dock(
                     model.keep(Draft(), from)
                 }
             } catch (e: EngineException) {
+                if (photos != null) model.drop(photos, from)
                 error = if (e is SentException || e is ChangedException) e.message else say(R.string.not_sent, e.message.orEmpty())
                 view.buzz(Buzz.Fail)
                 if (e is ChangedException && watched != null) {

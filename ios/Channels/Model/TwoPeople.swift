@@ -28,17 +28,18 @@
             room.places.append(
                 PlaceView(
                     key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: messages.last?.seq ?? 0, last: messages.last,
-                    membersOnly: made))
+                    membersOnly: made, to: Aim(pk: "ana-key", person: true)))
             room.asks.append(
                 AskView(
                     seq: question.seq, from: question.from, body: question.body, at: question.at, label: "Question for you", choices: question.choices, task: nil,
                     place: place, shown: question.shown, plain: question.plain, readByAll: made))
             model.rooms[room.code] = room
             model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
-            if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, Spot(code: room.code, place: place)) }
+            if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
         }
 
-        private static func refuse(_ model: AppModel, _ engine: Engine, _ spot: Spot) {
+        private static func refuse(_ model: AppModel, _ engine: Engine, _ room: RoomView, _ place: String) {
+            let start = UserDefaults.standard.string(forKey: "keptStart")
             var tries = 0
             engine.standIn = { request in
                 guard request["op"] as? String == "send" else { throw EngineError.refused(Demo.refusal) }
@@ -48,18 +49,26 @@
                 return Data("905".utf8)
             }
             model.demoSends = true
-            model.unsent = Unsent(name: "unsent-sample") { SymmetricKey(data: Data(repeating: 7, count: 32)) }
+            model.unsent = Unsent(name: "unsent-sample") { _ in
+                if start == "keyShut" { throw EngineError.garbled }
+                return start == "keyGone" ? nil : SymmetricKey(data: Data(repeating: 7, count: 32))
+            }
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 tries = 1
-                model.pending = model.unsent.all()
+                model.pending = model.unsent.claim(start == "otherAccount" ? "maya" : "jow") ?? [:]
+                if start == "hidden" { engine.onPush(.gone(room.code)) }
+                if start == "left" { engine.onPush(.left(room.code)) }
+                model.rooms[room.code] = room
                 return
             }
             model.unsent.wipe()
+            _ = model.unsent.claim("jow")
             let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { at in
                 UIColor.systemTeal.setFill()
                 at.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
             }
-            model.post(spot, "Tuesday is fine", re: nil, attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())])
+            let data = start == "oddPhoto" ? Data("not a picture".utf8) : image.jpegData(compressionQuality: 0.8) ?? Data()
+            model.post(Spot(code: room.code, place: place), "Tuesday is fine", re: nil, attached: [Attached(image: image, data: data)])
         }
     }
 #endif
