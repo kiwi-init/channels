@@ -59,26 +59,27 @@ fn when(r: &Value) -> i64 {
 
 pub(crate) type SeatRecords = HashMap<(String, String), Value>;
 
+pub(crate) fn all_records(cfg: &Config) -> impl Iterator<Item = ((String, String), &Value)> {
+    let bindings = cfg.get("bindings").and_then(Value::as_object);
+    let folders = bindings.into_iter().flat_map(|b| b.values());
+    let records = folders.flat_map(|v| match v {
+        Value::Array(xs) => xs.as_slice(),
+        x => std::slice::from_ref(x),
+    });
+    records.filter_map(|r| {
+        let said = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
+        Some(((said("alias")?, said("as")?), r))
+    })
+}
+
 pub(crate) fn records_by_seat(cfg: &Config) -> SeatRecords {
     let mut newest = SeatRecords::new();
-    let bindings = cfg.get("bindings").and_then(Value::as_object);
-    for r in bindings
-        .into_iter()
-        .flat_map(|b| b.values())
-        .flat_map(|v| match v {
-            Value::Array(xs) => xs.as_slice(),
-            x => std::slice::from_ref(x),
-        })
-    {
-        let said = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
-        let (Some(alias), Some(agent)) = (said("alias"), said("as")) else {
-            continue;
-        };
-        let seat = newest.entry((alias, agent)).or_insert_with(|| r.clone());
+    all_records(cfg).for_each(|(seat, r)| {
+        let seat = newest.entry(seat).or_insert_with(|| r.clone());
         if when(r) > when(seat) {
             *seat = r.clone();
         }
-    }
+    });
     newest
 }
 
@@ -326,6 +327,11 @@ pub(crate) async fn unread(
     })
     .await
     .flatten()
+}
+
+pub(crate) fn is_back(record: &Value, end: &kiwi_core::finished::End, now: i64) -> bool {
+    let at = record.get("at").and_then(Value::as_i64).unwrap_or(0);
+    !end.is_surely_after(at, now) || record_runs(record, &System)
 }
 
 fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {
@@ -847,7 +853,7 @@ pub(crate) fn record_runs(r: &Value, procs: &dyn crate::hooks::procs::Procs) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::hooks::procs::fake::FakeProcs;
     use std::sync::Mutex;
@@ -1133,7 +1139,7 @@ mod tests {
         seats.end().await;
     }
 
-    async fn webhook() -> (String, Arc<Mutex<Vec<Value>>>) {
+    pub(crate) async fn webhook() -> (String, Arc<Mutex<Vec<Value>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/wake", l.local_addr().unwrap());

@@ -242,6 +242,16 @@ pub enum Ctl {
 
 pub type Members = BTreeMap<String, (Arc<Value>, i64)>;
 
+pub(crate) fn no_seat(agent: &str, channel: &str) -> String {
+    format!(
+        "{agent} has no seat in {channel} any more: it was removed or the channel was closed, so nothing more comes here"
+    )
+}
+
+pub(crate) async fn is_over(gone: &mut watch::Receiver<bool>) -> bool {
+    gone.wait_for(|gone| *gone).await.is_ok()
+}
+
 /// What the socket server and the clock hold for one agent.
 #[derive(Clone)]
 pub struct AgentHandle {
@@ -257,6 +267,7 @@ pub struct AgentHandle {
     pub older: broadcast::Sender<()>,
     /// Ticks each time a member is heard.
     pub presence: broadcast::Sender<()>,
+    pub(crate) gone: watch::Sender<bool>,
     /// Turns true when the agent's task ends.
     pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
@@ -267,6 +278,10 @@ pub struct AgentHandle {
 }
 
 impl AgentHandle {
+    pub(crate) fn sits_in(&self, room: &str) -> bool {
+        self.spec.seat.as_ref().is_some_and(|s| s.room == room)
+    }
+
     pub fn tell(&self, c: Ctl) -> bool {
         self.ctl.send(c).is_ok()
     }
@@ -367,6 +382,7 @@ fn begin(
         heard: Default::default(),
         older,
         presence,
+        gone: watch::channel(false).0,
         done,
         ctl: ctl_tx,
         wire: Arc::new(crate::live::Wire::new(
@@ -492,6 +508,7 @@ async fn run(
                     let _ = h.docs.send(json!({ "t": "open" }));
                     joined_wake(&h, &harness, &mut pending).await;
                     if let Some(seat) = &seat {
+                        dialer.requested(seat);
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
                     if std::mem::take(&mut look_back) {
@@ -517,7 +534,7 @@ async fn run(
                     // computer's admitter looks at the room now (seat.ts: watch with no grace).
                     if f.get("t").and_then(Value::as_str) == Some("request") {
                         if let Some(seat) = &seat {
-                            crate::admitter::watch_room(&seat.relay, &seat.room, 0);
+                            dialer.requested(seat);
                         }
                     }
                     if f.get("t").and_then(Value::as_str) == Some("epoch") {
@@ -564,6 +581,7 @@ async fn run(
                     // The link gave up (seat removed or room closed): keep the agent, offline.
                     h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
+                    h.gone.send_replace(true);
                     linked = false;
                     rekey = Rekey::new();
                     if last_close.is_some_and(crate::relay::final_close) {

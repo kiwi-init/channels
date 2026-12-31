@@ -21,12 +21,12 @@ static CONN_IDS: AtomicU64 = AtomicU64::new(1);
 
 /// A line for one connection, and whether that connection still reads.
 #[derive(Clone)]
-pub struct Out(mpsc::Sender<String>);
+pub struct Out(mpsc::Sender<String>, tokio::sync::watch::Receiver<bool>);
 
 impl Out {
     #[cfg(test)]
     pub(crate) fn to(tx: mpsc::Sender<String>) -> Out {
-        Out(tx)
+        Out(tx, tokio::sync::watch::channel(false).1)
     }
 
     pub fn send(&self, v: Value) -> bool {
@@ -84,8 +84,8 @@ where
             }
         }
     });
-    let out = Out(tx);
     let (gone_tx, gone) = tokio::sync::watch::channel(false);
+    let out = Out(tx, gone.clone());
     let mut r = BufReader::new(r);
     let mut buf = Vec::new();
     loop {
@@ -229,7 +229,13 @@ async fn handle(
         },
         "admit" => match crate::admitter::room_of(p) {
             Some((relay, room, owner)) => {
-                crate::admitter::watch(&relay, &room, &owner, crate::admitter::GRACE_MS);
+                crate::admitter::watch(
+                    &shared.home,
+                    &relay,
+                    &room,
+                    &owner,
+                    crate::admitter::GRACE_MS,
+                );
                 Ok(Map::new())
             }
             None => Err(r#"admit needs {"relay", "room", "owner"}"#.to_string()),
@@ -288,7 +294,7 @@ async fn handle(
             text(p, "as"),
             p.get("seq").and_then(Value::as_u64),
         ) {
-            (Some(c), Some(a), Some(seq)) => match shared.agent(c, a) {
+            (Some(c), Some(a), Some(seq)) => match shared.seat_for(c, a) {
                 Some(h) => {
                     let mut s = h.state.lock().unwrap();
                     s.mark = s.mark.max(seq);
@@ -299,7 +305,7 @@ async fn handle(
             _ => Err(r#"mark needs {"channel", "as", "seq"}"#.to_string()),
         },
         "activity" => match (text(p, "channel"), text(p, "as"), p.get("activity")) {
-            (Some(c), Some(a), Some(act)) if act.is_object() => match shared.agent(c, a) {
+            (Some(c), Some(a), Some(act)) if act.is_object() => match shared.seat_for(c, a) {
                 Some(h) => {
                     h.state.lock().unwrap().activity = Some(act.clone());
                     Ok(Map::new())
@@ -666,6 +672,10 @@ fn hosting(shared: &Shared, p: &Value) -> Result<Map<String, Value>, String> {
                     "none" => "the agent has no relay seat in the Rust daemon".into(),
                     _ => "the daemon is opening its relay stream".into(),
                 },
+                None if shared.rests(channel, a) => {
+                    "it was ended, so it has no relay stream until it joins or is started again"
+                        .into()
+                }
                 None => "the daemon hasn't picked up its local key yet".into(),
             };
             json!([a, note])
@@ -687,14 +697,18 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
             None,
         ));
     };
-    let Some(h) = shared.agent(channel, agent) else {
+    let hold = shared.door.hold(channel, agent);
+    let Some(h) = shared.seat_for(channel, agent) else {
         return Some(fail(
             id,
             format!("this daemon hosts no agent \"{agent}\" in \"{channel}\""),
             Some(format!("kiwi agent spawn {agent} --channel {channel}")),
         ));
     };
-    let mut feed = h.feed.subscribe();
+    if *h.gone.borrow() {
+        return Some(fail(id, crate::agent::no_seat(agent, channel), None));
+    }
+    let (mut feed, mut gone) = (h.feed.subscribe(), h.gone.subscribe());
     out.send(ok(
         id,
         obj(json!({ "stream": true, "head": h.head(), "channel": channel, "agent": agent })),
@@ -706,11 +720,21 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
         }
     }
     let out = out.clone();
+    let (me, channel, agent) = (Arc::downgrade(shared), channel.to_owned(), agent.to_owned());
     tokio::spawn(async move {
+        let _hold = hold;
+        let mut left = out.1.clone();
+        let over = || fail(id, crate::agent::no_seat(&agent, &channel), None);
         loop {
             let m = tokio::select! {
-                m = feed.recv() => m,
+                biased;
                 _ = out.0.closed() => return,
+                true = crate::agent::is_over(&mut left) => return,
+                m = feed.recv() => m,
+                true = crate::agent::is_over(&mut gone) => {
+                    out.send(over());
+                    return;
+                }
             };
             match m {
                 Ok(m) => {
@@ -726,7 +750,19 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     out.send(json!({ "id": id, "status": format!("skipped {n} messages: read them with kiwi msg") }));
                 }
-                Err(_) => return,
+                Err(_) => {
+                    let Some(h) = me.upgrade().and_then(|s| s.seat_for(&channel, &agent)) else {
+                        out.send(over());
+                        return;
+                    };
+                    (feed, gone) = (h.feed.subscribe(), h.gone.subscribe());
+                    for m in h.after(cursor) {
+                        cursor = cursor.max(m["seq"].as_u64().unwrap_or(0));
+                        if !out.send(json!({ "id": id, "message": *m })) {
+                            return;
+                        }
+                    }
+                }
             }
         }
     });

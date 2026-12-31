@@ -135,7 +135,8 @@ pub struct Session {
     pub(super) start_missing: bool,
     floors_old: bool,
     pub(super) kept: Option<Shared>,
-    ended: (i64, Vec<String>),
+    ended: Option<Reading>,
+    told: Option<(tokio::time::Instant, i64)>,
     used: tokio::time::Instant,
     waits_from: Option<tokio::time::Instant>,
     pub(super) person: bool,
@@ -145,6 +146,13 @@ pub struct Session {
 pub struct View {
     pub messages: Vec<Message>,
     pub state: ChannelState,
+}
+
+#[derive(Clone)]
+pub(crate) struct Reading {
+    pub(crate) head: i64,
+    pub(crate) ends: kiwi_core::finished::Ends,
+    pub(crate) began: Option<tokio::time::Instant>,
 }
 
 /// What `unread` found, and what to commit once it has been shown.
@@ -227,7 +235,8 @@ impl Session {
             start_missing: false,
             floors_old: false,
             kept: None,
-            ended: (0, Vec::new()),
+            ended: None,
+            told: None,
             used: tokio::time::Instant::now(),
             waits_from: None,
         }
@@ -240,8 +249,8 @@ impl Session {
         session
     }
 
-    pub(crate) fn ended(&self) -> (&str, &(i64, Vec<String>)) {
-        (&self.access.room, &self.ended)
+    pub(crate) fn ended(&self) -> (&str, Option<&Reading>) {
+        (&self.access.room, self.ended.as_ref())
     }
 
     pub(crate) fn rest(&mut self, store: &Store, ended: bool) -> bool {
@@ -640,6 +649,7 @@ impl Session {
         // seat's live stream in this daemon knows the head without asking the relay (the
         // daemon's peek); a seat with none asks with one GET /, which no history read
         // counts against.
+        let began = tokio::time::Instant::now();
         self.seen = match &self.live {
             Some(l) => l.peek().await,
             None => None,
@@ -648,6 +658,7 @@ impl Session {
             Some(p) => Some(p.head),
             None => super::info::head(&self.access).await.ok(),
         };
+        self.told = head.map(|h| (began, h));
         self.head = head.or(self.head);
         let current = !holed && head.is_some_and(|h| h <= held_to) && held_to >= self.owed;
         if !current && (holed || !self.fetched || held_to < self.owed) {
@@ -972,7 +983,12 @@ impl Session {
         }
         drop(turn);
         self.numbering = Some(state.numbered);
-        self.ended = (state.head, kiwi_core::finished::all_ended(&state));
+        let whole = self.told.filter(|(_, head)| self.held >= *head);
+        self.ended = Some(Reading {
+            head: whole.map_or(state.head, |(_, head)| head.max(state.head)),
+            ends: kiwi_core::finished::all_ended(&state),
+            began: whole.map(|(began, _)| began),
+        });
         self.person = state
             .members
             .get(self.me())

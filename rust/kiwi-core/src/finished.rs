@@ -2,6 +2,8 @@
 
 use crate::membership::inline_text;
 use crate::state::ChannelState;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The note of an agent a person stopped; any other text is why it was ended.
 pub const STOPPED: &str = "stopped";
@@ -21,11 +23,37 @@ pub fn is_ended(state: &ChannelState, name: &str) -> bool {
     ended_at(state, name).is_some()
 }
 
-pub fn all_ended(state: &ChannelState) -> Vec<String> {
-    let names = state.facts.keys().filter_map(|k| k.strip_prefix("ended."));
-    names
-        .filter(|name| is_ended(state, name))
-        .map(str::to_owned)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct End {
+    pub seq: i64,
+    pub at: i64,
+    pub joined: i64,
+}
+
+impl End {
+    pub fn is_surely_after(&self, moment: i64, now: i64) -> bool {
+        let settled = self.at < now - DOUBT_LASTS_MS;
+        let doubt = if settled { 0 } else { CLOCKS_DIFFER_MS };
+        moment <= self.at - doubt
+    }
+}
+
+pub type Ends = BTreeMap<String, End>;
+
+pub const CLOCKS_DIFFER_MS: i64 = 5 * 60_000;
+
+pub const DOUBT_LASTS_MS: i64 = 60 * 60_000;
+
+pub fn all_ended(state: &ChannelState) -> Ends {
+    let facts = state.facts.iter();
+    facts
+        .filter_map(|(key, fact)| {
+            let name = key.strip_prefix("ended.")?;
+            let at = ended_at(state, name)?;
+            let joined = state.members.get(name).map_or(0, |m| m.joined);
+            let seq = fact.seq;
+            Some((name.to_owned(), End { seq, at, joined }))
+        })
         .collect()
 }
 

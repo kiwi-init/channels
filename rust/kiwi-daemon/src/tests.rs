@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-struct Rec(Mutex<Vec<WakeAsk>>);
+pub(crate) struct Rec(pub(crate) Mutex<Vec<WakeAsk>>);
 impl Harness for Rec {
     fn wake(&self, ask: WakeAsk) -> Result<(), String> {
         self.0.lock().unwrap().push(ask);
@@ -16,7 +16,7 @@ impl Harness for Rec {
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     r: BufReader<tokio::net::unix::OwnedReadHalf>,
     w: tokio::net::unix::OwnedWriteHalf,
     token: String,
@@ -24,7 +24,7 @@ struct Client {
 }
 
 impl Client {
-    async fn new(home: &Path) -> Client {
+    pub(crate) async fn new(home: &Path) -> Client {
         let s = UnixStream::connect(paths::daemon_sock(home)).await.unwrap();
         let token = std::fs::read_to_string(paths::daemon_token(home)).unwrap();
         let (r, w) = s.into_split();
@@ -35,7 +35,7 @@ impl Client {
             id: 0,
         }
     }
-    async fn send(&mut self, verb: &str, mut params: Value) -> u64 {
+    pub(crate) async fn send(&mut self, verb: &str, mut params: Value) -> u64 {
         self.id += 1;
         params["id"] = self.id.into();
         params["verb"] = verb.into();
@@ -48,7 +48,7 @@ impl Client {
             .unwrap();
         self.id
     }
-    async fn line(&mut self) -> Value {
+    pub(crate) async fn line(&mut self) -> Value {
         let mut l = String::new();
         tokio::time::timeout(Duration::from_secs(10), self.r.read_line(&mut l))
             .await
@@ -56,11 +56,11 @@ impl Client {
             .unwrap();
         serde_json::from_str(&l).unwrap()
     }
-    async fn call(&mut self, verb: &str, params: Value) -> Value {
+    pub(crate) async fn call(&mut self, verb: &str, params: Value) -> Value {
         self.send(verb, params).await;
         self.line().await
     }
-    async fn cmd(&mut self, path: &[&str], args: Value, cwd: &Path) -> Value {
+    pub(crate) async fn cmd(&mut self, path: &[&str], args: Value, cwd: &Path) -> Value {
         self.call(
             "cmd",
             json!({ "path": path, "args": args, "cwd": cwd, "env": {}, "json": true }),

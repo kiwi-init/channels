@@ -38,6 +38,13 @@ struct Room {
     beacons: Vec<Value>,
     sockets: usize,
     no_mux: bool,
+    away: bool,
+    shut: bool,
+    admits: Option<String>,
+    asks: usize,
+    holds_machine: bool,
+    machine_held: bool,
+    joined: BTreeMap<String, i64>,
 }
 
 pub(crate) struct FakeRelay {
@@ -47,6 +54,56 @@ pub(crate) struct FakeRelay {
     room: Mutex<Room>,
     frames: broadcast::Sender<String>,
     kicked: broadcast::Sender<String>,
+}
+
+fn for_admission(head: &str) -> bool {
+    let line = head.lines().next().unwrap_or_default();
+    let of = |path: &str| line.contains(&format!("/v1/rooms/{ROOM}{path}"));
+    of("/requests")
+        || of("/delegation")
+        || of("/info")
+        || line.starts_with("POST ") && of("/members")
+}
+
+#[cfg(unix)]
+impl FakeRelay {
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) fn remove(&self, name: &str) {
+        self.room.lock().unwrap().removed.insert(name.to_string());
+        let _ = self.kicked.send(name.to_string());
+    }
+
+    pub(crate) fn set_away(&self, away: bool) {
+        self.room.lock().unwrap().away = away;
+    }
+
+    pub(crate) fn joined_at(&self, name: &str, at: i64) {
+        self.room.lock().unwrap().joined.insert(name.into(), at);
+    }
+
+    pub(crate) fn admits_through(&self, url: &str) {
+        let at = url.strip_prefix("http://").unwrap().to_owned();
+        self.room.lock().unwrap().admits = Some(at);
+    }
+
+    pub(crate) fn opens_no_seat(&self, shut: bool) {
+        self.room.lock().unwrap().shut = shut;
+    }
+
+    pub(crate) fn holds_the_machine(&self, holds: bool) {
+        self.room.lock().unwrap().holds_machine = holds;
+    }
+
+    pub(crate) fn machine_is_held(&self) -> bool {
+        self.room.lock().unwrap().machine_held
+    }
+
+    pub(crate) fn asks(&self) -> usize {
+        self.room.lock().unwrap().asks
+    }
 }
 
 impl FakeRelay {
@@ -77,6 +134,9 @@ impl FakeRelay {
     }
 
     async fn serve(self: Arc<FakeRelay>, mut s: TcpStream) {
+        if self.room.lock().unwrap().away {
+            return;
+        }
         let mut buf = vec![0u8; 8192];
         let mut n = 0;
         while !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
@@ -87,6 +147,16 @@ impl FakeRelay {
             }
         }
         let head = String::from_utf8_lossy(&buf[..n]).to_string();
+        let admits = self.room.lock().unwrap().admits.clone();
+        if let Some(admits) = admits.filter(|_| for_admission(&head)) {
+            let mut there = TcpStream::connect(admits).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut s, &mut there).await;
+            if head.starts_with(&format!("POST /v1/rooms/{ROOM}/requests?")) {
+                self.room.lock().unwrap().asks += 1;
+                let _ = self.frames.send(json!({"t": "request"}).to_string());
+            }
+            return;
+        }
         if head.starts_with("GET /v1/mux ") {
             if !self.room.lock().unwrap().no_mux {
                 return self.mux(s).await;
@@ -126,6 +196,10 @@ impl FakeRelay {
                 }
                 self.keys_for(member)
             }
+            None if self.is_held(&head).await => ("403 Forbidden", json!({"error": "not now"})),
+            None if head.contains(&format!("/v1/rooms/{ROOM}/members")) => {
+                ("200 OK", json!({"head": 3, "members": self.members()}))
+            }
             None => ("200 OK", json!({"head": 3})),
         };
         let text = body.to_string();
@@ -138,6 +212,49 @@ impl FakeRelay {
                 .as_bytes(),
             )
             .await;
+    }
+
+    fn members(&self) -> Vec<Value> {
+        let room = self.room.lock().unwrap();
+        let key = &room.keys[&0];
+        let all = std::iter::once(&self.owner).chain(&self.seats);
+        all.map(|who| {
+            let is_owner = who.pk == self.owner.pk;
+            let kind = if is_owner { "human" } else { "agent" };
+            let mut record = json!({"room": ROOM, "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": kind, "at": room.joined.get(&who.name).unwrap_or(&1)});
+            if is_owner {
+                record["owner"] = json!(true);
+            }
+            let signed = Value::Object(self.owner.sign(record.as_object().unwrap()).unwrap());
+            let ad = kiwi_core::member_record::record_ad(ROOM);
+            let sealed = kiwi_proto::crypto::seal_with(key, &signed.to_string(), &ad).unwrap();
+            json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
+        })
+        .collect()
+    }
+
+    async fn is_held(&self, head: &str) -> bool {
+        let path = head.split_whitespace().nth(1).unwrap_or_default();
+        let Some(path) = path.strip_prefix(&format!("/v1/rooms/{ROOM}")) else {
+            return false;
+        };
+        let holds = || self.room.lock().unwrap().holds_machine;
+        if !path.starts_with("/members") || !holds() {
+            return false;
+        }
+        let token = head.lines().find_map(|l| l.split_once("Bearer "));
+        let now = crate::store::now_ms() as f64;
+        let pk = token.and_then(|(_, t)| {
+            kiwi_proto::auth::verify_request(t.trim(), ROOM, "GET", path, "", now)
+        });
+        if pk.is_none_or(|pk| pk == self.owner.pk || self.seats.iter().any(|s| s.pk == pk)) {
+            return false;
+        }
+        self.room.lock().unwrap().machine_held = true;
+        while holds() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        true
     }
 
     fn messages(&self, head: &str) -> String {
@@ -311,6 +428,9 @@ impl FakeRelay {
                     let v: Value = serde_json::from_str(&t).unwrap();
                     match v["t"].as_str() {
                         Some("open") => {
+                            while self.room.lock().unwrap().shut {
+                                tokio::time::sleep(Duration::from_millis(5)).await;
+                            }
                             let (ch, query) = (v["ch"].as_u64().unwrap(), v["query"].as_str().unwrap());
                             let me = self.member(v["auth"].as_str().unwrap(), &format!("/ws?{query}"));
                             open.insert(ch, me.name.clone());
@@ -345,7 +465,7 @@ impl FakeRelay {
         self.room.lock().unwrap().stalled.remove(name);
     }
 
-    fn rotate(&self, epoch: u64, key: &str) {
+    pub(crate) fn rotate(&self, epoch: u64, key: &str) {
         self.room
             .lock()
             .unwrap()
@@ -369,9 +489,13 @@ impl FakeRelay {
     }
 
     pub(crate) fn say(&self, seq: u64, epoch: u64, key: &str, m: Value) {
+        self.say_at(9, seq, epoch, key, m);
+    }
+
+    pub(crate) fn say_at(&self, ts: i64, seq: u64, epoch: u64, key: &str, m: Value) {
         let sealed = seal(key, ROOM, &m, false).unwrap();
         let f =
-            json!({"t": "msg", "seq": seq, "ts": 9, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
+            json!({"t": "msg", "seq": seq, "ts": ts, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
                 .to_string();
         self.room.lock().unwrap().log.push((seq, f.clone()));
         let _ = self.frames.send(f);
