@@ -46,7 +46,7 @@ interface ClassicDriver {
   docOpen(page: Page): Promise<void>;
   composer(page: Page): ReturnType<Page["locator"]>;
 }
-const NOW: Look = { address: "?v2=1", main: ".v2-main", composer };
+const NOW: Look = { address: "", main: ".v2-main", composer };
 
 async function classicLook(): Promise<Old> {
   const driver = (await import(join(OLD, "scripts/perf-ui.ts"))) as ClassicDriver;

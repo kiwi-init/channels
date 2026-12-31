@@ -22,7 +22,7 @@ const server = serveDist(dist);
 async function climb(browser: Browser, width: number, height: number): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width, height } });
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=event-runs&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=event-runs`);
     await page.waitForSelector(".feed [data-seq]", { timeout: 15_000 });
     await page.waitForTimeout(1500);
     const first = () => page.evaluate(() => Number(document.querySelector<HTMLElement>(".feed [data-seq]")?.dataset.seq));

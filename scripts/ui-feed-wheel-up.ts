@@ -41,7 +41,7 @@ async function wheel(page: Page, dy: number): Promise<void> {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
   await page.waitForSelector(".v2-main .feed-list > [data-seq]", { timeout: 15_000 });
   const opened = await rests(page, (p) => p.pill === "" && p.rows > 20);
   const feed = await page.locator(".v2-main .feed").boundingBox();

@@ -11,7 +11,7 @@ const flag = (name: string): string | undefined => {
 if (process.argv.includes("--help")) {
   console.log(`Checks v2's window keys on a Mac and on Linux or Windows: the palette key (⌘K on a Mac, Ctrl+K elsewhere) opens and
 closes the palette and the sidebar key (⌘\\, Ctrl+\\) folds and unfolds the sidebar, while the other platform's modifier does
-neither, so Ctrl+K stays the Mac's kill-to-end-of-line in the composer. Runs a demo shot (?shot=channel&v2=1) in
+neither, so Ctrl+K stays the Mac's kill-to-end-of-line in the composer. Runs a demo shot (?shot=channel) in
 Chromium with navigator.platform set to each, no relay.
 
   bun scripts/ui-v2-keys.ts [--dist ui/dist]
@@ -48,7 +48,7 @@ async function keys(platform: "MacIntel" | "Linux x86_64"): Promise<void> {
   const page: Page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.addInitScript((p) => Object.defineProperty(navigator, "platform", { get: () => p }), platform);
   await pageErrors(page, (e) => fails.push(`page threw on ${on}: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await page.locator(".v2-side").waitFor({ timeout: 15000 });
   const settle = () => page.waitForTimeout(300);
   const palette = page.getByRole("dialog", { name: "Search" });

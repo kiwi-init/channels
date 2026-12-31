@@ -40,8 +40,7 @@ const engine = flag("--browser") ?? "chromium";
 const size = (flag("--size") ?? "1440x900").split("x").map(Number);
 const only = flag("--only")?.split(",").filter(Boolean);
 const textScale = flag("--text-scale");
-const v2 = args.includes("--v2") ? (args.splice(args.indexOf("--v2"), 1), true) : false;
-const sheets = dist && v2 ? sheetsIn(dist) : [];
+const sheets = dist ? sheetsIn(dist) : [];
 const forced = args.includes("--forced-colors") ? (args.splice(args.indexOf("--forced-colors"), 1), true) : false;
 const [shard = 1, shards = 1] = (flag("--shard") ?? "1/1").split("/").map(Number);
 if (!(shards >= 1 && shard >= 1 && shard <= shards)) throw new Error("--shard is i/n, with 1 <= i <= n");
@@ -137,7 +136,7 @@ try {
     page.on("framenavigated", (f) => f === page.mainFrame() && trace(`page: navigated to ${f.url().replace(base, "/")}`));
     const reactions = settleRequests(page, isReaction);
     const leave = await stopFetchOnLeave(page);
-    await page.goto(`${base}?shot=${name}&theme=${theme}&frozen${v2 ? "&v2=1" : ""}`);
+    await page.goto(`${base}?shot=${name}&theme=${theme}&frozen`);
     await page.waitForLoadState("networkidle");
     if (textScale) await page.evaluate((scale) => document.documentElement.style.setProperty("--text-scale", scale), textScale);
     await page.evaluate(() => document.fonts.ready);

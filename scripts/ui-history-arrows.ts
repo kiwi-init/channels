@@ -57,7 +57,7 @@ async function open(width: number, height: number, init?: () => void): Promise<P
 
 try {
   const page = await open(1440, 900);
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general`);
   await page.locator(".top-history").first().waitFor();
   await settle(page);
   const start = await place(page);
@@ -126,7 +126,7 @@ try {
   await page.close();
 
   const fresh = await open(1440, 900);
-  await fresh.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await fresh.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await fresh.locator(".top-history").first().waitFor();
   await settle(fresh);
   const off = await arrows(fresh);
@@ -134,7 +134,7 @@ try {
   await fresh.close();
 
   const empty = await open(1440, 900);
-  await empty.goto(`http://127.0.0.1:${server.port}/?shot=welcome&v2=1`);
+  await empty.goto(`http://127.0.0.1:${server.port}/?shot=welcome`);
   await empty.locator(".top-history").first().waitFor();
   await settle(empty);
   expect((await place(empty)) === "home" && (await empty.locator(".v2-empty").count()) === 1, "Home with no channels shows the arrows");
@@ -150,7 +150,7 @@ try {
   await empty.close();
 
   const modal = await open(1440, 900);
-  await modal.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await modal.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await modal.locator(".top-history").first().waitFor();
   await settle(modal);
   const before = await place(modal);
@@ -164,7 +164,7 @@ try {
   await modal.close();
 
   const gone = await open(1440, 900);
-  await gone.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await gone.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await gone.locator(".top-history").first().waitFor();
   await settle(gone);
   const kept = await place(gone);
@@ -211,7 +211,7 @@ try {
     for (const size of sizes) {
       await p.setViewportSize(size);
       for (const shot of ["channel", "welcome"]) {
-        await p.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+        await p.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
         await p.locator(".top-history").first().waitFor();
         await settle(p);
         const found = await p.evaluate(() => {

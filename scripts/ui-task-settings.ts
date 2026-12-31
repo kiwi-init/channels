@@ -52,7 +52,7 @@ async function channel(shot: string, connected: boolean): Promise<void> {
   const where = connected ? "with a repo" : "without a repo";
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   await page.getByRole("dialog", { name: "Channel settings" }).waitFor();
   await tab(page, "GitHub");
   await page.getByLabel("Add a repo", { exact: true }).waitFor();

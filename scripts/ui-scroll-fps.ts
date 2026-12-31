@@ -341,7 +341,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SCALE, colorScheme: theme === "light" ? "light" : "dark" });
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e), { observers: false });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1&theme=${theme}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&theme=${theme}`);
   await page.waitForFunction(() => document.querySelectorAll(".v2-main .feed article").length > 0 && !document.querySelector(".v2-main .feed .md-plain"), undefined, {
     timeout: 120_000,
     polling: "raf",

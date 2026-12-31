@@ -41,7 +41,7 @@ export const sideRow = (page: Page, channel: string) =>
     .first();
 
 export async function openApp(page: Page, base: string): Promise<void> {
-  await page.goto(`${base}?v2=1`);
+  await page.goto(base);
   await page.locator(".v2").waitFor({ timeout: 15_000 });
 }
 

@@ -38,7 +38,7 @@ export const PARTS = {
       "ui-v2-memory-focus.ts --dist ui/dist",
       "ui-v2-typed-words.ts --dist ui/dist",
       "ui-v2-escape.ts --dist ui/dist",
-      "ui-axe.ts --v2 --dist ui/dist --skip label-content-name-mismatch,region",
+      "ui-axe.ts --dist ui/dist --skip label-content-name-mismatch,region",
     ],
   },
   "ui-b": {

@@ -81,7 +81,7 @@ const tops = (g: Group) => JSON.stringify([g.heading?.top, ...g.rows.map((r) => 
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   page.on("pageerror", (e) => fails.push(`page threw: ${e.message}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=theirs-many&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=theirs-many`);
   await page.locator(GROUP).waitFor();
   await settle(page);
 

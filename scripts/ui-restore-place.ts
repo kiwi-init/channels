@@ -68,7 +68,7 @@ async function fresh(shot: string): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   return page;
 }
 

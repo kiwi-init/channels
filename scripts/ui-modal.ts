@@ -51,14 +51,14 @@ try {
   const sheets = page.locator("dialog.modal[open], .v2-sheet, .v2-new");
   const modal = page.locator("dialog.modal[open]");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=general&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=general`);
   await page.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("dialog", { name: "Channel settings" }).waitFor();
   expect((await panel.count()) === 0, "channel settings open over the page, not in the side panel");
   await page.keyboard.press("Escape");
   expect(await gone(sheets), "Esc closes them");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=person&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=person`);
   const profile = page.getByRole("dialog", { name: "Profile of maya" });
   await profile.waitFor();
   expect((await panel.count()) === 0, "a profile opens in a modal, not the side panel");
@@ -73,7 +73,7 @@ try {
   await page.mouse.click(8, 400);
   expect(await gone(modal), "a click outside closes it");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=general&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=general`);
   await page.getByRole("button", { name: "Invite people", exact: true }).first().click();
   await page.getByRole("dialog", { name: "Invite people" }).waitFor();
   const place = await page.locator(".v2-bar-lead").innerText();
@@ -81,16 +81,16 @@ try {
   expect(await gone(modal), "Back closes it");
   expect(place.includes("kiwi") && (await page.locator(".v2-bar-lead").innerText()) === place, "and stays where it was");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=agent-yours-trusted&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=agent-yours-trusted`);
   const pip = page.getByRole("dialog", { name: "Profile of Pip" });
   await pip.waitFor();
   expect((await pip.locator(".person-handle code").textContent()) === "pip", "an agent with a nickname shows its handle in its profile (#1745)");
   expect((await pip.getByRole("button", { name: "Copy handle", exact: true }).count()) === 1, "with a button that copies it");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=agent&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=agent`);
   await page.getByRole("dialog", { name: "Profile of atlas" }).waitFor();
   expect((await page.locator(".person-handle").count()) === 0, "an agent without one shows no Handle row, since the header is its handle");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent`);
   const add = page.getByRole("dialog", { name: "Add an agent" });
   await add.waitFor();
   const focused = await page.evaluate(() => !!document.activeElement?.closest("dialog.modal"));
@@ -102,13 +102,13 @@ try {
   expect((await modal.count()) === 1, "a click outside Add an agent keeps it open (#1764)");
   await add.getByRole("button", { name: "Close", exact: true }).click();
   expect(await gone(modal), "its X closes it");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent`);
   await add.waitFor();
   await page.keyboard.press("Escape");
   expect(await gone(modal), "and so does Esc");
 
   for (const personality of [null, "Lead"]) {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent`);
     await add.waitFor();
     const command = add.locator(".invite-box code");
     await command.locator(".invite-part").first().waitFor();
@@ -156,7 +156,7 @@ try {
   ] as const) {
     const dialog = page.getByRole("dialog", { name });
     const field = dialog.getByRole("textbox", { name: new RegExp(`^${label}`) });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
     await dialog.waitFor();
     expect(await focusedSoon(field), `${name} opens with "${label}" focused`);
     await page.keyboard.type("x");
@@ -166,13 +166,13 @@ try {
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
     expect((await dialog.count()) === 0, `its X closes ${name}`);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
     await dialog.waitFor();
     await page.mouse.click(8, 400);
     expect(await gone(dialog), `a click outside ${name} closes it while nothing is typed`);
   }
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs`);
   const main = page.locator(".v2-main");
   await main.getByRole("button", { name: "New spec" }).click();
   const spec = page.getByRole("form", { name: "New spec" });
@@ -196,7 +196,7 @@ try {
   const settings = page.getByRole("dialog", { name: "Channel settings" });
   const roomsRow = settings.getByRole("button", { name: /^Rooms/ });
   const room = (name: string) => settings.getByRole("listitem").filter({ hasText: name });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings`);
   await roomsRow.click();
   await settings.getByText("launch-plan", { exact: true }).waitFor();
   expect(

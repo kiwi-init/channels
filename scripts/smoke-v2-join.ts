@@ -11,7 +11,7 @@ import { isolatedHarnessEnv } from "./harness-env.ts";
 import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
-  console.log(`End to end, the way an agent first joins a v2 channel: the owner makes a channel in the v2 look, copies its
+  console.log(`End to end, the way an agent first joins a v2 channel: the owner makes a channel in the app, copies its
 invite from Channel settings, an agent runs kiwi join with it, the owner sees the same six digits the agent sees and lets
 it in, and the agent's message reaches the owner's screen. Runs on a local relay and headless Chromium.
 
@@ -66,8 +66,8 @@ page.on("console", (m) => {
 });
 
 try {
-  at = "the owner makes a channel in the v2 look";
-  await page.goto(`${BASE}?v2=1`);
+  at = "the owner makes a channel in the app";
+  await page.goto(BASE);
   await page.locator(".v2").waitFor({ timeout: 15000 });
   const owner = await ownName(page);
   const sidebar = page.getByRole("navigation", { name: "Channels" });

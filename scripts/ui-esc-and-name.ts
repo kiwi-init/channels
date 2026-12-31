@@ -26,7 +26,7 @@ try {
   const panel = page.locator(".v2-rail .panel");
   const search = page.locator('input[aria-label="Search this channel"]');
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-working&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-working`);
   await panel.waitFor();
   await page.keyboard.press("Control+f");
   await search.fill("bundle");
@@ -38,7 +38,7 @@ try {
   await page.waitForTimeout(200);
   expect((await panel.count()) === 0, "Esc anywhere else still closes the panel");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=settings&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=settings`);
   const name = page.locator(".v2-sheet .ctl-row", { has: page.getByText("Name", { exact: true }) });
   await name.waitFor();
   expect((await name.getByRole("button", { name: "Change" }).count()) === 0, "Settings shows your name without a Change it can't keep");

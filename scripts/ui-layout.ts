@@ -197,7 +197,7 @@ async function at(width: number, height: number): Promise<void> {
   for (const shot of [...CHATS, ...Object.keys(PAGES)]) {
     const where = `${shot} at ${width}`;
     await leave();
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1&theme=dark`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=dark`);
     await page.locator(".v2-bar").waitFor();
     for (const part of PAGES[shot] ?? [".v2-main article.msg", ".v2-main .composer", CHANNEL_BUTTONS]) await page.locator(part).first().waitFor();
     await page.evaluate(() => document.fonts.ready);

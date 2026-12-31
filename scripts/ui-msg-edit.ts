@@ -211,7 +211,7 @@ try {
   });
   const held = await second.newPage();
   await pageErrors(held, (e) => errors.push(`second window: ${e}`));
-  await held.goto(`${BASE}?v2=1`, { waitUntil: "domcontentloaded" });
+  await held.goto(BASE, { waitUntil: "domcontentloaded" });
   await switchTo(held, "edits");
   await chatOpen(held);
   interface Line {

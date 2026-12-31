@@ -54,7 +54,7 @@ async function run(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     const openedBy = async (key: string): Promise<string | null> => {
-      await page.goto(`http://127.0.0.1:${server.port}/?shot=specs&v2=1`);
+      await page.goto(`http://127.0.0.1:${server.port}/?shot=specs`);
       const line = page.locator(LINE).filter({ hasText: "Drafts survive a restart" });
       await line.waitFor({ timeout: 60_000 });
       const meta = await line.locator(".v2-spec-line-meta").innerText();
@@ -69,7 +69,7 @@ async function run(browser: Browser): Promise<string | null> {
     const unopened = (await openedBy("Enter")) ?? (await openedBy(" "));
     if (unopened) return unopened;
 
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general`);
     await page.waitForSelector(".spec-card-main .spec-face", { timeout: 60_000 });
     await page.waitForTimeout(600);
 

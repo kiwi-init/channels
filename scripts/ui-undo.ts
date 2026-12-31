@@ -27,7 +27,7 @@ const TEXT_BOXES = 'textarea, input:not([type]), input[type="text"], input[type=
 const PAUSE = 1100;
 
 async function open(page: Page, shot: string): Promise<void> {
-  await page.goto(`${base}?shot=${shot}&v2=1`);
+  await page.goto(`${base}?shot=${shot}`);
   await page.waitForLoadState("networkidle");
   await page.waitForTimeout(500);
 }

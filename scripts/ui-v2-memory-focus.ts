@@ -52,7 +52,7 @@ const settled = (page: Page, cls: string) =>
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings-memory&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings-memory`);
   await page.locator(".v2-mem").waitFor({ timeout: 15000 });
   const sheet = page.locator(".v2-mem");
   const heads = sheet.locator(".v2-mem-head");
