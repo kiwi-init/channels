@@ -12,6 +12,7 @@ import { fold, nextExpiry, type ChannelState, type FoldBase, type GuardFloor, ty
 import type { Folded } from "@kiwi/core/state/fold-on.ts";
 import { errorOf, linkOf, watches, type ChannelLink, type FollowEvent } from "./channel-ops.ts";
 import type { Reach } from "./history-fill.ts";
+import { readerOf } from "./reader.ts";
 import { noteOpened, noteUnopened } from "./unopened.ts";
 import { planCached, reopenCached, readKept, rememberKept, rememberRow, rememberRows } from "./history.ts";
 import { markOnce } from "./marks.ts";
@@ -746,13 +747,13 @@ export class ChannelStore {
     };
     const opened = (messages: readonly Message[]) =>
       noteOpened(
-        ch.roomId,
+        readerOf(ch.roomId, ch.pk),
         messages.map((m) => m.seq),
       );
     const landUnopened = () => {
       if (!unopened.length) return;
       this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
-      noteUnopened(ch.roomId, unopened);
+      noteUnopened(readerOf(ch.roomId, ch.pk), unopened);
       unopened = [];
     };
     const landed = () =>
@@ -917,7 +918,7 @@ export class ChannelStore {
           if (cached?.unread.length) {
             const seen = cached.unread;
             for (const seq of seen) earlyUnread.add(seq);
-            noteUnopened(ch.roomId, seen);
+            noteUnopened(readerOf(ch.roomId, ch.pk), seen);
             this.unread.value = [...new Set([...this.unread.peek(), ...seen])].slice(-REACH);
           }
           if (cached?.messages.length) {
@@ -935,7 +936,7 @@ export class ChannelStore {
         batch(() => {
           if (cached?.unread.length || earlyUnread.size) {
             const seen = cached?.unread ?? [];
-            noteUnopened(ch.roomId, seen);
+            noteUnopened(readerOf(ch.roomId, ch.pk), seen);
             this.unread.value = handOver(
               this.unread.peek().map((seq) => ({ seq })),
               earlyUnread,

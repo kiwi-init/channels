@@ -587,9 +587,10 @@ export class Channel {
     return this.openRoom("keeps their own notes", "", await this.roomSeats([]), { self: true });
   }
 
-  async syncMarks(local: Marks, opts: { write?: boolean; make?: boolean } = {}): Promise<Marks | null> {
+  async syncMarks(local: Marks, opts: { write?: boolean; make?: boolean; as?: string } = {}): Promise<Marks | null> {
     const write = opts.write ?? true;
     const me = this.core.identity.pk;
+    if ((opts.as ?? me) !== me) throw new Error("another account has this channel now");
     const sealed = [...this.core.roomNow].find(([, r]) => r.key && r.meta?.self && r.meta.members.some((m) => m.pk === me));
     const seats = sealed ? [] : seatsOf(await run(this.fx.members(undefined, !write)), me);
     const person = new Set([me, ...seats.map((r) => r.pk)]);

@@ -62,7 +62,7 @@ function useReadLater(app: ReturnType<typeof useApp>["app"]): { held: ReadonlySe
   const read = (codes: string[]) => {
     const reads = codes.flatMap((code) => {
       const tile = app.channels.find((c) => c.code === code)
-      return tile ? [{ code, run: () => app.actions.markChannelRead(code, tile.head) }] : []
+      return tile ? [{ code, run: app.actions.channelReadLater(code, tile.head) }] : []
     })
     if (!reads.length) return
     haptic("generic")

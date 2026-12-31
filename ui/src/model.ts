@@ -915,6 +915,7 @@ export interface Actions {
   takeBack(code: string, id: string): void
   markRead(code: string, where: Where): void
   markChannelRead(code: string, head?: number): void
+  channelReadLater(code: string, head?: number): () => void
   followThread(code: string, root: number, on: boolean): void
   openDoc(code: string, thread: string, th: string | null, on: (e: DocEvent) => void): PipeIn
   findDoc(code: string, thread: string): Promise<string | null>
