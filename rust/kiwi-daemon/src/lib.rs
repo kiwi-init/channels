@@ -721,13 +721,11 @@ impl Awake {
         let held = held
             .iter()
             .filter_map(|(_, l)| Some((text(l, "channel")?, text(l, "agent")?)));
-        let planned = shared.store.schedules().unwrap_or_default();
-        let planned = planned.into_iter().map(|s| (s.channel, s.agent));
         let rows = shared.store.agents().unwrap_or_default();
         let rows = rows.into_iter().filter(|r| r.harness != "none");
         let rows = rows.map(|r| (r.channel, r.agent));
         let wanted = shared.door.wanted().into_iter();
-        Awake(held.chain(planned).chain(rows).chain(wanted).collect())
+        Awake(held.chain(rows).chain(wanted).collect())
     }
 
     fn has(&self, alias: &str, name: &str) -> bool {

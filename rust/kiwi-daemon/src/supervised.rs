@@ -805,11 +805,13 @@ impl Harness for Supervised {
         if ask.harness == "none" {
             // A joined seat: its harness runs outside the daemon, woken the way its record
             // says (wake.ts seatWakes), only for what it hasn't read.
-            if [UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str())
-                && tokio::runtime::Handle::try_current().is_ok()
-            {
-                self.wake_joined(ask.channel, ask.agent);
+            if ![UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str()) {
+                return Err(format!(
+                    "{} runs outside the daemon, so it is woken only for messages and docs",
+                    ask.agent
+                ));
             }
+            self.wake_joined(ask.channel, ask.agent);
             return Ok(());
         }
         let kind = HarnessKind::from_str(&ask.harness)?;
@@ -1404,6 +1406,11 @@ mod tests {
             Default::default(),
         );
         assert!(s.wake(ask("none", 1)).is_ok());
+        for why in ["stand up", SAID] {
+            let mut unwoken = ask("none", 1);
+            unwoken.why = why.into();
+            assert!(s.wake(unwoken).unwrap_err().contains("outside the daemon"));
+        }
         assert!(
             s.wake(ask("vim", 1))
                 .unwrap_err()

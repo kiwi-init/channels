@@ -351,6 +351,11 @@ async fn no_seat_closes_before_the_one_that_stays_is_connected() {
     end(d).await;
 }
 
+fn wakes(d: &Woken, channel: &str, name: &str, why: &str) {
+    let seat = d.shared.seat_for(channel, name).unwrap();
+    seat.tell(crate::agent::Ctl::Brief(why.to_owned().into()));
+}
+
 #[tokio::test]
 async fn in_the_middle_of_the_first_closing_a_message_a_wake_and_a_stop_lose_nothing() {
     let names: Vec<String> = (10..36).map(|n| format!("a{n}")).collect();
@@ -367,14 +372,9 @@ async fn in_the_middle_of_the_first_closing_a_message_a_wake_and_a_stop_lose_not
     );
 
     here.text(9, 0, &here.key, "@a11 one last thing");
-    let store = &d.shared.store;
-    store
-        .add_schedule("main", "a12", "look again", None, now_ms())
-        .unwrap();
-    d.shared.clock.notify_one();
+    wakes(&d, "main", "a12", "look again");
     until("the wake", || !d.wakes_of("a12").is_empty()).await;
     assert!(d.wakes_of("a12").contains(&"look again".to_owned()));
-    assert!(store.schedules().unwrap().is_empty());
     assert_eq!(bodies(&d, "a11").await, ["@a11 one last thing"]);
     assert_eq!(link(&d, "a11"), "closed");
     assert_eq!(open(&d).len(), 17);
@@ -402,18 +402,14 @@ async fn a_message_opens_no_seat_but_a_join_does() {
 
 #[tokio::test]
 async fn whoever_can_still_be_woken_keeps_the_seat() {
-    let all = ["ash", "fern", "hazel", "ivy", "kit", "wren"];
-    let here = Here::with(&all, &all[..5]).await;
+    let all = ["ash", "fern", "ivy", "kit", "wren"];
+    let here = Here::with(&all, &all[..4]).await;
     here.change_settings(|config| {
         config["bindings"]["/ash"] = json!({"alias": "main", "as": "ash", "at": ENDED_AT + 1});
         config["bindings"]["/fern"] = json!({"alias": "main", "as": "fern", "at": 8});
     });
     let d = here.daemon().await;
     let store = &d.shared.store;
-    let later = now_ms() + 3_600_000;
-    store
-        .add_schedule("main", "hazel", "look", None, later)
-        .unwrap();
     let listener = json!({"channel": "main", "agent": "ivy"});
     d.shared.held.lock().unwrap().push((1, listener));
     let row = AgentRow {
@@ -431,7 +427,7 @@ async fn whoever_can_still_be_woken_keeps_the_seat() {
         at: 1,
     };
     store.put_agent(&row).unwrap();
-    let kept = ["ash", "hazel", "ivy", "kit", "wren"];
+    let kept = ["ash", "ivy", "kit", "wren"];
     comes_to(&d, &kept).await;
     stays(&d, &kept).await;
     end(d).await;
@@ -678,16 +674,11 @@ async fn a_seat_is_found_by_its_room_whatever_the_channel_is_called() {
     let wait = Duration::from_millis(50);
     let who = crate::presence::who(&d.shared, "second", "wren", wait).await;
     assert!(who.ok().unwrap().contains_key("kit"));
-    let store = &d.shared.store;
-    store
-        .add_schedule("second", "wren", "look again", None, now_ms())
-        .unwrap();
-    d.shared.clock.notify_one();
+    wakes(&d, "second", "wren", "look again");
     until("the wake", || {
         d.wakes_of("wren").contains(&"look again".to_owned())
     })
     .await;
-    assert!(store.schedules().unwrap().is_empty());
     end(d).await;
 }
 

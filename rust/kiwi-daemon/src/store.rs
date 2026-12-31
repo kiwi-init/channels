@@ -25,11 +25,6 @@ CREATE TABLE IF NOT EXISTS agents (
   worktree TEXT, relay TEXT, room TEXT, brief TEXT, at INTEGER NOT NULL,
   PRIMARY KEY (channel, agent)
 );
-CREATE TABLE IF NOT EXISTS schedules (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel TEXT NOT NULL, agent TEXT NOT NULL, text TEXT NOT NULL,
-  every_ms INTEGER, next_at INTEGER NOT NULL, created INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS locks (
   name TEXT PRIMARY KEY, holder TEXT NOT NULL, until INTEGER NOT NULL, at INTEGER NOT NULL
 );
@@ -111,16 +106,6 @@ pub struct AgentRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<String>,
     pub at: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ScheduleRow {
-    pub id: i64,
-    pub channel: String,
-    pub agent: String,
-    pub text: String,
-    pub every_ms: Option<i64>,
-    pub next_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -411,54 +396,6 @@ impl Store {
         })
     }
 
-    // Schedules ------------------------------------------------------------
-
-    pub fn add_schedule(
-        &self,
-        channel: &str,
-        agent: &str,
-        text: &str,
-        every_ms: Option<i64>,
-        next_at: i64,
-    ) -> Result<i64> {
-        self.with(|db| {
-            db.execute(
-                "INSERT INTO schedules (channel, agent, text, every_ms, next_at, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![channel, agent, text, every_ms, next_at, now_ms()],
-            )?;
-            Ok(db.last_insert_rowid())
-        })
-    }
-
-    pub fn schedules(&self) -> Result<Vec<ScheduleRow>> {
-        self.with(|db| {
-            let mut st = db.prepare("SELECT id, channel, agent, text, every_ms, next_at FROM schedules ORDER BY next_at, id")?;
-
-            st
-                .query_map([], |r| {
-                    Ok(ScheduleRow { id: r.get(0)?, channel: r.get(1)?, agent: r.get(2)?, text: r.get(3)?, every_ms: r.get(4)?, next_at: r.get(5)? })
-                })?
-                .collect()
-        })
-    }
-
-    pub fn move_schedule(&self, id: i64, next_at: i64) -> Result<()> {
-        self.with(|db| {
-            db.execute(
-                "UPDATE schedules SET next_at = ?2 WHERE id = ?1",
-                params![id, next_at],
-            )
-            .map(|_| ())
-        })
-    }
-
-    pub fn drop_schedule(&self, id: i64) -> Result<bool> {
-        self.with(|db| {
-            db.execute("DELETE FROM schedules WHERE id = ?1", [id])
-                .map(|n| n > 0)
-        })
-    }
-
     // Locks ----------------------------------------------------------------
 
     /// Take or renew a lease. Returns the holder that has it now.
@@ -666,16 +603,5 @@ mod tests {
         assert!(!s.release_lock("src/a.rs", "wren").unwrap());
         assert_eq!(s.locks(1600).unwrap().len(), 1);
         assert_eq!(s.locks(2600).unwrap().len(), 0);
-    }
-
-    #[test]
-    fn schedules_roundtrip() {
-        let s = Store::memory().unwrap();
-        let id = s
-            .add_schedule("main", "wren", "standup", Some(60_000), 100)
-            .unwrap();
-        s.move_schedule(id, 60_100).unwrap();
-        assert_eq!(s.schedules().unwrap()[0].next_at, 60_100);
-        assert!(s.drop_schedule(id).unwrap());
     }
 }
