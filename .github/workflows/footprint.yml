@@ -51,8 +51,8 @@ jobs:
         uses: ./.github/actions/rust-cli
         with:
           target: x86_64-unknown-linux-musl
-      - name: Xvfb and the secret store a desktop has
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xvfb xauth libsecret-tools gnome-keyring dbus-x11
+      - name: Xvfb, a window manager, and the secret store a desktop has
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool x11-utils libsecret-tools gnome-keyring dbus-x11
       - run: bun run ui:build
       - name: The app a user downloads, from this commit
         run: bun desktop/scripts/el-pack.ts --platform linux --arch x64 --kind test
@@ -63,6 +63,8 @@ jobs:
         run: |
           image=$(ls desktop/release-el/out/Channels-*-linux-*.AppImage)
           dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun scripts/footprint.ts --app "$1" --agents "$2" --minutes "$3" --out "$4"' sh "$image" "$AGENTS" "$MINUTES" "$RUNNER_TEMP/footprint"
+      - name: "The app's window: its buttons, the bar that moves it, a link, and starting it again"
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" bun desktop/scripts/el-window-check.ts desktop/release-el/out/linux-unpacked/channels "$RUNNER_TEMP/footprint/window"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
