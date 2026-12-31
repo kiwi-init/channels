@@ -12,7 +12,7 @@ import { runAgent } from "../src/agent.ts";
 const KEYS = { "0": v.key };
 const nested = (levels: number): string => "[".repeat(levels) + "]".repeat(levels);
 
-test("a message nested too deeply is refused as it was sent, also inside a letter", async () => {
+test("a message only one parser takes is refused as it was sent, also inside a letter", async () => {
   for (const c of v.cases) {
     const read = async (p: unknown) => wellFormed(p) && (await verify(p));
     const { iv, ct } = c.message;
@@ -57,10 +57,11 @@ test("a kept row reads the same message, up to the limit and not past it", async
   }
 });
 
-test("only whole JSON is a refused message, whatever its depth; anything else didn't open", async () => {
+test("only whole JSON is a refused message, whatever is wrong with it; anything else didn't open", async () => {
   const read = async (text: string) => openSent(v.key, v.room, ...(Object.values(await sealBytes(v.key, new TextEncoder().encode(text), v.room)) as [string, string]));
   for (const levels of [128, 1_000, 100_000]) expect(await read(nested(levels))).toEqual({ payload: null });
-  for (const text of ["[".repeat(200), `${nested(200)}x`, "{"]) expect(await read(text)).toBeNull();
+  for (const text of ["1e400", "[-1E+400]", `{"a":${"9".repeat(400)},"a":1}`]) expect(await read(text)).toEqual({ payload: null });
+  for (const text of ["[".repeat(200), `${nested(200)}x`, "{", "[1e400", "1e400x"]) expect(await read(text)).toBeNull();
   const quoted = `\\"${nested(200)}`;
   expect(await read(JSON.stringify(quoted))).toEqual({ payload: quoted });
 });
