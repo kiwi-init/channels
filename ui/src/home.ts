@@ -26,7 +26,7 @@ function clip(text: string, max = CLIP): string {
 export function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {
   switch (a.kind) {
     case "question": {
-      const plain = !a.irreversible && !a.step && !a.handoff && a.options.length > 0 && a.options.length <= OPTIONS_SHOWN
+      const plain = !a.openToAll && !a.irreversible && !a.step && !a.handoff && a.options.length > 0 && a.options.length <= OPTIONS_SHOWN
       const options = a.options.map((o) => ({ shown: wordsPlain(o, c.nicknames), answer: wordsRaw(o) }))
       return { what: t("live.home.asks", { who: nickname(c, a.from) }), text: clip(wordsPlain(a.text, c.nicknames), QUESTION_CLIP), act: plain ? { kind: "options", options } : { kind: "open" } }
     }

@@ -113,3 +113,31 @@ describe("with answers by tap on, a typed reply doesn't answer the card (T509)",
     expect(card?.kind === "question" && card.typed).toBeFalsy()
   })
 })
+
+describe("a card whose answer everyone can read says so when the two have a room of their own", () => {
+  const people: Roster = [...roster, { name: "ana", pk: "pk-ana", owner: false, at: 0, active: true, kind: "human", xpk: "x-ana" }]
+  const two = ["jow", "ana"].map((name) => ({ name, pk: `pk-${name}` }))
+  const made = signed({ id: "r", seq: 2, from: "jow", pk: "pk-jow", kind: "event", body: "", ev: { op: "room.create", id: "d1", name: "", members: two, dm: true } })
+  const asked = (seq: number, from: string, more: Record<string, unknown> = {}) =>
+    signed({ id: `q${seq}`, seq, from, pk: `pk-${from}`, kind: "ask", body: "Can you come at ten?", to: ["jow"], choices: ["Yes", "No"], ...more })
+  const seen = (messages: Wire[]) => asksOf(fold(messages, people, 0), messages, "jow", true, [], people, new Map())
+  const saysSo = (messages: Wire[]) => seen(messages).asks.map((a) => a.kind === "question" && a.openToAll === true)
+
+  test("a direct question from before the room", () => {
+    expect(saysSo([asked(1, "ana", { dm: true }), made])).toEqual([true])
+    expect(saysSo([asked(1, "ana"), made])).toEqual([true])
+  })
+
+  test("not one in the room, not without a room, and not one an agent asked", () => {
+    expect(saysSo([made, asked(3, "ana", { room: "d1" })])).toEqual([false])
+    expect(saysSo([asked(1, "ana", { dm: true })])).toEqual([false])
+    expect(saysSo([asked(1, "win", { dm: true }), made])).toEqual([false])
+  })
+
+  test("what the Lead settled for that person says it before you overrule", () => {
+    const handed = signed({ id: "h", seq: 3, from: "ana", pk: "pk-ana", kind: "blocking", body: handedOver("ana", "Come at ten?", { choices: ["Yes", "No"] }), to: ["atlas"] })
+    const settle = signed({ id: "s", seq: 4, from: "atlas", pk: "pk-atlas", kind: "msg", body: "Yes", re: [3], to: ["ana"] })
+    expect(seen([made, handed, settle]).settled).toMatchObject([{ asker: "ana", openToAll: true }])
+    expect(seen([handed, settle]).settled[0]).not.toHaveProperty("openToAll")
+  })
+})
