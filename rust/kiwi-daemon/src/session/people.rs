@@ -122,16 +122,70 @@ pub fn keys_in(home: &Path, room: &str) -> Keys {
     }
 }
 
-/// `room` is a channel of this computer and one of its keys here can be read.
+const LEFT: &str = "left";
+
+/// The key `pk` has a file here for `room` although its member left: the file had to stay.
+pub fn has_left(cfg: &Config, room: &str, pk: &str) -> bool {
+    let keys = cfg.get(LEFT).and_then(|all| all.get(room));
+    let mut keys = keys.and_then(Value::as_array).into_iter().flatten();
+    keys.any(|k| k.as_str() == Some(pk))
+}
+
+pub fn note_left(cfg: &mut Config, room: &str, pk: &str, left: bool) {
+    let keys = cfg.get(LEFT).and_then(|all| all.get(room));
+    let mut keys = keys.and_then(Value::as_array).cloned().unwrap_or_default();
+    keys.retain(|k| k.as_str() != Some(pk));
+    if left {
+        keys.push(pk.into());
+    }
+    keep_left(cfg, room, keys);
+}
+
+fn keep_left(cfg: &mut Config, room: &str, keys: Vec<Value>) {
+    let all = cfg.get(LEFT).and_then(Value::as_object).cloned();
+    let mut all = all.unwrap_or_default();
+    match keys.is_empty() {
+        true => all.shift_remove(room),
+        false => all.insert(room.into(), keys.into()),
+    };
+    match all.is_empty() {
+        true => cfg.shift_remove(LEFT),
+        false => cfg.insert(LEFT.into(), all.into()),
+    };
+}
+
+fn is_member(cfg: &Config, room: &str, k: &Held) -> bool {
+    k.pk.as_deref().is_none_or(|pk| !has_left(cfg, room, pk))
+}
+
+/// The rooms with a key file here whose member left.
+pub fn rooms_with_left(home: &Path) -> Vec<String> {
+    let cfg = config::load(home).unwrap_or_default();
+    let all = cfg.get(LEFT).and_then(Value::as_object);
+    all.into_iter().flat_map(Map::keys).cloned().collect()
+}
+
+/// Every key file here for `room` can be read and belongs to a member who left.
+pub fn all_left(home: &Path, room: &str) -> bool {
+    let (held, unread) = held_in(home, room);
+    unread.is_empty()
+        && config::load(home).is_ok_and(|cfg| !held.iter().any(|k| is_member(&cfg, room, k)))
+}
+
+/// `room` is a channel of this computer, and a member who didn't leave it has a key here
+/// that can be read.
 pub fn still_here(home: &Path, room: &str) -> bool {
-    let listed = config::load(home).is_ok_and(|cfg| {
+    config::load(home).is_ok_and(|cfg| {
         let channels = cfg.get("channels").and_then(Value::as_object);
         channels
             .into_iter()
             .flat_map(Map::values)
             .any(|c| c.get("roomId").and_then(Value::as_str) == Some(room))
-    });
-    listed && !held_in(home, room).0.is_empty()
+            && held_in(home, room)
+                .0
+                .iter()
+                .any(|k| is_member(&cfg, room, k))
+    })
 }
 
 /// identities.ts identitiesIn: the names of the keys kept for `room`.
@@ -352,6 +406,7 @@ fn drop_channel(
     config::last_look()?;
     if let Some(room) = room {
         super::key_files::drop_room_keys(home, cfg, &room)?;
+        keep_left(cfg, &room, Vec::new());
     }
     drop_entry(home, store, cfg, alias, files)
 }
@@ -420,6 +475,7 @@ fn drop_member(
     if !stays {
         drop_key(home, cfg, name, seat)?;
     }
+    note_left(cfg, room, &seat.pk, stays);
     let cursor = cursor_dir(home, alias).join(safe(name));
     let seen = PathBuf::from(format!("{}.seen", cursor.display()));
     files.held(&cursor, |p| std::fs::remove_file(p))?;
@@ -427,23 +483,24 @@ fn drop_member(
     files.held(&docs_dir(home, room).join(safe(name)), |p| {
         std::fs::remove_dir_all(p)
     })?;
-    let Keys {
-        names: mut held,
-        unread,
-    } = keys_in(home, room);
+    let (files_here, unread) = held_in(home, room);
+    let held: Vec<String> = files_here
+        .iter()
+        .filter(|k| is_member(cfg, room, k))
+        .map(|k| k.name.clone())
+        .collect();
     if held.is_empty() {
         store.forgets(home, room);
     }
-    held.retain(|n| !stays || n != name);
     let left: Vec<String> = held
         .iter()
         .filter(|n| Some(n.as_str()) != owner.as_deref() && Some(n.as_str()) != person.as_deref())
         .cloned()
         .collect();
     if held.is_empty() && unread.is_empty() {
-        match stays {
-            true => drop_entry(home, store, cfg, alias, files)?,
-            false => drop_channel(home, store, cfg, alias, files)?,
+        match files_here.is_empty() {
+            true => drop_channel(home, store, cfg, alias, files)?,
+            false => drop_entry(home, store, cfg, alias, files)?,
         }
         return Ok(true);
     }
@@ -1365,6 +1422,11 @@ mod tests {
             ("a key that can't be read", &whole, Some("odd.json")),
             ("another file", &whole, Some("notes.txt")),
             ("a key another channel needs", &part, None),
+            (
+                "a key another channel needs, and one that can't be read",
+                &part,
+                Some("odd.json"),
+            ),
         ] {
             let home = tempfile::tempdir().unwrap();
             let h = home.path();
@@ -1379,6 +1441,130 @@ mod tests {
             }
             forget_member(h, &store, "Main", "ash", &ash()).unwrap();
             assert_eq!(late_answers_kept(h, &store), Vec::<&str>::new(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_stays_counts_for_nobody_until_its_member_joins_again() {
+        use crate::cmds::join::{Joining, keep_joined};
+        let whole = json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"});
+        let part = json!({"name": "ash", "pk": "ash-pk", "xsk": "ash-xsk"});
+        let all = ["answer", "record", "roster", "messages"];
+        for (key, mine) in [
+            (whole, json!("torn")),
+            (part, json!({"roomId": "r2", "ownerPk": "ash-pk"})),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let store = Store::memory().unwrap();
+            owned(h, "r1", &[("ash", key.clone())]);
+            config::update(h, |cfg| {
+                cfg.insert("aside".into(), json!({ "mine": mine }));
+            })
+            .unwrap();
+            std::fs::write(identity_dir(h, "r1").join("odd.json"), "{").unwrap();
+            let id = kiwi_proto::Identity {
+                pk: "ash-pk".into(),
+                ..kiwi_proto::Identity::generate("ash")
+            };
+            let of_ash = store.written_by(&id, store.history("r1"), Some(h));
+            let row = |seq: i64| [json!({"seq": seq, "body": "hello"})];
+            assert!(of_ash.log_append("r1", &row(1)).unwrap());
+
+            assert_eq!(forget_member(h, &store, "Main", "ash", &ash()), Ok(false));
+            assert_eq!(late_answers_kept(h, &store), Vec::<&str>::new(), "{mine}");
+            assert!(!of_ash.log_append("r1", &row(2)).unwrap(), "{mine}");
+            assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
+            let file = identity_dir(h, "r1").join("ash.json");
+            assert_eq!(held_at(&file).unwrap().key, key);
+            assert!(has_left(&config::load(h).unwrap(), "r1", "ash-pk"));
+
+            let joined = super::super::join::Joined {
+                id,
+                owner_pk: "boss-pk".into(),
+                owner_xpk: "boss-xpk".into(),
+                epoch: 1,
+                keys: Map::new(),
+                signed_keys: false,
+                resumed: false,
+            };
+            let again = Joining {
+                room: "r1",
+                relay: "https://x",
+                code: "code",
+                name: "ash",
+                alias: None,
+                title: None,
+            };
+            keep_joined(h, &again, &joined).unwrap();
+            assert!(!config::load(h).unwrap().contains_key(LEFT));
+            assert!(of_ash.log_append("r1", &row(3)).unwrap(), "{mine}");
+            assert_eq!(late_answers_kept(h, &store), all, "{mine}");
+        }
+    }
+
+    #[test]
+    fn a_channel_goes_with_its_last_member_whatever_key_files_stay() {
+        let whole = |n: &str| json!({"name": n, "pk": format!("{n}-pk"), "sk": format!("{n}-sk")});
+        let part = |n: &str| json!({"name": n, "pk": format!("{n}-pk"), "xsk": format!("{n}-xsk")});
+        let needs = |n: &str| json!({"roomId": format!("{n}s"), "ownerPk": format!("{n}-pk")});
+        let both = json!({"a": needs("ash"), "f": needs("finch")});
+        for (case, keys, aside, stay) in [
+            (
+                "an entry that can't be read",
+                [whole("ash"), whole("finch")],
+                json!({"mine": "torn"}),
+                vec!["ash", "finch"],
+            ),
+            (
+                "two incomplete keys",
+                [part("ash"), part("finch")],
+                both,
+                vec!["ash", "finch"],
+            ),
+            (
+                "one incomplete key",
+                [part("ash"), whole("finch")],
+                json!({"a": needs("ash")}),
+                vec!["ash"],
+            ),
+        ] {
+            for order in [["ash", "finch"], ["finch", "ash"]] {
+                for how in ["leave", "removed", "closed"] {
+                    let case = format!("{case}, {order:?}, {how}");
+                    let home = tempfile::tempdir().unwrap();
+                    let h = home.path();
+                    let store = Store::memory().unwrap();
+                    let [ash, finch] = keys.clone();
+                    owned(h, "r1", &[("ash", ash), ("finch", finch)]);
+                    config::update(h, |cfg| {
+                        cfg.insert("aside".into(), aside.clone());
+                    })
+                    .unwrap();
+                    for (n, name) in order.into_iter().enumerate() {
+                        let seat = SeatKey {
+                            room: "r1".into(),
+                            pk: format!("{name}-pk"),
+                        };
+                        match how {
+                            "leave" => {
+                                forget_member(h, &store, "Main", name, &seat).unwrap();
+                            }
+                            _ => {
+                                let closed = how == "closed";
+                                forget_gone(h, &store, "Main", name, &seat, closed).unwrap();
+                            }
+                        }
+                        let cfg = config::load(h).unwrap();
+                        let main = config::channel(&cfg, "Main");
+                        assert_eq!(main.is_some(), n == 0, "{case}");
+                        let kept = late_answers_kept(h, &store).len();
+                        assert_eq!(kept, if n == 0 { 4 } else { 0 }, "{case}");
+                    }
+                    assert_eq!(identities_in(h, "r1"), stay, "{case}");
+                    assert!(store.record_get(h, "r1", "late").unwrap().is_none());
+                }
+            }
         }
     }
 

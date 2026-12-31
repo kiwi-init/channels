@@ -685,6 +685,7 @@ pub(crate) fn keep_joined(
         };
         let fresh = room_of(&channels, &alias) != Some(at.room);
         j::keep_in(cfg, &alias, at.relay, at.room, joined);
+        crate::session::people::note_left(cfg, at.room, &joined.id.pk, false);
         if let Some(ch) = cfg
             .get_mut("channels")
             .and_then(Value::as_object_mut)

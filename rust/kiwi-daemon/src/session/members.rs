@@ -66,7 +66,10 @@ impl Store {
         let rooms: BTreeSet<&str> = saved
             .iter()
             .filter_map(|ns| ns.split_once(':').map(|(_, room)| room))
-            .filter(|room| !listed.contains(*room) && !super::cache::seat_here(home, room))
+            .filter(|room| {
+                !listed.contains(*room)
+                    && (!super::cache::seat_here(home, room) || super::people::all_left(home, room))
+            })
             .collect();
         for room in &rooms {
             self.forget_members(room)?;
@@ -288,6 +291,16 @@ mod tests {
         super::super::key_files::save_identity(h, "joining", &ash).unwrap();
         assert_eq!(store.drop_left_members(h).unwrap(), 0);
         assert!(still_saved(&store, h, "joining"));
+
+        let store = saved_for(&["joining"]);
+        let left = json!({"channels": {}, "left": {"joining": [ash.pk]}});
+        config(h, &left.to_string());
+        assert_eq!(
+            store.drop_left_members(h).unwrap(),
+            1,
+            "that key's member left"
+        );
+        assert!(!still_saved(&store, h, "joining"));
     }
 
     #[tokio::test]

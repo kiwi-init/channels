@@ -598,7 +598,10 @@ impl Shared {
                 };
                 // server.ts keys a seat by room and key: two aliases of one room host it once,
                 // under the first alias (the hub has one link per room and agent).
-                if pk == owner || !seen.insert((room.to_string(), pk.to_string())) {
+                if pk == owner
+                    || session::people::has_left(&settings.cfg, room, pk)
+                    || !seen.insert((room.to_string(), pk.to_string()))
+                {
                     continue;
                 }
                 let elsewhere = |agents: &BTreeMap<(String, String), AgentHandle>| {
@@ -805,6 +808,9 @@ impl Daemon {
             for s in &r.skipped {
                 log(format!("skipped {s}: not valid JSON"));
             }
+        }
+        for room in session::people::rooms_with_left(home) {
+            store.forgets(home, &room);
         }
         match store.drop_left_members(home) {
             Ok(0) => {}

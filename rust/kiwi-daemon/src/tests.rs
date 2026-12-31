@@ -1253,6 +1253,36 @@ fn a_key_that_cannot_be_read_keeps_the_channel_and_the_member_still_leaves() {
 }
 
 #[test]
+fn a_member_that_left_has_no_seat_after_a_restart_although_its_key_file_stays() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let gone = "http://127.0.0.1:9";
+        let d = in_channels(
+            h,
+            &[("away", gone, &["ann", "bob"]), ("near", gone, &["cat"])],
+        )
+        .await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        std::fs::write(h.join("identities/room-near/boss.json"), "{ torn").unwrap();
+        leaves(h, "away", "ann", true).await;
+        leaves(h, "near", "cat", true).await;
+        assert!(has_key(h, "near", "cat"));
+        assert!(has_key(h, "away", "ann") && has_key(h, "away", "bob"));
+        d.shared.stop();
+        let d = Daemon::start(h, Plugins::default()).await.unwrap();
+        assert!(d.shared.agent("away", "bob").is_some());
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert!(d.shared.agent("near", "cat").is_none());
+        assert!(d.shared.store.has_left("room-near"));
+        assert!(!d.shared.store.has_left("room-away"));
+    });
+}
+
+#[test]
 fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();
