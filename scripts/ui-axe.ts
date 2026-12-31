@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import AXE from "axe-core/axe.min.js" with { type: "text" };
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 
 const SHOTS = [
   "channel",
@@ -27,11 +27,27 @@ const SHOTS = [
   "settings-appearance",
   "welcome",
 ];
+const OPENS_DIALOG = new Set([
+  "needs-panel",
+  "agent",
+  "person",
+  "new-channel",
+  "join",
+  "channel-settings",
+  "channel-settings-memory",
+  "channel-settings-routing",
+  "channel-settings-schedules",
+  "room-members",
+  "invite",
+  "settings",
+  "settings-appearance",
+]);
+const READY_MS = Number(process.env.AXE_READY_MS ?? 15_000);
 
 if (process.argv.includes("--help")) {
   console.log(`What axe-core (the accessibility rules screen readers and audits go by) finds in the built UI: each demo shot is
 opened in Chromium and checked, and every broken rule is listed with the shots and elements that break it. Exits 1 when any
-shot breaks one.
+shot breaks one, or when a shot's dialog never opens or its opening animations never end.
 
   bun scripts/ui-axe.ts [--dist ui/dist] [--only channel,palette] [--rules aria-allowed-role,label] [--skip region] [--v2] [--theme dark|light] [--json out.json]
 
@@ -83,13 +99,38 @@ interface Broken {
   targets: string[];
 }
 
+const dialogOpen = (): boolean => [...document.querySelectorAll<HTMLElement>('dialog[open], [aria-modal="true"]:not(dialog)')].some((el) => el.checkVisibility());
+
+const atRest = (): boolean =>
+  document.getAnimations().every((a) => {
+    const repeats = a.effect?.getComputedTiming().iterations !== 1;
+    return repeats || (!a.pending && a.playState !== "running");
+  });
+
+async function notReady(page: Page, shot: string): Promise<string | null> {
+  const within = (what: () => boolean): Promise<boolean> =>
+    page.waitForFunction(what, undefined, { timeout: READY_MS }).then(
+      () => true,
+      () => false,
+    );
+  if (OPENS_DIALOG.has(shot) && !(await within(dialogOpen))) return `its dialog didn't open within ${READY_MS / 1000} s, so it wasn't checked`;
+  await page.waitForTimeout(800);
+  return (await within(atRest)) ? null : `its animations were still running after ${READY_MS / 1000} s, so it wasn't checked`;
+}
+
 const broken: Broken[] = [];
+const unchecked: string[] = [];
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 try {
   for (const shot of shots) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=${theme}${look}`, { waitUntil: "networkidle" });
-    await page.waitForTimeout(800);
+    const why = await notReady(page, shot);
+    if (why) {
+      unchecked.push(`${shot}: ${why}`);
+      await page.close();
+      continue;
+    }
     await page.addScriptTag({ content: AXE });
     const found = await page.evaluate(
       async ({ only, off }) => {
@@ -123,6 +164,7 @@ if (out) writeFileSync(out, `${JSON.stringify(broken, null, 2)}\n`);
 console.log(
   broken.length
     ? `\n${byRule.size} rule${byRule.size === 1 ? "" : "s"} broken across ${new Set(broken.map((b) => b.shot)).size} of ${shots.length} shots`
-    : `\nno axe rule broken in ${shots.length} shots`,
+    : `\nno axe rule broken in ${shots.length - unchecked.length} shots`,
 );
-process.exit(broken.length ? 1 : 0);
+for (const line of unchecked) console.log(line);
+process.exit(broken.length || unchecked.length ? 1 : 0);
