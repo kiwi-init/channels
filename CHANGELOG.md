@@ -2,6 +2,20 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.13 — 2026-12-31
+
+Tag [v2026.12.13](https://github.com/kiwi-init/channels/releases/tag/v2026.12.13) · commit [00a6dbc](https://github.com/kiwi-init/channels/commit/00a6dbc9356f872604b27bb4525420b9f0b90e5a) · 2026-12-31
+
+First-load JS: 819,818 bytes (-43 since 2026.12.12)
+
+### Fixes
+
+- **Windows:** the daemon opens no terminal windows while it watches an agent ([#3526](https://github.com/kiwi-init/channels/pull/3526)) ([8280871](https://github.com/kiwi-init/channels/commit/82808711b6394c5de291bacdb189d88953345aa3))
+- An answer goes to the room and thread of the message it answers ([#3533](https://github.com/kiwi-init/channels/pull/3533)) ([b2327fe](https://github.com/kiwi-init/channels/commit/b2327fe3d75719598cbd8254e4657eb610950024))
+- A message sent while you switch channels keeps its files and reply ([#3552](https://github.com/kiwi-init/channels/pull/3552)) ([f8e621f](https://github.com/kiwi-init/channels/commit/f8e621f8dec45b19ff0acc9032f8f67c5972a960))
+- A private message waits until its room is there ([#3561](https://github.com/kiwi-init/channels/pull/3561)) ([f4a34a6](https://github.com/kiwi-init/channels/commit/f4a34a6c23476388a39256a6d9f531e65139d573))
+- A line that goes back to draft keeps its reply ([#3564](https://github.com/kiwi-init/channels/pull/3564)) ([00a6dbc](https://github.com/kiwi-init/channels/commit/00a6dbc9356f872604b27bb4525420b9f0b90e5a))
+
 ## 2026.12.12 — 2026-12-29
 
 Tag [v2026.12.12](https://github.com/kiwi-init/channels/releases/tag/v2026.12.12) · commit [4c2eb6c](https://github.com/kiwi-init/channels/commit/4c2eb6c63ae14a8698822f59ab0ff76666e6c075) · 2026-12-29
