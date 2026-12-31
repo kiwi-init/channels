@@ -75,6 +75,7 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
           type="button"
           className={cx("v2-lead-go", restarting && "is-busy")}
           disabled={restarting}
+          title={restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
           onClick={() => {
             haptic("generic")
             waiting.current = true

@@ -11,7 +11,7 @@ import { Title } from "~/kit/title"
 import type { Channel, Spec } from "~/model"
 import { useActions, useGo, useNav } from "~/nav"
 import { specGroupsOf, specHarnesses } from "~/v2/parts"
-import { holdSpecAction, judging, requestNewSpec, specQuickKind, undoSpecAction, useSpecHold, type SpecHoldKind } from "~/v2/spec-holds"
+import { approving, holdSpecAction, judging, requestNewSpec, specQuickKind, undoSpecAction, useSpecHold, useSpecSaving, type SpecHoldKind } from "~/v2/spec-holds"
 
 const STAGE_WORDS: Record<Spec["stage"], () => string> = {
   draft: () => t("v2.specs.stage.draft"),
@@ -47,12 +47,13 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
   const marks = specHarnesses(channel, spec)
   const here = nav.tab === "specs" && nav.spec === spec.ask
   const active = useSpecHold(channel.code, spec)
-  const quick = !active ? specQuickKind(spec) : null
+  const saving = useSpecSaving()
+  const quick = !active && !saving(channel.code, spec) ? specQuickKind(spec) : null
   const removing = active?.meta.kind === "cancel" || active?.meta.kind === "delete"
   const runQuick = () => {
     if (!quick) return
     if (quick === "approve") {
-      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
+      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, approving(actions, channel.code, spec))
     } else {
       holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }

@@ -52,7 +52,6 @@ const words = {
   "live.rare.say.what": "say what you want, in your own words",
   "live.rare.spec.empty": "a spec needs words",
   "live.rare.spec.too.long": "a spec is at most {max} characters",
-  "live.rare.spec.changed": "the spec changed while you read it: read it again, then approve",
   "live.rare.spec.text.changed": "The text of the spec changed after you read it.",
   "live.rare.spec.edit.kept": "The text changed meanwhile, and yours is back in the editor.",
   "live.rare.spec.unticked": "A box of the spec was unticked after you read it.",

@@ -272,7 +272,6 @@ export default {
   "live.rare.say.what": "したいことを自分の言葉で書いてください",
   "live.rare.spec.empty": "仕様には内容が必要です",
   "live.rare.spec.too.long": "仕様は {max} 文字までです",
-  "live.rare.spec.changed": "読んでいる間に仕様が変わりました。もう一度読んでから承認してください",
   "live.rare.spec.text.changed": "読んだあとに仕様の本文が変わりました。",
   "live.rare.spec.edit.kept": "その間に本文が変わったため、あなたの文章はエディタに戻しました。",
   "live.rare.spec.unticked": "読んだあとに仕様のチェックが 1 つ外されました。",

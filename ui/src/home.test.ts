@@ -9,6 +9,7 @@ const task = (id: number, title: string): Task => ({ id, title: wrote(title), st
 
 const spec = (ask: number, title: string, v: number): Spec => ({
   ask,
+  born: ask,
   title: wrote(title),
   words: wrote(""),
   by: "jow",
@@ -115,7 +116,7 @@ describe("homeOf", () => {
     expect(h.asks.map((a) => a.act.kind)).toEqual(["open", "open", "open"])
   })
 
-  test("approves a spec at its version and a review by its task", () => {
+  test("approves a spec by the text it shows and a review by its task", () => {
     const h = homeOf(
       channel({
         specs: [spec(55, "Home steers every channel", 90)],
@@ -129,7 +130,7 @@ describe("homeOf", () => {
     )
     expect(h.asks.map((a) => a.what)).toEqual(["Approve spec #55", "Review T94", "Spec #56 is done: check it"])
     expect(h.asks.map((a) => a.text)).toEqual(["Home steers every channel", "Home: one command bar", "Spec #56"])
-    expect(h.asks.map((a) => a.act)).toEqual([{ kind: "approve-spec", ask: 55, v: 90 }, { kind: "approve-task", task: 94 }, { kind: "open" }])
+    expect(h.asks.map((a) => a.act)).toEqual([{ kind: "approve-spec", spec: { ask: 55, born: 55, text: wrote("") } }, { kind: "approve-task", task: 94 }, { kind: "open" }])
   })
 
   test("a review carries the owner and round the task showed, so a late press can be told apart", () => {

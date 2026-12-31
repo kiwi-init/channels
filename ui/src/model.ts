@@ -611,7 +611,7 @@ export type Ask = PermissionAsk | QuestionAsk | JoinAsk | ReviewAsk | SpecAsk | 
 export type HomeAct =
   | { kind: "options"; options: { shown: string; answer: string }[] }
   | { kind: "allow" }
-  | { kind: "approve-spec"; ask: number; v: number }
+  | { kind: "approve-spec"; spec: SpecRead }
   | { kind: "approve-task"; task: number; on?: OnScreen }
   | { kind: "open" }
 
@@ -915,7 +915,7 @@ export interface Folder {
 }
 
 export interface Actions {
-  keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
+  keepDocLines(code: string, thread: string, lines: readonly DocLine[], how: "replace" | "add"): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
   holdLine?(code: string, where: Where, text: string, opts: SendExtras): Held | undefined
   retry(code: string, seq: number): void
@@ -959,7 +959,7 @@ export interface Actions {
   newSpec(code: string, words: string, text: string): Promise<number>
   writeSpec(code: string, read: SpecRead, text: string): Promise<SpecSent>
   tickSpec(code: string, spec: Pick<Spec, "ask" | "born">, marks: readonly BoxMark[]): Promise<SpecSent>
-  approveSpec(code: string, ask: number, v: number): void
+  approveSpec(code: string, read: SpecRead): Promise<SpecSent>
   judgeSpec(code: string, read: SpecRead, verdict: "accepted" | "back" | "dropped", note?: string): Promise<SpecSent>
   deleteSpec(code: string, spec: Pick<Spec, "ask" | "born">): void
   setSpecsOnly(code: string, on: boolean): void

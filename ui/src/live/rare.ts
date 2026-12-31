@@ -18,7 +18,7 @@ import { closedDigest } from "@kiwi/channel/task-digest.ts"
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission-answers.ts"
-import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type StepReply } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type SpecVerdict, type StepReply } from "@kiwi/core/protocol.ts"
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
 import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
 import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
@@ -204,20 +204,23 @@ export function tickSpec(code: string, on: Which, marks: readonly BoxMark[]): Pr
   )
 }
 
-export async function approveSpec(code: string, ask: number, v: number): Promise<void> {
-  const run = need(code)
-  const spec = run.state.specs.get(ask)
-  if (!spec) throw new Error(t("live.rare.no.spec", { ask: String(ask) }))
-  if (spec.v !== v) throw new Error(t("live.rare.spec.changed"))
-  if (spec.approved?.v === v) return
-  await event(run, `approved the spec of #${ask}`, { op: "spec.approve", ask, v })
-  announce(t("live.rare.approved"))
-}
+const closedAs = (verdict: SpecVerdict): string => `${t("live.decide.unsent")} ${t(verdict === "accepted" ? "live.rare.spec.was.accepted" : "live.rare.spec.was.dropped")}`
 
 function specMoved(seen: string, now: string): "text" | "box" | null {
   if (!sameWords(seen, now)) return "text"
   const is = boxesIn(evenLines(now))
   return boxesIn(evenLines(seen)).some((box) => box.done && !is[box.at]?.done) ? "box" : null
+}
+
+export async function approveSpec(code: string, read: SpecRead): Promise<SpecSent> {
+  const run = need(code)
+  const { ask, v, text, approved, result } = specOf(run, read)
+  if (result) throw new Error(closedAs(result.verdict))
+  if (!sameWords(wordsRaw(read.text), text)) throw new Error([t("live.decide.unsent"), t("live.rare.spec.text.changed"), t("live.decide.again")].join(" "))
+  if (approved?.v === v) return { kind: "landed" }
+  const sent = await specSent(code, await event(run, `approved the spec of #${ask}`, { op: "spec.approve", ask, v }))
+  if (sent.kind === "landed") announce(t("live.rare.approved"))
+  return sent
 }
 
 export async function judgeSpec(code: string, read: SpecRead, verdict: "accepted" | "back" | "dropped", note?: string): Promise<SpecSent> {
@@ -228,7 +231,7 @@ export async function judgeSpec(code: string, read: SpecRead, verdict: "accepted
   const spec = specOf(run, read)
   const { ask } = spec
   if (spec.result?.verdict === verdict) return { kind: "landed" }
-  if (spec.result) throw new Error(`${t("live.decide.unsent")} ${t(spec.result.verdict === "accepted" ? "live.rare.spec.was.accepted" : "live.rare.spec.was.dropped")}`)
+  if (spec.result) throw new Error(closedAs(spec.result.verdict))
   const moved = specMoved(wordsRaw(read.text), spec.text)
   if (moved) throw new Error([t("live.decide.unsent"), t(moved === "box" ? "live.rare.spec.unticked" : "live.rare.spec.text.changed"), t("live.decide.again")].join(" "))
   const seq = await event(run, verdict === "accepted" ? `accepted #${ask}` : verdict === "back" ? `sent #${ask} back` : `dropped #${ask}`, {

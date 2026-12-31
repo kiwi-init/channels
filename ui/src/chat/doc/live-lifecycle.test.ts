@@ -248,3 +248,38 @@ for (const caller of callers)
       expect([o.opens, mutations, offs, destroys]).toEqual([1, 0, 0, 0])
     })
   })
+
+describe("restoring an older version needs the whole document", () => {
+  const restore = callers.find((c) => c.name === "restoreOf")!
+
+  test("a document still waiting for its rest isn't touched; once the rest is there it is restored, once", async () => {
+    const o = opener()
+    const t = track(restore.start(o))
+    await flush()
+    o.emit({ _tag: "Ready", waiting: true })
+    await flush()
+    expect([t.state, mutations, destroys]).toEqual(["pending", 0, 0])
+    o.emit({ _tag: "Synced" })
+    await flush()
+    expect([t.state, mutations, offs]).toEqual([true, 1, 1])
+    jest.advanceTimersByTime(60_000)
+    expect([mutations, destroys]).toEqual([1, 1])
+  })
+
+  test("when the rest doesn't come it says no after 15 s and writes nothing, also if the rest comes later", async () => {
+    const o = opener()
+    const t = track(restore.start(o))
+    await flush()
+    o.emit({ _tag: "Ready", waiting: true })
+    o.emit({ _tag: "Unreadable" })
+    jest.advanceTimersByTime(WAIT - 1)
+    await flush()
+    expect(t.state).toBe("pending")
+    jest.advanceTimersByTime(1)
+    await flush()
+    expect(t.state).toBe(false)
+    o.emit({ _tag: "Synced" })
+    jest.advanceTimersByTime(60_000)
+    expect([mutations, destroys]).toEqual([0, 1])
+  })
+})
