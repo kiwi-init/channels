@@ -7925,8 +7925,28 @@ button.v2-step-line:hover,
 
   .v2 .compose textarea:focus-visible,
   .v2 .v2-palette-search input:focus-visible,
-  .v2 .v2-find input:focus-visible {
+  .v2 .v2-find input:focus-visible,
+  .v2 .v2-pick-row:focus-visible,
+  .modal .input:focus-visible,
+  .stash-row:focus-visible {
     outline: 2px solid Highlight;
+  }
+
+  :is(.v2-popover, .v2-palette, .v2-sheet, .v2-new, .v2-pick-pop, .v2-needs-drawer, .v2-side.is-over, .v2-conn, .v2-route-undo),
+  :is(.modal, .rail-menu, .mentions, .stash-list, .gifs, .quote-pick, .updates-panel, .msg-tools, .feed-jump, .toast) {
+    outline: 1px solid CanvasText !important;
+    outline-offset: 0;
+  }
+
+  .v2 .composer,
+  :is(.v2, .modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select):not(:where(.composer *, .v2-palette-search *)) {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .v2 :is([aria-pressed="true"], [role="radio"][aria-checked="true"], .v2-sheet-row.is-on, .v2-palette-row.is-on, .is-current:is(.v2-side-row, .v2-rail-row)) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 
