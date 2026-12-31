@@ -113,9 +113,30 @@ export type Filed = Pick<ChannelState, "askHeads" | "members" | "rooms" | "specs
   holds: (seq: number) => boolean;
 };
 
+let opened: { saved: unknown; at: ReadonlyMap<number, Whereabouts> } | undefined;
+
+const openedPlaces = (saved: unknown) => (): ReadonlyMap<number, Whereabouts> => {
+  if (!opened || opened.saved !== saved) opened = { saved, at: unpackPlaces(saved) };
+  return opened.at;
+};
+
+export function surelyIn(state: Recent<Frozen<Place>> & { tasks: { has(id: number): boolean } }, saved: unknown, m: Pick<Message, "seq" | "kind" | "re" | "ev" | "room">): string | undefined {
+  const older = openedPlaces(saved);
+  const { roomAt, topOf, holds } = lookupIn(state, older);
+  const room = roomAt(m.seq) ?? m.room;
+  if (room !== undefined && room !== GENERAL_ROOM) return room;
+  const isLost = (seq: number): boolean => older().get(seq)?.room === null;
+  if (isLost(m.seq)) return undefined;
+  const parent = placeParent(m);
+  if (parent === undefined || state.tasks.has(parent)) return GENERAL_ROOM;
+  const top = topOf(m.seq);
+  if (top === m.seq || isLost(parent)) return undefined;
+  if (state.tasks.has(top)) return GENERAL_ROOM;
+  return holds(top) && !isLost(top) ? (roomAt(top) ?? GENERAL_ROOM) : undefined;
+}
+
 export function filedIn(state: ChannelState, saved: unknown): Filed {
-  let unpacked: ReadonlyMap<number, Whereabouts> | undefined;
-  const { placeAt, roomAt, topOf, holds } = lookupIn(state, () => (unpacked ??= unpackPlaces(saved)));
+  const { placeAt, roomAt, topOf, holds } = lookupIn(state, openedPlaces(saved));
   const { askHeads, members, rooms, specs, tasks, trust } = state;
   return { askHeads, members, rooms, specs, tasks, trust, placeOf: { get: placeAt }, roomOf: { get: roomAt }, threadOf: { get: topOf }, isRecent: (seq) => state.placeOf.has(seq), holds };
 }

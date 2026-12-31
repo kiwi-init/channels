@@ -19,8 +19,8 @@ import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission.ts"
 import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type StepReply } from "@kiwi/core/protocol.ts"
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
-import { roomOfMessage } from "@kiwi/core/state/rooms.ts"
-import { taskId, type ChannelState } from "@kiwi/core/state.ts"
+import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
+import { taskId } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
@@ -174,9 +174,10 @@ export async function judgeSpec(code: string, ask: number, verdict: "accepted" |
   announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))
 }
 
-function keepsLine(state: ChannelState, m: Message): boolean {
+function keepsLine({ state, savedPlaces }: Run, m: Message, walked: string | undefined): boolean {
   const thread = [...state.docs].find(([, th]) => th === m.block?.th)?.[0]
-  return thread !== undefined && docTakesRoom(state, thread, roomOfMessage(state, m))
+  const room = surelyIn(state, savedPlaces, m) ?? (filedIn(state, savedPlaces).holds(m.seq) ? undefined : walked)
+  return thread !== undefined && room !== undefined && docTakesRoom(state, thread, room)
 }
 
 export async function change(code: string, seq: number, text: string | null): Promise<void> {
@@ -188,7 +189,7 @@ export async function change(code: string, seq: number, text: string | null): Pr
   const { room, agrees } = await whereIs(run, seq)
   if (text !== null && !agrees) throw new Error(t("live.rare.place.unknown"))
   await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
-  if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null || !keepsLine(run.state, original) ? null : text.trim())
+  if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null || !keepsLine(run, original, room) ? null : text.trim())
 }
 
 export async function answerStep(code: string, id: string, reply: StepReply): Promise<number> {

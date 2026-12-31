@@ -113,7 +113,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const body = text.trim()
       const id = extras.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
-      const opts = withDmRoom(aimed(inDoc(state, me, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
+      const opts = withDmRoom(aimed(inDoc(dmFrom, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
       const row = rowOf(where, body, id, had?.key ?? nextUnsentKey(), opts)
       if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }
