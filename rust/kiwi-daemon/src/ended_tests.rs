@@ -109,8 +109,12 @@ impl Here {
         self.relay.admits_through(&url);
     }
 
+    fn times_asked(&self) -> u64 {
+        crate::admitter::times_asked(self.home.path())
+    }
+
     fn looks(&self) -> bool {
-        crate::admitter::watches(self.home.path())
+        self.times_asked() > 0
     }
 
     async fn is_let_in(&self) {
@@ -118,7 +122,7 @@ impl Here {
         let machine = |home: &Path| home.join("machine.json");
         std::fs::copy(machine(self.home.path()), machine(elsewhere.path())).unwrap();
         let (home, url, owner) = (elsewhere.path(), self.relay.url(), &self.relay.owner);
-        let joined = admit::tests::asks_to_join(home, url, ROOM, owner).await;
+        let joined = admit::tests::asks_to_join(home, url, ROOM, owner, None).await;
         assert_eq!(joined.keys.get("0"), Some(&json!(self.key)));
     }
 
@@ -285,6 +289,28 @@ async fn who_asks_to_join_while_the_only_seat_is_removed_is_let_in_through_the_n
 }
 
 #[tokio::test]
+async fn a_look_that_began_before_the_next_seat_asked_does_not_answer_for_it() {
+    let all = ["ash", "kit"];
+    let here = Here::with(&all, &all).await;
+    here.lets_in().await;
+    let d = here.daemon().await;
+    comes_to(&d, &["ash"]).await;
+    is_open(&d, "ash").await;
+    until("the start's own look to end", || !here.looks()).await;
+    here.relay.holds_the_machine(true);
+    let next_seat_asks = async {
+        until("the look to be held", || here.relay.machine_is_held()).await;
+        let before = here.times_asked();
+        here.relay.remove("ash");
+        until("the next seat to ask", || here.times_asked() > before).await;
+        assert_eq!(link(&d, "kit"), "open");
+        here.relay.holds_the_machine(false);
+    };
+    tokio::join!(here.is_let_in(), next_seat_asks);
+    end(d).await;
+}
+
+#[tokio::test]
 async fn a_relay_that_is_away_closes_nothing_and_the_channel_is_read_once_it_is_back() {
     let here = Here::with(&["kit", "wren"], &["wren"]).await;
     here.relay.set_away(true);
@@ -428,16 +454,9 @@ async fn who_joined_just_before_the_end_counts_as_ended_but_keeps_the_seat_for_a
     end(d).await;
 }
 
-#[tokio::test]
-async fn a_short_lived_agent_loses_the_seat_an_hour_after_its_end_unless_it_still_needs_it() {
-    let all = ["ash", "fern", "hazel", "kit", "wren"];
-    let ended = ["ash", "fern", "hazel", "wren"];
-    let soon = now_ms() + 6_000;
-    let at = soon - kiwi_core::finished::DOUBT_LASTS_MS;
-    let here = Here::ended_at(at, &all, &ended).await;
-    ended
-        .into_iter()
-        .for_each(|name| here.relay.joined_at(name, at - 60_000));
+fn short_lived(here: &Here, at: i64, names: &[&str]) {
+    let joined = names.iter();
+    joined.for_each(|name| here.relay.joined_at(name, at - 60_000));
     let pid = std::process::id();
     let started = crate::hooks::procs::start_now(pid);
     here.change_settings(|config| {
@@ -446,19 +465,41 @@ async fn a_short_lived_agent_loses_the_seat_an_hour_after_its_end_unless_it_stil
             "/fern": {"alias": "main", "as": "fern", "at": at - 1_000, "pid": pid, "started": started},
         });
     });
+}
+
+#[tokio::test]
+async fn a_short_lived_agent_loses_the_seat_an_hour_after_its_end_unless_it_still_needs_it() {
+    let all = ["ash", "fern", "hazel", "kit", "wren"];
+    let ended = ["ash", "fern", "hazel", "wren"];
+    let at = now_ms() - 600_000;
+    let here = Here::ended_at(at, &all, &ended).await;
+    short_lived(&here, at, &ended);
     let d = here.daemon().await;
     joins_again(&d, "ash");
     let hold = d.shared.door.hold("main", "hazel");
     stays(&d, &all).await;
-    assert!(now_ms() < soon);
+    let later = &d.shared.ended.later;
+    later.store(
+        kiwi_core::finished::DOUBT_LASTS_MS,
+        std::sync::atomic::Ordering::SeqCst,
+    );
     comes_to(&d, &["ash", "fern", "hazel", "kit"]).await;
-    assert!(now_ms() > soon);
     stays(&d, &["ash", "fern", "hazel", "kit"]).await;
     drop(hold);
     end(d).await;
+}
+
+#[tokio::test]
+async fn a_short_lived_agent_that_ended_long_ago_gets_no_seat_at_the_next_start() {
+    let at = now_ms() - 7_200_000;
+    let here = Here::ended_at(at, &["fern", "kit", "wren"], &["fern", "wren"]).await;
+    short_lived(&here, at, &["fern", "wren"]);
     let d = here.daemon().await;
-    assert_eq!(open(&d), ["ash", "fern", "kit"]);
-    stays(&d, &["ash", "fern", "kit"]).await;
+    comes_to(&d, &["fern", "kit"]).await;
+    end(d).await;
+    let d = here.daemon().await;
+    assert_eq!(open(&d), ["fern", "kit"]);
+    stays(&d, &["fern", "kit"]).await;
     end(d).await;
 }
 
@@ -633,6 +674,10 @@ async fn a_seat_is_found_by_its_room_whatever_the_channel_is_called() {
     })
     .await;
     comes_to(&d, &["kit"]).await;
+    is_open(&d, "kit").await;
+    let wait = Duration::from_millis(50);
+    let who = crate::presence::who(&d.shared, "second", "wren", wait).await;
+    assert!(who.ok().unwrap().contains_key("kit"));
     let store = &d.shared.store;
     store
         .add_schedule("second", "wren", "look again", None, now_ms())
@@ -643,9 +688,6 @@ async fn a_seat_is_found_by_its_room_whatever_the_channel_is_called() {
     })
     .await;
     assert!(store.schedules().unwrap().is_empty());
-    let wait = Duration::from_millis(50);
-    let who = crate::presence::who(&d.shared, "second", "wren", wait).await;
-    assert!(who.ok().unwrap().contains_key("wren"));
     end(d).await;
 }
 

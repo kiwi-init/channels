@@ -565,8 +565,8 @@ pub(crate) mod tests {
         url: &str,
         room: &str,
         owner: &Identity,
+        store: Option<&Store>,
     ) -> super::super::join::Joined {
-        let store = Store::open(&home.join("kiwi.db")).unwrap();
         let now = crate::store::now_ms();
         let token = crate::invite::mint_invite(owner, room, Some("fork-1"), None, None, now);
         let fp = super::super::info::owner_fingerprint(&owner.pk).unwrap();
@@ -582,7 +582,7 @@ pub(crate) mod tests {
                 runs: None,
                 card: json!({}),
                 wait: Duration::from_secs(15),
-                store: Some(&store),
+                store,
                 say: &|_| (),
                 made: &std::sync::OnceLock::new(),
             },
@@ -597,7 +597,8 @@ pub(crate) mod tests {
         let owner = Identity::generate("jo");
         let key = kiwi_proto::crypto::new_channel_key();
         let url = admitting(home.path(), ROOM, &owner, &key).await;
-        let j = asks_to_join(home.path(), &url, ROOM, &owner).await;
+        let store = Store::open(&home.path().join("kiwi.db")).unwrap();
+        let j = asks_to_join(home.path(), &url, ROOM, &owner, Some(&store)).await;
         assert!(!j.resumed);
         assert_eq!(j.keys.get("0"), Some(&json!(key)));
     }

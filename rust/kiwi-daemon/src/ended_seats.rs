@@ -23,6 +23,8 @@ pub(crate) struct EndedSeats {
     rooms: Mutex<HashMap<String, Room>>,
     #[cfg(test)]
     midway: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) later: std::sync::atomic::AtomicI64,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -30,6 +32,13 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl EndedSeats {
+    pub(crate) fn now(&self) -> i64 {
+        #[cfg(test)]
+        return crate::store::now_ms() + self.later.load(std::sync::atomic::Ordering::SeqCst);
+        #[cfg(not(test))]
+        crate::store::now_ms()
+    }
+
     fn change<T>(&self, store: &Store, room: &str, f: impl FnOnce(&mut Room) -> T) -> T {
         let mut rooms = held(&self.rooms);
         let known = rooms.entry(room.to_owned()).or_insert_with(|| {

@@ -558,7 +558,7 @@ impl Shared {
             return Vec::new();
         };
         let awake = Awake::of(self);
-        let now = store::now_ms();
+        let now = self.ended.now();
         let mut records: std::collections::HashMap<(String, String), Vec<&Value>> =
             Default::default();
         seat_wake::all_records(&settings.cfg)

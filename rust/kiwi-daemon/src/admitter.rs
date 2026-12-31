@@ -27,6 +27,7 @@ struct Watch {
     owner: String,
     since: i64,
     until: i64,
+    asks: u64,
 }
 
 type Watches = BTreeMap<(PathBuf, String), Watch>;
@@ -41,6 +42,7 @@ pub fn watch(home: &Path, relay: &str, room: &str, owner: &str, grace_ms: i64) {
     match w.get_mut(&key) {
         Some(x) if x.owner == owner => {
             x.since = now;
+            x.asks += 1;
             x.until = x.until.max(now + grace_ms);
         }
         _ => {
@@ -52,6 +54,7 @@ pub fn watch(home: &Path, relay: &str, room: &str, owner: &str, grace_ms: i64) {
                     owner: owner.to_string(),
                     since: now,
                     until: now + grace_ms,
+                    asks: 1,
                 },
             );
         }
@@ -59,9 +62,10 @@ pub fn watch(home: &Path, relay: &str, room: &str, owner: &str, grace_ms: i64) {
 }
 
 #[cfg(all(test, unix))]
-pub(crate) fn watches(home: &Path) -> bool {
+pub(crate) fn times_asked(home: &Path) -> u64 {
     let watches = WATCHES.lock().unwrap();
-    watches.keys().any(|(of, _)| of == home)
+    let mine = watches.iter().filter(|((of, _), _)| of == home);
+    mine.map(|(_, w)| w.asks).sum()
 }
 
 /// The room an `admit` verb names (readAdmitRoom): an http(s) relay, a 32-hex room and a
@@ -129,19 +133,22 @@ pub fn spawn(shared: Arc<Shared>) {
 }
 
 async fn tick(shared: &Arc<Shared>) {
-    let rooms: Vec<((PathBuf, String), String, String, String)> = WATCHES
+    let rooms: Vec<_> = WATCHES
         .lock()
         .unwrap()
         .iter()
         .filter(|((home, _), _)| *home == shared.home)
-        .map(|(k, w)| (k.clone(), w.relay.clone(), w.room.clone(), w.owner.clone()))
+        .map(|(k, w)| {
+            let (relay, room, owner) = (w.relay.clone(), w.room.clone(), w.owner.clone());
+            (k.clone(), relay, room, owner, w.asks)
+        })
         .collect();
     if rooms.is_empty() {
         return;
     }
     // Only a machine with a key can admit (admit.ts: no machine drops the watch).
     let machine = crate::invite::machine_identity(&shared.home).filter(|m| m.xsk.is_some());
-    for (key, relay, room, owner) in rooms {
+    for (key, relay, room, owner, served) in rooms {
         let Some(id) = &machine else {
             WATCHES.lock().unwrap().remove(&key);
             continue;
@@ -162,7 +169,7 @@ async fn tick(shared: &Arc<Shared>) {
             if waiting > 0 && now - x.since < LONGEST_MS {
                 x.until = x.until.max(now + 2 * EVERY.as_millis() as i64);
             }
-            if now >= x.until {
+            if now >= x.until && x.asks == served {
                 w.remove(&key);
             }
         }

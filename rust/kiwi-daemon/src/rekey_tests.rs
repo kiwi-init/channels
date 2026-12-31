@@ -42,6 +42,8 @@ struct Room {
     shut: bool,
     admits: Option<String>,
     asks: usize,
+    holds_machine: bool,
+    machine_held: bool,
     joined: BTreeMap<String, i64>,
 }
 
@@ -153,6 +155,7 @@ impl FakeRelay {
                 }
                 self.keys_for(member)
             }
+            None if self.is_held(&head).await => ("403 Forbidden", json!({"error": "not now"})),
             None if head.contains(&format!("/v1/rooms/{ROOM}/members")) => {
                 ("200 OK", json!({"head": 3, "members": self.members()}))
             }
@@ -213,6 +216,38 @@ impl FakeRelay {
 
     pub(crate) fn opens_no_seat(&self, shut: bool) {
         self.room.lock().unwrap().shut = shut;
+    }
+
+    pub(crate) fn holds_the_machine(&self, holds: bool) {
+        self.room.lock().unwrap().holds_machine = holds;
+    }
+
+    pub(crate) fn machine_is_held(&self) -> bool {
+        self.room.lock().unwrap().machine_held
+    }
+
+    async fn is_held(&self, head: &str) -> bool {
+        let path = head.split_whitespace().nth(1).unwrap_or_default();
+        let Some(path) = path.strip_prefix(&format!("/v1/rooms/{ROOM}")) else {
+            return false;
+        };
+        let holds = || self.room.lock().unwrap().holds_machine;
+        if !path.starts_with("/members") || !holds() {
+            return false;
+        }
+        let token = head.lines().find_map(|l| l.split_once("Bearer "));
+        let now = crate::store::now_ms() as f64;
+        let pk = token.and_then(|(_, t)| {
+            kiwi_proto::auth::verify_request(t.trim(), ROOM, "GET", path, "", now)
+        });
+        if pk.is_none_or(|pk| pk == self.owner.pk || self.seats.iter().any(|s| s.pk == pk)) {
+            return false;
+        }
+        self.room.lock().unwrap().machine_held = true;
+        while holds() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        true
     }
 
     pub(crate) fn asks(&self) -> usize {
