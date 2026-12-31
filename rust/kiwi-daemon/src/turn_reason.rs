@@ -6,6 +6,7 @@ pub(crate) enum Reason {
     SignedOut,
     Content,
     Unreachable,
+    OwnTurn,
     Unknown,
 }
 
@@ -18,6 +19,7 @@ const SPENT: &[&str] = &[
     "hit your limit",
     "reached your limit",
 ];
+const OWN_TURN: &[&str] = &["another turn is already in progress"];
 const RATE: &[&str] = &["rate limit", "rate limited", "too many requests"];
 const CONTENT: &[&str] = &[
     "content policy",
@@ -169,6 +171,9 @@ pub(crate) fn limit_in_answer(said: Option<&str>, now: i64) -> Option<Reason> {
 pub(crate) fn why_failed(error: Option<&str>, now: i64) -> (Reason, bool) {
     let text = error.unwrap_or_default();
     let low = plain(text);
+    if says(&low, OWN_TURN) {
+        return (Reason::OwnTurn, true);
+    }
     let spent = spent(&low);
     let reason = if spent || says(&low, RATE) || status(&low, &["429"]) {
         Reason::Limit {
@@ -194,6 +199,10 @@ impl Reason {
             Reason::SignedOut => "not signed in".into(),
             Reason::Content => "refused by the provider's content rules".into(),
             Reason::Unreachable => "provider or network not reachable".into(),
+            Reason::OwnTurn => {
+                "busy for a long time with work it started itself, and it takes no messages meanwhile"
+                    .into()
+            }
             Reason::Unknown => format!(
                 "its turns fail for a reason Kiwi doesn't know; the log on its computer is agents/logs/{agent}.log in Kiwi's folder"
             ),
@@ -226,6 +235,11 @@ mod tests {
             ("Please run /login", &Reason::SignedOut, false),
             ("API Error: 529 Overloaded", &Reason::Unreachable, false),
             ("API Error: Connection error.", &Reason::Unreachable, false),
+            (
+                "session/prompt: Invalid request: another turn is already in progress",
+                &Reason::OwnTurn,
+                true,
+            ),
             ("max turns", &Reason::Unknown, false),
             ("disk quota exceeded", &Reason::Unknown, false),
             ("read 429 lines", &Reason::Unknown, false),
