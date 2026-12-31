@@ -415,6 +415,23 @@ class RefusedAnswerTest {
     }
 
     @Test
+    fun aPictureThatMayNotBeReadDoesNotHoldUpTheNext() {
+        val model = start(Draft("my own line"))
+        val ready = pick(model, 2)
+        compose.runOnIdle { ready[0].completeExceptionally(SecurityException("reading is denied")) }
+        compose.waitForIdle()
+        slots(1)
+        compose.onNodeWithText("1 photo couldn't be added").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        finish(ready[1], late())
+        slots(0)
+        pictures(1)
+        compose.onAllNodesWithText("1 photo couldn't be added").assertCountEquals(1)
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        assertEquals(0, model.pending[spot.id].orEmpty().size)
+    }
+
+    @Test
     fun aPictureWithoutWordsIsNotTakenForAClearedBox() {
         val model = start()
         val ready = pick(model).single()

@@ -2,6 +2,7 @@ package com.kiwiinit.channels.model
 
 import android.net.Uri
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 
 enum class PickState { Open, Loading, Failed }
 
@@ -20,7 +21,7 @@ fun AppModel.chosen(uris: List<Uri>) {
     picks.remove(opened)
     val chosen = uris.map { it to Pick(opened.spot, opened.seq, opened.row, PickState.Loading) }
     picks += chosen.map { it.second }
-    later { for ((uri, pick) in chosen) if (pick in picks) land(pick, prepare(uri)) }
+    later { for ((uri, pick) in chosen) if (pick in picks) land(pick, read(uri)) }
 }
 
 fun AppModel.endPicks(spot: Spot, row: String?) {
@@ -31,6 +32,17 @@ fun AppModel.leaveBox(spot: Spot) {
     for (item in answers[spot.id].orEmpty()) if (item.failed && item.given.isEmpty) throwAway(item, spot)
     endPicks(spot, null)
 }
+
+private suspend fun AppModel.read(uri: Uri): Attached? =
+    try {
+        prepare(uri)
+    } catch (e: CancellationException) {
+        // The app is closing, which says nothing about the picture.
+        throw e
+    } catch (e: RuntimeException) {
+        // The app a picture comes from can deny reading it or fail in its own way: that picture isn't attached, the others still are.
+        null
+    }
 
 private fun AppModel.land(pick: Pick, photo: Attached?) {
     val at = picks.indexOf(pick)
