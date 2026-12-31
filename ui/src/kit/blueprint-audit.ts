@@ -17,7 +17,7 @@ const MOST = 40
 const TALLEST = 44
 const STRAY = 12
 const COMMON = 3
-const STRIPS = ".seg, .rail"
+const STRIPS = ".seg"
 const PROSE = ".md, .msg-text, pre, table, .doc, .bp"
 
 const half = (n: number): number => Math.round(n * 2) / 2
@@ -79,7 +79,7 @@ export function audit(width: number, height: number, columns: readonly number[])
     const stranger = top && top !== el && !el.contains(top) && !top.contains(el) ? top : null
     const pane = scroller(el)
     const over = stranger && !(pane && !pane.contains(stranger)) ? (stranger.closest(ACTS) ?? (pane ? null : stranger)) : null
-    const modal = over?.closest("dialog, [role='dialog'], [aria-modal='true'], .palette, .rail-menu, .v2-scrim")
+    const modal = over?.closest("dialog, [role='dialog'], [aria-modal='true'], .rail-menu, .v2-scrim")
     if (over && over !== el && !over.contains(el) && !el.contains(over) && (!modal || modal.contains(el))) issues.push(at("covered", `${name} is under ${nameOf(over)}`, box))
     if (box.left < -0.5 || box.right > width + 0.5) issues.push(at("outside", `${name} runs outside the window`, box))
     const inline = getComputedStyle(el).display === "inline"
@@ -136,7 +136,7 @@ export function audit(width: number, height: number, columns: readonly number[])
     const first = el.firstChild
     if (first?.nodeType !== Node.TEXT_NODE || !first.textContent?.trim() || el.closest(PROSE) || el.closest(STRIPS) || el.previousElementSibling) continue
     if (!seen(el, width, height)) continue
-    const held = el.closest(`${ACTS}, .av, .chip, .count`)
+    const held = el.closest(`${ACTS}, .av, .chip`)
     if (held && filled(held)) {
       const box = held.getBoundingClientRect()
       if (!starts.some((s) => s.box.left === box.left && s.box.top === box.top)) starts.push({ x: half(box.left), box, name: nameOf(held) })
