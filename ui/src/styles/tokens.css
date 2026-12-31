@@ -173,9 +173,6 @@
   --pop: 0.35s linear(0, 0.073, 0.239, 0.436, 0.626, 0.786, 0.907, 0.99, 1.039, 1.063, 1.068, 1.062, 1.05, 1.037, 1.024, 1.013, 1.005, 1, 0.997, 0.996, 0.995, 0.996, 0.997, 0.998, 1);
 }
 
-:root:not([data-ui="v2"]) {
-}
-
 :root[data-font="inter"] {
   --ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
