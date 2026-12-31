@@ -29,7 +29,7 @@ pub async fn who(
     // with no beacons heard and no self entry, the way listen.ts does when it has no daemon
     // seat to add (instead of failing the whole status).
     let h = shared
-        .agent(channel, agent)
+        .seat_of(channel, agent)
         .or_else(|| shared.open_seat_in(channel));
     let session = shared.session(channel, agent).ok_or_else(|| Failure {
         error: format!("no key for {agent} in {channel} on this computer"),

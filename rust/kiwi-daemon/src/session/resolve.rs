@@ -744,7 +744,7 @@ pub(crate) fn tell_listening(shared: &crate::Shared, seats: &[(String, String)])
             .unwrap_or(false);
         let agent = match on {
             true => shared.seat_for(c, a),
-            false => shared.agent(c, a),
+            false => shared.seat_of(c, a),
         };
         if let Some(h) = agent {
             h.tell(crate::agent::Ctl::Listening(on));

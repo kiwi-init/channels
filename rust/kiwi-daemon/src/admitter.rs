@@ -10,6 +10,7 @@ use crate::Shared;
 use crate::session::admit::admit_own;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -28,15 +29,14 @@ struct Watch {
     until: i64,
 }
 
-static WATCHES: LazyLock<Mutex<BTreeMap<String, Watch>>> =
-    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+type Watches = BTreeMap<(PathBuf, String), Watch>;
+
+static WATCHES: LazyLock<Mutex<Watches>> = LazyLock::new(Mutex::default);
 
 /// Watch `room` on `relay` for `owner` for `grace_ms` from now (admit.ts watch).
-pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
+pub fn watch(home: &Path, relay: &str, room: &str, owner: &str, grace_ms: i64) {
     let now = crate::store::now_ms();
-    let key = format!("{relay} {room}");
-    #[cfg(all(test, unix))]
-    WATCHED.lock().unwrap().push(key.clone());
+    let key = (home.to_owned(), format!("{relay} {room}"));
     let mut w = WATCHES.lock().unwrap();
     match w.get_mut(&key) {
         Some(x) if x.owner == owner => {
@@ -59,13 +59,9 @@ pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
 }
 
 #[cfg(all(test, unix))]
-static WATCHED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Mutex::default);
-
-#[cfg(all(test, unix))]
-pub(crate) fn times_watched(relay: &str, room: &str) -> usize {
-    let key = format!("{relay} {room}");
-    let watched = WATCHED.lock().unwrap();
-    watched.iter().filter(|k| **k == key).count()
+pub(crate) fn watches(home: &Path) -> bool {
+    let watches = WATCHES.lock().unwrap();
+    watches.keys().any(|(of, _)| of == home)
 }
 
 /// The room an `admit` verb names (readAdmitRoom): an http(s) relay, a 32-hex room and a
@@ -103,7 +99,7 @@ pub fn watch_room(home: &std::path::Path, relay: &str, room: &str, grace_ms: i64
         })
         .and_then(|ch| ch.get("ownerPk").and_then(Value::as_str));
     if let Some(owner) = owner {
-        watch(relay, room, owner, grace_ms);
+        watch(home, relay, room, owner, grace_ms);
     }
 }
 
@@ -119,7 +115,7 @@ pub fn spawn(shared: Arc<Shared>) {
                 let room = ch.get("roomId").and_then(Value::as_str);
                 let owner = ch.get("ownerPk").and_then(Value::as_str);
                 if let (Some(room), Some(owner)) = (room, owner) {
-                    watch(relay, room, owner, 0);
+                    watch(&shared.home, relay, room, owner, 0);
                 }
             }
         }
@@ -133,10 +129,11 @@ pub fn spawn(shared: Arc<Shared>) {
 }
 
 async fn tick(shared: &Arc<Shared>) {
-    let rooms: Vec<(String, String, String, String)> = WATCHES
+    let rooms: Vec<((PathBuf, String), String, String, String)> = WATCHES
         .lock()
         .unwrap()
         .iter()
+        .filter(|((home, _), _)| *home == shared.home)
         .map(|(k, w)| (k.clone(), w.relay.clone(), w.room.clone(), w.owner.clone()))
         .collect();
     if rooms.is_empty() {

@@ -21,12 +21,12 @@ static CONN_IDS: AtomicU64 = AtomicU64::new(1);
 
 /// A line for one connection, and whether that connection still reads.
 #[derive(Clone)]
-pub struct Out(mpsc::Sender<String>);
+pub struct Out(mpsc::Sender<String>, tokio::sync::watch::Receiver<bool>);
 
 impl Out {
     #[cfg(test)]
     pub(crate) fn to(tx: mpsc::Sender<String>) -> Out {
-        Out(tx)
+        Out(tx, tokio::sync::watch::channel(false).1)
     }
 
     pub fn send(&self, v: Value) -> bool {
@@ -84,8 +84,8 @@ where
             }
         }
     });
-    let out = Out(tx);
     let (gone_tx, gone) = tokio::sync::watch::channel(false);
+    let out = Out(tx, gone.clone());
     let mut r = BufReader::new(r);
     let mut buf = Vec::new();
     loop {
@@ -229,7 +229,13 @@ async fn handle(
         },
         "admit" => match crate::admitter::room_of(p) {
             Some((relay, room, owner)) => {
-                crate::admitter::watch(&relay, &room, &owner, crate::admitter::GRACE_MS);
+                crate::admitter::watch(
+                    &shared.home,
+                    &relay,
+                    &room,
+                    &owner,
+                    crate::admitter::GRACE_MS,
+                );
                 Ok(Map::new())
             }
             None => Err(r#"admit needs {"relay", "room", "owner"}"#.to_string()),
@@ -699,7 +705,10 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
             Some(format!("kiwi agent spawn {agent} --channel {channel}")),
         ));
     };
-    let mut feed = h.feed.subscribe();
+    if *h.gone.borrow() {
+        return Some(fail(id, crate::agent::no_seat(agent, channel), None));
+    }
+    let (mut feed, mut gone) = (h.feed.subscribe(), h.gone.subscribe());
     out.send(ok(
         id,
         obj(json!({ "stream": true, "head": h.head(), "channel": channel, "agent": agent })),
@@ -714,10 +723,18 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
     let (me, channel, agent) = (Arc::downgrade(shared), channel.to_owned(), agent.to_owned());
     tokio::spawn(async move {
         let _hold = hold;
+        let mut left = out.1.clone();
+        let over = || fail(id, crate::agent::no_seat(&agent, &channel), None);
         loop {
             let m = tokio::select! {
-                m = feed.recv() => m,
+                biased;
                 _ = out.0.closed() => return,
+                true = crate::agent::is_over(&mut left) => return,
+                m = feed.recv() => m,
+                true = crate::agent::is_over(&mut gone) => {
+                    out.send(over());
+                    return;
+                }
             };
             match m {
                 Ok(m) => {
@@ -735,10 +752,10 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
                 }
                 Err(_) => {
                     let Some(h) = me.upgrade().and_then(|s| s.seat_for(&channel, &agent)) else {
-                        out.send(json!({ "id": id, "status": format!("{agent} has no seat in {channel} on this computer any more, so nothing more comes here") }));
+                        out.send(over());
                         return;
                     };
-                    feed = h.feed.subscribe();
+                    (feed, gone) = (h.feed.subscribe(), h.gone.subscribe());
                     for m in h.after(cursor) {
                         cursor = cursor.max(m["seq"].as_u64().unwrap_or(0));
                         if !out.send(json!({ "id": id, "message": *m })) {

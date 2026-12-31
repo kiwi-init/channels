@@ -14,14 +14,15 @@ struct Room {
     read: bool,
     ended: Ends,
     back: BTreeMap<String, Option<i64>>,
+    #[serde(skip)]
+    came_back: BTreeMap<String, Instant>,
 }
-
-type Name = (String, String);
 
 #[derive(Default)]
 pub(crate) struct EndedSeats {
     rooms: Mutex<HashMap<String, Room>>,
-    came_back: Mutex<HashMap<Name, Instant>>,
+    #[cfg(test)]
+    midway: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -50,37 +51,36 @@ impl EndedSeats {
         let Some(began) = reading.began else {
             return;
         };
-        let came_back = held(&self.came_back).clone();
-        let read_since = |name: &str| {
-            let at = came_back.get(&(room.to_owned(), name.to_owned()));
-            at.is_none_or(|at| began > *at)
-        };
+        #[cfg(test)]
+        if let Some(wait) = held(&self.midway).take() {
+            wait();
+        }
         self.change(store, room, |now| {
-            if reading.head < now.head {
+            if now.came_back.values().any(|at| began <= *at) || reading.head < now.head {
                 return;
             }
+            now.came_back.clear();
             now.head = reading.head;
             now.read = true;
-            let waiting = now.back.iter_mut().filter(|(_, line)| line.is_none());
-            waiting
-                .filter(|(name, _)| read_since(name))
-                .for_each(|(_, line)| *line = Some(reading.head));
+            let waiting = now.back.values_mut().filter(|line| line.is_none());
+            waiting.for_each(|line| *line = Some(reading.head));
             now.back.retain(|name, line| {
                 line.is_none_or(|line| reading.ends.get(name).is_some_and(|end| end.seq <= line))
             });
             let ends = reading.ends.iter();
             now.ended = ends
-                .filter(|(name, end)| end.is_sure() && !now.back.contains_key(*name))
+                .filter(|(name, _)| !now.back.contains_key(*name))
                 .map(|(name, end)| (name.clone(), *end))
                 .collect();
         });
     }
 
     pub(crate) fn comes_back(&self, store: &Store, room: &str, name: &str) {
-        held(&self.came_back).insert((room.to_owned(), name.to_owned()), Instant::now());
         self.change(store, room, |now| {
+            now.read = false;
             now.ended.remove(name);
             now.back.insert(name.to_owned(), None);
+            now.came_back.insert(name.to_owned(), Instant::now());
         });
     }
 
@@ -173,6 +173,32 @@ mod tests {
         assert_eq!(ended(&again), None);
         again.learn(&store, ROOM, &reading(15, &[("wren", 14)]));
         assert_eq!(ended(&again), Some(14));
+    }
+
+    #[test]
+    fn a_return_in_the_middle_of_a_reading_throws_the_reading_away() {
+        let (_home, store) = store();
+        let seats = EndedSeats::default();
+        let ended = || seats.end_of(&store, ROOM, "wren").map(|end| end.seq);
+        seats.learn(&store, ROOM, &reading(8, &[("wren", 7)]));
+        let (entered, inside) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        *held(&seats.midway) = Some(Box::new(move || {
+            entered.send(()).unwrap();
+            wait.recv().unwrap();
+        }));
+        let before = reading(9, &[("wren", 7)]);
+        std::thread::scope(|s| {
+            s.spawn(|| seats.learn(&store, ROOM, &before));
+            inside.recv().unwrap();
+            seats.comes_back(&store, ROOM, "wren");
+            go.send(()).unwrap();
+        });
+        assert!(!seats.is_known(&store, ROOM));
+        seats.learn(&store, ROOM, &reading(12, &[("wren", 11)]));
+        assert_eq!((ended(), seats.is_known(&store, ROOM)), (None, true));
+        seats.learn(&store, ROOM, &reading(13, &[("wren", 13)]));
+        assert_eq!(ended(), Some(13));
     }
 
     #[tokio::test(start_paused = true)]

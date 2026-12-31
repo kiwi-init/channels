@@ -31,14 +31,18 @@ pub struct End {
 }
 
 impl End {
-    pub fn is_sure(&self) -> bool {
-        self.joined < self.at - CLOCKS_DIFFER_MS
+    pub fn is_surely_after(&self, moment: i64, now: i64) -> bool {
+        let settled = self.at < now - DOUBT_LASTS_MS;
+        let doubt = if settled { 0 } else { CLOCKS_DIFFER_MS };
+        moment <= self.at - doubt
     }
 }
 
 pub type Ends = BTreeMap<String, End>;
 
 pub const CLOCKS_DIFFER_MS: i64 = 5 * 60_000;
+
+pub const DOUBT_LASTS_MS: i64 = 60 * 60_000;
 
 pub fn all_ended(state: &ChannelState) -> Ends {
     let facts = state.facts.iter();

@@ -254,10 +254,10 @@ impl Shared {
     }
 
     fn tend_once_gone(&self, h: &AgentHandle) {
-        let (me, gone, mut done) = (self.me.clone(), h.gone.clone(), h.done.clone());
+        let (me, mut gone, mut done) = (self.me.clone(), h.gone.subscribe(), h.done.clone());
         tokio::spawn(async move {
             tokio::select! {
-                _ = gone.notified() => {}
+                true = agent::is_over(&mut gone) => {}
                 _ = done.changed() => return,
             }
             if let Some(shared) = me.upgrade() {
@@ -315,12 +315,27 @@ impl Shared {
             .cloned()
     }
 
+    fn room_of(&self, channel: &str) -> Option<String> {
+        let settings = settings::shown(&self.home)?;
+        let ch = hooks::config::channel(&settings.cfg, channel)?;
+        ch.get("roomId")?.as_str().map(str::to_owned)
+    }
+
+    pub(crate) fn seat_of(&self, channel: &str, agent: &str) -> Option<AgentHandle> {
+        self.agent(channel, agent).or_else(|| {
+            let room = self.room_of(channel)?;
+            let agents = self.agents.lock().unwrap();
+            let mut here = agents.iter().filter(|((_, name), _)| name == agent);
+            here.find(|(_, h)| h.sits_in(&room)).map(|(_, h)| h.clone())
+        })
+    }
+
     pub(crate) fn open_seat_in(&self, channel: &str) -> Option<AgentHandle> {
+        let room = self.room_of(channel)?;
         let agents = self.agents.lock().unwrap();
-        let mut here = agents
-            .iter()
-            .filter(|((ch, _), h)| ch == channel && h.state.lock().is_ok_and(|s| s.link == "open"));
-        here.next().map(|(_, h)| h.clone())
+        let mut here = agents.values().filter(|h| h.sits_in(&room));
+        here.find(|h| h.state.lock().is_ok_and(|s| s.link == "open"))
+            .cloned()
     }
 
     pub fn close_seat(&self, alias: &str, agent: &str) {
@@ -485,19 +500,17 @@ impl Shared {
 
     pub(crate) fn seat_for(&self, channel: &str, agent: &str) -> Option<AgentHandle> {
         self.door.ask(channel, agent);
-        self.agent(channel, agent).or_else(|| {
+        self.seat_of(channel, agent).or_else(|| {
             (!self.stopping() && self.rests(channel, agent)).then(|| self.sync_seats())?;
-            self.agent(channel, agent)
+            self.seat_of(channel, agent)
         })
     }
 
     pub(crate) fn rests(&self, channel: &str, agent: &str) -> bool {
-        self.agent(channel, agent).is_none()
-            && settings::shown(&self.home).is_some_and(|settings| {
-                let ch = hooks::config::channel(&settings.cfg, channel);
-                let room = ch.and_then(|c| c.get("roomId")).and_then(Value::as_str);
-                room.is_some_and(|room| self.ended.end_of(&self.store, room, agent).is_some())
-            })
+        self.seat_of(channel, agent).is_none()
+            && self
+                .room_of(channel)
+                .is_some_and(|room| self.ended.end_of(&self.store, &room, agent).is_some())
     }
 
     fn close_ended_seats(&self, places: &[Place]) {
@@ -545,6 +558,16 @@ impl Shared {
             return Vec::new();
         };
         let awake = Awake::of(self);
+        let now = store::now_ms();
+        let mut records: std::collections::HashMap<(String, String), Vec<&Value>> =
+            Default::default();
+        seat_wake::all_records(&settings.cfg)
+            .for_each(|(seat, record)| records.entry(seat).or_default().push(record));
+        let is_back = |alias: &str, name: &str, end: &kiwi_core::finished::End| {
+            let known = records.get(&(alias.to_owned(), name.to_owned()));
+            let mut known = known.into_iter().flatten();
+            known.any(|record| seat_wake::is_back(record, end, now))
+        };
         let mut places: Vec<Place> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (alias, c) in channels {
@@ -595,12 +618,10 @@ impl Shared {
                     let runs_here = |h: &AgentHandle| h.spec.harness != "none" || h.spec.headless;
                     let names = channels.iter().filter(|(_, c)| c["roomId"] == room);
                     !hosted.as_ref().is_some_and(runs_here)
-                        && !names.into_iter().any(|(alias, _)| {
-                            awake.has(alias, name)
-                                || settings
-                                    .record(alias, name)
-                                    .is_some_and(|r| seat_wake::is_back(r, end.at))
-                        })
+                        && end.is_surely_after(end.joined, now)
+                        && !names
+                            .into_iter()
+                            .any(|(alias, _)| awake.has(alias, name) || is_back(alias, name, &end))
                 });
                 places.push(Place {
                     alias,
@@ -677,7 +698,7 @@ impl Place {
     }
 
     fn is_let_in(&self) -> bool {
-        self.link() != Some("gone")
+        self.hosted.as_ref().is_none_or(|h| !*h.gone.borrow())
     }
 }
 

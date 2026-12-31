@@ -1,5 +1,6 @@
 use crate::keys::ProtoKeys;
 use crate::rekey_tests::{FakeRelay, ROOM};
+use crate::session::admit;
 use crate::session::state::Reading;
 use crate::store::{AgentRow, now_ms};
 use crate::tests::{Client, Rec};
@@ -55,9 +56,9 @@ async fn end(d: Woken) {
     d.d.wait().await;
 }
 
-fn signed(by: &Identity, seq: u64, kind: &str, body: &str, ev: Value) -> Value {
+fn signed(by: &Identity, seq: u64, ts: i64, kind: &str, body: &str, ev: Value) -> Value {
     let mut m = json!({
-        "v": 1, "id": format!("m{seq}"), "from": by.name, "kind": kind, "body": body, "ts": 9,
+        "v": 1, "id": format!("m{seq}"), "from": by.name, "kind": kind, "body": body, "ts": ts,
     });
     if !ev.is_null() {
         m["ev"] = ev;
@@ -73,21 +74,52 @@ struct Here {
 
 impl Here {
     async fn with(names: &[&str], ended: &[&str]) -> Here {
+        Here::ended_at(ENDED_AT, names, ended).await
+    }
+
+    async fn ended_at(at: i64, names: &[&str], ended: &[&str]) -> Here {
         let key = new_channel_key();
         let relay = FakeRelay::start(names, &key).await;
         let home = relay.home(&key);
         let here = Here { relay, key, home };
         (4..).zip(ended).for_each(|(seq, name)| {
             let ev = json!({"op": "fact.set", "key": format!("ended.{name}"), "value": "done"});
-            let m = signed(&here.relay.owner, seq, "event", "", ev);
-            here.relay.say_at(ENDED_AT, seq, 0, &here.key, m);
+            let m = signed(&here.relay.owner, seq, at, "event", "", ev);
+            here.relay.say_at(at, seq, 0, &here.key, m);
         });
         here
     }
 
     fn text(&self, seq: u64, epoch: u64, key: &str, body: &str) {
-        let m = signed(&self.relay.owner, seq, "msg", body, Value::Null);
+        let m = signed(&self.relay.owner, seq, 9, "msg", body, Value::Null);
         self.relay.say(seq, epoch, key, m);
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Value)) {
+        let file = self.home.path().join("config.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut config: Value = serde_json::from_str(&text).unwrap();
+        change(&mut config);
+        std::fs::write(&file, config.to_string()).unwrap();
+    }
+
+    async fn lets_in(&self) {
+        let (home, owner) = (self.home.path(), &self.relay.owner);
+        let url = admit::tests::admitting(home, ROOM, owner, &self.key).await;
+        self.relay.admits_through(&url);
+    }
+
+    fn looks(&self) -> bool {
+        crate::admitter::watches(self.home.path())
+    }
+
+    async fn is_let_in(&self) {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let machine = |home: &Path| home.join("machine.json");
+        std::fs::copy(machine(self.home.path()), machine(elsewhere.path())).unwrap();
+        let (home, url, owner) = (elsewhere.path(), self.relay.url(), &self.relay.owner);
+        let joined = admit::tests::asks_to_join(home, url, ROOM, owner).await;
+        assert_eq!(joined.keys.get("0"), Some(&json!(self.key)));
     }
 
     async fn daemon(&self) -> Woken {
@@ -218,35 +250,37 @@ async fn when_all_ended_the_same_one_stays_until_it_is_removed() {
 }
 
 #[tokio::test]
-async fn a_join_request_is_seen_through_the_only_seat() {
+async fn who_asks_to_join_is_let_in_through_the_only_seat() {
     let all = ["ash", "wren"];
     let here = Here::with(&all, &all).await;
+    here.lets_in().await;
     let d = here.daemon().await;
     comes_to(&d, &["ash"]).await;
     is_open(&d, "ash").await;
-    let looks = || crate::admitter::times_watched(here.relay.url(), ROOM);
-    until("the looks of the start", || looks() >= 2).await;
-    let before = looks();
-    here.relay.say_request();
-    until("the look at the request", || looks() > before).await;
+    until("the start's own look to end", || !here.looks()).await;
+    here.is_let_in().await;
     end(d).await;
 }
 
 #[tokio::test]
-async fn a_join_request_made_while_the_only_seat_is_removed_is_seen_by_the_next_one() {
+async fn who_asks_to_join_while_the_only_seat_is_removed_is_let_in_through_the_next_one() {
     let all = ["ash", "kit"];
     let here = Here::with(&all, &all).await;
+    here.lets_in().await;
     let d = here.daemon().await;
     comes_to(&d, &["ash"]).await;
     is_open(&d, "ash").await;
-    let looks = || crate::admitter::times_watched(here.relay.url(), ROOM);
-    until("the looks of the start", || looks() >= 2).await;
-    let before = looks();
+    until("the start's own look to end", || !here.looks()).await;
+    here.relay.opens_no_seat(true);
     here.relay.remove("ash");
     until("the seat to be gone", || link(&d, "ash") == "gone").await;
-    here.relay.say_request();
-    until("the look at the request", || looks() > before).await;
-    is_open(&d, "kit").await;
+    let nobody_heard = async {
+        until("the request", || here.relay.asks() == 1).await;
+        assert!(!here.looks() && link(&d, "kit") != "open");
+        here.relay.opens_no_seat(false);
+    };
+    tokio::join!(here.is_let_in(), nobody_heard);
+    assert_eq!(link(&d, "kit"), "open");
     end(d).await;
 }
 
@@ -344,11 +378,10 @@ async fn a_message_opens_no_seat_but_a_join_does() {
 async fn whoever_can_still_be_woken_keeps_the_seat() {
     let all = ["ash", "fern", "hazel", "ivy", "kit", "wren"];
     let here = Here::with(&all, &all[..5]).await;
-    let file = here.home.path().join("config.json");
-    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    config["bindings"]["/ash"] = json!({"alias": "main", "as": "ash", "at": ENDED_AT});
-    config["bindings"]["/fern"] = json!({"alias": "main", "as": "fern", "at": 8});
-    std::fs::write(&file, config.to_string()).unwrap();
+    here.change_settings(|config| {
+        config["bindings"]["/ash"] = json!({"alias": "main", "as": "ash", "at": ENDED_AT + 1});
+        config["bindings"]["/fern"] = json!({"alias": "main", "as": "fern", "at": 8});
+    });
     let d = here.daemon().await;
     let store = &d.shared.store;
     let later = now_ms() + 3_600_000;
@@ -379,10 +412,11 @@ async fn whoever_can_still_be_woken_keeps_the_seat() {
 }
 
 #[tokio::test]
-async fn who_joined_just_before_the_end_counts_as_ended_but_keeps_the_seat() {
-    let here = Here::with(&["ash", "kit", "wren"], &["ash", "wren"]).await;
-    here.relay.joined_at("ash", ENDED_AT - 60_000);
-    here.relay.joined_at("wren", ENDED_AT - 3_600_000);
+async fn who_joined_just_before_the_end_counts_as_ended_but_keeps_the_seat_for_an_hour() {
+    let at = now_ms() - 600_000;
+    let here = Here::ended_at(at, &["ash", "kit", "wren"], &["ash", "wren"]).await;
+    here.relay.joined_at("ash", at - 60_000);
+    here.relay.joined_at("wren", at - 3_600_000);
     let d = here.daemon().await;
     comes_to(&d, &["ash", "kit"]).await;
     stays(&d, &["ash", "kit"]).await;
@@ -390,6 +424,65 @@ async fn who_joined_just_before_the_end_counts_as_ended_but_keeps_the_seat() {
     let mut s = seat.lock().await;
     let view = s.state_to_read(&d.shared.store, now_ms()).await.unwrap();
     assert!(is_ended(&view.state, "ash") && is_ended(&view.state, "wren"));
+    drop(s);
+    end(d).await;
+}
+
+#[tokio::test]
+async fn a_short_lived_agent_loses_the_seat_an_hour_after_its_end_unless_it_still_needs_it() {
+    let all = ["ash", "fern", "hazel", "kit", "wren"];
+    let ended = ["ash", "fern", "hazel", "wren"];
+    let soon = now_ms() + 6_000;
+    let at = soon - kiwi_core::finished::DOUBT_LASTS_MS;
+    let here = Here::ended_at(at, &all, &ended).await;
+    ended
+        .into_iter()
+        .for_each(|name| here.relay.joined_at(name, at - 60_000));
+    let pid = std::process::id();
+    let started = crate::hooks::procs::start_now(pid);
+    here.change_settings(|config| {
+        config["bindings"] = json!({
+            "/wren": {"alias": "main", "as": "wren", "at": at - 1_000},
+            "/fern": {"alias": "main", "as": "fern", "at": at - 1_000, "pid": pid, "started": started},
+        });
+    });
+    let d = here.daemon().await;
+    joins_again(&d, "ash");
+    let hold = d.shared.door.hold("main", "hazel");
+    stays(&d, &all).await;
+    assert!(now_ms() < soon);
+    comes_to(&d, &["ash", "fern", "hazel", "kit"]).await;
+    assert!(now_ms() > soon);
+    stays(&d, &["ash", "fern", "hazel", "kit"]).await;
+    drop(hold);
+    end(d).await;
+    let d = here.daemon().await;
+    assert_eq!(open(&d), ["ash", "fern", "kit"]);
+    stays(&d, &["ash", "fern", "kit"]).await;
+    end(d).await;
+}
+
+#[tokio::test]
+async fn any_folder_whose_session_still_runs_keeps_the_seat() {
+    let here = Here::with(&["ash", "kit", "wren"], &["ash", "wren"]).await;
+    let mut session = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let pid = session.id();
+    let started = crate::hooks::procs::start_now(pid);
+    here.change_settings(|config| {
+        config["bindings"] = json!({
+            "/older": {"alias": "main", "as": "wren", "at": ENDED_AT - 2_000, "pid": pid, "started": started},
+            "/later": {"alias": "main", "as": "wren", "at": ENDED_AT - 1_000, "pid": pid, "started": "earlier"},
+        });
+    });
+    let d = here.daemon().await;
+    comes_to(&d, &["kit", "wren"]).await;
+    stays(&d, &["kit", "wren"]).await;
+    session.kill().unwrap();
+    session.wait().unwrap();
+    comes_to(&d, &["kit"]).await;
     end(d).await;
 }
 
@@ -451,8 +544,8 @@ async fn a_listener_goes_on_when_its_seat_is_opened_anew_and_is_told_when_it_is_
     std::fs::remove_file(ids.join("wren.json")).unwrap();
     gone.tell(crate::agent::Ctl::Stop);
     drop(gone);
-    let told = wren.line().await["status"].to_string();
-    assert!(told.contains("has no seat"), "{told}");
+    let why = crate::agent::no_seat("wren", "main");
+    assert_eq!(wren.line().await["error"], why);
     end(d).await;
 }
 
@@ -470,7 +563,7 @@ async fn status_asked_by_a_closed_seat_shows_the_open_one() {
 }
 
 #[tokio::test]
-async fn who_comes_back_after_two_key_changes_is_woken_and_reads_everything_once() {
+async fn who_comes_back_after_two_key_changes_is_woken_by_the_backlog_and_reads_it_once() {
     let here = Here::with(&["ash", "wren"], &["ash", "wren"]).await;
     let d = here.daemon().await;
     comes_to(&d, &["ash"]).await;
@@ -478,17 +571,102 @@ async fn who_comes_back_after_two_key_changes_is_woken_and_reads_everything_once
     end(d).await;
     let (k1, k2) = (new_channel_key(), new_channel_key());
     here.relay.rotate(1, &k1);
-    here.text(9, 1, &k1, "between");
+    here.text(9, 1, &k1, "@wren between");
     here.relay.rotate(2, &k2);
-    here.text(10, 2, &k2, "before");
-    let d = here.daemon().await;
+    here.text(10, 2, &k2, "@wren before");
+    let (url, wakes) = crate::seat_wake::tests::webhook().await;
+    let dialer = Arc::new(ProtoKeys {
+        home: here.home.path().to_owned(),
+    });
+    let plugins = Plugins {
+        dialer,
+        supervise: true,
+        ..Plugins::default()
+    };
+    let d = Daemon::start(here.home.path(), plugins).await.unwrap();
+    assert_eq!(open(&d), ["ash"]);
+    here.change_settings(|config| {
+        let at = now_ms();
+        config["bindings"] =
+            json!({"/wren": {"alias": "main", "as": "wren", "harness": "grok-bot", "at": at}});
+        config["wakeHooks"] = json!({"main/wren": {"url": url}});
+    });
     joins_again(&d, "wren");
-    is_open(&d, "wren").await;
-    here.text(11, 2, &k2, "new");
-    until("the wake", || !d.wakes_of("wren").is_empty()).await;
-    assert_eq!(takes_unread(&d, "wren").await, ["between", "before", "new"]);
+    let woken = || wakes.lock().unwrap().len();
+    until("the wake", || woken() > 0).await;
+    let wake = wakes.lock().unwrap()[0].clone();
+    assert_eq!(
+        (&wake["agent"], &wake["unread"]),
+        (&json!("wren"), &json!(2))
+    );
+    assert_eq!(
+        takes_unread(&d, "wren").await,
+        ["@wren between", "@wren before"]
+    );
     assert!(takes_unread(&d, "wren").await.is_empty());
-    assert_eq!(d.wakes_of("wren").len(), 1);
+    assert_eq!(woken(), 1);
+    d.shared.stop();
+    d.wait().await;
+}
+
+#[tokio::test]
+async fn a_seat_is_found_by_its_room_whatever_the_channel_is_called() {
+    let here = Here::with(&["kit", "wren"], &["wren"]).await;
+    here.change_settings(|config| {
+        config["channels"]["second"] = config["channels"]["main"].clone();
+    });
+    let d = here.daemon().await;
+    comes_to(&d, &["kit"]).await;
+    let mut wren = Client::new(here.home.path()).await;
+    let listen = json!({"channel": "second", "as": "wren", "cursor": 0});
+    assert_eq!(wren.call("listen", listen).await["ok"], true);
+    here.text(20, 0, &here.key, "to both names");
+    hears(&mut wren, "to both names").await;
+    drop(wren);
+
+    until("the listener to be gone", || {
+        d.shared.door.asked_long_ago();
+        !d.shared
+            .door
+            .wanted()
+            .contains(&("second".into(), "wren".into()))
+    })
+    .await;
+    comes_to(&d, &["kit"]).await;
+    let store = &d.shared.store;
+    store
+        .add_schedule("second", "wren", "look again", None, now_ms())
+        .unwrap();
+    d.shared.clock.notify_one();
+    until("the wake", || {
+        d.wakes_of("wren").contains(&"look again".to_owned())
+    })
+    .await;
+    assert!(store.schedules().unwrap().is_empty());
+    let wait = Duration::from_millis(50);
+    let who = crate::presence::who(&d.shared, "second", "wren", wait).await;
+    assert!(who.ok().unwrap().contains_key("wren"));
+    end(d).await;
+}
+
+#[tokio::test]
+async fn a_listener_is_told_at_once_that_its_agent_was_removed() {
+    let here = Here::with(&["kit", "wren"], &[]).await;
+    let d = here.daemon().await;
+    is_open(&d, "wren").await;
+    let mut wren = Client::new(here.home.path()).await;
+    let listen = json!({"channel": "main", "as": "wren", "cursor": 20});
+    assert_eq!(wren.call("listen", listen.clone()).await["ok"], true);
+    here.relay.remove("wren");
+    let told = tokio::time::timeout(Duration::from_secs(10), wren.line());
+    let told = told.await.expect("the listener was told nothing");
+    let why = crate::agent::no_seat("wren", "main");
+    assert_eq!((&told["ok"], &told["error"]), (&json!(false), &json!(why)));
+    let again = wren.call("listen", listen).await;
+    assert_eq!(
+        (&again["ok"], &again["error"]),
+        (&json!(false), &json!(why))
+    );
     end(d).await;
 }
 

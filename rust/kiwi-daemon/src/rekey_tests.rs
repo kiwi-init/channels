@@ -39,6 +39,9 @@ struct Room {
     sockets: usize,
     no_mux: bool,
     away: bool,
+    shut: bool,
+    admits: Option<String>,
+    asks: usize,
     joined: BTreeMap<String, i64>,
 }
 
@@ -49,6 +52,15 @@ pub(crate) struct FakeRelay {
     room: Mutex<Room>,
     frames: broadcast::Sender<String>,
     kicked: broadcast::Sender<String>,
+}
+
+fn for_admission(head: &str) -> bool {
+    let line = head.lines().next().unwrap_or_default();
+    let of = |path: &str| line.contains(&format!("/v1/rooms/{ROOM}{path}"));
+    of("/requests")
+        || of("/delegation")
+        || of("/info")
+        || line.starts_with("POST ") && of("/members")
 }
 
 impl FakeRelay {
@@ -92,6 +104,16 @@ impl FakeRelay {
             }
         }
         let head = String::from_utf8_lossy(&buf[..n]).to_string();
+        let admits = self.room.lock().unwrap().admits.clone();
+        if let Some(admits) = admits.filter(|_| for_admission(&head)) {
+            let mut there = TcpStream::connect(admits).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut s, &mut there).await;
+            if head.starts_with(&format!("POST /v1/rooms/{ROOM}/requests?")) {
+                self.room.lock().unwrap().asks += 1;
+                let _ = self.frames.send(json!({"t": "request"}).to_string());
+            }
+            return;
+        }
         if head.starts_with("GET /v1/mux ") {
             if !self.room.lock().unwrap().no_mux {
                 return self.mux(s).await;
@@ -184,8 +206,17 @@ impl FakeRelay {
         self.room.lock().unwrap().joined.insert(name.into(), at);
     }
 
-    pub(crate) fn say_request(&self) {
-        let _ = self.frames.send(json!({"t": "request"}).to_string());
+    pub(crate) fn admits_through(&self, url: &str) {
+        let at = url.strip_prefix("http://").unwrap().to_owned();
+        self.room.lock().unwrap().admits = Some(at);
+    }
+
+    pub(crate) fn opens_no_seat(&self, shut: bool) {
+        self.room.lock().unwrap().shut = shut;
+    }
+
+    pub(crate) fn asks(&self) -> usize {
+        self.room.lock().unwrap().asks
     }
 
     fn messages(&self, head: &str) -> String {
@@ -359,6 +390,9 @@ impl FakeRelay {
                     let v: Value = serde_json::from_str(&t).unwrap();
                     match v["t"].as_str() {
                         Some("open") => {
+                            while self.room.lock().unwrap().shut {
+                                tokio::time::sleep(Duration::from_millis(5)).await;
+                            }
                             let (ch, query) = (v["ch"].as_u64().unwrap(), v["query"].as_str().unwrap());
                             let me = self.member(v["auth"].as_str().unwrap(), &format!("/ws?{query}"));
                             open.insert(ch, me.name.clone());
