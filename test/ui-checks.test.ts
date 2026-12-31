@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { asCommands, ELSEWHERE, PARTS, scriptOf } from "../scripts/ui-checks.ts";
+import { asCommands, ELSEWHERE, partNamed, PARTS, scriptOf } from "../scripts/ui-checks.ts";
 
 const root = join(import.meta.dir, "..");
 const checks = Object.values(PARTS).flatMap((part) => [...part.checks]);
@@ -28,6 +28,25 @@ describe("the lists of UI checks that CI runs", () => {
     expect(run.toSorted()).toEqual(Object.keys(PARTS).toSorted());
     const named = [...listed].filter((script) => new RegExp(`\\bbun scripts/${script.replaceAll(".", "\\.")}(?:\\s|$)`, "m").test(ci));
     expect(named).toEqual(["ui-doc-still.ts"]);
+  });
+
+  test("a part without checks and a part that isn't there are refused by name", () => {
+    expect(() => partNamed("ui-a", { "ui-a": { atOnce: 2, checks: [] } })).toThrow('the part "ui-a" lists no checks');
+    expect(() => partNamed("ui-z")).toThrow('there is no part "ui-z"');
+    for (const name of Object.keys(PARTS)) expect(partNamed(name).checks.length).toBeGreaterThan(0);
+  });
+
+  test("a check that never ends can be found in the log: each one says when it starts", async () => {
+    const run = Bun.spawn(["bun", "scripts/ci-parallel.ts", "-j", "2"], { cwd: root, stdin: new Blob(["echo quick\nsleep 20"]), stdout: "pipe", stderr: "ignore" });
+    let log = "";
+    for await (const some of run.stdout) {
+      log += new TextDecoder().decode(some);
+      if (log.includes("✓") && log.includes("started sleep 20")) break;
+    }
+    run.kill();
+    expect(log).toContain("started echo quick\n");
+    expect(log).toContain("started sleep 20\n");
+    expect(log).not.toContain("] sleep 20");
   });
 
   test("a list is handed on one command a line, as it stands", () => {

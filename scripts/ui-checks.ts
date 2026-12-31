@@ -149,16 +149,21 @@ export const scriptOf = (check: string): string => check.split(" ", 1)[0] ?? "";
 
 export const asCommands = (part: Part): string => part.checks.map((check) => `bun scripts/${check}`).join("\n");
 
-const isPart = (name: string | undefined): name is keyof typeof PARTS => name !== undefined && Object.hasOwn(PARTS, name);
+export function partNamed(name: string, parts: Readonly<Record<string, Part>> = PARTS): Part {
+  const part = Object.hasOwn(parts, name) ? parts[name] : undefined;
+  if (!part) throw new Error(`there is no part "${name}": ${Object.keys(parts).join(", ")}`);
+  if (!part.checks.length) throw new Error(`the part "${name}" lists no checks`);
+  return part;
+}
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const name = args[args.indexOf("--part") + 1];
-  if (!args.includes("--part") || !isPart(name)) {
+  const name = args.includes("--part") ? args[args.indexOf("--part") + 1] : undefined;
+  if (name === undefined) {
     console.error(`usage: bun scripts/ui-checks.ts --part ${Object.keys(PARTS).join("|")} [--list]`);
     process.exit(2);
   }
-  const part: Part = PARTS[name];
+  const part = partNamed(name);
   if (args.includes("--list")) {
     console.log(asCommands(part));
     process.exit(0);
