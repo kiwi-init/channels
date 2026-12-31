@@ -104,6 +104,7 @@
     <string name="recent">최근</string>
     <string name="reconnecting">다시 연결 중…</string>
     <string name="relay">릴레이</string>
+    <string name="loading_photo">사진 불러오는 중</string>
     <string name="remove">제거</string>
     <string name="removed_by">%1$s이(가) 내 기기에서 이 휴대폰을 제거해서 키와 채널을 삭제했습니다. 다시 추가하려면 로그인하세요.</string>
     <string name="reply">답장</string>
@@ -183,6 +184,9 @@
     <string name="your_answer">내 답변</string>
     <plurals name="n_asked_to_join">
         <item quantity="other">내 계정으로 채널 %d개에 참여를 요청했습니다. 내가 소유한 채널은 컴퓨터에서 Channels가 열려 있는 동안 이 휴대폰의 입장을 허용합니다.</item>
+    </plurals>
+    <plurals name="n_photos_not_added">
+        <item quantity="other">사진 %d장을 추가하지 못했습니다</item>
     </plurals>
     <plurals name="n_in_review">
         <item quantity="other">리뷰 중 %d개</item>

@@ -45,16 +45,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +60,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -83,6 +80,12 @@ import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.PickState
+import com.kiwiinit.channels.model.chosen
+import com.kiwiinit.channels.model.endPicks
+import com.kiwiinit.channels.model.leaveBox
+import com.kiwiinit.channels.model.openPicker
+import com.kiwiinit.channels.model.picksIn
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Buzz
 import com.kiwiinit.channels.model.dmWith
@@ -95,23 +98,11 @@ import com.kiwiinit.channels.model.reasonKey
 import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.stillLoading
 import com.kiwiinit.channels.model.taskLabel
-import com.kiwiinit.channels.engine.wire
 import com.kiwiinit.channels.theme.Tone
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.kiwiinit.channels.R
-
-@Serializable
-private data class Picking(val place: String, val seq: Int?, val row: String?) {
-    companion object {
-        val saver: Saver<Picking?, String> = Saver(
-            save = { it?.let { from -> wire.encodeToString(serializer(), from) } },
-            restore = { wire.decodeFromString(serializer(), it) },
-        )
-    }
-}
 
 private val mentioning = Regex("""(?:^|\s)@([^\s@]*)$""")
 
@@ -133,10 +124,7 @@ fun Dock(
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     var value by remember { mutableStateOf(TextFieldValue("")) }
-    val box = remember(spot) { mutableStateOf<List<Attached>>(emptyList()) }
-    var attached by box
-    var picking by rememberSaveable(stateSaver = Picking.saver) { mutableStateOf<Picking?>(null) }
-    val asking by rememberUpdatedState(answering?.seq)
+    val attached = model.draft(spot).attached
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var heldFor by remember(spot) { mutableStateOf<Int?>(null) }
@@ -155,6 +143,9 @@ fun Dock(
         else -> value
     }
     val photos = given?.attached ?: attached
+    val picks = if (sendingBack == null) model.picksIn(spot, answering?.seq, given?.id) else emptyList()
+    val loadingPhotos = picks.filter { it.state == PickState.Loading }
+    val unread = picks.count { it.state == PickState.Failed }
 
     fun type(now: TextFieldValue) {
         if (given != null) {
@@ -164,7 +155,9 @@ fun Dock(
             return
         }
         if (sendingBack == null) {
+            val cleared = value.text.isNotBlank() && now.text.isBlank() && attached.isEmpty()
             value = now
+            if (cleared) model.endPicks(spot, null)
             return
         }
         reasoning = now
@@ -173,34 +166,24 @@ fun Dock(
     }
 
     fun takeOut(photo: Attached) {
-        if (given == null) attached = attached.filter { it.id != photo.id } else model.rewrite(given, spot) { it.copy(attached = it.attached.filter { a -> a.id != photo.id }) }
-    }
-
-    suspend fun land(photo: Attached, from: Picking, at: Spot, into: MutableState<List<Attached>>) {
-        val open = from.place == at.id
-        if (from.seq == null) {
-            if (open) into.value += photo
+        if (given != null) {
+            model.rewrite(given, spot) { it.copy(attached = it.attached.filter { a -> a.id != photo.id }) }
             return
         }
-        var row = from.row
-        val kept = snapshotFlow { model.answers[from.place].orEmpty().find { it.answer?.ask?.seq == from.seq } }.first {
-            if (it != null && row == null) row = it.id
-            it == null || it.failed
-        }
-        when {
-            kept != null && kept.id == row -> model.rewrite(kept, Spot(from.place.substringBefore('|'), from.place.substringAfter('|'))) { it.copy(attached = it.attached + photo) }
-            row == null && open && asking == from.seq -> into.value += photo
-        }
+        val draft = model.draft(spot)
+        val left = draft.attached.filter { it.id != photo.id }
+        model.keep(draft.copy(attached = left), spot)
+        if (left.isEmpty() && value.text.isBlank()) model.endPicks(spot, null)
     }
 
     DisposableEffect(spot) {
         val kept = model.draft(spot)
         value = TextFieldValue(kept.text, TextRange(kept.text.length))
-        attached = kept.attached
         error = null
         onDispose {
-            model.keep(Draft(value.text, attached), spot)
+            model.keep(Draft(value.text, model.draft(spot).attached), spot)
             model.saveRefused(spot)
+            model.leaveBox(spot)
         }
     }
     val seq = answering?.seq
@@ -215,11 +198,7 @@ fun Dock(
     }
     val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
-        val from = picking
-        picking = null
-        if (from != null) model.later { for (uri in uris) model.prepare(uri)?.let { land(it, from, spot, box) } }
-    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { model.chosen(it) }
 
     val hasText = typed.text.isNotBlank()
     val deciding = answering != null || sendingBack != null
@@ -227,7 +206,8 @@ fun Dock(
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
     val loading = room.stillLoading(spot.place) || room.stillLoading(asked?.place ?: spot.place)
     val busy = sending || locked
-    val canSend = !busy && !loading && room.connection == Connection.Live && (hasText || (!deciding && photos.isNotEmpty()))
+    val ready = !busy && !loading && room.connection == Connection.Live && (hasText || (!deciding && (photos.isNotEmpty() || loadingPhotos.isNotEmpty())))
+    val canSend = ready && loadingPhotos.isEmpty()
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val readByAll = asked != null && (asked.readByAll || (person?.isPerson == true && here?.membersOnly != true))
     val mention = if (locked) null else mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
@@ -258,8 +238,9 @@ fun Dock(
         if (!canSend) return
         if (answering == null && sendingBack == null) {
             model.post(spot, text, replyTo?.seq, attached)
+            model.endPicks(spot, null)
             value = TextFieldValue("")
-            attached = emptyList()
+            model.keep(Draft(), spot)
             clearReply()
             error = null
             view.buzz(Buzz.Tap)
@@ -271,9 +252,10 @@ fun Dock(
         val ask = asked
         if (sendingBack == null && ask != null) {
             model.answer(spot, ask, Draft(typed.text, photos), readByAll)
+            model.endPicks(spot, given?.id)
             if (refused == null) {
                 value = TextFieldValue("")
-                attached = emptyList()
+                model.keep(Draft(), spot)
             }
             heldFor = ask.seq
             clearReply()
@@ -311,6 +293,9 @@ fun Dock(
         trouble?.let {
             Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
         }
+        if (unread > 0) {
+            Text(pluralStringResource(R.plurals.n_photos_not_added, unread, unread), style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
+        }
         if (mentionable.isNotEmpty()) Mentions(mentionable) { complete(it) }
         if (sendingBack != null) {
             Bar(
@@ -335,7 +320,7 @@ fun Dock(
             if (sendingBack == null) {
                 FilledTonalIconButton(
                     onClick = {
-                        picking = Picking(spot.id, seq, given?.id)
+                        model.openPicker(spot, seq, given?.id)
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     enabled = !locked,
@@ -347,21 +332,18 @@ fun Dock(
             Column(
                 Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                if (photos.isNotEmpty() && sendingBack == null) {
+                if ((photos.isNotEmpty() || loadingPhotos.isNotEmpty()) && sendingBack == null) {
                     LazyRow(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(photos, key = { it.id }) { a ->
-                            Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
+                            Slot(remove = if (locked) null else ({ takeOut(a) })) {
                                 Image(a.image, contentDescription = stringResource(R.string.attached_photo), contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp))
-                                if (!locked) Box(
-                                    Modifier.align(Alignment.TopEnd)
-                                        .padding(3.dp)
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { takeOut(a) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.remove), tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        items(loadingPhotos, key = { it.id }) { pick ->
+                            val name = stringResource(R.string.loading_photo)
+                            Slot(remove = { model.picks.remove(pick) }) {
+                                Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest).semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 }
                             }
                         }
@@ -384,7 +366,7 @@ fun Dock(
                             }
                         },
                     )
-                    AnimatedVisibility(visible = canSend || busy, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                    AnimatedVisibility(visible = ready || busy, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                         FilledIconButton(
                             onClick = { send() },
                             enabled = canSend,
@@ -400,6 +382,24 @@ fun Dock(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Slot(remove: (() -> Unit)?, content: @Composable () -> Unit) {
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
+        content()
+        if (remove != null) Box(
+            Modifier.align(Alignment.TopEnd)
+                .padding(3.dp)
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable { remove() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.remove), tint = Color.White, modifier = Modifier.size(16.dp))
         }
     }
 }

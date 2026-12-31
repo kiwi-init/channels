@@ -104,6 +104,7 @@
     <string name="recent">Recent</string>
     <string name="reconnecting">Reconnecting…</string>
     <string name="relay">Relay</string>
+    <string name="loading_photo">Loading photo</string>
     <string name="remove">Remove</string>
     <string name="removed_by">This phone was removed from your devices by %1$s, so it deleted its keys and channels. Sign in to add it again.</string>
     <string name="reply">Reply</string>
@@ -184,6 +185,10 @@
     <plurals name="n_asked_to_join">
         <item quantity="one">Asked to join %d channel as you. Channels you own let this phone in while Channels is open on your computer.</item>
         <item quantity="other">Asked to join %d channels as you. Channels you own let this phone in while Channels is open on your computer.</item>
+    </plurals>
+    <plurals name="n_photos_not_added">
+        <item quantity="one">%d photo couldn\'t be added</item>
+        <item quantity="other">%d photos couldn\'t be added</item>
     </plurals>
     <plurals name="n_in_review">
         <item quantity="one">%d in review</item>

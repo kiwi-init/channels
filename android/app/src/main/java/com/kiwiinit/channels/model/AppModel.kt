@@ -187,6 +187,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
     val answers = mutableStateMapOf<String, List<Pending>>()
+    val picks = mutableStateListOf<Pick>()
     private var resting: Job? = null
     var prepare: suspend (Uri) -> Attached? = { shrink(app, it) }
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
@@ -226,6 +227,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         val kept = unsent.claim(account) ?: return
         pending.clear()
         answers.clear()
+        picks.clear()
         for ((id, items) in kept) {
             val (given, lines) = items.partition { it.answer != null }
             if (lines.isNotEmpty()) pending[id] = lines
@@ -324,7 +326,10 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 settle(room.code)
                 if (room.connection == Connection.Live) pullOnce(room.code)
             }
-            is Push.Gone -> rooms.remove(push.code)
+            is Push.Gone -> {
+                rooms.remove(push.code)
+                picks.removeAll { it.spot.code == push.code }
+            }
             is Push.Left -> left(push.code)
             is Push.Log, is Push.Fetch -> Unit
             is Push.TwoLists -> twoLists = push.on
@@ -339,6 +344,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         unsent.leave(code)
         for (id in pending.keys.toList()) if (id.startsWith("$code|")) pending.remove(id)
         for (id in answers.keys.toList()) if (id.startsWith("$code|")) answers.remove(id)
+        picks.removeAll { it.spot.code == code }
     }
 
     fun fresh(room: RoomView, key: String): Boolean {
@@ -562,10 +568,16 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     fun rewrite(item: Pending, spot: Spot, change: (Pending) -> Pending) {
         val before = answers[spot.id].orEmpty().find { it.id == item.id && it.failed } ?: return
-        val now = change(before)
+        val changed = change(before)
+        val cleared = changed.given.isEmpty && !before.given.isEmpty
+        val now = if (cleared) changed.copy(id = UUID.randomUUID().toString()) else changed
         answers[spot.id] = answers[spot.id].orEmpty().map { if (it.id == item.id) now else it }
         when {
-            now.given.isEmpty -> unsent.drop(now.id, spot.code)
+            cleared -> {
+                unsent.drop(before.id, spot.code)
+                endPicks(spot, before.id)
+            }
+            now.given.isEmpty -> Unit
             before.given.isEmpty || now.attached != before.attached -> unsent.save(now, spot)
             else -> {
                 resting?.cancel()
@@ -582,6 +594,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     }
 
     fun throwAway(item: Pending, spot: Spot) {
+        endPicks(spot, item.id)
         unsent.drop(item.id, spot.code)
         val left = answers[spot.id].orEmpty().filter { it.id != item.id }
         if (left.isEmpty()) answers.remove(spot.id) else answers[spot.id] = left
@@ -860,6 +873,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         feeds.clear()
         drafts.clear()
         answers.clear()
+        picks.clear()
         sendingBack.clear()
         reasons.clear()
         pending.clear()

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -86,10 +87,14 @@ class RefusedAnswerTest {
     private var relay: suspend () -> Unit = { throw EngineException("no connection") }
     private var shown by mutableStateOf<AppModel?>(null)
 
+    private var choice = listOf(photoAt(0))
+    private var holding = false
+    private var held: Int? = null
+
     private val gallery = object : ActivityResultRegistryOwner {
         override val activityResultRegistry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
-                dispatchResult(requestCode, listOf(Uri.parse("content://photos/late")))
+                if (holding) held = requestCode else dispatchResult(requestCode, choice)
             }
         }
     }
@@ -341,10 +346,9 @@ class RefusedAnswerTest {
     fun aPictureThatIsReadyAfterItsAnswerWasThrownAwayGoesNowhere() {
         val model = start()
         answer(FIRST, "this one")
-        val ready = pick(model)
+        val ready = pick(model).single()
         throwAway()
-        ready.complete(late())
-        compose.waitForIdle()
+        finish(ready, late())
         boxHas("")
         noPictureAnywhere(model)
         nothingIsKept()
@@ -353,29 +357,159 @@ class RefusedAnswerTest {
     @Test
     fun aPictureThatIsReadyAfterItsAnswerTurnedUpGoesNowhere() {
         val model = uncertain()
-        val ready = pick(model)
+        val ready = pick(model).single()
         turnsUp(model)
-        ready.complete(late())
-        compose.waitForIdle()
+        finish(ready, late())
         boxHas("my own line")
         noPictureAnywhere(model)
         assertEquals("my own line", model.draft(spot).text)
     }
 
     @Test
-    fun aPictureThatIsReadyDuringARetryWaitsForItsAnswer() {
-        val gate = CompletableDeferred<Unit>()
+    fun sendWaitsForAPictureThatIsNotReady() {
+        val model = start(Draft("my own line"))
+        val ready = pick(model, 2)
+        slots(2)
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.onRoot().captureRoboImage("build/screens/two-people-photo-loading.png")
+        compose.onAllNodesWithContentDescription("Remove")[1].performClick()
+        compose.waitForIdle()
+        slots(1)
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        finish(ready[0], late())
+        slots(0)
+        pictures(1)
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        finish(ready[1], late())
+        pictures(1)
+    }
+
+    @Test
+    fun aRetryWaitsForAPictureUnlessItIsTakenAway() {
         val model = start()
         answer(FIRST, "this one")
-        val ready = pick(model)
-        relay = { refuseAfter(gate) }
+        val ready = pick(model).single()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Remove").performClick()
+        relay = {}
         send()
-        ready.complete(late())
-        compose.waitForIdle()
+        assertEquals(2, sent.size)
+        assertEquals(0, sent[1].getValue("imgs").jsonArray.size)
+        finish(ready, late())
+        noPictureAnywhere(model)
+        nothingIsKept()
+    }
+
+    @Test
+    fun aPictureThatCannotBeReadIsSaidAndSendsNothing() {
+        val model = start(Draft("my own line"))
+        val ready = pick(model).single()
+        finish(ready, null)
+        slots(0)
         pictures(0)
-        finish(gate)
+        compose.onNodeWithText("1 photo couldn't be added").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        assertEquals(0, model.pending[spot.id].orEmpty().size)
+        send()
+        compose.onNodeWithText("1 photo couldn't be added").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPictureWithoutWordsIsNotTakenForAClearedBox() {
+        val model = start()
+        val ready = pick(model).single()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        finish(ready, late())
+        pictures(1)
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+    }
+
+    @Test
+    fun aPictureThatIsReadyAfterItsAnswerWasClearedByHandGoesNowhere() {
+        val model = start(second = true)
+        answer(FIRST, "this one")
+        val ready = pick(model).single()
+        write("")
+        slots(0)
+        open(SECOND)
+        finish(ready, late())
+        pictures(0)
+        waits(0)
+        nothingIsKept()
+        assertEquals(0, model.answers[spot.id].orEmpty().size)
+        noPictureAnywhere(model)
+        nothingIsKept()
+    }
+
+    @Test
+    fun takingOutTheLastPictureClearsAnAnswerWithoutWords() {
+        start(photo)
+        answer(FIRST, "this one")
+        write("")
+        pictures(1)
+        val model = shown!!
+        val ready = pick(model).single()
+        compose.onAllNodesWithContentDescription("Remove")[0].performClick()
+        compose.waitForIdle()
+        finish(ready, late())
+        slots(0)
+        pictures(0)
+        nothingIsKept()
+    }
+
+    @Test
+    fun aChoiceMadeAfterItsAnswerSettledGoesNowhere() {
+        val model = uncertain()
+        val request = holdThePicker()
+        turnsUp(model)
+        returnTheChoice(request)
+        slots(0)
+        boxHas("my own line")
+        noPictureAnywhere(model)
+        assertEquals("my own line", model.draft(spot).text)
+    }
+
+    @Test
+    fun aChoiceMadeAfterTheChannelWasLeftGoesNowhere() {
+        val model = start()
+        val request = holdThePicker()
+        compose.runOnIdle { model.left(DEV) }
+        returnTheChoice(request)
+        slots(0)
+        noPictureAnywhere(model)
+    }
+
+    @Test
+    fun anAnswerWhosePictureIsLoadingWaitsForItWhenItIsOpenedAgain() {
+        val model = start(second = true)
+        answer(FIRST, "this one")
+        val ready = pick(model).single()
+        relay = {}
+        open(SECOND)
+        slots(0)
+        write("me")
+        send()
+        assertEquals(2, sent.size)
+        compose.onNodeWithText(WAITS).performClick()
+        compose.waitForIdle()
+        boxHas("this one")
+        slots(1)
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        finish(ready, late())
+        slots(0)
         holdsTheAnswer()
         assertEquals(1, onDisk().attached.size)
+    }
+
+    @Test
+    fun aPicturePickedForAQuestionDoesNotGoToTheNext() {
+        val model = start(second = true)
+        open(FIRST)
+        val ready = pick(model).single()
+        open(SECOND)
+        slots(0)
+        finish(ready, late())
+        pictures(0)
         noPictureAnywhere(model)
     }
 
@@ -383,10 +517,9 @@ class RefusedAnswerTest {
     fun aPictureThatIsReadyInAnotherConversationGoesToTheAnswerItWasPickedFor() {
         val model = start()
         answer(FIRST, "this one")
-        val ready = pick(model)
+        val ready = pick(model).single()
         toGeneral()
-        ready.complete(late())
-        compose.waitForIdle()
+        finish(ready, late())
         pictures(0)
         assertEquals(1, onDisk().attached.size)
         noPictureAnywhere(model)
@@ -397,19 +530,17 @@ class RefusedAnswerTest {
     @Test
     fun aPictureThatIsReadyInAnotherConversationDoesNotLandThere() {
         val model = start()
-        val ready = pick(model)
+        val ready = pick(model).single()
         toGeneral()
-        ready.complete(late())
-        compose.waitForIdle()
+        finish(ready, late())
         noPictureAnywhere(model)
     }
 
     @Test
     fun aPictureLandsInTheConversationItWasPickedFor() {
         val model = start()
-        val ready = pick(model)
-        ready.complete(late())
-        compose.waitForIdle()
+        val ready = pick(model).single()
+        finish(ready, late())
         pictures(1)
         close()
         assertEquals(1, model.draft(spot).attached.size)
@@ -437,12 +568,37 @@ class RefusedAnswerTest {
 
     private fun late() = Attached("p2", ImageBitmap(4, 4), ByteArray(9), "image/jpeg")
 
-    private fun pick(model: AppModel): CompletableDeferred<Attached> {
-        val ready = CompletableDeferred<Attached>()
-        model.prepare = { ready.await() }
+    private fun photoAt(n: Int) = Uri.parse("content://photos/$n")
+
+    private fun pick(model: AppModel, count: Int = 1): List<CompletableDeferred<Attached?>> {
+        val ready = List(count) { CompletableDeferred<Attached?>() }
+        choice = List(count, ::photoAt)
+        model.prepare = { uri -> ready[choice.indexOf(uri)].await() }
         compose.onNodeWithContentDescription("Add photos").performClick()
         compose.waitForIdle()
         return ready
+    }
+
+    private fun holdThePicker(): Int {
+        shown!!.prepare = { late() }
+        holding = true
+        compose.onNodeWithContentDescription("Add photos").performClick()
+        compose.waitForIdle()
+        return held!!
+    }
+
+    private fun returnTheChoice(request: Int) {
+        compose.runOnIdle { gallery.activityResultRegistry.dispatchResult(request, choice) }
+        compose.waitForIdle()
+    }
+
+    private fun finish(ready: CompletableDeferred<Attached?>, photo: Attached?) {
+        compose.runOnIdle { ready.complete(photo) }
+        compose.waitForIdle()
+    }
+
+    private fun slots(count: Int) {
+        compose.onAllNodesWithContentDescription("Loading photo").assertCountEquals(count)
     }
 
     private fun noPictureAnywhere(model: AppModel) {

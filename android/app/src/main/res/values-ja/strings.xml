@@ -104,6 +104,7 @@
     <string name="recent">最近</string>
     <string name="reconnecting">再接続中…</string>
     <string name="relay">リレー</string>
+    <string name="loading_photo">写真を読み込み中</string>
     <string name="remove">削除</string>
     <string name="removed_by">%1$s がこのスマートフォンをあなたのデバイスから外したため、鍵とチャンネルを削除しました。もう一度追加するにはサインインしてください。</string>
     <string name="reply">返信</string>
@@ -183,6 +184,9 @@
     <string name="your_answer">あなたの回答</string>
     <plurals name="n_asked_to_join">
         <item quantity="other">あなたとして %d 件のチャンネルへの参加を申請しました。あなたがオーナーのチャンネルは、コンピューターで Channels が開いている間にこのスマートフォンの参加を許可します。</item>
+    </plurals>
+    <plurals name="n_photos_not_added">
+        <item quantity="other">写真 %d 枚を追加できませんでした</item>
     </plurals>
     <plurals name="n_in_review">
         <item quantity="other">レビュー中 %d</item>
