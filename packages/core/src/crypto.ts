@@ -111,8 +111,17 @@ export async function seal(key: string, roomId: string, payload: object, opts: {
 
 export const MAX_DEPTH = 127;
 
-function tooDeep(text: string, levels: number): boolean {
-  if (text.length < 2 * levels) return false;
+const MAYBE_TOO_LARGE = /\d[eE]\+?\d{3}|\d{200}/;
+
+function numberEnd(text: string, from: number): number {
+  let end = from;
+  while (end < text.length && "0123456789.eE+-".includes(text.charAt(end))) end++;
+  return end;
+}
+
+function tooMuch(text: string, levels: number): boolean {
+  const large = MAYBE_TOO_LARGE.test(text);
+  if (!large && text.length < 2 * levels) return false;
   let depth = 0;
   let quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -124,19 +133,24 @@ function tooDeep(text: string, levels: number): boolean {
     else if (c === 91 || c === 123) {
       if (++depth > levels) return true;
     } else if (c === 93 || c === 125) depth--;
+    else if (large && c >= 48 && c <= 57) {
+      const end = numberEnd(text, i);
+      if (Number(text.slice(i, end)) === Infinity) return true;
+      i = end - 1;
+    }
   }
   return false;
 }
 
 function readSent(bytes: Uint8Array, levels: number): { payload: unknown } | null {
   const text = dec.decode(bytes);
-  const deep = tooDeep(text, levels);
+  const refused = tooMuch(text, levels);
   try {
     const payload: unknown = JSON.parse(text);
-    return { payload: deep ? null : payload };
+    return { payload: refused ? null : payload };
   } catch (err) {
     // Text that is no JSON was never a message, but one that is only too deep for this parser is a refused one.
-    return deep && err instanceof RangeError ? { payload: null } : null;
+    return refused && err instanceof RangeError ? { payload: null } : null;
   }
 }
 
