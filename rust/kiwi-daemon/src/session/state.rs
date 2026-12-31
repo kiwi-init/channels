@@ -546,6 +546,10 @@ impl Session {
             && self.not_whole != Some(base.map_or(0, |b| b.n))
     }
 
+    fn has_nothing(&self) -> bool {
+        self.held == 0 && self.base.is_none() && self.log.as_ref().is_none_or(Vec::is_empty)
+    }
+
     async fn replay_whole(&mut self, store: &Store, now: i64) -> End {
         let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         let based = self.base.as_ref().map_or(0, |b| b.n);
@@ -597,7 +601,7 @@ impl Session {
         self.cached(store)?;
         let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.replay_private(&ours, now).await;
-        if !self.stale() {
+        if !self.stale() && !self.has_nothing() {
             return Ok(None);
         }
         let until = self.waits_until();
@@ -618,9 +622,9 @@ impl Session {
                 false => Ok(()),
             };
             pool.turns.one_by_one(until, load).await?;
-            if !self.stale() {
-                return Ok(None);
-            }
+        }
+        if !self.stale() {
+            return Ok(turn.filter(|_| self.has_nothing()));
         }
         if late && when_late == WhenLate::GoesOn {
             return Ok(None);
@@ -633,10 +637,31 @@ impl Session {
         Ok(turn)
     }
 
+    async fn catch_up(
+        &mut self,
+        store: &Store,
+        now: i64,
+        when_late: WhenLate,
+    ) -> Result<(Vec<Message>, Option<Turn>), Refusal> {
+        let first = match self.renew(store, now, when_late).await? {
+            Some(first) if self.has_nothing() => first,
+            turn => return Ok((self.read_on(store, now).await?, turn)),
+        };
+        let read = first.tells_of_pages(self.read_on(store, now)).await;
+        let kept = self.owed_changes.is_empty() && (self.saved > 0 || self.base.is_some());
+        let end = match &read {
+            Ok(_) if kept => End::Saved,
+            Err(e) if !e.stops_everybody() => End::OnlyMine,
+            Ok(_) | Err(_) => End::Failed,
+        };
+        let turn = self.pool.turns.end(Some(first), end);
+        Ok((read?, turn))
+    }
+
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
     pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
-        let _turn = self.renew(store, now, WhenLate::Downloads).await?;
-        self.read_on(store, now).await
+        let (log, _turn) = self.catch_up(store, now, WhenLate::Downloads).await?;
+        Ok(log)
     }
 
     async fn read_on(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
@@ -918,8 +943,7 @@ impl Session {
         now: i64,
         when_late: WhenLate,
     ) -> Result<View, Refusal> {
-        let mut turn = self.renew(store, now, when_late).await?;
-        let mut messages = self.read_on(store, now).await?;
+        let (mut messages, mut turn) = self.catch_up(store, now, when_late).await?;
         // state.ts: the daemon's rows are kept while its stream heard no roster, info or
         // epoch frame; once it has, the roster and the floors are read again.
         let changed = match (self.seen, self.changes_at) {
@@ -1506,15 +1530,23 @@ pub(crate) mod tests {
             .unwrap();
     }
 
-    fn crew(id: &kiwi_proto::Identity, key: &str, relay: String, dir: &Path) -> Vec<Session> {
-        let access = Access {
+    pub(in crate::session) fn access_to(
+        relay: String,
+        id: &kiwi_proto::Identity,
+        key: &str,
+    ) -> Access {
+        Access {
             relay,
             room: "ROOM".into(),
             owner_pk: id.pk.clone(),
             epoch: 0,
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: id.clone(),
-        };
+        }
+    }
+
+    fn crew(id: &kiwi_proto::Identity, key: &str, relay: String, dir: &Path) -> Vec<Session> {
+        let access = access_to(relay, id, key);
         let pool: Arc<Pool> = Arc::default();
         let session = |_| {
             let mut s = Session::without_key_file("ch", dir.to_path_buf(), access.clone());
@@ -1545,6 +1577,130 @@ pub(crate) mod tests {
         let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
         assert_eq!(from_start, 2);
         server.abort();
+    }
+
+    fn asked_for(asked: &Mutex<Vec<String>>, what: &str) -> usize {
+        let asked = asked.lock().unwrap();
+        asked.iter().filter(|a| a.contains(what)).count()
+    }
+
+    struct NothingSaved {
+        store: Store,
+        asked: Arc<Mutex<Vec<String>>>,
+        crew: Vec<Session>,
+        server: tokio::task::JoinHandle<()>,
+        dir: tempfile::TempDir,
+    }
+
+    impl NothingSaved {
+        async fn with(messages: i64) -> NothingSaved {
+            let id = kiwi_proto::Identity::generate("wren");
+            let key = kiwi_proto::crypto::new_channel_key();
+            let envs = (1..=messages).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let members = json!([record(&id, &key, &id)]);
+            let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
+            let dir = tempfile::tempdir().unwrap();
+            NothingSaved {
+                store: Store::open(&dir.path().join("kiwi.db")).unwrap(),
+                asked,
+                crew: crew(&id, &key, relay, dir.path()),
+                server,
+                dir,
+            }
+        }
+    }
+
+    fn seqs(look: Result<View, Refusal>) -> Vec<i64> {
+        look.unwrap().messages.iter().map(|m| m.seq).collect()
+    }
+
+    #[tokio::test]
+    async fn sessions_with_nothing_saved_download_the_channel_once_between_them() {
+        let mut here = NothingSaved::with(6).await;
+        let (store, dir) = (&here.store, here.dir.path());
+        let (late, crew) = here.crew.split_first_mut().unwrap();
+        let looks = crew.iter_mut().map(|s| s.state(store, 5_000));
+        let comes_late = async {
+            while store.log_load(dir, "ROOM").unwrap().log.is_empty() {
+                tokio::task::yield_now().await;
+            }
+            late.state(store, 5_000).await
+        };
+        let looks = futures_util::future::join_all(looks);
+        let (mut looks, comes_late) = tokio::join!(looks, comes_late);
+        looks.push(comes_late);
+        for look in looks {
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        assert_eq!(asked_for(&here.asked, "since=0&"), 1);
+        assert_eq!(asked_for(&here.asked, "/snapshot"), 1);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_others_load_what_the_first_saved_only_once_it_has_trimmed_too() {
+        let mut here = NothingSaved::with(6).await;
+        let [first, other, ..] = &mut here.crew[..] else {
+            panic!("a crew of five");
+        };
+        let read = first.catch_up(&here.store, 5_000, WhenLate::Downloads);
+        let (log, trims) = read.await.unwrap();
+        assert_eq!(log.len(), 6);
+        assert!(trims.is_some());
+        let moment = Duration::from_millis(200);
+        let waits = tokio::time::timeout(moment, other.sync(&here.store, 5_000)).await;
+        assert!(waits.is_err() && other.log.is_none());
+        drop(trims);
+        assert_eq!(other.sync(&here.store, 5_000).await.unwrap().len(), 6);
+        assert_eq!(asked_for(&here.asked, "since=0&"), 1);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_goes_first_with_nothing_saved_and_is_stopped_or_removed_holds_nobody_back() {
+        let refusal = "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
+                       content-length: 42\r\nconnection: close\r\n\r\n\
+                       {\"error\":\"not a member\",\"tag\":\"NotMember\"}";
+        for answer in [None, Some((0, refusal))] {
+            let mut here = NothingSaved::with(6).await;
+            let (elsewhere, _, answering) = stand_in(answer).await;
+            let (first, others) = here.crew.split_first_mut().unwrap();
+            first.access.relay = elsewhere;
+            let began = tokio::time::Instant::now();
+            let stopped = Duration::from_millis(300);
+            let first = tokio::time::timeout(stopped, first.state(&here.store, 5_000));
+            let looks = others.iter_mut().map(|s| s.state(&here.store, 5_000));
+            let (first, looks) = tokio::join!(first, futures_util::future::join_all(looks));
+            assert!(first.map_or(answer.is_none(), |look| look.is_err()));
+            for look in looks {
+                assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+            }
+            assert!(began.elapsed() < WAITS);
+            assert_eq!(asked_for(&here.asked, "since=0&"), 1);
+            here.server.abort();
+            answering.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn sessions_with_nothing_saved_do_not_queue_for_a_relay_that_is_gone() {
+        let mut here = NothingSaved::with(1).await;
+        let (gone, asked, answering) = stand_in(Some((0, ""))).await;
+        here.crew
+            .iter_mut()
+            .for_each(|s| s.access.relay = gone.clone());
+        assert!(here.crew[0].state(&here.store, 5_000).await.is_err());
+        let alone = asked_for(&asked, "since=0&");
+        let began = tokio::time::Instant::now();
+        let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            assert!(look.is_err());
+        }
+        assert!(began.elapsed() < WAITS);
+        assert_eq!(asked_for(&asked, "since=0&"), alone * 6);
+        here.server.abort();
+        answering.abort();
     }
 
     #[tokio::test]

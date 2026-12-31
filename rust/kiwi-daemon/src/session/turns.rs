@@ -7,7 +7,7 @@ pub(super) const WAITS: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    Runs,
+    Runs(Option<Instant>),
     Saved,
     Failed,
 }
@@ -36,6 +36,25 @@ pub(super) struct Turn {
     tells: watch::Sender<Step>,
 }
 
+tokio::task_local! {
+    static HEARS_OF_PAGES: watch::Sender<Step>;
+}
+
+pub(super) fn page_arrived() {
+    let _ = HEARS_OF_PAGES.try_with(moves);
+}
+
+fn moves(tells: &watch::Sender<Step>) {
+    tells.send_replace(Step::Runs(Some(Instant::now())));
+}
+
+impl Turn {
+    pub(super) async fn tells_of_pages<T>(&self, download: impl Future<Output = T>) -> T {
+        moves(&self.tells);
+        HEARS_OF_PAGES.scope(self.tells.clone(), download).await
+    }
+}
+
 pub(super) enum Place {
     First { turn: Turn, saved_before: bool },
     Saved,
@@ -60,7 +79,7 @@ impl Turns {
         if let Some(step) = now.runs() {
             return Ok(step);
         }
-        let (tells, step) = watch::channel(Step::Runs);
+        let (tells, step) = watch::channel(Step::Runs(None));
         now.running = Some(step);
         Err(Place::First {
             turn: Turn { tells },
@@ -81,19 +100,25 @@ impl Turns {
     }
 
     async fn waited(&self, mut step: watch::Receiver<Step>, until: Instant) -> Option<Place> {
-        let ended = timeout_at(until, step.wait_for(|s| *s != Step::Runs)).await;
-        let ended = ended.map(|step| step.map(|s| *s));
-        match ended {
-            Ok(Ok(Step::Saved)) => {
-                let gone = async { while step.changed().await.is_ok() {} };
-                let _ = timeout(WAITS, gone).await;
-                Some(Place::Saved)
+        loop {
+            let now = *step.borrow_and_update();
+            let until = match now {
+                Step::Runs(moved) => moved.map_or(until, |at| until.max(at + WAITS)),
+                Step::Failed => return Some(Place::Failed),
+                Step::Saved => {
+                    let gone = async { while step.changed().await.is_ok() {} };
+                    let _ = timeout(WAITS, gone).await;
+                    return Some(Place::Saved);
+                }
+            };
+            match timeout_at(until, step.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return None,
+                Err(_) => {
+                    let saved = self.now().saved;
+                    return Some(Place::Late { saved });
+                }
             }
-            Ok(Ok(Step::Failed)) => Some(Place::Failed),
-            Ok(Ok(Step::Runs) | Err(_)) => None,
-            Err(_) => Some(Place::Late {
-                saved: self.now().saved,
-            }),
         }
     }
 
@@ -109,6 +134,10 @@ impl Turns {
             };
             drop(one);
             if let Some(place) = self.waited(step, until).await {
+                let until = match place {
+                    Place::Saved => Instant::now() + WAITS,
+                    _ => until,
+                };
                 return (self.one_by_one(until, load).await, Some(place));
             }
         }
@@ -232,6 +261,177 @@ mod tests {
             }
         ));
         drop(turn);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_download_is_waited_for_as_long_as_pages_arrive() {
+        let page = WAITS - Duration::from_secs(1);
+        for (pages, ends, told, took) in [
+            (3, true, "saved", page * 3),
+            (3, false, "late", page * 3 + WAITS),
+            (0, false, "late", WAITS),
+        ] {
+            let turns = Turns::default();
+            let turn = first(&turns).await;
+            let began = Instant::now();
+            let download = async {
+                let arrive = async {
+                    for _ in 0..pages {
+                        tokio::time::sleep(page).await;
+                        page_arrived();
+                    }
+                };
+                turn.tells_of_pages(arrive).await;
+                match ends {
+                    true => drop(turns.end(Some(turn), End::Saved)),
+                    false => tokio::time::sleep(WAITS * 9).await,
+                }
+            };
+            let waits = async {
+                let place = turns.place(began + WAITS).await;
+                (name(&place), began.elapsed())
+            };
+            let ((), waited) = tokio::join!(download, waits);
+            assert_eq!(waited, (told, took));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_takes_over_a_long_download_that_stopped_and_the_others_wait_for_it() {
+        let turns = Turns::default();
+        let turn = first(&turns).await;
+        let page = WAITS - Duration::from_secs(1);
+        let looks = || async {
+            let began = Instant::now();
+            let place = turns.place(began + WAITS).await;
+            let told = name(&place);
+            if let Place::First { turn, .. } = place {
+                turn.tells_of_pages(tokio::time::sleep(page)).await;
+                drop(turns.end(Some(turn), End::Saved));
+            }
+            (told, began.elapsed())
+        };
+        let stops = async move {
+            let long = turn.tells_of_pages(async {
+                tokio::time::sleep(page).await;
+                page_arrived();
+                tokio::time::sleep(page).await;
+            });
+            long.await;
+        };
+        let ((), one, two, three) = tokio::join!(stops, looks(), looks(), looks());
+        let mut told = [one, two, three];
+        told.sort_unstable();
+        let took = page * 3;
+        assert_eq!(told, [("first", took), ("saved", took), ("saved", took)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_long_download_the_others_still_load_one_by_one() {
+        let turns = Turns::default();
+        let turn = first(&turns).await;
+        let loaded = std::cell::Cell::new(false);
+        let mut waits = Box::pin(turns.first_load(Instant::now(), || loaded.set(true)));
+        turn.tells_of_pages(async {
+            let polled = std::future::poll_fn(|cx| Poll::Ready(waits.as_mut().poll(cx)));
+            assert!(polled.await.is_pending());
+            assert!(!loaded.get());
+        })
+        .await;
+        let another = turns.loads.lock().await;
+        drop(turns.end(Some(turn), End::Saved));
+        let almost = WAITS - Duration::from_secs(1);
+        assert!(timeout(almost, waits.as_mut()).await.is_err());
+        assert!(!loaded.get());
+        drop(another);
+        let ((), place) = waits.await;
+        assert_eq!(place.as_ref().map(name), Some("saved"));
+        assert!(loaded.get());
+    }
+
+    #[tokio::test]
+    async fn every_page_of_a_history_is_told() {
+        use crate::session::history::{PAGE_LIMIT, history};
+        use crate::session::state::tests::{access_to, envelope, relay_counting};
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let envs = (1..=PAGE_LIMIT + 1).map(|s| envelope(&id, &key, s, "hi"));
+        let nobody = serde_json::json!([]);
+        let asked = std::sync::Arc::default();
+        let (relay, server) = relay_counting(envs.collect(), nobody, asked).await;
+        let turns = Turns::default();
+        let turn = first(&turns).await;
+        let mut step = turn.tells.subscribe();
+        let mut access = access_to(relay, &id, &key);
+        let reads = async {
+            let read = turn.tells_of_pages(history(&mut access, 0, 0)).await;
+            drop(turn);
+            read.is_ok_and(|page| page.whole())
+        };
+        let counts = async {
+            let mut told = 0;
+            while step.changed().await.is_ok() {
+                told += 1;
+            }
+            told
+        };
+        assert_eq!(tokio::join!(reads, counts), (true, 3));
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_others_wait_while_saved_pages_of_the_relay_arrive() {
+        use crate::session::history::{PAGE_LIMIT, history};
+        use crate::session::http::stopped_clock_stands_still;
+        use crate::session::state::tests::{access_to, envelope};
+        use serde_json::json;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let stands_still = stopped_clock_stands_still();
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}", l.local_addr().unwrap());
+        let page = WAITS - Duration::from_secs(1);
+        let offer = json!({"cap": "x", "next": PAGE_LIMIT});
+        let answers = [
+            ("/messages?", 1, offer),
+            ("/pages/1?cap=x", PAGE_LIMIT + 1, json!(null)),
+            ("/pages/2?cap=x", PAGE_LIMIT * 2 + 1, json!(null)),
+        ];
+        let sealed = answers.map(|(asks, seq, offer)| {
+            let messages = [envelope(&id, &key, seq, "hi")];
+            let body = json!({"head": PAGE_LIMIT * 3, "messages": messages, "pages": offer});
+            (asks, body.to_string())
+        });
+        let server = tokio::spawn(async move {
+            for (asks, body) in sealed {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap();
+                let asked = String::from_utf8_lossy(&buf[..n]).into_owned();
+                assert!(asked.contains(asks), "{asked}");
+                tokio::time::advance(page).await;
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+                s.write_all((head + &body).as_bytes()).await.unwrap();
+            }
+        });
+        let turns = Turns::default();
+        let turn = first(&turns).await;
+        let began = Instant::now();
+        let mut access = access_to(relay, &id, &key);
+        let download = async {
+            let read = turn.tells_of_pages(history(&mut access, 0, 0)).await;
+            drop(turns.end(Some(turn), End::Saved));
+            read.unwrap().opened.len()
+        };
+        let waits = async {
+            let place = turns.place(began + WAITS).await;
+            (name(&place), began.elapsed())
+        };
+        let (read, waited) = tokio::join!(download, waits);
+        assert_eq!((read, waited), (3, ("saved", page * 3)));
+        server.await.unwrap();
+        drop(stands_still);
     }
 
     #[tokio::test]

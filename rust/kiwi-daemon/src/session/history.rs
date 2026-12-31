@@ -5,6 +5,7 @@
 
 use super::keys;
 use super::relay_api::{self, Call, Refusal};
+use super::turns::page_arrived;
 use kiwi_proto::Identity;
 use kiwi_proto::halves::{self, Sent};
 use serde_json::{Map, Value};
@@ -186,6 +187,7 @@ pub async fn history(a: &mut Access, since: i64, now: i64) -> Result<Page, Refus
                 .and_then(Value::as_i64);
         }
         take(a, &envelopes, &mut since, &mut page, now).await;
+        page_arrived();
         let offer = got.get("pages").and_then(Value::as_object);
         let cap = offer
             .and_then(|o| o.get("cap"))
@@ -218,6 +220,7 @@ pub async fn history(a: &mut Access, since: i64, now: i64) -> Result<Page, Refus
                         })
                         .collect();
                     take(a, &inside, &mut since, &mut page, now).await;
+                    page_arrived();
                     since = (k + 1) * PAGE_LIMIT;
                     k += 1;
                 }

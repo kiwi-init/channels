@@ -188,7 +188,7 @@ pub async fn request(
 const READ_BYTES: usize = 8192;
 
 #[cfg(test)]
-fn stopped_clock_stands_still() -> std::sync::mpsc::Sender<()> {
+pub(super) fn stopped_clock_stands_still() -> std::sync::mpsc::Sender<()> {
     let (until_dropped, waits) = std::sync::mpsc::channel();
     tokio::task::spawn_blocking(move || waits.recv());
     until_dropped
