@@ -2150,8 +2150,20 @@ const EVENT_CLAUSE: Clause = ("its event is malformed", |m| {
         .is_none_or(|ev| well_formed_event(ev) || well_formed_newer(ev))
 });
 
+fn within(v: &Value, levels: usize) -> bool {
+    match v {
+        Value::Array(a) => levels > 0 && a.iter().all(|x| within(x, levels - 1)),
+        Value::Object(o) => levels > 0 && o.values().all(|x| within(x, levels - 1)),
+        _ => true,
+    }
+}
+
 /// `PAYLOAD`: the payload rule, clause by clause, in the TypeScript's order.
 const PAYLOAD: &[Clause] = &[
+    ("it is nested too deeply", |m| {
+        m.values()
+            .all(|v| within(v, kiwi_proto::halves::MAX_DEPTH - 1))
+    }),
     ("it was written for another protocol version", |m| {
         m.get("v").and_then(Value::as_f64) == Some(PROTOCOL_VERSION as f64)
     }),

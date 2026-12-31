@@ -701,7 +701,12 @@ const STEP_WHY = "a step needs what it holds, why, why a person must do it, and 
 
 const EVENT_CLAUSE: Clause = ["its event is malformed", (m) => m.ev === undefined || wellFormedEvent(m.ev) || wellFormedNewer(m.ev)];
 
+const MAX_DEPTH = 127;
+
+const within = (x: unknown, levels: number): boolean => !x || typeof x !== "object" || (levels > 0 && Object.values(x).every((v) => within(v, levels - 1)));
+
 const PAYLOAD: readonly Clause[] = [
+  ["it is nested too deeply", (m) => within(m, MAX_DEPTH)],
   ["it was written for another protocol version", (m) => m.v === PROTOCOL_VERSION],
   ["its id must be text of at most 100 characters", (m) => str(m.id, 100)],
   ["its sender must be a name of at most 64 characters", (m) => str(m.from, 64)],
