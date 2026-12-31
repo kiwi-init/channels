@@ -28,6 +28,10 @@ fun AppModel.endPicks(spot: Spot, row: String?) {
     picks.removeAll { it.spot == spot && it.row == row }
 }
 
+fun AppModel.endPicks(code: String, over: (Int) -> Boolean) {
+    picks.removeAll { it.spot.code == code && it.row == null && it.seq != null && over(it.seq) }
+}
+
 fun AppModel.leaveBox(spot: Spot) {
     for (item in answers[spot.id].orEmpty()) if (item.failed && item.given.isEmpty) throwAway(item, spot)
     endPicks(spot, null)
