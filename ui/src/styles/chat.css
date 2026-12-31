@@ -1795,6 +1795,14 @@ button.msg-image-spot:hover {
   text-overflow: ellipsis;
 }
 
+.stash-from {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: var(--t-stamp) var(--ui);
+  text-overflow: ellipsis;
+}
+
 .stash-age {
   color: var(--ink-3);
   font: var(--t-stamp) var(--ui);

@@ -25,7 +25,7 @@ export function placeOf(key: string): { owner: Owner; id: string } | null {
   return room && pk && id ? { owner: ownerOf(room, pk), id } : null
 }
 
-function takeFiles(files: IDBObjectStore, box: Lent): void {
+export function takeFiles(files: IDBObjectStore, box: Lent): void {
   if (box.files === undefined) return
   const got = files.get(box.key)
   got.onsuccess = () => {

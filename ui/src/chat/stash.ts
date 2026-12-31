@@ -56,17 +56,19 @@ function start(): Stashes {
 
 const stashes = store<Stashes>(start())
 
-const shown = (key: string): readonly Stashed[] => stashes.get()[key] ?? (STASH_SHOT && key.includes(`"general"`) ? demo : NONE)
+export const linesShown = (key: string): readonly Stashed[] => stashes.get()[key] ?? (STASH_SHOT && key.includes(`"general"`) ? demo : NONE)
 
 export function linesNow(key: string): readonly Stashed[] {
   try {
-    if (!disk()) return shown(key)
-    return newestFirst([...shown(key).filter(({ id }) => onlyHere.has(id)), ...(read()[key] ?? [])])
+    if (!disk()) return linesShown(key)
+    return newestFirst([...linesShown(key).filter(({ id }) => onlyHere.has(id)), ...(read()[key] ?? [])])
   } catch {
     // Not readable now: go on from the lines this window has.
-    return shown(key)
+    return linesShown(key)
   }
 }
+
+export const stashedKeys = (): string[] => Object.entries(stashes.get()).flatMap(([key, list]) => (list.length ? [key] : []))
 
 const show = (key: string, list: readonly Stashed[]): void => stashes.set({ ...stashes.get(), [key]: list })
 
@@ -160,12 +162,10 @@ export function dropLine(key: string, id: string): void {
 export function useStash(key: string) {
   useSyncExternalStore(stashes.subscribe, stashes.get)
   return {
-    list: shown(key),
     add: (text: string): boolean => {
       const isSaved = park(key, lineOf(key, text))
       if (isSaved) dropOldest(key)
       return isSaved && linesNow(key).some((line) => line.text === text)
     },
-    drop: (id: string): void => dropLine(key, id),
   }
 }
