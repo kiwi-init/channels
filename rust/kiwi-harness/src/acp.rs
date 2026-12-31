@@ -297,14 +297,18 @@ impl Acp {
     }
 
     fn prompt(&mut self, said: Said, out: &mut Out) {
-        if self.kind == HarnessKind::Kimi && std::mem::take(&mut self.unasked) {
-            self.flush(out);
-            out.event(AgentEvent::OwnTurn);
-        }
+        self.set_apart(out);
         let params =
             json!({ "sessionId": self.session, "prompt": [{ "type": "text", "text": said.text }] });
         self.sent = Some(said);
         self.rpc.request("session/prompt", params, Req::Prompt, out);
+    }
+
+    fn set_apart(&mut self, out: &mut Out) {
+        if self.kind == HarnessKind::Kimi && std::mem::take(&mut self.unasked) {
+            self.flush(out);
+            out.event(AgentEvent::OwnTurn);
+        }
     }
 
     fn refuses(&self, e: &str) -> bool {
@@ -532,6 +536,9 @@ impl Harness for Acp {
         self.busy_since = since;
     }
     fn closed(&mut self, out: &mut Out) {
+        if self.refused.is_some() || !self.turns.busy() {
+            self.set_apart(out);
+        }
         if self.refused.take().is_some() {
             out.event(AgentEvent::turn_failed("session/prompt: the agent exited"));
         } else {
@@ -1026,7 +1033,8 @@ mod tests {
         });
         let mut next = Acp::new(&spec(HarnessKind::Kimi));
         next.waits_since(since);
-        next.busy_limit = Duration::ZERO;
+        next.busy_limit = Duration::from_millis(50);
+        std::thread::sleep(Duration::from_millis(60));
         let got = peer.run(&mut next, |a, out| a.start(out));
         assert_eq!(got.last(), Some(&AgentEvent::turn_failed(BUSY_TOO_LONG)));
 
@@ -1034,6 +1042,32 @@ mod tests {
         idle.waits_since(since);
         idle.closed(&mut Out::default());
         assert!(idle.waiting_since().is_none());
+    }
+
+    #[test]
+    fn what_kimi_did_on_its_own_before_an_exit_is_marked_as_its_own() {
+        let make = told(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "t9", "title": "make", "kind": "execute" }),
+        );
+        let marked = |kind: HarnessKind, waits: bool| {
+            let mut peer = busy_twice(REFUSAL);
+            let mut a = Acp::new(&spec(kind));
+            peer.run(&mut a, |a, out| a.start(out));
+            if waits {
+                assert_eq!(peer.run(&mut a, |a, out| a.send("look at #12", out)), []);
+            }
+            peer.run(&mut a, |a, out| a.line(&make, out));
+            let mut out = Out::default();
+            a.closed(&mut out);
+            out.events
+        };
+        let failed = AgentEvent::turn_failed("session/prompt: the agent exited");
+        assert_eq!(
+            marked(HarnessKind::Kimi, true),
+            [AgentEvent::OwnTurn, failed]
+        );
+        assert_eq!(marked(HarnessKind::Kimi, false), [AgentEvent::OwnTurn]);
+        assert_eq!(marked(HarnessKind::Grok, false), []);
     }
 
     #[test]

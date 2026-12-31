@@ -103,6 +103,7 @@ while read -r line; do
         rm DIR/refuses
         echo "{$id,\"error\":{\"message\":\"Invalid request: another turn is already in progress\"}}"
         says '{"sessionUpdate":"tool_call","toolCallId":"t","title":"make","kind":"execute"}'
+        if [ -e DIR/dies ]; then rm DIR/dies; exit 3; fi
         says '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The build is stopped."}}'
         says '{"sessionUpdate":"usage_update","used":1,"size":2}'
         continue
@@ -606,7 +607,19 @@ async fn a_message_sent_mid_turn_goes_in_and_a_failed_turn_goes_on() {
 
 #[tokio::test]
 async fn what_kimi_says_on_a_turn_of_its_own_never_answers_a_waiting_message() {
+    only_its_answer_counts(false).await;
+}
+
+#[tokio::test]
+async fn what_kimi_did_on_its_own_before_it_exited_never_answers_a_waiting_message() {
+    only_its_answer_counts(true).await;
+}
+
+async fn only_its_answer_counts(dies: bool) {
     let w = World::start_with("kimi").await;
+    if dies {
+        w.mark("dies", true);
+    }
     w.mark("refuses", true);
     w.mark("limit", true);
     w.submit(&w.message(&w.owner, "gggggggggggggggg", "what's left?"))

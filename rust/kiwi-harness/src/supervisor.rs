@@ -1199,8 +1199,14 @@ impl Actor {
                 }
             }
             for event in out.events {
-                if let AgentEvent::TurnEnd { error, .. } = event {
-                    self.unanswered(&agent, error.unwrap_or_default());
+                match event {
+                    AgentEvent::TurnEnd { error, .. } => {
+                        self.unanswered(&agent, error.unwrap_or_default());
+                    }
+                    event => self.emit(SupEvent::Agent {
+                        agent: agent.clone(),
+                        event,
+                    }),
                 }
             }
             self.emit(SupEvent::Agent {
