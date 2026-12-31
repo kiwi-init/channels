@@ -103,7 +103,7 @@ final class AppModel {
     @ObservationIgnored private var liveing: Task<Void, Never>?
     @ObservationIgnored private var pushing: Task<Void, Never>?
     @ObservationIgnored var resting: Task<Void, Never>?
-    @ObservationIgnored var gallery: (@MainActor () async throws -> [Picture])?
+    @ObservationIgnored var gallery: (@MainActor () async throws -> [PhotoSource])?
 
     var channels: [RoomView] {
         rooms.values.filter { $0.gone == nil }.sorted { (($0.latest ?? $0.last)?.at ?? 0) > (($1.latest ?? $1.last)?.at ?? 0) }
@@ -271,7 +271,7 @@ final class AppModel {
         joining = (saved["seats"] as? [[String: Any]] ?? []).count { $0["requestId"] != nil && ($0["access"] == nil || $0["access"] is NSNull) }
     }
 
-    private func take(_ push: Push) {
+    func take(_ push: Push) {
         switch push {
         case .saved(let data):
             store(data)

@@ -211,7 +211,7 @@ struct Dock: View {
             guard !items.isEmpty else { return }
             model.stay()
             picked = []
-            model.chosen(items.map { item -> Picture in { try await item.loadTransferable(type: Data.self) } })
+            model.chosen(items.map { item -> PhotoSource in { try await item.loadTransferable(type: Data.self) } })
         }
     }
 

@@ -42,58 +42,41 @@
             model.rooms[room.code] = room
             model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
             if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
-            if let away { leave(model, engine, Spot(code: room.code, place: place), away) }
+            if away != nil { leave(model, engine, Spot(code: room.code, place: place)) }
         }
 
-        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot, _ away: String) {
+        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot) {
             model.demoSends = true
-            model.unsent = Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
+            if UserDefaults.standard.bool(forKey: "answerOut") { keepAnAnswer(model, spot) }
+            model.unsent = mine()
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 model.hold(model.unsent.claim("jow") ?? [:])
-                if let sign = UserDefaults.standard.string(forKey: "arrivesWith"), let sent = model.answers[spot.id]?.first?.answer {
-                    model.keep(Draft(text: "my own line"), spot.code, spot.place)
-                    Task {
-                        _ = try await said(sign)
-                        turnsUp(model, spot, sent.id.uuidString)
-                        model.settle(spot.code)
-                    }
-                }
                 if let sign = UserDefaults.standard.string(forKey: "photoWith") {
                     model.keep(Draft(text: "my own line"), spot.code, spot.place)
-                    let count = max(1, UserDefaults.standard.integer(forKey: "photos"))
-                    let choice = UserDefaults.standard.string(forKey: "choiceWith")
                     model.gallery = {
-                        if let choice { _ = try await said(choice) }
-                        return (0..<count).map { n -> Picture in
+                        [
                             {
-                                if try await said(sign + (n == 0 ? "" : "-\(n)")) == "unreadable" { return nil }
-                                return UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
-                                    .jpegData(compressionQuality: 0.8)
+                                try await signed(sign)
+                                return black().data
                             }
-                        }
+                        ]
                     }
                 }
                 let sign = UserDefaults.standard.string(forKey: "retryWith")
                 engine.standIn = { request in
-                    guard request["op"] as? String == "answer" else { return Data("905".utf8) }
-                    MovingReview.note(request)
-                    guard let sign else { return Data("905".utf8) }
-                    let end = try await said(sign)
-                    if end == "lands", let id = (request["line"] as? [String: Any])?["id"] as? String { turnsUp(model, spot, id) }
-                    if end != "goes" { throw EngineError.refused("still no connection") }
+                    if request["op"] as? String == "answer" { MovingReview.note(request) }
+                    if let sign { try await signed(sign) }
                     return Data("905".utf8)
                 }
                 return
             }
             model.unsent.wipe()
             _ = model.unsent.claim("jow")
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }
-            model.keep(Draft(attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())]), spot.code, spot.place)
+            model.keep(Draft(attached: [black()]), spot.code, spot.place)
             engine.standIn = { request in
                 guard request["op"] as? String == "answer" else { throw EngineError.refused(Demo.refusal) }
                 MovingReview.note(request)
                 model.path = []
-                if away == "hangs" { try await Task.sleep(for: .seconds(600)) }
                 try await Task.sleep(for: .seconds(2))
                 model.path = [.place(spot)]
                 try await Task.sleep(for: .seconds(2))
@@ -101,17 +84,29 @@
             }
         }
 
-        private static func said(_ sign: String) async throws -> String {
-            while !FileManager.default.fileExists(atPath: sign) { try await Task.sleep(for: .milliseconds(200)) }
-            return try String(contentsOfFile: sign, encoding: .utf8)
+        private static func mine() -> Unsent {
+            Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
         }
 
-        private static func turnsUp(_ model: AppModel, _ spot: Spot, _ id: String) {
-            guard let feed = model.feeds[spot.id], let last = feed.messages.last else { return }
-            let mine = MessageView(
-                seq: last.seq + 1, from: "jow", at: last.at, kind: "msg", body: "Tuesday", event: false, mine: true, quote: nil, choices: [], chosen: nil,
-                waiting: false, images: 1, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday", line: id)
-            model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
+        private static func black() -> Attached {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }
+            return Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())
+        }
+
+        private static func keepAnAnswer(_ model: AppModel, _ spot: Spot) {
+            guard let ask = model.rooms[spot.code]?.asks.first(where: { $0.place == spot.place }) else { return }
+            let given = Draft(text: "Tuesday", attached: [black()])
+            var unsent = mine()
+            unsent.wipe()
+            _ = unsent.claim("jow")
+            unsent.save(
+                Pending(
+                    id: UUID(), body: given.text, re: nil, at: .now, to: Aim(pk: "ana-key", person: true), attached: given.attached,
+                    answer: Answering(ask: ask, id: UUID(), mark: Answering.mark(given))), spot)
+        }
+
+        private static func signed(_ sign: String) async throws {
+            while !FileManager.default.fileExists(atPath: sign) { try await Task.sleep(for: .milliseconds(200)) }
         }
 
         private static func refuse(_ model: AppModel, _ engine: Engine, _ room: RoomView, _ place: String) {

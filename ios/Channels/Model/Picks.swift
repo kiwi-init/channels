@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-typealias Picture = @MainActor () async throws -> Data?
+typealias PhotoSource = @MainActor () async throws -> Data?
 
 struct Pick: Identifiable, Equatable {
     enum State { case open, loading, failed }
@@ -26,7 +26,7 @@ extension AppModel {
         picks.append(opened)
     }
 
-    func chosen(_ pictures: [Picture]) {
+    func chosen(_ pictures: [PhotoSource]) {
         guard let opened = picks.first(where: { $0.state == .open }) else { return }
         picks.removeAll { $0 == opened }
         let chosen = pictures.map { _ in Pick(spot: opened.spot, seq: opened.seq, row: opened.row, state: .loading) }
@@ -47,7 +47,7 @@ extension AppModel {
         endPicks(spot, nil)
     }
 
-    private func ready(_ picture: Picture) async -> Attached? {
+    private func ready(_ picture: PhotoSource) async -> Attached? {
         do {
             guard let data = try await picture(), let jpeg = await Shrink.attach(data), let image = UIImage(data: jpeg) else { return nil }
             return Attached(image: image, data: jpeg)
