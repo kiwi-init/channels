@@ -86,9 +86,10 @@ jobs:
 
       - name: Build
         working-directory: rust
+        env:
+          # Windows: the C runtime linked in, so kiwi.exe needs no Visual C++ redistributable.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
-          # Windows: the C runtime linked in, so kiwi.exe needs no Visual C++ redistributable. Elsewhere RUSTFLAGS stays unset: even an empty one hides the flags in rust/.cargo/config.toml.
-          [ "${{ runner.os }}" != Windows ] || export RUSTFLAGS="-C target-feature=+crt-static"
           # The bin crate is channels (rust/channels); before that rename it was kiwi.
           bin=channels; [ -d channels ] || bin=kiwi
           # Linux: static musl through zig's C toolchain (a static binary on every distro, no glibc NSS).

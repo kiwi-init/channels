@@ -84,7 +84,6 @@ jobs:
           f=rust/target/${{ matrix.target }}/release/channels
           bytes=$(wc -c < "$f")
           echo "${{ matrix.name }}: $bytes of $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
-          readelf -SW "$f" | grep eh_frame
           failed=0
           [ "$bytes" -le "$size" ] || { echo "::error::channels for ${{ matrix.name }} is $bytes bytes, over the release's $size"; failed=1; }
           python3 rust/kiwi-cli/bench/measure.py "$f" --runs 200 --budget-mb "$memory" | tee -a "$GITHUB_STEP_SUMMARY" || { echo "::error::a command of channels for ${{ matrix.name }} needs more than the release's $memory MB"; failed=1; }
