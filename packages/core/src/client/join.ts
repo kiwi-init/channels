@@ -1,6 +1,7 @@
 import { cutText, whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
-import { decodeJoinCode, encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint, seal, sealTo, type ChannelAccess } from "../crypto.ts";
+import { newChannelKey, newRoomId, seal, sealTo, type ChannelAccess } from "../crypto.ts";
+import { decodeJoinCode, encodeJoinCode, ownerFingerprint } from "../join-code.ts";
 import { delegateStatement, delegationLive, readDelegation } from "../delegation.ts";
 import { readDeviceList } from "../devices.ts";
 import { sign, signText, verifyText, type Identity } from "../identity.ts";

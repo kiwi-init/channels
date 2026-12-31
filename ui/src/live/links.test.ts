@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
-import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts"
+import { newRoomId } from "@kiwi/core/crypto.ts"
+import { encodeJoinCode } from "@kiwi/core/join-code.ts"
 import { messageHash, messageLink } from "@kiwi/core/message-link.ts"
 import { openAt, openLink, openTag } from "@kiwi/core/open-link.ts"
 import { drawerNews, hashTarget, messageOfLink } from "~/live/links"

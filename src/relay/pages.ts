@@ -1,7 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { verifyRequest } from "@kiwi/core/auth.ts";
-import { b64url, fromB64url } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { PAGE_BYTES, PAGE_LIMIT, type Envelope } from "@kiwi/core/protocol.ts";
 import { Forbidden, NotFound, TooLarge, Unauthorized } from "./failures.ts";
 import { Request_ } from "./http.ts";

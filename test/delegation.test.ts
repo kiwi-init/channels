@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { newChannelKey, newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { admitOwn } from "@kiwi/core/client/delegate.ts";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { b64url, fromB64url } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { MAX_WAKE, wellFormedPush, wellFormedWake, type PushRegistration } from "@kiwi/core/push.ts";

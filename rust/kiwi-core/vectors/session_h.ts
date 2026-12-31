@@ -14,7 +14,8 @@
 // Run from the repo root: bun rust/kiwi-core/vectors/session_h.ts
 import { readFileSync } from "node:fs";
 import { received } from "../../../packages/core/src/client/history.ts";
-import { b64url, fromB64url, newChannelKey, newRoomId, seal, sealTo } from "../../../packages/core/src/crypto.ts";
+import { newChannelKey, newRoomId, seal, sealTo } from "../../../packages/core/src/crypto.ts";
+import { b64url, fromB64url } from "../../../packages/core/src/bytes.ts";
 import { generateIdentity, verify, type Identity } from "../../../packages/core/src/identity.ts";
 import { decodedWhole, type Message } from "../../../packages/core/src/protocol.ts";
 import { fileAttachment, isEvent, rasterAttachment, wellFormed, wellFormedEvent } from "../../../packages/core/src/protocol-checks.ts";

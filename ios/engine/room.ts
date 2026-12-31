@@ -5,7 +5,7 @@ import { ChannelGone, type RoomsSetting, type SendOptions } from "@kiwi/core/cli
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts";
 import { olderRules, type ChannelIcon, type Message, type StepReply } from "@kiwi/core/protocol.ts";
 import { stepReplyText } from "@kiwi/app/step-reply.ts";
-import { permissionReply } from "@kiwi/core/permission.ts";
+import { permissionReply } from "@kiwi/core/permission-answers.ts";
 import { wakeList } from "@kiwi/core/phone-wake.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
 import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor, type Task } from "@kiwi/core/state.ts";

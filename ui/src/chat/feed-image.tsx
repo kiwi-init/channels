@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { Suspense } from "react"
 
 import { t } from "~/i18n/i18n"

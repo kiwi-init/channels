@@ -1,4 +1,5 @@
-import { decodeJoinCode } from "@kiwi/core/crypto.ts"
+import "~/i18n/en/live-view"
+import { decodeJoinCode } from "@kiwi/core/join-code.ts"
 import { openAt, openTag, type OpenAt } from "@kiwi/core/open-link.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"

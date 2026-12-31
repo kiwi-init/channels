@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/spawn"
 import { deniedComputer } from "@kiwi/app/forgotten-computers.ts"
 import type { AgentStart, AgentStarted, AgentStopped, AgentSwitched } from "@kiwi/core/agent-start.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"

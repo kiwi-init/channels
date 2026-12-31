@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { Fragment, use, useEffect, useMemo, useState, type ReactNode } from "react"
 import type { SessionRow } from "@kiwi/core/agent-session.ts"
 

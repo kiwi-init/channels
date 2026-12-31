@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { ChannelGone } from "@kiwi/core/client/relay-errors.ts";
-import { encodeJoinCode, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelIdentityView, ChannelOps } from "../../../desktop/src/bridge.ts";

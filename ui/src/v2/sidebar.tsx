@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { Suspense, useEffect, useRef, useState } from "react"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 

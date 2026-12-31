@@ -19,7 +19,7 @@ import { loginPath } from "../../login-shell.ts";
 import { loadMachine } from "../../machine.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { agentLog, detach, readRunners, stopRunner } from "../../headless/registry.ts";
 import { forgetSpawned, noteSpawned, spawnedHere } from "../../headless/spawned.ts";
 import { endedKey, isEnded } from "@kiwi/core/finished.ts";

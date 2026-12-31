@@ -1,3 +1,4 @@
+import "~/i18n/en/usage"
 import "~/i18n/en/settings"
 
 import type { TextFont } from "@kiwi/app/theme.ts"

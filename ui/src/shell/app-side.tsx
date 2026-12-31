@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { Suspense } from "react"
 
 import { Count, cx, Heading, IconButton } from "~/kit/bits"

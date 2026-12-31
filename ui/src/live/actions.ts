@@ -1,3 +1,4 @@
+import "~/i18n/en/spawn"
 import { cutText } from "@kiwi/core/whole-text.ts"
 import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"

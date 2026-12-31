@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react"
 import { isWord } from "@kiwi/core/agent-start.ts"
 import { effortsFor, type Choice, type Kit } from "@kiwi/core/kits.ts"

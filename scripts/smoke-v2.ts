@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { agentCli, handLead, inviteCode, letIn, ownName } from "./drive-app.ts";
 import { newChannel, writeBlock } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";

@@ -4,17 +4,8 @@ import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import {
-  answersAsHuman,
-  looksSecret,
-  PERMISSION_CHOICES,
-  permissionAnswer,
-  permissionChoices,
-  permissionReply,
-  permissionShown,
-  wellFormedPermission,
-  type PermissionShown,
-} from "@kiwi/core/permission.ts";
+import { looksSecret, PERMISSION_CHOICES, permissionChoices, permissionShown, wellFormedPermission, type PermissionShown } from "@kiwi/core/permission.ts";
+import { answersAsHuman, permissionAnswer, permissionReply } from "@kiwi/core/permission-answers.ts";
 import type { Kind, Message, Payload } from "@kiwi/core/protocol.ts";
 import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";

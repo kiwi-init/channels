@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Channel } from "@kiwi/core/client.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import type { JoinRequest } from "@kiwi/core/membership.ts";
 import { provePerson } from "@kiwi/core/person.ts";

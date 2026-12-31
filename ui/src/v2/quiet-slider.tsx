@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/modals"
 import { type CSSProperties, useState } from "react"
 
 import { t } from "~/i18n/i18n"

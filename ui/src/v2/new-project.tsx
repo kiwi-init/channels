@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"

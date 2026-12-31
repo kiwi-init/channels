@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
 import "~/i18n/en/settings"

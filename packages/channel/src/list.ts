@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { ops, watches } from "./channel-ops.ts";
 import { withHeads } from "./news.ts";
 import { useSecrets } from "@kiwi/secrets/secrets.ts";

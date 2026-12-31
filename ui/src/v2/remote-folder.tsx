@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 
 import type { RemoteFolders } from "@kiwi/core/remote-start.ts"

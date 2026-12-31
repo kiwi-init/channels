@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import "~/i18n/en/modals"
 import "~/i18n/en/settings"
 import "~/styles/settings.css"
