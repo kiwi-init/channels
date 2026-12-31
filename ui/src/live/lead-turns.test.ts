@@ -3,7 +3,7 @@ import type { LeadTurn, TurnAnswer, TurnSend } from "@kiwi/core/lead-turns.ts"
 
 import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { localWords } from "~/chat/local-note"
-import { aimedAt, localSeq, submit, takesDirect, withTurns, type Said } from "~/live/lead-turns"
+import { aimed, localSeq, submit, takesDirect, withTurns, type Said } from "~/live/lead-turns"
 import type { Message, Where } from "~/model"
 import { wrote, wordsRaw } from "~/words"
 
@@ -51,7 +51,7 @@ describe("a message and its answer show once", () => {
   })
 
   test("the row waiting for the daemon's answer gives way to the daemon's own", () => {
-    const seq = localSeq("a", 77)
+    const seq = localSeq({ id: "a", from: "jow" }, 77)
     const out = withTurns([{ ...row(seq, "jow", 20, "ask a"), pending: true }], [], [turn("a", 20)], who)
     expect(out).toHaveLength(1)
     expect(out[0]).toMatchObject({ seq: -77, local: { id: "a", copy: { state: "waiting" } } })
@@ -60,6 +60,26 @@ describe("a message and its answer show once", () => {
   test("someone else's message with the same ID doesn't stand in for yours", () => {
     const out = withTurns([row(1, "maya", 10)], [wire(1, "maya", "a")], [turn("a", 20)], who)
     expect(read(out)).toEqual(["maya: #1", "jow: ask a"])
+  })
+
+  test("someone else's message with the same ID keeps its own time", () => {
+    const out = withTurns([row(1, "maya", 100)], [wire(1, "maya", "a")], [turn("a", 20)], who)
+    expect(out.find((m) => m.from === "maya")!.at).toBe(100)
+  })
+
+  test("a reply that names only an ID two authors share shows no parent, and an answer still shows its question", () => {
+    const reply = turn("b", 40, { payload: { id: "b", from: "jow", body: "ask b", reIds: ["a"] } })
+    const parentOf = (rows: Message[], words: string) => rows.find((m) => m.seq === rows.find((x) => wordsRaw(x.text) === words)!.inThread)
+    const alone = withTurns([], [], [turn("a", 20), reply], who)
+    expect(wordsRaw(parentOf(alone, "ask b")!.text)).toBe("ask a")
+    const asked = turn("a", 20, answered("a", 30))
+    for (const shared of [
+      withTurns([row(1, "maya", 10)], [wire(1, "maya", "a")], [asked, reply], who),
+      withTurns([], [], [asked, turn("c", 25, { session: "answered", reply: { id: "a", body: "answer c", at: 35, answers: ["c"], copy: { state: "waiting" } } }), reply], who),
+    ]) {
+      expect(parentOf(shared, "ask b")).toBeUndefined()
+      expect(wordsRaw(parentOf(shared, "answer a")!.text)).toBe("ask a")
+    }
   })
 
   test("times never run backwards when others wrote during an outage", () => {
@@ -126,12 +146,14 @@ describe("submitting", () => {
 })
 
 test("a reply points at the channel's number once there is one, and at the message's ID until then", () => {
-  const seq = localSeq("q")
-  expect(aimedAt(12, [], [])).toEqual({ seq: 12 })
-  expect(aimedAt(seq, [], [turn("q", 1)])).toEqual({ id: "q" })
-  expect(aimedAt(seq, [], [turn("q", 1, { copy: { state: "published", seq: 40 } })])).toEqual({ seq: 40 })
-  expect(aimedAt(seq, [wire(41, "jow", "q")], [])).toEqual({ seq: 41 })
-  expect(aimedAt(-999_999, [], [])).toEqual({})
+  const seq = localSeq({ id: "q", from: "jow" })
+  const at = (replyTo: number, messages: readonly Said[], turns: readonly LeadTurn[]) => aimed({ replyTo }, { messages, turns, lead: "atlas" })
+  expect(at(12, [], [])).toEqual({ replyTo: 12 })
+  expect(at(seq, [], [turn("q", 1)])).toEqual({ replyId: "q", replyFrom: "jow" })
+  expect(at(seq, [], [turn("q", 1, { copy: { state: "published", seq: 40 } })])).toEqual({ replyTo: 40, replyFrom: "jow" })
+  expect(at(seq, [wire(41, "jow", "q")], [turn("q", 1)])).toEqual({ replyTo: 41, replyFrom: "jow" })
+  expect(at(seq, [wire(41, "someone", "q")], [turn("q", 1)])).toEqual({ replyId: "q", replyFrom: "jow" })
+  expect(at(-999_999, [], [])).toEqual({})
 })
 
 test("a message says when its copy is late, refused or unknown, and stays quiet while all is well", () => {
