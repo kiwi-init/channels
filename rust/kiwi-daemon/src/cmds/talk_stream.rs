@@ -34,6 +34,7 @@ const POLL: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(400);
 /// A webhook POST gives up after this long (TS: 10 s).
 const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDED_AT_ONCE: usize = if cfg!(test) { 250 } else { 1_000 };
 
 pub(crate) const SAYS_LISTENING: &str = "says-listening";
 
@@ -293,7 +294,8 @@ pub(crate) async fn hand(
             s.gone_told(u.gone);
         }
     }
-    for m in u.messages.iter().filter(|_| !failed) {
+    let most = hook.map_or(HANDED_AT_ONCE, |_| usize::MAX);
+    for m in u.messages.iter().take(most).filter(|_| !failed) {
         match hook {
             None => {
                 let to = kiwi_core::request::Reader {
@@ -331,7 +333,7 @@ pub(crate) async fn hand(
         }
     }
     // A message the reader or the webhook didn't take stays unread, and so do those after it.
-    let shown_to = if failed {
+    let shown_to = if failed || u.messages.len() > most {
         Some(last_ok.unwrap_or(0))
     } else {
         None
@@ -640,6 +642,63 @@ mod tests {
             assert!(line.contains(&format!("@wren note {seq}")), "{line}");
         }
         shared.stop();
+        d.wait().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_reader_with_more_unread_than_the_queue_holds_gets_it_all_in_parts() {
+        use crate::session::behind::tests::Channel;
+        use crate::tests::Client;
+        const SENT: i64 = 1_100;
+        let ch = Channel::new(SENT, |seq| ("ash", format!("@wren note {seq}."))).await;
+        let letter = json!({
+            "op": "room.msg", "room": "r1", "n": 1, "iv": "AAAAAAAAAAAAAAAA", "ct": "AAAA",
+        });
+        ch.kept.lock().unwrap().envs[10] = ch.event(11, letter);
+        let (home, d) = ch.daemon().await;
+        let ask = |once: bool| {
+            json!({
+                "path": ["listen"], "cwd": home.path(), "env": {}, "json": false,
+                "args": { "channel": "main", "as": "wren", "once": once },
+            })
+        };
+        let cursor = || d.shared.store.cursor_read(home.path(), "main", "wren");
+        let note = |line: &Value| {
+            let text = line["message"]["line"].as_str()?;
+            let (_, rest) = text.split_once("@wren note ")?;
+            rest.split_once('.')?.0.parse::<i64>().ok()
+        };
+        let next = async |c: &mut Client| {
+            let line = tokio::time::timeout(Duration::from_secs(60), c.next()).await;
+            line.expect("nothing came").expect("the connection ended")
+        };
+
+        let mut once = Client::new(home.path()).await;
+        once.send("cmd", ask(true)).await;
+        let mut heard = vec![];
+        let end = loop {
+            let line = next(&mut once).await;
+            heard.extend(note(&line));
+            if line.get("ok").is_some() {
+                break line;
+            }
+        };
+        assert_eq!(end["ok"], true, "{end}");
+        assert_eq!(heard.len() % HANDED_AT_ONCE, 0);
+        assert!(!heard.is_empty() && heard.last() < Some(&SENT));
+        assert_eq!(cursor().unwrap().as_ref(), heard.last());
+
+        let mut stays = Client::new(home.path()).await;
+        stays.send("cmd", ask(false)).await;
+        while heard.last() < Some(&SENT) {
+            heard.extend(note(&next(&mut stays).await));
+        }
+        assert!(heard.iter().copied().eq(12..=SENT));
+        let more = tokio::time::timeout(POLL * 2, stays.next()).await;
+        assert!(more.is_err(), "{more:?}");
+        assert_eq!(cursor().unwrap(), Some(SENT));
+        d.shared.stop();
         d.wait().await;
     }
 

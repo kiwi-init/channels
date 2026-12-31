@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 /// Longest request line accepted.
 const MAX_LINE: usize = 4 << 20;
 /// Lines queued for a slow reader before its connection is dropped.
-const MAX_QUEUED: usize = 4096;
+const MAX_QUEUED: usize = if cfg!(test) { 1024 } else { 4096 };
 
 static CONN_IDS: AtomicU64 = AtomicU64::new(1);
 
@@ -1005,7 +1005,7 @@ mod tests {
 
     async fn fills_the_queue(seat: &crate::agent::AgentHandle) -> u64 {
         let text = "x".repeat(200);
-        let sent = MAX_QUEUED as u64 * 2;
+        let sent = MAX_QUEUED as u64 * 4;
         for seq in 1..=sent {
             crate::agent::push_for_test(seat, json!({ "seq": seq, "text": text }));
             tokio::task::yield_now().await;
