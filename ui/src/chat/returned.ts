@@ -36,6 +36,8 @@ const replyOf = ({ replyTo, replyId, replyFrom }: Reply): Reply => ({
   ...(replyFrom === undefined ? {} : { replyFrom }),
 })
 
+export const answerOf = ({ replyTo, replyId, replyFrom }: Reply): number | string | undefined => replyTo ?? (replyId === undefined ? undefined : `${replyFrom ?? ""}\n${replyId}`)
+
 export const withReply = (opts: SendExtras, had: Reply | undefined): SendExtras => (!had || opts.replyTo !== undefined || opts.replyId !== undefined ? opts : { ...opts, ...replyOf(had) })
 
 export const meantBy = (row: Reply & Pick<SendExtras, "aim" | "dmRoom"> & { id: string }): Returned => ({

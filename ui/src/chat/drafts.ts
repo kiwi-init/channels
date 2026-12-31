@@ -9,7 +9,7 @@ import type { Quoting, Target } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
-import { dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
+import { answerOf, dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
 import type { Lent, SendExtras, Upload, Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
@@ -442,9 +442,9 @@ export function onlyDirect(key: string, id: string): void {
 }
 
 export function repliesTo(key: string, to: Target | null): boolean {
-  const { replyTo, replyId } = returned.get(key) ?? {}
+  const { replyTo, replyId, replyFrom } = returned.get(key) ?? {}
   if (!to) return replyTo === undefined && replyId === undefined
-  return to.seq > 0 ? replyTo === to.seq : replyId !== undefined && replyId === to.local?.id
+  return to.seq > 0 ? replyTo === to.seq : replyId !== undefined && replyId === to.local?.id && replyFrom === to.from
 }
 
 function keepsReply(key: string, to: Target | null): void {
@@ -460,6 +460,8 @@ function keepsReply(key: string, to: Target | null): void {
 }
 
 export const replyBack = (key: string): number | undefined => returned.get(key)?.replyTo
+
+export const returnedIn = (key: string): Returned | undefined => returned.get(key)
 
 export function takeReturned(key: string): Returned | undefined {
   const message = returned.get(key)
@@ -478,7 +480,7 @@ export function arrived(key: string, id: string): void {
   if (!isBack(key, id)) return
   const line = returned.get(key)
   const text = drafts.get(key) ?? ""
-  if (line?.same !== undefined && (text !== text.trim() || line.same !== sameness(text, attached.get(key), line.replyTo ?? line.replyId))) return
+  if (line?.same !== undefined && (text !== text.trim() || line.same !== sameness(text, attached.get(key), answerOf(line)))) return
   takeReturned(key)
   replies.delete(key)
   drafts.set(key, "")

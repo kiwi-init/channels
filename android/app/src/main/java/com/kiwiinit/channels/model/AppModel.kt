@@ -24,6 +24,7 @@ import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
 import com.kiwiinit.channels.engine.EngineException
+import com.kiwiinit.channels.engine.LaterException
 import com.kiwiinit.channels.engine.EnrollDigits
 import com.kiwiinit.channels.engine.EnrollPerson
 import com.kiwiinit.channels.engine.EnrollStart
@@ -106,7 +107,7 @@ fun reasonKey(code: String, task: Int): String = "$code/$task"
 
 class Outgoing(val name: String, val mime: String, val data: String)
 
-data class Pending(val id: String, val body: String, val re: Int?, val at: Long, val seq: Int? = null, val failed: Boolean = false)
+data class Pending(val id: String, val body: String, val re: Int?, val at: Long, val seq: Int? = null, val failed: Boolean = false, val why: String? = null)
 
 data class Feed(val messages: List<MessageView>, val whole: Boolean)
 
@@ -453,13 +454,14 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
-    suspend fun answer(code: String, seq: Int, text: String) {
+    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean) {
         ask(
             buildJsonObject {
                 put("op", "answer")
                 put("code", code)
                 put("seq", seq)
                 put("text", text)
+                put("saidOpen", saidOpen)
             },
         )
     }
@@ -802,7 +804,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     fun retry(item: Pending, spot: Spot) {
         val list = pending[spot.id] ?: return
         if (list.none { it.id == item.id }) return
-        pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = false) else it }
+        pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = false, why = null) else it }
         deliver(item, spot)
     }
 
@@ -818,7 +820,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
                 pending[spot.id] = (pending[spot.id] ?: emptyList()).map { if (it.id == item.id) it.copy(seq = seq) else it }
                 settle(spot.code)
             } catch (e: EngineException) {
-                pending[spot.id] = (pending[spot.id] ?: emptyList()).map { if (it.id == item.id) it.copy(failed = true) else it }
+                pending[spot.id] = (pending[spot.id] ?: emptyList()).map { if (it.id == item.id) it.copy(failed = true, why = (e as? LaterException)?.message) else it }
                 buzz.tryEmit(Buzz.Fail)
             }
         }

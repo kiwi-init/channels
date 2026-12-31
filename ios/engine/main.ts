@@ -20,7 +20,8 @@ import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
-import { Room, SentError } from "./room.ts";
+import { Moves } from "./moves.ts";
+import { LaterError, Room, SentError } from "./room.ts";
 import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
@@ -50,6 +51,7 @@ const post = (p: Push): void => sink(p);
 let saved: Saved | null = null;
 let keyring: Keyring | null = null;
 const rooms = new Map<string, Room>();
+const moves = new Moves();
 let computers = new Map<string, PairedComputer>();
 let computersKnown = false;
 let computersTimer: ReturnType<typeof setInterval> | null = null;
@@ -774,7 +776,7 @@ async function handle(ask: Ask): Promise<unknown> {
     case "image":
       return room(ask.code).image(ask.seq, ask.index);
     case "answer":
-      return room(ask.code).answer(ask.seq, ask.text);
+      return room(ask.code).answer(ask.seq, ask.text, ask.saidOpen);
     case "answerStep":
       return room(ask.code).answerStep(ask.seq, ask.reply);
     case "react":
@@ -800,6 +802,11 @@ async function handle(ask: Ask): Promise<unknown> {
       return room(ask.code).approveSpec(ask.ask, ask.v);
     case "open":
       room(ask.code).open(ask.place);
+      return null;
+    case "placeOf":
+      return moves.find(() => room(ask.code).placeOf(ask.seq));
+    case "stay":
+      moves.stay();
       return null;
     case "marks":
       return room(ask.code).marks(ask.marks, ask.write);
@@ -827,7 +834,7 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    const more = e instanceof ChangedError ? { changed: e.changed } : e instanceof SentError ? { unsure: e.unsure } : {};
+    const more = e instanceof ChangedError ? { changed: e.changed } : e instanceof SentError ? { unsure: e.unsure } : e instanceof LaterError ? { later: e.who } : {};
     reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError, ...more };
   }
   return JSON.stringify(reply);

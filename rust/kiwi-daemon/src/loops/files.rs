@@ -227,6 +227,31 @@ mod tests {
     }
 
     #[test]
+    fn a_database_whose_other_tables_need_a_missing_module_is_still_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("other.db");
+        let made = rusqlite::Connection::open(&file).unwrap();
+        made.execute_batch(
+            "CREATE TABLE message (id INTEGER PRIMARY KEY, data TEXT);
+             INSERT INTO message VALUES (1, 'hello');
+             PRAGMA writable_schema = ON;
+             INSERT INTO sqlite_schema VALUES
+               ('table', 'found', 'found', 0, 'CREATE VIRTUAL TABLE found USING fts5(data)'),
+               ('trigger', 'added', 'message', 0, 'CREATE TRIGGER added AFTER INSERT ON message BEGIN INSERT INTO found (rowid, data) VALUES (new.id, new.data); END');",
+        )
+        .unwrap();
+        drop(made);
+        let read = |sql: &str| {
+            let text = |db: &rusqlite::Connection| db.query_row(sql, [], |r| r.get(0));
+            with_db(&file, text, String::new())
+        };
+        assert_eq!(read("SELECT data FROM message WHERE id = 1"), "hello");
+        let db = rusqlite::Connection::open(&file).unwrap();
+        let why = db.prepare("SELECT data FROM found").unwrap_err();
+        assert!(why.to_string().contains("no such module: fts5"), "{why}");
+    }
+
+    #[test]
     fn descendants_follow_the_tree() {
         let p = |pid, ppid| Proc {
             pid,

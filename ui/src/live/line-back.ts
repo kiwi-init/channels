@@ -7,7 +7,7 @@ import type { StoredMember } from "@kiwi/channel/store.ts"
 
 import { takeOutBlock } from "~/chat/doc/give-back"
 import { arrived, attached, composerKey, drafts, giveBackAs, isBoxEmpty, whileBack, type Placed, type Returned } from "~/chat/drafts"
-import { keepReturned, meantBy, sameness } from "~/chat/returned"
+import { answerOf, keepReturned, meantBy, sameness } from "~/chat/returned"
 import { stashReturned } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce, copyText } from "~/kit/toasts"
@@ -47,7 +47,7 @@ export function stillNamed(state: Pick<ChannelState, "members">, name: string, {
 }
 
 async function lineGivenBack(message: Returned, key: string, text: string, images: readonly Upload[]): Promise<boolean> {
-  const line = { ...message, same: sameness(text, images, message.replyTo ?? message.replyId) }
+  const line = { ...message, same: sameness(text, images, answerOf(message)) }
   giveBackAs(line, key, text, images)
   return keepReturned(key, line) && drafts.isSaved(key) && (!images.length || (await attached.isSaved(key)))
 }

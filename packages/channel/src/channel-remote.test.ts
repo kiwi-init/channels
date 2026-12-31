@@ -67,7 +67,7 @@ describe("a follow in the keys process, from the page (T3026)", () => {
     const k = following();
     k.say(1, { _tag: "Open" });
     k.say(77, { _tag: "Info" });
-    k.say(1, { _tag: "Synced" });
+    k.say(1, { _tag: "Synced", head: 0 });
     k.asked[0]!.ok();
     await sleep(1);
     k.say(1, { _tag: "Roster" });
@@ -95,7 +95,7 @@ describe("a follow in the keys process, from the page (T3026)", () => {
       if (when === "after") k.asked[0]!.ok();
       await sleep(1);
       k.say(1, { _tag: "Failed", error: broke });
-      k.say(1, { _tag: "Synced" });
+      k.say(1, { _tag: "Synced", head: 0 });
       if (when === "before") k.asked[0]!.ok();
       await sleep(1);
       k.say(1, { _tag: "Roster" });
