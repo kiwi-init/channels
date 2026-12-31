@@ -340,7 +340,7 @@ impl Follower {
         }
         let state = {
             let mut s = self.session.lock().await;
-            match s.state(&self.store, crate::store::now_ms()).await {
+            match s.state_to_read(&self.store, crate::store::now_ms()).await {
                 Ok(v) => v.state,
                 Err(_) => return false,
             }
