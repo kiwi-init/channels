@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { asCommands, ELSEWHERE, partNamed, PARTS, scriptOf } from "../scripts/ui-checks.ts";
+import { spawnOwned } from "./owned.ts";
 
 const root = join(import.meta.dir, "..");
 const checks = Object.values(PARTS).flatMap((part) => [...part.checks]);
@@ -37,13 +38,13 @@ describe("the lists of UI checks that CI runs", () => {
   });
 
   test("a check that never ends can be found in the log: each one says when it starts", async () => {
-    const run = Bun.spawn(["bun", "scripts/ci-parallel.ts", "-j", "2"], { cwd: root, stdin: new Blob(["echo quick\nsleep 20"]), stdout: "pipe", stderr: "ignore" });
+    const run = spawnOwned(["bun", "scripts/ci-parallel.ts", "-j", "2"], { cwd: root, stdin: new Blob(["echo quick\nsleep 20"]), stdout: "pipe", stderr: "ignore" });
     let log = "";
     for await (const some of run.stdout) {
       log += new TextDecoder().decode(some);
       if (log.includes("✓") && log.includes("started sleep 20")) break;
     }
-    run.kill();
+    process.kill(-run.pid);
     expect(log).toContain("started echo quick\n");
     expect(log).toContain("started sleep 20\n");
     expect(log).not.toContain("] sleep 20");
