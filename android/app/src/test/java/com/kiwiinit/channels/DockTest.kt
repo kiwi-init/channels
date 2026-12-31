@@ -78,10 +78,11 @@ class DockTest {
         val model = sample(RuntimeEnvironment.getApplication())
         val dev = model.rooms.getValue(DEV)
         val room = dev.copy(members = dev.members + ana)
+        val focus = FocusRequester()
         compose.setContent {
             ChannelsTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Dock(model, room, Spot(DEV, place), replyTo = null, answering = null, focus = FocusRequester(), clearReply = {}, clearAnswer = {})
+                    Dock(model, room, Spot(DEV, place), replyTo = null, answering = null, focus = focus, clearReply = {}, clearAnswer = {})
                 }
             }
         }
