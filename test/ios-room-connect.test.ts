@@ -149,7 +149,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     head?: number;
     roster?: () => unknown[];
     snapshot?: () => unknown;
-    opens?: (rows: CachedRow[]) => unknown[];
+    opens?: (rows: CachedRow[]) => unknown[] | Promise<unknown[]>;
     openKept?: () => Promise<unknown>;
     keep?: (code: string, state: unknown) => Promise<unknown>;
   }
@@ -446,6 +446,61 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
       ["dm000001", undefined],
       [undefined, [3]],
     ]);
+    room.stop();
+  });
+
+  test("what fails while the phone waits holds the answer, until a new press", async () => {
+    for (const waits of ["a row", "the saved state"]) {
+      let release = (): void => {};
+      const held = new Promise<void>((done) => (release = done));
+      let fails = false;
+      let saved: FoldBase | null = null;
+      const question = said(waits === "a row" ? 1 : 499, "ana", "at ten?", { kind: "ask", to: ["me"], dm: true });
+      fold([older, said(498, "bot", "hello")], seats as Roster, 0, null, null, null, (b) => (saved = b));
+      let looks = 0;
+      const { room, sent, hears, tells } = await phone({
+        head: waits === "a row" ? 3 : 500,
+        roster: () => {
+          if (fails) throw new Error("no answer");
+          return seats;
+        },
+        snapshot: () => (looks++ ? held.then(() => saved) : null),
+        opens: () => held.then(() => [said(3, "bot", "lunch?")]),
+      });
+      hears({ ...made, seq: question.seq + 1 }, question);
+      if (waits === "a row") tells({ _tag: "Unread", seq: 3, row: { ...row, seq: 3 }, later: true });
+      tells({ _tag: "Synced", head: waits === "a row" ? 3 : 500 });
+      await wait(100);
+      const refused = room.answer(question.seq, "yes", true).then(String, String);
+      await wait(10);
+      fails = true;
+      tells({ _tag: "Roster" });
+      await wait(10);
+      release();
+      expect(await refused).toContain(UNSURE);
+      expect(sent).toEqual([]);
+      fails = false;
+      await wait(100);
+      expect(sent).toEqual([]);
+      await room.answer(question.seq, "yes", true);
+      expect(sent.map(([, o]) => o.re)).toEqual([[question.seq]]);
+      room.stop();
+    }
+  });
+
+  test("a line to a person is held as well when the connection goes while the phone waits", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((done) => (release = done));
+    const { room, sent, hears, tells } = await phone({ opens: () => held.then(() => [said(3, "bot", "lunch?")]) });
+    hears(older);
+    tells({ _tag: "Unread", seq: 3, row: { ...row, seq: 3 }, later: true });
+    tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    const refused = toAna(room).then(String, String);
+    tells({ _tag: "Down" });
+    release();
+    expect(await refused).toContain(UNSURE);
+    expect(sent).toEqual([]);
     room.stop();
   });
 

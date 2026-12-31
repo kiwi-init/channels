@@ -114,6 +114,11 @@ function heldOf(x: unknown): { resume: unknown; rows: unknown[] } | null {
 
 type NeedsOf = (state: ChannelState, messages: readonly Message[], me: string, owner: boolean, requests: readonly JoinRequest[], roster: readonly Member[], now: number) => NeedView[];
 
+interface Answered {
+  ask: Message;
+  saidOpen: boolean;
+}
+
 interface RoomHooks {
   emit: (room: RoomView) => void;
   lost: (code: string) => void;
@@ -344,7 +349,9 @@ export class Room {
 
   private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[]): Promise<number> {
     const pictures = imgs.length ? { imgs: [...imgs] } : {};
-    const room = await this.roomWith(name);
+    if (this.roomShown(name) === undefined) await this.gather(name);
+    this.flush();
+    const room = this.roomShown(name);
     if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...pictures });
     const { words, ...link } = this.inside(this.state, room, body, re);
     return this.sendWoken(words, { kind: "msg", room, ...link, ...pictures });
@@ -358,23 +365,30 @@ export class Room {
     return this.state ? roomWithPerson(this.state, this.me, name) : undefined;
   }
 
-  private async roomWith(name: string, open = false): Promise<string | undefined> {
-    const shown = this.roomShown(name);
-    if (shown !== undefined && !open) return shown;
+  private async gather(name: string): Promise<void> {
     if (!this.listed) await this.refreshRoster();
-    const seats = this.roster.filter((m) => m.name === name && !m.unverified);
-    if (!this.listed || !seats.length) throw this.notYet(name);
-    if (!seats.some(isPerson)) return undefined;
+    if (this.namesAgent(name)) return;
+    const list = this.listing;
     if (this.later.size) await this.openLater();
     if (this.lost()) {
       await this.again();
       throw this.notYet(name);
     }
     if (!this.covered) await this.cover();
+    if (list !== this.listing) throw this.notYet(name);
+  }
+
+  private namesAgent(name: string): boolean {
+    const seats = this.roster.filter((m) => m.name === name && !m.unverified);
+    if (!this.listed || !seats.length) throw this.notYet(name);
+    return !seats.some(isPerson);
+  }
+
+  private provenRoom(name: string): string | undefined {
+    if (this.namesAgent(name)) return undefined;
     this.flush();
-    const room = this.roomShown(name);
-    if ((open || room === undefined) && !this.complete()) throw this.notYet(name);
-    return room;
+    if (!this.complete()) throw this.notYet(name);
+    return this.roomShown(name);
   }
 
   private complete(): boolean {
@@ -481,24 +495,30 @@ export class Room {
   async answer(seq: number, text: string, saidOpen: boolean): Promise<number> {
     const ask = this.messages.find((m) => m.seq === seq);
     if (!ask) throw new Error("that question isn't here any more");
-    return this.sendWoken(text, { ...answerAddress(ask, (s) => this.messages.find((m) => m.seq === s)), kind: "msg", pick: true }, { ask, saidOpen });
+    const { to, re } = answerAddress(ask, (s) => this.messages.find((m) => m.seq === s));
+    return this.reply(text, { to, re, kind: "msg", pick: true }, { ask, saidOpen });
   }
 
   async answerStep(seq: number, reply: StepReply): Promise<number> {
     const ask = this.messages.find((m) => m.seq === seq);
     if (!ask?.step) throw new Error("that step isn't here any more");
-    return this.sendWoken(stepReplyText(reply), { to: [ask.from], re: [ask.seq], kind: "msg", side: true, stepReply: reply });
+    return this.reply(stepReplyText(reply), { to: [ask.from], re: [ask.seq], kind: "msg", side: true, stepReply: reply }, { ask, saidOpen: false });
   }
 
-  private async provenOpen(name: string, answered?: { ask: Message; saidOpen: boolean }): Promise<void> {
-    if (answered && this.state && !openToAll(this.state, roomOfMessage(this.state, answered.ask))) return;
-    const room = await this.roomWith(name, true);
-    if (answered ? room !== undefined && !answered.saidOpen : room !== undefined) throw this.notYet(name);
+  private async reply(body: string, opts: SendOptions & { to: string[] }, answered: Answered): Promise<number> {
+    if (!this.staysInRoom(answered.ask)) for (const name of opts.to) await this.gather(name);
+    return this.sendWoken(body, opts, answered);
   }
 
-  private async sendWoken(body: string, opts: SendOptions, answered?: { ask: Message; saidOpen: boolean }): Promise<number> {
-    const names = opts.room === undefined && (opts.dm || opts.pick || opts.side) ? (opts.to ?? []) : [];
-    for (const name of names) await this.provenOpen(name, answered);
+  private staysInRoom(ask: Message): boolean {
+    return !!this.state && !openToAll(this.state, roomOfMessage(this.state, ask));
+  }
+
+  private async sendWoken(body: string, opts: SendOptions, answered?: Answered): Promise<number> {
+    const open = opts.room === undefined && (opts.dm || (answered && !this.staysInRoom(answered.ask)));
+    for (const name of open ? (opts.to ?? []) : []) {
+      if (this.provenRoom(name) !== undefined && !answered?.saidOpen) throw this.notYet(name);
+    }
     const state = this.state;
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);
   }
