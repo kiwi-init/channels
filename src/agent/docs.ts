@@ -43,7 +43,7 @@ function placeOfReply(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: numb
   return place.kind === "main" && (state.roomOf.get(seq) ?? GENERAL_ROOM) !== GENERAL_ROOM ? null : place;
 }
 
-export function docPlaceOf(state: Pick<ChannelState, "docs" | "placeOf" | "roomOf" | "rooms">, where: Destination): DocPlace | null {
+export function docPlaceOf(state: Pick<ChannelState, "docs" | "placeOf" | "roomOf" | "rooms" | "members">, where: Destination): DocPlace | null {
   if (where.dm) return null;
   const re = where.re?.[0];
   const place = re === undefined ? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task }) : placeOfReply(state, re);
@@ -133,7 +133,8 @@ export function docPlaceOfMessage(state: Pick<ChannelState, "docs" | "placeOf" |
   return { key, th: m.block.th };
 }
 
-export const docKeepsMessage = (state: Pick<ChannelState, "rooms" | "roomOf">, at: DocPlace, m: Pick<Message, "seq" | "room">): boolean => docTakesRoom(state, at.key, roomOfMessage(state, m));
+export const docKeepsMessage = (state: Pick<ChannelState, "rooms" | "roomOf" | "members">, at: DocPlace, m: Pick<Message, "seq" | "room">): boolean =>
+  docTakesRoom(state, at.key, roomOfMessage(state, m));
 
 export function docOnlyText(doc: Y.Doc): string {
   const blocks = blocksOf(doc);

@@ -46,8 +46,7 @@ fn place_key(p: &Place) -> String {
 }
 
 /// docs.ts docPlaceOf: the doc a message to this destination also goes into, if its
-/// thread has one. Direct messages and rooms other than `#general` have none, and a
-/// task's doc takes only what everyone in the channel is sent.
+/// thread has one. Direct messages and rooms other than `#general` have none.
 pub fn doc_place_of(
     state: &ChannelState,
     task: Option<i64>,

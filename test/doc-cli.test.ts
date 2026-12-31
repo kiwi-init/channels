@@ -36,7 +36,22 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
       ["general", { id: "general", name: "general", createdBy: null, at: 0 }],
       ["design", { id: "design", name: "design", createdBy: "jow", at: 0 }],
       ["hut00001", { id: "hut00001", name: "hut", createdBy: "jow", at: 0, members: [{ name: "jow", pk: "pk-jow" }] }],
+      [
+        "pair0001",
+        {
+          id: "pair0001",
+          name: "",
+          createdBy: "jow",
+          at: 0,
+          dm: true,
+          members: [
+            { name: "jow", pk: "pk-jow" },
+            { name: "lead", pk: "pk-lead" },
+          ],
+        },
+      ],
     ]),
+    members: new Map(),
   };
   test("a task thread and #general with a doc open take the block; a DM, another room or a thread without one don't", () => {
     expect(docPlaceOf(state, { task: 7 })).toEqual({ key: "task:7", th });
@@ -45,7 +60,7 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
     expect(docPlaceOf(state, { task: 8 })).toBeNull();
     expect(docPlaceOf(state, { dm: true })).toBeNull();
     expect(docPlaceOf(state, { room: "design" })).toBeNull();
-    expect(docPlaceOf({ docs: new Map(), placeOf: new Map(), roomOf: new Map(), rooms: new Map() }, {})).toBeNull();
+    expect(docPlaceOf({ docs: new Map(), placeOf: new Map(), roomOf: new Map(), rooms: new Map(), members: new Map() }, {})).toBeNull();
   });
 
   test("a reply goes into the doc of the thread its message is in, wherever the sender stands (T1256)", () => {
@@ -71,6 +86,9 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
     expect([20, 23, 24].map((seq) => docKeepsMessage(state, at, { seq }))).toEqual([true, false, true]);
     expect(docKeepsMessage(state, at, { seq: 11, room: "hut00001" })).toBe(false);
     expect(docKeepsMessage(state, { key: "room:hut00001", th }, { seq: 23 })).toBe(true);
+    const direct = { seq: 30, room: "pair0001" };
+    expect(["dm:jow~lead", "dm:jow~maya", "main", "task:7", "room:hut00001"].map((key) => docKeepsMessage(state, { key, th }, direct))).toEqual([true, false, false, false, false]);
+    expect(docKeepsMessage(state, { key: "dm:jow~lead", th }, { seq: 23 })).toBe(false);
   });
 });
 

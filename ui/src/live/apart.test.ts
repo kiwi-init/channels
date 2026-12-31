@@ -1,14 +1,24 @@
 import { describe, expect, test } from "bun:test"
 
+import * as Y from "yjs"
+import { Awareness } from "y-protocols/awareness"
+import { agentBlock } from "@kiwi/core/doc/agent.ts"
+import { blocksOf } from "@kiwi/core/doc/blocks.ts"
+import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
+import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { letSay, sayerFor } from "~/chat/doc/sayer"
+import type { DocEvent } from "../../../desktop/src/bridge.ts"
 import { inDoc } from "~/live/channel"
 import { messagesOf, type Pending } from "~/live/map"
+import { change } from "~/live/rare"
+import { publish, type Run } from "~/live/store"
 
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", display: "Jow" },
   { name: "dev", pk: "pk-dev", owner: false, at: 0, active: true, kind: "agent", runs: { harness: "claude" } },
+  { name: "maya", pk: "pk-maya", owner: false, at: 0, active: true, kind: "human", display: "Maya" },
 ]
 
 const msg = (seq: number, from: string, body: string, more: Partial<Wire> = {}): Wire =>
@@ -69,5 +79,55 @@ describe("a message for a room with its own members stays out of its task's shar
     expect(inDoc(state, "jow", where, { replyTo: 3, block }).block).toEqual({ th: "t".repeat(22), id: "b1" })
     expect(inDoc(state, "jow", where, { replyTo: 4, block }).block).toBeUndefined()
     expect(inDoc(state, "jow", where, { replyTo: 4, block: { th: "t".repeat(22), id: "b1" } }).block).toBeUndefined()
+  })
+})
+
+describe("an edit in the app writes into a document only what its own readers may read", () => {
+  const PAIR = "pair0001"
+  const both = [
+    { name: "jow", pk: "pk-jow" },
+    { name: "maya", pk: "pk-maya" },
+  ]
+  const th = "d".repeat(22)
+
+  async function edited(thread: string, room: string | undefined, re?: number): Promise<string[]> {
+    const doc = new Y.Doc()
+    const line = agentBlock(doc, "jow", "text")
+    line.write("before")
+    line.post()
+    const said = msg(5, "jow", "before", { ...(room ? { room } : {}), ...(re ? { re: [re] } : {}), block: { th, id: line.id } })
+    const messages = [...log.slice(0, 2), ev(3, "jow", { op: "room.create", id: PAIR, name: "", members: both, dm: true }), said]
+    const run = {
+      code: "c",
+      me: "jow",
+      messages,
+      state: { ...fold(messages, roster, 0), docs: new Map([[thread, th]]) },
+      send: () => Promise.resolve(6),
+      ch: {
+        doc: (_thread: string, _th: string, on: (e: DocEvent) => void) => {
+          const { pipe, attach } = heldPipe()
+          queueMicrotask(() => {
+            on({ _tag: "Open", th })
+            attach(pipeDoc(doc, new Awareness(doc), on))
+          })
+          return pipe
+        },
+      },
+    } as unknown as Run
+    publish({ code: "c", channel: { code: "c" } as never, run })
+    expect(run.state.rejected.size).toBe(0)
+    await change("c", 5, "after")
+    return blocksOf(doc).map((b) => b.text)
+  }
+
+  test("a conversation between two and a room keep the line in their own document, and so does a task whose message everyone is sent", async () => {
+    expect(await edited("dm:jow~maya", PAIR)).toEqual(["after"])
+    expect(await edited(`room:${HUT}`, HUT)).toEqual(["after"])
+    expect(await edited("task:2", undefined, 2)).toEqual(["after"])
+  })
+
+  test("a room's or a conversation's message that already has a line in another document loses it", async () => {
+    expect(await edited("task:2", HUT, 2)).toEqual([])
+    expect(await edited("main", PAIR)).toEqual([])
   })
 })
