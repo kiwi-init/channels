@@ -8,6 +8,7 @@ use crate::lock::Alive;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
@@ -29,7 +30,7 @@ pub fn load(home: &Path) -> Result<Config, String> {
     let path = config_path(home);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
             let mut c = Map::new();
             c.insert("channels".into(), Value::Object(Map::new()));
             return Ok(c);
@@ -255,15 +256,18 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
     let mut starts = HashMap::new();
     let deadline = std::time::Instant::now() + Duration::from_millis(LOCK_WAIT_MS);
     loop {
-        if std::fs::create_dir(lock).is_ok() {
-            break;
-        }
-        if std::time::Instant::now() > deadline {
-            return Err(format!(
-                "couldn't lock {}: {}",
-                lock.display(),
-                who_holds(lock)
-            ));
+        let refused = match std::fs::create_dir(lock) {
+            Ok(()) => break,
+            Err(e) => e,
+        };
+        let taken = refused.kind() == ErrorKind::AlreadyExists;
+        let being_deleted = cfg!(windows) && refused.kind() == ErrorKind::PermissionDenied;
+        if !taken && !being_deleted || std::time::Instant::now() > deadline {
+            let why = match taken {
+                true => who_holds(lock),
+                false => refused.to_string(),
+            };
+            return Err(format!("couldn't lock {}: {why}", lock.display()));
         }
         let mut start_of = |pid| {
             let start = starts.entry(pid).or_insert_with(|| start_if_running(pid));
@@ -661,6 +665,17 @@ mod tests {
         let said = with_lock(&lock, || panic!("ran without an owner")).unwrap_err();
         assert!(said.contains("its owner file can't be written"), "{said}");
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_made_is_refused_at_once_with_the_reason() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("missing").join("config.lock");
+        let why = std::fs::create_dir(&lock).unwrap_err().to_string();
+        let began = std::time::Instant::now();
+        let said = with_lock(&lock, || panic!("ran without a lock")).unwrap_err();
+        assert!(began.elapsed() < Duration::from_millis(LOCK_WAIT_MS));
+        assert_eq!(said, format!("couldn't lock {}: {why}", lock.display()));
     }
 
     #[test]
