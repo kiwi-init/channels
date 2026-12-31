@@ -481,7 +481,14 @@ try {
   step(at);
 
   at = "another mode repaints the open window at once";
-  const paint = () => page.evaluate(() => [".v2-side", ".v2-main", ".v2-rail"].map((part) => getComputedStyle(document.querySelector(part) ?? document.body).color));
+  const paint = () =>
+    page.evaluate(() =>
+      [".v2-side", ".v2-main", ".v2-rail"].map((part) => {
+        const column = document.querySelector(part);
+        if (!column) throw new Error(`no ${part} in the window`);
+        return getComputedStyle(column).color;
+      }),
+    );
   await page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: "Settings", exact: true }).click();
   const appSettings = page.getByRole("dialog", { name: "Settings", exact: true });
   await appSettings.getByRole("button", { name: "Appearance", exact: true }).click();

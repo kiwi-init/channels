@@ -207,7 +207,17 @@ const WATCH = () => {
   );
 };
 
-async function drain(page: Page): Promise<{ shifts: number; shiftsNoInput: number; worstShift: number; moved: string[]; longTasks: number; longMs: number; worstLongMs: number; keys: number[] }> {
+async function drain(page: Page): Promise<{
+  shifts: number;
+  shiftsNoInput: number;
+  worstShift: number;
+  moved: string[];
+  longTasks: number;
+  longMs: number;
+  worstLongMs: number;
+  keys: number[];
+  entries: { at: number; value: number; moved: string[] }[];
+}> {
   return page.evaluate(() => {
     const w = window as unknown as { __shifts: { at: number; value: number; input: boolean; moved: string[] }[]; __long: { at: number; ms: number }[]; __keys: number[] };
     const shifts = w.__shifts.splice(0);
@@ -222,6 +232,7 @@ async function drain(page: Page): Promise<{ shifts: number; shiftsNoInput: numbe
       longMs: long.reduce((a, l) => a + l.ms, 0),
       worstLongMs: Math.max(0, ...long.map((l) => l.ms)),
       keys: w.__keys.splice(0),
+      entries: shifts.map(({ at, value, moved }) => ({ at, value, moved })),
     };
   });
 }
@@ -320,21 +331,53 @@ async function details(page: Page, cdp: CDPSession, opening: boolean): Promise<{
   return { ms, layoutMs: Math.round((after.layout - before.layout) * 1000), styleMs: Math.round((after.style - before.style) * 1000) };
 }
 
-async function openTask(page: Page, title: string, marker: string): Promise<number> {
-  return page.evaluate(
-    async ([name, text]) => {
-      const row = [...document.querySelectorAll<HTMLElement>(".spec-page .inside-task")].find((b) => b.textContent?.includes(name));
-      if (!row) throw new Error(`no row for "${name}" in the spec`);
-      const t0 = performance.now();
-      row.click();
-      const deadline = t0 + 15000;
-      const shown = () => [...document.querySelectorAll<HTMLElement>(".v2-rail .panel")].some((el) => el.checkVisibility() && (el.textContent ?? "").includes(text));
-      while (performance.now() < deadline && !shown()) await new Promise((r) => requestAnimationFrame(r));
-      if (!shown()) throw new Error(`"${name}" opened without “${text}”`);
-      return Math.round(performance.now() - t0);
-    },
-    [title, marker] as const,
-  );
+const AT_ONCE_MS = 100;
+
+interface Opened {
+  panelMs: number;
+  contentMs: number;
+  shifts: { atMs: number; value: number; late: boolean; moved: string[] }[];
+}
+
+async function openTask(page: Page, title: string, marker: string): Promise<Opened> {
+  type Seen = { clickedAt: number; panelMs: number; contentMs: number };
+  await drain(page);
+  const row = page.locator(".spec-page .inside-task").filter({ hasText: title }).first();
+  await row.evaluate((el, text) => {
+    const seen = new Promise<Seen | null>((done) =>
+      el.addEventListener(
+        "click",
+        () => {
+          const clickedAt = performance.now();
+          const since = () => performance.now() - clickedAt;
+          const panelHas = (words: string) => [...document.querySelectorAll<HTMLElement>(".v2-rail .panel")].some((p) => p.checkVisibility() && (p.textContent ?? "").includes(words));
+          let panelMs = -1;
+          const tick = () => {
+            if (panelMs < 0 && panelHas("")) panelMs = since();
+            if (panelHas(text)) return done({ clickedAt, panelMs, contentMs: since() });
+            if (since() > 15000) return done(null);
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        },
+        { capture: true, once: true },
+      ),
+    );
+    Reflect.set(window, "__opened", seen);
+  }, marker);
+  await row.click();
+  const seen = await page.evaluate(() => (window as unknown as { __opened: Promise<Seen | null> }).__opened);
+  if (!seen) throw new Error(`"${title}" opened without “${marker}”`);
+  await later(600);
+  const { entries } = await drain(page);
+  return {
+    panelMs: Math.round(seen.panelMs),
+    contentMs: Math.round(seen.contentMs),
+    shifts: entries.map(({ at, value, moved }) => {
+      const atMs = at - seen.clickedAt;
+      return { atMs: Math.round(atMs), value: Math.round(value * 10000) / 10000, late: atMs > AT_ONCE_MS, moved: moved.slice(0, 5) };
+    }),
+  };
 }
 
 async function scrollAll(page: Page): Promise<{ ms: number; frames: number; over33: number; over50: number; worstFrameMs: number; blankFrames: number; reachedTop: boolean }> {
@@ -572,17 +615,15 @@ try {
   await open(page, WORK, "Task ", tasks.length);
   await later(500);
   await drain(page);
-  const opens: number[] = [];
+  const opens: Opened[] = [];
   for (let i = 0; i < REPS; i++) {
     const t = tasks[(i * 3) % tasks.length]!;
-    let took = 0;
-    if (i === 0) await filmstrip(cdp, "open-task", async () => (took = await openTask(page, t.title, `last word on T${t.id}`)));
-    else took = await openTask(page, t.title, `last word on T${t.id}`);
-    opens.push(took);
-    await later(600);
+    const run = async () => opens.push(await openTask(page, t.title, `last word on T${t.id}`));
+    if (i === 0) await filmstrip(cdp, "open-task", run);
+    else await run();
   }
-  const openDrain = await drain(page);
-  report.openTask = { medianMs: median(opens), runs: opens, layoutShift: openDrain.shifts, moved: openDrain.moved, longTasks: openDrain.longTasks, worstLongMs: openDrain.worstLongMs };
+  const shiftOf = (late: boolean) => Math.round(opens.flatMap((o) => o.shifts).reduce((sum, s) => sum + (s.late === late ? s.value : 0), 0) * 1000) / 1000;
+  report.openTask = { medianMs: median(opens.map((o) => o.contentMs)), layoutShift: shiftOf(true), shiftFromThePress: shiftOf(false), runs: opens };
   log("open task", JSON.stringify(report.openTask));
 
   await page.locator(".v2-rail .panel").getByRole("button", { name: "Close", exact: true }).click();

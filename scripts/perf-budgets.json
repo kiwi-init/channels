@@ -21,7 +21,7 @@
     "feelRevisitMs": { "what": "Back to a channel seen before, click to its last message", "at": ["revisit", "medianMs"], "source": "feel", "budget": 100, "gate": null },
     "feelFalseScreens": { "what": "False screens in 5 reloads (start an orchestrator, no channels yet)", "at": ["reload", "falseScreens"], "source": "feel", "budget": 0.5, "gate": 0.5 },
     "feelViewShift": { "what": "Layout shift, 10 switches Board / chat", "at": ["views", "layoutShift"], "source": "feel", "budget": 0.01, "gate": 0.01 },
-    "feelTaskShift": { "what": "Layout shift, opening 5 tasks", "at": ["openTask", "layoutShift"], "source": "feel", "budget": 0.01, "gate": 0.01 },
+    "feelTaskShift": { "what": "Layout shift later than 100 ms after the press, opening 5 tasks", "at": ["openTask", "layoutShift"], "source": "feel", "budget": 0.01, "gate": 0.01 },
     "feelScrollFrames": { "what": "Frames over 33 ms, scrolling 400 messages", "at": ["scroll", "over33"], "source": "feel", "budget": 1, "gate": 4 },
     "heapMBPerHour": { "what": "Soak: heap growth per hour", "at": ["soak", "heapSlopeMBPerHour"], "budget": 5, "gate": null, "nightly": true },
     "nodesPerHour": { "what": "Soak: DOM nodes per hour", "at": ["soak", "nodesSlopePerHour"], "budget": 5000, "gate": null, "nightly": true },
