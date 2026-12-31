@@ -2,21 +2,12 @@ import { useMemo, useSyncExternalStore } from "react"
 
 import { setAccessibilityOption, useAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { setAppearance, setTextFont, setTextSize, useAppearance, useTextFont, useTextSize, type TextSize } from "@kiwi/app/theme.ts"
-import type { CustomTheme, Prefs } from "~/model"
-import { cleanThemes, deletedTheme, movedDark, savedTheme } from "~/theme/themes"
+import type { Prefs } from "~/model"
 
-type Own = Pick<Prefs, "muted" | "darkTheme" | "lightTheme" | "customThemes">
+type Own = Pick<Prefs, "muted">
 
 const KEY = "ui.prefs"
-const MOVED = "ui.prefs.oled"
-const CINDER = "ui.prefs.cinder"
-const CHANNELS = "ui.prefs.channels-dark"
-const DEFAULTS: Own = {
-  muted: [],
-  darkTheme: "channels-dark",
-  lightTheme: "channels-light",
-  customThemes: [],
-}
+const DEFAULTS: Own = { muted: [] }
 const SIZES: readonly TextSize[] = ["small", "default", "large", "larger", "largest"]
 const listeners = new Set<() => void>()
 let own: Own | null = null
@@ -25,28 +16,14 @@ type Store = Pick<Storage, "getItem" | "setItem">
 
 export function readPrefs(store: Store): Own {
   const raw = JSON.parse(store.getItem(KEY) ?? "{}") as Partial<Own>
-  const moved = { oled: store.getItem(MOVED) === "1", cinder: store.getItem(CINDER) === "1", channels: store.getItem(CHANNELS) === "1" }
   const read: Own = {
     muted: Array.isArray(raw.muted) ? [...new Set(raw.muted.filter((k): k is string => typeof k === "string" && !!k))].slice(0, 500) : [],
-    darkTheme: typeof raw.darkTheme === "string" ? movedDark(raw.darkTheme, moved) : DEFAULTS.darkTheme,
-    lightTheme: typeof raw.lightTheme === "string" ? raw.lightTheme : DEFAULTS.lightTheme,
-    customThemes: cleanThemes(raw.customThemes),
   }
   if (Object.keys(raw).some((key) => !(key in read))) {
     try {
       store.setItem(KEY, JSON.stringify(read))
     } catch {
       // Without room it is tried again at the next start; what is old in it is never read.
-    }
-  }
-  if (!moved.oled || !moved.cinder || !moved.channels) {
-    try {
-      if (typeof raw.darkTheme === "string" && raw.darkTheme !== read.darkTheme) store.setItem(KEY, JSON.stringify(read))
-      store.setItem(MOVED, "1")
-      store.setItem(CINDER, "1")
-      store.setItem(CHANNELS, "1")
-    } catch {
-      // Without storage the move runs again on the next load and lands the same way.
     }
   }
   return read
@@ -98,12 +75,5 @@ export function setPrefs(p: Partial<Prefs>): void {
   if (p.font !== undefined) setTextFont(p.font)
   if (p.reduceMotion !== undefined) setAccessibilityOption("reduce-motion", p.reduceMotion)
   if (p.reduceTransparency !== undefined) setAccessibilityOption("reduce-transparency", p.reduceTransparency)
-  const changed: Partial<Own> = Object.fromEntries(OWN_KEYS.flatMap((k) => (p[k] !== undefined ? [[k, p[k]]] : [])))
-  if (Object.keys(changed).length) writeOwn({ ...readOwn(), ...changed })
+  if (p.muted !== undefined) writeOwn({ muted: p.muted })
 }
-
-const OWN_KEYS = ["muted", "darkTheme", "lightTheme", "customThemes"] as const satisfies readonly (keyof Own)[]
-
-export const saveTheme = (theme: CustomTheme): void => writeOwn({ ...readOwn(), ...savedTheme(readOwn(), theme) })
-
-export const deleteTheme = (id: string): void => writeOwn({ ...readOwn(), ...deletedTheme(readOwn(), id) })

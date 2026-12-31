@@ -56,7 +56,6 @@ import type {
   Usage,
   Where,
 } from "~/model"
-import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
 import { demoDocs, openDemoDoc } from "~/demo/doc-hub"
 import { keepDemoDocLines, withDemoDocLines } from "~/demo/doc-lines"
@@ -1877,8 +1876,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       enrollKeep: () => setState((s) => ({ ...s, enrolling: null })),
       enrollCancel: () => setState((s) => ({ ...s, enrolling: null })),
       enrollDeny: () => setState((s) => (s.account ? { ...s, account: { ...s.account, enrollAsk: undefined } } : s)),
-      saveTheme: (theme) => setState((s) => ({ ...s, prefs: { ...s.prefs, ...savedTheme(s.prefs, theme) } })),
-      deleteTheme: (id) => setState((s) => ({ ...s, prefs: { ...s.prefs, ...deletedTheme(s.prefs, id) } })),
       savePersonalities: setOwnPersonalities,
       deletePersonality: (id) => setOwnPersonalities((list) => list.filter((p) => p.id !== id)),
       setHooks: async (harness, on) => setComputer((c) => ({ ...c, hooks: c.hooks.map((h) => (h.harness === harness ? { ...h, state: on ? "installed" : "off" } : h)) })),

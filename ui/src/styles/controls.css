@@ -220,10 +220,6 @@
   text-overflow: ellipsis;
 }
 
-.md .theme-grid {
-  list-style: none;
-}
-
 .ctl-below {
   display: grid;
   gap: 8px;

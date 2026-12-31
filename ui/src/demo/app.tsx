@@ -23,7 +23,7 @@ seedStash()
 const params = new URLSearchParams(location.search)
 const shot = SHOTS[params.get("shot") ?? ""] ?? SHOTS.channel
 const theme = params.get("theme")
-const look: Partial<Prefs> = { ...shot?.prefs, ...(theme === "light" || theme === "dark" ? { theme } : {}) }
+const look: Partial<Prefs> = theme === "light" || theme === "dark" ? { theme } : {}
 
 export const demoPrefs: Prefs = { ...DEMO_PREFS, ...look }
 

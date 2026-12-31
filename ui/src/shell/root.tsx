@@ -7,7 +7,7 @@ import { Boundary } from "~/kit/boundary"
 import { later } from "~/kit/later"
 import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
-import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, withoutGone } from "~/nav"
+import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, withoutGone } from "~/nav"
 import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
@@ -150,13 +150,11 @@ function Parts({ ctx, children }: { ctx: Ctx; children: ReactNode }) {
   return (
     <AppContext value={ctx}>
       <NavContext value={nav}>
-        <PrefsContext value={app.prefs}>
-          <AccountContext value={app.account}>
-            <OpenContext value={app.channel}>
-              <NamesContext value={app.channel?.nicknames ?? null}>{children}</NamesContext>
-            </OpenContext>
-          </AccountContext>
-        </PrefsContext>
+        <AccountContext value={app.account}>
+          <OpenContext value={app.channel}>
+            <NamesContext value={app.channel?.nicknames ?? null}>{children}</NamesContext>
+          </OpenContext>
+        </AccountContext>
       </NavContext>
     </AppContext>
   )

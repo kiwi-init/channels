@@ -25,7 +25,7 @@ import { loadPicture } from "~/live/pictures"
 import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
-import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
+import { setPrefs } from "~/live/prefs"
 import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
 import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, deleteOldPrivate, oldPrivate, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
@@ -494,8 +494,6 @@ export function makeActions(): Actions {
     },
     enrollKeep: () => attempt(t("live.actions.enroll.keep.failed"), async () => (await account()).enrollKeep()),
     enrollCancel: () => attempt(t("live.actions.enroll.cancel.failed"), async () => (await account()).enrollCancel()),
-    saveTheme,
-    deleteTheme,
     savePersonalities: (list) => attempt(t("live.actions.not.saved"), () => savePersonalities(list)),
     deletePersonality: (id) => attempt(t("live.actions.not.saved"), () => deletePersonality(id)),
     setHooks,

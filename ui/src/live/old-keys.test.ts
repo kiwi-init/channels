@@ -13,6 +13,11 @@ test("what only the old look read goes, and nothing else", () => {
     ["kiwi:v2:column", "320"],
     ["kiwi:draft:k", "{}"],
     ["ui.prefs", "{}"],
+    ["mc.tint", "#123456"],
+    ["mc.accent", "#123456"],
+    ["ui.prefs.oled", "1"],
+    ["ui.prefs.cinder", "1"],
+    ["ui.prefs.channels-dark", "1"],
   ])
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { removeItem: (k: string) => void disk.delete(k) } })
   dropOldKeys()

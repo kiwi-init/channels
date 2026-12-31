@@ -9,6 +9,11 @@ const OLD_KEYS = [
   "channels.panel.width",
   "channels.side.width",
   "kiwi.limit-shown",
+  "mc.tint",
+  "mc.accent",
+  "ui.prefs.oled",
+  "ui.prefs.cinder",
+  "ui.prefs.channels-dark",
 ] as const
 
 export function dropOldKeys(): void {
