@@ -61,15 +61,9 @@ class DockTest {
     }
 
     @Test
-    fun aFirstMessageToAPersonSaysThatEveryoneCanReadIt() {
+    fun aMessageToAPersonHasNoNotice() {
         dock("dm:ana~jow", MemberView("ana", "Ana", "human"))
-        compose.onNodeWithText(NOTICE).assertExists()
-    }
-
-    @Test
-    fun anOwnerWhoseSeatCountsAsAnAgentIsAPersonToo() {
-        dock("dm:ana~jow", MemberView("ana", "Ana", "agent", owner = true))
-        compose.onNodeWithText(NOTICE).assertExists()
+        compose.onNodeWithText(NOTICE).assertDoesNotExist()
     }
 
     @Test

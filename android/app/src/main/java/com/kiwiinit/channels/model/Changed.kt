@@ -2,6 +2,7 @@ package com.kiwiinit.channels.model
 
 import com.kiwiinit.channels.R
 import com.kiwiinit.channels.engine.ChangedView
+import com.kiwiinit.channels.engine.LaterView
 import com.kiwiinit.channels.engine.NewsView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
@@ -39,6 +40,16 @@ fun unsureWords(words: Words, unsure: UnsureView): String {
     }
     return words(said, taskLabel(unsure.task))
 }
+
+fun laterWords(words: Words, later: LaterView): String = words(
+    when (later.waits) {
+        "left" -> R.string.two_left
+        "old" -> R.string.two_old
+        "other", "unclear" -> R.string.two_unclear
+        else -> R.string.not_known_yet
+    },
+    later.who,
+)
 
 fun shownWords(words: Words, room: RoomView, review: ReviewView): String? {
     val on = review.on

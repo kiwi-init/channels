@@ -3,7 +3,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import { MAIN, type ChannelState } from "@kiwi/core/state.ts";
 import { openToAll, roomOfMessage } from "@kiwi/core/state/rooms.ts";
 
-interface Aim {
+export interface Aim {
   pk: string;
   person: boolean;
 }

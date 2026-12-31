@@ -97,6 +97,20 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
+struct LaterView: Codable, Sendable {
+    let waits: String
+    let who: String
+
+    var words: String {
+        switch waits {
+        case "left": spoken("\(who) isn't in the channel any more, so nothing was sent.")
+        case "old": spoken("\(who)'s app is too old for direct messages like this and has to be updated first, so nothing was sent.")
+        case "other", "unclear": spoken("More than one member here has been called \(who), so nothing was sent.")
+        default: spoken("This phone doesn't know yet if you and \(who) have a conversation of your own, so nothing was sent. Try again in a moment.")
+        }
+    }
+}
+
 struct ReactionView: Codable, Sendable, Hashable {
     let emoji: String
     let who: [String]

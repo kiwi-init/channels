@@ -226,6 +226,34 @@
         }
       }
     },
+    "%@ isn't in the channel any more, so nothing was sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はもうチャンネルにいないため、何も送信していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@님은 더 이상 채널에 없어서 아무것도 보내지 않았습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não está mais no canal, então nada foi enviado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已不在频道里，所以什么都没有发送。"
+          }
+        }
+      }
+    },
     "%@ replied" : {
       "localizations" : {
         "ja" : {
@@ -374,6 +402,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@%2$@（%3$@）"
+          }
+        }
+      }
+    },
+    "%@'s app is too old for direct messages like this and has to be updated first, so nothing was sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ のアプリが古いため、何も送信していません。ダイレクトメッセージを送るには先に相手側の更新が必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@님의 앱이 오래되어 아무것도 보내지 않았습니다. 다이렉트 메시지를 보내려면 상대방이 먼저 업데이트해야 합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O app de %@ é antigo demais para mensagens diretas e precisa ser atualizado antes, então nada foi enviado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的应用版本太旧，需要先更新才能收到这样的私信，所以什么都没有发送。"
           }
         }
       }
@@ -3075,6 +3131,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "直接给 %@ 发消息"
+          }
+        }
+      }
+    },
+    "More than one member here has been called %@, so nothing was sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ という名前のメンバーが複数いたため、何も送信していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@(이)라는 이름을 쓴 멤버가 여럿이라 아무것도 보내지 않았습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais de um membro daqui já usou o nome %@, então nada foi enviado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里不止一个成员用过 %@ 这个名字，所以什么都没有发送。"
           }
         }
       }

@@ -91,7 +91,6 @@ import com.kiwiinit.channels.model.JPEG_FLOOR
 import com.kiwiinit.channels.model.MAX_IMAGE_BYTES
 import com.kiwiinit.channels.model.WEBP_FLOOR
 import com.kiwiinit.channels.model.capped
-import com.kiwiinit.channels.model.dmWith
 import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
@@ -199,9 +198,8 @@ fun Dock(
     val deciding = answering != null || sendingBack != null
     val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
-    val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
-    val readByAll = asked?.readByAll == true || (person?.isPerson == true && here?.membersOnly != true)
+    val readByAll = asked?.readByAll == true
     val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()

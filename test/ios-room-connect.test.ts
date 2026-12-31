@@ -131,7 +131,7 @@ describe("a phone room sends into a named room (#437)", () => {
 describe("a phone writes to a person in the room for the two of them (#3756)", () => {
   const seats = [
     { name: "me", pk: "pk", owner: true, at: 0, active: true, kind: "human" },
-    { name: "ana", pk: "pk-ana", owner: false, at: 0, active: true, kind: "human" },
+    { name: "ana", pk: "pk-ana", xpk: "x-ana", owner: false, at: 0, active: true, kind: "human" },
     { name: "bot", pk: "pk-bot", owner: false, at: 0, active: true, kind: "agent" },
   ];
   const members = [
@@ -152,17 +152,23 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     opens?: (rows: CachedRow[]) => unknown[] | Promise<unknown[]>;
     openKept?: () => Promise<unknown>;
     keep?: (code: string, state: unknown) => Promise<unknown>;
+    makeDm?: () => Promise<string>;
   }
 
   async function phone(o: Phoned = {}, kept?: unknown) {
     const follows: number[] = [];
     const views: RoomView[] = [];
+    const asked: unknown[] = [];
     const sent: [string, Record<string, unknown>][] = [];
     let on: (ev: unknown) => void = () => {};
     const keyring = {
       call: async (_code: string, op: string, ...args: unknown[]): Promise<unknown> => {
         if (op === "head") return o.head ?? 3;
         if (op === "members") return o.roster?.() ?? seats;
+        if (op === "makeDm") {
+          asked.push(args[0]);
+          return (o.makeDm ?? (async () => "dm000009"))();
+        }
         if (op === "snapshot") return o.snapshot?.() ?? null;
         if (op === "send") return sent.push([args[0] as string, args[1] as Record<string, unknown>]);
         return null;
@@ -185,6 +191,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
       room,
       follows,
       views,
+      asked,
       sent,
       hears: (...log: Message[]) => log.forEach((message) => on({ _tag: "Message", message, row: null })),
       tells: (ev: unknown) => on(ev),
@@ -216,18 +223,38 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     room.stop();
   });
 
-  test("with no room, a line stays open to the channel; to an agent always", async () => {
-    const { room, sent, hears, tells } = await phone();
+  test("with no room the phone makes it, and the first line goes in; to an agent it stays open", async () => {
+    const { room, asked, sent, hears, tells } = await phone();
     hears(older);
     tells({ _tag: "Synced", head: 3 });
     await wait(100);
-    await toAna(room);
+    await toAna(room, 1);
     await room.send("yes", null, [], "dm:bot~me");
-    expect(sent.map(([, o]) => [o.to, o.dm, o.room])).toEqual([
-      [["ana"], true, undefined],
-      [["bot"], true, undefined],
+    expect(asked).toEqual([{ name: "ana", pk: "pk-ana", xpk: "x-ana" }]);
+    expect(sent.map(([body, o]) => [body, o.room, o.re, o.to, o.dm])).toEqual([
+      ["> `can you come?`\n\nyes", "dm000009", undefined, undefined, undefined],
+      ["yes", undefined, undefined, ["bot"], true],
     ]);
     room.stop();
+  });
+
+  test("when the room can't be made, nothing is sent and the phone says why", async () => {
+    const change = (more: object) => seats.map((s) => (s.name === "ana" ? { ...s, ...more } : s));
+    const cases: [Parameters<typeof phone>[0], string][] = [
+      [{ makeDm: () => Promise.reject(new Error("busy")) }, UNSURE],
+      [{ roster: () => change({ xpk: undefined }) }, "ana's app is too old"],
+      [{ roster: () => change({ active: false }) }, "ana isn't in the channel any more"],
+      [{ roster: () => [...seats, { ...seats[1], pk: "pk-other", active: false }] }, "More than one member here has been called ana"],
+    ];
+    for (const [o, why] of cases) {
+      const { room, sent, hears, tells } = await phone(o);
+      hears(older);
+      tells({ _tag: "Synced", head: 3 });
+      await wait(100);
+      await expect(toAna(room)).rejects.toThrow(why);
+      expect(sent).toEqual([]);
+      room.stop();
+    }
   });
 
   test("while the channel still loads, or the connection is gone, nothing goes out open", async () => {
@@ -388,7 +415,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     none.hears(said(500, "bot", "lunch?"));
     none.tells({ _tag: "Synced", head: 500 });
     await toAna(none.room);
-    expect(none.sent.map(([, o]) => o.dm)).toEqual([true]);
+    expect(none.sent.map(([, o]) => o.room)).toEqual(["dm000009"]);
     none.room.stop();
   });
 
