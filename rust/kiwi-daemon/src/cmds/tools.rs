@@ -759,6 +759,14 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
+fn clear(path: &Path, empty: &str) -> Result<(), String> {
+    if path.is_symlink() {
+        write_text(path, empty)
+    } else {
+        remove_if_exists(path)
+    }
+}
+
 fn read_text_or_empty(path: &Path) -> Result<String, String> {
     match std::fs::read_to_string(path) {
         Ok(t) => Ok(t),
@@ -808,7 +816,7 @@ fn edit_kimi(path: &Path, bin: &str, add: bool) -> Result<(), String> {
         return Ok(());
     }
     if after.is_empty() {
-        return remove_if_exists(path);
+        return clear(path, "");
     }
     write_text(path, &after)
 }
@@ -839,7 +847,7 @@ fn uninstall_zcode(home: &Path, path: &Path) -> Result<(), String> {
     if xh::zcode_has_ours(&config) {
         let rest = xh::zcode_strip(&config, turned_on(home, path));
         if rest.is_empty() {
-            remove_if_exists(path)?;
+            clear(path, "{}\n")?;
         } else {
             write_settings(path, &rest)?;
         }
@@ -868,7 +876,7 @@ fn uninstall_agy(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     if s.is_empty() {
-        remove_if_exists(path)
+        clear(path, "{}\n")
     } else {
         write_settings(path, &s)
     }
@@ -984,7 +992,7 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
             let mut s = read_settings(&path)?;
             xh::strip_claude_shaped(&mut s);
             if s.is_empty() {
-                remove_if_exists(&path)?;
+                clear(&path, "{}\n")?;
             } else {
                 write_settings(&path, &s)?;
             }
@@ -2358,9 +2366,13 @@ mod whole_file_tests {
     use super::*;
 
     fn kimi_in(home: &Path) -> (Map<String, Value>, PathBuf) {
+        settings_in(home, "kimi")
+    }
+
+    fn settings_in(home: &Path, harness: &str) -> (Map<String, Value>, PathBuf) {
         let env = json!({ "HOME": home, "USERPROFILE": home });
         let env = env.as_object().unwrap().clone();
-        let path = harness_path("kimi", &env).unwrap();
+        let path = harness_path(harness, &env).unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         (env, path)
     }
@@ -2425,6 +2437,55 @@ mod whole_file_tests {
         install_extra_at(home.path(), "kimi", &env, "/opt/kiwi").unwrap();
         assert_eq!(std::fs::read_link(&path).unwrap(), target);
         assert!(target.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_empties_a_linked_file_and_keeps_its_link() {
+        for (harness, empty) in [
+            ("kimi", ""),
+            ("codex", "{}\n"),
+            ("zcode", "{}\n"),
+            ("agy", "{}\n"),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let (env, path) = settings_in(home.path(), harness);
+            let target = home.path().join("dotfile");
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            install_extra_at(home.path(), harness, &env, "/opt/kiwi").unwrap();
+            assert!(
+                std::fs::read_to_string(&target)
+                    .unwrap()
+                    .contains("/opt/kiwi"),
+                "{harness}"
+            );
+            uninstall_extra_at(home.path(), harness, &env).unwrap();
+            assert_eq!(std::fs::read_link(&path).unwrap(), target, "{harness}");
+            assert_eq!(
+                std::fs::read_to_string(&target).unwrap(),
+                empty,
+                "{harness}"
+            );
+            install_extra_at(home.path(), harness, &env, "/opt/kiwi").unwrap();
+            assert!(
+                std::fs::read_to_string(&target)
+                    .unwrap()
+                    .contains("/opt/kiwi"),
+                "{harness}"
+            );
+        }
+    }
+
+    #[test]
+    fn uninstall_removes_a_file_that_held_only_our_hooks() {
+        for harness in ["kimi", "codex", "zcode", "agy"] {
+            let home = tempfile::tempdir().unwrap();
+            let (env, path) = settings_in(home.path(), harness);
+            install_extra_at(home.path(), harness, &env, "/opt/kiwi").unwrap();
+            assert!(path.is_file(), "{harness}");
+            uninstall_extra_at(home.path(), harness, &env).unwrap();
+            assert!(!path.exists(), "{harness}");
+        }
     }
 
     #[test]
