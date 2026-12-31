@@ -470,7 +470,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
                 if (last) {
                   e.preventDefault()
                   startEditing(channel.code, last.seq, at)
-                  if (!e.currentTarget.closest(".main, .panel")?.querySelector(`[data-seq="${last.seq}"]`)) openMessage(channel.code, last.seq)
+                  if (!e.currentTarget.closest(".panel, main")?.querySelector(`[data-seq="${last.seq}"]`)) openMessage(channel.code, last.seq)
                   return
                 }
               }
