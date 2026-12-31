@@ -1,7 +1,7 @@
 import "~/i18n/en/chat-later"
 import "~/styles/thread-doc.css"
 
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react"
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import type { Node } from "prosemirror-model"
 import { EditorState, Plugin, type Transaction } from "prosemirror-state"
@@ -13,12 +13,12 @@ import { blockAt, continues, emptyHidden, isEmpty, unreply, type Made } from "~/
 import { filesOf } from "~/chat/doc/files-of"
 import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
-import { docTag, holdDoc, LiveDoc, type Poster, type Shared } from "~/chat/doc/live"
+import { docTag, holdDoc, LiveDoc, type Arrived, type Poster, type Shared } from "~/chat/doc/live"
 import { noteTyping, setTypingFocus, tracingTyping, type TypingFocus } from "~/kit/typing-hook"
 import { linksPlugin } from "~/chat/doc/links"
 import { fileView, imageView, putAll, type DocMedia } from "~/chat/doc/media"
 import { blocksOf, richBlocks } from "@kiwi/core/doc/blocks.ts"
-import { docFeed, oldestAt, setDocFeed } from "~/chat/doc/feed-of"
+import { docFeed, latestLines, oldestAt, setDocFeed, withSaved } from "~/chat/doc/feed-of"
 import { postedBlocks } from "~/chat/doc/posted"
 import { attrsOf, FRAGMENT, isBack, isSent, schema, type BlockAttrs } from "~/chat/doc/schema"
 import { withNames } from "~/chat/linked"
@@ -465,7 +465,7 @@ function Head({ channel, attrs, replyTo, onUnreply }: { channel: Channel; attrs:
 
 const KINDS: Record<"tool" | "comment", Key> = { tool: "chat.doc.editor.kind.tool", comment: "chat.doc.editor.kind.comment" }
 
-function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; media?: DocMedia | null }) {
+function ThreadDoc({ channel, where, thread, shared, arrival, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; arrival: Arrived; media?: DocMedia | null }) {
   const mount = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const [heads] = useState(() => new Heads())
@@ -496,6 +496,9 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
   const feedKey = `${channel.code}\n${thread}`
   const [open, setOpen] = useState(false)
   const since = useMemo(() => oldestAt(channel.messages), [channel.messages])
+  const atOpening = useMemo(() => latestLines(feedKey), [feedKey])
+  const saved = arrival === "whole" ? undefined : (atOpening ?? channel.docLines?.[thread])
+  const met = useRef(new Set<string>())
 
   useLayoutEffect(() => {
     let active = true
@@ -505,10 +508,13 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
       if (!active) return
       const blocks = blocksOf(shared.doc)
       const rich = richBlocks(shared.doc)
-      const feed = docFeed(blocks, rich, sent, since, (block) => filesOf(shared.doc, block))
+      const own = docFeed(blocks, rich, sent, since, (block) => filesOf(shared.doc, block))
+      const here = new Set(blocks.map((b) => b.id))
+      for (const id of here) met.current.add(id)
+      const feed = saved ? withSaved(own, saved, arrival === "coming" ? here : new Set(), met.current, sent) : own
       setDocFeed(feedKey, feed)
       setOpen(blocks.some((b) => !sent.has(b.id) && !feed.hidden.has(b.id) && (b.text.trim() !== "" || rich.get(b.id)?.media === true)))
-      actions.keepDocLines(channel.code, thread, feed.lines)
+      actions.keepDocLines(channel.code, thread, feed.lines, arrival === "whole" ? "replace" : "add")
       drafts.current = {
         posted: (block) => sent.has(block),
         inFeed: (block) => feed.hidden.has(block),
@@ -544,7 +550,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
       if (pending) publish(false)
       active = false
     }
-  }, [sent, since, shared, feedKey, actions, channel.code, thread])
+  }, [sent, since, saved, arrival, shared, feedKey, actions, channel.code, thread])
   const mediaRef = useRef(media)
 
   const dropReply = (id: string) => {
@@ -691,26 +697,42 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
 
   useEffect(() => live?.want(th), [live, th])
 
+  const landsAt = useCallback(
+    (re: number) => async (held: string | undefined) => {
+      try {
+        return await actions.landsAt?.(code, here.current, re, held)
+      } catch (e) {
+        announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.message.not.sent") }), "error")
+        throw e
+      }
+    },
+    [actions, code]
+  )
+
   useEffect(
     () =>
       live?.isReady
-        ? letSay(`${code}\n${thread}`, (text, reply, back, files, box) =>
-            live.say(
-              text,
-              reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
-              (t) => back(t, files),
-              files.length
-                ? putAll(files, media).catch((e: unknown) => {
-                    announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
-                    throw e
-                  })
-                : undefined,
-              { uploads: files, box }
-            )
+        ? letSay(
+            `${code}\n${thread}`,
+            (text, reply, back, files, box) =>
+              live.say(
+                text,
+                reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
+                (t) => back(t, files),
+                files.length
+                  ? () =>
+                      putAll(files, media).catch((e: unknown) => {
+                        announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
+                        throw e
+                      })
+                  : undefined,
+                { uploads: files, box, ...(files.length && reply && reply.re <= 0 && actions.landsAt ? { target: landsAt(reply.re) } : {}) }
+              ),
+            () => live.takes
           )
         : undefined,
-    [live, live?.isReady, code, thread, media]
+    [live, live?.isReady, code, thread, media, actions, landsAt]
   )
 
-  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} media={media} /> : null
+  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} arrival={live.arrival} media={media} /> : null
 }

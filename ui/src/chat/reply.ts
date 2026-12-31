@@ -13,6 +13,8 @@ export interface Replying {
 
 export const replyTo = (to: Message, excerpt: string | null = null): Quoting => ({ kind: "message", to, excerpt })
 
+export const givenReplies = new Map<string, Quoting>()
+
 const met = new WeakSet<object>()
 
 export function justChosen(chosen: object | null): boolean {

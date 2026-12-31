@@ -24,6 +24,7 @@ import { Inline } from "~/specs/inline"
 import { Boxes, Progress } from "~/specs/progress"
 import { freeCount, mirrorOf, stageLine, tasksOf } from "~/specs/read"
 import {
+  approving,
   holdSpecAction,
   holdSpecDelete,
   holdSpecSave,
@@ -365,10 +366,10 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
   }
   const runApprove = () => {
     if (tactile) {
-      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
+      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, approving(actions, channel.code, spec))
       return
     }
-    actions.approveSpec(channel.code, spec.ask, spec.v)
+    void approving(actions, channel.code, spec)()
   }
   const runAccept = () => {
     if (tactile) {

@@ -11,6 +11,7 @@ import type { LeadTurn } from "@kiwi/core/lead-turns.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
+import { givenReplies } from "~/chat/reply"
 import { attached, composerKey, drafts, takeReturned } from "~/chat/drafts"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
@@ -27,7 +28,9 @@ const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" }]
 const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
-const state = fold([], roster, NOW)
+const answered = { v: 1, id: "m7", seq: 7, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "msg", body: "the plan" } as Wire
+const ops = { v: 1, id: "ops", seq: 1, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "event", body: "", ev: { op: "room.create", id: "ops", name: "ops" } } as Wire
+const state = fold([ops, answered], roster, NOW)
 const me = ownerOf("room", "pk-jow")
 const ROWS = "kiwi:unsent:notes"
 const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)
@@ -40,7 +43,7 @@ function handleOf(connection: "live" | "reconnecting", send: Answer): channels.C
     ch: { syncMarks: () => new Promise(() => {}) },
     connection,
     gone: null,
-    messages: [],
+    messages: [answered],
     reach: [],
     roster,
     rosterIn: true,
@@ -189,6 +192,10 @@ async function opened() {
     },
     arrived: async (m: Wire) => {
       handle = { ...handleOf("live", send), messages: [m], head: m.seq }
+      await draw()
+    },
+    holding: async (part: Partial<channels.ChannelHandle>) => {
+      handle = { ...handle, ...part }
       await draw()
     },
     lead: async (up: boolean) => {
@@ -913,7 +920,7 @@ describe("one message, one record (#3603)", () => {
     test("one that didn't go leaves no row and is never sent by itself; sent again unchanged it keeps its id", async () => {
       const { ch, saved } = await full()
       await ch.live(offline)
-      await ch.say("ship it", { box: { key: box }, replyTo: 7 })
+      await ch.say("ship it", { box: { key: box } })
       await saved()
       await ch.pass(60_000)
       expect(ch.tried).toHaveLength(1)
@@ -979,6 +986,20 @@ describe("one message, one record (#3603)", () => {
       expect(said.mock.calls.map(([words]) => words)).toEqual([t("live.unsent.not.kept"), t("live.unsent.unsure.in.box")])
     })
 
+    test("an answer never goes into the box without what it answers: it stays a line, also when it is refused later", async () => {
+      const { ch, saved } = await full()
+      const refused = Promise.withResolvers<number>()
+      await ch.live(() => refused.promise)
+      await ch.say("ship it", { box: { key: box }, replyTo: 7 })
+      await saved()
+      expect(drafts.get(box) ?? "").toBe("")
+      drafts.set(box, "typed meanwhile")
+      await act(async () => refused.reject(Object.assign(new Error("too long"), { _tag: "Rejected" })))
+      await saved()
+      expect(drafts.get(box)).toBe("typed meanwhile")
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it", replyTo: 7, failed: "too long", byHand: true }])
+    })
+
     test("a refusal leaves it in the box once, nothing in the stash", async () => {
       const { ch, saved } = await full()
       await ch.live(() => Promise.reject(Object.assign(new Error("too long"), { _tag: "Rejected" })))
@@ -1001,5 +1022,80 @@ describe("one message, one record (#3603)", () => {
     await saved()
     expect(drafts.get(box)).toBeUndefined()
     expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: expect.any(String) }])
+  })
+})
+
+describe("an answer to a message in a room with its own members, in a task with a document", () => {
+  const HUT = "hut00001"
+  const place: Where = { kind: "task", task: 9 }
+  const box = composerKey("kiwi", place)
+  const event = (seq: number, ev: unknown) => ({ v: 1, id: `e${seq}`, seq, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "event", body: "", ev }) as Wire
+  const log = [
+    event(8, { op: "room.create", id: HUT, name: "hut", members: [{ name: "jow", pk: "pk-jow" }] }),
+    event(9, { op: "task.add", title: "paint the fence" }),
+    { ...answered, id: "m10", seq: 10, body: "only between us", re: [9], room: HUT } as Wire,
+  ]
+  const note: Upload = { name: "note.txt", mime: "text/plain", data: "aGk=" }
+  const picture: Upload = { name: "a.png", mime: "image/png", data: "aGk=" }
+  const tooBig = () => Promise.reject(Object.assign(new Error("too long"), { _tag: "Rejected" }))
+
+  const inTask = async (answer: Answer) => {
+    drafts.set(box, "")
+    attached.delete(box)
+    givenReplies.clear()
+    const stored: string[] = []
+    const went: SendOptions[] = []
+    const ch = await opened()
+    await ch.live((body, opts) => {
+      went.push(opts)
+      return answer(body, opts)
+    })
+    await ch.holding({
+      messages: log,
+      state: { ...fold(log, roster, NOW), docs: new Map([["task:9", "t".repeat(22)]]) },
+      ch: { syncMarks: () => new Promise(() => {}), putFileData: async (name: string, mime: string) => (stored.push(name), { name, mime, size: 2, parts: [] }) },
+    } as unknown as Partial<channels.ChannelHandle>)
+    const say = async (images: Upload[]) => {
+      await ch.say("see this", { replyTo: 10, images }, place)
+      for (let i = 0; i < 5; i++) await act(async () => void (await import("~/live/stored-files")))
+    }
+    return { ch, stored, went, say }
+  }
+
+  test("a file goes the ordinary way, stored first and next to the picture, as an answer and without a line in the document", async () => {
+    const { ch, stored, went, say } = await inTask(async () => 11)
+    await say([note, picture])
+    expect(stored).toEqual(["note.txt"])
+    expect(went).toMatchObject([{ re: [10], files: [{ name: "note.txt" }], imgs: [picture] }])
+    expect(went[0]).not.toHaveProperty("block")
+    expect(ch.tried).toHaveLength(1)
+  })
+
+  test("a picture alone needs no storing", async () => {
+    const { stored, went, say } = await inTask(async () => 11)
+    await say([picture])
+    expect(stored).toEqual([])
+    expect(went).toMatchObject([{ re: [10], imgs: [picture] }])
+  })
+
+  test("refused, it comes back into the box with its files and what it answers", async () => {
+    const { say } = await inTask(tooBig)
+    await say([note])
+    expect([drafts.get(box), attached.get(box)]).toEqual(["see this", [note]])
+    expect(givenReplies.get(box)).toMatchObject({ kind: "message", to: { seq: 10 } })
+    expect(unsentIn(me)).toEqual([])
+  })
+
+  test("refused with something new in the box, it stays a line that still answers the same message", async () => {
+    const { ch, went, say } = await inTask(tooBig)
+    drafts.set(box, "typed meanwhile")
+    await say([note])
+    expect(drafts.get(box)).toBe("typed meanwhile")
+    expect(givenReplies.has(box)).toBe(false)
+    expect(unsentIn(me)).toMatchObject([{ text: "see this", images: [note], replyTo: 10, failed: "too long", byHand: true }])
+    ch.answers(async (_, opts) => (went.push(opts), 11))
+    await ch.retry()
+    for (let i = 0; i < 5; i++) await act(async () => void (await import("~/live/stored-files")))
+    expect(went.at(-1)).toMatchObject({ re: [10], files: [{ name: "note.txt" }] })
   })
 })

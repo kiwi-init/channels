@@ -15,6 +15,8 @@ pub mod holds;
 pub mod http;
 pub mod info;
 pub mod join;
+#[cfg(test)]
+mod kept_tests;
 pub mod key_files;
 pub mod keys;
 pub mod lead;
@@ -39,6 +41,7 @@ pub mod tasks;
 mod turns;
 mod unopened;
 mod unsaved;
+pub mod where_is;
 
 use serde_json::{Map, Value};
 use std::path::Path;

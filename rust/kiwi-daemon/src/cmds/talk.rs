@@ -4,9 +4,10 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::behind::{STILL_FETCHING, gone_note};
-use crate::session::doc_write::doc_place_of;
+use crate::session::doc_write::{doc_place_of, goes_to_general};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
+use crate::session::where_is::wired;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::format::{Snapshot, format_status, is_quiet, status_json};
@@ -17,11 +18,13 @@ use kiwi_core::query::{
 use kiwi_core::send::SendOptions;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::places::{
     Outgoing, ThreadAsk, choose_thread, not_direct, replied_at, went_to,
 };
 use kiwi_core::state::rooms::unless_outside;
-use kiwi_core::wire::ignored;
+use kiwi_core::state::types::Place;
+use kiwi_core::wire::{GENERAL_ROOM, ignored};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -819,8 +822,8 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         opts.room = parsed.room.clone();
     }
     let dm_name = opts.direct.clone().or_else(|| parsed.dm.clone());
-    if !parsed.to.is_empty() {
-        opts.to = Some(parsed.to.clone());
+    if raw_to.is_some() {
+        opts.to = (!parsed.to.is_empty()).then(|| parsed.to.clone());
     }
     let asking =
         c.args.get("ask").and_then(Value::as_bool) == Some(true) || arg(c, "wait").is_some();
@@ -844,10 +847,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let mut s = seat.lock().await;
     s.look_again();
-    (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
     // Where a message with no place named goes (places.ts chooseThread): a task's thread while
     // the agent is doing one, the Lead's brief, or the main conversation with --main.
-    let (thread, went) = {
+    let (thread, parent, went) = {
         let view = s
             .state(&shared.store, now_ms())
             .await
@@ -865,25 +867,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 )));
             }
         }
-        if let Some(re) = opts.re.as_ref().and_then(|r| r.first().copied())
-            && let Some(asked) = opts
-                .room
-                .as_deref()
-                .and_then(|r| kiwi_core::state::rooms::find_room(&view.state, r))
-            && let Some(parent) = view.state.room_of.get(&re)
-            && *parent != asked.id
-        {
-            let parent_name = view
-                .state
-                .rooms
-                .get(parent)
-                .map_or(parent.as_str(), |r| r.name.as_str());
-            return Err(fail(format!(
-                "#{re} is in #{parent_name}, and a reply stays in its message's room: leave out --to '#{}' to answer there; nothing was sent",
-                asked.name
-            )));
-        }
         let me = s.me().to_string();
+        let older = s.saved_places();
+        let look = AskLookup::over(&view.state, &older);
         let thread = choose_thread(
             &view.state,
             &me,
@@ -907,15 +893,50 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 task: thread.task,
                 dm: thread.dm,
             };
-            if let Some(why) = not_direct(&view.state, &me, name, &out) {
+            if let Some(why) = not_direct(&view.state, &look, &me, name, &out) {
                 return Err(fail(why));
             }
         }
+        let re = opts.re.clone().unwrap_or_default();
+        let parent = s
+            .where_all(&re, &view.messages, &view.state, &look)
+            .await
+            .map_err(|e| fail(e.text()))?
+            .map(|(at, _)| at);
+        let general = parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true);
+        let asked = if general {
+            Some((GENERAL_ROOM.to_owned(), "general".to_owned()))
+        } else {
+            opts.room
+                .as_deref()
+                .and_then(|r| kiwi_core::state::rooms::find_room(&view.state, r))
+                .map(|r| (r.id.clone(), r.name.clone()))
+        };
+        if let Some((asked_id, asked_name)) = asked
+            && let Some(at) = &parent
+            && let Some(room) = &at.room
+        {
+            let compared = match at.place {
+                Place::Task { .. } if general => wired(&view.state, room),
+                _ => room.clone(),
+            };
+            if compared != asked_id {
+                let parent_name = view
+                    .state
+                    .rooms
+                    .get(room)
+                    .map_or(room.as_str(), |r| r.name.as_str());
+                return Err(fail(format!(
+                    "#{} is in #{parent_name}, and a reply stays in its message's room: leave out --to '#{asked_name}' to answer there; nothing was sent",
+                    re[0]
+                )));
+            }
+        }
         let went = match first_re {
-            Some(re) => replied_at(&view.state, &me, re),
+            Some(re) => replied_at(&view.state, &look, &me, re),
             None => went_to(&thread),
         };
-        (thread, went)
+        (thread, parent, went)
     };
     if opts.task.is_none() {
         opts.task = thread.task;
@@ -943,15 +964,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
-        let re = opts.re.as_ref().and_then(|r| r.first().copied());
+        let (task, dm, room) = (opts.task, opts.dm, opts.room.as_deref());
         // messages.ts notes: a long line in #general is told so.
-        let general = opts.task.is_none()
-            && !opts.dm
-            && opts
-                .room
-                .as_deref()
-                .is_none_or(|r| r.eq_ignore_ascii_case("general"))
-            && re.is_none_or(|r| kiwi_core::state::places::in_general(&view.state, r));
+        let general = goes_to_general(task, dm, room, parent.as_ref());
         if general {
             let me = s.me().to_string();
             notes.extend(kiwi_core::state::places::long_for_general(
@@ -966,7 +981,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             answers = Some(id.clone());
         }
         if plain {
-            doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
+            doc_place_of(&view.state, task, dm, room, parent.as_ref())
         } else {
             None
         }
@@ -976,6 +991,12 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     } else {
         ""
     };
+    match &doc {
+        Some(place) => s.may_post_in(&shared.store, place, opts.clone()).await,
+        None => s.may_post(&shared.store, opts.clone()).await,
+    }
+    .map_err(|e| fail(e.text()))?;
+    (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
     let seq = match doc {
         Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
         None => s.post_msg(&shared.store, &body, opts).await,
@@ -1073,6 +1094,15 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if direct.is_some() {
         return Err(fail(crate::session::post::NOT_DIRECT_ASK));
     }
+    let answers = match arg(c, "re") {
+        None => vec![],
+        Some(re) => reply_numbers(re)?,
+    };
+    if answers.len() > 1 {
+        return Err(fail(
+            "ask-human --re takes one message number: nothing was sent",
+        ));
+    }
     if let Some(raw) = arg(c, "close") {
         return close_ask(shared, c, raw).await;
     }
@@ -1083,9 +1113,8 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let handoff_link = arg(c, "handoff").map(str::to_owned);
     let mut handoff_plan: Option<HandoffPlan> = None;
     let mut stderr_notes: Vec<String> = Vec::new();
-    let opts = send_opts(c)?;
-    let task = opts.task;
-    let re = opts.re.as_ref().and_then(|r| r.first().copied());
+    let task = send_opts(c)?.task;
+    let re = answers.first().copied();
     let is_step = c.args.get("step").and_then(Value::as_bool) == Some(true);
 
     // --holds: tasks (T7) and asks (#18), by comma or repeat.
@@ -1377,9 +1406,12 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?;
     let seq = esc.seq;
+    let pass_on = esc.tell.as_ref().map_or(String::new(), |tell| {
+        format!("\ntell @{tell} yourself, the answer comes to you: this question went out as a direct message, outside your thread with {tell}")
+    });
     if let Some(plan) = handoff_plan {
         let text = format!(
-            "escalated #{seq} to {} with a browser link that opens for {}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close {seq} \"why\")",
+            "escalated #{seq} to {} with a browser link that opens for {}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close {seq} \"why\"){pass_on}",
             esc.to.join(" and "),
             plan.expires_text
         );
@@ -1480,7 +1512,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )
         };
         let mut text = format!(
-            "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {}",
+            "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {}{pass_on}",
             hint.replacen("their answer", "the answer", 1)
         );
         let view = s
@@ -1495,10 +1527,10 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let to = esc.to.join(" and ");
     let mut text = if is_step {
-        format!("escalated #{seq} to {to} with a step{held_text}{also}; {hint}")
+        format!("escalated #{seq} to {to} with a step{held_text}{also}; {hint}{pass_on}")
     } else {
         let with = choice_count.map_or(String::new(), |n| format!(" with {n} options"));
-        format!("escalated #{seq} to {to}{with}{held_text}{also}; {hint}")
+        format!("escalated #{seq} to {to}{with}{held_text}{also}; {hint}{pass_on}")
     };
     if !ids.is_empty() {
         let view = s
@@ -1646,6 +1678,9 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let mut s = seat.lock().await;
     s.look_again();
+    s.may_reply(&shared.store, seq, &kind)
+        .await
+        .map_err(|e| fail(e.text()))?;
     (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
     // A reply in a thread with a shared doc goes into that doc too (messaging.ts replyPlaced).
     let view = s
@@ -1653,7 +1688,7 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?;
     let state = view.state;
-    let answers = kind == "msg" && kiwi_core::state::places::in_general(&state, seq) && {
+    let answers = kind == "msg" && {
         let me = s.me().to_string();
         let about = s.message(seq, &view.messages, &state).await.ok().flatten();
         about.is_none_or(|m| {
@@ -1665,42 +1700,13 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             crate::said::for_people(&state, to.as_deref(), &body)
         })
     };
-    let at = (kind == "msg")
-        .then(|| doc_place_of(&state, None, false, None, Some(seq)))
-        .flatten();
     let id = crate::session::send::uuid();
     extra.id = Some(id.clone());
-    let mut block = None;
-    if let Some(at) = &at {
-        let me = s.me().to_string();
-        let agent = !state
-            .members
-            .get(&me)
-            .is_some_and(kiwi_core::room_rules::is_person);
-        let id = s
-            .write_block(state.head, at, &body, agent)
-            .await
-            .map_err(|e| {
-                fail(format!(
-                    "couldn't write to the shared doc: {e}; nothing was sent"
-                ))
-            })?;
-        extra.block = Some(json!({ "th": at.th, "id": id }));
-        block = Some((at.clone(), id));
-    }
-    let placed: Placed = match s
-        .reply_placed(&shared.store, seq, &body, &kind, extra)
+    let placed: Placed = s
+        .reply_to(&shared.store, seq, &body, &kind, extra, true)
         .await
-    {
-        Ok(p) => p,
-        Err(e) => {
-            if let Some((at, id)) = &block {
-                s.drop_block(state.head, at, id).await;
-            }
-            return Err(fail(e.text()));
-        }
-    };
-    if answers {
+        .map_err(|e| fail(e.text()))?;
+    if answers && placed.general {
         let _ = shared
             .store
             .said_posted(&alias, &agent, placed.seq, &id, &body);
@@ -1711,7 +1717,7 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "\n{by} answered #{seq} first (#{answer}): yours went under that answer"
         ));
     }
-    if kiwi_core::state::places::in_general(&state, seq) {
+    if placed.general {
         let me = s.me().to_string();
         if let Some(n) = kiwi_core::state::places::long_for_general(&state, &me, &body) {
             text.push_str(&format!("\n{n}"));

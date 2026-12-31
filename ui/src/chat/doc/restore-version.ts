@@ -27,6 +27,7 @@ function restoreVersion(open: OpenThreadDoc, th: string, version: Uint8Array): P
     (at, on) => open(at ?? th, on),
     th,
     { wait: WAIT_MS, linger: LINGER_MS },
-    (doc) => restoreThread(doc, version)
+    (doc) => restoreThread(doc, version),
+    "whole"
   )
 }

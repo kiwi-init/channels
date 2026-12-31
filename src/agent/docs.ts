@@ -25,7 +25,7 @@ export interface Destination {
   task?: number;
   dm?: boolean;
   room?: string;
-  re?: readonly number[];
+  parent?: { lands: string | undefined; place: Frozen<Place> };
 }
 
 export function addressed(text: string, to: readonly string[] | undefined): string {
@@ -36,22 +36,21 @@ export function addressed(text: string, to: readonly string[] | undefined): stri
 
 const GENERAL_TYPED = /^\s*#?general\s*$/i;
 
-function placeOfReply(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number): Frozen<Place> | null {
-  if (!state.placeOf.has(seq) && !state.roomOf.has(seq)) return null;
-  const place = state.placeOf.get(seq) ?? MAIN;
-  if (place.kind === "dm") return null;
-  return place.kind === "main" && (state.roomOf.get(seq) ?? GENERAL_ROOM) !== GENERAL_ROOM ? null : place;
+const isGeneral = (room: string | undefined): boolean => !room || GENERAL_TYPED.test(room);
+
+function landing(where: Destination): { place: Frozen<Place>; general: boolean } {
+  const place = where.parent?.place ?? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task });
+  return { place, general: place.kind === "main" && !where.dm && isGeneral(where.parent?.lands ?? where.room) };
 }
 
-export function docPlaceOf(state: Pick<ChannelState, "docs" | "placeOf" | "roomOf" | "rooms" | "members">, where: Destination): DocPlace | null {
-  if (where.dm) return null;
-  const re = where.re?.[0];
-  const place = re === undefined ? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task }) : placeOfReply(state, re);
-  const asked = !where.room || GENERAL_TYPED.test(where.room) ? GENERAL_ROOM : (findRoom(state, where.room)?.id ?? where.room);
-  if (!place || (place.kind === "main" && asked !== GENERAL_ROOM)) return null;
+export const goesToGeneral = (where: Destination): boolean => landing(where).general;
+
+export function docPlaceOf(state: Pick<ChannelState, "docs" | "rooms" | "members">, where: Destination): DocPlace | null {
+  const { place, general } = landing(where);
+  if (where.dm || (place.kind !== "task" && !general)) return null;
   const key = docThread(place);
-  const parent = re === undefined ? GENERAL_ROOM : (state.roomOf.get(re) ?? GENERAL_ROOM);
-  if (![asked, parent].every((room) => docTakesRoom(state, key, room))) return null;
+  const idOf = (room: string | undefined): string => (!room || isGeneral(room) ? GENERAL_ROOM : (findRoom(state, room)?.id ?? room));
+  if (![where.room, where.parent?.lands].every((room) => docTakesRoom(state, key, idOf(room)))) return null;
   const th = state.docs.get(key);
   return th ? { key, th } : null;
 }

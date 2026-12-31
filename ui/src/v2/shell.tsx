@@ -496,9 +496,23 @@ function useRoom(): { wide: boolean; px: number } {
   return { wide, px: root }
 }
 
-function BarButton({ icon, label, active, controls, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; controls?: string; onClick: () => void }) {
+function BarButton({
+  icon,
+  className,
+  label,
+  active,
+  controls,
+  onClick,
+}: {
+  icon: Parameters<typeof Icon>[0]["name"]
+  className?: string
+  label: string
+  active?: boolean
+  controls?: string
+  onClick: () => void
+}) {
   return (
-    <button type="button" className={cx("v2-bar-btn", active && "is-active")} aria-label={label} title={label} aria-pressed={active} aria-controls={controls} onClick={onClick}>
+    <button type="button" className={cx("v2-bar-btn", className, active && "is-active")} aria-label={label} title={label} aria-pressed={active} aria-controls={controls} onClick={onClick}>
       <Icon name={icon} size={16} />
     </button>
   )
@@ -636,7 +650,7 @@ function TopBar({
             <span className="num">{t("v2.channel.needs", { count: needsYou })}</span>
           </button>
         )}
-        {!sideOpen && <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
+        {!sideOpen && <BarButton icon="search" className="is-search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
         {channel && <BarButton icon="gear" label={t("v2.channel.settings")} active={nav.modal?.kind === "channel"} onClick={() => go({ to: "modal", modal: { kind: "channel" } })} />}
         {channel && live && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
       </div>

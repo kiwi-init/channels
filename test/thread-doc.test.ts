@@ -5,7 +5,7 @@ import { DOC_LEVEL, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.t
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts";
 import { appendToBlock, blocksOf, newBlock, newDocId, threadOf, threadText } from "@kiwi/core/doc/blocks.ts";
 import * as Y from "yjs";
-import { ThreadDoc, type DocIn, type DocKeys, type DocOut } from "@kiwi/core/doc/thread-doc.ts";
+import { ThreadDoc, type DocIn, type DocKeys, type DocOut, type DocSaved } from "@kiwi/core/doc/thread-doc.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { DOC_COMPACT, MAX_CT_LENGTH } from "@kiwi/core/protocol.ts";
 
@@ -79,7 +79,7 @@ async function setup(n: number, opts: { trusts?: (pk: string) => boolean } = {})
   const th = newDocId();
   const relay = new FakeRelay();
   const ids = await Promise.all(Array.from({ length: n }, (_, i) => generateIdentity(`p${i}`)));
-  const make = (me: Identity, k = key, keys?: DocKeys) => {
+  const make = (me: Identity, k = key, keys?: DocKeys, saved?: DocSaved) => {
     const peer = new Peer();
     const pass = relay.link(peer);
     peer.td = new ThreadDoc({
@@ -96,6 +96,7 @@ async function setup(n: number, opts: { trusts?: (pk: string) => boolean } = {})
       },
       flushMs: 1,
       retryMs: 5,
+      ...(saved ? { saved } : {}),
       ...opts,
     });
     return peer;
@@ -745,5 +746,202 @@ describe("a doc frame that never arrives, or arrives late, is fetched again (T29
     expect([...(texts(late)[0] ?? "")].toSorted()).toEqual(["a", "b"]);
     expect(texts(b)).toEqual(texts(late));
     expect(texts(a)).toEqual(texts(late));
+  });
+});
+
+describe("a thread doc is whole only when everything the relay announced is there", () => {
+  const listen = (td: ThreadDoc, patienceMs = 60_000) => {
+    const out: string[] = [];
+    const on = (e: { _tag: string; waiting?: true }): void => {
+      if (e._tag === "Ready" || e._tag === "Synced" || e._tag === "Unreadable") out.push(e.waiting ? "waiting" : e._tag);
+    };
+    pipeDoc(td.doc, td.awareness, on, td.whenSynced(), undefined, { whole: td.whenWhole(), unreadable: td.whenUnreadable(), patienceMs });
+    return out;
+  };
+
+  const written = async (words: string[]) => {
+    const s = await setup(2);
+    const [a, b] = s.peers as [Peer, Peer];
+    a.td.start();
+    await settle(a);
+    for (const text of words) {
+      newBlock(a.td.doc, "text", s.ids[0]!.pk, text);
+      await settle(a);
+    }
+    return { ...s, a, b };
+  };
+
+  test("a doc that arrives in one go is ready, with nothing to wait for", async () => {
+    const { b } = await written(["one", "two"]);
+    const out = listen(b.td);
+    b.td.start();
+    await settle(b);
+    expect([out, b.td.arrival]).toEqual([["Ready"], "whole"]);
+    b.td.destroy();
+  });
+
+  test("an empty doc is whole too", async () => {
+    const { b } = await written([]);
+    const out = listen(b.td);
+    b.td.start();
+    await settle(b);
+    expect([out, b.td.arrival]).toEqual([["Ready"], "whole"]);
+    b.td.destroy();
+  });
+
+  test("a relay that says ready while lines are missing leaves it waiting, also while it asks again", async () => {
+    const { b } = await written(["one", "two", "three"]);
+    const out = listen(b.td);
+    b.lose = (f) => f.t === "doc" && f.dseq >= 2;
+    b.td.start();
+    await settle(b);
+    await Bun.sleep(30);
+    await settle(b);
+    expect(b.td.synced).toBe(true);
+    expect([out, b.td.arrival, texts(b)]).toEqual([["waiting"], "coming", ["one"]]);
+    b.lose = null;
+    const missing = b.held.filter((f) => f.t === "doc");
+    b.deliver(missing.find((f) => f.dseq === 3)!);
+    await b.inbox;
+    expect([out, b.td.arrival]).toEqual([["waiting"], "coming"]);
+    b.deliver(missing.find((f) => f.dseq === 2)!);
+    await settle(b);
+    expect([out, b.td.arrival, texts(b)]).toEqual([["waiting", "Synced"], "whole", ["one", "two", "three"]]);
+    b.td.destroy();
+  });
+
+  test("a line whose key hasn't come yet leaves it waiting until the key is there", async () => {
+    const { a, ids, make, key } = await written(["one", "two"]);
+    let has = false;
+    const late = make(ids[1]!, key, { current: async () => ({ key, e: 1 }), opening: async () => (has ? [key] : []) });
+    const out = listen(late.td);
+    late.td.start();
+    await settle(late);
+    expect([out, late.td.arrival]).toEqual([["waiting", "Unreadable"], "unreadable"]);
+    has = true;
+    newBlock(a.td.doc, "text", ids[0]!.pk, "three");
+    await settle(a, late);
+    await settle(late);
+    expect([out, late.td.arrival, texts(late)]).toEqual([["waiting", "Unreadable", "Synced"], "whole", ["one", "two", "three"]]);
+    late.td.destroy();
+  });
+
+  const twoKeys = async () => {
+    const s = await setup(2);
+    const old = newChannelKey();
+    const fresh = newChannelKey();
+    let has: string[] = [fresh];
+    const writer = make2(
+      s,
+      s.ids[0]!,
+      () => old,
+      () => [fresh, old],
+    );
+    writer.td.start();
+    await settle(writer);
+    const reader = make2(
+      s,
+      s.ids[1]!,
+      () => fresh,
+      () => has,
+    );
+    return { ...s, writer, reader, give: () => void (has = [fresh, old]), old, fresh };
+  };
+  const make2 = (s: Awaited<ReturnType<typeof setup>>, me: Identity, seals: () => string, opens: () => string[]) =>
+    s.make(me, s.key, { current: async () => ({ key: seals(), e: 1 }), opening: async () => opens() });
+
+  test("a room with one key at hand and another still coming: the part it can't open is missing, and is opened again when the key comes, with no new line needed", async () => {
+    const { writer, reader, ids, give } = await twoKeys();
+    newBlock(writer.td.doc, "text", ids[0]!.pk, "sealed with the old key");
+    await settle(writer);
+    const out = listen(reader.td);
+    reader.td.start();
+    await settle(reader);
+    expect([out, reader.td.arrival, texts(reader)]).toEqual([["waiting", "Unreadable"], "unreadable", []]);
+    const asked = out.length;
+    await Bun.sleep(60);
+    await settle(reader);
+    expect(out).toHaveLength(asked);
+    give();
+    await Bun.sleep(400);
+    await settle(reader);
+    expect([out, reader.td.arrival, texts(reader)]).toEqual([["waiting", "Unreadable", "Synced"], "whole", ["sealed with the old key"]]);
+    reader.td.destroy();
+    writer.td.destroy();
+  });
+
+  test("a later snapshot it can open and that covers the missing part ends the wait in the same session, one that stops before it doesn't", async () => {
+    const { writer, reader, ids, relay, make, fresh, old } = await twoKeys();
+    newBlock(writer.td.doc, "text", ids[0]!.pk, "one");
+    await settle(writer);
+    newBlock(writer.td.doc, "text", ids[0]!.pk, "two");
+    await settle(writer);
+    const out = listen(reader.td);
+    reader.td.start();
+    await settle(reader);
+    expect(reader.td.arrival).toBe("unreadable");
+    const member = make(ids[0]!, fresh, { current: async () => ({ key: fresh, e: 1 }), opening: async () => [fresh, old] });
+    member.lose = (f) => f.t === "doc" && f.dseq > 1;
+    member.td.start();
+    await settle(member);
+    expect(relay.rows.some((r) => r.snap && r.dseq < relay.head)).toBe(true);
+    await settle(reader);
+    expect([reader.td.arrival, texts(reader), reader.td.save().head]).toEqual(["unreadable", ["one"], 1]);
+    member.td.destroy();
+    const whole = make(ids[0]!, fresh, { current: async () => ({ key: fresh, e: 1 }), opening: async () => [fresh, old] });
+    whole.td.start();
+    await settle(whole, reader);
+    expect(relay.rows.some((r) => r.snap && r.dseq === relay.head)).toBe(true);
+    expect([out, reader.td.arrival, texts(reader)]).toEqual([["waiting", "Unreadable", "Synced"], "whole", ["one", "two"]]);
+    for (const p of [reader, writer, whole]) p.td.destroy();
+  });
+
+  test("after a snapshot that stops before the part it can't open, neither what it saves nor a snapshot of its own goes past that part", async () => {
+    const { writer, ids, relay, make, fresh, old } = await twoKeys();
+    for (const text of ["one", "two"]) {
+      newBlock(writer.td.doc, "text", ids[0]!.pk, text);
+      await settle(writer);
+    }
+    const open = (has: string[], saved?: DocSaved) => make(ids[1]!, fresh, { current: async () => ({ key: fresh, e: 1 }), opening: async () => has }, saved);
+    const reader = open([fresh]);
+    reader.td.start();
+    await settle(reader);
+    const member = open([fresh, old]);
+    member.lose = (f) => f.t === "doc" && f.dseq > 1;
+    member.td.start();
+    await settle(member, reader);
+    member.td.destroy();
+    expect(texts(reader)).toEqual(["one"]);
+    newBlock(reader.td.doc, "text", ids[1]!.pk, "three");
+    await settle(reader);
+    relay.sent = [];
+    await reader.td.compactNow();
+    await settle(reader);
+    expect(relay.sent.filter((f) => f.t === "doc.snap" && f.upto > 1)).toEqual([]);
+    const saved = reader.td.save();
+    expect(saved.head).toBe(1);
+    reader.td.destroy();
+    const stillWithout = open([fresh], saved);
+    const out = listen(stillWithout.td);
+    stillWithout.td.start();
+    await settle(stillWithout);
+    expect([out, stillWithout.td.arrival]).toEqual([["waiting", "Unreadable"], "unreadable"]);
+    stillWithout.td.destroy();
+    const again = open([fresh, old], saved);
+    again.td.start();
+    await settle(again);
+    expect([again.td.arrival, texts(again).sort()]).toEqual(["whole", ["one", "three", "two"]]);
+    for (const p of [again, writer]) p.td.destroy();
+  });
+
+  test("a relay that doesn't answer at all: it opens after the wait and is whole when the rest is there", async () => {
+    const { b } = await written(["one"]);
+    const out = listen(b.td, 5);
+    await Bun.sleep(20);
+    expect([out, b.td.arrival]).toEqual([["waiting"], "coming"]);
+    b.td.start();
+    await settle(b);
+    expect([out, b.td.arrival]).toEqual([["waiting", "Synced"], "whole"]);
+    b.td.destroy();
   });
 });
