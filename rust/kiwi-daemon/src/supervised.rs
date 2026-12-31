@@ -1223,12 +1223,10 @@ mod tests {
     fn spec_for(kind: HarnessKind, program: &str) -> SessionSpec {
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join(program);
-        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::put_program(&bin, "#!/bin/sh\n");
+        #[cfg(not(unix))]
+        std::fs::write(&bin, "").unwrap();
         let s = Supervised::start(
             tmp.path().join("home"),
             Store::memory().unwrap(),
@@ -1244,12 +1242,7 @@ mod tests {
     fn put(dir: &std::path::Path, name: &str) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let bin = dir.join(name);
-        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::put_program(&bin, "#!/bin/sh\n");
         bin
     }
 

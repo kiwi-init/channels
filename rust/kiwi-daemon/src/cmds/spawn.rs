@@ -2555,7 +2555,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn spawn_from_app_returns_json_shape_and_fork_branch() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let kiwi_home = home.join("kiwi");
@@ -2565,8 +2564,7 @@ mod tests {
         std::fs::create_dir_all(&bin_dir).unwrap();
         std::fs::create_dir_all(&repo).unwrap();
         let fake_claude = bin_dir.join("claude");
-        std::fs::write(&fake_claude, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&fake_claude, "#!/bin/sh\nexit 0\n");
 
         let git = |args: &[&str]| {
             let o = Command::new("git")

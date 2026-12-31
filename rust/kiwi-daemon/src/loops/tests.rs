@@ -30,13 +30,8 @@ fn setup(home: &Path, dir: &Path) {
     // A claude that sits there like a session, so a test doesn't need Claude Code installed.
     let bin = dir.parent().unwrap().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("claude"), "#!/bin/sh\nexec sleep 60\n").unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-    }
+    crate::test_program::put_program(&bin.join("claude"), "#!/bin/sh\nexec sleep 60\n");
     let room = "ab".repeat(16);
     std::fs::create_dir_all(home.join("identities").join(&room)).unwrap();
     std::fs::write(
@@ -382,7 +377,6 @@ mod driver {
 #[cfg(unix)]
 #[test]
 fn a_loop_harness_in_its_install_place_off_path_is_found() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let local = tmp.path().join("home").join(".local").join("bin");
     std::fs::create_dir_all(&local).unwrap();
@@ -397,8 +391,7 @@ fn a_loop_harness_in_its_install_place_off_path_is_found() {
     };
     for harness in ["claude", "gemini"] {
         let bin = local.join(harness);
-        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&bin, "#!/bin/sh\n");
         let recipe = recipe::recipe_for(harness, &env, tmp.path()).unwrap();
         assert_eq!(
             super::driver::which_in(

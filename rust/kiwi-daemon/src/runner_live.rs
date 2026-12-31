@@ -1334,7 +1334,6 @@ mod tests {
      {
         use kiwi_harness::supervisor::Launch;
         use kiwi_harness::{HarnessKind, Knobs, SessionSpec, SupEvent, Supervisor};
-        use std::os::unix::fs::PermissionsExt;
         for now_open in [vec![asked(9, "asked since")], vec![]] {
             let tmp = tempfile::tempdir().unwrap();
             let bin = tmp.path().join("claude");
@@ -1344,8 +1343,7 @@ mod tests {
                 heard.display(),
                 json!({ "type": "system", "subtype": "init", "session_id": "s-1", "model": "m" })
             );
-            std::fs::write(&bin, script).unwrap();
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::put_program(&bin, &script);
             let (sup, mut events) = Supervisor::start(Knobs {
                 backoff: std::time::Duration::from_millis(300),
                 backoff_max: std::time::Duration::from_millis(300),

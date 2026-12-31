@@ -2,7 +2,6 @@ use super::*;
 use crate::session::state::tests::{record, relay_with};
 use crate::{Daemon, Plugins};
 use kiwi_proto::Identity;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -81,8 +80,7 @@ impl Seat {
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
         let bin = tmp.path().join("claude");
-        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&bin, "#!/bin/sh\nexit 0\n");
 
         let owner = Identity::generate("ash");
         let fox = Identity::generate("fox");
@@ -237,8 +235,7 @@ async fn stopped_while_joining(kept_before: bool) {
     let home = tmp.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let bin = tmp.path().join("claude");
-    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::put_program(&bin, "#!/bin/sh\nexit 0\n");
     let key_file = j::identity_path(&home, ROOM, "fork-1");
     if kept_before {
         j::save_identity(&home, ROOM, &Identity::generate("fork-1")).unwrap();

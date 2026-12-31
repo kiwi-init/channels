@@ -1718,10 +1718,8 @@ mod tests {
         for name in ["claude", "codex"] {
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
                 let p = bins.join(name);
-                std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+                crate::test_program::put_program(&p, "#!/bin/sh\nexit 0\n");
             }
             #[cfg(not(unix))]
             {
@@ -1889,7 +1887,6 @@ mod tests {
 
     #[cfg(unix)]
     async fn desk() -> Desk {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let (home, proj, bins) = (
             tmp.path().join("home"),
@@ -1900,8 +1897,7 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         let claude = bins.join("claude");
-        std::fs::write(&claude, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&claude, "#!/bin/sh\nexit 0\n");
         setup_channel(&home, "main", ROOM, "fox", &proj);
         let env = json!({ "PATH": bins, "HOME": tmp.path() });
         let d = Daemon::start(&home, Plugins::default()).await.unwrap();

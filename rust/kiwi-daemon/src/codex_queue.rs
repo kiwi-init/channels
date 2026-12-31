@@ -2221,7 +2221,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn a_sleeping_claude_session_is_resumed_once_in_its_own_folder() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let bin = home.join("claude");
@@ -2231,8 +2230,7 @@ mod tests {
             std::fs::write(home.join("rows.json"), json!([row]).to_string()).unwrap();
         };
         lists(None);
-        std::fs::write(&bin, "#!/bin/sh\n/bin/cat \"${0%/*}/rows.json\"\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&bin, "#!/bin/sh\n/bin/cat \"${0%/*}/rows.json\"\n");
         bind(
             home,
             json!({ "alias": "test", "as": "claude", "harness": "claude", "session": "bg-1" }),
