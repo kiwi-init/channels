@@ -16,6 +16,7 @@ import { createEnrollee, type Enrollee } from "../../desktop/src/devices.ts";
 import { Keyring } from "../../desktop/src/keyring.ts";
 import { channelAccess } from "../../desktop/src/seats.ts";
 import { personMachines, type Asker, type PairedComputer } from "../../desktop/src/remote.ts";
+import { timedFetch } from "../../desktop/src/within.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
 import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
@@ -24,7 +25,6 @@ import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
 import { Moves } from "./moves.ts";
 import { LaterError, Room, SentError } from "./room.ts";
-import { timedFetch } from "./timed.ts";
 import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {

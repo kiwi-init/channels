@@ -48,7 +48,7 @@ const shorter =
     real(run, ms === pause ? to : ms, ...args);
 
 beforeAll(async () => {
-  globalThis.setTimeout = shorter(shorter(timers.setTimeout, 1_500, 50), 15_000, 1_000) as typeof setTimeout;
+  globalThis.setTimeout = shorter(timers.setTimeout, 1_500, 50) as typeof setTimeout;
   globalThis.setInterval = shorter(timers.setInterval, 5_000, 250) as typeof setInterval;
   const entry = "../ios/engine/main.ts";
   await import(entry);
@@ -323,6 +323,7 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     const second = await make(laptop, user, "second");
     await laptop.host.poll();
     const real = globalThis.fetch;
+    const limit = AbortSignal.timeout;
     const reached = Promise.withResolvers<void>();
     let asks = 0;
     const endless = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -331,6 +332,7 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
       return new Promise<Response>((_, fail) => init?.signal?.addEventListener("abort", () => fail(init.signal?.reason)));
     };
     globalThis.fetch = Object.assign(endless, { preconnect: real.preconnect });
+    AbortSignal.timeout = (ms) => limit.call(AbortSignal, ms === 15_000 ? 1_000 : ms);
     try {
       await phone({ op: "nudge" });
       await reached.promise;
@@ -340,8 +342,9 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
       expect(await phoneOnly(has(second), laptop)).toBe(true);
     } finally {
       globalThis.fetch = real;
+      AbortSignal.timeout = limit;
     }
-    expect(pushes.some((p) => p.type === "log" && p.line === "channel book: the relay didn't answer in 15 seconds")).toBe(true);
+    expect(pushes.some((p) => p.type === "log" && p.line === "channel book: no answer within 15 seconds")).toBe(true);
   });
 
   const forked = async (user: string) => {
