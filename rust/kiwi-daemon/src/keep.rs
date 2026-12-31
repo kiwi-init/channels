@@ -1,7 +1,8 @@
 use crate::devices::{listed_computer, read_device_list};
-use crate::keys::{pk_in, safe};
+use crate::keys::{ProtoKeys, safe};
 use crate::pairing::{key_ok, paused_or_removed, read_only};
 use kiwi_proto::Identity;
+use kiwi_proto::identity::verify_text;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -96,15 +97,29 @@ fn listed_here(m: &Map<String, Value>, now: i64) -> Option<(Identity, &Vec<Value
 }
 
 fn keys_here(home: &Path, room: &str) -> HashSet<String> {
+    let keys = ProtoKeys {
+        home: home.to_owned(),
+    };
     let dir = home.join("identities");
     [dir.join(safe(room)), dir]
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
-        .map(|f| f.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .filter_map(|p| pk_in(&p))
+        .filter_map(|f| name_in(&f.path()))
+        .filter_map(|name| keys.identity(room, &name))
+        .filter(can_sign)
+        .map(|id| id.pk)
         .collect()
+}
+
+fn name_in(file: &Path) -> Option<String> {
+    let id: Identity = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    Some(id.name)
+}
+
+fn can_sign(id: &Identity) -> bool {
+    id.sign_text(&id.pk)
+        .is_some_and(|sig| verify_text(&id.pk, &sig, &id.pk))
 }
 
 #[cfg(test)]

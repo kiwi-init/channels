@@ -1,5 +1,4 @@
 use super::*;
-use kiwi_proto::identity::verify_text;
 
 const ROOM: &str = "0123456789abcdef0123456789abcdef";
 const PAUSED: usize = 41;
@@ -31,11 +30,14 @@ fn listed() -> Here {
 impl Here {
     fn seat(&self, dir: &str, name: &str) -> String {
         let id = Identity::generate(name);
+        self.write(dir, name, &json!(id));
+        id.pk
+    }
+
+    fn write(&self, dir: &str, name: &str, id: &Value) {
         let dir = self.home.path().join("identities").join(dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let text = serde_json::to_string(&id).unwrap();
-        std::fs::write(dir.join(format!("{name}.json")), text).unwrap();
-        id.pk
+        std::fs::write(dir.join(format!("{name}.json")), id.to_string()).unwrap();
     }
 
     fn keep(&self, agents: &[(&str, &str)]) -> Result<Option<Value>, String> {
@@ -94,6 +96,54 @@ fn an_agent_that_lives_elsewhere_is_left_out_and_none_at_all_is_said() {
 }
 
 #[test]
+fn only_a_key_the_daemon_would_use_counts() {
+    let h = listed();
+    let old = key("old");
+    let shared = h.seat("", "fox");
+    let own = h.seat(ROOM, "fox");
+    assert_eq!(h.keep(&[(&shared, &old)]), Err(NOT_HERE.into()));
+    assert!(h.keep(&[(&own, &old)]).unwrap().is_some());
+
+    let id = json!(Identity::generate("owl"));
+    let pk = id["pk"].as_str().unwrap();
+    let mut no_secret = id.clone();
+    no_secret.as_object_mut().unwrap().remove("sk");
+    let mut empty_secret = id.clone();
+    empty_secret["sk"] = json!("");
+    let mut another_secret = id.clone();
+    another_secret["sk"] = json!(Identity::generate("owl").sk);
+    let mut another_name = id.clone();
+    another_name["name"] = json!("hawk");
+    [no_secret, empty_secret, another_secret, another_name]
+        .iter()
+        .enumerate()
+        .for_each(|(i, bad)| {
+            h.write(ROOM, "owl", bad);
+            assert_eq!(h.keep(&[(pk, &old)]), Err(NOT_HERE.into()), "{i}");
+        });
+    h.write(ROOM, "owl", &id);
+    assert!(h.keep(&[(pk, &old)]).unwrap().is_some());
+}
+
+#[test]
+fn a_dispute_about_another_device_doesnt_stop_it() {
+    let v = vectors();
+    let disputed: Vec<Here> = v["takes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| here(Some(&t["after"])))
+        .filter(|h| crate::pairing::list_split(h.home.path()))
+        .collect();
+    let signs = |h: &Here| {
+        let a = h.seat(ROOM, "a");
+        h.keep(&[(&a, &key("old"))]).unwrap().is_some()
+    };
+    assert!(disputed.iter().any(signs));
+    assert!(!disputed.iter().all(signs));
+}
+
+#[test]
 fn a_computer_that_isnt_on_the_list_signs_nothing() {
     let v = vectors();
     let start = &v["takes"][PAUSED]["start"];
@@ -125,8 +175,12 @@ fn an_entry_that_ran_out_signs_nothing() {
     let h = listed();
     let (a, old) = (h.seat(ROOM, "a"), key("old"));
     assert!(h.keep(&[(&a, &old)]).unwrap().is_some());
-    let years = 20 * 365 * 24 * 60 * 60 * 1000;
-    assert_eq!(h.keep_at(&[(&a, &old)], h.now + years), Ok(None));
+    let m = &vectors()["takes"][PAUSED]["start"];
+    let list = read_device_list(m["device"]["links"].as_array().unwrap()).unwrap();
+    let me = m["identity"]["pk"].as_str().unwrap();
+    let until = listed_computer(&list, me, h.now).unwrap().until;
+    assert!(h.keep_at(&[(&a, &old)], until - 1).unwrap().is_some());
+    assert_eq!(h.keep_at(&[(&a, &old)], until), Ok(None));
 }
 
 #[test]
