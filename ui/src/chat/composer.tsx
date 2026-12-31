@@ -54,7 +54,9 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
-  const excerpt = quoting?.excerpt ?? null
+  const answering = useMemo(() => (replyTo ? channel.messages.find((m) => m.seq === replyTo.seq) : undefined), [channel.messages, replyTo])
+  const excerpt = answering?.deleted ? null : (quoting?.excerpt ?? null)
+  const answersWhom = replyTo && (replyTo.from === undefined ? `#${replyTo.seq}` : nickname(channel, replyTo.from))
   const key = composerKey(channel.code, where, inThread)
   const posts = !channel.people.find((p) => p.you)?.readOnly
   const [text, setText] = useState(() => drafts.get(key) ?? "")
@@ -222,7 +224,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const answers = quoting || repliesTo(key, null) ? replyTo : "unseen"
+    const answers = replyTo ? (answering ?? "unseen") : quoting || repliesTo(key, null) ? null : "unseen"
     const sayer = () => (goesStraight(channel.direct, where, files) ? null : sayerFor(channel.code, doc, answers))
     const had = sayer()
     const back = (t: string, f: readonly Upload[]) => {
@@ -290,7 +292,11 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     })
   }
 
-  const quoteLine = useMemo(() => (excerpt ? excerpt.replace(/\s+/g, " ") : replyTo ? withNames(wordsRaw(replyTo.text), channel.nicknames, preview) : ""), [excerpt, replyTo, channel.nicknames])
+  const quoteLine = useMemo(() => {
+    if (excerpt) return excerpt.replace(/\s+/g, " ")
+    if (answering?.deleted) return t("chat.message.deleted")
+    return answering ? withNames(wordsRaw(answering.text), channel.nicknames, preview) : ""
+  }, [excerpt, answering, channel.nicknames])
 
   return (
     <div className="compose" ref={box}>
@@ -369,7 +375,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
             <span className="compose-reply-text">
               {quoting.kind === "task"
                 ? tr("chat.composer.quoting.task", { task: <b>{`T${quoting.task}`}</b> })
-                : tr(excerpt ? "chat.composer.quoting" : "chat.composer.replying.to", { name: <b>{nickname(channel, quoting.to.from)}</b> })}{" "}
+                : tr(excerpt ? "chat.composer.quoting" : "chat.composer.replying.to", { name: <b>{answersWhom}</b> })}{" "}
               <span className={excerpt ? "compose-reply-excerpt" : "dim"}>{excerpt ? `“${quoteLine.slice(0, 160)}${quoteLine.length > 160 ? "…" : ""}”` : quoteLine.slice(0, 160)}</span>
             </span>
             <button
@@ -422,7 +428,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
             aria-autocomplete="list"
             aria-controls={list}
             aria-activedescendant={list && options > 0 && s.pick >= 0 && s.pick < options ? `${list}-${s.pick}` : undefined}
-            placeholder={excerpt ? t("chat.composer.say.about.it") : replyTo ? t("chat.composer.reply.to", { name: nickname(channel, replyTo.from) }) : placeholder}
+            placeholder={excerpt ? t("chat.composer.say.about.it") : answersWhom ? t("chat.composer.reply.to", { name: answersWhom }) : placeholder}
             onChange={(e) => {
               setCue(null)
               update(e.target.value, e.target.selectionStart)

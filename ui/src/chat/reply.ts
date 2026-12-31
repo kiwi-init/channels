@@ -2,16 +2,28 @@ import { createContext, useContext, useMemo } from "react"
 
 import { chooseReply, useReplyIn } from "~/chat/drafts"
 import { motionOk } from "~/kit/motion"
-import type { Message } from "~/model"
+import type { Message, Where } from "~/model"
+import { sameWhere } from "~/nav"
 
-export type Quoting = { kind: "message"; to: Message; excerpt: string | null } | { kind: "task"; task: number; excerpt: string }
+export type Target = Pick<Message, "seq" | "local"> & { from?: string }
+
+export type Quoting = { kind: "message"; to: Target; excerpt: string | null } | { kind: "task"; task: number; excerpt: string }
 
 export interface Replying {
   quoting: Quoting | null
   set: (quoting: Quoting | null) => void
 }
 
-export const replyTo = (to: Message, excerpt: string | null = null): Quoting => ({ kind: "message", to, excerpt })
+export const replyTo = ({ seq, from, local }: Target, excerpt: string | null = null): Quoting => ({
+  kind: "message",
+  to: { seq, ...(from === undefined ? {} : { from }), ...(local ? { local } : {}) },
+  excerpt,
+})
+
+export function replyByNumber(messages: readonly Message[], seq: number, where: Where): Quoting | null {
+  const m = messages.find((x) => x.seq === seq)
+  return !m || sameWhere(m.where, where) ? replyTo(m ?? { seq }) : null
+}
 
 const met = new WeakSet<object>()
 

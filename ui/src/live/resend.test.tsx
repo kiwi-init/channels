@@ -1468,6 +1468,30 @@ describe("an answer to a message in a room with its own members, in a task with 
     expect(unsentIn(me)).toEqual([])
   })
 
+  test("refused after another reply was chosen, an answer stays a line and the new choice stays", async () => {
+    const { ch, say } = await inTask(async () => {
+      chooseReply(box, replyAt(12, "jow"))
+      return tooBig()
+    })
+    await say([note])
+    expect(drafts.get(box) ?? "").toBe("")
+    expect(replyIn(box)).toMatchObject({ to: { seq: 12 } })
+    expect(unsentIn(me)).toMatchObject([{ text: "see this", replyTo: 10, failed: "too long", byHand: true }])
+    expect(ch.tried).toHaveLength(1)
+  })
+
+  test("refused after a reply was chosen, a plain message goes to the stash, not beside that reply", async () => {
+    const { ch } = await inTask(async () => {
+      chooseReply(box, replyAt(12, "jow"))
+      return tooBig()
+    })
+    await ch.say("just saying", { images: [picture] }, place)
+    for (let i = 0; i < 5; i++) await act(async () => void (await import("~/live/stored-files")))
+    expect([drafts.get(box) ?? "", attached.get(box)]).toEqual(["", undefined])
+    expect(replyIn(box)).toMatchObject({ to: { seq: 12 } })
+    expect(unsentIn(me)).toEqual([])
+  })
+
   test("refused with something new in the box, it stays a line that still answers the same message", async () => {
     const { ch, went, say } = await inTask(tooBig)
     drafts.set(box, "typed meanwhile")

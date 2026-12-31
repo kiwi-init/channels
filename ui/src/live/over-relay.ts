@@ -110,12 +110,6 @@ export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
   announce(t("live.unsent.not.kept"), "error")
 }
 
-function answersAgain(code: string, key: string, seq: number | undefined): boolean {
-  const to = openedChannel(code)?.messages.find((m) => m.seq === seq)
-  if (to) chooseReply(key, replyingTo(to))
-  return !!to
-}
-
 export function staysInBox(owner: Owner, { id, box }: Pending): boolean {
   if (!box || !isBack(box.key, id)) {
     outOfBox(owner, id)
@@ -176,8 +170,10 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
     let isLine = false
     const back = await returnUnsent(owner, id, why, () => {
       if (block) return void (way.line.back === "gone" && takeOutBlock(block.id, member.code))
-      isLine = isReply(row) && !(boxIsFree(key) && answersAgain(member.code, key, row.replyTo))
+      const to = isReply(row) ? openedChannel(member.code)?.messages.find((m) => m.seq === row.replyTo) : undefined
+      isLine = isReply(row) && !(to && boxIsFree(key))
       announce(way.refused(isLine ? t("live.channel.not.sent", { why }) : backWords(why, giveBack(key, row.text, images, stashText), images.length)), "error")
+      if (to && !isLine) chooseReply(key, replyingTo(to))
     })
     if (isLine) {
       const line: Pending = { ...row, id: newSendId(), failed: why, byHand: true }

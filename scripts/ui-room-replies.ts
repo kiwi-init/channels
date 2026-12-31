@@ -127,6 +127,39 @@ async function ownReplies() {
   await close();
   await thread(ROOT);
   expect(inThread !== "" && (await bar(panel)) === inThread && (await bar(main)) === inRoom, "each thread keeps its own, apart from the room's");
+
+  await close();
+  const mine = main.locator(".feed .msg", { hasText: "soon deleted" }).first();
+  await main.locator(".compose-reply-x").click();
+  await main.locator(".composer textarea").fill("soon deleted");
+  await main.locator(".composer .send").click();
+  await reply(mine);
+  const whole = await bar(main);
+  await mine.locator(".msg-text").first().click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await main.locator(".compose-reply-text", { hasText: "Message deleted" }).waitFor({ timeout: 15000 });
+  expect(whole.includes("soon deleted") && !(await bar(main)).includes("soon deleted"), "a chosen message that is deleted meanwhile shows as deleted, not with its old words");
+  await page.close();
+}
+
+async function asksForChanges() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=spec-draft&v2=1`);
+  const bar = page.locator(".v2-main .compose-reply-text");
+  const ask = () => page.getByRole("button", { name: "Ask for changes", exact: true }).click();
+  await ask();
+  await bar.waitFor();
+  const asked = await bar.innerText();
+  const other = page.locator(".v2-main .feed [data-seq]", { has: page.locator(".msg-body") }).first();
+  await other.locator(".msg-body").hover();
+  await other.getByRole("button", { name: "Reply", exact: true }).click();
+  const chosen = await bar.innerText();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await ask();
+  await bar.waitFor();
+  expect(chosen !== asked && (await bar.innerText()) === asked, "Ask for changes answers the spec's own request, not the message chosen before");
   await page.close();
 }
 
@@ -185,6 +218,7 @@ try {
   await flatChat();
   await roomThreads();
   await ownReplies();
+  await asksForChanges();
 } finally {
   await browser.close();
   server.stop(true);

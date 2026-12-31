@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { MAX_SPEC_NOTE } from "@kiwi/core/protocol.ts"
 
 import { chooseReply, composerKey } from "~/chat/drafts"
-import { replyTo } from "~/chat/reply"
+import { replyByNumber } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -363,8 +363,7 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
   const canSendBack = judge && !!spec.approved && spec.stage === "delivered"
   const askChange = () => {
     const where: Where = { kind: "room", room: "general" }
-    const m = channel.messages.find((x) => x.seq === spec.ask)
-    if (m && m.where.kind !== "dm") chooseReply(composerKey(channel.code, where), replyTo(m))
+    chooseReply(composerKey(channel.code, where), replyByNumber(channel.messages, spec.ask, where))
     openToType(channel.code, where)
   }
   const runApprove = () => {

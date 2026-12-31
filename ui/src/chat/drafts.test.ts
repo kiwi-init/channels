@@ -19,7 +19,7 @@ import {
   type FileShelf,
   wordsBack,
 } from "~/chat/drafts"
-import { replyTo } from "~/chat/reply"
+import { replyByNumber, replyTo } from "~/chat/reply"
 import type { Upload } from "~/model"
 import { wrote } from "~/words"
 import { keysHint } from "~/kit/keys"
@@ -80,6 +80,32 @@ describe("the chosen reply", () => {
     await forgetDrafts((key) => key.startsWith("r1:"))
     expect([replyIn(room), await isBoxEmpty(room)]).toEqual([null, true])
     expect(replyIn(other)).toMatchObject({ to: { seq: 2 } })
+  })
+
+  test("text that comes back never lands beside a reply chosen meanwhile", () => {
+    const stashed: string[] = []
+    drafts.set(room, "")
+    chooseReply(room, answer(2))
+    expect(giveBack(room, "refused", [], (_k, words) => stashed.push(words))).toBe("stash")
+    wordsBack(room, "from before the restart", (_k, words) => stashed.push(words))
+    expect([stashed, drafts.get(room)]).toEqual([["refused", "from before the restart"], ""])
+    expect(replyIn(room)).toMatchObject({ to: { seq: 2 } })
+    chooseReply(room, null)
+  })
+
+  test("it holds whom it answers, not the words", () => {
+    chooseReply(room, answer(3))
+    expect(replyIn(room)).toEqual({ kind: "message", to: { seq: 3, from: "owl" }, excerpt: null })
+    chooseReply(room, null)
+  })
+
+  test("a message named by its number: the loaded one, the bare number when it isn't loaded, none when it stands in another place", () => {
+    const general = { kind: "room", room: "general" } as const
+    const at = (seq: number, id: string) => ({ seq, from: "owl", at: 1, text: wrote("x"), where: { kind: "room", room: id } }) as const
+    const messages = [at(4, "general"), at(5, "hut")]
+    expect(replyByNumber(messages, 4, general)).toEqual({ kind: "message", to: { seq: 4, from: "owl" }, excerpt: null })
+    expect(replyByNumber(messages, 3, general)).toEqual({ kind: "message", to: { seq: 3 }, excerpt: null })
+    expect(replyByNumber(messages, 5, general)).toBeNull()
   })
 
   test("a message that came back takes the chosen reply over, and lets go of it when it arrives after all", () => {
