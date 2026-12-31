@@ -13,7 +13,8 @@ if (process.argv.includes("--help")) {
 Home and End step the panel's width, a drag sets it, a double-click puts it back. Narrower than its text needs it becomes icons,
 by drag or by key, and a drag out, a double-click or a key brings the full panel back at the width it had. The size is still
 there after a reload. Checks the panel's real width each time, that no agent's name is cut at the narrowest, that every icon
-says its name on hover and on focus and goes where its full row goes, that nothing keeps moving, and that nothing throws.
+says its name on hover and on focus and goes where its full row goes, that a low window hides nothing below the frame, that
+nothing keeps moving, and that nothing throws.
 
   bun scripts/ui-v2-grip.ts --dist ui/dist         SMOKE_CHROMIUM=<path> to use another Chromium`);
   process.exit(0);
@@ -89,6 +90,14 @@ try {
   await grip(page).waitFor({ timeout: 5000 });
 
   await both(page, START, "a first start opens the panel at its usual width");
+  await page.setViewportSize({ width: 1200, height: 640 });
+  const low = await page.locator(".v2").evaluate((el) => {
+    const hidden = el.scrollHeight - el.clientHeight;
+    el.scrollTop = 99;
+    return { hidden, moved: el.scrollTop };
+  });
+  expect(low.hidden === 0 && low.moved === 0, `in a low window nothing hides below the frame: ${low.hidden}px, and it scrolls by ${low.moved}px`);
+  await page.setViewportSize({ width: 1400, height: 900 });
   await grip(page).focus();
   await page.keyboard.press("ArrowLeft");
   await both(page, START + STEP, "ArrowLeft widens the panel one step");

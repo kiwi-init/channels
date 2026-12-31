@@ -25,6 +25,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import type { AgentEvent, TurnUsage } from "./session.ts";
 import { clearClaim, forgetSession, noteSession, sessionOf } from "./registry.ts";
 import { startAgent, type StartedAgent } from "./start.ts";
+import { knob } from "../knob.ts";
 
 const POLL_MS = 2_000;
 const FLUSH_MS = 5_000;
@@ -41,11 +42,6 @@ const RENUDGE_MS = 30_000;
 const RENUDGE_MAX_MS = 10 * 60_000;
 const RENUDGE_LIMIT = 5;
 const STALL_LIMIT = 3;
-
-const knob = (name: string, fallback: number): number => {
-  const raw = process.env[name] ?? "";
-  return /^[1-9]\d*$/.test(raw) ? Number(raw) : fallback;
-};
 
 export function renudgeDelay(tries: number, first = RENUDGE_MS): number {
   return Math.min(RENUDGE_MAX_MS, first * 2 ** Math.max(0, tries));
