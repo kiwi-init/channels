@@ -1041,6 +1041,24 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     close();
   });
 
+  test("a line that drops right after the relay sent everything doesn't keep the channel behind once the waiting messages are shown", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    r.say({ _tag: "Open" });
+    await until(() => store.handle.value.rosterIn);
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Down" });
+    expect(store.handle.value.arrived).toBe(false);
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value).toMatchObject({ caughtUp: false, synced: false, connection: "reconnecting" });
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    stop();
+    close();
+  });
+
   test("a channel opened again without its cache has arrived when its newest message, unreadable before, is hidden now", async () => {
     useHistoryDb({ ...archive(3, 3), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
     try {

@@ -629,6 +629,7 @@ export class ChannelStore {
     let answeredAt = 0;
     let openedAt = 0;
     let synced = false;
+    let heardAll = false;
     let connected = 0;
     let rosterRetry: ReturnType<typeof setTimeout> | undefined;
     const readRosterFor = async (connection: number): Promise<void> => {
@@ -738,8 +739,8 @@ export class ChannelStore {
     };
     const landed = () =>
       batch(() => {
-        this.replayed.value = true;
-        this.allSent.value = true;
+        if (synced) this.replayed.value = true;
+        if (heardAll) this.allSent.value = true;
       });
     const enqueue = (message: Message, row: CachedRow | null) => {
       pending.push({ message, row });
@@ -754,7 +755,7 @@ export class ChannelStore {
           );
           landUnopened();
         });
-        if (synced) landed();
+        landed();
         lent.emit({ _tag: "Head", seq: Math.max(...batched.map((b) => b.message.seq)) });
         if (batched.some((b) => b.message.kind === "event" && b.message.ev?.op === "card")) noteAgentWorked();
         void rememberRows(
@@ -836,6 +837,7 @@ export class ChannelStore {
           return answerWhenSynced();
         case "Synced":
           synced = true;
+          heardAll = true;
           if (!pending.length) landed();
           return answerWhenSynced();
         case "Head":
