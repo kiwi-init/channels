@@ -6,6 +6,7 @@ import { composerKey, drafts, forgetDrafts } from "~/chat/drafts"
 import { t } from "~/i18n/i18n"
 import { discardLine } from "~/live/back-to-box"
 import type { BackFrom } from "~/live/line-back"
+import type { Pending } from "~/live/map"
 import { overRelay } from "~/live/over-relay"
 import { changeUnsent, restoreUnsent, rowOf, unsentIn } from "~/live/unsent"
 import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
@@ -68,15 +69,24 @@ afterEach(async () => {
   changeUnsent(me, () => [])
 })
 
-test("a refused line stays on the disk while the part that moves it loads, and when it doesn't load", async () => {
+test("while the part that moves a line loads, and when it doesn't load, the line stays on the disk and goes out only by hand", async () => {
   const sent = refusedAgain().catch(String)
+  const offline = { ...rowOf(general, "and the notes", "id2", 2, { block: { th: "th1", id: "b2" } }), failed: "offline" }
+  changeUnsent(me, (list) => [...list, offline])
+  const pressed = discardLine(member, 2, from).catch(String)
   await Bun.sleep(20)
-  expect(await restarted()).toMatchObject([{ id: "id1", text: "ship it" }])
+  const stay = [
+    { id: "id1", text: "ship it", failed: "too long", byHand: true },
+    { id: "id2", text: "and the notes", failed: "offline", byHand: true },
+  ]
+  const byId = (list: readonly Pending[]) => list.toSorted((a, b) => (a.id ?? "").localeCompare(b.id ?? ""))
+  const closed = byId(await restarted())
+  expect(closed).toMatchObject(stay)
+  expect(closed.map((p) => p.resend)).toEqual([undefined, undefined])
 
-  const pressed = discardLine(member, unsentIn(me)[0]?.key ?? 0, from).catch(String)
   loading.reject(new Error("Failed to fetch dynamically imported module"))
   expect([await sent, await pressed]).toEqual(["Rejected: too long", `Error: ${t("live.unsent.not.removed")}`])
-  expect(unsentIn(me)).toMatchObject([{ id: "id1", failed: "too long", byHand: true }])
-  expect(await restarted()).toMatchObject([{ id: "id1", text: "ship it", failed: "too long", byHand: true }])
+  expect(byId(unsentIn(me))).toMatchObject(stay)
+  expect(byId(await restarted())).toMatchObject(stay)
   expect(drafts.get(box) ?? "").toBe("")
 })
