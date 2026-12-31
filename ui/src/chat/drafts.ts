@@ -296,7 +296,8 @@ class Attached extends Map<string, Upload[]> {
 
   async isOtherOnDisk(key: string): Promise<boolean> {
     const saved = await this.savedNow(key)
-    return this.on !== null && !this.unsaved.has(key) && this.stamps.get(key) !== saved?.at
+    if (!this.on || this.unsaved.has(key)) return false
+    return saved ? this.stamps.get(key) !== saved.at : this.has(key)
   }
 
   async isFree(key: string): Promise<boolean> {

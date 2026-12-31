@@ -185,6 +185,16 @@ test("a file that was sent from here is no change of another window", async () =
   expect(await takeLine(box, box, "m")).toBe("taken")
 })
 
+test("a file that its sent line took along from the disk is no change of another window either", async () => {
+  attached.set(box, [picture])
+  await attached.settled()
+  attached.lend(box)
+  files.delete(box)
+  drafts.set(box, "typed after it")
+  expect(await takeLine(box, box, "l")).toBe("taken")
+  expect(now()).toEqual(["from the stash", ["typed after it"]])
+})
+
 test("a saved reply counts, also when the message it answers isn't loaded", async () => {
   giveBackAs({ id: "m", same: "s", replyTo: 7 }, box, "my answer", [])
   expect(await takeLine(box, box, "l")).toBe("busy")
