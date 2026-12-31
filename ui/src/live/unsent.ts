@@ -457,8 +457,6 @@ export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending
   return next.length === list.length ? list : next
 }
 
-export const unsentBlock = (list: readonly Pending[], key: number): string | null => list.find((p) => p.key === key)?.block?.id ?? null
-
 export function ownMedia(media: BlockFiles | undefined): Pick<SendOptions, "imgs" | "files"> {
   return {
     ...(media?.imgs.length ? { imgs: media.imgs.map((i) => ({ name: i.name, mime: i.mime, ref: i.ref })) } : {}),

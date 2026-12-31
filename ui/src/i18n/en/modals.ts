@@ -251,8 +251,6 @@ const words = {
   "modals.profile.role": "Role",
   "modals.profile.role.lead": "Lead",
   "modals.profile.none": "None",
-  "modals.profile.colour": "Colour",
-  "modals.profile.colour.hint": "Its face takes this colour, for everyone here.",
   "modals.profile.powers": "Powers",
   "modals.profile.trusted.note": "{name} is fully trusted: agents take their word like the owner's.",
   "modals.profile.read.only": "Can only read",

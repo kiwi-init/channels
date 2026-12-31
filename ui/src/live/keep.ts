@@ -58,5 +58,3 @@ export function kept(code: string, next: Message[]): Message[] {
   }
   return out
 }
-
-export const keptCodes = (): string[] => [...last.keys()]

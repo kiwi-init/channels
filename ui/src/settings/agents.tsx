@@ -7,9 +7,6 @@ import { t } from "~/i18n/i18n"
 import { failedToast } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
-import { useLook } from "~/kit/look"
-import { LOGOS } from "~/kit/logos"
-import { RoleFace } from "~/kit/role-face"
 import type { Finding, Harness, ThisComputer } from "~/model"
 import { useApp, useGo } from "~/nav"
 import { backRow } from "~/settings/back-row"
@@ -34,25 +31,6 @@ const HOOK_SAYS: Record<Hook["state"], { state: Key; action: Key; label: Key; lo
   outdated: { state: "settings.agents.hooks.old", ...UPDATE, loud: true, why: "settings.agents.hooks.why.outdated" },
   missing: { state: "settings.agents.hooks.none", ...ADD },
   off: { state: "settings.agents.hooks.none", ...ADD, why: "settings.agents.hooks.why.off" },
-}
-
-function HarnessMark({ harness }: { harness: Harness }) {
-  const logo = LOGOS[harness]
-  const look = useLook()
-  if (look === "logos") return <HarnessLogo harness={harness} size={20} />
-  if (!logo)
-    return (
-      <span className="set-harness-mark is-face" aria-hidden="true">
-        <RoleFace harness={undefined} />
-      </span>
-    )
-  return (
-    <svg className="set-harness-mark" viewBox="0 0 24 24" data-harness={harness} aria-hidden="true">
-      {logo.map((p, i) => (
-        <path key={i} d={p.d} transform={p.transform} fillRule={p.rule} opacity={p.opacity} />
-      ))}
-    </svg>
-  )
 }
 
 type Check = "idle" | "running" | "failed" | Finding[]
@@ -250,7 +228,7 @@ export function AgentsPage() {
 
   const mark = (name: string): ReactNode | undefined => {
     const harness = marks.get(name)
-    return harness ? <HarnessMark harness={harness} /> : undefined
+    return harness ? <HarnessLogo harness={harness} size={20} /> : undefined
   }
 
   const fields = (name: string): ReactNode | undefined => {

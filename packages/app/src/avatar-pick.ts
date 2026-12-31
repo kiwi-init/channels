@@ -9,10 +9,6 @@ export function avatarIndex(key: string, count: number): number {
   return count > 0 ? (h >>> 0) % count : 0;
 }
 
-export function agentColor(key: string): Color {
-  return COLORS[avatarIndex(key, COLORS.length)]!;
-}
-
 type Wearer = { name: string; joined: number; color?: Color | null | undefined };
 
 export function agentColors(agents: readonly Wearer[]): Map<string, Color> {
@@ -25,12 +21,4 @@ export function agentColors(agents: readonly Wearer[]): Map<string, Color> {
     worn.set(a.name, color);
   }
   return worn;
-}
-
-export function withAgentColors<P extends Wearer & { kind?: string }>(people: P[]): (P & { autoColor?: Color })[] {
-  const worn = agentColors(people.filter((p) => p.kind === "agent"));
-  return people.map((p) => {
-    const autoColor = worn.get(p.name);
-    return autoColor ? { ...p, autoColor } : p;
-  });
 }

@@ -12,8 +12,6 @@ import { useAppSince } from "~/settings/app-since"
 import { Toggle } from "~/kit/form"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
-import { useLook } from "~/kit/look"
-import { RoleFace } from "~/kit/role-face"
 import { useApp } from "~/nav"
 import { Row, Seg } from "~/settings/controls"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
@@ -94,7 +92,7 @@ export function Personalities() {
               setDraft({ ...BLANK, name, id: freeId(name, taken) })
             }}
           >
-            <span className="persona-card-face">
+            <span className="persona-card-plus">
               <Icon name="plus" size={16} />
             </span>
             <span className="persona-card-name">{t("settings.personalities.new")}</span>
@@ -106,15 +104,9 @@ export function Personalities() {
 }
 
 function Card({ p, preset, onOpen }: { p: Personality; preset: boolean; onOpen: () => void }) {
-  const look = useLook()
   return (
     <li>
       <button type="button" className="persona-card" aria-label={t(preset ? "settings.personalities.copy.named" : "settings.personalities.edit.named", { name: p.name })} onClick={onOpen}>
-        {look === "faces" && (
-          <span className="persona-card-face" aria-hidden="true">
-            <RoleFace role={p.role} />
-          </span>
-        )}
         <span className="persona-card-text">
           <span className="persona-card-name">
             {!preset && (

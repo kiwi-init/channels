@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { Channel, Person, PullRequest, Task } from "~/model"
-import { headerLine, startOfDay } from "~/header-line"
-import { doneToday, stageWords } from "~/now"
+import type { Channel, PullRequest, Task } from "~/model"
+import { doneToday, stageWords, startOfDay } from "~/now"
 
 const NOW = new Date(2026, 9, 28, 15, 0).getTime()
 const ago = (min: number): number => NOW - min * 60_000
@@ -28,8 +27,6 @@ const task = (id: number, more: Partial<Task> = {}): Task => ({
   archived: false,
   ...more,
 })
-
-const agent = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "agent", owner: false, you: false, presence: "online", lastSeen: NOW, joined: 0, messages: 0, ...more })
 
 const channel = (more: Partial<Channel>): Channel => ({
   code: "c",
@@ -80,14 +77,5 @@ describe("doneToday", () => {
       task(13, { status: "done", updatedAt: startOfDay(NOW) }),
     ]
     expect(doneToday(channel({ tasks }), NOW)).toBe(2)
-  })
-})
-
-describe("headerLine", () => {
-  test("counts busy agents, today's merges and what needs you", () => {
-    const people = [agent("a", { activity: { state: "working" } }), agent("b", { activity: { state: "idle" } }), agent("c", { activity: { state: "working" }, presence: "offline" })]
-    expect(headerLine(channel({ people, mergedAt: [ago(10), ago(60 * 24)] }), 2, NOW)).toEqual(["1 working", "1 merged today", "2 need you"])
-    expect(headerLine(channel({ people: [] }), 1, NOW)).toEqual(["1 needs you"])
-    expect(headerLine(channel({}), 0, NOW)).toEqual([])
   })
 })

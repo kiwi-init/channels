@@ -19,7 +19,6 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { removeComputer } from "@kiwi/app/computers.ts"
 import { loadMember } from "@kiwi/channel/store.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
-import type { Color } from "@kiwi/core/protocol.ts"
 import { openedChannel, openedRun, type Run } from "~/live/store"
 import { appCan } from "~/live/app-can"
 import type { Actions, JoinChoice, Powers } from "~/model"
@@ -148,11 +147,6 @@ export async function removeMember(code: string, name: string): Promise<void> {
 }
 
 export const removeMemberSaying = (code: string, name: string): Promise<void> => removeMember(code, name).catch((err: unknown) => failedToast(t("live.actions.remove.member.failed", { name }), err))
-
-export async function setAgentColor(code: string, name: string, color: Color | null): Promise<void> {
-  const { run } = agentManager(code, name)
-  await event(run, color ? `made ${name} ${color}` : `cleared ${name}'s colour`, { op: "color.set", member: name, color })
-}
 
 export async function setPersona(code: string, name: string, id: string | null): Promise<void> {
   const { run, m } = agentManager(code, name)

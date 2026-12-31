@@ -47,13 +47,6 @@ export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
   return channel.people.filter((p) => p.kind === "agent").sort((a, b) => Number(b.name === channel.lead) - Number(a.name === channel.lead) || a.name.localeCompare(b.name))
 }
 
-const PLAIN_TOOLS = new Set(["git", "bun", "node", "npm", "pnpm", "yarn", "gh"])
-
-export function machineLine(person: Pick<Person, "platform" | "tools">): string {
-  const notable = (person.tools ?? []).filter((x) => !PLAIN_TOOLS.has(x.toLowerCase()))
-  return [person.platform, notable.join(" ")].filter(Boolean).join(" · ")
-}
-
 function useHolds(commit: (name: string, held: Held) => void): { held: ReadonlyMap<string, Held>; hold: (name: string, held: Held) => void; undo: (name: string) => void } {
   const [held, setHeld] = useState<ReadonlyMap<string, Held>>(() => new Map())
   const [holds] = useState(() => makeHolds(UNDO_HOLD_MS, setHeld))

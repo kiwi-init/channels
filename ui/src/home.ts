@@ -95,10 +95,3 @@ export function homeOf(c: Source): HomeChannel {
     ...(c.behind ? { behind: true as const } : {}),
   }
 }
-
-export function takeTurns<T>(lists: readonly (readonly T[])[]): T[] {
-  const out: T[] = []
-  const longest = Math.max(0, ...lists.map((l) => l.length))
-  for (let i = 0; i < longest; i++) out.push(...lists.flatMap((l) => l.slice(i, i + 1)))
-  return out
-}

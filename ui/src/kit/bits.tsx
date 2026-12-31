@@ -1,59 +1,39 @@
 import "~/i18n/en/kit-view"
-import { memo, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react"
-
-import { agentColor } from "@kiwi/app/avatar-pick.ts"
+import { memo, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { useMoved } from "~/kit/glide"
 import { Icon } from "~/kit/icons"
 import { HarnessLogo } from "~/kit/harness-logo"
-import { later } from "~/kit/later"
-import { useLook } from "~/kit/look"
-import { useMood, type MoodOf } from "~/kit/mood"
 import type { Person, TaskStatus } from "~/model"
 
 export const autofocus = (el: HTMLElement | null) => el?.setAttribute("autofocus", "")
 
 export const cx = (...parts: (string | false | null | undefined)[]): string => parts.filter(Boolean).join(" ")
 
-const RoleFace = later(() => import("~/kit/role-face").then((m) => m.RoleFace))
-
 export const Avatar = memo(function Avatar({
   person,
   size = "md",
   pip,
 }: {
-  person: (Pick<Person, "name" | "kind" | "harness" | "presence" | "color" | "autoColor" | "picture" | "face"> & MoodOf) | undefined
+  person: Pick<Person, "name" | "kind" | "harness" | "presence" | "color" | "picture"> | undefined
   size?: "sm" | "md" | "lg"
   pip?: boolean
 }) {
-  const mood = useMood(person?.kind === "agent" ? person : undefined)
-  const look = useLook()
   if (!person) return <span className={cx("av", `av-${size}`, "av-gone")} aria-hidden="true" />
-  const logo = person.kind === "agent" && look === "logos"
-  const color = logo ? undefined : (person.color ?? person.autoColor ?? (person.kind === "agent" ? agentColor(person.name) : undefined))
+  const agent = person.kind === "agent"
+  const color = agent ? undefined : person.color
   const face = (
     <span
-      className={cx("av", `av-${size}`, logo ? "av-logo" : person.kind === "agent" ? "av-face" : "av-human", person.presence === "offline" && "is-off")}
+      className={cx("av", `av-${size}`, agent ? "av-logo" : "av-human", person.presence === "offline" && "is-off")}
       data-color={color}
-      data-harness={person.kind === "agent" ? person.harness : undefined}
-      style={color ? ({ "--member": `var(--c-${color})`, ...(person.kind === "agent" ? { color: `var(--c-${color})` } : {}) } as CSSProperties) : undefined}
+      style={color ? ({ "--member": `var(--c-${color})` } as CSSProperties) : undefined}
       aria-hidden="true"
     >
-      {logo ? (
-        <HarnessLogo harness={person.harness} />
-      ) : person.kind === "agent" ? (
-        <Suspense fallback={null}>
-          <RoleFace role={person.face} harness={person.harness} mood={mood} />
-        </Suspense>
-      ) : person.picture ? (
-        <img src={person.picture} alt="" />
-      ) : (
-        person.name.slice(0, 1).toUpperCase()
-      )}
+      {agent ? <HarnessLogo harness={person.harness} /> : person.picture ? <img src={person.picture} alt="" /> : person.name.slice(0, 1).toUpperCase()}
     </span>
   )
-  if (!pip || person.kind === "agent") return face
+  if (!pip || agent) return face
   return (
     <span className="av-wrap" aria-hidden="true">
       {face}

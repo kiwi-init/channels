@@ -25,8 +25,6 @@ export function commandOf(p: Pick<Person, "activity" | "presence">): string | nu
   return c.after % HOUR === 0 ? t("doing.command.ended.hours", { count: c.after / HOUR }) : t("doing.command.ended.minutes", { count: Math.max(1, Math.round(c.after / 60_000)) })
 }
 
-export const unsureOf = (p: Pick<Person, "activity" | "presence" | "kind">): boolean => p.kind === "agent" && p.presence !== "offline" && p.activity?.state === "unknown"
-
 const REACH: Record<NonNullable<Person["reach"]>, Key> = { listening: "doing.listening", running: "doing.reach.running", wakes: "doing.wakes" }
 
 export function restOf(p: Pick<Person, "activity" | "presence" | "reach">): string {

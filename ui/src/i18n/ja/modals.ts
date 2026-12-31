@@ -249,8 +249,6 @@ export default {
   "modals.profile.role": "役割",
   "modals.profile.role.lead": "リード",
   "modals.profile.none": "なし",
-  "modals.profile.colour": "色",
-  "modals.profile.colour.hint": "ここにいる全員に、この色の顔で表示されます。",
   "modals.profile.powers": "権限",
   "modals.profile.trusted.note": "{name} は完全に信頼されています。エージェントはこの人の言葉をオーナーの言葉と同じように扱います。",
   "modals.profile.read.only": "閲覧のみ",

@@ -249,8 +249,6 @@ export default {
   "modals.profile.role": "Papel",
   "modals.profile.role.lead": "Líder",
   "modals.profile.none": "Nenhum",
-  "modals.profile.colour": "Cor",
-  "modals.profile.colour.hint": "O rosto dele fica com esta cor, para todos aqui.",
   "modals.profile.powers": "Permissões",
   "modals.profile.trusted.note": "{name} tem confiança total: os agentes seguem a palavra dessa pessoa como a do dono.",
   "modals.profile.read.only": "Só pode ler",

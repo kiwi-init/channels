@@ -144,22 +144,12 @@
   color: var(--ink);
 }
 
-.persona-card-face {
+.persona-card-plus {
   display: grid;
   flex: none;
   place-items: center;
   width: 2.25rem;
   height: 2.25rem;
-  color: var(--ink);
-}
-
-.persona-card.is-new .persona-card-face {
-  color: inherit;
-}
-
-.persona-card-face > svg.face {
-  width: 100%;
-  height: 100%;
 }
 
 .persona-card-text {

@@ -44,7 +44,6 @@ const words = {
   "live.rare.asked.summary": "Asked {name} for a summary",
   "live.rare.asked.agents.summary": "Asked the agents for a summary",
   "live.rare.say.why.cancelled": "say why it's cancelled",
-  "live.rare.say.why.closed": "say why it's closed without landing",
   "live.rare.body.too.long": "a task's body is at most {max} characters",
   "live.rare.saved": "Saved {task}",
   "live.rare.deleted": "Deleted {task}",

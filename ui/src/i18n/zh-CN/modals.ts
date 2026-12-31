@@ -244,8 +244,6 @@ export default {
   "modals.profile.role": "角色",
   "modals.profile.role.lead": "负责人",
   "modals.profile.none": "无",
-  "modals.profile.colour": "颜色",
-  "modals.profile.colour.hint": "它的头像对这里所有人都显示为这个颜色。",
   "modals.profile.powers": "权限",
   "modals.profile.trusted.note": "{name} 获得完全信任：智能体会像听从所有者一样听从此人。",
   "modals.profile.read.only": "只能读",

@@ -107,7 +107,6 @@ export function numberedDemo(edit: (change: (c: Channel) => Channel) => void): N
       endStep: (code, id, step, on) => same(id, on) && (id === TASK ? nextStep() : a.endStep(code, id, step, on)),
       finishTask: (code, id, on) => same(id, on) && a.finishTask(code, id, on),
       deleteTask: (code, id, on) => same(id, on) && a.deleteTask(code, id, on),
-      closeTask: (code, id, why, on) => same(id, on) && a.closeTask(code, id, why, on),
       cancelTask: (code, id, why, on) => {
         if (!same(id, on)) return false
         if (refused()) return true

@@ -4,7 +4,7 @@ import { cleanActivity } from "@kiwi/core/activity.ts"
 import type { Event, Message } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import type { Online } from "@kiwi/channel/online.ts"
-import { liveOf, restOf, unsureOf, workingIn } from "~/doing"
+import { liveOf, restOf, workingIn } from "~/doing"
 import { peopleOf } from "~/live/map"
 
 const ids: Record<string, Identity> = {}
@@ -80,7 +80,6 @@ describe("the feed shows what agents are doing (T603)", () => {
     expect(restOf(unsure)).toBe("activity unknown")
     expect([unsure.presence, unsure.reach]).toEqual(["online", "listening"])
     expect(workingIn([unsure], { kind: "task", task: ship.seq })).toEqual([])
-    expect([unsureOf(unsure), unsureOf(working), unsureOf({ ...unsure, presence: "offline" })]).toEqual([true, false, false])
     const idle = peopleOf(state, roster, said({ state: "idle" }), "jow", new Map()).find((p) => p.name === "busy-otter")!
     expect(restOf(idle)).toBe("idle")
     const restsOn = (command: unknown) => restOf(peopleOf(state, roster, said({ state: "idle", tool: "in English", command }), "jow", new Map()).find((p) => p.name === "busy-otter")!)

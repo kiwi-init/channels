@@ -1,15 +1,7 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import { endedWhy } from "~/agent-state"
-import { limitOf, machineLine, spawnChips } from "./agents.tsx"
-
-describe("each agent shows its machine", () => {
-  test("the machine line names the platform and the tools worth noticing", () => {
-    expect(machineLine({ platform: "macOS arm64", tools: ["git", "bun", "xcode", "gh"] })).toBe("macOS arm64 · xcode")
-    expect(machineLine({ platform: "Linux x64" })).toBe("Linux x64")
-    expect(machineLine({})).toBe("")
-  })
-})
+import { limitOf, spawnChips } from "./agents.tsx"
 
 describe("T705: an agent the coordinator ended shows as ended", () => {
   const fact = { key: "ended.fox", value: "T3 is done", by: "lead", at: 100 }

@@ -1,7 +1,6 @@
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { docThread } from "@kiwi/core/doc/threads.ts"
 import { dmPlace, type ChannelState } from "@kiwi/core/state.ts"
-import type { Channel } from "~/model"
 
 export { aimAt, dmOther, dmRoomFor, dmRoomWith } from "@kiwi/app/dm.ts"
 
@@ -20,8 +19,6 @@ export function dmDocOf(state: Pick<ChannelState, "rooms" | "members">, seat: st
   const [a, b, ...more] = (id ? state.rooms.get(id)?.members : undefined) ?? []
   return a && b && !more.length ? docThread(dmPlace(a.name, b.name)) : undefined
 }
-
-export const dmInRoom = (channel: Pick<Channel, "people">, other: string): boolean => channel.people.some((p) => p.name === other && p.kind === "human")
 
 export function dmsOnce(): (other: string, make: () => Promise<string | undefined>) => Promise<string | undefined> {
   const making = new Map<string, Promise<string | undefined>>()

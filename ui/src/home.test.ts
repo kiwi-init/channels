@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { homeOf, takeTurns } from "~/home"
+import { homeOf } from "~/home"
 import type { Ask, Channel, Person, Spec, Task } from "~/model"
 import { wrote } from "~/words"
 
@@ -226,13 +226,6 @@ describe("homeOf", () => {
       { name: "zed", nick: "zed", state: "away", doing: "offline", task: null },
     ])
     expect(h.red).toBe(1)
-  })
-})
-
-describe("takeTurns", () => {
-  test("takes one from each list in turn, so every channel's first ask shows", () => {
-    expect(takeTurns([["a1", "a2", "a3"], [], ["b1"], ["c1", "c2"]])).toEqual(["a1", "b1", "c1", "a2", "c2", "a3"])
-    expect(takeTurns([])).toEqual([])
   })
 })
 
