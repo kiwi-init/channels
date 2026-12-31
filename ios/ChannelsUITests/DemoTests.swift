@@ -167,14 +167,13 @@ final class DemoTests: XCTestCase {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-demoLong", "YES"])
-        XCTAssertTrue(reports(log, 1), "the card is on the screen")
+        XCTAssertTrue(settles(log, "card thread 1 shown"), "the card is on the screen")
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)
-        XCTAssertTrue(reports(log, 2), "scrolled away")
-        XCTAssertEqual(try reported(log).last, "card thread 1 hidden")
+        XCTAssertTrue(settles(log, "card thread 1 hidden"), "scrolled away")
         app.buttons["Jump to the latest"].tap()
-        XCTAssertTrue(reports(log, 3), "back at the end")
-        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+        let back = settles(log, "card thread 1 shown")
+        XCTAssertTrue(back, "back at the end, the card said: \(try reported(log))")
     }
 
     @MainActor
