@@ -102,6 +102,69 @@ try {
   const shown = await hit.boundingBox();
   expect(!!shown && shown.y > 100 && shown.y < 700 && (await hit.innerText()).includes("Keep the relay dumb"), "the hit is scrolled into view and marked");
   expect((await page.locator("article.msg").count()) > 10, "the stretch around the hit is shown, not just the hit");
+  const offCentre = async () => {
+    const feed = await page.locator(".older .feed").boundingBox();
+    const at = await hit.boundingBox();
+    if (!feed || !at) throw new Error(`no box for ${feed ? "the hit" : "the older messages"}`);
+    return Math.round(Math.abs(at.y + at.height / 2 - feed.y - feed.height / 2));
+  };
+  const openAgain = async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("button", { name: "Back to latest" }).click();
+    await bar.waitFor({ state: "detached" });
+    if (!(await box.isVisible())) await page.keyboard.press("ControlOrMeta+f");
+    await box.fill("relay dumb");
+    await box.focus();
+    await listIsFor("relay dumb");
+    await older.click();
+    await hit.waitFor();
+  };
+  const narrow = async () => {
+    await page.setViewportSize({ width: 900, height: 420 });
+    await page.waitForTimeout(300);
+    return offCentre();
+  };
+  await openAgain();
+  const atOnce = await narrow();
+  expect(atOnce < 10, `the hit stays in the middle when the page changes size right after it opened (${atOnce}px off)`);
+  await openAgain();
+  await page.locator(".older .feed").evaluate((feed) => void (feed.scrollTop -= 300));
+  const scrolled = await narrow();
+  expect(scrolled > 50, `a scroll without a key or the mouse, as a screen reader does it, lets go of the hit (${scrolled}px off)`);
+  await openAgain();
+  await page.locator(".older .feed").evaluate(
+    (feed: HTMLElement) =>
+      new Promise<void>((done) =>
+        requestAnimationFrame(() => {
+          feed.style.maxHeight = "300px";
+          feed.scrollTop -= 300;
+          setTimeout(done, 300);
+        }),
+      ),
+  );
+  const sameFrame = await offCentre();
+  expect(sameFrame > 50, `a scroll in the same frame as a new size lets go too (${sameFrame}px off)`);
+  await openAgain();
+  const cut = await page.locator(".older .feed").evaluate(
+    (feed) =>
+      new Promise<number>((done) => {
+        const top = feed.scrollTop;
+        const below = [...feed.querySelectorAll<HTMLElement>("article.msg.is-flash ~ *")];
+        for (const el of below) el.style.display = "none";
+        setTimeout(() => {
+          const moved = top - feed.scrollTop;
+          for (const el of below) el.style.display = "";
+          done(moved);
+        }, 100);
+      }),
+  );
+  const afterCut = await narrow();
+  expect(cut > 50 && afterCut < 10, `a shorter page that moves the view by itself (${Math.round(cut)}px) doesn't count as your scroll (${afterCut}px off)`);
+  await openAgain();
+  await page.waitForTimeout(1500);
+  const later = await narrow();
+  expect(later > 50, `once the page has settled, a new size no longer moves you (${later}px off)`);
+  await openAgain();
 
   await hit.locator(".msg-body").hover();
   expect((await hit.getByRole("button", { name: "React 👍" }).count()) === 1, "an older message can still be reacted to");
