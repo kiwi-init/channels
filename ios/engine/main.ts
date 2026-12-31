@@ -24,6 +24,7 @@ import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
 import { Moves } from "./moves.ts";
 import { LaterError, Room, SentError } from "./room.ts";
+import { timedFetch } from "./timed.ts";
 import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
@@ -349,7 +350,7 @@ function checkBooks(on: boolean): void {
 
 async function readBooks(ring: Keyring, relay: string, key: Identity, person: string): Promise<BookAnswer | null> {
   try {
-    return await bookClient(relay, key, person).read();
+    return await bookClient(relay, key, person, timedFetch).read();
   } catch (err) {
     if (err instanceof BookRefused && err.links) await taken(ring, err.links, "relay");
     throw err;
