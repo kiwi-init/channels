@@ -1,3 +1,4 @@
+import "~/i18n/en/kit-view"
 import { memo, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 
 import { agentColor } from "@kiwi/app/avatar-pick.ts"

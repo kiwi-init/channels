@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import {

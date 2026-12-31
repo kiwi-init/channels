@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { specTitle } from "@kiwi/core/state.ts"
 
 import { oneLine } from "~/chat/earlier"

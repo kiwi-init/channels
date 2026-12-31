@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"

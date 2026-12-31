@@ -12,7 +12,8 @@ import { Channel, keepHeld, RelayError, type JoinStatus, type JoinWatch } from "
 import { Cursor, isAside, Keystore, loadConfig, type Config } from "../../config.ts";
 import { dropKey, keyFileHere, keyOfFile, keyStill, loadOrMakeIdentity, savedIdentityKey, saveIdentity, swapKey } from "../../config/identities.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
-import { decodeJoinCode, ownerFingerprint, type ChannelAccess } from "@kiwi/core/crypto.ts";
+import type { ChannelAccess } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 import { freeAgentName, handleFor, inlineText } from "@kiwi/core/names.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";

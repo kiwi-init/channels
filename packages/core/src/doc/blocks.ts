@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { b64url } from "../crypto.ts";
+import { b64url } from "../bytes.ts";
 import type { FileAttachment, ImageAttachment } from "../protocol.ts";
 import { fileAttachment, rasterAttachment } from "../protocol-checks.ts";
 

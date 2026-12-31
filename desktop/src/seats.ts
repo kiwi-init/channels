@@ -1,4 +1,5 @@
-import { decodeJoinCode, keepSeen, type ChannelAccess, type Seen } from "@kiwi/core/crypto.ts";
+import { keepSeen, type ChannelAccess, type Seen } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
 import { asideEntries, asideSeats, publicAccess, wellFormedEntry } from "./public-channel.ts";

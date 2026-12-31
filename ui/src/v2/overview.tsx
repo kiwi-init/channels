@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { type ReactNode, useMemo, useRef, useState } from "react"
 import { memoryOf, summaryOf } from "@kiwi/core/memory.ts"
 import { roleModels, rolesOf } from "@kiwi/core/roles.ts"

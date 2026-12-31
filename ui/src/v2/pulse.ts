@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import type { AgentState } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { lineOf } from "~/v2/lead-state"

@@ -1,5 +1,5 @@
 import { packRow } from "@kiwi/core/cache-row.ts";
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { openRows } from "@kiwi/core/cache-row.ts";
 import { PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
 import { backfill } from "../packages/channel/src/history-fill.ts";

@@ -70,7 +70,13 @@ async function open(rpc: RpcPeer, spec: SessionSpec, caps: Json): Promise<{ sess
   return { sessionId, opened, ...(note ? { note } : {}) };
 }
 
-export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner = bunSpawner): AgentSession {
+const REFUSED = "another turn is already in progress";
+export const BUSY_TOO_LONG = "it is busy with a turn of its own and takes no message";
+
+const BUSY_RETRY_MS = 10_000;
+const BUSY_LIMIT_MS = 30 * 60_000;
+
+export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner = bunSpawner, retryMs = BUSY_RETRY_MS): AgentSession {
   const proc = spawn(acpArgv(provider, spec.bin), spec.cwd, { ...process.env, ...spec.env });
   let sessionId: string | undefined;
   let replaying = !!spec.resume;
@@ -79,9 +85,44 @@ export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner
     if (said.trim()) turns.events.push({ type: "text", text: said });
     said = "";
   };
+  let tryAgain = () => {};
+  let gone = false;
+  let unasked = false;
+  let since = spec.waitingSince;
+  let waitingSince: number | undefined;
+  const prompt = async (text: string): Promise<unknown> => {
+    for (;;) {
+      if (provider === "kimi" && unasked) {
+        flush();
+        turns.events.push({ type: "own-turn" });
+      }
+      unasked = false;
+      try {
+        const answer = await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+        since = undefined;
+        return answer;
+      } catch (err) {
+        const refused = provider === "kimi" && err instanceof Error && err.message.includes(REFUSED);
+        since = refused ? (since ?? Date.now()) : undefined;
+        if (since === undefined) throw err;
+        if (Date.now() - since >= (spec.busyLimitMs ?? BUSY_LIMIT_MS)) {
+          since = undefined;
+          throw new Error(BUSY_TOO_LONG, { cause: err });
+        }
+      }
+      waitingSince = since;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, retryMs);
+        tryAgain = () => (clearTimeout(timer), resolve());
+      });
+      if (gone) throw new Error("session/prompt: the agent exited");
+      waitingSince = undefined;
+    }
+  };
   const turns: Turns = new Turns(async (text) => {
-    const r = record(await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }));
+    const r = record(await prompt(text));
     flush();
+    unasked = false;
     const stop = str(r.stopReason) ?? "end_turn";
     turns.ended({ type: "turn-end", ok: stop === "end_turn", ...(stop !== "end_turn" ? { error: stop } : {}) });
   });
@@ -92,7 +133,9 @@ export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner
         if (method !== "session/update" || replaying || (sessionId && str(params.sessionId) && params.sessionId !== sessionId)) return;
         const update = record(params.update);
         const kind = str(update.sessionUpdate);
-        if (kind === "agent_message_chunk") said += str(record(update.content).text) ?? "";
+        if (kind === "agent_message_chunk" || kind === "tool_call") unasked = true;
+        if (kind === "usage_update") tryAgain();
+        else if (kind === "agent_message_chunk") said += str(record(update.content).text) ?? "";
         else if (kind === "tool_call") {
           flush();
           const title = str(update.title) ?? "tool";
@@ -106,6 +149,11 @@ export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner
     },
     { jsonrpc: true },
   );
+  const over = rpc.done.then(() => {
+    gone = true;
+    tryAgain();
+    return Bun.sleep(0);
+  });
   void (async () => {
     try {
       const caps = record(
@@ -125,7 +173,7 @@ export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner
     }
   })();
   turns.send(spec.brief);
-  closeOnExit(proc, turns.events, rpc.done);
+  closeOnExit(proc, turns.events, over);
   return {
     provider,
     capabilities: { queue: true, interrupt: true, resume: true },
@@ -136,5 +184,6 @@ export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner
     },
     stop: () => stopProcess(proc),
     sessionId: () => sessionId,
+    waitingSince: () => waitingSince,
   };
 }

@@ -1,3 +1,5 @@
+import "~/i18n/en/live-view"
+import "~/i18n/en/shell-view"
 import { Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
 import { endedWhy } from "~/agent-state"
 import { liveOf, restOf, unsureOf } from "~/doing"

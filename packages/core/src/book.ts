@@ -1,5 +1,6 @@
 import { signRequest } from "./auth.ts";
-import { decodeJoinCode, openFrom, sealTo } from "./crypto.ts";
+import { openFrom, sealTo } from "./crypto.ts";
+import { decodeJoinCode } from "./join-code.ts";
 import { currentDevice, speaksForPerson, type DeviceLink, type DeviceList } from "./devices.ts";
 import { sign, verify, type Identity } from "./identity.ts";
 

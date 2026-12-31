@@ -50,7 +50,7 @@ try {
     const copied: string[] = [];
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text), readText: async () => copied.at(-1) ?? "" } });
   });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=markdown-nodes&theme=${theme}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=markdown-nodes&v2=1&theme=${theme}`);
   const message = (seq: number) => page.locator(`.feed [data-seq="${seq}"]`);
   const primary = message(801).locator(".md");
   await primary.getByRole("button", { name: "Show spoiler", exact: true }).waitFor();
@@ -104,6 +104,7 @@ try {
   check((await linked.locator("a button, button a, button button").count()) === 0 && popups.length === 0, "revealing inside a link neither nests controls nor opens it");
   const code = message(805).locator(".md");
   check((await code.getByRole("button", { name: "Show spoiler", exact: true }).count()) === 0, "inline/fenced code stays literal");
+  check((await code.locator("code").count()) > 0, "the message has inline and fenced code");
   check(
     (await code.locator("code").allTextContents()).every((text) => text.trim() === SPOILER_MESSAGES[0]),
     "inline/fenced code keeps its exact content",
@@ -119,6 +120,7 @@ try {
   for (const seq of [807, 808, 809]) {
     const task = message(seq).locator(".md");
     const boxes = task.getByRole("checkbox");
+    check((await boxes.count()) > 0, `task ${seq}: it has checkboxes`);
     const before = await boxes.evaluateAll((inputs) => inputs.map((input) => input instanceof HTMLInputElement && input.checked));
     check(!(await task.ariaSnapshot()).includes("SECRET"), `task ${seq}: collapsed descendants and checkbox names conceal spoiler text`);
     check(

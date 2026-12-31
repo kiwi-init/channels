@@ -1,6 +1,8 @@
-import { b64url, fromB64url, ownerFingerprint, type JoinCode } from "./crypto.ts";
+import { ownerFingerprint, type JoinCode } from "./join-code.ts";
+import { b64url, fromB64url } from "./bytes.ts";
 import { sign, signedBy, VerifyCouldNotRun, type Identity } from "./identity.ts";
-import { personaOf, type Persona, type Personality } from "./personality.ts";
+import type { Personality } from "./personality.ts";
+import { pinOf } from "./persona-pin.ts";
 
 export interface Pin {
   id: string;
@@ -11,16 +13,6 @@ export interface Pin {
 export const MAX_PIN = 800;
 const MAX_ID = 64;
 const HASH_RE = /^[0-9a-f]{32}$/;
-
-async function personaHash(p: Persona): Promise<string> {
-  const canon = JSON.stringify([p.name, p.role, p.capabilities, p.areas, p.instructions]);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canon)));
-  return [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export async function pinOf(p: Personality): Promise<Pin> {
-  return { id: p.id, name: p.name, hash: await personaHash(personaOf(p)) };
-}
 
 export async function makePin(owner: Identity, room: string, p: Personality): Promise<string> {
   const signed = await sign(owner, { room, pin: await pinOf(p) });
@@ -81,11 +73,4 @@ export async function pinFits(token: string, code: JoinCode): Promise<PinCheck> 
     return { kind: "couldNotRun", why: new VerifyCouldNotRun(e).message };
   }
   return fp === code.ownerFp ? { kind: "fits" } : { kind: "invalid" };
-}
-
-export async function pinned(pin: Pick<Pin, "id" | "hash">, options: readonly Personality[]): Promise<Persona | null> {
-  const o = options.find((x) => x.id === pin.id);
-  if (!o) return null;
-  const p = personaOf(o);
-  return (await personaHash(p)) === pin.hash ? p : null;
 }

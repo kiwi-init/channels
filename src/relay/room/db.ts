@@ -1,5 +1,5 @@
 import * as Context from "effect/Context";
-import { b64url, fromB64url } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { PAGE_BYTES, PAGE_LIMIT, type DocEnvelope, type Envelope, type ReadMark } from "@kiwi/core/protocol.ts";
 import { MAX_LIVE_BLOBS, type LiveBlob, type LiveTokens } from "@kiwi/core/live.ts";
 import type { PushRegistration } from "@kiwi/core/push.ts";

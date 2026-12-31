@@ -1,6 +1,7 @@
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as Y from "yjs";
-import { b64url, fromB64url, openBytes, sealBytes } from "../crypto.ts";
+import { openBytes, sealBytes } from "../crypto.ts";
+import { b64url, fromB64url } from "../bytes.ts";
 import { sign, verify, type Identity } from "../identity.ts";
 import { DOC_COMPACT, DOC_THREAD_RE, MAX_CT_LENGTH } from "../protocol.ts";
 

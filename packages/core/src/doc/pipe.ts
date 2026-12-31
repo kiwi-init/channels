@@ -1,6 +1,6 @@
 import { applyAwarenessUpdate, encodeAwarenessUpdate, type Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
-import { b64url, fromB64url } from "../crypto.ts";
+import { b64url, fromB64url } from "../bytes.ts";
 import type { PipeIn, PipeOut } from "./held-pipe.ts";
 import { writerFloor } from "./level.ts";
 

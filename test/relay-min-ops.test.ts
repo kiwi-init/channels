@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { CLOSE_UPDATE, EVENT_OPS_VERSION, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";

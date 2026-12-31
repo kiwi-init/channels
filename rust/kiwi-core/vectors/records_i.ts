@@ -8,7 +8,8 @@
 // Snapshots: toWire / fromWire / baseFromWire over every recorded fold base, and
 // openSnapshot over real sealed snapshots whose plaintexts are kept for read_snapshot.
 import * as Effect from "effect/Effect";
-import { b64url, newChannelKey, sealBytes, sealWith, type ChannelAccess } from "../../../packages/core/src/crypto.ts";
+import { newChannelKey, sealBytes, sealWith, type ChannelAccess } from "../../../packages/core/src/crypto.ts";
+import { b64url } from "../../../packages/core/src/bytes.ts";
 import { canonical, generateIdentity, sign, type Identity } from "../../../packages/core/src/identity.ts";
 import { makeRecord, readRecord, type Member } from "../../../packages/core/src/membership.ts";
 import { DELEGATION_DAYS, delegatedMember, makeDelegation, readDelegation, type Delegation } from "../../../packages/core/src/delegation.ts";

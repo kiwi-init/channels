@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel, relayConfig } from "@kiwi/core/client.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { claimComputer } from "@kiwi/core/person.ts";
 import { startRelay } from "../src/relay/bun.ts";

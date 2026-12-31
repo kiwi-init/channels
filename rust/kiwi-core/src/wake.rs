@@ -211,7 +211,7 @@ pub fn wakes_in_session(via: Option<&str>) -> bool {
 }
 
 /// `TYPED_IN_TMUX`.
-fn typed_in_tmux(h: Option<WakeHarness>) -> bool {
+pub fn typed_in_tmux(h: Option<WakeHarness>) -> bool {
     matches!(
         h,
         Some(WakeHarness::Agy | WakeHarness::Gemini | WakeHarness::Deepcode | WakeHarness::Mcode)

@@ -15,6 +15,8 @@ export interface SessionSpec {
   mcp?: Record<string, McpServer>;
   approvalTool?: string;
   env?: Record<string, string | undefined>;
+  waitingSince?: number;
+  busyLimitMs?: number;
 }
 
 export interface TurnUsage {
@@ -26,6 +28,7 @@ export type AgentEvent =
   | { type: "started"; sessionId: string; model?: string }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; summary: string }
+  | { type: "own-turn" }
   | { type: "turn-end"; ok: boolean; result?: string; error?: string; usage?: TurnUsage }
   | { type: "exit"; code: number | null; error?: string };
 
@@ -43,6 +46,7 @@ export interface AgentSession {
   interrupt(): Promise<void>;
   stop(): Promise<number | null>;
   sessionId(): string | undefined;
+  waitingSince?(): number | undefined;
 }
 
 export interface AgentProcess {

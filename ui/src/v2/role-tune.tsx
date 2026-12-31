@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import type { Choice } from "@kiwi/core/kits.ts"
 
 import { t } from "~/i18n/i18n"

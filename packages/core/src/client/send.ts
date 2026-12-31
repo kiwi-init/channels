@@ -1,6 +1,7 @@
 import { whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
-import { b64url, seal, slotId } from "../crypto.ts";
+import { seal, slotId } from "../crypto.ts";
+import { b64url } from "../bytes.ts";
 import type { CheckAsk } from "../checks.ts";
 import { sign, verify } from "../identity.ts";
 import {

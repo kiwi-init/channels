@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import "~/i18n/en/specs"
 import "~/styles/tasks.css"
 import "~/styles/github.css"
@@ -65,7 +66,7 @@ function groupsOf(channel: Channel, shown: Showing): Group[] {
 export function SpecsView({ channel }: { channel: Channel }) {
   const nav = useNav()
   const spec = nav.spec !== undefined ? channel.specs?.find((s) => s.ask === nav.spec) : undefined
-  if (spec) return <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} />
+  if (spec) return <SpecPage key={`${channel.code}:${spec.born}`} channel={channel} spec={spec} />
   return <SpecList channel={channel} />
 }
 

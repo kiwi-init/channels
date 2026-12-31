@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { b64url, fromB64url, newChannelKey, newRoomId } from "@kiwi/core/crypto.ts";
+import { newChannelKey, newRoomId } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { DOC_LEVEL, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts";
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts";
 import { appendToBlock, blocksOf, newBlock, newDocId, threadOf, threadText } from "@kiwi/core/doc/blocks.ts";

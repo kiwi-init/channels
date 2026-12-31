@@ -34,6 +34,7 @@ struct Shell: View {
                 }
             }
         }
+        .covering(model.unsaved != nil)
         .alert("Sign-in not saved", isPresented: Binding(get: { model.unsaved != nil }, set: { if !$0 { model.unsaved = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

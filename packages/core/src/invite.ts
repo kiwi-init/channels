@@ -1,6 +1,7 @@
-import { b64url, fromB64url } from "./crypto.ts";
+import { b64url, fromB64url } from "./bytes.ts";
 import { sign, signedBy, VerifyCouldNotRun, type Identity } from "./identity.ts";
-import { pinOf, type Pin, type PinCheck } from "./pin.ts";
+import type { Pin, PinCheck } from "./pin.ts";
+import { pinOf } from "./persona-pin.ts";
 import type { Personality } from "./personality.ts";
 
 export const INVITE_TTL_MS = 24 * 60 * 60_000;

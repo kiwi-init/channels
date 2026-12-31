@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import "~/i18n/en/needs"
 import "~/styles/panes.css"
 import "~/styles/needs.css"
