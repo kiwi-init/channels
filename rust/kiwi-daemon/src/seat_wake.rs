@@ -13,8 +13,8 @@ use crate::hooks::reach::kimi_server;
 use crate::joined_activity::{ReadConfig, Reads};
 use crate::wake_pane::{Typed, untyped};
 use kiwi_core::wake::{
-    WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, wake_argv, wake_key, wake_path,
-    wake_prompt, wake_words,
+    WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, typed_in_tmux, wake_argv, wake_key,
+    wake_path, wake_prompt, wake_words,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -556,7 +556,17 @@ struct Prepared {
     hook: Option<Value>,
 }
 
-fn pane_of(record: &Value) -> Option<String> {
+const PANE_ENDED: &str = "the session it ran in has ended";
+
+fn pane_ended(record: &Value, procs: &dyn crate::hooks::procs::Procs) -> bool {
+    let harness = record.get("harness").and_then(Value::as_str);
+    typed_in_tmux(harness.and_then(WakeHarness::parse))
+        && pane_in(record).is_some()
+        && pid_of(record).is_some()
+        && !record_runs(record, procs)
+}
+
+fn pane_in(record: &Value) -> Option<String> {
     let pane = record.get("tmux")?.get("pane")?;
     pane.as_str().map(str::to_string)
 }
@@ -593,7 +603,7 @@ fn prepared(
         served: kimi.is_some(),
         held: false,
         asleep: crate::claude_bg::asleep(&rec, look, &env, &System),
-        tmux_pane: pane_of(&rec),
+        tmux_pane: pane_in(&rec).filter(|_| !pane_ended(&rec, &System)),
     };
     let hook = cfg
         .get("wakeHooks")
@@ -634,6 +644,9 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
     let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
     let rec = record_for(&cfg, alias, agent);
     let env = daemon_env();
+    let ended = rec
+        .as_ref()
+        .is_some_and(|r| r.get("hold").is_none() && pane_ended(r, &System));
     let record = rec.as_ref().map(|r| {
         let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
         let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
@@ -649,7 +662,7 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
                 && pid.is_some_and(|p| kimi_server(&env, p).is_some()),
             held: r.get("hold").is_some(),
             asleep: crate::claude_bg::asleep(r, Look::Known, &|| env.clone(), &System),
-            tmux_pane: pane_of(r),
+            tmux_pane: pane_in(r).filter(|_| !ended),
         }
     });
     let as_env: serde_json::Map<String, Value> =
@@ -666,7 +679,12 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
         pi: crate::cmds::tools::extra_installed("pi", &as_env),
         mimo: crate::cmds::tools::extra_installed("mimo", &as_env),
     };
-    let path = wake_path(record.as_ref(), claude_hooks, webhook, ext);
+    let path = match wake_path(record.as_ref(), claude_hooks, webhook, ext) {
+        WakePath::None { .. } if ended => WakePath::None {
+            why: PANE_ENDED.into(),
+        },
+        path => path,
+    };
     let seat = record.as_ref().map(|r| PullSeat {
         harness: r.harness,
         held: r.held,
@@ -834,6 +852,49 @@ mod tests {
         ] {
             assert!(!has(wayless.clone(), &json!({}), json!([])), "{wayless}");
         }
+    }
+
+    fn paned(harness: &str, pid: Value, started: Option<String>) -> Value {
+        json!({
+            "alias": "main", "as": "gone", "harness": harness, "at": 2,
+            "pid": pid, "started": started,
+            "tmux": { "socket": "/nonexistent/tmux.sock", "pane": "%1", "where": { "server": "1" } },
+        })
+    }
+
+    fn this_process() -> (Value, Option<String>) {
+        let pid = std::process::id();
+        (json!(pid), crate::hooks::procs::start_now(pid))
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pane_is_a_way_only_while_its_recorded_process_runs() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let (pid, started) = this_process();
+        let earlier = Some("earlier".to_owned());
+        for harness in ["agy", "gemini", "deepcode", "mcode"] {
+            for (record, way) in [
+                (paned(harness, pid.clone(), started.clone()), true),
+                (paned(harness, Value::Null, None), true),
+                (paned(harness, pid.clone(), earlier.clone()), false),
+            ] {
+                bound(home.path(), record.clone());
+                let read = Reads::default().config(home.path()).unwrap();
+                let found = has_way_with(&read, "main", "gone", Look::Now, Env::default);
+                assert_eq!(found, way, "{record}");
+                let said = joined_how(&d.shared, "main", "gone");
+                let want = match way {
+                    true => "wakes via typing into its tmux pane",
+                    false => "can't be woken: the session it ran in has ended",
+                };
+                assert_eq!(said, want, "{record}");
+            }
+        }
+        d.shared.stop();
+        d.wait().await;
     }
 
     struct Seats {
@@ -1017,6 +1078,18 @@ mod tests {
             self.save(&self.config.to_string());
         }
 
+        fn moves_to_a_pane(&mut self, (pid, started): (Value, Option<String>)) {
+            self.config["bindings"]["/gone"] = paned("agy", pid, started);
+            self.save(&self.config.to_string());
+        }
+
+        fn wakes(&self) -> usize {
+            std::fs::read_to_string(self.home.path().join("wake.log"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        }
+
         fn save(&self, config: &str) {
             std::fs::write(self.home.path().join("config.json"), config).unwrap();
         }
@@ -1090,6 +1163,30 @@ mod tests {
         seats.beacon("gone");
         seats.beacon("gone");
         woken_once(&posts).await;
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_message_waits_while_the_pane_is_gone_and_a_new_one_gets_one_wake() {
+        let mut seats = Seats::with(&["hello", "@gone look"]).await;
+        seats.reads_to("gone", 0);
+        let (pid, started) = this_process();
+        seats.moves_to_a_pane((pid.clone(), Some("earlier".into())));
+        seats.message_for("gone");
+        seats.waits("gone").await;
+        seats.message_for("gone");
+        seats.beacon("gone");
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        assert_eq!(seats.wakes(), 0);
+        assert!(
+            seats.opened().is_empty(),
+            "its channel was read for nothing"
+        );
+        seats.moves_to_a_pane((pid, started));
+        seats.beacon("gone");
+        soon("the new session was never woken", || seats.wakes() > 0).await;
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        assert_eq!(seats.wakes(), 1);
         seats.end().await;
     }
 
