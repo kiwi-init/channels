@@ -1,8 +1,10 @@
 use crate::store::Store;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const NOTES: &str = "waiting-wakes";
+
+const CLOSED_MAX: usize = 500;
 
 type Seat = (String, String);
 
@@ -16,7 +18,7 @@ struct Wait {
 pub(crate) struct Waits {
     seats: Option<HashMap<Seat, Wait>>,
     clock: Clock,
-    closed_panes: HashSet<String>,
+    closed: Vec<(Seat, String)>,
 }
 
 #[derive(Default)]
@@ -48,22 +50,41 @@ fn key_of(seat: &Seat) -> String {
     json!(seat).to_string()
 }
 
-fn pane_of(record: &Value) -> String {
-    let tmux = &record["tmux"];
-    let server = &tmux["where"]["server"];
-    let (pid, started) = (&record["pid"], &record["started"]);
-    json!([tmux["socket"], tmux["pane"], server, pid, started]).to_string()
+fn pane_of(record: &Value) -> Option<(Seat, String)> {
+    let seat = seat_of(record["alias"].as_str()?, record["as"].as_str()?);
+    let place = ["at", "pid", "started", "tmux"].map(|k| &record[k]);
+    Some((seat, json!(place).to_string()))
 }
 
 impl Store {
-    pub(crate) fn note_closed(&self, record: &Value) {
+    pub(crate) fn note_closed(&self, record: &Value, since: u64) {
+        let Some((seat, pane)) = pane_of(record) else {
+            return;
+        };
         let mut held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
-        held.closed_panes.insert(pane_of(record));
+        if held.clock.removed_since(&seat, since) {
+            return;
+        }
+        held.closed.retain(|(of, _)| *of != seat);
+        if held.closed.len() >= CLOSED_MAX {
+            held.closed.remove(0);
+        }
+        held.closed.push((seat, pane));
     }
 
     pub(crate) fn is_closed(&self, record: &Value) -> bool {
-        let held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
-        held.closed_panes.contains(&pane_of(record))
+        let Some((seat, pane)) = pane_of(record) else {
+            return false;
+        };
+        let mut held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
+        held.closed.retain(|(of, was)| *of != seat || *was == pane);
+        held.closed.iter().any(|(of, _)| *of == seat)
+    }
+
+    fn forget_closed(&self, alias: &str, agent: Option<&str>) {
+        let mut held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
+        held.closed
+            .retain(|(of, _)| of.0 != alias || agent.is_some_and(|a| of.1 != a));
     }
 
     fn waiting<T>(&self, f: impl FnOnce(&mut HashMap<Seat, Wait>, &mut Clock) -> T) -> T {
@@ -147,7 +168,7 @@ impl Store {
     }
 
     pub(crate) fn drop_waits(&self, alias: &str, agent: Option<&str>) -> bool {
-        self.waiting(|seats, clock| {
+        let dropped = self.waiting(|seats, clock| {
             let at = clock.tick();
             clock
                 .removed
@@ -161,7 +182,9 @@ impl Store {
                 !gone
             });
             seats.len() < before
-        })
+        });
+        self.forget_closed(alias, agent);
+        dropped
     }
 }
 
@@ -171,6 +194,45 @@ mod tests {
 
     fn stored(at: &std::path::Path) -> Vec<String> {
         Store::open(at).unwrap().doc_keys(NOTES).unwrap()
+    }
+
+    fn paned(alias: &str, agent: &str, at: i64) -> Value {
+        json!({ "alias": alias, "as": agent, "at": at, "pid": 7, "started": "s7",
+                "tmux": { "socket": "/t", "pane": "%4", "where": { "server": "17" } } })
+    }
+
+    #[test]
+    fn a_closed_pane_is_forgotten_when_its_agent_joins_anew_or_its_seat_goes() {
+        let store = Store::memory().unwrap();
+        let held = || store.waits.lock().unwrap().closed.len();
+        let (first, again) = (paned("main", "gone", 1), paned("main", "gone", 2));
+        store.note_closed(&first, 0);
+        let mut seen = first.clone();
+        seen["seen"] = json!(9);
+        assert!(store.is_closed(&seen));
+        assert!(!store.is_closed(&again));
+        assert_eq!(held(), 0);
+        for agent in [Some("gone"), None] {
+            store.note_closed(&paned("main", "gone", 1), store.wait_clock());
+            store.note_closed(&paned("other", "gone", 1), store.wait_clock());
+            let under_way = store.wait_clock();
+            store.drop_waits("main", agent);
+            assert!(!store.is_closed(&first));
+            assert!(store.is_closed(&paned("other", "gone", 1)));
+            store.note_closed(&first, under_way);
+            assert!(!store.is_closed(&first));
+        }
+        assert_eq!(held(), 1);
+    }
+
+    #[test]
+    fn only_so_many_closed_panes_are_remembered_and_the_oldest_goes_first() {
+        let store = Store::memory().unwrap();
+        let of = |n: usize| paned("main", &format!("a{n}"), 1);
+        (0..=CLOSED_MAX).for_each(|n| store.note_closed(&of(n), 0));
+        assert_eq!(store.waits.lock().unwrap().closed.len(), CLOSED_MAX);
+        assert!(!store.is_closed(&of(0)));
+        assert!(store.is_closed(&of(1)) && store.is_closed(&of(CLOSED_MAX)));
     }
 
     #[test]

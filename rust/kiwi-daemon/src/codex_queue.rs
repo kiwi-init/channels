@@ -2149,7 +2149,7 @@ mod tests {
         bind(
             home,
             json!({ "alias": "test", "as": "claude", "harness": "agy", "session": "conv-1",
-                    "tmux": { "socket": "/tmp/t.sock", "pane": "%4" } }),
+                    "tmux": { "socket": "/tmp/t.sock", "pane": "%4", "where": { "server": "1" } } }),
         );
     }
 
