@@ -11,7 +11,8 @@ use crate::hooks::config::Config;
 use crate::hooks::procs::{Env, System};
 use crate::hooks::reach::kimi_server;
 use crate::joined_activity::{ReadConfig, Reads};
-use crate::wake_pane::{Typed, untyped};
+use crate::store::Store;
+use crate::wake_pane::{Life, Next, PANE_ENDED, Typed, life, older_pane, server_of, untyped};
 use kiwi_core::wake::{
     WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, typed_in_tmux, wake_argv, wake_key,
     wake_path, wake_prompt, wake_words,
@@ -158,21 +159,22 @@ fn has_way_with(
     agent: &str,
     look: Look,
     env: impl Fn() -> Env,
+    store: Option<&Store>,
 ) -> bool {
     read.records
         .get(&(alias.to_owned(), agent.to_owned()))
-        .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, look, env))
+        .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, look, env, store))
         .is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
 }
 
 #[derive(Clone)]
 pub(crate) struct Ways {
     pub reads: Arc<Reads>,
-    store: crate::store::Store,
+    store: Store,
 }
 
 impl Ways {
-    pub(crate) fn new(store: crate::store::Store) -> Ways {
+    pub(crate) fn new(store: Store) -> Ways {
         Ways {
             reads: Arc::default(),
             store,
@@ -202,20 +204,26 @@ impl Ways {
 
     pub(crate) fn late(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
         self.store.wait_due(alias, agent)
-            && self
-                .reads
-                .config(home)
-                .is_some_and(|read| has_way_with(&read, alias, agent, Look::Known, daemon_env))
+            && self.reads.config(home).is_some_and(|read| {
+                has_way_with(
+                    &read,
+                    alias,
+                    agent,
+                    Look::Known,
+                    daemon_env,
+                    Some(&self.store),
+                )
+            })
             && self.store.take_wait(alias, agent)
     }
 
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
-        let reads = self.reads.clone();
+        let (reads, store) = (self.reads.clone(), self.store.clone());
         let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
         crate::codex_queue::off_thread(move || {
-            reads
-                .config(&home)
-                .is_some_and(|read| has_way_with(&read, &seat, &name, Look::Now, daemon_env))
+            reads.config(&home).is_some_and(|read| {
+                has_way_with(&read, &seat, &name, Look::Now, daemon_env, Some(&store))
+            })
         })
         .await
         .unwrap_or(false)
@@ -413,13 +421,14 @@ async fn attempt<W: World>(
     let count = unread.len();
     let env = w.env();
     let prepared = {
-        let (home, alias, agent, env) = (
+        let (home, alias, agent, env, store) = (
             home.to_path_buf(),
             alias.to_owned(),
             agent.to_owned(),
             env.clone(),
+            w.store(),
         );
-        crate::codex_queue::off_thread(move || prepare(&home, &alias, &agent, &env))
+        crate::codex_queue::off_thread(move || prepare(&home, &alias, &agent, &env, store.as_ref()))
             .await
             .flatten()
     };
@@ -495,7 +504,7 @@ async fn attempt<W: World>(
             };
             let tried = match via {
                 WakeCommand::TmuxTyping => match w.type_in(&record, &prompt).await {
-                    Err(e) if e.retry => return Attempt::Later(TYPE_RETRY),
+                    Err(e) if e.next == Next::Again => return Attempt::Later(TYPE_RETRY),
                     typed => typed,
                 },
                 WakeCommand::ClaudeResume => {
@@ -516,8 +525,16 @@ async fn attempt<W: World>(
         Ok(()) => row(word, "ok", None),
         Err(e) => {
             row(word, "failed", Some(&e.why));
-            if e.retry {
-                return Attempt::Failed;
+            match e.next {
+                Next::Again | Next::Unanswered => return Attempt::Failed,
+                Next::PaneGone => {
+                    if let Some(store) = w.store() {
+                        store.note_closed(&record, w.since());
+                    }
+                    return Attempt::NoWay;
+                }
+                Next::SessionEnded => return Attempt::NoWay,
+                Next::GiveUp => {}
             }
         }
     }
@@ -556,14 +573,27 @@ struct Prepared {
     hook: Option<Value>,
 }
 
-const PANE_ENDED: &str = "the session it ran in has ended";
+const PANE_CLOSED: &str = "its tmux pane is closed";
 
-fn pane_ended(record: &Value, procs: &dyn crate::hooks::procs::Procs) -> bool {
+fn pane_over(
+    record: &Value,
+    procs: &dyn crate::hooks::procs::Procs,
+    store: Option<&Store>,
+) -> Option<String> {
+    let closed = store.is_some_and(|s| s.is_closed(record));
     let harness = record.get("harness").and_then(Value::as_str);
-    typed_in_tmux(harness.and_then(WakeHarness::parse))
-        && pane_in(record).is_some()
-        && pid_of(record).is_some()
-        && !record_runs(record, procs)
+    if !typed_in_tmux(harness.and_then(WakeHarness::parse)) || pane_in(record).is_none() {
+        return None;
+    }
+    let started = record.get("started").and_then(Value::as_str);
+    let started = started.filter(|s| !s.is_empty());
+    if pid_of(record).is_some_and(|pid| life(procs, pid, started) == Life::Ended) {
+        return Some(PANE_ENDED.into());
+    }
+    if server_of(record).is_none() {
+        return Some(older_pane());
+    }
+    closed.then(|| PANE_CLOSED.into())
 }
 
 fn pane_in(record: &Value) -> Option<String> {
@@ -571,10 +601,16 @@ fn pane_in(record: &Value) -> Option<String> {
     pane.as_str().map(str::to_string)
 }
 
-fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Option<Prepared> {
+fn prepare(
+    home: &std::path::Path,
+    alias: &str,
+    agent: &str,
+    env: &Env,
+    store: Option<&Store>,
+) -> Option<Prepared> {
     let cfg = crate::hooks::config::load(home).ok()?;
     let rec = record_for(&cfg, alias, agent)?;
-    prepared(&cfg, rec, alias, agent, Look::Now, || env.clone())
+    prepared(&cfg, rec, alias, agent, Look::Now, || env.clone(), store)
 }
 
 fn prepared(
@@ -584,7 +620,9 @@ fn prepared(
     agent: &str,
     look: Look,
     env: impl Fn() -> Env,
+    store: Option<&Store>,
 ) -> Option<Prepared> {
+    let over = pane_over(&rec, &System, store);
     if !crate::hooks::reach::wake_on(cfg, alias, agent) {
         return None;
     }
@@ -603,7 +641,7 @@ fn prepared(
         served: kimi.is_some(),
         held: false,
         asleep: crate::claude_bg::asleep(&rec, look, &env, &System),
-        tmux_pane: pane_in(&rec).filter(|_| !pane_ended(&rec, &System)),
+        tmux_pane: pane_in(&rec).filter(|_| over.is_none()),
     };
     let hook = cfg
         .get("wakeHooks")
@@ -644,9 +682,10 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
     let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
     let rec = record_for(&cfg, alias, agent);
     let env = daemon_env();
-    let ended = rec
-        .as_ref()
-        .is_some_and(|r| r.get("hold").is_none() && pane_ended(r, &System));
+    let over = rec.as_ref().and_then(|r| {
+        let over = pane_over(r, &System, Some(&shared.store));
+        over.filter(|_| r.get("hold").is_none())
+    });
     let record = rec.as_ref().map(|r| {
         let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
         let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
@@ -662,7 +701,7 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
                 && pid.is_some_and(|p| kimi_server(&env, p).is_some()),
             held: r.get("hold").is_some(),
             asleep: crate::claude_bg::asleep(r, Look::Known, &|| env.clone(), &System),
-            tmux_pane: pane_in(r).filter(|_| !ended),
+            tmux_pane: pane_in(r).filter(|_| over.is_none()),
         }
     });
     let as_env: serde_json::Map<String, Value> =
@@ -679,11 +718,9 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
         pi: crate::cmds::tools::extra_installed("pi", &as_env),
         mimo: crate::cmds::tools::extra_installed("mimo", &as_env),
     };
-    let path = match wake_path(record.as_ref(), claude_hooks, webhook, ext) {
-        WakePath::None { .. } if ended => WakePath::None {
-            why: PANE_ENDED.into(),
-        },
-        path => path,
+    let path = match (wake_path(record.as_ref(), claude_hooks, webhook, ext), over) {
+        (WakePath::None { .. }, Some(why)) => WakePath::None { why },
+        (path, _) => path,
     };
     let seat = record.as_ref().map(|r| PullSeat {
         harness: r.harness,
@@ -827,13 +864,13 @@ mod tests {
             let config = json!({ "channels": {}, "bindings": { "/w": seat }, "wakeHooks": hooks, "wakeOff": off });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
             let read = Reads::default().config(h).unwrap();
-            has_way_with(&read, "main", "wren", Look::Now, || env.clone())
+            has_way_with(&read, "main", "wren", Look::Now, || env.clone(), None)
         };
         let ways = [
             json!({ "harness": "codex", "session": "t1" }),
             json!({ "harness": "opencode", "session": "s1" }),
-            json!({ "harness": "gemini", "tmux": { "pane": "%1" } }),
-            json!({ "harness": "agy", "tmux": { "pane": "%1" } }),
+            json!({ "harness": "gemini", "tmux": { "pane": "%1", "where": { "server": "1" } } }),
+            json!({ "harness": "agy", "tmux": { "pane": "%1", "where": { "server": "1" } } }),
             json!({ "harness": "kimi", "harnessSession": "k1", "pid": std::process::id() }),
             json!({ "harness": "grok-bot" }),
         ];
@@ -848,6 +885,7 @@ mod tests {
             json!({}),
             json!({ "harness": "claude", "session": "c1" }),
             json!({ "harness": "gemini" }),
+            json!({ "harness": "gemini", "tmux": { "pane": "%1" } }),
             json!({ "harness": "grok-bot" }),
         ] {
             assert!(!has(wayless.clone(), &json!({}), json!([])), "{wayless}");
@@ -883,7 +921,7 @@ mod tests {
             ] {
                 bound(home.path(), record.clone());
                 let read = Reads::default().config(home.path()).unwrap();
-                let found = has_way_with(&read, "main", "gone", Look::Now, Env::default);
+                let found = has_way_with(&read, "main", "gone", Look::Now, Env::default, None);
                 assert_eq!(found, way, "{record}");
                 let said = joined_how(&d.shared, "main", "gone");
                 let want = match way {
@@ -891,6 +929,42 @@ mod tests {
                     false => "can't be woken: the session it ran in has ended",
                 };
                 assert_eq!(said, want, "{record}");
+            }
+        }
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_pane_is_forgotten_whatever_way_its_agent_joins_anew() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let store = &d.shared.store;
+        let (pid, started) = this_process();
+        let closed = paned("agy", pid, started);
+        let mut serverless = closed.clone();
+        serverless["at"] = json!(3);
+        serverless["tmux"].as_object_mut().unwrap().remove("where");
+        let mut held = closed.clone();
+        held["at"] = json!(3);
+        held["hold"] = json!({ "pid": 1 });
+        let paneless = json!({ "alias": "main", "as": "gone", "harness": "agy", "at": 3 });
+        let webhook = json!({ "alias": "main", "as": "gone", "harness": "grok-bot", "at": 3 });
+        for record in [serverless, held, paneless, webhook] {
+            for reads_way in [true, false] {
+                store.note_closed(&closed, 0);
+                bound(home.path(), closed.clone());
+                joined_how(&d.shared, "main", "gone");
+                assert_eq!(store.closed_panes(), 1);
+                bound(home.path(), record.clone());
+                if reads_way {
+                    prepare(home.path(), "main", "gone", &Env::default(), Some(store));
+                } else {
+                    joined_how(&d.shared, "main", "gone");
+                }
+                assert_eq!(store.closed_panes(), 0, "{record}");
             }
         }
         d.shared.stop();
@@ -1187,6 +1261,114 @@ mod tests {
         soon("the new session was never woken", || seats.wakes() > 0).await;
         tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
         assert_eq!(seats.wakes(), 1);
+        seats.end().await;
+    }
+
+    struct OwnTmux(String);
+
+    impl OwnTmux {
+        fn run(&self, args: &[&str]) -> Option<String> {
+            let mut tmux = std::process::Command::new("tmux");
+            let out = tmux.args(["-u", "-S", &self.0]).args(args).output().ok()?;
+            let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            out.status.success().then_some(said)
+        }
+    }
+
+    impl Drop for OwnTmux {
+        fn drop(&mut self) {
+            self.run(&["kill-server"]);
+        }
+    }
+
+    fn closed_pane(dir: &std::path::Path) -> Option<(OwnTmux, Value)> {
+        let tmux = OwnTmux(dir.join("own.sock").to_string_lossy().into_owned());
+        tmux.run(&["-V"])?;
+        let facts = ["-d", "-P", "-F", "#{pane_id} #{start_time}", "sleep 60"];
+        tmux.run(&[&["new-session"], &facts[..]].concat()).unwrap();
+        let said = tmux.run(&[&["new-window"], &facts[..]].concat()).unwrap();
+        let (pane, server) = said.split_once(' ').unwrap();
+        tmux.run(&["kill-pane", "-t", pane]).unwrap();
+        let place = json!({ "socket": tmux.0, "pane": pane, "where": { "server": server, "address": "0:1.0" } });
+        Some((tmux, place))
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_missing_tmux_socket_keeps_the_message_and_closes_nothing() {
+        let mut seats = Seats::with(&["hello", "@gone look"]).await;
+        seats.reads_to("gone", 0);
+        seats.moves_to_a_pane(this_process());
+        seats.message_for("gone");
+        soon("the pane was never tried", || seats.wakes() > 0).await;
+        soon("the message was never kept", || !seats.saved().is_empty()).await;
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        assert_eq!(seats.wakes(), 1);
+        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
+        assert!(!seats.daemon.shared.store.wait_due("main", "gone"));
+        assert_eq!(
+            joined_how(&seats.daemon.shared, "main", "gone"),
+            "wakes via typing into its tmux pane"
+        );
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pane_recorded_without_its_tmux_server_keeps_the_message_for_a_new_session() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::with(&["hello", "@gone look"]).await;
+        seats.reads_to("gone", 0);
+        let mut record = paned("agy", this_process().0, this_process().1);
+        record["tmux"].as_object_mut().unwrap().remove("where");
+        seats.config["bindings"]["/gone"] = record;
+        seats.save(&seats.config.to_string());
+        seats.message_for("gone");
+        seats.waits("gone").await;
+        assert_eq!(seats.wakes(), 0);
+        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
+        let how = joined_how(&seats.daemon.shared, "main", "gone");
+        assert!(
+            how.contains("older Kiwi") && how.contains("rejoin"),
+            "{how}"
+        );
+        seats.gets_a_way("gone", &url);
+        seats.beacon("gone");
+        woken_once(&posts).await;
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_pane_is_tried_once_and_the_message_waits_for_a_new_session() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::with(&["hello", "@gone look"]).await;
+        seats.reads_to("gone", 0);
+        let Some((_tmux, place)) = closed_pane(seats.home.path()) else {
+            eprintln!("no tmux here: skipped");
+            seats.end().await;
+            return;
+        };
+        let mut record = paned("agy", this_process().0, this_process().1);
+        record["tmux"] = place;
+        seats.config["bindings"]["/gone"] = record;
+        seats.save(&seats.config.to_string());
+        seats.message_for("gone");
+        soon("the closed pane was never tried", || seats.wakes() > 0).await;
+        seats.waits("gone").await;
+        for _ in 0..3 {
+            seats.message_for("gone");
+            seats.beacon("gone");
+            tokio::time::sleep(WAKE_DELAY + Duration::from_millis(200)).await;
+        }
+        assert_eq!(seats.wakes(), 1, "a closed pane was tried again");
+        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
+        assert_eq!(
+            joined_how(&seats.daemon.shared, "main", "gone"),
+            "can't be woken: its tmux pane is closed"
+        );
+        assert_eq!(seats.daemon.shared.store.closed_panes(), 1);
+        seats.gets_a_way("gone", &url);
+        seats.beacon("gone");
+        woken_once(&posts).await;
+        assert_eq!(seats.daemon.shared.store.closed_panes(), 0);
         seats.end().await;
     }
 
