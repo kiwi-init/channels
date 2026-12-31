@@ -229,6 +229,7 @@ export class ChannelStore {
   private readonly githubSynced = new Map<string, number>();
   private readonly githubHealth = signal<GithubHealth>({ status: null, errors: [], syncing: null });
   private readonly docLines = signal<DocLines>({});
+  private readonly openedLines = signal<DocLines>({});
 
   constructor(member: StoredMember, human?: HumanSession | null, deps?: ChannelStoreDeps, light = false) {
     this.ch = deps?.link ?? linkOf(member);
@@ -347,7 +348,7 @@ export class ChannelStore {
       arrived: this.arrived.value,
       synced: this.connection.value === "live" && this.replayed.value && this.rosterFresh.value && this.rosterIn.value,
       older: this.older,
-      docLines: this.docLines.value,
+      docLines: this.openedLines.value,
       keepDocLines: this.keepDocLines,
     }));
   }
@@ -877,6 +878,7 @@ export class ChannelStore {
           if (!this.guardIn) this.guardFloor.value = kept.guardFloor;
           if (!this.roomsIn) this.roomsFloor.value = kept.roomsFloor;
           this.docLines.value = Object.entries(this.docLines.peek()).reduceRight((all, [thread, lines]) => withDocLines(all, thread, lines), kept.docLines);
+          this.openedLines.value = this.docLines.peek();
           if (cached?.unread.length) {
             const seen = cached.unread;
             for (const seq of seen) earlyUnread.add(seq);
