@@ -32,7 +32,7 @@ import {
 import { readUnarmed } from "../protocol-checks.ts";
 import { parseOccurrence } from "../checkpoint-schedule.ts";
 import { DocHub, type DocStore, type ThreadKeys } from "../doc/hub.ts";
-import { docKeysFor, type RoomsHere } from "../doc/threads.ts";
+import { docKeysFor, type RoomsHere } from "../doc/room-keys.ts";
 import type { ChannelCore } from "./core.ts";
 import { ChannelGone, Dropped, Unreachable } from "./errors.ts";
 import type { ChannelInfo } from "./info.ts";
