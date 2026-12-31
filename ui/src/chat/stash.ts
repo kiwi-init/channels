@@ -143,6 +143,12 @@ export function stashText(key: string, text: string): void {
   if (park(key, lineOf(key, text), true)) dropOldest(key)
 }
 
+export function stashReturned(key: string, text: string): (() => void) | null {
+  if (linesNow(key).length >= KEEP) return null
+  const line = lineOf(key, text)
+  return park(key, line) ? () => dropLine(key, line.id) : null
+}
+
 export function dropLine(key: string, id: string): void {
   drop(key, id)
   show(

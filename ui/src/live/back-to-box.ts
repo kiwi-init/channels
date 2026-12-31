@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 
+import type { Placed } from "~/chat/drafts"
 import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { onlyAgainByHand, onRecord, unsentIn } from "~/live/unsent"
@@ -20,6 +21,17 @@ export async function lineToBox(...args: Parameters<LineBack["lineToBox"]>): Pro
   const [member, id, , why] = args
   await marked(ownerOf(member.access.roomId, member.identity.pk), id, why)
   return (await load(why)).lineToBox(...args)
+}
+
+export async function refusedBack(...args: Parameters<LineBack["refusedBack"]>): Promise<Placed | null> {
+  const [member, id, , why] = args
+  try {
+    await marked(ownerOf(member.access.roomId, member.identity.pk), id, why)
+    return await (await load(why)).refusedBack(...args)
+  } catch {
+    // The disk refused the note or the part didn't load: the line stays red, with both of its buttons.
+    return null
+  }
 }
 
 export async function discardLine(...args: Parameters<LineBack["discardLine"]>): Promise<void> {

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
-import { GENERAL_ROOM, isRasterMime, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
 import { docTakesRoom, docThread } from "@kiwi/core/doc/threads.ts"
@@ -99,13 +99,13 @@ import { useMarksSync } from "~/live/read-sync"
 import { BackInBox, dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
-import { arrived, attached, composerKey, giveBack, holdsLine, onlyDirect, takeReturned, useRestored } from "~/chat/drafts"
+import { arrived, attached, backWords, composerKey, giveBack, holdsLine, onlyDirect, takeReturned, useRestored } from "~/chat/drafts"
 import { sameness, withReply } from "~/chat/returned"
 import { takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
 import { aimAt, dmRoomFor, dmsOnce } from "~/live/dm"
-import { discardLine, lineToBox, useBackToBox } from "~/live/back-to-box"
+import { discardLine, lineToBox, refusedBack, useBackToBox } from "~/live/back-to-box"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
@@ -563,7 +563,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       return overRelay(member, next, {
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
-        line: again && typed ? { back: "gone" } : extras.id !== undefined || again || isLine ? { back: "box", from: { files: ch, state }, isNew: isLine } : { back: "writer" },
+        from: { files: ch, state },
+        line: again && typed ? { back: "gone" } : extras.id !== undefined || again || isLine ? { back: "box", isNew: isLine } : { back: "writer" },
         send: (stillGoes) => {
           const { replyId, replyFrom } = opts
           if (replyId === undefined || replyFrom === undefined) return inTurn(() => sendRow(dmFrom, owner, next, opts, plain, stillGoes))
@@ -590,13 +591,16 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       const id = extras.held ?? meant.id ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
       const row = rowOf(where, text.trim(), id, had?.key ?? nextUnsentKey(), withDmRoom(aimed(meant, { messages, turns: line.turns, lead: leadSeat?.name }), had, state, me, where))
-      const picturesOnly = (row.images ?? []).every((f) => isRasterMime(f.mime))
-      setPending((list) => withRow(list, picturesOnly ? row : { ...row, images: [], lostImages: true }))
+      setPending((list) => withRow(list, row))
       void keptOrBoxed(owner, row)
       const giveBack: Held["giveBack"] = async (why, place) => {
-        if (!isLine) return void (await returnUnsent(owner, id, why, place))
+        if (!isLine && !row.box) return void (await returnUnsent(owner, id, why, place))
         setPending((list) => list.map((p) => (p.id === id ? { ...row, failed: why, byHand: true as const } : p)))
-        await lineToBox(member, id, { files: ch, state }, why).catch((err: unknown) => announce(err instanceof Error ? err.message : why, "error"))
+        if (!isLine) {
+          const placed = await refusedBack(member, id, { files: ch, state }, why)
+          return announce(placed ? backWords(why, placed, 0) : t("live.channel.not.sent", { why }), "error")
+        }
+        await lineToBox(member, id, { files: ch, state }, why, "retry").catch((err: unknown) => announce(err instanceof Error ? err.message : why, "error"))
       }
       return { id, giveBack }
     },
