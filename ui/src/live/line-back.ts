@@ -28,13 +28,14 @@ async function filesOf(from: FilesFrom, { images = [], media }: Pending): Promis
 }
 
 export async function lineToBox(member: StoredMember, row: Pending, from: FilesFrom, why: string): Promise<{ placed: Placed; lost: number } | null> {
-  const { id, block, replyTo, replyId, text } = row
+  const { id, block, replyTo, replyId, replyFrom, text } = row
   const key = row.box?.key ?? composerKey(member.code, row.where, row.inThread)
   const { files, missing } = await filesOf(from, row)
   if (files.length && !boxIsFree(key)) throw new Error(t("live.unsent.box.in.use"))
   let placed: Placed = "composer"
   const went = await returnUnsent(ownerOf(member.access.roomId, member.identity.pk), id, why, () => {
-    if (boxIsFree(key)) giveBackAs({ id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }) }, key, text, files)
+    if (boxIsFree(key))
+      giveBackAs({ id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }), ...(replyFrom === undefined ? {} : { replyFrom }) }, key, text, files)
     else placed = giveBack(key, text, files, stashText)
     if (block) takeOutBlock(block.id, member.code)
   })

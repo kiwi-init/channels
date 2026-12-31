@@ -1070,6 +1070,16 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(ch.relay.size).toBe(1)
   })
 
+  test("a reply to a message that never landed keeps its id and its author, so it is found when it lands later", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { block: { th: "th1", id: "b1" }, replyId: "m9", replyFrom: "atlas" })
+    await ch.pass(61_000)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "offline", replyId: "m9" }])
+    expect(await ch.toDraft()).toBeNull()
+    expect(takeReturned(box)).toMatchObject({ replyId: "m9", replyFrom: "atlas" })
+  })
+
   test("a refused Retry does the same and says why", async () => {
     const ch = await failedLine()
     ch.answers(refused)
