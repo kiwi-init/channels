@@ -10,7 +10,8 @@ use crate::codex_queue::{Books, Flight, World, key_of, ran_why};
 use crate::hooks::config::Config;
 use crate::hooks::procs::{Env, System};
 use crate::hooks::reach::kimi_server;
-use crate::joined_activity::{ReadConfig, Reads};
+use crate::joined_activity::Reads;
+use crate::settings::{self, Settings};
 use crate::store::Store;
 use crate::wake_pane::{Life, Next, PANE_ENDED, Typed, life, older_pane, server_of, untyped};
 use kiwi_core::wake::{
@@ -30,6 +31,7 @@ pub(crate) fn one_line(text: &str) -> String {
 }
 
 /// TS seatRecordFor: the seat's newest record in config.json's bindings.
+#[cfg(test)]
 pub(crate) fn record_for(cfg: &Config, alias: &str, agent: &str) -> Option<Value> {
     cfg.get("bindings")?
         .as_object()?
@@ -154,15 +156,14 @@ async fn post_wake(hook: &Value, alias: &str, agent: &str, unread: usize, prompt
 }
 
 fn has_way_with(
-    read: &ReadConfig,
+    read: &Settings,
     alias: &str,
     agent: &str,
     look: Look,
     env: impl Fn() -> Env,
     store: Option<&Store>,
 ) -> bool {
-    read.records
-        .get(&(alias.to_owned(), agent.to_owned()))
+    read.record(alias, agent)
         .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, look, env, store))
         .is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
 }
@@ -188,7 +189,8 @@ impl Ways {
     pub(crate) async fn waits(&self, home: &std::path::Path, alias: &str, agent: &str, since: u64) {
         self.store.note_wait(alias, agent, since);
         let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
-        let gone = crate::codex_queue::off_thread(move || seat_gone(&home, &seat, &name)).await;
+        let look = move || seat_gone(&home, &seat, &name);
+        let gone = crate::codex_queue::in_turn(look).await;
         if gone == Some(true) {
             self.forget(alias, agent);
         }
@@ -204,7 +206,7 @@ impl Ways {
 
     pub(crate) fn late(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
         self.store.wait_due(alias, agent)
-            && self.reads.config(home).is_some_and(|read| {
+            && settings::read(home).is_some_and(|read| {
                 has_way_with(
                     &read,
                     alias,
@@ -218,10 +220,10 @@ impl Ways {
     }
 
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
-        let (reads, store) = (self.reads.clone(), self.store.clone());
+        let store = self.store.clone();
         let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
-        crate::codex_queue::off_thread(move || {
-            reads.config(&home).is_some_and(|read| {
+        crate::codex_queue::in_turn(move || {
+            settings::read(&home).is_some_and(|read| {
                 has_way_with(&read, &seat, &name, Look::Now, daemon_env, Some(&store))
             })
         })
@@ -257,10 +259,10 @@ impl Ways {
 }
 
 fn seat_gone(home: &std::path::Path, alias: &str, agent: &str) -> bool {
-    let Ok(cfg) = crate::hooks::config::load(home) else {
+    let Some(read) = settings::read(home) else {
         return false;
     };
-    let room = crate::hooks::config::channel(&cfg, alias)
+    let room = crate::hooks::config::channel(&read.cfg, alias)
         .and_then(|c| c.get("roomId"))
         .and_then(Value::as_str);
     room.is_none_or(|room| {
@@ -308,9 +310,8 @@ pub(crate) async fn unread(
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
     crate::codex_queue::off_thread(move || {
         let gone = wanted.ended.is_some_and(|at| {
-            !crate::hooks::config::load(&home)
-                .ok()
-                .and_then(|cfg| record_for(&cfg, &alias, &agent))
+            !settings::read(&home)
+                .and_then(|read| read.record(&alias, &agent).cloned())
                 .is_some_and(|r| back_since(&r, at, &crate::hooks::procs::System))
         });
         if gone {
@@ -608,9 +609,17 @@ fn prepare(
     env: &Env,
     store: Option<&Store>,
 ) -> Option<Prepared> {
-    let cfg = crate::hooks::config::load(home).ok()?;
-    let rec = record_for(&cfg, alias, agent)?;
-    prepared(&cfg, rec, alias, agent, Look::Now, || env.clone(), store)
+    let read = settings::read(home)?;
+    let rec = read.record(alias, agent)?.clone();
+    prepared(
+        &read.cfg,
+        rec,
+        alias,
+        agent,
+        Look::Now,
+        || env.clone(),
+        store,
+    )
 }
 
 fn prepared(
@@ -671,6 +680,17 @@ pub fn joined_how(shared: &crate::Shared, alias: &str, agent: &str) -> String {
 }
 
 pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath {
+    let read = settings::read(&shared.home).unwrap_or_default();
+    path_in(shared, &read.cfg, read.record(alias, agent), alias, agent)
+}
+
+fn path_in(
+    shared: &crate::Shared,
+    cfg: &Config,
+    rec: Option<&Value>,
+    alias: &str,
+    agent: &str,
+) -> WakePath {
     use kiwi_core::wake::{PullSeat, WakeExtensions, pulled_path};
     let attached = shared.held.lock().is_ok_and(|h| {
         h.iter().any(|(_, l)| {
@@ -679,14 +699,12 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
                 && l.get("agent").and_then(Value::as_str) == Some(agent)
         })
     });
-    let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
-    let rec = record_for(&cfg, alias, agent);
     let env = daemon_env();
-    let over = rec.as_ref().and_then(|r| {
+    let over = rec.and_then(|r| {
         let over = pane_over(r, &System, Some(&shared.store));
         over.filter(|_| r.get("hold").is_none())
     });
-    let record = rec.as_ref().map(|r| {
+    let record = rec.map(|r| {
         let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
         let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
         let pid = r
@@ -744,12 +762,11 @@ pub fn joined_activity(
                 && said("agent") == Some(agent)
         })
     });
-    let Some(records) = reads.records(&shared.home).filter(|_| !run) else {
+    let Some(read) = settings::read(&shared.home).filter(|_| !run) else {
         return JoinedActivity::Reported;
     };
     JoinedActivity::Read(
-        records
-            .get(&(alias.to_owned(), agent.to_owned()))
+        read.record(alias, agent)
             .and_then(|r| reads.now(&shared.home, r, env, &crate::hooks::procs::System)),
     )
 }
@@ -760,7 +777,8 @@ pub fn joined_reach(
     agent: &str,
     working: bool,
 ) -> crate::agent::JoinedReach {
-    joined_reach_with(shared, alias, agent, working, &crate::hooks::procs::System)
+    let procs = &crate::hooks::procs::System;
+    joined_reach_with(shared, alias, agent, working, procs)
 }
 
 fn joined_reach_with(
@@ -770,16 +788,17 @@ fn joined_reach_with(
     working: bool,
     procs: &dyn crate::hooks::procs::Procs,
 ) -> crate::agent::JoinedReach {
-    let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
-    let path = joined_path(shared, alias, agent);
-    let via =
-        kiwi_core::wake::via_of(&path).filter(|_| crate::hooks::reach::wake_on(&cfg, alias, agent));
+    let read = settings::read(&shared.home).unwrap_or_default();
+    let rec = read.record(alias, agent);
+    let path = path_in(shared, &read.cfg, rec, alias, agent);
+    let via = kiwi_core::wake::via_of(&path)
+        .filter(|_| crate::hooks::reach::wake_on(&read.cfg, alias, agent));
     let heard = working || !matches!(path, WakePath::None { .. });
-    let session_runs = record_for(&cfg, alias, agent).is_some_and(|r| {
-        if pid_of(&r).is_some() {
-            heard && record_runs(&r, procs)
+    let session_runs = rec.is_some_and(|r| {
+        if pid_of(r).is_some() {
+            heard && record_runs(r, procs)
         } else {
-            working && writes_without_a_pid(&r)
+            working && writes_without_a_pid(r)
         }
     });
     crate::agent::JoinedReach {
@@ -863,7 +882,7 @@ mod tests {
             seat.as_object_mut().unwrap().extend(fields);
             let config = json!({ "channels": {}, "bindings": { "/w": seat }, "wakeHooks": hooks, "wakeOff": off });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
-            let read = Reads::default().config(h).unwrap();
+            let read = settings::read(h).unwrap();
             has_way_with(&read, "main", "wren", Look::Now, || env.clone(), None)
         };
         let ways = [
@@ -920,7 +939,7 @@ mod tests {
                 (paned(harness, pid.clone(), earlier.clone()), false),
             ] {
                 bound(home.path(), record.clone());
-                let read = Reads::default().config(home.path()).unwrap();
+                let read = settings::read(home.path()).unwrap();
                 let found = has_way_with(&read, "main", "gone", Look::Now, Env::default, None);
                 assert_eq!(found, way, "{record}");
                 let said = joined_how(&d.shared, "main", "gone");
@@ -1459,6 +1478,27 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn many_seats_that_wait_parse_the_config_once() {
+        let home = tempfile::tempdir().unwrap();
+        let config =
+            json!({ "channels": { "main": { "roomId": "ROOM", "relay": "http://127.0.0.1:9" } } });
+        std::fs::write(home.path().join("config.json"), config.to_string()).unwrap();
+        let ways = Ways::new(Store::open(&home.path().join("kiwi.db")).unwrap());
+        let mut all = tokio::task::JoinSet::new();
+        for n in 0..30 {
+            let (ways, home) = (ways.clone(), home.path().to_path_buf());
+            all.spawn(async move {
+                ways.waits(&home, "main", &format!("a{n}"), ways.clock())
+                    .await
+            });
+        }
+        while let Some(done) = all.join_next().await {
+            done.unwrap();
+        }
+        assert_eq!(settings::parsed(home.path()), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_seat_that_left_or_ended_keeps_no_note() {
         let seats = Seats::noted(&["hello"], &["gone", "wayless", "codex"]).await;
         let (home, shared) = (seats.home.path(), seats.daemon.shared.clone());
@@ -1550,6 +1590,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn many_seats_that_look_whether_they_can_be_woken_parse_the_config_once() {
+        let home = tempfile::tempdir().unwrap();
+        let bindings: serde_json::Map<String, Value> = (0..30)
+            .map(|n| {
+                let seat = json!({ "alias": "main", "as": format!("a{n}"), "harness": "codex", "session": "t1", "at": 1 });
+                (format!("/w{n}"), seat)
+            })
+            .collect();
+        let config = json!({ "channels": {}, "bindings": bindings });
+        std::fs::write(home.path().join("config.json"), config.to_string()).unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let before = settings::parsed(home.path());
+        for n in 0..30 {
+            let reach = joined_reach(&d.shared, "main", &format!("a{n}"), false);
+            assert_eq!(reach.via, Some(WakeVia::CodexQueue));
+        }
+        assert_eq!((before, settings::parsed(home.path())), (1, 1));
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
     async fn a_message_for_many_seats_parses_the_config_once() {
         let home = tempfile::tempdir().unwrap();
         bound(
@@ -1564,8 +1628,7 @@ mod tests {
         for look in looks.collect::<Vec<_>>() {
             assert!(!look.await.unwrap());
         }
-        let parsed = ways.reads.parsed.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(parsed, 1);
+        assert_eq!(settings::parsed(home.path()), 1);
     }
 
     #[test]

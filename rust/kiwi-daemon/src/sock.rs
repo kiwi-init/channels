@@ -336,7 +336,7 @@ async fn handle(
                         .lock()
                         .unwrap()
                         .values()
-                        .map(|(p, at)| json!({ "presence": p, "at": at }))
+                        .map(|(p, at)| json!({ "presence": **p, "at": at }))
                         .collect();
                     obj(
                         json!({ "live": true, "since": since.unwrap_or(shared.started_ms),
@@ -701,7 +701,7 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
     ));
     for m in h.after(cursor) {
         cursor = cursor.max(m["seq"].as_u64().unwrap_or(0));
-        if !out.send(json!({ "id": id, "message": m })) {
+        if !out.send(json!({ "id": id, "message": *m })) {
             return None;
         }
     }
@@ -719,7 +719,7 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
                         continue;
                     }
                     cursor = cursor.max(seq);
-                    if !out.send(json!({ "id": id, "message": m })) {
+                    if !out.send(json!({ "id": id, "message": *m })) {
                         return;
                     }
                 }

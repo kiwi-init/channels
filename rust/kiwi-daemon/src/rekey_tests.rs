@@ -472,7 +472,7 @@ async fn until(what: &str, ok: impl Fn() -> bool) {
     panic!("never: {what}");
 }
 
-async fn fed(feed: &mut broadcast::Receiver<Value>) -> u64 {
+async fn fed(feed: &mut broadcast::Receiver<Arc<Value>>) -> u64 {
     let m = tokio::time::timeout(Duration::from_secs(10), feed.recv())
         .await
         .expect("no message was fed")

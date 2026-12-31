@@ -237,18 +237,20 @@ pub enum Ctl {
     Announce,
 }
 
+pub type Heard = BTreeMap<String, (Arc<Value>, i64)>;
+
 /// What the socket server and the clock hold for one agent.
 #[derive(Clone)]
 pub struct AgentHandle {
     pub spec: Arc<AgentSpec>,
     pub state: Arc<Mutex<AgentState>>,
-    inbox: Arc<Mutex<VecDeque<Value>>>,
-    pub feed: broadcast::Sender<Value>,
+    inbox: Arc<Mutex<VecDeque<Arc<Value>>>>,
+    pub feed: broadcast::Sender<Arc<Value>>,
     /// The seat's doc frames (`doc`, `doc.ready`, a doc's `err`), and `{"t":"open"}` each
     /// time its socket opens, for the doc follower.
     pub docs: broadcast::Sender<Value>,
     /// The members heard here, by key: their last signed beacon and when it came (ms).
-    pub heard: Arc<Mutex<BTreeMap<String, (Value, i64)>>>,
+    pub heard: Arc<Mutex<Heard>>,
     pub older: broadcast::Sender<()>,
     /// Ticks each time a member is heard.
     pub presence: broadcast::Sender<()>,
@@ -272,7 +274,7 @@ impl AgentHandle {
     }
 
     /// Messages after `cursor`, oldest first.
-    pub fn after(&self, cursor: u64) -> Vec<Value> {
+    pub fn after(&self, cursor: u64) -> Vec<Arc<Value>> {
         self.inbox
             .lock()
             .unwrap()
@@ -528,10 +530,7 @@ async fn run(
                     if f.get("t").and_then(Value::as_str) == Some("eph") {
                         let Some(seat) = &seat else { continue };
                         let now = crate::store::now_ms();
-                        let Some(p) = dialer
-                            .open_eph(seat, &f)
-                            .and_then(|(p, ok)| kiwi_core::presence::heard(&p, ok))
-                        else { continue };
+                        let Some(p) = dialer.hear_eph(seat, &f) else { continue };
                         let ok = p.get("sigOk") == Some(&json!(true));
                         if !beacons.fresh(&p, ok, now) { continue }
                         let str_of = |k: &str| p.get(k).and_then(Value::as_str);
@@ -669,9 +668,9 @@ async fn run(
             },
             _ = look.tick(), if look_now => {
                 let (harness, spec) = (harness.clone(), h.spec.clone());
-                looking = Some(tokio::task::spawn_blocking(move || {
+                looking = Some(tokio::spawn(one_look(move || {
                     harness.joined_activity(&spec.channel, &spec.agent)
-                }));
+                })));
             }
             read = seen => {
                 looking = None;
@@ -824,6 +823,18 @@ fn record_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, ask: &WakeAsk, ok: R
     );
 }
 
+async fn one_look(look: impl FnOnce() -> JoinedActivity + Send + 'static) -> JoinedActivity {
+    let turn = crate::codex_queue::LOOKS.acquire().await;
+    let mut look = tokio::task::spawn_blocking(look);
+    let seen = tokio::time::timeout(crate::codex_queue::OFF_THREAD_WAIT, &mut look).await;
+    drop(turn);
+    match seen {
+        Ok(seen) => seen,
+        Err(_) => look.await,
+    }
+    .unwrap_or_default()
+}
+
 async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, pending: &mut Pending) {
     if h.spec.harness != "none" {
         return;
@@ -837,8 +848,7 @@ async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, pending: &mut 
         let state = s.activity.as_ref().and_then(|a| a.get("state"));
         state == Some(&json!("working"))
     });
-    let read =
-        crate::codex_queue::off_thread(move || harness.joined_reach(&channel, &agent, working));
+    let read = crate::codex_queue::in_turn(move || harness.joined_reach(&channel, &agent, working));
     if let Some(r) = read.await
         && let Ok(mut s) = h.state.lock()
     {
@@ -910,7 +920,7 @@ fn hear(h: &AgentHandle, seat: &SeatKey, dialer: &dyn Dialer, f: &Value) -> bool
     if seq != 0 && seq <= h.since.load(Ordering::Relaxed) {
         return false;
     }
-    let Some(m) = dialer.open(seat, f) else {
+    let Some(m) = dialer.hear_msg(seat, f) else {
         let epoch = f.get("e").and_then(Value::as_u64).unwrap_or(0);
         crate::log(format!(
             "{} in {}: couldn't open message {seq} (key epoch {epoch}), skipped it",
@@ -944,7 +954,7 @@ fn should_wake(spec: &AgentSpec, m: &Value) -> bool {
 }
 
 /// Keep a message in the inbox and push it to listeners. False for one already seen.
-fn take(h: &AgentHandle, m: Value) -> bool {
+fn take(h: &AgentHandle, m: Arc<Value>) -> bool {
     let seq = seq_of(&m);
     if seq != 0 && seq <= h.since.load(Ordering::Relaxed) {
         return false;
@@ -970,7 +980,7 @@ fn take(h: &AgentHandle, m: Value) -> bool {
 
 #[cfg(test)]
 pub(crate) fn push_for_test(h: &AgentHandle, m: Value) -> bool {
-    take(h, m)
+    take(h, Arc::new(m))
 }
 
 #[cfg(test)]
@@ -1107,6 +1117,79 @@ mod tests {
         }
         fn joined_reach(&self, _channel: &str, _agent: &str, _working: bool) -> JoinedReach {
             *self.0.lock().unwrap()
+        }
+    }
+
+    #[derive(Default)]
+    struct Busy {
+        now: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+        reached: std::sync::atomic::AtomicUsize,
+        looked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Busy {
+        fn look(&self, done: &std::sync::atomic::AtomicUsize) {
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(5));
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            done.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Harness for Busy {
+        fn wake(&self, _ask: WakeAsk) -> Result<(), String> {
+            Ok(())
+        }
+        fn joined_reach(&self, _channel: &str, _agent: &str, _working: bool) -> JoinedReach {
+            self.look(&self.reached);
+            JoinedReach::default()
+        }
+        fn joined_activity(&self, _channel: &str, _agent: &str) -> JoinedActivity {
+            self.look(&self.looked);
+            JoinedActivity::default()
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn many_seats_take_turns_to_look_and_every_one_gets_its_turn() {
+        let busy = Arc::new(Busy::default());
+        let seats: Vec<AgentHandle> = (0..60)
+            .map(|n| {
+                let mut spec = seat_of("none");
+                spec.agent = format!("a{n}");
+                spec.seat = Some(SeatSpec {
+                    relay: "http://127.0.0.1:9".into(),
+                    room: "r".into(),
+                });
+                start(
+                    spec,
+                    &RelayHub::new(false),
+                    Arc::new(Said(Mutex::new(vec![]))),
+                    busy.clone(),
+                )
+            })
+            .collect();
+        for h in &seats {
+            assert!(h.tell(Ctl::Announce));
+        }
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while busy.looked.load(Ordering::SeqCst) < 60
+                || busy.reached.load(Ordering::SeqCst) < 60
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a seat never got its turn");
+        let most = busy.most.load(Ordering::SeqCst);
+        assert!(
+            most <= crate::codex_queue::LOOKS_AT_ONCE,
+            "{most} looks at once"
+        );
+        for h in seats {
+            h.tell(Ctl::Stop);
         }
     }
 

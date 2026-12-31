@@ -60,10 +60,17 @@ pub trait Dialer: Send + Sync + 'static {
     fn open(&self, _seat: &SeatKey, frame: &Value) -> Option<Value> {
         Some(frame.clone())
     }
+    fn hear_msg(&self, seat: &SeatKey, frame: &Value) -> Option<Arc<Value>> {
+        self.open(seat, frame).map(Arc::new)
+    }
     /// Open an `eph` frame (a presence beacon) with the channel's current key: the beacon
     /// without its epoch, and whether its signature checks out. None when it can't.
     fn open_eph(&self, _seat: &SeatKey, _frame: &Value) -> Option<(Value, bool)> {
         None
+    }
+    fn hear_eph(&self, seat: &SeatKey, frame: &Value) -> Option<Arc<Value>> {
+        let (opened, sig_ok) = self.open_eph(seat, frame)?;
+        kiwi_core::presence::heard(&opened, sig_ok).map(Arc::new)
     }
     /// This seat's presence beacon with `fields` (`client`, `ts` and the rest), signed by
     /// the seat's key and sealed with the current epoch's: the `eph` frame to send.

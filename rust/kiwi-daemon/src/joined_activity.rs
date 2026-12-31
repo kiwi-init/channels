@@ -6,11 +6,11 @@ use crate::loops::codex::codex_home;
 use crate::loops::files::{self, home_of, json_line, var};
 use crate::loops::grok::grok_idle;
 use crate::mcode;
-use crate::seat_wake::{SeatRecords, pid_of, record_runs, records_by_seat};
+use crate::seat_wake::{pid_of, record_runs};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub type Env = BTreeMap<String, String>;
@@ -174,20 +174,10 @@ pub struct Reads {
     mcode: Cached<Option<String>>,
     opencode: Cached<Option<Activity>>,
     grok: Cached<GrokFacts>,
-    config: Mutex<Option<KnownConfig>>,
     found: Found,
     running: Mutex<HashMap<(u32, String), Instant>>,
     #[cfg(test)]
-    pub(crate) parsed: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
     looked: std::sync::atomic::AtomicUsize,
-}
-
-type KnownConfig = (Stamp, Option<Arc<ReadConfig>>);
-
-pub struct ReadConfig {
-    pub cfg: config::Config,
-    pub records: Arc<SeatRecords>,
 }
 
 pub(crate) fn slug(v: Option<&Value>) -> Option<String> {
@@ -517,29 +507,6 @@ fn grok_hosted(home: &Path, session: &str, procs: &dyn Procs) -> Option<Activity
 }
 
 impl Reads {
-    pub fn records(&self, home: &Path) -> Option<Arc<SeatRecords>> {
-        self.config(home).map(|c| c.records.clone())
-    }
-
-    pub fn config(&self, home: &Path) -> Option<Arc<ReadConfig>> {
-        let at = stamp(&home.join("config.json"));
-        let mut known = self.config.lock().ok()?;
-        if let Some((seen, read)) = known.as_ref()
-            && *seen == at
-        {
-            return read.clone();
-        }
-        #[cfg(test)]
-        self.parsed
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let read = config::load(home).ok().map(|cfg| {
-            let records = Arc::new(records_by_seat(&cfg));
-            Arc::new(ReadConfig { cfg, records })
-        });
-        *known = Some((at, read.clone()));
-        read
-    }
-
     fn still(
         &self,
         pid: u32,
@@ -1039,8 +1006,8 @@ mod tests {
                 .map(|n| format!("dead-{n}"))
                 .chain(["wren".to_owned()])
                 .filter(|name| {
-                    let records = reads.records(tmp.path()).unwrap();
-                    let record = &records[&("main".to_owned(), name.clone())];
+                    let settings = crate::settings::read(tmp.path()).unwrap();
+                    let record = settings.record("main", name).unwrap();
                     reads.now(tmp.path(), record, &env, &live()).is_some()
                 })
                 .count()
@@ -1048,11 +1015,11 @@ mod tests {
         for _ in 0..10 {
             assert_eq!(round(), 1);
         }
-        assert_eq!(reads.parsed.load(Relaxed), 1);
+        assert_eq!(crate::settings::parsed(tmp.path()), 1);
         assert_eq!(reads.looked.load(Relaxed), 10);
         save("changed");
         round();
-        assert_eq!(reads.parsed.load(Relaxed), 2);
+        assert_eq!(crate::settings::parsed(tmp.path()), 2);
     }
 
     #[cfg(unix)]
@@ -1067,8 +1034,7 @@ mod tests {
             next
         };
         std::fs::rename(save("a"), &file).unwrap();
-        let reads = Reads::default();
-        let note = || reads.config(tmp.path()).unwrap().cfg["note"].clone();
+        let note = || crate::settings::read(tmp.path()).unwrap().cfg["note"].clone();
         assert_eq!(note(), "a");
         let at = std::fs::metadata(&file).unwrap().modified().unwrap();
         let next = save("b");
@@ -1086,7 +1052,7 @@ mod tests {
             "/b": [{ "alias": "main", "as": "wren", "session": "new", "at": 1, "seen": 9 }, { "alias": "main" }],
         } });
         let cfg = cfg.as_object().unwrap();
-        let records = records_by_seat(cfg);
+        let records = crate::seat_wake::records_by_seat(cfg);
         assert_eq!(records.len(), 1);
         let newest = records.values().next().cloned();
         assert_eq!(newest, crate::seat_wake::record_for(cfg, "main", "wren"));

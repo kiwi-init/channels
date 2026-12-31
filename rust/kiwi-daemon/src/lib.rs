@@ -55,6 +55,7 @@ pub mod said;
 mod seat_turns;
 pub mod seat_wake;
 pub mod session;
+mod settings;
 pub mod sock;
 pub mod store;
 pub mod supervised;
@@ -183,8 +184,8 @@ impl live::Peek for SeatPeek {
 
 impl Shared {
     pub(crate) fn access(&self, alias: &str, agent: &str) -> Option<session::history::Access> {
-        let cfg = crate::hooks::config::load(&self.home).ok()?;
-        let ch = crate::hooks::config::channel(&cfg, alias)?;
+        let settings = settings::read(&self.home)?;
+        let ch = crate::hooks::config::channel(&settings.cfg, alias)?;
         let id = crate::keys::ProtoKeys {
             home: self.home.clone(),
         }
@@ -383,13 +384,10 @@ impl Shared {
 
     pub fn sync_seats(&self) -> usize {
         *self.seats_synced.lock().unwrap() = store::now_ms();
-        let Some(cfg) = std::fs::read_to_string(self.home.join("config.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        else {
+        let Some(settings) = settings::read(&self.home) else {
             return 0;
         };
-        let Some(channels) = cfg.get("channels").and_then(Value::as_object) else {
+        let Some(channels) = settings.cfg.get("channels").and_then(Value::as_object) else {
             return 0;
         };
         let mut started = 0;

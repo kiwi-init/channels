@@ -459,7 +459,7 @@ fn shown_of(input: &Value, nonce: &str, expires_at: i64) -> Option<Value> {
 }
 
 /// Whether the feed brought anything since the last look; it is emptied.
-fn drained(f: &mut tokio::sync::broadcast::Receiver<Value>) -> bool {
+fn drained(f: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<Value>>) -> bool {
     use tokio::sync::broadcast::error::TryRecvError;
     let mut got = false;
     loop {

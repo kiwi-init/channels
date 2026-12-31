@@ -333,8 +333,8 @@ impl Follower {
             self.close_all();
             return true;
         }
-        let cfg = crate::hooks::config::load(&self.home).unwrap_or_default();
-        if !crate::hooks::reach::wake_on(&cfg, &self.alias, &self.agent) {
+        let settings = crate::settings::read(&self.home).unwrap_or_default();
+        if !crate::hooks::reach::wake_on(&settings.cfg, &self.alias, &self.agent) {
             self.close_all();
             return true;
         }
