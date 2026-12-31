@@ -3,7 +3,6 @@ use super::state::Session;
 use kiwi_core::ChannelState;
 use kiwi_core::room_rules::root_of;
 use kiwi_core::send::SendOptions;
-use kiwi_core::serde_util::OMap;
 use kiwi_core::state::places::{
     MAIN, own_place, place_of_message, place_parent, room_of_new, spec_room_of,
 };
