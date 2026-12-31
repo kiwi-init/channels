@@ -68,7 +68,7 @@ export type Live =
     }
   | { readonly _tag: "Ready"; readonly head: number; readonly more: boolean }
   | { readonly _tag: "Message"; readonly message: Message; readonly envelope?: Envelope }
-  | { readonly _tag: "Unread"; readonly envelope: Envelope }
+  | { readonly _tag: "Unread"; readonly envelope: Envelope; readonly error?: unknown }
   | { readonly _tag: "Head"; readonly seq: number }
   | { readonly _tag: "Presence"; readonly presence: Presence & { sigOk: boolean } }
   | { readonly _tag: "Read"; readonly reads: readonly ReadMark[]; readonly snapshot: boolean }
@@ -97,8 +97,13 @@ const backoff = Schedule.min([Schedule.exponential("500 millis"), Schedule.space
 
 const outlasted = ({ attempt, elapsed, elapsedSincePrevious }: Schedule.InputMetadata<unknown>, quietMs: number) => elapsed >= quietMs && (attempt === 1 || elapsed - elapsedSincePrevious < quietMs);
 
+const TRY_AGAIN_MS = [200, 800];
+
+const PATIENT_EVERY_MS = 60_000;
+
 interface Resume {
   seq: number;
+  waited: number;
   next: OpenKind;
   beacons: Map<string, number>;
 }
@@ -174,6 +179,8 @@ function statusLine(ev: Live): string | null {
       return `can't reach the relay for ${Math.round(ev.after / 1000)}s (${ev.code}${ev.reason ? ` ${ev.reason}` : ""}); still retrying`;
     case "Skipped":
       return failedFrame(ev.frame, ev.error);
+    case "Unread":
+      return ev.error === undefined ? null : `couldn't read message ${ev.envelope.seq}: ${reason(ev.error)}`;
     default:
       return null;
   }
@@ -284,7 +291,7 @@ export class ChannelLive {
   };
 
   private live(since: number, { quietMs = QUIET_DROP_MS, presence = true, reads = true, send = false, watch = false }: LiveOptions): Stream.Stream<Live, ChannelGone, Relay> {
-    const at: Resume = { seq: since, next: "first", beacons: new Map() };
+    const at: Resume = { seq: since, waited: -Infinity, next: "first", beacons: new Map() };
     return Stream.callback<Live, ChannelGone, Relay>((out) =>
       Stream.suspend(() => this.session(at, quietMs, presence, reads, send, watch)).pipe(
         Stream.retry(this.reconnect(out, quietMs)),
@@ -497,6 +504,20 @@ export class ChannelLive {
       });
   }
 
+  private patiently<A>(at: Resume, once: Effect.Effect<A, never, Relay>): Effect.Effect<Exit.Exit<A>, never, Relay> {
+    return Effect.gen(function* () {
+      let got = yield* Effect.exit(once);
+      if (Exit.isSuccess(got) || (yield* Clock.currentTimeMillis) - at.waited < PATIENT_EVERY_MS) return got;
+      for (const ms of TRY_AGAIN_MS) {
+        yield* Effect.sleep(ms);
+        got = yield* Effect.exit(once);
+        if (Exit.isSuccess(got)) break;
+      }
+      at.waited = yield* Clock.currentTimeMillis;
+      return got;
+    });
+  }
+
   private read(f: Incoming, at: Resume, quietMs: number, presence: boolean, reads: boolean): Effect.Effect<Live | null, never, Relay> {
     return Effect.gen({ self: this }, function* () {
       switch (f.t) {
@@ -511,9 +532,13 @@ export class ChannelLive {
           return null;
         case "msg": {
           if (f.seq <= at.seq) return null;
-          const got = yield* this.ch.fx.decrypt(f);
-          const m = got && (yield* this.ch.fx.settle(got));
+          const got = yield* this.patiently(
+            at,
+            Effect.flatMap(this.ch.fx.decrypt(f), (m) => (m ? this.ch.fx.settle(m) : Effect.succeed(null))),
+          );
           at.seq = f.seq;
+          if (Exit.isFailure(got)) return { _tag: "Unread", envelope: f, error: Cause.squash(got.cause) } satisfies Live;
+          const m = got.value;
           return m
             ? ({ _tag: "Message", message: m, envelope: f } satisfies Live)
             : Number.isSafeInteger(f.seq) && f.seq > 0 && !this.ch.hidden.has(f.seq)
@@ -523,10 +548,18 @@ export class ChannelLive {
         case "own": {
           if (f.seq <= at.seq) return null;
           at.seq = f.seq;
-          const own = ownMessage(f.payload, f.seq, f.ts);
-          const open = own && (yield* this.ch.fx.unseal(own));
-          const m = open && (yield* this.ch.fx.settle(open));
-          return m && ({ _tag: "Message", message: m } satisfies Live);
+          const got = yield* this.patiently(
+            at,
+            Effect.gen({ self: this }, function* () {
+              const own = ownMessage(f.payload, f.seq, f.ts);
+              const open = own && (yield* this.ch.fx.unseal(own));
+              return open && (yield* this.ch.fx.settle(open));
+            }),
+          );
+          if (Exit.isSuccess(got)) return got.value && ({ _tag: "Message", message: got.value } satisfies Live);
+          const error = Cause.squash(got.cause);
+          const envelope = (yield* Effect.orDie(this.ch.fx.envelopes(f.seq - 1, 1))).messages.find((e) => e.seq === f.seq);
+          return envelope ? ({ _tag: "Unread", envelope, error } satisfies Live) : yield* Effect.die(error);
         }
         case "eph":
           return presence ? yield* this.presenceIn(f, at.beacons) : null;
