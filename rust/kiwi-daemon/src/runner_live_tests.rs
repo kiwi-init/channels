@@ -793,6 +793,16 @@ impl Scene {
         panic!("asked {} times, not {times}", self.asks().len());
     }
 
+    async fn until_turn_over(&self, nth: usize) {
+        for _ in 0..600 {
+            if self.turns() >= nth && !self.runners.busy("ch/wren") {
+                return;
+            }
+            pause(25).await;
+        }
+        panic!("{} turns, turn {nth} isn't over", self.turns());
+    }
+
     fn mend(&self) {
         std::fs::remove_file(self.work.path().join("bad")).unwrap();
     }
@@ -832,7 +842,7 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
     let mention = json!({ "kind": "msg", "body": "@wren I signed it in" });
     s.ch.send(&ash, mention).await;
     s.wake();
-    pause(200).await;
+    s.until_turn_over(4).await;
     assert_eq!(s.turns(), 4, "a person's message tries it at once");
     s.wake();
     pause(200).await;
@@ -842,6 +852,7 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
     s.wake();
     s.ch.tell_wren(&ash, "is it back?").await;
     s.wake();
+    s.until_turn_over(5).await;
     pause(900).await;
     assert_eq!(s.turns(), 5, "two quick messages try it once more");
 
@@ -900,7 +911,7 @@ async fn a_persons_message_the_first_turn_already_had_gives_no_early_try() {
 
     s.ch.tell_wren(&ash, "I raised the limit").await;
     s.wake();
-    pause(500).await;
+    s.until_turn_over(2).await;
     assert_eq!(s.turns(), 2, "a new one from a person tries it");
     s.stop();
 }

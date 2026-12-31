@@ -60,7 +60,7 @@ export default {
   "live.actions.goal.not.named": "Goal not named",
   "live.actions.spec.not.saved": "Spec not saved",
   "live.actions.not.accepted": "Not accepted",
-  "live.actions.not.dropped": "Not dropped",
+  "live.actions.not.dropped": "Not cancelled",
   "live.actions.role.not.changed": "Role not changed",
   "live.actions.remove.member.failed": "Couldn't remove {name}.",
   "live.actions.personality.not.changed": "Personality not changed",

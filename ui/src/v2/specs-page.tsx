@@ -19,7 +19,7 @@ import { SPEC_TEMPLATE, stageLine } from "~/specs/read"
 import { boardDecisions, boardNeeds, boardTasks, boardTitle } from "~/v2/board"
 import { BoardDecisions, BoardDone, BoardNeeds, BoardOpen } from "~/v2/board-lists"
 import { specGroupsOf } from "~/v2/parts"
-import { holdSpecAction, holdSpecBatch, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
+import { holdSpecAction, holdSpecBatch, judging, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
 
 const HELD_WORDS: Record<SpecHoldKind, () => string> = {
   approve: () => t("v2.specs.held.approve"),
@@ -40,7 +40,7 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
   const actions = useActions()
   const go = useGo()
   const line = stageLine(channel, spec)
-  const active = useSpecHold(channel.code, spec.ask)
+  const active = useSpecHold(channel.code, spec)
   const quick = !active ? specQuickKind(spec) : null
   const shown = previewSpec(spec, active?.meta.kind ?? null)
   const pop = useSpecPulse(active?.meta.kind ?? spec.stage)
@@ -48,9 +48,9 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
   const runQuick = () => {
     if (!quick) return
     if (quick === "approve") {
-      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
+      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
     } else {
-      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, () => actions.judgeSpec(channel.code, spec.ask, "accepted"))
+      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }
   }
   return (
@@ -77,7 +77,7 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
         </span>
       </button>
       {active ? (
-        <button type="button" className="v2-spec-undo" onClick={() => undoSpecAction(channel.code, spec.ask)}>
+        <button type="button" className="v2-spec-undo" onClick={() => undoSpecAction(channel.code, spec)}>
           {t("v2.agents.undo")}
         </button>
       ) : (
@@ -103,8 +103,8 @@ function batchLabel(specs: readonly Spec[]): string {
 function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
   const actions = useActions()
   const holds = useSpecHolds(channel.code)
-  const pending = specs.filter((s) => !holds.has(s.ask) && specQuickKind(s) !== null)
-  const batches = specs.flatMap((s) => holds.get(s.ask)?.meta.batch ?? [])
+  const pending = specs.filter((s) => !holds.has(s.born) && specQuickKind(s) !== null)
+  const batches = specs.flatMap((s) => holds.get(s.born)?.meta.batch ?? [])
   const batch = batches.length ? Math.max(...batches) : null
   const inBatch = batch === null ? 0 : batches.filter((b) => b === batch).length
   const runBatch = () => {
@@ -113,12 +113,12 @@ function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
         const kind = specQuickKind(s)!
         return kind === "approve"
           ? {
-              meta: { kind: "approve" as const, code: channel.code, ask: s.ask, label: t("v2.specs.held.approve") },
+              meta: { kind: "approve" as const, code: channel.code, ask: s.ask, born: s.born, label: t("v2.specs.held.approve") },
               commit: () => actions.approveSpec(channel.code, s.ask, s.v),
             }
           : {
-              meta: { kind: "accept" as const, code: channel.code, ask: s.ask, label: t("v2.specs.held.accept") },
-              commit: () => actions.judgeSpec(channel.code, s.ask, "accepted"),
+              meta: { kind: "accept" as const, code: channel.code, ask: s.ask, born: s.born, label: t("v2.specs.held.accept") },
+              commit: judging(actions, channel.code, s, "accepted"),
             }
       })
     )
