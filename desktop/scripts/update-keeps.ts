@@ -28,8 +28,8 @@ const RELEASED_SHA256: Record<string, string> = {
 };
 const NAME = "ana";
 const CHANNEL = "garden";
-const SAID = "water the tulips";
-const DRAFT = "unsent words about tulips";
+const SAID = "Water the tulips";
+const DRAFT = "Unsent words about tulips";
 const STARTS = [
   { name: "3-first-start", port: 9333, look: [] },
   { name: "4-second-start", port: 9334, look: ["--v2"] },
@@ -153,9 +153,13 @@ class Hands {
   async write(name: RegExp, text: string): Promise<void> {
     await this.press("field", name);
     await this.ask({ do: "type", text });
-    await until(`the field ${String(name)} never held ${JSON.stringify(text)}`, 10_000, async () =>
-      (await this.look()).some((s) => s.kind === "field" && name.test(s.name) && s.value.trim() === text) ? true : null,
-    );
+    let fields: Seen[] = [];
+    await until(`the field ${String(name)} never held ${JSON.stringify(text)}`, 10_000, async () => {
+      fields = (await this.look()).filter((s) => s.kind === "field");
+      return fields.some((s) => name.test(s.name) && s.value.trim() === text) ? true : null;
+    }).catch((e: unknown) => {
+      throw new Error(`${e instanceof Error ? e.message : String(e)}; the fields hold ${JSON.stringify(fields.map((s) => [s.name, s.value]))}`);
+    });
   }
 
   shot = (name: string): Promise<unknown> => this.ask({ do: "shot", file: path.join(shots!, `${name}.png`) });
