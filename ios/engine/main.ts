@@ -811,6 +811,9 @@ async function handle(ask: Ask): Promise<unknown> {
     case "open":
       room(ask.code).open(ask.place);
       return null;
+    case "read":
+      room(ask.code).read(ask.place);
+      return null;
     case "placeOf":
       return moves.find(() => room(ask.code).placeOf(ask.seq));
     case "stay":

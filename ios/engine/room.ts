@@ -23,10 +23,12 @@ import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
 import type { Aim } from "@kiwi/app/dm.ts";
 import { dmPlan } from "@kiwi/app/dm-plan.ts";
+import { READ_FLOOR } from "@kiwi/app/read-floor.ts";
 import { downWhy } from "@kiwi/core/client/relay.ts";
 import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
+import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "./late.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
 import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
@@ -102,6 +104,7 @@ interface Resume {
   base: FoldBase | null;
   covered: boolean;
   waits: number[];
+  late: Late;
   proven: boolean;
 }
 
@@ -119,9 +122,10 @@ function resumeOf(x: unknown): Resume | null {
   const waits: unknown = proven ? r.waits : [];
   if (!Array.isArray(waits) || !waits.every(seqOk)) return null;
   const covered = proven && (since === 0 || (r.whole === true && r.base !== null));
-  if (r.base === null) return { since, last, base: null, covered, waits, proven };
+  const late = lateFrom(r.late);
+  if (r.base === null) return { since, last, base: null, covered, waits, late, proven };
   const base = baseFromWire(r.base);
-  return base && !olderRules(base) && base.n <= last ? { since, last, base, covered, waits, proven } : null;
+  return base && !olderRules(base) && base.n <= last ? { since, last, base, covered, waits, late, proven } : null;
 }
 
 function heldOf(x: unknown): { resume: unknown; rows: unknown[] } | null {
@@ -174,8 +178,11 @@ export class Room {
   private synced = false;
   private readonly later = new Map<number, CachedRow | null>();
   private failed = new Set<number>();
+  private late: Late = NONE_LATE;
+  private lateShown: ReadonlySet<number> = new Set();
+  private firstLoad = false;
   private readonly rows = new Map<number, CachedRow>();
-  private sealed: { last: number; since: number; base: FoldBase | null; held: Held } | null = null;
+  private sealed: { last: number; since: number; base: FoldBase | null; late: Late; held: Held } | null = null;
   private title: string;
   private icon: ChannelIcon | null = null;
   private stopLive: (() => void) | null = null;
@@ -217,6 +224,7 @@ export class Room {
 
   async start(kept?: unknown): Promise<void> {
     this.kept = kept ?? null;
+    this.firstLoad = this.kept === null;
     this.schedule();
     this.clock = setInterval(() => {
       this.schedule();
@@ -238,6 +246,8 @@ export class Room {
       await Promise.all([this.refreshRoster(), this.kept !== null ? this.resume() : null]);
       const head = await this.keyring.call(this.code, "head");
       this.head = head;
+      if (this.firstLoad) this.late = settle(this.late, head);
+      this.firstLoad = false;
       if (!this.resumed || this.last > head || head - this.last > WINDOW) await this.fresh(head);
       void this.refreshInfo();
       if (this.closed) return;
@@ -295,6 +305,7 @@ export class Room {
     const failed = failedIn(opened);
     const read = new Set([...this.messages.map((m) => m.seq), ...failed]);
     for (const seq of at.waits) if (!read.has(seq)) this.later.set(seq, this.rows.get(seq) ?? null);
+    this.late = open(lock(at.late, [...at.waits, ...this.later.keys()]), new Set(this.messages.map((m) => m.seq)));
     this.covered = at.covered;
     this.base = at.base;
     this.since = at.since;
@@ -306,8 +317,8 @@ export class Room {
   }
 
   async held(): Promise<Held | null> {
-    const { last, since, base } = this;
-    if (this.sealed && this.sealed.last === last && this.sealed.since === since && this.sealed.base === base) return this.sealed.held;
+    const { last, since, base, late } = this;
+    if (this.sealed && this.sealed.last === last && this.sealed.since === since && this.sealed.base === base && this.sealed.late === late) return this.sealed.held;
     const over = this.messages.length > WINDOW;
     const failed = [...this.failed].filter((seq) => seq > (base?.n ?? 0));
     const next = over ? trimmed(this.messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base, WINDOW, 0, failed) : null;
@@ -323,11 +334,12 @@ export class Room {
       last,
       base: cut ? toWire(cut) : null,
       waits: [...this.later.keys()],
+      late,
       ...(this.covered ? { whole: true } : {}),
     });
     if (!resume) return null;
     const held = { resume, rows };
-    this.sealed = { last, since, base, held };
+    this.sealed = { last, since, base, late, held };
     return held;
   }
 
@@ -518,6 +530,7 @@ export class Room {
     this.cameFailed(failed);
     if (!now.length) return;
     for (const m of now) this.later.delete(m.seq);
+    this.opens(now);
     this.messages = merged(this.messages, now);
     this.flush();
   }
@@ -560,6 +573,9 @@ export class Room {
     );
     if (write && !Object.keys(mine).length) return {};
     const merged = await this.keyring.call(this.code, "syncMarks", mine, { write, make: this.since === 0 || this.base !== null, as: this.seat.pk });
+    const before = this.late;
+    this.late = settle(before, merged?.[READ_FLOOR] ?? 0);
+    if (this.late !== before) this.schedule();
     return merged ? Object.fromEntries(keys.flatMap((k) => (merged[k] !== undefined ? [[k, merged[k]]] : []))) : {};
   }
 
@@ -802,6 +818,7 @@ export class Room {
         }
         this.failed.delete(ev.message.seq);
         this.messages = merged(this.messages, [ev.message]);
+        this.opens([ev.message]);
         if (this.later.size) void this.openLater();
         this.took(ev.message.seq, ev.row);
         this.head = Math.max(this.head, ev.message.seq);
@@ -809,7 +826,10 @@ export class Room {
       case "Unread":
         this.took(ev.seq, ev.row);
         if (ev.failed) this.cameFailed([ev.seq]);
-        else if (ev.later && ev.seq > (this.base?.n ?? 0)) this.later.set(ev.seq, ev.row);
+        else if (ev.later && ev.seq > (this.base?.n ?? 0)) {
+          this.later.set(ev.seq, ev.row);
+          this.late = lock(this.late, [ev.seq]);
+        }
         return;
       case "Synced":
         this.synced = true;
@@ -849,6 +869,20 @@ export class Room {
     this.schedule();
   }
 
+  private opens(messages: readonly Message[]): void {
+    this.late = open(
+      this.late,
+      messages.map((m) => m.seq),
+    );
+  }
+
+  read(place: string): void {
+    const { state, late } = this;
+    if (!state) return;
+    this.late = read(late, new Set(this.messages.flatMap((m) => (this.lateShown.has(m.seq) && spotOf(state, this.me, m) === place ? [m.seq] : []))));
+    if (this.late !== late) this.schedule();
+  }
+
   private took(seq: number, row: CachedRow | null): void {
     if (!Number.isSafeInteger(seq) || seq <= 0) return;
     if (row?.seq === seq) this.rows.set(seq, row);
@@ -880,6 +914,8 @@ export class Room {
       this.messages = this.messages.filter((m) => m.seq > next.n);
     }
     this.cameFailed([]);
+    this.late = drop(this.late, this.base?.n ?? 0);
+    this.lateShown = new Set(this.late.opened);
     const floor = this.messages.at(-(this.failed.size || this.later.size ? 2 * WINDOW : WINDOW) - 1)?.seq;
     if (floor !== undefined) for (const seq of this.rows.keys()) if (seq <= floor) this.rows.delete(seq);
     this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
@@ -901,6 +937,7 @@ export class Room {
         state: this.state,
         online: onlineByName(this.heard, keyOf, now),
         place: this.place,
+        late: this.lateShown,
         needs: this.hooks.needs?.(this.state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
       }),
     );

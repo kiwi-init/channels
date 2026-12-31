@@ -54,6 +54,7 @@ export type Ask =
   | { op: "approveSpec"; code: string; ask: number; v: number }
   | { op: "askReport"; code: string; place: string }
   | { op: "open"; code: string; place: string }
+  | { op: "read"; code: string; place: string }
   | { op: "placeOf"; code: string; seq: number }
   | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
@@ -262,6 +263,7 @@ export interface PlaceView {
   task: number | null;
   lastSeq: number;
   last: MessageView | null;
+  late: boolean;
   count: number;
   done: boolean;
   membersOnly: boolean;
