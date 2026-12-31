@@ -1,2 +1,7 @@
 [env]
 MIMALLOC_DEFINES = "MI_STATS=0 MI_PROFILE=0 MI_DEFAULT_ALLOW_THP=1 MI_DEFAULT_ARENA_EAGER_COMMIT=0"
+CFLAGS_x86_64_unknown_linux_musl = "-fno-asynchronous-unwind-tables -fno-unwind-tables"
+CFLAGS_aarch64_unknown_linux_musl = "-fno-asynchronous-unwind-tables -fno-unwind-tables"
+
+[target.'cfg(target_env = "musl")']
+rustflags = ["-C", "force-unwind-tables=no"]
