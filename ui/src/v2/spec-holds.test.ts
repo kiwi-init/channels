@@ -15,6 +15,7 @@ import {
   judging,
   requestNewSpec,
   resetSpecHoldsForTest,
+  specSaveOnItsWay,
   specQuickKind,
   specWaitsOnYou,
   takeRestoredBackNote,
@@ -133,14 +134,14 @@ describe("spec holds and quick actions", () => {
     expect(c.judged).toEqual(["accepted"])
   })
 
-  test("somebody else's text before the press: the held edit is off the page, isn't written, and the decision counts for theirs", async () => {
+  test("somebody else's text before the press: the held edit isn't written, comes back, and takes the decision along", async () => {
     const c = channel()
     c.save(mine)
     c.now.text = theirs
     c.press("dropped", { text: wrote(theirs) })
     await settle()
     expect(c.now.text).toBe(theirs)
-    expect(c.judged).toEqual(["dropped"])
+    expect(c.judged).toEqual([])
     expect(takeReturnedEdit("kiwi", spec())).toEqual({ v: 1, base: wordsRaw(spec().text), text: mine })
     expect(takeReturnedEdit("kiwi", spec())).toBeNull()
   })
@@ -210,18 +211,26 @@ describe("spec holds and quick actions", () => {
     expect(takeReturnedEdit("kiwi", spec())).toBeNull()
   })
 
-  test("an edit made on one that is on its way goes over that one, and nothing comes back", async () => {
-    const c = channel()
-    let arrive: () => void = () => {}
-    c.now.saving = new Promise((done) => (arrive = done))
-    c.save(mine)
-    await settle()
-    c.save(`${mine}\n- [ ] Third`, mine)
-    await settle()
-    arrive()
-    await turns()
-    expect(c.now.text).toBe(`${mine}\n- [ ] Third`)
-    expect(takeReturnedEdit("kiwi", spec())).toBeNull()
+  test("while an edit is on its way no other one is taken, and the page and a Cancel stay on it", async () => {
+    for (const arrived of [true, false]) {
+      const c = channel()
+      let arrive: () => void = () => {}
+      c.now.saving = new Promise((done) => (arrive = done))
+      expect(c.save(mine)).toBe(true)
+      await settle()
+      expect(specSaveOnItsWay("kiwi", spec())).toBe(true)
+      expect(c.save(theirs, mine)).toBe(false)
+      c.press("dropped")
+      await settle()
+      c.now.online = arrived
+      arrive()
+      await turns()
+      expect(c.now.text).toBe(arrived ? mine : wordsRaw(spec().text))
+      expect(c.judged).toEqual(arrived ? ["dropped"] : [])
+      expect(takeReturnedEdit("kiwi", spec())?.text).toBe(arrived ? undefined : mine)
+      expect(specSaveOnItsWay("kiwi", spec())).toBe(false)
+      resetSpecHoldsForTest()
+    }
   })
 
   test("while it isn't known whether an edit arrived, a tick and a decision wait for that too", async () => {

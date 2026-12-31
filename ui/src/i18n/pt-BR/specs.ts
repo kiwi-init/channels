@@ -123,6 +123,8 @@ export default {
   "specs.result.back.label": "Por que volta",
   "specs.result.back.too.long": "{count} caracteres: uma nota tem no máximo {max}",
   "specs.held.waits": "A mudança anterior ainda está a caminho. Esta sai depois dela.",
+  "specs.held.edit.waits": "A sua edição ainda está a caminho. Você pode mudar o texto de novo quando ela chegar.",
+  "specs.held.edit.lost": "A sua edição não chegou, então isto não foi enviado. Pressione de novo se ainda quiser.",
   "specs.result.cancel": "Cancelar",
   "specs.result.send.it.back": "Devolver",
   "specs.result.done.when": "Pronto quando",

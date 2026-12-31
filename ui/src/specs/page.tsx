@@ -27,6 +27,7 @@ import {
   holdSpecDelete,
   holdSpecSave,
   judging,
+  specSaveOnItsWay,
   undoSpecAction,
   undoSpecSave,
   takeRestoredBackNote,
@@ -128,6 +129,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
     setEditing(on)
   }
   const edit = () => {
+    if (specSaveOnItsWay(channel.code, spec)) return
     if (tactile) haptic("alignment")
     setReturned(undefined)
     setMore("text")

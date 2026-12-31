@@ -40,6 +40,7 @@ const boxesMap = new Map<string, readonly BoxMark[]>()
 const savesMap = new Map<string, ReturnedEdit>()
 const sending = new Map<string, Promise<boolean>>()
 const unsure = new Set<string>()
+let lost = new WeakSet<ReturnedEdit>()
 const lastDecision = new Map<string, number>()
 const backNotes = new Map<string, { decision: number; note: string }>()
 const edits = new Map<string, ReturnedEdit[]>()
@@ -130,6 +131,7 @@ export function holdSpecAction(meta: SpecDecision, commit: (decision: number) =>
 }
 
 function returnEdit(id: string, edit: ReturnedEdit): void {
+  lost.add(edit)
   edits.set(id, [...(edits.get(id) ?? []), edit])
   tellReturned()
 }
@@ -161,9 +163,14 @@ const readNow = (code: string, spec: SpecRead): SpecRead => ({
 
 export function judging(actions: Pick<Actions, "judgeSpec">, code: string, spec: SpecRead, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string): (decision?: number) => Promise<void> {
   const read = readNow(code, spec)
+  const save = savesMap.get(specSaveId(code, spec))
   const key = specHoldId(code, spec)
   return async (decision = decided(key)) => {
-    const landed = await inTurn(key, () => actions.judgeSpec(code, read, verdict, note))
+    const landed = await inTurn(key, async () => {
+      if (!save || !lost.has(save)) return actions.judgeSpec(code, read, verdict, note)
+      announce(t("specs.held.edit.lost"), "error")
+      return { kind: "unsent" }
+    })
     if (!landed && note !== undefined) returnNote(key, decision, note)
   }
 }
@@ -299,12 +306,19 @@ export function useSpecBoxesHold(code: string, spec: Which): { held: Held; marks
   return held && marks ? { held, marks } : null
 }
 
-export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, text: string, from: string, label: string, send: (read: SpecRead, text: string) => Promise<SpecSent>): void {
+export function specSaveOnItsWay(code: string, spec: Which): boolean {
+  const id = specSaveId(code, spec)
+  if (!savesMap.has(id) || heldNow().some((h) => h.id === id)) return false
+  announce(t("specs.held.edit.waits"))
+  return true
+}
+
+export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, text: string, from: string, label: string, send: (read: SpecRead, text: string) => Promise<SpecSent>): boolean {
+  if (specSaveOnItsWay(code, spec)) return false
   const id = specSaveId(code, spec)
   const waiting = savesMap.get(id)
-  const held = !!waiting && heldNow().some((h) => h.id === id)
-  const goesOn = held && sameWords(waiting.text, from)
-  if (held && !goesOn) returnEdit(id, waiting)
+  const goesOn = !!waiting && sameWords(waiting.text, from)
+  if (waiting && !goesOn) returnEdit(id, waiting)
   const edit: ReturnedEdit = { v: spec.v, base: goesOn ? waiting.base : from, text }
   settleHeld(specBoxesId(code, spec))
   savesMap.set(id, edit)
@@ -315,7 +329,7 @@ export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, tex
     () => {
       haptic("levelChange")
       void inTurn(specHoldId(code, spec), () => send({ ask: spec.ask, born: spec.born, text: wrote(edit.base) }, text)).then((landed) => {
-        if (savesMap.get(id) === edit) savesMap.delete(id)
+        savesMap.delete(id)
         if (landed) tellReturned()
         else returnEdit(id, edit)
       })
@@ -325,6 +339,7 @@ export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, tex
       savesMap.delete(id)
     }
   )
+  return true
 }
 
 export function undoSpecSave(code: string, spec: Which): boolean {
@@ -361,6 +376,7 @@ export function resetSpecHoldsForTest(): void {
   savesMap.clear()
   sending.clear()
   unsure.clear()
+  lost = new WeakSet()
   lastDecision.clear()
   backNotes.clear()
   edits.clear()

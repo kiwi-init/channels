@@ -123,6 +123,8 @@ export default {
   "specs.result.back.label": "반려 이유",
   "specs.result.back.too.long": "{count}자입니다. 메모는 최대 {max}자입니다",
   "specs.held.waits": "이전 변경이 아직 전송 중입니다. 이 변경은 그다음에 전송됩니다.",
+  "specs.held.edit.waits": "편집 내용이 아직 전송 중입니다. 도착하면 다시 수정할 수 있습니다.",
+  "specs.held.edit.lost": "편집 내용이 도착하지 않아 이것은 전송하지 않았습니다. 여전히 원하면 다시 누르세요.",
   "specs.result.cancel": "취소",
   "specs.result.send.it.back": "반려하기",
   "specs.result.done.when": "완료 조건",

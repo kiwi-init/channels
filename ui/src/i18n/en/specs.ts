@@ -124,6 +124,8 @@ const words = {
   "specs.result.back.label": "Why it goes back",
   "specs.result.back.too.long": "{count} characters: a note is at most {max}",
   "specs.held.waits": "The change before this one is still on its way. This one goes out after it.",
+  "specs.held.edit.waits": "Your edit is still on its way. You can change the text again once it has arrived.",
+  "specs.held.edit.lost": "Your edit didn't arrive, so this wasn't sent. Press again if you still want it.",
   "specs.result.cancel": "Cancel",
   "specs.result.send.it.back": "Send it back",
   "specs.result.done.when": "Done when",

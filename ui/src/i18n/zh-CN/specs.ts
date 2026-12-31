@@ -123,6 +123,8 @@ export default {
   "specs.result.back.label": "退回原因",
   "specs.result.back.too.long": "{count} 个字符：说明最多 {max} 个字符",
   "specs.held.waits": "上一个更改仍在发送途中。这个更改会在其后发出。",
+  "specs.held.edit.waits": "你的编辑仍在发送途中。送达后即可再次修改文字。",
+  "specs.held.edit.lost": "你的编辑没有送达，因此这项操作没有发送。如果仍然需要，请再按一次。",
   "specs.result.cancel": "取消",
   "specs.result.send.it.back": "退回",
   "specs.result.done.when": "完成条件",

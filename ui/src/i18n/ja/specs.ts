@@ -123,6 +123,8 @@ export default {
   "specs.result.back.label": "差し戻す理由",
   "specs.result.back.too.long": "{count} 文字あります。メモは最大 {max} 文字です",
   "specs.held.waits": "前の変更がまだ届いていません。この変更はそのあとに送られます。",
+  "specs.held.edit.waits": "編集はまだ届いていません。届いたら、もう一度本文を変更できます。",
+  "specs.held.edit.lost": "編集が届かなかったため、これは送信しませんでした。必要であれば、もう一度押してください。",
   "specs.result.cancel": "キャンセル",
   "specs.result.send.it.back": "差し戻す",
   "specs.result.done.when": "完了条件",

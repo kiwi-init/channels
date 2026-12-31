@@ -45,7 +45,7 @@ export function SpecDoc({
   spec: Spec
   editing: boolean
   onEditing: (on: boolean) => void
-  onSave?: ((text: string, from: string) => void) | undefined
+  onSave?: ((text: string, from: string) => boolean) | undefined
   returned?: ReturnedEdit | undefined
 }) {
   const names = useNames(channel)
@@ -117,7 +117,7 @@ function Editor({
   channel: Channel
   spec: Spec
   onDone: () => void
-  onSave?: ((text: string, from: string) => void) | undefined
+  onSave?: ((text: string, from: string) => boolean) | undefined
   returned?: ReturnedEdit | undefined
 }) {
   const { actions } = useAct()
@@ -129,8 +129,8 @@ function Editor({
   const save = () => {
     if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) {
       const from = sameWords(opened, now) ? opened : now
-      if (onSave) onSave(text, from)
-      else void actions.writeSpec(channel.code, { ask: spec.ask, born: spec.born, text: wrote(from) }, text)
+      if (onSave && !onSave(text, from)) return
+      if (!onSave) void actions.writeSpec(channel.code, { ask: spec.ask, born: spec.born, text: wrote(from) }, text)
     }
     onDone()
   }
