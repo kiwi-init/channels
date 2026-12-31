@@ -34,6 +34,7 @@ describe("v2 headless lifecycle e2e harness", () => {
 
     const askSeq = await env.owner.ownerCh.send("Please plan the release", { kind: "msg" });
     await env.until(() => env!.events("clever-fox").some((e) => e.ev === "replied" && e.code === 0), "coordinator reply");
+    expect(env.events("clever-fox").some((e) => e.ev === "listened" && e.out?.includes("Please plan the release"))).toBe(true);
 
     const { messages } = await env.owner.ownerCh.history(0);
     const reply = messages.find((m) => m.from === "clever-fox" && m.body.includes(`ack #${askSeq}`));
@@ -353,7 +354,8 @@ describe("v2 headless lifecycle e2e harness", () => {
     await env.until(() => env!.events(worker.handle).some((e) => e.ev === "input"), "worker mid-turn");
 
     const ended = await env.kiwi(["end", worker.handle, "the coordinator moved the work elsewhere"], { env: asLead });
-    expect([ended.code, ended.stdout.trim()]).toEqual([0, `@${worker.handle} ends as soon as its turn does: the coordinator moved the work elsewhere`]);
+    const unpushed = process.env["KIWI_PARITY_BIN"] ? [`its commits are only on branch kiwi/${worker.handle} there: that repository has no remote`] : [];
+    expect([ended.code, ended.stdout.trim().split("\n")]).toEqual([0, [`@${worker.handle} ends as soon as its turn does: the coordinator moved the work elsewhere`, ...unpushed]]);
     const runner = env.seatHolder(worker.handle);
     expect(runner).not.toBeNull();
     expect(env.liveAgents(worker.handle).length).toBeGreaterThan(0);

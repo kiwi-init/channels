@@ -590,13 +590,12 @@ pub fn save_icon(home: &Path, room: &str, icon: &Value) -> std::io::Result<PathB
         .unwrap_or("image/png");
     let ext = mime.split('/').nth(1).unwrap_or("png");
     let dir = home.join("downloads").join(room);
-    std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("icon.{ext}"));
     let data = icon.get("data").and_then(Value::as_str).unwrap_or("");
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(&path, bytes)?;
+    crate::paths::write_private(&path, &bytes)?;
     Ok(path)
 }
 

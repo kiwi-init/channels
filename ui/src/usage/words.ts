@@ -54,5 +54,3 @@ export function planHint(u: Usage): string {
 export const usageHint = (u: Usage, resets: string): string => t(fairUse(u) ? "usage.hint.fair.use" : "usage.hint", { time: resets })
 
 export const canUpgrade = (u: Usage): boolean => u.plan === "free" && !!u.upgradeUrl
-
-export const utcDay = (now: number): string => new Date(now).toISOString().slice(0, 10)

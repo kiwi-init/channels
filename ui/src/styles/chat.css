@@ -736,6 +736,13 @@ html .day.is-members {
   text-align: center;
 }
 
+.msg-image-spot.is-sized {
+  max-width: min(360px, 100%);
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+}
+
 button.msg-image-spot {
   color: var(--ink-2);
   transition: background var(--fast);
@@ -1454,63 +1461,6 @@ button.msg-image-spot:hover {
   text-overflow: ellipsis;
 }
 
-.sys.is-yours .sys-text {
-  color: var(--decide);
-}
-
-.sys.is-task-row {
-  margin-left: calc(2rem + 32px);
-}
-
-.sys-task {
-  flex: none;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: 500 var(--t-meta) var(--ui);
-  font-variant-numeric: tabular-nums;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.sys-task:hover,
-.sys-more:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.sys-more {
-  flex: none;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink-3);
-  font: var(--t-meta) var(--ui);
-  cursor: pointer;
-}
-
-.sys-state.is-todo,
-.sys-state.is-cancelled {
-  color: var(--ink-3);
-}
-
-.sys-state.is-doing {
-  color: var(--doing);
-}
-
-.sys-state.is-review {
-  color: var(--review);
-}
-
-.sys-state.is-done {
-  color: var(--live);
-}
-
-.sys-state.is-waiting {
-  color: var(--decide);
-}
-
 .working {
   display: flex;
   align-items: center;
@@ -1518,12 +1468,6 @@ button.msg-image-spot:hover {
   margin: 12px 0 0 calc(var(--av) + 16px);
   color: var(--ink-2);
   font: var(--t-meta) var(--ui);
-}
-
-@media (min-width: 761px) and (orientation: landscape) {
-  .chan:not(.is-bare) .working {
-    display: none;
-  }
 }
 
 .working-dots {
@@ -1792,6 +1736,14 @@ button.msg-image-spot:hover {
 .stash-text {
   overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stash-from {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: var(--t-stamp) var(--ui);
   text-overflow: ellipsis;
 }
 
@@ -2153,60 +2105,6 @@ button.msg-image-spot:hover {
 
 .quote-pick:hover {
   background: var(--raise-2);
-}
-
-.updates {
-  position: relative;
-  display: flex;
-}
-
-.updates-toggle.is-on {
-  color: var(--ink);
-  background: var(--wash);
-}
-
-.updates-panel {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: 30;
-  width: min(420px, calc(100vw - 32px));
-  max-height: min(480px, 70vh);
-  padding: 4px 16px 12px;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  border-radius: var(--r-card);
-  background: var(--float);
-  box-shadow: var(--shadow-pop);
-  animation: dialog-in var(--glide);
-}
-
-.updates-day {
-  margin: 12px 0 2px;
-  color: var(--ink-3);
-  font: var(--t-stamp) var(--ui);
-}
-
-.updates-log {
-  display: flex;
-  flex-direction: column;
-}
-
-.updates-log .sys {
-  margin: 6px 0 0;
-}
-
-.updates-log .sys.is-task-row {
-  margin-left: 16px;
-}
-
-.updates-log .sys-text {
-  flex: 1;
-}
-
-.updates-older {
-  align-self: flex-start;
-  margin-top: 10px;
 }
 
 .msg.is-mine {

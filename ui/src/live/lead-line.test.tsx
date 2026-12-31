@@ -99,7 +99,6 @@ beforeAll(() => {
     addEventListener: (on: string, f: () => void) => on === "visibilitychange" && shown.add(f),
     removeEventListener: (_: string, f: () => void) => shown.delete(f),
   })
-  set("location", { search: "?v2=1" })
   set("IS_REACT_ACT_ENVIRONMENT", true)
 })
 

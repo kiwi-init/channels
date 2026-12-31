@@ -2,6 +2,8 @@ import "~/i18n/en/v2"
 import "~/i18n/en/shell-view"
 import { type CSSProperties, useEffect, useRef, useState } from "react"
 
+import { draftedWith } from "~/chat/drafted"
+import { useRestored } from "~/chat/drafts"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -28,8 +30,9 @@ export function humansOf(channel: Pick<Channel, "people">): Person[] {
 
 export const showsPeople = (channel: Pick<Channel, "people" | "youOwn">): boolean => !!channel.youOwn || humansOf(channel).some((p) => !p.you)
 
-export function earlierOf(channel: Pick<Channel, "directs" | "people">, listed: ReadonlySet<string>): Direct[] {
-  return channel.directs.filter((d) => !listed.has(d.with)).sort((a, b) => b.unread - a.unread)
+export function earlierOf(channel: Pick<Channel, "directs" | "people">, listed: ReadonlySet<string>, drafted: readonly string[]): Direct[] {
+  const onlyDrafted = drafted.filter((name) => !channel.directs.some((d) => d.with === name)).map((name) => ({ with: name, unread: 0, last: 0 }))
+  return [...channel.directs, ...onlyDrafted].filter((d) => !listed.has(d.with)).sort((a, b) => b.unread - a.unread)
 }
 
 export function presenceWord(p: Pick<Person, "presence" | "lastSeen">): string {
@@ -100,8 +103,9 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
     haptic("generic")
     hold(removeKey(channel.code, p.name), shown(p), () => app.actions.removeMember(channel.code, p.name))
   }
+  useRestored()
   const humans = humansOf(channel)
-  const earlier = earlierOf(channel, new Set([...listed, ...humans.map((p) => seatRoot(channel, p.name))]))
+  const earlier = earlierOf(channel, new Set([...listed, ...humans.map((p) => seatRoot(channel, p.name))]), draftedWith(channel.code))
   const rooms = roomsWithNews(channel)
   const earlierNews = earlier.reduce((n, d) => n + d.unread, 0) + rooms.reduce((n, r) => n + roomNews(r), 0)
   const others = humans.filter((p) => !p.you)

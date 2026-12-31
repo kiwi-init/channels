@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 
 import { forgetSeen, markSeenIn, seenIn } from "@kiwi/app/threads.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import { readerOf } from "@kiwi/channel/reader.ts"
 import { useMarksSync } from "~/live/read-sync"
 
 type Marks = Record<string, number>
@@ -53,17 +54,19 @@ const close = async () => {
 afterEach(close)
 
 let count = 0
-let room = ""
+const nextReader = () => readerOf(`read-sync-${count++}`, "pk-jow")
+let reader = nextReader()
 beforeEach(() => {
   disk.clear()
-  room = `read-sync-${count++}`
+  reader = nextReader()
 })
 
 function noteOf() {
   const note: Marks = {}
   const wrote: Marks[] = []
   const relay = { isUp: true }
-  const syncMarks = async (local: Marks, { write = true }: { write?: boolean } = {}) => {
+  const syncMarks = async (local: Marks, { write = true, as }: { write?: boolean; as?: string } = {}) => {
+    if (as !== "pk-jow") throw new Error(`marks for ${as}`)
     if (!relay.isUp) throw new Error("offline")
     const merged = { ...note }
     for (const [key, at] of Object.entries(local)) merged[key] = Math.max(merged[key] ?? 0, at)
@@ -73,11 +76,11 @@ function noteOf() {
     }
     return merged
   }
-  return { note, wrote, relay, ch: { syncMarks } as unknown as ChannelLink }
+  return { note, wrote, relay, ch: { pk: "pk-jow", syncMarks } as unknown as ChannelLink }
 }
 
 function Synced({ ch }: { ch: ChannelLink }) {
-  useMarksSync(ch, room, true)
+  useMarksSync(ch, reader, true)
   return null
 }
 
@@ -90,21 +93,21 @@ const leaveWindow = () => act(async () => void windowEvents.dispatchEvent(new Ev
 
 const restart = async (ch: ChannelLink) => {
   await close()
-  const kept = { marks: { ...seenIn(room) }, sent: disk.get(`mc.places-sent.${room}`) }
-  forgetSeen(room)
-  markSeenIn(room, kept.marks)
-  if (kept.sent !== undefined) disk.set(`mc.places-sent.${room}`, kept.sent)
+  const kept = { marks: { ...seenIn(reader) }, sent: disk.get(`mc.places-sent.${reader}`) }
+  forgetSeen(reader)
+  markSeenIn(reader, kept.marks)
+  if (kept.sent !== undefined) disk.set(`mc.places-sent.${reader}`, kept.sent)
   await open(ch)
 }
 
 test("what was read while offline is sent after a restart, once (#3800)", async () => {
   const { note, wrote, relay, ch } = noteOf()
   await open(ch)
-  markSeenIn(room, { main: 4 })
+  markSeenIn(reader, { main: 4 })
   await leaveWindow()
   expect(note).toEqual({ main: 4 })
   relay.isUp = false
-  markSeenIn(room, { main: 9 })
+  markSeenIn(reader, { main: 9 })
   await leaveWindow()
   expect(note).toEqual({ main: 4 })
   await restart(ch)
@@ -119,7 +122,7 @@ test("what was sent before is not sent again after a restart, and an empty recor
   await open(ch)
   await leaveWindow()
   expect(wrote).toEqual([])
-  markSeenIn(room, { main: 4 })
+  markSeenIn(reader, { main: 4 })
   await leaveWindow()
   await restart(ch)
   await leaveWindow()
@@ -129,10 +132,10 @@ test("what was sent before is not sent again after a restart, and an empty recor
 test("leaving a channel forgets what was sent there", async () => {
   const { ch } = noteOf()
   await open(ch)
-  markSeenIn(room, { main: 4 })
+  markSeenIn(reader, { main: 4 })
   await leaveWindow()
-  expect([...disk.keys()]).toEqual([`mc.places-sent.${room}`])
+  expect([...disk.keys()]).toEqual([`mc.places-sent.${reader}`])
   await close()
-  forgetSeen(room)
+  forgetSeen(reader)
   expect([...disk.keys()]).toEqual([])
 })

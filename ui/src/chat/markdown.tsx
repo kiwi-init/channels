@@ -140,7 +140,7 @@ const WRAP: CSSProperties = { display: "flex", flexDirection: "column" }
 
 const parsing = new Map<string, Promise<ASTNode>>()
 
-const OWN_LINK = /^kiwi-(?:mention|task|msg|page|do|pr|issue|face):/
+const OWN_LINK = /^kiwi-(?:mention|task|msg|do|pr|issue|face):/
 const OPENED = /^(?:https?:\/\/|mailto:)/i
 const LOCAL_PICTURE = /^(?:data|blob):/i
 
@@ -561,7 +561,7 @@ export default function Markdown({ markdown, at, onMention, onTask, onMessage, o
       if (url.startsWith("kiwi-mention:")) return onMention(decodeURIComponent(url.slice("kiwi-mention:".length)))
       if (url.startsWith("kiwi-task:")) return onTask(Number(url.slice("kiwi-task:".length)))
       if (url.startsWith("kiwi-msg:")) return onMessage(Number(url.slice("kiwi-msg:".length)))
-      if (/^kiwi-(?:page|do|pr|issue):/.test(url)) return onPage?.(url)
+      if (/^kiwi-(?:do|pr|issue):/.test(url)) return onPage?.(url)
       if (url.startsWith("kiwi-utc:")) return
       const at = messageAt(url)
       if (at) {

@@ -8,7 +8,7 @@ import { Icon } from "~/kit/icons"
 import type { Appearance, CustomTheme, ThemeBase } from "~/model"
 import { useActions, useAppPrefs } from "~/nav"
 import { Confirm, Seg } from "~/settings/controls"
-import { setPreview, useSystemDark } from "~/theme/apply"
+import { useSystemDark } from "~/theme/apply"
 import { hex, isHex, TOKENS, type ColorTheme, type Colors } from "~/theme/derive"
 import { loadRex } from "~/theme/rex"
 import { allThemes, baseOf, customColors, resolveMode } from "~/theme/themes"
@@ -163,11 +163,7 @@ function Editor({ start, themes, onDone }: { start: Draft; themes: ColorTheme[];
   const colors = useMemo(() => customColors(draft), [draft])
 
   useEffect(() => {
-    setPreview({ id: "draft", name: draft.name, appearance: draft.appearance, colors })
-  }, [colors, draft.name, draft.appearance])
-  useEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest" })
-    return () => setPreview(null)
   }, [])
 
   const setBase = (key: keyof ThemeBase, value: string) => setDraft((d) => ({ ...d, base: { ...d.base, [key]: value } }))

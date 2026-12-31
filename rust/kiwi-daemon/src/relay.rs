@@ -55,6 +55,7 @@ pub trait Dialer: Send + Sync + 'static {
     fn head(&self, _seat: &SeatKey) -> Pending<'_, Option<u64>> {
         Box::pin(async { None })
     }
+    fn requested(&self, _seat: &SeatKey) {}
     /// Decrypt a `msg` frame's envelope into the message the seat reads. kiwi-proto
     /// supplies the real one; the default passes the frame through.
     fn open(&self, _seat: &SeatKey, frame: &Value) -> Option<Value> {

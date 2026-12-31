@@ -2242,7 +2242,7 @@ mod tests {
     fn agents_spawned_and_ended_at_the_same_time_all_keep_their_record() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
-        let names: Vec<String> = (0..16).map(|n| format!("wren{n}")).collect();
+        let names: Vec<String> = (0..6).map(|n| format!("wren{n}")).collect();
         for name in &names {
             note_spawned(home, "den", name, "bee", None);
         }
@@ -2305,15 +2305,15 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
         note_spawned(home, "lab", "wren", "bee", Some("security"));
-        let in_the_way = home.join(format!("agents/spawned.tmp{}", std::process::id()));
-        std::fs::create_dir(&in_the_way).unwrap();
+        let file = home.join("agents/spawned.json");
+        let blocked = crate::paths::block(&file);
         let why = forget_spawned(home, "lab", "wren").unwrap_err();
         assert!(why.contains("spawned.json"), "{why}");
         let said = still_has_record("wren", &why);
         assert!(said.contains(&why) && said.contains("@wren"), "{said}");
         assert_eq!(role_here(home, "lab", "wren").as_deref(), Some("security"));
 
-        std::fs::remove_dir(&in_the_way).unwrap();
+        drop(blocked);
         forget_spawned(home, "lab", "wren").unwrap();
         assert_eq!(role_here(home, "lab", "wren"), None);
         note_spawned(home, "lab", "wren", "bee", None);

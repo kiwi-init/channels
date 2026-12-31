@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       upgrade_from:
-        description: "The release tag the upgrade job starts from (empty is v2026.11.15)"
+        description: "The release tag the upgrade job starts from (empty is v2026.12.13)"
         type: string
         default: ""
       desktop_messages:
@@ -100,7 +100,7 @@ jobs:
         if: ${{ inputs.soak_only == '' && inputs.paired == 'yes' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "sha=$(gh api "repos/${{ github.repository }}/compare/main...${{ github.sha }}" --jq .merge_base_commit.sha)" >> "$GITHUB_OUTPUT"
+        run: echo "sha=$(gh api "repos/${{ github.repository }}/compare/v2...${{ github.sha }}" --jq .merge_base_commit.sha)" >> "$GITHUB_OUTPUT"
       - if: ${{ inputs.soak_only == '' && inputs.paired == 'yes' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,7 +185,7 @@ jobs:
       - run: bun scripts/ui-harness.ts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.upgrade_from || 'v2026.11.15' }}
+          ref: ${{ inputs.upgrade_from || 'v2026.12.13' }}
           path: old-release
       - name: the older release's own harness build
         working-directory: old-release
@@ -209,7 +209,7 @@ jobs:
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/browser
       - run: bun scripts/ui-harness.ts
-      - name: one answer, two under it, none dropped
+      - name: only the orchestrator answers, and nothing of the others stays in the chat
         run: bun scripts/ui-replies-under.ts --shot="$RUNNER_TEMP/replies-under.png"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -77,6 +77,7 @@
     <string name="not_delivered">Não entregue</string>
     <string name="not_known_yet">Este celular ainda não sabe se você e %1$s têm uma conversa só de vocês, então nada foi enviado. Tente de novo daqui a pouco.</string>
     <string name="not_sent">Não enviado: %1$s</string>
+    <string name="answer_unclear">O app foi fechado antes de confirmar se esta resposta chegou.</string>
     <string name="nothing_needs_you">Nada precisa de você</string>
     <string name="nothing_needs_you_lead">Perguntas, decisões e revisões aparecem aqui.</string>
     <string name="nothing_open">Nada aberto</string>
@@ -103,6 +104,7 @@
     <string name="recent">Recentes</string>
     <string name="reconnecting">Reconectando…</string>
     <string name="relay">Relay</string>
+    <string name="loading_photo">Carregando foto</string>
     <string name="remove">Remover</string>
     <string name="removed_by">%1$s removeu este celular dos seus dispositivos, então ele apagou as chaves e os canais dele. Entre para adicioná-lo de novo.</string>
     <string name="reply">Responder</string>
@@ -184,6 +186,11 @@
         <item quantity="one">Pediu para entrar em %d canal como você. Os canais que são seus deixam este celular entrar enquanto o Channels estiver aberto no seu computador.</item>
         <item quantity="many">Pediu para entrar em %d canais como você. Os canais que são seus deixam este celular entrar enquanto o Channels estiver aberto no seu computador.</item>
         <item quantity="other">Pediu para entrar em %d canais como você. Os canais que são seus deixam este celular entrar enquanto o Channels estiver aberto no seu computador.</item>
+    </plurals>
+    <plurals name="n_photos_not_added">
+        <item quantity="one">Não deu para adicionar %d foto</item>
+        <item quantity="many">Não deu para adicionar %d fotos</item>
+        <item quantity="other">Não deu para adicionar %d fotos</item>
     </plurals>
     <plurals name="n_in_review">
         <item quantity="one">%d em revisão</item>

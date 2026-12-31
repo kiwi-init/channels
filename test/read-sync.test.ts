@@ -94,6 +94,11 @@ describe("what you've read follows you across your devices (T976)", () => {
     expect((await state(phone.ch)).rejected.get(letter)).toBe("a person's own room carries no messages");
   });
 
+  test("marks meant for another account of this computer are refused and never reach the note (#3808)", async () => {
+    await expect(bo.ch.syncMarks({ main: 99 }, { as: desk.id.pk })).rejects.toThrow("another account has this channel now");
+    expect(await bo.ch.syncMarks({}, { write: false, as: bo.id.pk })).toEqual({ main: 3 });
+  });
+
   test("a 'person's own room' that lists someone else is refused", async () => {
     const members = [desk.id, bo.id].map((w) => ({ name: w.name, pk: w.pk }));
     const seq = await desk.ch.send("keeps their own notes", { kind: "event", ev: { op: "room.create", id: newRoomId(), name: "", members, self: true } });

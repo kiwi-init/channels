@@ -1,10 +1,12 @@
 import { roomLast, roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
+import type { Reader } from "@kiwi/channel/reader.ts"
 import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
 import { noteShown } from "~/live/asides-from"
 import { dmOther, dmRoomWith } from "~/live/dm"
+import { passed } from "~/live/late"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
 import { asideKey, asideOfKey, markSeenIn, seenAt, seenIn, shownKey, shownMark, shownPart } from "@kiwi/app/threads.ts"
@@ -79,16 +81,26 @@ export function vouchedFor(marks: Readonly<Record<string, number>>, seen: Readon
   )
 }
 
-export const markRead = (room: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void => markSeenIn(room, vouchedFor(marks, seenIn(room), messages))
+export const markRead = (reader: Reader, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void => markSeenIn(reader, vouchedFor(marks, seenIn(reader), messages))
 
-export function readPlace(room: string, state: ChannelState, where: Where, me: string, upTo: number, messages: readonly Wire[], writer?: AsideOf): void {
+function isIn(state: ChannelState, where: Where, me: string, writer?: AsideOf): (m: Wire) => boolean {
+  const key = seenKeyOf(state, where, me)
+  const agent = agentIn(state, where)
+  return (m) => {
+    const by = writer?.(m)
+    return by === undefined ? readKeyOf(state, m, me) === key : by === agent
+  }
+}
+
+export function readPlace(reader: Reader, state: ChannelState, where: Where, me: string, upTo: number, messages: readonly Wire[], writer?: AsideOf): void {
   const agent = writer && agentIn(state, where)
   if (agent !== undefined)
     noteShown(
-      room,
+      reader,
       messages.flatMap((m) => (writer?.(m) === agent ? [m.seq] : []))
     )
-  markRead(room, marksOf(state, where, me, upTo, writer && { messages, seen: seenIn(room), writer }), messages)
+  markRead(reader, marksOf(state, where, me, upTo, writer && { messages, seen: seenIn(reader), writer }), messages)
+  passed(reader, messages, upTo, "place", isIn(state, where, me, writer))
 }
 
 export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {

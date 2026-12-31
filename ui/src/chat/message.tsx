@@ -9,6 +9,7 @@ import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
 import { earlierAnswer } from "~/chat/earlier"
+import { pictureBox } from "~/chat/picture-box"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -139,7 +140,7 @@ function Spot({ code, img }: { code: string; img: ImageSpot }) {
       </button>
     )
   return (
-    <span ref={at} className="msg-image-spot" title={img.alt} role="status">
+    <span ref={at} {...pictureBox(img.state === "waiting" ? img.size : undefined)} title={img.alt} role="status">
       {img.state === "gone" ? t("chat.message.image.gone") : t("chat.message.image.loading")}
     </span>
   )

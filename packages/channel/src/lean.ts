@@ -30,7 +30,7 @@ export function leanTail(older: readonly Message[], more: readonly Message[], ke
 }
 
 export function lighter(w: Warm, now = Date.now()): Warm {
-  const base = trimmed(w.messages, foldRoster(w.roster.filter((m) => !m.unverified)), now, w.roomsFloor, w.guardFloor, w.base, LIGHT, 0);
+  const base = trimmed(w.messages, foldRoster(w.roster.filter((m) => !m.unverified)), now, w.roomsFloor, w.guardFloor, w.base, LIGHT, 0, w.failed);
   if (!base) return w;
   return {
     ...w,
@@ -38,6 +38,7 @@ export function lighter(w: Warm, now = Date.now()): Warm {
     base,
     messages: w.messages.filter((m) => m.seq > base.n),
     unread: w.unread.filter((seq) => seq > base.n),
+    failed: w.failed.filter((seq) => seq > base.n),
     reach: leanTail(
       w.reach,
       w.messages.filter((m) => m.seq <= base.n),

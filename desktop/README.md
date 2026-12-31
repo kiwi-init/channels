@@ -92,14 +92,13 @@ a dev shell only:
 
 ```sh
 bun run ui:build && cd desktop && bun run start:el          # opens the app
-bun run start:el -- --v2                                    # opens the v2 shell
 KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an isolated relay and data folder
 ```
 
 - `src/main-el.ts` — one instance, the page on `app://channels/index.html` served from
   `ui/dist` by `protocol.handle` with `csp(relay)` as a real header (`src/el-page.ts`), the
-  keys Worker, and the window. Navigation stays on that page (its query and hash too, so
-  `?v2` works); links, `window.open` and any other navigation go to the browser; every
+  keys Worker, and the window. Navigation stays on that page (its query and hash
+  too); links, `window.open` and any other navigation go to the browser; every
   permission but a sanitized clipboard write is denied; only the page's own `blob:` and
   `data:` downloads go through; no `<webview>`. The renderer is sandboxed with context
   isolation and no Node. The window shows when its page is ready, or after 8 seconds
@@ -150,6 +149,16 @@ already asks for:
 - **Fuses**: RunAsNode, NODE_OPTIONS and inspect arguments are off; asar integrity and only-from-asar are on.
 - **Environment**: test and dev builds read `KIWI_EL_*`; a release build ignores all of it.
 - **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
+- **Updating from the released app**: `scripts/update-keeps.ts` installs the last stable Electrobun app
+  (`RELEASED_STABLE` in `release-build.yml`) and makes an account, a channel, a message, three settings and a draft with
+  a picture through the app's own window. It puts the new build in place with that version's own install step (on
+  Windows, the new installer), starts it twice, fails if anything is missing, and sends the draft. It doesn't cover the
+  search for an update, the download, or the signature on `SHA256SUMS`. It replaces the keychain, the app and its data
+  and takes over the screen, so it runs only on a machine GitHub made for one run, where Channels has never been. It
+  knows the released files by their checksums (`RELEASED_SHA256`), which change together with `RELEASED_STABLE`.
+  - Linux and Windows: the job `update-keeps` in `release-build.yml`. Publishing waits for it.
+  - Mac: by hand, between two published versions, because only a signed app can read what the released one kept in the
+    keychain: `gh workflow run ci.yml --ref v2 -f jobs=update-keeps-mac -f release=2026.12.14-rc.3`. No release waits for it.
 - **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
 - **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
 - **AppImage runtime**: the static one (`toolsets.appimage` in `scripts/el-pack.ts`), so it opens with `fuse3` alone. electron-builder's default needs `libfuse.so.2`, which Ubuntu 24.04 and others don't install.

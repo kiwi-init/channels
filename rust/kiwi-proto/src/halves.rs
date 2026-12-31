@@ -2,6 +2,8 @@ use crate::identity::verify_over;
 use crate::json;
 use serde_json::Value;
 
+pub const MAX_DEPTH: usize = 127;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sent {
     pub value: Value,
@@ -68,6 +70,25 @@ pub fn parse(text: &str) -> Option<Value> {
 
 pub fn mended(text: &str) -> String {
     with_halves(text, |_| "\\ufffd".into())
+}
+
+pub fn too_deep(text: &str) -> bool {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let (mut in_string, mut escaped) = (false, false);
+    for b in text.bytes() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if in_string => escaped = true,
+            b'"' => in_string = !in_string,
+            b'[' | b'{' if !in_string => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' if !in_string => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest > MAX_DEPTH && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
 }
 
 fn may_hold_half(text: &str) -> bool {
@@ -177,6 +198,25 @@ mod tests {
         assert!(Sent::parse(&whole).unwrap().verify());
         let changed = whole.replace("a\u{fffd}", r"a\ud83d");
         assert!(!Sent::parse(&changed).unwrap().verify());
+    }
+
+    #[test]
+    fn only_whole_json_past_the_limit_is_too_deep() {
+        let nested = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(Sent::parse(&nested(MAX_DEPTH)).is_some());
+        assert!(!too_deep(&nested(MAX_DEPTH)));
+        for n in [MAX_DEPTH + 1, 1_000, 100_000] {
+            assert_eq!(Sent::parse(&nested(n)), None, "{n}");
+            assert!(too_deep(&nested(n)), "{n}");
+        }
+        assert!(too_deep(&nested(200).replacen("[]", r#"["\ud83d"]"#, 1)));
+        for text in [
+            "[".repeat(200),
+            format!("\"{}\"", "[".repeat(200)),
+            format!("{}x", nested(200)),
+        ] {
+            assert!(!too_deep(&text));
+        }
     }
 
     #[test]

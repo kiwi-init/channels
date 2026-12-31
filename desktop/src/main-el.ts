@@ -53,7 +53,6 @@ import { brokenStore, keysView, mutate, openStore, snapshot, store, unreadableSt
 import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { appSecretTool } from "./secret-tool.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
-import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
 import { wayTaker } from "./store-ways.ts";
@@ -79,7 +78,7 @@ const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.en
 
 const dataDir = path.resolve(fromEnv("KIWI_EL_DATA") ?? shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
 const uiRoot = path.resolve(fromEnv("KIWI_EL_UI") ?? path.join(app.getAppPath(), "ui"));
-const search = (): string => pageSearch(v2Offered(trackOf(store.track, app.getVersion()), process.argv), windowManager(process.env, process.platform));
+const search = (): string => pageSearch(windowManager(process.env, process.platform));
 
 app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));

@@ -4,7 +4,8 @@ import { GITHUB_SYNC_LISTS, MAX_GITHUB_ITEMS, type GithubNote, type MergeMethod 
 import { cleanGithubNote, wellFormedEvent } from "../protocol-checks.ts";
 import type { GithubStatus } from "../github-health.ts";
 import type { RetiredHead } from "../review-check.ts";
-import { githubNews, type GithubRelease, type GithubRules, type GithubState } from "../state.ts";
+import type { GithubRelease, GithubRules, GithubState } from "../state.ts";
+import { githubNews } from "../state/github-news.ts";
 import type { ChannelCore } from "./core.ts";
 import type { Refused } from "./errors.ts";
 import { listIn, type Relay } from "./relay.ts";

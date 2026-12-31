@@ -1,4 +1,5 @@
 import "~/i18n/en/live-later"
+import type { KeepView } from "../../../desktop/src/bridge.ts"
 import { bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
 import { linkOf } from "@kiwi/channel/channel-ops.ts"
@@ -116,14 +117,16 @@ export async function forgetDevice(ids: readonly string[], keep: readonly KeptAg
   if (keep.length) {
     if (!b.keepAgents) throw new Error(t("live.account.keep.needs.update"))
     const { keepAgents } = await import("@kiwi/app/device-lists.ts")
+    const proofs: { code: string; got: KeepView }[] = []
     for (const code of new Set(keep.map((k) => k.code))) {
       const got = await b.keepAgents(
         code,
         keep.filter((k) => k.code === code).map(({ pk, from }) => ({ pk, from }))
       )
       if (!got) throw new Error(t("live.account.not.a.device"))
-      keepAgents(code, got.links, got.keep)
+      proofs.push({ code, got })
     }
+    for (const { code, got } of proofs) keepAgents(code, got.links, got.keep)
   }
   for (const id of ids) await b.forgetDevice(id)
   await devices.load()

@@ -6,11 +6,6 @@
   margin-bottom: 0;
 }
 
-.csheet-hash {
-  color: var(--ink-3);
-  font: var(--t-ui) var(--mono);
-}
-
 .csheet-form {
   display: grid;
   gap: 8px;
@@ -39,13 +34,24 @@
   min-width: 0;
 }
 
-@media (hover: hover) {
-  .csheet.is-calm .ctl-row > .ctl-line > .ctl-ctl:not(:has(.is-primary)) > .btn.is-quiet {
-    opacity: 0;
-    transition: opacity var(--fast);
-  }
+.cset-select {
+  position: relative;
+  display: block;
+  width: 11rem;
+}
 
-  .csheet.is-calm .ctl-row:is(:hover, :focus-within) > .ctl-line > .ctl-ctl > .btn.is-quiet {
-    opacity: 1;
-  }
+.cset-select select {
+  appearance: none;
+  width: 100%;
+  padding-right: 32px;
+  cursor: pointer;
+}
+
+.cset-select .icon {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  color: var(--ink-2);
+  transform: translateY(-50%);
+  pointer-events: none;
 }

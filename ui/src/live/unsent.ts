@@ -1,6 +1,8 @@
 import { forgetSeen } from "@kiwi/app/threads.ts"
+import { forgetUnopened } from "@kiwi/channel/unopened.ts"
 import { forgetNews } from "@kiwi/channel/news.ts"
-import { whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
+import { readerLeaving } from "@kiwi/channel/reader.ts"
+import { seatsIn, whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
 
 import { boxesOf, takeUnkept } from "~/chat/box-key"
@@ -144,10 +146,13 @@ function forgetBoxes({ code, identity }: Pick<StoredMember, "code" | "identity">
 whenOut(forgetBoxes)
 whenForgotten((member) => {
   forgetBoxes(member)
-  forgetNews(member.access.roomId)
-  forgetSeen(member.access.roomId)
-  forgetAsides(member.access.roomId)
-  return forgetUnsent(ownerOf(member.access.roomId, member.identity.pk))
+  const { pk } = member.identity
+  if (seatsIn(member.code).every((other) => other === pk)) forgetNews(member.access.roomId)
+  const reader = readerLeaving(member.access.roomId, pk)
+  forgetSeen(reader)
+  forgetUnopened(reader)
+  forgetAsides(reader)
+  return forgetUnsent(ownerOf(member.access.roomId, pk))
 })
 
 function tell(): void {

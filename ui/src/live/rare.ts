@@ -1,8 +1,8 @@
 import { cutText, wholeText } from "@kiwi/core/whole-text.ts"
 import "~/i18n/en/live-later"
 import "~/i18n/en/specs"
+import { ANYONE, type OnScreen, type TaskSend } from "@kiwi/channel/task-actions.ts"
 import {
-  ANYONE,
   approveTask as approving,
   cancelTask as cancelling,
   changeReviewer,
@@ -11,9 +11,7 @@ import {
   endStep as endingStep,
   finishTask as finishing,
   sendBackTask,
-  type OnScreen,
-  type TaskSend,
-} from "@kiwi/channel/task-actions.ts"
+} from "@kiwi/channel/task-sends.ts"
 import { closedDigest } from "@kiwi/channel/task-digest.ts"
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"

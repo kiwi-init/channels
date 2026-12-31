@@ -3,8 +3,9 @@ import { cutText } from "@kiwi/core/whole-text.ts"
 import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
+import { readerOf } from "@kiwi/channel/reader.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { bringBack, canSetAside, deleteUnmade, finishCreating, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { bringBack, canSetAside, deleteUnmade, finishCreating, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, seatsIn, setAside } from "@kiwi/channel/store.ts"
 import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -45,7 +46,7 @@ const rare = () => import("~/live/rare")
 const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
-import { asideIn, keepsApart, writtenAside } from "~/live/aside"
+import { asideIn, writtenAside } from "~/live/aside"
 import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
@@ -126,6 +127,23 @@ async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
 
 const HELD_WAIT_MS = 5_000
 
+const readerIn = (run: Run) => readerOf(run.roomId, run.ch.pk)
+
+function wholeRead(code: string, head = 0): { pk: string; run: () => void } | null {
+  const run = openedRun(code)
+  const member = loadMember(code)
+  const seat = run ? { room: run.roomId, pk: run.ch.pk } : member && { room: member.access.roomId, pk: member.identity.pk }
+  const upTo = Math.max(head, run?.messages.at(-1)?.seq ?? 0)
+  if (!seat || upTo <= 0) return null
+  return {
+    pk: seat.pk,
+    run: () => {
+      markSeenIn(readerOf(seat.room, seat.pk), { [READ_FLOOR]: upTo })
+      if ((loadMember(code)?.identity.pk ?? seat.pk) === seat.pk) markSeenTo(seat.room, upTo)
+    },
+  }
+}
+
 export function makeActions(): Actions {
   return {
     send: async (code, where, text, opts) => {
@@ -167,27 +185,27 @@ export function makeActions(): Actions {
     loadImage: (code, spot) => loadPicture(code, spot),
     discard: (code, seq) => attempt(t("live.actions.remove.failed"), async () => need(code).discard(-seq)),
     takeBack: (code, id) => attempt(t("live.actions.not.taken.back"), () => need(code).takeBack(id)),
-    leaveRoom: (code, room) =>
-      attempt(t("live.actions.leave.room.failed"), async () => {
+    leaveRoom: (code, room, name) =>
+      worked(t("live.actions.leave.room.failed"), async () => {
         await (await manage()).leaveRoom(code, room)
-        announce(t("live.actions.left.room"))
+        announce(t("live.actions.left.room", { room: name }))
       }),
     markRead: (code, where) => {
       const run = openedRun(code)
       if (!run) return
-      const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
+      const last = lastIn(run.messages, run.state, run.me, where, asideIn(run.state, run.messages))
       if (!last) return
-      const split = keepsApart() && !!run.state.lead
-      readPlace(run.roomId, run.state, where, run.me, last, run.messages, split ? writtenAside(run.state, run.messages) : undefined)
-      if (!split && isGeneral(where)) readTogether(run.roomId, last)
+      const split = !!run.state.lead
+      const reader = readerIn(run)
+      readPlace(reader, run.state, where, run.me, last, run.messages, split ? writtenAside(run.state, run.messages) : undefined)
+      if (!split && isGeneral(where)) readTogether(reader, last)
     },
-    markChannelRead: (code, head) => {
-      const run = openedRun(code)
-      const room = run?.roomId ?? loadMember(code)?.access.roomId
-      const upTo = Math.max(head ?? 0, run?.messages.at(-1)?.seq ?? 0)
-      if (!room || upTo <= 0) return
-      markSeenIn(room, { [READ_FLOOR]: upTo })
-      markSeenTo(room, upTo)
+    markChannelRead: (code, head) => wholeRead(code, head)?.run(),
+    channelReadLater: (code, head) => {
+      const read = wholeRead(code, head)
+      return () => {
+        if (read && seatsIn(code).includes(read.pk)) read.run()
+      }
     },
     openDoc: (code, thread, th, on) => link(code).doc(thread, th, on),
     keepDocLines: (code, thread, lines, how) => openedRun(code)?.keepDocLines(thread, lines, how),
@@ -208,7 +226,8 @@ export function makeActions(): Actions {
     docFile: async (code, f) => ((await appCan("fileData")) ? link(code).fileData(f) : null),
     followThread: (code, root, on) => {
       const run = need(code)
-      markSeenIn(run.roomId, { [followKey(root)]: followMark(seenIn(run.roomId)[followKey(root)], run.messages.at(-1)?.seq ?? 0, on) })
+      const reader = readerIn(run)
+      markSeenIn(reader, { [followKey(root)]: followMark(seenIn(reader)[followKey(root)], run.messages.at(-1)?.seq ?? 0, on) })
       announce(t(on ? "live.actions.following" : "live.actions.not.following"))
     },
     react: (code, seq, emoji) =>
@@ -307,11 +326,6 @@ export function makeActions(): Actions {
     setResetWaived: (code, name, waived) => attempt(t("live.actions.not.changed"), async () => (await manage()).setResetWaived(code, name, waived)),
     setLanding: (code, then) => attempt(t("live.actions.landing.not.changed"), async () => (await manage()).setLanding(code, then)),
     renameRoom: (code, id, typed) => worked(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
-    setIcon: (code, file) =>
-      attempt(t("live.actions.icon.not.changed"), async () => {
-        const run = owner(code)
-        await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
-      }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
     startCoordinator: async (code, pick) => {
       const id = crypto.randomUUID()

@@ -76,6 +76,8 @@ import com.kiwiinit.channels.engine.PlaceView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.PickState
+import com.kiwiinit.channels.model.leaveBox
 import com.kiwiinit.channels.model.Buzz
 import com.kiwiinit.channels.model.Filter
 import com.kiwiinit.channels.model.Row as ConversationRow
@@ -114,12 +116,18 @@ fun ConversationScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val resumed by lifecycle.currentStateAsState()
 
+    fun ask(next: AskView?) {
+        if (next?.seq != answering?.seq) model.leaveBox(spot)
+        answering = next
+    }
+
     fun switchTo(next: Spot) {
         if (next == spot) return
         view.buzz(Buzz.Tap)
         previous = spot
         replyTo = null
-        answering = null
+        ask(null)
+        model.leaveBox(spot)
         toLead = !next.general
         spot = next
     }
@@ -136,6 +144,15 @@ fun ConversationScreen(
     LaunchedEffect(spot) {
         model.visit(spot)
         model.open(spot)
+    }
+
+    LaunchedEffect(spot) {
+        if (answering == null && spot !in model.sendingBack) ask(model.refused(spot).firstOrNull()?.answer?.ask)
+    }
+    val picking = model.picks.any { it.spot == spot && it.row == null && it.state != PickState.Failed }
+    val comesBack = if (answering == null && replyTo == null && !composing && !picking && spot !in model.sendingBack) model.refused(spot).firstOrNull() else null
+    LaunchedEffect(comesBack?.id) {
+        comesBack?.answer?.let { ask(it.ask) }
     }
 
     val room = model.shown(spot)
@@ -180,20 +197,20 @@ fun ConversationScreen(
                             needs = shown.needsIn(at.place),
                             composing = composing,
                             reply = { m ->
-                                answering = null
+                                ask(null)
                                 model.sendingBack.remove(spot)
                                 replyTo = m
                                 type()
                             },
-                            answer = { ask ->
+                            answer = { question ->
                                 replyTo = null
                                 model.sendingBack.remove(spot)
-                                answering = ask
+                                ask(question)
                                 type()
                             },
                             sendBack = { review ->
                                 replyTo = null
-                                answering = null
+                                ask(null)
                                 model.startSendBack(spot, review)
                                 type()
                             },
@@ -213,8 +230,13 @@ fun ConversationScreen(
             answering = answering,
             focus = focus,
             clearReply = { replyTo = null },
-            clearAnswer = { answering = null },
+            clearAnswer = { ask(null) },
             modifier = Modifier.onFocusChanged { composing = it.hasFocus },
+            takeUp = { question ->
+                replyTo = null
+                model.sendingBack.remove(spot)
+                ask(question)
+            },
         )
     }
     if (updates) UpdatesSheet(room) { updates = false }

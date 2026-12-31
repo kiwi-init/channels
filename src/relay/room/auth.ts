@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { verifyRequest } from "@kiwi/core/auth.ts";
-import { GONE_WORDS, OPS_PARAM, WS_PROTOCOL, type GoneHow } from "@kiwi/core/protocol.ts";
+import { GONE_WORDS } from "@kiwi/core/gone.ts";
+import { OPS_PARAM, WS_PROTOCOL, type GoneHow } from "@kiwi/core/protocol.ts";
 import { ChannelGone, NotMember, Unauthorized, UpdateRequired } from "../failures.ts";
 import { RoomStore, type RoomDb } from "./db.ts";
 

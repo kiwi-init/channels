@@ -26,7 +26,7 @@ import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/ke
 import { BLANK_ROOM, changeMembers, makeRoom, memberSaves, NEW_ROOM, type NewRoom, newRoomName, newRooms, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
 import { roomField } from "~/v2/unsaved-sections"
 
-type Editing = { kind: "new" } | { kind: "name"; id: string } | { kind: "members"; id: string }
+type Editing = { kind: "new" } | { kind: "name"; id: string } | { kind: "members"; id: string } | { kind: "leave"; id: string }
 
 const escapes = (close: () => void) => (e: KeyboardEvent) => {
   if (e.key !== "Escape" || composing(e)) return
@@ -42,7 +42,7 @@ export function RoomsPage({ channel }: { channel: Channel }) {
   const renamed = unsavedRooms(drafts.useIn(code), rooms)
   const half = unsavedNewRoom(newRooms.useIn(code).get(NEW_ROOM))
   const [asked, setEditing] = useState<Editing | null>(() => (half ? { kind: "new" } : renamed[0] ? { kind: "name", id: renamed[0] } : null))
-  const editing = sets ? asked : null
+  const editing = sets || asked?.kind === "leave" ? asked : null
   const close = () => setEditing(null)
   return (
     <div className="v2-sched">
@@ -64,9 +64,10 @@ export function RoomsPage({ channel }: { channel: Channel }) {
                 room={room}
                 sets={sets}
                 waiting={renamed.includes(room.id)}
-                picking={editing?.kind === "members" && editing.id === room.id}
+                doing={(editing?.kind === "members" || editing?.kind === "leave") && editing.id === room.id ? editing.kind : null}
                 onRename={() => setEditing({ kind: "name", id: room.id })}
                 onPick={() => setEditing({ kind: "members", id: room.id })}
+                onLeave={() => setEditing({ kind: "leave", id: room.id })}
                 onClose={close}
               />
             )}
@@ -82,30 +83,33 @@ function RoomCard({
   room,
   sets,
   waiting,
-  picking,
+  doing,
   onRename,
   onPick,
+  onLeave,
   onClose,
 }: {
   channel: Channel
   room: Room
   sets: boolean
   waiting: boolean
-  picking: boolean
+  doing: "members" | "leave" | null
   onRename: () => void
   onPick: () => void
+  onLeave: () => void
   onClose: () => void
 }) {
   const { app } = useApp()
   const open = useOpenToType()
   const canChange = useAppCan("changeRoom")
+  const canLeave = useAppCan("leaveRoom")
   const roots = roomSelection(channel, room.members ?? [])
   const saving = memberSaves.useIn(channel.code).has(room.id)
   const who = room.members
     ? [t("modals.channel.settings.room.you"), ...roots.map((m) => nickname(channel, m))].join(t("modals.channel.settings.room.list.sep"))
     : t("modals.channel.settings.room.everyone")
   return (
-    <div className={cx("v2-sched-card", picking && "is-form")}>
+    <div className={cx("v2-sched-card", doing && "is-form")}>
       <div className="v2-room-top">
         <span className="v2-room-mark" aria-hidden="true">
           {room.members ? <Icon name="people" size={14} /> : "#"}
@@ -125,8 +129,10 @@ function RoomCard({
           </span>
         )}
       </div>
-      {picking && room.members ? (
+      {doing === "members" && room.members ? (
         <MembersForm channel={channel} room={room} members={room.members} saving={saving} onClose={onClose} />
+      ) : doing === "leave" ? (
+        <LeaveAsk code={channel.code} room={room} alone={!roots.length} onClose={onClose} />
       ) : (
         <div className="v2-sched-foot">
           <span>{who}</span>
@@ -146,6 +152,11 @@ function RoomCard({
             <button type="button" className="v2-rail-act" onClick={() => app.actions.setMute(channel.code, room.id, !room.muted)}>
               {t(room.muted ? "modals.channel.settings.room.unmute" : "modals.channel.settings.room.mute", { room: room.name })}
             </button>
+            {canLeave && room.members && (
+              <button type="button" className="v2-rail-act" aria-label={t("modals.channel.settings.room.leave.named", { room: room.name })} disabled={saving} onClick={onLeave}>
+                {t("modals.channel.settings.room.leave")}
+              </button>
+            )}
           </span>
         </div>
       )}
@@ -247,6 +258,36 @@ function MembersForm({ channel, room, members, saving, onClose }: { channel: Cha
         </button>
       </div>
     </form>
+  )
+}
+
+function LeaveAsk({ code, room, alone, onClose }: { code: string; room: Room; alone: boolean; onClose: () => void }) {
+  const { app, go } = useApp()
+  const here = useStillHere()
+  const [busy, setBusy] = useState(false)
+  const question = t("modals.channel.settings.room.leave.ask", { room: room.name })
+  const leave = async () => {
+    setBusy(true)
+    const ok = await app.actions.leaveRoom(code, room.id, room.name)
+    if (ok) go({ to: "left", channel: code, where: { kind: "room", room: room.id } })
+    if (!here.current) return
+    if (ok) onClose()
+    else setBusy(false)
+  }
+  return (
+    <div role="alertdialog" aria-label={question} className="v2-room-members" onKeyDown={escapes(onClose)}>
+      <p className="v2-room-hint">
+        {question} {t(alone ? "modals.channel.settings.room.leave.alone" : "modals.channel.settings.room.leave.back")}
+      </p>
+      <div className="v2-sched-acts">
+        <button type="button" className="v2-rail-act" autoFocus disabled={busy} onClick={onClose}>
+          {t("modals.channel.settings.cancel")}
+        </button>
+        <button type="button" className="v2-sched-danger" disabled={busy} onClick={() => void leave()}>
+          {t("modals.channel.settings.room.leave")}
+        </button>
+      </div>
+    </div>
   )
 }
 

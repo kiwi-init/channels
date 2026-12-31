@@ -1,9 +1,18 @@
 import type { ChannelLink } from "./channel-ops.ts";
 import { drain } from "./github-queue.ts";
 import { headRetired, headsToRetire, issuesToPost, linksToPost, setCheckedUpTo, stepPosted, stepsToPost, tasksToClose } from "./review-checks.ts";
-import { closeFromGithub, onScreen, type TaskSend } from "./task-actions.ts";
+import { onScreen, toOwner, type OnScreen, type TaskSend } from "./task-actions.ts";
 import { artifactWords, type StepObservation } from "@kiwi/core/state/landing-steps.ts";
-import { landerOf, taskId, type ChannelState } from "@kiwi/core/state.ts";
+import { landerOf, taskId, type ChannelState, type Frozen, type Task } from "@kiwi/core/state.ts";
+import { currentStep } from "@kiwi/core/steps.ts";
+
+export function closeFromGithub(t: Frozen<Task>, c: { cancelled: boolean; note: string }, on: OnScreen | undefined): TaskSend {
+  const state = c.cancelled ? "cancelled" : currentStep(t) ? "landing" : "done";
+  return {
+    body: `${taskId(t.id)} ${state === "landing" ? "landing" : c.cancelled ? "cancelled" : "done"}: ${c.note}`,
+    opts: { kind: "event", ev: { op: "task.update", task: t.id, state, note: c.note, ...on }, ...toOwner(t) },
+  };
+}
 
 export function seeStep(o: StepObservation): TaskSend {
   const to = [...new Set([landerOf(o.task), o.task.owner, o.step.by].filter((n): n is string => !!n))];

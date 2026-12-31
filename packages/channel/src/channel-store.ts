@@ -12,6 +12,8 @@ import { fold, nextExpiry, type ChannelState, type FoldBase, type GuardFloor, ty
 import type { Folded } from "@kiwi/core/state/fold-on.ts";
 import { errorOf, linkOf, watches, type ChannelLink, type FollowEvent } from "./channel-ops.ts";
 import type { Reach } from "./history-fill.ts";
+import { readerOf } from "./reader.ts";
+import { noteOpened, noteUnopened } from "./unopened.ts";
 import { planCached, reopenCached, readKept, rememberKept, rememberRow, rememberRows } from "./history.ts";
 import { markOnce } from "./marks.ts";
 import { ICON_LIVE } from "./icon-event.ts";
@@ -26,7 +28,7 @@ import { forgetChannel, keptWhenLost, loadMember, renameChannel, type StoredMemb
 import { asleepNames, hear, onlineByName, sharedOnline, type Online } from "./online.ts";
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts";
 import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
-import { trimmed } from "./trim.ts";
+import { newestFailed, trimmed } from "./trim.ts";
 import { foldRoster } from "./fold-roster.ts";
 import { addedDocLines, asKept, toKept, withDocLines, type DocLine, type DocLines } from "./kept.ts";
 import { handOver, onceEach, openChannel, warmUp } from "./open.ts";
@@ -174,6 +176,7 @@ export class ChannelStore {
   private readonly back = signal<Message[]>([]);
   private readonly shown: ReadonlySignal<Message[]>;
   private readonly unread: Signal<number[]>;
+  private failed: Set<number>;
   private readonly roster: Signal<Member[]>;
   private readonly rosterIn = signal(false);
   private readonly rosterDue: ReadonlySignal<boolean>;
@@ -253,6 +256,7 @@ export class ChannelStore {
       return back.length ? [...back, ...messages] : messages;
     });
     this.unread = signal(was?.unread ?? []);
+    this.failed = new Set(was?.failed);
     this.roster = signal(was?.roster ?? []);
     this.marks = signal(was?.marks ?? new Map());
     this.requests = signal(was?.requests ?? []);
@@ -563,6 +567,7 @@ export class ChannelStore {
         messages,
         reach: this.reach.value,
         unread: this.unread.value,
+        failed: [...this.failed],
         roster,
         requests: this.requests.value,
         marks: this.marks.value,
@@ -740,9 +745,15 @@ export class ChannelStore {
       answeredAt = Date.now();
       void ch.presence({ client: "app" }).catch(() => {});
     };
+    const opened = (messages: readonly Message[]) =>
+      noteOpened(
+        readerOf(ch.roomId, ch.pk),
+        messages.map((m) => m.seq),
+      );
     const landUnopened = () => {
       if (!unopened.length) return;
       this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
+      noteUnopened(readerOf(ch.roomId, ch.pk), unopened);
       unopened = [];
     };
     const landed = () =>
@@ -761,6 +772,7 @@ export class ChannelStore {
             this.messages.peek(),
             batched.map((b) => holdImages(b.message)),
           );
+          opened(batched.map((b) => b.message));
           landUnopened();
         });
         landed();
@@ -813,9 +825,11 @@ export class ChannelStore {
           beat ??= setInterval(here, APP_BEACON_MS);
           return;
         case "Message":
+          this.failed.delete(ev.message.seq);
           return enqueue(ev.message, ev.row);
         case "Unread":
           unopened.push(ev.seq);
+          if (ev.failed) this.failed = newestFailed([...this.failed, ev.seq], this.base.peek());
           if (!pending.length) landUnopened();
           if (ev.row)
             void rememberRow(ch.roomId, ch.pk, ev.row).then(
@@ -871,7 +885,11 @@ export class ChannelStore {
       rotate: () => (ch.isOwner ? ch.rotateIfDue().catch((err: unknown) => (this.onGone(err), false)) : Promise.resolve(false)),
       cache: () =>
         reopenCached(ch.roomId, ch.pk, ch.reopenRows, REACH)
-          .then((opened) => (markOnce("kiwi:cache-open"), opened))
+          .then((cache) => {
+            markOnce("kiwi:cache-open");
+            this.failed = newestFailed([...this.failed, ...cache.opened.flatMap((m) => ("unread" in m && m.failed ? [m.seq] : []))], this.base.peek());
+            return cache;
+          })
           .catch(() => null),
       plan: (opened, head) => planCached(ch.roomId, ch.pk, opened, head, REACH).catch(() => null),
       snapshot: () => ch.snapshot(),
@@ -900,11 +918,13 @@ export class ChannelStore {
           if (cached?.unread.length) {
             const seen = cached.unread;
             for (const seq of seen) earlyUnread.add(seq);
+            noteUnopened(readerOf(ch.roomId, ch.pk), seen);
             this.unread.value = [...new Set([...this.unread.peek(), ...seen])].slice(-REACH);
           }
           if (cached?.messages.length) {
             const shown = holdAll(cached.messages);
             for (const m of shown) early.add(m.seq);
+            opened(shown);
             this.messages.value = merged(this.messages.peek(), shown);
           }
           this.ready.value = true;
@@ -916,6 +936,7 @@ export class ChannelStore {
         batch(() => {
           if (cached?.unread.length || earlyUnread.size) {
             const seen = cached?.unread ?? [];
+            noteUnopened(readerOf(ch.roomId, ch.pk), seen);
             this.unread.value = handOver(
               this.unread.peek().map((seq) => ({ seq })),
               earlyUnread,
@@ -927,6 +948,7 @@ export class ChannelStore {
           if (cached?.messages.length || early.size) {
             const kept = holdAll(cached?.messages ?? []);
             this.messages.value = handOver(this.messages.peek(), early, kept);
+            opened(kept);
             if (kept.some((m) => m.kind === "event" && m.ev?.op === "card")) noteAgentWorked();
           }
           if (base || earlyBase) this.base.value = base;
@@ -981,11 +1003,12 @@ export class ChannelStore {
   private trim(): void {
     if (!this.start.peek()) return;
     const messages = this.messages.peek();
-    const next = trimmed(messages, this.rosterForFold.peek(), Date.now(), this.roomsFloor.peek(), this.guardFloor.peek(), this.base.peek(), this.keep);
+    const next = trimmed(messages, this.rosterForFold.peek(), Date.now(), this.roomsFloor.peek(), this.guardFloor.peek(), this.base.peek(), this.keep, undefined, this.failed);
     if (!next) return;
     const lean = leanNow();
     if (!lean) return void leanLoaded().then(() => this.trim());
     const out = messages.filter((m) => m.seq <= next.n);
+    this.failed = newestFailed(this.failed, next);
     batch(() => {
       this.base.value = next;
       this.messages.value = messages.filter((m) => m.seq > next.n);

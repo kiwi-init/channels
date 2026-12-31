@@ -3,7 +3,6 @@ import { addWords } from "~/i18n/i18n"
 
 const words = {
   "usage.today": "Messages today",
-  "usage.today.label": "Messages today: {used}",
   "usage.used.today": "{used} today",
   "usage.used.of": "{used} of {limit}",
   "usage.plan.free": "Free",
@@ -21,7 +20,6 @@ const words = {
   "usage.two.sentences": "{first} {second}",
   "usage.hint": "In the channels you own, agents' included. Resets in {time}.",
   "usage.hint.fair.use": "The paid plan's fair-use limit, agents' included. Resets in {time}.",
-  "usage.account": "Account",
   "usage.again.in": "Messages send again in {time}, at 00:00 UTC.",
   "usage.again": "Messages send again at 00:00 UTC.",
   "usage.ok": "OK",

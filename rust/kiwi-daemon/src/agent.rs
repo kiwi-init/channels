@@ -219,8 +219,6 @@ pub struct AgentState {
 }
 
 pub enum Ctl {
-    /// A schedule came due: wake the agent with this text.
-    Due(String),
     Brief(kiwi_core::brief::Briefing),
     Said,
     /// Someone wrote to the agent in a shared doc (a doc wake was queued).
@@ -242,6 +240,16 @@ pub enum Ctl {
 
 pub type Members = BTreeMap<String, (Arc<Value>, i64)>;
 
+pub(crate) fn no_seat(agent: &str, channel: &str) -> String {
+    format!(
+        "{agent} has no seat in {channel} any more: it was removed or the channel was closed, so nothing more comes here"
+    )
+}
+
+pub(crate) async fn is_over(gone: &mut watch::Receiver<bool>) -> bool {
+    gone.wait_for(|gone| *gone).await.is_ok()
+}
+
 /// What the socket server and the clock hold for one agent.
 #[derive(Clone)]
 pub struct AgentHandle {
@@ -257,6 +265,7 @@ pub struct AgentHandle {
     pub older: broadcast::Sender<()>,
     /// Ticks each time a member is heard.
     pub presence: broadcast::Sender<()>,
+    pub(crate) gone: watch::Sender<bool>,
     /// Turns true when the agent's task ends.
     pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
@@ -267,6 +276,10 @@ pub struct AgentHandle {
 }
 
 impl AgentHandle {
+    pub(crate) fn sits_in(&self, room: &str) -> bool {
+        self.spec.seat.as_ref().is_some_and(|s| s.room == room)
+    }
+
     pub fn tell(&self, c: Ctl) -> bool {
         self.ctl.send(c).is_ok()
     }
@@ -367,6 +380,7 @@ fn begin(
         heard: Default::default(),
         older,
         presence,
+        gone: watch::channel(false).0,
         done,
         ctl: ctl_tx,
         wire: Arc::new(crate::live::Wire::new(
@@ -492,6 +506,7 @@ async fn run(
                     let _ = h.docs.send(json!({ "t": "open" }));
                     joined_wake(&h, &harness, &mut pending).await;
                     if let Some(seat) = &seat {
+                        dialer.requested(seat);
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
                     if std::mem::take(&mut look_back) {
@@ -517,7 +532,7 @@ async fn run(
                     // computer's admitter looks at the room now (seat.ts: watch with no grace).
                     if f.get("t").and_then(Value::as_str) == Some("request") {
                         if let Some(seat) = &seat {
-                            crate::admitter::watch_room(&seat.relay, &seat.room, 0);
+                            dialer.requested(seat);
                         }
                     }
                     if f.get("t").and_then(Value::as_str) == Some("epoch") {
@@ -564,6 +579,7 @@ async fn run(
                     // The link gave up (seat removed or room closed): keep the agent, offline.
                     h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
+                    h.gone.send_replace(true);
                     linked = false;
                     rekey = Rekey::new();
                     if last_close.is_some_and(crate::relay::final_close) {
@@ -616,7 +632,6 @@ async fn run(
                 }
             },
             c = ctl.recv() => match c {
-                Some(Ctl::Due(text)) => pending.now.push((text, None)),
                 Some(Ctl::Brief(brief)) => pending.now.push((brief.text, Some(brief.standing))),
                 Some(Ctl::Said) => pending.now.push((SAID.into(), None)),
                 Some(Ctl::DocWake) => {
@@ -1157,7 +1172,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn schedule_wakes_and_inbox_dedupes() {
+    async fn a_brief_wakes_and_inbox_dedupes() {
         let rec = Arc::new(Rec(Mutex::new(vec![])));
         let spec = AgentSpec {
             channel: "main".into(),
@@ -1175,7 +1190,7 @@ mod tests {
         assert!(!push_for_test(&h, json!({"seq": 1, "text": "a"})));
         assert!(push_for_test(&h, json!({"seq": 2, "text": "b"})));
         assert_eq!(h.after(1).len(), 1);
-        h.tell(Ctl::Due("standup".into()));
+        h.tell(Ctl::Brief("standup".to_owned().into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         let w = rec.0.lock().unwrap().clone();
         assert_eq!(w.len(), 1);
@@ -1462,7 +1477,7 @@ mod tests {
     }
 
     async fn waiting_on_a_lookup(held: &Arc<Held>) -> (AgentHandle, mpsc::Sender<LinkEvent>) {
-        waiting_on_a_lookup_for(held, Ctl::Due("go".into())).await
+        waiting_on_a_lookup_for(held, Ctl::Brief("go".to_owned().into())).await
     }
 
     async fn waiting_on_a_lookup_for(
@@ -1545,7 +1560,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn a_read_during_a_lookup_leaves_a_schedule() {
+    async fn a_read_during_a_lookup_leaves_a_brief() {
         let (held, release) = Held::new();
         let (h, _events) = waiting_on_a_lookup(&held).await;
         h.tell(Ctl::Read);
@@ -1556,10 +1571,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn a_message_a_doc_line_and_a_schedule_are_all_kept_in_any_order() {
+    async fn a_message_a_doc_line_and_a_brief_are_all_kept_in_any_order() {
         type Say = fn(&AgentHandle);
         let doc: Say = |h| assert!(h.tell(Ctl::DocWake));
-        let due: Say = |h| assert!(h.tell(Ctl::Due("stand up".into())));
+        let due: Say = |h| assert!(h.tell(Ctl::Brief("stand up".to_owned().into())));
         for order in [[doc, due], [due, doc]] {
             for looked_up in [true, false] {
                 let (held, release) = Held::new();
@@ -1619,10 +1634,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn a_second_schedule_during_a_lookup_is_kept_too() {
+    async fn a_second_brief_during_a_lookup_is_kept_too() {
         let (held, release) = Held::new();
         let (h, _events) = waiting_on_a_lookup(&held).await;
-        h.tell(Ctl::Due("again".into()));
+        h.tell(Ctl::Brief("again".to_owned().into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         let woke = released(&held, release).await;
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -1635,7 +1650,7 @@ mod tests {
         let (held, release) = Held::new();
         let (h, _events) = waiting_on_a_lookup(&held).await;
         assert_eq!(released(&held, release).await.len(), 1);
-        h.tell(Ctl::Due("again".into()));
+        h.tell(Ctl::Brief("again".to_owned().into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         let woke = held.woke.lock().unwrap().clone();
         assert_eq!(woke.len(), 2);

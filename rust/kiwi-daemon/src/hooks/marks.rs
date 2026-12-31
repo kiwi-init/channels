@@ -39,7 +39,7 @@ fn write(path: &Path, text: &str) -> bool {
         let _ = b.create(dir);
     }
     let _writing = super::prune::writing();
-    std::fs::write(path, text).is_ok()
+    crate::paths::write_note(path, text.as_bytes()).is_ok()
 }
 
 /// The seat's marks in one session.

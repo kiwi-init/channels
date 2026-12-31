@@ -45,6 +45,18 @@ describe("fetches from the desktop's main process have a time limit (T1765)", ()
     }
   });
 
+  test("a request that runs out of time says so in plain words", async () => {
+    const real = AbortSignal.timeout;
+    AbortSignal.timeout = () => real.call(AbortSignal, 50);
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+    try {
+      await expect(timedFetch(server.url)).rejects.toThrow("no answer within 15 seconds");
+    } finally {
+      AbortSignal.timeout = real;
+      await server.stop(true);
+    }
+  });
+
   test("the GitHub calls each carry one: the relay's config, the repo list, the avatar", async () => {
     const b = blackHole();
     void tokenForRelay(RELAY, { token: "t", relay: RELAY, clientId: "c" }, b.hung);

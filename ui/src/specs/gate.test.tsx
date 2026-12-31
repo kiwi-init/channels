@@ -5,8 +5,6 @@ import type { Channel, Person, Spec } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { SpecCard, SpecNeedCard } from "~/specs/card"
 import { SpecPage } from "~/specs/page"
-import { specsText } from "~/specs/view"
-import { maker } from "~/panes/page"
 import { wrote } from "~/words"
 
 const NOW = 1_800_000_000_000
@@ -76,8 +74,6 @@ const card = (spec: Spec): string => {
   )
 }
 
-const list = (spec: Spec): string => specsText(channelOf(spec), { shown: "open", pages: 1, on: null, now: NOW }, { show: () => {}, page: () => {}, make: () => {} }, maker("t")).replace(/\\(.)/g, "$1")
-
 describe("the request's words", () => {
   const ready = { ready: { by: "atlas", at: NOW, v: 14 } }
   const need = (spec: Spec): string =>
@@ -118,8 +114,6 @@ describe("a draft asks for approval only once it's marked ready (#2489)", () => 
     expect(html).toContain('<button type="button" class="btn">Approve</button>')
     expect(html).not.toContain("is-primary")
     expect(html).not.toContain("Approve it and agents start on it.")
-    expect(list(draft())).toContain("## [Drafts]")
-    expect(list(draft())).not.toContain("Needs you")
     expect(card(draft())).toContain("not marked ready yet")
     expect(card(draft())).not.toContain("waits for your approval")
   })
@@ -132,7 +126,6 @@ describe("a draft asks for approval only once it's marked ready (#2489)", () => 
     expect(html).toContain("1 free now")
     expect(html).toContain('class="btn is-primary"')
     expect(html).toContain("Ask for changes")
-    expect(list(ready)).toContain("## [Needs you]")
     expect(card(ready)).toContain("waits for your approval")
   })
 

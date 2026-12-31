@@ -41,7 +41,7 @@
   font: var(--t-stamp) var(--ui);
 }
 
-.blk-line .msg-name {
+.thread-doc .blk-line .msg-name {
   min-width: var(--slot);
   margin-block: calc((var(--slot) - 1lh) / -2);
   padding-block: calc((var(--slot) - 1lh) / 2);
@@ -51,7 +51,7 @@
   text-align: left;
 }
 
-.blk-line .msg-name:hover {
+.thread-doc .blk-line .msg-name:hover {
   color: var(--ink-2);
 }
 
@@ -210,12 +210,6 @@
 
 .doc-mention {
   color: var(--accent);
-}
-
-.thread-doc .doc-suggest {
-  bottom: auto;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
 }
 
 .doc-image {

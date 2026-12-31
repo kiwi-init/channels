@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { isRasterMime, type ImageAttachment, type Message as Wire } from "@kiwi/core/protocol.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
-import type { Image as Picture, ImageSpot } from "~/model"
 import type { Pictures } from "~/live/map"
+import { keepPictureSize, pictureSize } from "~/live/picture-sizes"
+import type { Image as Picture, ImageSpot, PictureSize } from "~/model"
 
 const RETRIES = 3
 const RETRY_MS = 5_000
@@ -22,12 +23,14 @@ async function picture(ch: ChannelLink, img: ImageAttachment, id: string): Promi
   if (!data) return null
   const url = `data:${img.mime};base64,${data}`
   const { width, height } = await import("~/chat/image-button").then((m) => m.warmFeed(id, url))
+  keepPictureSize(id, { width, height })
   return { url, width, height, alt: img.name, id }
 }
 
-export function spotOf(entry: Entry | undefined, spot: string, alt: string): Picture | ImageSpot {
+export function spotOf(entry: Entry | undefined, spot: string, alt: string, size?: PictureSize): Picture | ImageSpot {
   if (entry?.state === "ready") return entry.picture
-  return { spot, alt, state: entry?.state === "failed" ? "failed" : entry?.state === "gone" ? "gone" : "waiting" }
+  if (entry?.state === "failed" || entry?.state === "gone") return { spot, alt, state: entry.state }
+  return { spot, alt, state: "waiting", ...(size ? { size } : {}) }
 }
 
 const shown = (entry: Entry | undefined): string => (entry?.state === "ready" ? "ready" : entry?.state === "failed" ? "failed" : entry?.state === "gone" ? "gone" : "waiting")
@@ -83,5 +86,8 @@ export function usePictures(code: string, ch: ChannelLink, messages: readonly Wi
     }
   }, [code, load])
 
-  return useMemo(() => ({ version, get: (seq: number, i: number, alt: string) => spotOf(cache.current.get(`${seq}:${i}`), `${seq}:${i}`, alt) }), [version])
+  return useMemo(
+    () => ({ version, get: (seq: number, i: number, alt: string, id?: string) => spotOf(cache.current.get(`${seq}:${i}`), `${seq}:${i}`, alt, pictureSize(id ?? `${code}:${seq}:${i}`)) }),
+    [code, version]
+  )
 }

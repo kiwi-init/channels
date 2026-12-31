@@ -136,6 +136,10 @@ pub fn open(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<Value> {
 }
 
 pub fn open_sent(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<Sent> {
+    Sent::parse(&open_text(key, room_id, iv, ct)?)
+}
+
+pub fn open_text(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<String> {
     let bytes = decrypt(
         key,
         &from_b64url(iv)?,
@@ -143,9 +147,9 @@ pub fn open_sent(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<Sent> {
         room_id.as_bytes(),
     )?;
     if bytes.first() != Some(&PACKED) {
-        return Sent::from_bytes(&bytes);
+        return Some(text(&bytes));
     }
-    Sent::from_bytes(&inflate(&bytes[1..])?)
+    Some(text(&inflate(&bytes[1..])?))
 }
 
 /// `sealBytes`: raw bytes under a channel key with the given AD.

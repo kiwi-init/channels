@@ -158,12 +158,12 @@ export function runStart(g: Frozen<GithubState>, id: string, since: number): Fro
   return first;
 }
 
-function behind(i: GithubNote, was: Frozen<GithubCheck>): boolean {
+export function behind(i: GithubNote, was: Frozen<GithubCheck>): boolean {
   const order = i.run && was.run ? i.run - was.run || (i.attempt ?? 1) - (was.attempt ?? 1) : 0;
   return order < 0 || (order === 0 && !!was.conclusion && !i.conclusion);
 }
 
-const older = (i: GithubNote, was: { happened?: number } | undefined): boolean => i.happened !== undefined && was?.happened !== undefined && i.happened < was.happened;
+export const older = (i: GithubNote, was: { happened?: number } | undefined): boolean => i.happened !== undefined && was?.happened !== undefined && i.happened < was.happened;
 
 const MAX_ATTEMPTS = 8;
 
@@ -189,9 +189,9 @@ export function succeededBy(check: Frozen<GithubCheck>, run: number, x: number):
   return current?.run === run && current.conclusion === "success" && current.completed !== undefined && current.completed <= x;
 }
 
-const stalePr = (i: GithubNote, was: GithubPr | undefined): boolean => (was?.state === "merged" && !i.merged) || older(i, was);
+export const stalePr = (i: GithubNote, was: GithubPr | undefined): boolean => (was?.state === "merged" && !i.merged) || older(i, was);
 
-const reopensMerged = (g: Frozen<GithubState>, i: GithubNote, key: string): boolean => !i.merged && !!g.mergedBefore?.has(key);
+export const reopensMerged = (g: Frozen<GithubState>, i: GithubNote, key: string): boolean => !i.merged && !!g.mergedBefore?.has(key);
 
 export function applyGithub(g: GithubState, items: readonly GithubNote[], seq: number): void {
   for (const i of items) {
@@ -272,28 +272,6 @@ export function applyGithub(g: GithubState, items: readonly GithubNote[], seq: n
           g.prs.set(key, { ...pr, sha: i.sha, at: i.at, ...(i.happened !== undefined ? { happened: i.happened } : {}) });
     }
   }
-}
-
-export function githubNews(g: Frozen<GithubState>, notes: readonly GithubNote[]): GithubNote[] {
-  return notes.filter((i) => {
-    if (i.event === "pull_request" && i.number) {
-      const key = prKey(i.repo, i.number);
-      const was = g.prs.get(key);
-      if (stalePr(i, was) || reopensMerged(g, i, key)) return false;
-      const state = i.merged ? "merged" : i.state === "closed" ? "closed" : "open";
-      return !was || was.state !== state || (!!i.title && was.title !== i.title) || (state === "open" && !!i.sha && was.sha !== i.sha);
-    }
-    if (i.event === "issues" && i.number) {
-      const was = g.issues.get(prKey(i.repo, i.number));
-      if (older(i, was)) return false;
-      return !was || was.state !== (i.state === "closed" ? "closed" : "open") || (!!i.title && was.title !== i.title);
-    }
-    if ((i.event === "check_run" || i.event === "workflow_run") && i.sha && i.name) {
-      const was = g.checks.get(shaKey(i.repo, i.sha))?.get(i.name);
-      return !was || (!behind(i, was) && (was.status !== i.status || was.conclusion !== i.conclusion));
-    }
-    return false;
-  });
 }
 
 export const repoKey = (repo: string): string => repo.toLowerCase();

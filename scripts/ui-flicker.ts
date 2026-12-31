@@ -255,28 +255,27 @@ type Flow = { name: string; shot: string; run: (page: Page) => Promise<void> };
 const FLOWS: Flow[] = [
   { name: "cold open", shot: "channel", run: async () => {} },
   {
-    name: "channel tabs",
+    name: "channels",
     shot: "channel",
     run: async (page) => {
-      await clickAll(page, ".rail .tile", (t) => `tab ${t}`);
-      await step(page, "back to the first tab", () => click(page, ".rail .tile"));
+      await clickAll(page, ".v2-side-item .v2-side-row", (t) => `channel ${t}`);
+      await step(page, "back to the first channel", () => click(page, ".v2-side-item .v2-side-row"));
     },
   },
-  { name: "sidebar views", shot: "channel", run: (page) => clickAll(page, ".side-views .side-row", (t) => `view ${t}`) },
+  { name: "pages", shot: "channel", run: (page) => clickAll(page, ".v2-rail-top .v2-rail-row", (t) => `page ${t}`) },
   {
-    name: "rooms and people",
+    name: "agents and people",
     shot: "channel",
     run: async (page) => {
-      await clickAll(page, '.side section[aria-label="Rooms"] .side-row', (t) => `room ${t}`);
-      await clickAll(page, '.side section[aria-label="People"] .side-row', (t) => `person ${t}`, 6);
-      await clickAll(page, '.side section[aria-label="Agents"] .side-row', (t) => `agent ${t}`, 6);
+      await clickAll(page, ".v2-agent-open", (t) => `agent ${t}`, 6);
+      await clickAll(page, ".v2-person .v2-rail-row", (t) => `person ${t}`, 6);
     },
   },
   {
     name: "thread",
-    shot: "channel",
+    shot: "room-threads",
     run: async (page) => {
-      await step(page, "open a thread", () => click(page, ".main .msg-thread"));
+      await step(page, "open a thread", () => click(page, "main .msg-thread"));
       await step(page, "close it", () => page.keyboard.press("Escape"));
     },
   },
@@ -284,7 +283,7 @@ const FLOWS: Flow[] = [
     name: "type and send",
     shot: "channel",
     run: async (page) => {
-      await step(page, "focus the composer", () => click(page, ".main .composer textarea"));
+      await step(page, "focus the composer", () => click(page, "main .composer textarea"));
       await step(page, "type", () => page.keyboard.type("Checking how the feed takes a new message", { delay: 30 }));
       await step(page, "send", () => page.keyboard.press("Enter"), 2000);
     },
@@ -304,20 +303,20 @@ const FLOWS: Flow[] = [
   },
   {
     name: "settings",
-    shot: "channel",
+    shot: "channel-settings",
     run: async (page) => {
-      await step(page, "open settings", () => click(page, ".rail-gear"));
-      await clickAll(page, ".side .side-row", (t) => `settings ${t}`, 10);
-      await step(page, "back to the channel", () => click(page, ".rail .tile"));
+      const sections = page.locator(".v2-sheet-side .v2-sheet-row:not(.v2-sheet-foot)");
+      for (const name of await sections.allInnerTexts()) await step(page, `settings ${name.trim()}`, () => sections.filter({ hasText: name.trim() }).first().click({ timeout: STEP_MS }));
+      await step(page, "back to the channel", () => page.keyboard.press("Escape"));
     },
   },
   {
     name: "menus",
     shot: "channel",
     run: async (page) => {
-      await step(page, "right-click a message", () => click(page, ".main article.msg", { button: "right", last: true }));
+      await step(page, "right-click a message", () => click(page, "main article.msg", { button: "right", last: true }));
       await step(page, "Escape", () => page.keyboard.press("Escape"));
-      await step(page, "right-click a room", () => click(page, '.side section[aria-label="Rooms"] .side-row', { button: "right", nth: 1 }));
+      await step(page, "right-click a channel", () => click(page, ".v2-side-item .v2-side-row", { button: "right", nth: 1 }));
       await step(page, "Escape", () => page.keyboard.press("Escape"));
     },
   },
@@ -325,21 +324,12 @@ const FLOWS: Flow[] = [
   { name: "tasks", shot: "task-working", run: async () => {} },
   { name: "specs", shot: "specs-general", run: async () => {} },
   {
-    name: "specs list",
+    name: "board",
     shot: "specs",
     run: async (page) => {
-      const list = page.locator(".page.is-specs, .specs-list").first();
-      const fold = list.locator(".pg-unfold[aria-expanded], .spec-fold[aria-expanded]").first();
-      const button = (name: string | RegExp) => list.getByRole("button", { name }).first();
-      await step(page, "fold a spec's tasks", () => fold.click({ timeout: STEP_MS }));
-      await step(page, "unfold them", () => fold.click({ timeout: STEP_MS }));
-      await step(page, "show more tasks", () => button(/^Show \d+ more$/).click({ timeout: STEP_MS }));
-      await step(page, "show fewer", () => button("Show fewer").click({ timeout: STEP_MS }));
-      await step(page, "done specs", () => button(/^Done/).click({ timeout: STEP_MS }));
-      await step(page, "open specs", () => button(/^Open/).click({ timeout: STEP_MS }));
-      await step(page, "open a task", () => list.locator('a.pg-main[href^="kiwi-task:"], .board-row').first().click({ timeout: STEP_MS }));
-      await step(page, "close it", () => page.keyboard.press("Escape"));
-      await step(page, "open a spec", () => list.locator('a.pg-main[href^="kiwi-page:spec:"], .spec-row').first().click({ timeout: STEP_MS }));
+      await step(page, "show more", () => click(page, '.v2-board-more[aria-expanded="false"]'));
+      await step(page, "show fewer", () => click(page, '.v2-board-more[aria-expanded="true"]'));
+      await step(page, "open a spec", () => click(page, ".v2-spec-line"));
     },
   },
   { name: "needs you", shot: "needs-panel", run: async () => {} },
@@ -358,7 +348,7 @@ try {
     await page.addInitScript(recorder);
     try {
       await page.goto(`${base}?shot=${flow.shot}&theme=dark${live ? "" : "&frozen"}`);
-      await page.waitForSelector(".side, .main, dialog[open]", { state: "attached", timeout: 15000 }).catch(() => skipped.push(`${flow.name}: no .side, .main or dialog after 15 s`));
+      await page.waitForSelector("main .feed-list, main.v2-page, dialog[open]", { state: "attached", timeout: 15000 }).catch(() => skipped.push(`${flow.name}: no feed, page or dialog after 15 s`));
       await settle(page, 1500);
       const before = skipped.length;
       await flow.run(page);

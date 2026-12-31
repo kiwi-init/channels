@@ -300,10 +300,7 @@ impl LateFacts {
             Err(_) => return None,
         };
         let me = state.members.get(&self.seat.name)?;
-        let ended = state
-            .facts
-            .contains_key(&format!("ended.{}", self.seat.name));
-        if ended
+        if kiwi_core::finished::is_ended(&state, &self.seat.name)
             || !me.active
             || me.pk != self.seat.pk
             || kiwi_core::state::people::is_person(me)
@@ -663,21 +660,26 @@ mod tests {
 
     impl Scene {
         async fn new(may_post: bool) -> Scene {
+            Scene::joined(1, may_post).await
+        }
+
+        async fn joined(at: i64, may_post: bool) -> Scene {
             use crate::session::state::tests::{record, relay_with};
             let [ash, wren] = ["ash", "wren"].map(Identity::generate);
             let key = kiwi_proto::crypto::new_channel_key();
             let mut row = record(&ash, &key, &wren);
+            let mut rec = serde_json::json!({
+                "room": "ROOM", "member": wren.pk, "mxpk": wren.xpk, "name": "wren",
+                "kind": "agent", "at": at
+            });
             if !may_post {
-                let muted = serde_json::json!({
-                    "room": "ROOM", "member": wren.pk, "mxpk": wren.xpk, "name": "wren",
-                    "kind": "agent", "at": 1, "scopes": []
-                });
-                let signed = ash.sign(muted.as_object().unwrap()).unwrap();
-                let ad = kiwi_core::member_record::record_ad("ROOM");
-                let text = Value::Object(signed).to_string();
-                row["rec"] =
-                    serde_json::json!(kiwi_proto::crypto::seal_with(&key, &text, &ad).unwrap());
+                rec["scopes"] = serde_json::json!([]);
             }
+            let signed = ash.sign(rec.as_object().unwrap()).unwrap();
+            let ad = kiwi_core::member_record::record_ad("ROOM");
+            let text = Value::Object(signed).to_string();
+            row["rec"] =
+                serde_json::json!(kiwi_proto::crypto::seal_with(&key, &text, &ad).unwrap());
             let members = serde_json::json!([record(&ash, &key, &ash), row]);
             let (url, _) = relay_with(vec![], members).await;
             let home = tempfile::tempdir().unwrap();
@@ -933,6 +935,19 @@ mod tests {
         let late = muted.late().await;
         assert_eq!(muted.fill(&late).await, Filled::NothingToAdd);
         assert!(muted.shown().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn late_facts_reach_an_agent_that_joined_after_one_of_its_name_ended() {
+        let later = crate::store::now_ms() + 60_000;
+        let scene = Scene::joined(later, true).await;
+        let fact = serde_json::json!({ "op": "fact.set", "key": "ended.wren", "value": "done" });
+        scene.say(fact).await;
+        let late = scene.late().await;
+        assert_eq!(scene.fill(&late).await, Filled::Sent);
+        let now = scene.shown().await.unwrap();
+        assert_eq!(now.memory.as_deref(), Some("32 GB"));
+        scene.d.shared.stop();
     }
 
     #[tokio::test]

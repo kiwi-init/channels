@@ -17,7 +17,6 @@ import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
 import { withExcerpt } from "~/chat/quote"
 import { t } from "~/i18n/i18n"
-import { noteTyping, tracingTyping } from "~/kit/typing-hook"
 import type { BlockFiles, Held, Lent, Upload } from "~/model"
 
 export interface Shared {
@@ -54,15 +53,6 @@ const PIPE = Symbol("pipe")
 const RECONNECT_BASE_MS = 500
 const RECONNECT_MAX_MS = 30_000
 
-export const docTag = (doc: Y.Doc): string => doc.guid.slice(0, 6)
-
-function originOf(origin: unknown, phase: string): string | null {
-  if (origin === PIPE) return phase
-  if (origin instanceof Y.UndoManager) return "undo"
-  if (origin === null || origin === undefined) return "app"
-  return origin instanceof Object && "key" in origin && origin.key === "y-sync$" ? null : "other"
-}
-
 const said = (doc: Y.Doc): boolean => blocksOf(doc).some((b) => b.text.trim() !== "")
 
 const whyNot = (e: WireError): string => (e.kind !== "gone" ? e.message : e.why === "removed" ? t("chat.doc.channel.removed") : t("chat.doc.channel.closed"))
@@ -80,7 +70,7 @@ export class LiveDoc implements Shared {
   private ready: boolean
   private arrived: Arrived = "coming"
   private dead = false
-  private phase = "sync"
+  private answered = false
   private gaveUp = false
   private finding = false
   private checked = false
@@ -104,7 +94,6 @@ export class LiveDoc implements Shared {
     this.made = channel ? madeFor(channel) : madeHere
     this.ready = !th
     this.doc.on("update", this.onUpdate)
-    this.doc.on("afterTransaction", this.onTransaction)
     this.awareness.on("change", this.onAware)
     this.posting = poster
       ? postFinished(
@@ -164,7 +153,6 @@ export class LiveDoc implements Shared {
     this.pipe = null
     this.floorOff()
     this.doc.off("update", this.onUpdate)
-    this.doc.off("afterTransaction", this.onTransaction)
     this.awareness.off("change", this.onAware)
     this.awareness.destroy()
     this.doc.destroy()
@@ -201,7 +189,7 @@ export class LiveDoc implements Shared {
         if (!right || right === th || this.dead) return
         this.moved.set(th, right)
         this.moveTo = { from: th, to: right }
-        if (this.phase === "relay") this.move()
+        if (this.answered) this.move()
       },
       () => {
         this.checked = false
@@ -213,7 +201,6 @@ export class LiveDoc implements Shared {
     const to = this.moveTo
     if (!to || this.dead || this.opened !== to.from) return
     this.moveTo = null
-    noteTyping(() => ({ what: "doc moved to the thread's first doc", origin: this.phase }))
     this.want(to.to)
   }
 
@@ -234,8 +221,7 @@ export class LiveDoc implements Shared {
     this.pipe?.close()
     this.pipe = null
     this.opened = th
-    this.phase = this.phase === "reconnect" ? "reconnect" : "sync"
-    noteTyping(() => ({ what: "doc pipe opened", origin: this.phase }))
+    this.answered = false
     const token = {}
     this.current = token
     const pipe = this.open(th, (e) => {
@@ -248,7 +234,6 @@ export class LiveDoc implements Shared {
   }
 
   private take(e: DocEvent): void {
-    if (e._tag !== "Update" && e._tag !== "Aware") noteTyping(() => ({ what: `doc pipe: ${e._tag}`, origin: this.phase }))
     switch (e._tag) {
       case "Open":
         this.opened = e.th
@@ -262,7 +247,7 @@ export class LiveDoc implements Shared {
         return mirrorAware(this.awareness, e.u, PIPE)
       case "Ready":
         this.retryAttempt = 0
-        this.phase = "relay"
+        this.answered = true
         this.isNowReady(e.waiting ? "coming" : "whole")
         return this.move()
       case "Unreadable":
@@ -270,7 +255,7 @@ export class LiveDoc implements Shared {
       case "Synced":
         return this.isNowReady("whole")
       case "Down":
-        this.phase = "reconnect"
+        this.answered = false
         this.current = null
         this.pipe?.close()
         this.pipe = null
@@ -385,12 +370,6 @@ export class LiveDoc implements Shared {
     if (origin === PIPE || this.dead) return
     if (this.pipe) this.pipe.update(b64url(u))
     else if (!this.gaveUp && this.opened === null && this.retryTimer === null && said(this.doc)) this.start()
-  }
-
-  private readonly onTransaction = (tr: Y.Transaction): void => {
-    if (!tracingTyping() || (tr.changed.size === 0 && tr.deleteSet.clients.size === 0)) return
-    const origin = originOf(tr.origin, this.phase)
-    if (origin) noteTyping(() => ({ what: "doc changed", origin, count: tr.changed.size, doc: docTag(this.doc) }))
   }
 
   private readonly onAware = (_: Changed, origin: unknown): void => {

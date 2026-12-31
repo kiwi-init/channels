@@ -5,7 +5,7 @@ import { keepLists } from "@kiwi/app/forgotten-computers.ts"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
 import { computerOf, leadKey, spawnedByLead } from "~/live/coordinator"
 import { forkStarted, noteFork } from "~/live/fork-starts"
-import { startingLead } from "~/live/lead-start"
+import { startingLead } from "~/live/lead-pass"
 
 const req = (over: Partial<JoinRequest> = {}): JoinRequest =>
   ({ name: "swift-marten", kind: "agent", id: "r1", pk: "a", invite: { kind: "live", invite: { by: "LEAD", nonce: "n", expiresAt: 1, room: "x" } }, ...over }) as JoinRequest

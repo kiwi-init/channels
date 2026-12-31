@@ -124,6 +124,11 @@ fn set_seat_wake(
 /// The lines `wake` prints for one seat's state (channel.ts wakeLine, untakenLine, unarmedLine).
 fn seat_state_text(shared: &Arc<Shared>, alias: &str, me: &str, on: bool) -> String {
     let Some(h) = shared.agent(alias, me) else {
+        if shared.rests(alias, me) {
+            return format!(
+                "{me} was ended in \"{alias}\", so it isn't woken until it joins or is started again"
+            );
+        }
         return format!("the daemon holds no seat for {me} in \"{alias}\" yet");
     };
     let harness = h.spec.harness.clone();

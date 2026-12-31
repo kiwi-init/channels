@@ -22,7 +22,7 @@ const enc = new TextEncoder();
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** The relay refused or lost a mailbox call (status 0: it couldn't be reached). */
-class MailboxError extends Error {
+export class MailboxError extends Error {
   constructor(
     readonly status: number,
     message: string,

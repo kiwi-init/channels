@@ -50,8 +50,6 @@ export const DEMO_PREFS: Prefs = {
   darkTheme: "channels-dark",
   lightTheme: "channels-light",
   customThemes: [],
-  folders: [],
-  tabOrder: [],
 }
 
 export const DEMO_TILES: ChannelTile[] = [
@@ -1234,7 +1232,6 @@ export const DEMO_CHANNEL: Channel = {
   ],
   theirs: [{ between: ["atlas", "win"], last: m(26) }],
   people,
-  next: "Tag v1.0.0 once T12 and T14 land",
   mergedAt: [m(60 * 20), m(50)],
   facts: [
     { key: "release", value: "2026.10.8 is out; 2026.10.9 cuts Friday", by: "atlas", at: m(30) },

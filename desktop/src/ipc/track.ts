@@ -12,7 +12,6 @@ export function trackCalls(host: Host): Serves<"updateTrack" | "setUpdateTrack">
       if (trackOf(store.track, host.app.version()) === to) return to;
       mutate((s) => void (s.track = to));
       if (host.app.packaged()) void checkForUpdate();
-      host.reload();
       return to;
     },
   };

@@ -29,6 +29,7 @@ Bun.plugin({
 });
 const { ChannelSending } = (await import("@kiwi/core/client/send.ts")) as typeof import("../../../packages/core/src/client/send.ts");
 const P = (await import("@kiwi/core/protocol.ts")) as typeof import("../../../packages/core/src/protocol.ts");
+const S = (await import("@kiwi/core/client/send-checks.ts")) as typeof import("../../../packages/core/src/client/send-checks.ts");
 const { malformationOf, wellFormed } = (await import("@kiwi/core/protocol-checks.ts")) as typeof import("../../../packages/core/src/protocol-checks.ts");
 const { SessionMessaging } = (await import("../../../src/agent/messaging.ts")) as typeof import("../../../src/agent/messaging.ts");
 
@@ -273,7 +274,7 @@ const afters = [
   [2 ** 53, 0],
   [0, 2 ** 53],
   [-(2 ** 53), 0],
-].map(([head, at]) => ({ head, at, ok: P.wellFormedAfter({ head: head!, at: at! }) }));
+].map(([head, at]) => ({ head, at, ok: S.wellFormedAfter({ head: head!, at: at! }) }));
 const sendIds = ["", "a".repeat(15), "a".repeat(16), "a".repeat(64), "a".repeat(65), "abc-DEF_123-xyz-0", "has space in itxx", "ünïcödé-ünïcödé-x", "abcdefghijklmnop\n", "😀".repeat(8), "😀".repeat(16)].map((s) => ({
   s,
   ok: P.wellFormedSendId(s),
@@ -294,7 +295,7 @@ const decisions = [
   ["Done\tnow", "Not yet\nreally"],
   ["Done", "Not yet", "Maybe"],
   [],
-].map((choices) => ({ choices, needs: P.decisionNeedsStep(choices) }));
+].map((choices) => ({ choices, needs: S.decisionNeedsStep(choices) }));
 
 // ---- mayI and confirm ----
 

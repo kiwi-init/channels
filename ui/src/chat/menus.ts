@@ -1,13 +1,11 @@
 import "~/i18n/en/chat-later"
 import { openOutside } from "~/kit/outside"
 import { askDelete, startEditing, type EditAt } from "~/chat/editing"
-import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
 import type { MenuGroups, MenuItem } from "~/kit/menu-open"
 import type { Actions, Channel, Message, Person, Where } from "~/model"
 import type { Go } from "~/nav"
 import { wordsRaw } from "~/words"
 import { seatRoot } from "~/names"
-import { hiddenKey, hiddenPlaces, setHidden } from "~/shell/hidden-places"
 import { messageLink } from "@kiwi/core/message-link.ts"
 import { copyText } from "~/kit/toasts"
 import { docOf } from "~/chat/doc-of"
@@ -79,54 +77,9 @@ export function messageGroups(
   ]
 }
 
-export function versionsItems({ channel, go }: MenuContext, where: Where, name: string): MenuItem[] {
+function versionsItems({ channel, go }: MenuContext, where: Where, name: string): MenuItem[] {
   const thread = docOf(channel, where)
   return thread && channel.docs?.[thread] ? [{ label: t("chat.menus.earlier.versions"), run: () => go({ to: "modal", modal: { kind: "versions", thread, name } }) }] : []
-}
-
-function hideItem(ctx: MenuContext, actions: Actions, room: { id: string; name: string }, open: boolean): MenuItem {
-  const key = hiddenKey(ctx.channel.code, room.id)
-  const hidden = hiddenPlaces.get().includes(key)
-  return {
-    label: t(hidden ? "chat.menus.show" : "chat.menus.hide", { name: `#${room.name}` }),
-    run: () => {
-      if (!hidden) actions.markRead(ctx.channel.code, { kind: "room", room: room.id })
-      setHidden(key, !hidden)
-      if (!hidden && open) ctx.go({ to: "where", where: { kind: "room", room: GENERAL_ROOM } })
-    },
-  }
-}
-
-export function roomGroups(
-  ctx: MenuContext,
-  actions: Actions,
-  open: boolean,
-  canLeave: boolean,
-  room: { id: string; name: string; unread: number; muted?: boolean | undefined; members?: unknown }
-): MenuGroups {
-  const { channel, go } = ctx
-  return [
-    [
-      ...(room.unread > 0 ? [{ label: t("chat.menus.mark.read"), run: () => actions.markRead(channel.code, { kind: "room", room: room.id }) }] : []),
-      { label: t(room.muted ? "chat.menus.unmute" : "chat.menus.mute", { room: room.name }), run: () => actions.setMute(channel.code, room.id, !room.muted) },
-      ...(room.id === GENERAL_ROOM ? [] : [hideItem(ctx, actions, room, open)]),
-    ],
-    versionsItems(ctx, { kind: "room", room: room.id }, `#${room.name}`),
-    channel.youOwn || channel.youTrusted ? [{ label: t("chat.menus.room.settings"), run: () => go({ to: "modal", modal: { kind: "channel", tab: "rooms" } }) }] : [],
-    room.members && canLeave
-      ? [
-          {
-            label: t("chat.menus.leave", { room: room.name }),
-            confirm: { title: t("chat.menus.leave.title", { room: room.name }), sub: t("chat.menus.leave.sub"), yes: t("chat.menus.leave.yes") },
-            run: () => {
-              actions.leaveRoom(channel.code, room.id)
-              if (open) go({ to: "where", where: { kind: "room", room: GENERAL_ROOM } })
-            },
-          },
-        ]
-      : [],
-    [{ label: t("chat.menus.copy.name"), run: copier(`#${room.name}`) }],
-  ]
 }
 
 export function directGroups(ctx: MenuContext, actions: Actions, direct: { with: string; unread: number }, who: Person | undefined): MenuGroups {

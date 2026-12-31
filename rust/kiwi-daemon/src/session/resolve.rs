@@ -71,7 +71,7 @@ pub fn note_heard(home: &Path, session: Option<&str>, alias: &str, agent: &str, 
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
         }
-        let _ = std::fs::write(heard_file(home, session), out);
+        let _ = crate::paths::write_note(&heard_file(home, session), out.as_bytes());
     }
 }
 
@@ -742,11 +742,10 @@ pub(crate) fn tell_listening(shared: &crate::Shared, seats: &[(String, String)])
                     .any(|(_, l)| listening_seat(l).is_some_and(|(lc, la)| lc == *c && la == *a))
             })
             .unwrap_or(false);
-        let agent = shared
-            .agents
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&(c.clone(), a.clone())).cloned());
+        let agent = match on {
+            true => shared.seat_for(c, a),
+            false => shared.seat_of(c, a),
+        };
         if let Some(h) = agent {
             h.tell(crate::agent::Ctl::Listening(on));
         }

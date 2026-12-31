@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
-import { inviteInfo, NoAnswer } from "@kiwi/channel/join.ts"
+import { inviteInfo, NoAnswer } from "@kiwi/channel/join-ask.ts"
 import { newRoomId } from "@kiwi/core/crypto.ts"
 import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts"
 import { generateIdentity } from "@kiwi/core/identity.ts"

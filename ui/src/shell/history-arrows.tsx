@@ -5,7 +5,7 @@ import { Icon } from "~/kit/icons"
 import { keysHint } from "~/kit/keys"
 import { historyCan, useGo, useNav } from "~/nav"
 
-export function HistoryArrows({ button = "icon-btn top-history-btn" }: { button?: string }) {
+export function HistoryArrows({ button }: { button: string }) {
   const nav = useNav()
   const go = useGo()
   const can = historyCan(nav)

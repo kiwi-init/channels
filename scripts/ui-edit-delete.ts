@@ -119,6 +119,8 @@ try {
   await composer.click();
   await composer.press("ArrowUp");
   await editor.waitFor({ timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(100);
+  const flashed = await mine.evaluate((el) => el.classList.contains("is-flash"));
   const up = (await editor.count()) === 1 ? await editor.inputValue() : "no editor";
   const focused = (await editor.count()) === 1 && (await editor.evaluate((el) => el === document.activeElement));
   await editor.fill("never mind").catch(() => {});
@@ -128,6 +130,7 @@ try {
     up === "@win ship it: tag v1.0.1" && focused && (await editor.count()) === 0 && (await page.locator("article.msg", { hasText: "never mind" }).count()) === 0,
     "↑ in an empty composer opens your last message in its row, and Esc keeps it as it was",
   );
+  expect(!flashed, "and a message that is on screen already isn't jumped to");
 
   await mine.locator(".msg-body").hover();
   await mine.getByRole("button", { name: "Delete" }).click();
