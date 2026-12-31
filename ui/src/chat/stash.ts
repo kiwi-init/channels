@@ -124,7 +124,7 @@ export function park(key: string, line: Stashed, evenUnsaved = false): boolean {
   return isSaved
 }
 
-const lineOf = (key: string, text: string): Stashed => ({ id: crypto.randomUUID(), text, at: Math.max(Date.now(), (linesNow(key)[0]?.at ?? 0) + 1) })
+export const lineOf = (key: string, text: string): Stashed => ({ id: crypto.randomUUID(), text, at: Math.max(Date.now(), (linesNow(key)[0]?.at ?? 0) + 1) })
 
 function dropOldest(key: string): void {
   const list = linesNow(key)
@@ -165,12 +165,6 @@ export function useStash(key: string) {
       const isSaved = park(key, lineOf(key, text))
       if (isSaved) dropOldest(key)
       return isSaved && linesNow(key).some((line) => line.text === text)
-    },
-    swap: (text: string): boolean => park(key, lineOf(key, text)),
-    find: (id: string): Stashed | undefined => {
-      const list = linesNow(key)
-      show(key, list)
-      return list.find((line) => line.id === id)
     },
     drop: (id: string): void => dropLine(key, id),
   }

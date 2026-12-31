@@ -11,9 +11,9 @@ import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
 import { authorShown, justChosen, numberNow, preview, resolved, savedReply, useReplying } from "~/chat/reply"
-import { attached, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { attached, boxWaits, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
-import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
+import { linesNow, STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { useLookup } from "~/kit/lookup"
 import { tr } from "~/i18n/rich"
@@ -207,6 +207,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     toast,
     anyFile: !!doc,
     locked: busy,
+    onReading: () => boxWaits(key, true),
   })
   const queued = useRef<string | null>(null)
   const at = useContext(EditHere)
@@ -240,6 +241,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       else if (quoting) chooseReply(key, quoting)
     }
     const go = () => {
+      boxWaits(key, false)
       const say = sayer()
       if (had && !say) return toast(t("chat.composer.doc.closed"), "error")
       const opts = {
@@ -258,6 +260,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     }
     if (answered === undefined || answered <= 0) return go()
     area.current?.focus()
+    boxWaits(key, true)
     look(async () => (await actions.answersIn(channel.code, where, answered)) || null, go)
   }
   const sendQueued = useEffectEvent(() => {
@@ -266,8 +269,11 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     if (value !== null) send(value)
   })
   useEffect(() => {
-    if (!reading) sendQueued()
-  }, [reading])
+    if (reading || busy) return
+    boxWaits(key, false)
+    sendQueued()
+  }, [reading, busy, key])
+  useEffect(() => () => boxWaits(key, false), [key])
   const ready = !busy && (!!text.trim() || files.length > 0)
 
   const stopOnEscape = (e: KeyboardEvent) => {
@@ -283,20 +289,20 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     forgetUndo(area.current)
     setCue({ key, back: false, left: stash.list.length + 1 })
   }
-  const bringBack = (id: string) => {
+  const bringBack = async (id: string) => {
     if (busy) return
-    const got = stash.find(id)
-    if (!got) return
-    if (text.trim() && !stash.swap(text)) return toast(t("chat.composer.not.stashed"), "error")
+    const { takeLine, whyNot } = await import("~/chat/take-line")
+    const went = await takeLine(key, key, id)
+    const why = whyNot(went)
+    if (why) return toast(why, "error")
+    if (went !== "taken") return
     setListOf(null)
-    setCue({ key, back: true, left: stash.list.length - (text.trim() ? 0 : 1) })
-    update(got.text)
-    if (drafts.isSaved(key) || !drafts.hasDisk()) stash.drop(id)
+    setCue({ key, back: true, left: linesNow(key).length })
     requestAnimationFrame(() => {
       const el = area.current
       if (!el) return
       el.focus()
-      el.setSelectionRange(got.text.length, got.text.length)
+      el.setSelectionRange(el.value.length, el.value.length)
     })
   }
 
@@ -349,7 +355,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
               <Suspense fallback={null}>
                 <StashList
                   list={stash.list}
-                  onTake={bringBack}
+                  onTake={(id) => void bringBack(id)}
                   onDrop={stash.drop}
                   onClose={() => {
                     setListOf(null)
@@ -448,7 +454,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
               if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
                 e.preventDefault()
                 if (!e.shiftKey) putAway()
-                else if (stash.list[0]) bringBack(stash.list[0].id)
+                else if (stash.list[0]) void bringBack(stash.list[0].id)
                 return
               }
               if (busy) return stopOnEscape(e)

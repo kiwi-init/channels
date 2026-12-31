@@ -116,6 +116,8 @@ export default {
   "chat.composer.back.from.stash": "退避から復元",
   "chat.composer.stashed": "退避しました",
   "chat.composer.not.stashed": "退避できませんでした: このコンピューターの保存領域がいっぱいです。入力した内容は入力欄に残っています。",
+  "chat.stash.box.changed": "このメッセージは別のウィンドウで変更されました",
+  "chat.stash.box.in.use": "先に、メッセージ欄にあるものを送信するか消してください",
   "chat.stash.older.draft": "以前の下書きは退避してあります: {keys} で戻せます",
   "chat.composer.left": "残り {count} 件",
   "chat.composer.key.brings.back": "{key} で戻す",
