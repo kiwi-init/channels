@@ -16,7 +16,8 @@ line in the composer, Esc or leaving puts the draft back and saving changes the 
 line while uploads are slow, also when you switch channels before they end; the / menu stays on screen at every width;
 ⌘/Ctrl+Enter sends with a suggestion open; and a refused answer comes back with what it answers, also after a character
 is changed and when this computer can't save anything, or stays a line; and a saved reply to a message that can't be found
-after a restart goes nowhere, above all not into the doc. The relay refuses on cue: the check answers the app's message posts.
+after a restart goes nowhere, above all not into the doc,
+until the reply is taken away in the box. The relay refuses on cue: the check answers the app's message posts.
 
   bun scripts/ui-composer-doc.ts [--webkit] [--dist=ui/dist-harness]
 
@@ -431,6 +432,36 @@ async function unseenAnswer(page: Page): Promise<void> {
   );
   for (const go of refusing.held.splice(0)) go();
   await page.waitForTimeout(500);
+  const bar = page.locator(".v2-main .compose-reply");
+  const named = async () => (await bar.locator(".compose-reply-text").allTextContents()).join("|");
+  const numbered = await named();
+  const lander = { id: "b".repeat(32), same: "[]", replyId: "c".repeat(32), replyFrom: "atlas" };
+  const saved = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .flatMap((k) => (k.startsWith("kiwi:back:") ? [localStorage.getItem(k) ?? ""] : []))
+        .join(),
+    );
+  await page.evaluate((row) => {
+    const name = Object.keys(localStorage).find((k) => k.startsWith("kiwi:back:"));
+    if (name) localStorage.setItem(name, JSON.stringify(row));
+  }, lander);
+  await page.reload();
+  await bar.waitFor({ timeout: 30000 });
+  const byAuthor = await named();
+  check(
+    "a reply whose message isn't here is shown by its number, or by its author while it hasn't landed",
+    numbered.includes("#9999") && byAuthor.includes("atlas") ? null : JSON.stringify({ numbered, byAuthor }),
+  );
+  const had = await saved();
+  await bar.locator(".compose-reply-x").click();
+  await bar.waitFor({ state: "detached" });
+  const left = await saved();
+  check(
+    "one press takes it away, also from what is saved, and leaves the words",
+    had.includes("replyId") && !left.includes("reply") && (await area.inputValue()) === lost ? null : JSON.stringify({ had, left }),
+  );
+  await writer.waitFor({ state: "attached", timeout: 15000 });
   await area.fill("");
   const own = "a line of its own";
   await say(page, own);
