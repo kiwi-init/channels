@@ -247,7 +247,22 @@ async fn an_answer_reaches_the_room_of_a_spec_or_is_not_sent() {
         [UNLISTED, UNDER_UNLISTED, COMMENT].map(kept),
         [false, false, true]
     );
-    for old in [REQUEST, COMMENT, UNLISTED, UNDER_UNLISTED] {
+    let room = format!("spec:{REQUEST}");
+    for seen in [REQUEST, COMMENT] {
+        let store = &c.store;
+        c.session.may_reply(store, seen, "msg").await.unwrap();
+        let sent = c.plain(&[seen]).await.unwrap();
+        assert_eq!(sent.re, Some(vec![seen]));
+        let asked = c
+            .session
+            .escalate(&c.store, "ok?", Some(seen), EscalateAsk::default())
+            .await;
+        assert!(asked.is_ok());
+        let view = c.session.state(&c.store, 6_000).await.unwrap();
+        assert_eq!(view.state.room_of.get(&sent.seq), Some(&room));
+        assert_eq!(view.state.room_of.get(&c.last().await.seq), Some(&room));
+    }
+    for old in [UNLISTED, UNDER_UNLISTED] {
         let refused = c.plain(&[old]).await.unwrap_err();
         assert!(refused.contains(words), "{refused}");
         let store = &c.store;
@@ -262,7 +277,6 @@ async fn an_answer_reaches_the_room_of_a_spec_or_is_not_sent() {
         assert!(asked.text().contains(words), "{}", asked.text());
     }
     let base = std::sync::Arc::make_mut(c.session.base.as_mut().unwrap());
-    let room = format!("spec:{REQUEST}");
     base.place_of.push((IN_SPEC, Place::Main));
     base.room_of.push((IN_SPEC, room.clone()));
     base.thread_of.push((IN_SPEC, REQUEST));
