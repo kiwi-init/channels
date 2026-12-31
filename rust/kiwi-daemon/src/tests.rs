@@ -986,6 +986,34 @@ fn has_key(h: &Path, channel: &str, name: &str) -> bool {
 }
 
 #[test]
+fn a_first_status_reads_the_member_list_once_also_when_the_relay_fails() {
+    on_the_daemons_stack(async || {
+        let fails: Reply = |_| {
+            Some(
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            )
+        };
+        for (replies, ok) in [((|_| Some(OK)) as Reply, true), (fails, false)] {
+            let relay = relay_that(replies).await;
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let _d = in_channels(h, &[("away", &relay.url(), &["ann"])]).await;
+            let mut c = Client::new(h).await;
+            c.send(
+                "cmd",
+                json!({ "path": [], "args": { "channel": "away", "as": "ann" }, "cwd": h, "env": {}, "json": true }),
+            )
+            .await;
+            let said = c.line().await;
+            assert_eq!(said["ok"], ok, "{said}");
+            let asked = relay.seat_calls();
+            let lists = asked.iter().filter(|head| head.contains("/members"));
+            assert_eq!(lists.count(), 1, "{asked:?}");
+        }
+    });
+}
+
+#[test]
 fn a_channel_whose_relay_is_gone_is_forgotten_only_when_asked_and_no_longer_called() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();

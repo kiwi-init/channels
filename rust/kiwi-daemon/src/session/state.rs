@@ -850,6 +850,13 @@ impl Session {
         Ok(roster)
     }
 
+    pub async fn newest_members(&mut self, store: &Store) -> Result<Roster, Refusal> {
+        match self.members(store, true).await {
+            Ok(roster) => Ok(roster),
+            Err(e) => self.roster.clone().ok_or(e),
+        }
+    }
+
     /// settings.ts rooms() and guard(), from one `/info`. A floor the relay can't give
     /// stays unknown (None) and is asked for again next time.
     async fn floors(&mut self, again: bool) {
