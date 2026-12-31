@@ -26,6 +26,10 @@ on:
       minutes:
         description: "Minutes the agents work before going idle"
         default: "3"
+      mac:
+        description: "Also on a Mac (a run on v2 does it anyway)"
+        type: boolean
+        default: false
 
 concurrency:
   group: footprint-${{ github.event.pull_request.number || github.ref }}
@@ -75,7 +79,7 @@ jobs:
 
   mac:
     name: footprint / real user, mac
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.mac || github.ref == 'refs/heads/v2')
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
