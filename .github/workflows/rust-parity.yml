@@ -2,7 +2,8 @@ name: rust-parity
 
 # The TS CLI tests run against the Rust `channels` and its daemon (scripts/rust-parity.ts): which
 # tests pass on TS and fail on Rust, which commands the Rust daemon doesn't answer yet, and which of
-# the app's own calls it refuses. A report, not a gate, until the port is done: it never fails the run.
+# the app's own calls it refuses. It fails the run when Rust differs in a way that isn't listed in
+# `test/parity-known.ts`.
 
 on:
   push:
@@ -12,6 +13,7 @@ on:
       - "test/**"
       - "src/cli/**"
       - "scripts/rust-parity.ts"
+      - "scripts/parity-rule.ts"
       - ".github/workflows/rust-parity.yml"
   workflow_dispatch:
 

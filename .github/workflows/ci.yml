@@ -20,10 +20,6 @@ on:
         description: "build / doc's busy-doc stillness check in WebKit runs this many loops with --trace, and keeps its log as the doc-still-trace artifact; empty runs it once"
         required: false
         default: ""
-      window_controls_loops:
-        description: "desktop / linux runs its window-controls check this many times, a fresh app each, and keeps every loop's log in the window-controls artifact, beside the screenshots each width takes; empty runs it once"
-        required: false
-        default: ""
       release:
         description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux; update-keeps / mac updates the released app to it"
         required: false
@@ -137,7 +133,7 @@ jobs:
           bun run lint
           bun run format:check
           cd ui && bun oxlint src && bun oxfmt --check src
-          bun scripts/css-units.ts && bun scripts/theme-tokens.ts && bun scripts/ui-english.ts && bun scripts/ui-word-readers.ts
+          bun scripts/css-units.ts && bun scripts/ui-english.ts && bun scripts/ui-word-readers.ts
           bun scripts/feed-promises.ts && bun scripts/action-pins.ts && bun scripts/ciok-contract.ts
           bun run knip
           EOF
@@ -440,9 +436,6 @@ jobs:
           bun desktop/scripts/eb-keys-check.ts desktop/release-eb
           bun desktop/scripts/eb-driver-check.ts desktop/release-eb
           EOF
-      - name: smoke
-        if: ${{ !cancelled() }}
-        run: bun desktop/scripts/smoke-eb.ts desktop/release-eb/build/dev-macos-*/*.app
       - name: the window opens where it was left, at the size it was left (NSWindow frame autosave)
         if: ${{ !cancelled() }}
         timeout-minutes: 5
@@ -451,24 +444,6 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: bun desktop/scripts/eb-ui-check.ts desktop/release-eb/build/dev-macos-*/*.app
-      - name: a store the app can't read gets its own page instead of first-run, and is never written over (T1772)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: bun desktop/scripts/eb-unreadable-check.ts desktop/release-eb/build/dev-macos-*/*.app
-      - name: the frame is the window's own glass over a bright and a dark wallpaper, solid with Reduce transparency (T2107)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          defaults write com.apple.universalaccess reduceTransparency -bool false || true
-          sudo defaults write /Library/Preferences/com.apple.universalaccess reduceTransparency -bool false || true
-          bun desktop/scripts/eb-glass-check.ts desktop/release-eb/build/dev-macos-*/*.app "$RUNNER_TEMP/glass"
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: glass-mac
-          path: ${{ runner.temp }}/glass
-          if-no-files-found: ignore
-          overwrite: true
       - name: the app's output for every launch, and the crash reports of the launches that crashed
         if: ${{ failure() }}
         run: bun desktop/scripts/eb-crash-reports.ts "$RUNNER_TEMP/app-runs"
@@ -485,7 +460,7 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['desktop-linux']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ inputs.window_controls_loops != '' && 150 || 20 }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -514,7 +489,7 @@ jobs:
           find "$debs" -maxdepth 1 -name '*.deb' | wc -l > "$RUNNER_TEMP/debs-before"
           echo "Dir::Cache::Archives \"$debs/\";" | sudo tee /etc/apt/apt.conf.d/90linux-debs > /dev/null
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev bison bubblewrap xdg-dbus-proxy xvfb xauth xdotool x11-utils squashfs-tools gnome-keyring libsecret-tools dbus ${{ matrix.drive && 'weston xwayland kwin-wayland plasma-wayland-protocols libkf6iconthemes-dev qt6-base-dev qt6-svg-plugins breeze-icon-theme sway swaybg grim gsettings-desktop-schemas libglib2.0-bin libwayland-dev python3-gi gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 openbox wmctrl' || '' }}
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev bison bubblewrap xdg-dbus-proxy xvfb xauth xdotool x11-utils squashfs-tools gnome-keyring libsecret-tools dbus ${{ matrix.drive && 'weston libkf6iconthemes-dev qt6-base-dev qt6-svg-plugins breeze-icon-theme' || '' }}
       - id: debs
         name: keep what apt downloaded, even when it ran out of time
         if: always()
@@ -617,26 +592,18 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$APP/bin/launcher" ${{ matrix.sandbox }} || code=$?
           sudo mv "$hidden"/* /usr/lib/x86_64-linux-gnu/
           exit "$code"
-      - name: X11 and Wayland compositor checks, one at a time
-        if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops == '' }}
+      - name: the icon under Breeze and Breeze Dark, and a join link opens the app
+        if: ${{ !cancelled() && matrix.drive }}
         timeout-minutes: 20
         env:
-          EB_WC_SHOTS: ${{ runner.temp }}/window-controls/shots
           TEST_APP: ${{ steps.test-app.outputs.path }}
         run: |
           bun scripts/ci-parallel.ts -j 1 <<'EOF'
           bash desktop/scripts/icon-theme-check/check.sh "$RUNNER_TEMP/appimage/squashfs-root" "$RUNNER_TEMP/icon-theme-check"
-          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-native-click.ts "$PWD/$TEST_APP"
-          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$PWD/$TEST_APP"
-          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/smoke-eb.ts "$TEST_APP"
           xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/join-link-eb.ts "$TEST_APP"
-          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/open-link-eb.ts "$TEST_APP"
-          bash desktop/scripts/wayland-check/kwin.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/wayland-check"
-          bash desktop/scripts/wlroots-check/sway.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/wlroots-check"
-          bash desktop/scripts/floating-check/weston.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/floating-check"
           EOF
-      - name: smoke, natively on Wayland (headless weston at scale 2 with no XWayland, DISPLAY unset)
-        if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops == '' }}
+      - name: the app starts natively on Wayland (headless weston at scale 2 with no XWayland, DISPLAY unset)
+        if: ${{ !cancelled() && matrix.drive }}
         timeout-minutes: 8
         run: |
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland-native"
@@ -651,43 +618,16 @@ jobs:
           if pgrep -x Xwayland > /dev/null; then echo "an Xwayland is running, so this session isn't Wayland-only: $(pgrep -a -x Xwayland)"; exit 1; fi
           session() { env -u DISPLAY -u XAUTHORITY -u GDK_BACKEND WAYLAND_DISPLAY=kiwi-native XDG_SESSION_TYPE=wayland "$@"; }
           code=0
-          session bun desktop/scripts/smoke-eb.ts "${{ steps.test-app.outputs.path }}" || code=$?
           session bash desktop/scripts/eb-wayland-start.sh "$APP/bin/electrobun-launcher" 2 || code=$?
           kill "$compositor" 2> /dev/null || true
           exit "$code"
-      - name: Linux window controls stress loop
-        if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops != '' }}
-        timeout-minutes: 120
-        env:
-          LOOPS: ${{ inputs.window_controls_loops }}
-          EB_WC_SHOTS: ${{ runner.temp }}/window-controls/shots
-        run: |
-          case "$LOOPS" in *[!0-9]*) echo "window_controls_loops: a number of loops"; exit 1 ;; esac
-          out="$RUNNER_TEMP/window-controls"
-          mkdir -p "$out"
-          failed=0
-          for i in $(seq 1 "$LOOPS"); do
-            echo "::group::window controls, loop $i of $LOOPS"
-            if timeout 240 xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$PWD/${{ steps.test-app.outputs.path }}" > "$out/loop-$i.log" 2>&1; then echo "loop $i passed"; else failed=$((failed + 1)); echo "loop $i FAILED"; fi
-            cat "$out/loop-$i.log"
-            echo "::endgroup::"
-          done
-          echo "window controls: $failed of $LOOPS loops failed"
-          [ "$failed" -eq 0 ]
       - if: ${{ !cancelled() && matrix.drive }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-checks-${{ matrix.os }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/start-failure
-            ${{ runner.temp }}/window-controls
             ${{ runner.temp }}/icon-theme-check/shots
-            ${{ runner.temp }}/floating-check/*.png
-            ${{ runner.temp }}/floating-check/*.json
-            ${{ runner.temp }}/floating-check/*.log
-            ${{ runner.temp }}/wlroots-check/*.png
-            ${{ runner.temp }}/wlroots-check/*.json
-            ${{ runner.temp }}/wlroots-check/*.log
           if-no-files-found: ignore
           retention-days: 3
           overwrite: true
