@@ -1,4 +1,5 @@
 import "~/i18n/en/needs"
+import "~/i18n/en/v2"
 import { useState } from "react"
 
 import { oneLine } from "~/chat/earlier"
@@ -17,6 +18,11 @@ function Row({ channel, item }: { channel: Channel; item: Settled }) {
       <p className="settled-answer">
         {t("needs.settled.row", { asker: nickname(channel, item.asker), lead: nickname(channel, item.by), answer: oneLine(item.answer, channel.nicknames) })} · <time>{clock(item.at)}</time>
       </p>
+      {item.openToAll && !item.overruled && (
+        <p id={`open-${item.id}`} className="settled-answer">
+          {t("v2.ask.open.to.all")}
+        </p>
+      )}
       {item.overruled ? (
         <p className="settled-answer is-overruled">{t("needs.settled.overruled", { text: oneLine(item.overruled.text, channel.nicknames) })}</p>
       ) : text === null ? (
@@ -26,6 +32,7 @@ function Row({ channel, item }: { channel: Channel; item: Settled }) {
       ) : (
         <form
           className="ask-other"
+          aria-describedby={item.openToAll && `open-${item.id}`}
           onSubmit={(e) => {
             e.preventDefault()
             if (text.trim()) actions.overrule(channel.code, item.id, text.trim())

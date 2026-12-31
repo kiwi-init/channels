@@ -183,6 +183,7 @@ function DecisionDeck({
           </button>
         )}
       </div>
+      {ask.openToAll && <p className="v2-decide-open">{t("v2.ask.open.to.all")}</p>}
       <div className="v2-decide-row">
         {options.map(({ raw, letter, label }) => {
           return (
