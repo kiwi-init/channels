@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { Suspense, useEffect, useRef } from "react"
 
 import { later } from "~/kit/later"

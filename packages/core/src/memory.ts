@@ -1,4 +1,4 @@
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 
 const MEMORY_FACT = "memory.";
 export const MEMORY_MAX = 10_000;

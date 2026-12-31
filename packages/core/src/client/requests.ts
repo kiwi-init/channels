@@ -1,5 +1,6 @@
 import { checkInvite, INVITE_REFUSED, type InviteCheck } from "../invite.ts";
-import { makePin, pinned, readPin } from "../pin.ts";
+import { makePin, readPin } from "../pin.ts";
+import { pinned } from "../persona-pin.ts";
 import { mintInvite as mintInviteToken, type InviteFor } from "../invite.ts";
 import { cleanPersona, personaScopes, type Personality } from "../personality.ts";
 import * as Effect from "effect/Effect";
@@ -7,23 +8,9 @@ import * as Exit from "effect/Exit";
 import { openFrom } from "../crypto.ts";
 import { freeHandle, seededPick } from "../handles.ts";
 import { signText, verify, verifyText } from "../identity.ts";
-import {
-  inlineText,
-  makeRecord,
-  NAME_RE,
-  nameKey,
-  readRuns,
-  RESERVED_NAMES,
-  sealRecord,
-  verifiedComputer,
-  verifiedDevice,
-  verifiedPerson,
-  type JoinClaims,
-  type JoinRequest,
-  type Member,
-  type MemberInfo,
-} from "../membership.ts";
-import { cleanCard } from "../protocol.ts";
+import { makeRecord, readRuns, sealRecord, verifiedComputer, verifiedDevice, verifiedPerson, type JoinClaims, type JoinRequest, type Member, type MemberInfo } from "../membership.ts";
+import { inlineText, NAME_RE, nameKey, RESERVED_NAMES } from "../names.ts";
+import { cleanCard } from "../protocol-checks.ts";
 import { BadName, Rejected } from "../refusals.ts";
 import { commitTo, joinCheckCode, ownerNonceStatement, spendAuto, type SigningBudget } from "../sas.ts";
 import { canPost, scopesOf, wireScopes } from "../scopes.ts";
@@ -31,7 +18,8 @@ import type { ChannelCore } from "./core.ts";
 import type { MemberRefusal, Refused } from "./errors.ts";
 import { wasRemoved } from "./info.ts";
 import { requestInfo, wrapAllFor } from "./keys.ts";
-import { deniedIn, type DeviceList } from "../devices.ts";
+import type { DeviceList } from "../devices.ts";
+import { deniedIn } from "../device-standings.ts";
 import { listIn, type Relay } from "./relay.ts";
 
 const deviceName = (members: readonly Pick<Member, "name">[], base: string): string => {

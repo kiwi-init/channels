@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { cleanActivity, cleanCard } from "@kiwi/core/protocol.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { cleanActivity } from "@kiwi/core/protocol.ts";
+import { cleanCard } from "@kiwi/core/protocol-checks.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import * as base from "./fixtures/text-sanitizers.ts";
 
 const codepoints = [

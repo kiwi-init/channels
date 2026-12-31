@@ -1,7 +1,8 @@
 import { received } from "./client/history.ts";
 import { open, seal } from "./crypto.ts";
 import { verify } from "./identity.ts";
-import { asSent, wellFormed, type Envelope, type Message } from "./protocol.ts";
+import type { Envelope, Message } from "./protocol.ts";
+import { asSent, wellFormed } from "./protocol-checks.ts";
 
 export interface CachedRow {
   seq: number;

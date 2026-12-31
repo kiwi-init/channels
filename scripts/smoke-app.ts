@@ -9,7 +9,7 @@ import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
 import { readInvite } from "@kiwi/core/invite.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");

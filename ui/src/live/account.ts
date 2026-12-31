@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 
 import type { ListNote } from "@kiwi/core/list-notes.ts"
-import { handleFor } from "@kiwi/core/membership.ts"
+import { handleFor } from "@kiwi/core/names.ts"
 import { useUnsealedKeys } from "@kiwi/secrets/keys-at-rest.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ComputerView, type DeviceNewsView, type MovedView, type PhoneView } from "@kiwi/secrets/secrets.ts"

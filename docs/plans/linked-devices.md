@@ -163,7 +163,8 @@ computer inbox at once (`/v1/machine/<key>` answers 403 and its socket closes).
 
 **Lists beside the kept one.** Two apps can change the list at the same moment, so a removal can land
 on a list that doesn't continue the kept one. The relay keeps up to 16 such lists next to it, by the
-same rules as the daemons (`addBranch`, `standingsIn` and `heldIn` in `packages/core/src/devices.ts`),
+same rules as the daemons (`addBranch` in `packages/core/src/devices.ts`, `standingsIn` and `heldIn` in
+`packages/core/src/device-standings.ts`),
 and never replaces the kept list with one. A device that all the lists together count as removed is
 refused like any removed device, on the person's computers too. One that is paused, or that waits on
 another device, can't change the list, answer an ask or reach the computers, but its inbox stays,

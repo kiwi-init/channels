@@ -1,8 +1,7 @@
+import "~/i18n/en/v2"
 import "~/i18n/en/specs"
 import "~/styles/tasks.css"
 import { useId, useState, type CSSProperties } from "react"
-
-import { tickDoneWhen } from "@kiwi/core/state.ts"
 
 import { PrChip } from "~/chat/cards"
 import { DiffBar } from "~/github/parts"
@@ -15,9 +14,10 @@ import type { Channel, Spec, Task } from "~/model"
 import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { Inline } from "~/specs/inline"
-import { alarmsOf, boxesOf, tasksOf, type Alarm } from "~/specs/read"
-import { applyBoxes, latestSpecText, toggleSpecBox, undoSpecBoxes, useSpecBoxesHold, useSpecPulse } from "~/v2/spec-holds"
-import { wordsPlain, wordsRaw, wrote } from "~/words"
+import { applyMarks, boxesIn, markOf, type BoxMark } from "~/specs/boxes"
+import { alarmsOf, tasksOf, type Alarm } from "~/specs/read"
+import { toggleSpecBox, undoSpecBoxes, useSpecBoxesHold, useSpecPulse } from "~/v2/spec-holds"
+import { wordsPlain, wordsRaw } from "~/words"
 
 const ALARM_WORDS: Record<Alarm["kind"], Key> = {
   changed: "specs.inside.alarm.changed",
@@ -32,30 +32,19 @@ const whyCancelled = (task: Task, nicknames: ReadonlyMap<string, string>): strin
 }
 
 export function Boxes({ channel, spec, label, tactile, locked }: { channel: Channel; spec: Spec; label?: string; tactile?: boolean; locked?: boolean }) {
-  const { actions, now } = useAct()
-  const held = useSpecBoxesHold(channel.code, spec.ask)
+  const { actions } = useAct()
+  const held = useSpecBoxesHold(channel.code, spec)
   const boxIds = useId()
-  const shown = tactile && held ? { ...spec, text: wrote(applyBoxes(wordsRaw(spec.text), held.changes)) } : spec
-  const boxes = boxesOf(shown)
+  const all = boxesIn(applyMarks(wordsRaw(spec.text), tactile && held ? held.marks : []))
+  const boxes = all.filter((b) => b.listed)
   const ticked = boxes.filter((b) => b.done).length
   const allDone = boxes.length > 0 && ticked === boxes.length
   const celebrate = useSpecPulse(allDone ? "all" : "part")
   const canTick = !spec.result && !!spec.approved && !locked
-  const tick = (text: string, on: boolean) => {
-    if (tactile) {
-      toggleSpecBox(
-        channel.code,
-        spec,
-        text,
-        on,
-        t("specs.mirror.done.when"),
-        () => latestSpecText(now, channel.code, spec),
-        (nextText) => actions.writeSpec(channel.code, spec.ask, nextText)
-      )
-      return
-    }
-    const next = tickDoneWhen(wordsRaw(spec.text), text, on)
-    if ("text" in next) actions.writeSpec(channel.code, spec.ask, next.text)
+  const tick = (at: number, on: boolean) => {
+    const send = (marks: readonly BoxMark[]) => actions.tickSpec(channel.code, spec, marks)
+    if (tactile) toggleSpecBox(channel.code, spec, at, on, t("specs.mirror.done.when"), send)
+    else void send([markOf(all, at, on)])
   }
   if (tactile) {
     return (
@@ -70,7 +59,7 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
             )}
           </h2>
           {held && (
-            <button type="button" className="v2-boxes-undo" onClick={() => undoSpecBoxes(channel.code, spec.ask)}>
+            <button type="button" className="v2-boxes-undo" onClick={() => undoSpecBoxes(channel.code, spec)}>
               <span className="v2-spec-fill" style={{ animationDuration: `${held.held.ms}ms` } as CSSProperties} aria-hidden="true" />
               <span className="v2-boxes-undo-label">{t("v2.agents.undo")}</span>
             </button>
@@ -84,7 +73,7 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
         {boxes.length ? (
           <ul className="spec-boxes is-tactile">
             {boxes.map((b) => (
-              <li key={b.text} className={cx(b.done && "is-done")}>
+              <li key={b.at} className={cx(b.done && "is-done")}>
                 {canTick ? (
                   <button
                     type="button"
@@ -92,18 +81,18 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
                     role="checkbox"
                     aria-checked={b.done}
                     title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
-                    onClick={() => tick(b.text, !b.done)}
+                    onClick={() => tick(b.at, !b.done)}
                   >
                     <span className="spec-box" aria-hidden="true" />
                     <span className="v2-box-text">
-                      <Inline text={b.text} />
+                      <Inline text={b.label} />
                     </span>
                   </button>
                 ) : (
                   <div className="v2-box-row is-static">
                     <span className="spec-box" aria-hidden="true" />
                     <span className="v2-box-text">
-                      <Inline text={b.text} />
+                      <Inline text={b.label} />
                     </span>
                   </div>
                 )}
@@ -128,22 +117,22 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
       </h2>
       {boxes.length ? (
         <ul className="spec-boxes">
-          {boxes.map((b, i) => (
-            <li key={b.text} className={cx(b.done && "is-done")}>
+          {boxes.map((b) => (
+            <li key={b.at} className={cx(b.done && "is-done")}>
               <button
                 type="button"
                 className="spec-box-btn"
                 role="checkbox"
                 aria-checked={b.done}
-                aria-labelledby={`${boxIds}-${i}`}
+                aria-labelledby={`${boxIds}-${b.at}`}
                 disabled={!!spec.result || !spec.approved}
                 title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
-                onClick={() => tick(b.text, !b.done)}
+                onClick={() => tick(b.at, !b.done)}
               >
                 <span className="spec-box" aria-hidden="true" />
               </button>
-              <span id={`${boxIds}-${i}`}>
-                <Inline text={b.text} />
+              <span id={`${boxIds}-${b.at}`}>
+                <Inline text={b.label} />
               </span>
             </li>
           ))}

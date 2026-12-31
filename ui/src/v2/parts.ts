@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
 import { crewOf, type Crew } from "~/crew"
 import { t } from "~/i18n/i18n"

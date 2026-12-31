@@ -36,7 +36,7 @@ export function taskActions(t: Frozen<Task>, me: string, person: boolean): TaskA
   return { kind: "open", review: judges ? "verdict" : "send-back" };
 }
 
-function roundOf(t: Frozen<Task>): { round?: number; at?: string } {
+export function roundOf(t: Frozen<Task>): { round?: number; at?: string } {
   const open = openRound(t);
   return open ? { round: open.n, ...(open.at ? { at: open.at } : {}) } : {};
 }

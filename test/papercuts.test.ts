@@ -4,7 +4,8 @@
 import { describe, expect, test } from "bun:test";
 import { describeEvent, formatStatus, formatTask, formatTasks } from "@kiwi/core/format.ts";
 import { memberLoad } from "@kiwi/core/load.ts";
-import { wellFormedEvent, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Kind, Message } from "@kiwi/core/protocol.ts";
+import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold as foldWith, similarOpenTasks, titlesLookAlike, type Roster } from "@kiwi/core/state.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 

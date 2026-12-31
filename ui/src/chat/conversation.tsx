@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
@@ -24,7 +25,7 @@ import { Loading } from "~/kit/bits"
 import { land } from "~/kit/glide"
 import { later } from "~/kit/later"
 import { day, sameDay } from "~/kit/time"
-import { type Channel, type Message, type Person, type Where } from "~/model"
+import type { Channel, Message, Person, Where } from "~/model"
 import { liveOf, workingIn } from "~/doing"
 import { sameWhere, useGo, useActions, useNav, useChannelHere } from "~/nav"
 import { keepSpot, spotAt, spotKey, type Spot } from "~/places"
@@ -248,7 +249,7 @@ export function Conversation({
   useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
     const here = reply?.key === key ? reply : null
-    return { quoting: here?.quoting ?? null, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
+    return { quoting: here?.quoting ?? null, chosen: here, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
   }, [reply, key])
   const doc = docOf(channel, where)
   const placeName =

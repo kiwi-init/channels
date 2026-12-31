@@ -13,7 +13,7 @@ import { newRoomId } from "@kiwi/core/crypto.ts";
 import { charterLines, holdLine, leadLine } from "@kiwi/core/format.ts";
 import { bindDirectory } from "../src/hooks.ts";
 import { fingerprint } from "@kiwi/core/identity.ts";
-import { runsLine } from "@kiwi/core/membership.ts";
+import { runsLine } from "@kiwi/core/names.ts";
 import { openOwnerSession } from "../src/owner.ts";
 import { baseName, here } from "../src/seats.ts";
 import { agentPrompt } from "../src/cli/brief.ts";

@@ -14,7 +14,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import { verifyRequest } from "@kiwi/core/auth.ts";
-import { ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { GITHUB_SYNC_LISTS, MAX_BLOB_BYTES, PAGE_LIMIT, reviewCheckOf, wellFormedFreed, wellFormedSendId, wellFormedSlot } from "@kiwi/core/protocol.ts";
 import { LIVE_PATH, LIVE_TOKEN_PATH } from "@kiwi/core/live.ts";
 import { PUSH_PATH } from "@kiwi/core/push.ts";

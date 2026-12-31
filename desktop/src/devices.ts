@@ -17,17 +17,17 @@ import {
   readListSet,
   rootLink,
   runnerHosts,
-  standingIn,
   type DeviceLink,
   type DeviceLinkBody,
   type DeviceList,
   type ListSet,
 } from "@kiwi/core/devices.ts";
+import { standingIn } from "@kiwi/core/device-standings.ts";
 import { askToEnroll, enrollDigits, enrollMailbox, enrollNonce, readEnrollGrant, revealMatches, type EnrollGrant, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical, generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import type { Mailbox } from "@kiwi/core/mailbox.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
 import type {
   ComputerView,

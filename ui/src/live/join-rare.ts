@@ -1,5 +1,5 @@
 import "~/i18n/en/live-later"
-import { handleFor } from "@kiwi/core/membership.ts"
+import { handleFor } from "@kiwi/core/names.ts"
 import { ROBOT_FACES } from "@kiwi/core/protocol.ts"
 import { tokenForCreate } from "@kiwi/app/auth.ts"
 import { askToJoin, createChannel, inviteInfo, NoAnswer } from "@kiwi/channel/join.ts"

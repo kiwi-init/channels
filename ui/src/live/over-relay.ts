@@ -6,14 +6,16 @@ import { arrived, backWords, boxIsFree, composerKey, giveBack, giveBackAs, isBac
 import { stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { aimAt, type dmsOnce } from "~/live/dm"
 import type { Pending } from "~/live/map"
-import { BackInBox, refusal } from "~/live/refused"
+import { BackInBox, DmNotYet, refusal } from "~/live/refused"
 import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, type Owner } from "~/live/unsent-shelf"
+import type { Run } from "~/live/store"
 import type { SendExtras } from "~/model"
 
-export const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
+const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
   const re = opts.replyTo ?? opts.inThread
   return {
     kind: "msg",
@@ -28,6 +30,42 @@ export const inRoom = (room: string, id: string, opts: SendExtras): SendOptions 
   }
 }
 
+export interface DmFrom extends Pick<Run, "ch" | "me" | "roster" | "send" | "state"> {
+  settled: boolean
+  dmOnce: ReturnType<typeof dmsOnce>
+}
+
+async function toRoom<T>({ state }: DmFrom, room: string, send: () => Promise<T>): Promise<T> {
+  try {
+    return await send()
+  } catch (err) {
+    const why = refusal(err)
+    if (why === null || (state.rooms.has(room) && !/doesn't know a room/.test(why))) throw err
+    throw new Error(why, { cause: err })
+  }
+}
+
+export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: SendExtras, plain: SendOptions, stillGoes: () => void): Promise<number> {
+  const { where, text, id } = row
+  const other = where.kind === "dm" ? where.with : null
+  const now = other === null ? undefined : aimAt(from.state, other)
+  const isToAgent = !!row.aim && !row.aim.person && now?.person === false && now.pk === row.aim.pk
+  const isTaken = !!now && now.pk !== row.aim?.pk
+  const saved = isTaken ? undefined : row.dmRoom
+  const made = other === null || isToAgent || saved !== undefined ? undefined : await (await import("~/live/dm-room")).roomMadeFor(from, other, row)
+  const room = saved ?? made?.room ?? null
+  if (room === null) {
+    stillGoes()
+    return from.send(text, plain)
+  }
+  if (row.dmRoom !== room) {
+    changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, ...(made ? { aim: made.aim } : {}), dmRoom: room } : p)))
+    await onRecord(owner, id)
+  }
+  stillGoes()
+  return toRoom(from, room, () => from.send(text, inRoom(room, id, opts)))
+}
+
 const told = new Set<string>()
 
 async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
@@ -37,10 +75,15 @@ async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
 }
 
 export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
-  const { id, box, replyTo, replyId } = row
+  const { id, box, replyTo, replyId, replyFrom } = row
   if (await onRecord(owner, id)) return
   if (!box || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
-  giveBackAs({ id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }) }, box.key, row.text, row.images ?? [])
+  giveBackAs(
+    { id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }), ...(replyFrom === undefined ? {} : { replyFrom }) },
+    box.key,
+    row.text,
+    row.images ?? []
+  )
   announce(t("live.unsent.not.kept"), "error")
 }
 
@@ -86,7 +129,7 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
       const words = err instanceof Error ? err.message : String(err)
       way.failed(err, words, inBox)
       if (inBox) throw new BackInBox(words)
-      change({ failed: words })
+      change({ failed: words, ...(err instanceof DmNotYet ? { waits: err.waits } : {}) })
       throw err
     }
     if (block || inBox) announce(way.refused(t("live.channel.not.sent", { why })), "error")

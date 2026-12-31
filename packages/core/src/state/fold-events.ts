@@ -44,7 +44,7 @@ import {
 } from "./landing-steps.ts";
 import { landedStepRefusal, stepById, stepsOfThen, stepText, thenChanged, type StepSpec } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { inlineText } from "../membership.ts";
+import { inlineText } from "../names.ts";
 import { readScopes, SCOPES, type Scope } from "../scopes.ts";
 import { cleanPersona } from "../personality.ts";
 import { isPerson, ownSeat, sponsorsAgent } from "./people.ts";

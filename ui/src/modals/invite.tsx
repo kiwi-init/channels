@@ -98,7 +98,7 @@ export function CopyBox({ text, label, disabled, wrap, onCopy }: { text: string 
           </p>
           <textarea
             ref={area}
-            className="input textarea is-mono copy-manual-text"
+            className="input textarea is-mono is-code copy-manual-text"
             aria-label={t("modals.copy.manual.label")}
             aria-describedby={hint}
             readOnly

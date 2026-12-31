@@ -31,7 +31,20 @@ struct Draft {
     var attached: [Attached] = []
 
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty }
+
+    func without(_ sent: String) -> Draft {
+        let start = text.drop(while: \.isWhitespace)
+        let left = start.hasPrefix(sent) ? String(start.dropFirst(sent.count).drop(while: \.isWhitespace)) : text
+        return Draft(text: left, attached: attached)
+    }
 }
+
+struct Reason {
+    var text: String
+    var on: ShownView
+}
+
+func reasonKey(_ code: String, _ task: Int) -> String { "\(code)/\(task)" }
 
 @MainActor
 @Observable
@@ -63,6 +76,9 @@ final class AppModel {
     var seen: [String: Int] = UserDefaults.standard.dictionary(forKey: "seen") as? [String: Int] ?? [:]
     var placeSeen: [String: Int] = UserDefaults.standard.dictionary(forKey: "placeSeen") as? [String: Int] ?? [:]
     var drafts: [String: Draft] = [:]
+    var sendingBack: [Spot: ReviewView] = [:]
+    var reasons: [String: Reason] = [:]
+    let covers = Covers()
     var feeds: [String: Feed] = [:]
     var pending: [String: [Pending]] = [:]
     var sentAs: [String: [Int: UUID]] = [:]
@@ -96,6 +112,17 @@ final class AppModel {
 
     func keep(_ draft: Draft, _ code: String, _ place: String) {
         drafts["\(code)|\(place)"] = draft.isEmpty ? nil : draft
+    }
+
+    func about(_ review: ReviewView, in code: String) -> ReviewView {
+        var then = review
+        then.on = reasons[reasonKey(code, review.task)]?.on ?? review.on
+        return rooms[code]?.reviews.first { $0.task == then.task && $0.on == then.on } ?? then
+    }
+
+    func write(_ text: String, _ task: Int, on: ShownView, in code: String) {
+        let key = reasonKey(code, task)
+        reasons[key] = text.isEmpty ? nil : Reason(text: text, on: reasons[key]?.on ?? on)
     }
 
     func open(_ code: String, place: String) async {
@@ -470,12 +497,42 @@ final class AppModel {
         try await engine.ask(["op": "answerStep", "code": code, "seq": seq, "reply": reply])
     }
 
-    func approve(_ code: String, task: Int) async throws {
-        try await engine.ask(["op": "approve", "code": code, "task": task])
+    func card(_ card: WatchedCard, visible: Bool, at: Int) {
+        let request: [String: Any] = ["op": "card", "code": card.code, "card": card.card, "task": card.task, "on": card.on.asked, "visible": visible, "at": at]
+        Task {
+            do {
+                try await engine.ask(request)
+            } catch {
+                Trouble.note("card", error)
+            }
+        }
     }
 
-    func sendBack(_ code: String, task: Int, why: String) async throws {
-        try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why])
+    func approve(_ code: String, task: Int, press: PressView) async throws {
+        try await engine.ask(["op": "approve", "code": code, "task": task, "press": press.asked])
+    }
+
+    func sendReason(_ code: String, task: Int, press: PressView, _ sight: Sight) async throws {
+        let key = reasonKey(code, task)
+        guard let reason = reasons[key] else { return }
+        let why = reason.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await sight.decide(self) { try await sendBack(code, task: task, why: why, press: press) }
+            if let now = reasons[key] {
+                let left = Draft(text: now.text).without(why)
+                reasons[key] = left.isEmpty ? nil : Reason(text: left.text, on: now.on)
+            }
+        } catch EngineError.changed(let changed) {
+            if let shown = changed.shown {
+                reasons[key]?.on = shown
+                for spot in sendingBack.keys where spot.code == code && sendingBack[spot]?.task == task { sendingBack[spot]?.on = shown }
+            }
+            throw EngineError.changed(changed)
+        }
+    }
+
+    private func sendBack(_ code: String, task: Int, why: String, press: PressView) async throws {
+        try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why, "press": press.asked])
     }
 
     func allow(_ code: String, id: String, allow: Bool) async throws {
@@ -630,6 +687,9 @@ final class AppModel {
             path = []
             tab = .chats
             phase = .ready
+            #if DEBUG
+                if UserDefaults.standard.bool(forKey: "reviewMoves") { MovingReview.start(self, engine) }
+            #endif
         } catch {
             Trouble.note("open the sample channel", error)
         }
@@ -661,6 +721,8 @@ final class AppModel {
         rooms = [:]
         feeds = [:]
         drafts = [:]
+        sendingBack = [:]
+        reasons = [:]
         pending = [:]
         sentAs = [:]
         path = []

@@ -11,7 +11,7 @@ import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
 import { forgetAsides } from "~/live/asides-from"
-import { limitWords, refusal } from "~/live/refused"
+import { limitWords, notTheirs, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, holdExit, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
 import { keyOf, OLDER_NOTES, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
@@ -146,7 +146,7 @@ whenForgotten((member) => {
   forgetBoxes(member)
   forgetNews(member.access.roomId)
   forgetSeen(member.access.roomId)
-  forgetAsides(member.access.roomId)
+  forgetAsides(member.access.roomId, member.identity.pk)
   return forgetUnsent(ownerOf(member.access.roomId, member.identity.pk))
 })
 
@@ -411,10 +411,13 @@ export const rowOf = (where: Where, text: string, id: string, key: number, opts:
   ...(opts.side ? { side: true as const } : {}),
   ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
   ...(opts.replyId !== undefined ? { replyId: opts.replyId } : {}),
+  ...(opts.replyFrom !== undefined ? { replyFrom: opts.replyFrom } : {}),
   ...(opts.images?.length ? { images: opts.images } : {}),
   ...(opts.block ? { block: opts.block } : {}),
   ...(opts.media ? { media: opts.media } : {}),
   ...(opts.box !== undefined ? { box: opts.box } : {}),
+  ...(opts.aim ? { aim: opts.aim } : {}),
+  ...(opts.dmRoom !== undefined ? { dmRoom: opts.dmRoom } : {}),
 })
 
 export const withRow = (list: Pending[], row: Pending): Pending[] => (list.some((p) => p.id === row.id) ? list.map((p) => (p.id === row.id ? row : p)) : [...list, row])
@@ -443,10 +446,13 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.side ? { side: true as const } : {}),
   ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),
   ...(p.replyId !== undefined ? { replyId: p.replyId } : {}),
+  ...(p.replyFrom !== undefined ? { replyFrom: p.replyFrom } : {}),
   ...(p.images?.length ? { images: p.images } : {}),
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
   ...(p.box !== undefined ? { box: p.box } : {}),
+  ...(p.aim ? { aim: p.aim } : {}),
+  ...(p.dmRoom !== undefined ? { dmRoom: p.dmRoom } : {}),
   id: p.id,
   ...(p.direct ? { direct: true as const } : {}),
   first: p.first ?? p.at,
@@ -469,7 +475,7 @@ export function lateFrom(list: readonly Pending[]): number | null {
 
 export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("chat.message.not.confirmed"), unsure: true } : p))
 
-const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !p.byHand && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
+const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !p.byHand && !notTheirs(p) && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 
 const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
 
@@ -543,8 +549,14 @@ export function resendDue(owner: Owner, now: number, retry: (key: number) => Pro
 async function resendPass(owner: Owner, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string>, dueAt: (p: Pending) => number): Promise<void> {
   changeUnsent(owner, (list) => landedOut(list, landed))
   const due = unsentIn(owner).filter((p) => dueAgain(p, now) && dueAt(p) <= now && canTell(owner, p))
-  for (const { key } of due.sort((a, b) => dueAt(a) - dueAt(b))) {
+  for (const { key, replyId } of due.sort((a, b) => dueAt(a) - dueAt(b))) {
     if (!unsentIn(owner).some((p) => p.key === key && dueAgain(p, now))) continue
+    if (replyId !== undefined) {
+      void retry(key).catch(() => {
+        // It says so on its own row, and its next try has its own time.
+      })
+      continue
+    }
     try {
       await retry(key)
     } catch (err) {

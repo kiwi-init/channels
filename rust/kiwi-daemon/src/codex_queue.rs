@@ -2149,14 +2149,14 @@ mod tests {
         bind(
             home,
             json!({ "alias": "test", "as": "claude", "harness": "agy", "session": "conv-1",
-                    "tmux": { "socket": "/tmp/t.sock", "pane": "%4" } }),
+                    "tmux": { "socket": "/tmp/t.sock", "pane": "%4", "where": { "server": "1" } } }),
         );
     }
 
     fn not_now() -> Typed {
         Err(crate::wake_pane::Untyped {
             why: "it's in the middle of a turn".into(),
-            retry: true,
+            next: crate::wake_pane::Next::Again,
         })
     }
 
@@ -2280,21 +2280,51 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn a_gone_pane_is_logged_once_and_not_tried_again() {
+    async fn a_gone_pane_is_logged_once_and_not_tried_again_and_the_message_waits() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         agy(home);
         let fake = Fake::new(home);
         fake.set(|s| {
-            s.panes = [Err(crate::wake_pane::Untyped {
-                why: "its tmux pane is gone".into(),
-                retry: false,
-            })]
-            .into()
+            s.panes = [crate::wake_pane::gone()].into();
         });
-        assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
+        let books = Books::default();
+        assert!(!crate::seat_wake::wake(&fake, &books, messages(&[7]), 0).await);
+        agy(home);
+        assert!(!crate::seat_wake::wake(&fake, &books, messages(&[7]), 0).await);
+        assert_eq!(rows(home).len(), 1);
         assert_eq!(fake.get(|s| s.typed.len()), 1);
         assert_eq!(rows(home)[0][5..7], ["failed", "its tmux pane is gone"]);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_session_that_ends_before_the_typing_leaves_its_pane_open_and_the_message_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        agy(home);
+        let fake = Fake::new(home);
+        fake.set(|s| s.panes = [crate::wake_pane::ended()].into());
+        assert!(!crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
+        assert_eq!(
+            rows(home)[0][5..7],
+            ["failed", "the session it ran in has ended"]
+        );
+        assert_eq!(fake.store.closed_panes(), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_tmux_that_doesnt_answer_is_asked_again_less_and_less_often() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        agy(home);
+        let fake = Fake::new(home);
+        let silent = crate::wake_pane::unanswered;
+        fake.set(|s| s.panes = [silent(), silent(), Ok(())].into());
+        let from = tokio::time::Instant::now();
+        assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
+        assert!(from.elapsed() >= Duration::from_secs(120));
+        let said: Vec<_> = rows(home).iter().map(|r| r[5].clone()).collect();
+        assert_eq!(said, ["failed", "failed", "ok"]);
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]

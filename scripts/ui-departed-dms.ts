@@ -37,7 +37,7 @@ try {
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${c.shot}&v2=1`);
     const intro = page.locator(".feed-start-title", { hasText: c.label });
     await intro.waitFor();
-    const more = page.locator(".v2-rail-more");
+    const more = page.getByRole("button", { name: /^Earlier conversations/ });
     if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
     const row = page.locator('.v2-rail [aria-current="page"]');
     const expected = c.human ? `These are sent to you and ${c.label} alone.` : `Everyone in the channel can read your messages with ${c.label}.`;

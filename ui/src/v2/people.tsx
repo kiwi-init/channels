@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/shell-view"
 import { type CSSProperties, useEffect, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
@@ -8,9 +10,9 @@ import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
 import { ago } from "~/kit/time"
 import { EndsShown } from "~/kit/title"
-import { memberOf, type Channel, type Direct, type Person } from "~/model"
+import { memberOf, type Channel, type Direct, type Person, type TheirDirect } from "~/model"
 import { sameWhere, useAct, useApp, useGo, useNav, useGoToType, useOpenToType } from "~/nav"
-import { nickname, onePerPerson, seatRoot, shown } from "~/names"
+import { between, nickname, onePerPerson, seatRoot, shown } from "~/names"
 import { personGo } from "~/person-go"
 import { AccessSlider, accessOf, accessWord, stateFor, stateOf, writeAccess, type AccessState } from "~/v2/access"
 import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
@@ -73,6 +75,7 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
   const open = useOpenToType()
   const { app } = useApp()
   const [openEarlier, setOpenEarlier] = useState(false)
+  const [openOthers, setOpenOthers] = useState(false)
   const [tools, setTools] = useState<string | null>(null)
   const { recent, keep, drop } = useRecent()
   const held = new Set(useHeld().map((h) => h.id))
@@ -102,7 +105,7 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
   const rooms = roomsWithNews(channel)
   const earlierNews = earlier.reduce((n, d) => n + d.unread, 0) + rooms.reduce((n, r) => n + roomNews(r), 0)
   const others = humans.filter((p) => !p.you)
-  if (!others.length && !channel.youOwn && !earlier.length && !rooms.length) return null
+  if (!others.length && !channel.youOwn && !earlier.length && !rooms.length && !channel.theirs.length) return null
   return (
     <section className="v2-rail-section">
       <div className="v2-rail-head">
@@ -167,6 +170,19 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
             </div>
           )}
         </>
+      )}
+      {channel.theirs.length > 0 && (
+        <div role="group" aria-label={t("shell.sidebar.others")}>
+          <button type="button" className="v2-rail-more" aria-expanded={openOthers} onClick={() => setOpenOthers((was) => !was)}>
+            <span>{t("v2.people.others", { count: channel.theirs.length })}</span>
+            <Icon name={openOthers ? "down" : "chevron"} size={11} />
+          </button>
+          <div className="v2-rail-list">
+            {channel.theirs.map((pair) => (
+              <OthersRow key={pair.between.join("&")} channel={channel} pair={pair} listed={openOthers} onPick={onPick} />
+            ))}
+          </div>
+        </div>
       )}
     </section>
   )
@@ -286,6 +302,25 @@ function EarlierRow({ channel, direct, onPick }: { channel: Channel; direct: Dir
         {who?.left && <span className="v2-rail-meta">{t("shell.sidebar.left.channel")}</span>}
       </span>
       {direct.unread > 0 && <span className="v2-rail-count num is-needs">{direct.unread}</span>}
+    </button>
+  )
+}
+
+function OthersRow({ channel, pair, listed, onPick }: { channel: Channel; pair: TheirDirect; listed: boolean; onPick: (then: () => void) => void }) {
+  const go = useGo()
+  const nav = useNav()
+  const where = { kind: "theirs", between: pair.between } as const
+  const current = nav.tab === "chat" && sameWhere(nav.where, where)
+  if (!listed && !current) return null
+  return (
+    <button type="button" className={cx("v2-rail-row is-pair", current && "is-current", "is-off")} aria-current={current ? "page" : undefined} onClick={() => onPick(() => go({ to: "where", where }))}>
+      <span className="v2-rail-pair">
+        <Avatar person={memberOf(channel, pair.between[0])} size="sm" />
+        <Avatar person={memberOf(channel, pair.between[1])} size="sm" />
+      </span>
+      <span className="v2-rail-text">
+        <EndsShown className="v2-rail-name" value={between(channel, pair.between)} />
+      </span>
     </button>
   )
 }

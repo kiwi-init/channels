@@ -1,4 +1,4 @@
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import type { ChannelState } from "./state/types.ts";
 
 export const endedKey = (name: string): string => `ended.${name}`;

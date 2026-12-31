@@ -23,7 +23,6 @@ import {
   LEASE_NAME_RE,
   MAX_LEASE_SECONDS,
   MAX_SUMMARY,
-  wellFormedReaction,
   type Card,
   type Color,
   type DecisionKind,
@@ -36,6 +35,7 @@ import {
   type Step,
   type ForkedFrom,
 } from "@kiwi/core/protocol.ts";
+import { wellFormedReaction } from "@kiwi/core/protocol-checks.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { canPost, describeScopes, refusal } from "@kiwi/core/scopes.ts";
 import {
@@ -63,7 +63,7 @@ import {
   wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { addressed, blockMedia, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
+import { addressed, blockMedia, docKeepsMessage, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, notShown, oneLook, type Agent } from "./shared.ts";
 
@@ -381,7 +381,9 @@ export class SessionMessaging extends SessionListen {
       const at = docPlaceOfMessage(state, original);
       if (at && original.block) {
         const id = original.block.id;
-        yield* Effect.tryPromise(() => (body === null ? dropBlock(this.ch, state.head, at, id) : editBlock(this.ch, state.head, at, id, body))).pipe(Effect.ignore);
+        yield* Effect.tryPromise(() => (body === null || !docKeepsMessage(state, at, original) ? dropBlock(this.ch, state.head, at, id) : editBlock(this.ch, state.head, at, id, body))).pipe(
+          Effect.ignore,
+        );
       }
       return done;
     },

@@ -6,7 +6,7 @@ import { home } from "../../config.ts";
 import { alsoAnswers, formatShown, missingImages, parseDuration, presenceAnswers } from "@kiwi/core/format.ts";
 import { mentionsOf } from "@kiwi/core/changes.ts";
 import { offDutyHint } from "@kiwi/core/duty.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { messageAt } from "@kiwi/core/message-link.ts";
 import reactionPack from "../../../site/reactions/index.json";
 import {
@@ -22,7 +22,6 @@ import {
   handoffUrl,
   ignored,
   isDecisionKind,
-  isGifReaction,
   wellFormedChoices,
   wellFormedArea,
   AREA_MAX_LENGTH,
@@ -32,6 +31,7 @@ import {
   type Message,
   type Step,
 } from "@kiwi/core/protocol.ts";
+import { isGifReaction } from "@kiwi/core/protocol-checks.ts";
 import { isEnded } from "@kiwi/core/finished.ts";
 import { inThread, threadForgotten } from "@kiwi/core/request.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";

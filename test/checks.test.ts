@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { parseArtifact, type CheckAsk } from "@kiwi/core/checks.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { wellFormed, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Kind, Message } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { checkPassed, fold, type Roster } from "@kiwi/core/state.ts";
 
 const ids: Record<string, Identity> = {};

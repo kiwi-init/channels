@@ -1,4 +1,4 @@
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { provePerson, type PersonClaim } from "@kiwi/core/person.ts";
 

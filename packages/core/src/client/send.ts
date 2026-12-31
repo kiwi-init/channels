@@ -1,6 +1,7 @@
 import { whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
-import { b64url, seal, slotId } from "../crypto.ts";
+import { seal, slotId } from "../crypto.ts";
+import { b64url } from "../bytes.ts";
 import type { CheckAsk } from "../checks.ts";
 import { sign, verify } from "../identity.ts";
 import {
@@ -18,13 +19,7 @@ import {
   MAX_IMAGES,
   EVENT_OPS_VERSION,
   PROTOCOL_VERSION,
-  fileAttachment,
-  rasterAttachment,
-  malformationOf,
-  wellFormed,
   wellFormedChoices,
-  wellFormedHandoff,
-  wellFormedHolds,
   wellFormedAfter,
   wellFormedSendId,
   type DecisionKind,
@@ -40,6 +35,7 @@ import {
   type Step,
   type StepReply,
 } from "../protocol.ts";
+import { fileAttachment, rasterAttachment, malformationOf, wellFormed, wellFormedHandoff, wellFormedHolds } from "../protocol-checks.ts";
 import type { PermissionReply, PermissionSettled, PermissionShown } from "../permission.ts";
 import { MissingKey, Rejected } from "../refusals.ts";
 import type { ChannelCore } from "./core.ts";

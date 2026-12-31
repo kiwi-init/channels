@@ -133,14 +133,102 @@ struct AskView: Codable, Sendable, Hashable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
+struct ShownView: Codable, Sendable, Hashable {
+    var seen: Int? = nil
+    var round: Int? = nil
+    var at: String? = nil
+
+    var words: String? { round.map { spoken("round \($0) at \(commitWords(at))") } }
+
+    var asked: [String: Any] {
+        var fields: [String: Any] = ["seen": seen ?? NSNull()]
+        fields["round"] = round
+        fields["at"] = at
+        return fields
+    }
+}
+
+struct PressView: Sendable, Equatable {
+    let card: String
+    let on: ShownView
+    let at: Int
+
+    static var now: Int { Int(ProcessInfo.processInfo.systemUptime * 1000) }
+
+    var asked: [String: Any] { ["card": card, "on": on.asked, "at": at] }
+}
+
+struct UnsureView: Codable, Sendable, Hashable {
+    let task: Int
+    let verdict: String
+    let outcome: String
+
+    var words: String {
+        let id = taskLabel(task)
+        if verdict == "approved" {
+            return outcome == "late"
+                ? spoken("The approval of \(id) was sent, but the channel hasn't confirmed it yet. Look at the task before you approve again.")
+                : spoken("The channel refused the approval of \(id). Look at the task.")
+        }
+        return outcome == "late"
+            ? spoken("The rejection of \(id) was sent, but the channel hasn't confirmed it yet. Look at the task before you send it back again.")
+            : spoken("The channel refused the rejection of \(id). Look at the task.")
+    }
+}
+
+struct NewsView: Codable, Sendable, Hashable {
+    let kind: String
+    let name: String?
+    let round: Int?
+    let at: String?
+
+    func words(_ task: String) -> String {
+        if kind == "new" {
+            let words = [name ?? spoken("nobody"), ShownView(round: round, at: at).words].compactMap { $0 }.joined(separator: " · ")
+            return spoken("\(task) has only just appeared here: \(words).")
+        }
+        if kind == "owner" { return spoken("\(task) was reassigned and is now with \(name ?? spoken("nobody")).") }
+        if let round { return spoken("\(task) is now in round \(round) at \(commitWords(at)).") }
+        return spoken("\(task) has no open review now.")
+    }
+}
+
+struct ChangedView: Codable, Sendable, Hashable {
+    let task: Int
+    let sent: Bool
+    let news: [NewsView]
+    let shown: ShownView?
+
+    var words: String {
+        let start = sent ? spoken("It was sent, but the channel refused it.") : spoken("Nothing was sent.")
+        return ([start] + news.map { $0.words(taskLabel(task)) } + [spoken("Check it and press again.")]).joined(separator: " ")
+    }
+}
+
+private func commitWords(_ at: String?) -> String {
+    guard let at else { return spoken("no commit") }
+    return at.count == 40 && at.allSatisfy(\.isHexDigit) ? String(at.prefix(9)) : at
+}
+
 struct ReviewView: Codable, Sendable, Hashable, Identifiable {
     let task: Int
     let title: String
     let by: String?
     let at: Double
+    var owner: String? = nil
+    var on = ShownView()
 
     var id: Int { task }
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+    func shown(_ room: RoomView) -> String {
+        let words = [owner.map { room.display($0) }, on.words].compactMap { $0 }
+        return words.isEmpty ? taskLabel(task) : words.joined(separator: " · ")
+    }
+
+    func card(_ name: String, _ room: RoomView) -> WatchedCard {
+        WatchedCard(code: room.code, card: name, task: task, on: on)
+    }
 }
 
 struct NeedView: Codable, Sendable, Hashable, Identifiable {
@@ -247,12 +335,12 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let charter: String?
     let lead: String?
     let members: [MemberView]
-    let messages: [MessageView]
+    var messages: [MessageView]
     let side: [MessageView]?
     let sideKey: String?
     let tasks: [TaskView]
     let asks: [AskView]
-    let reviews: [ReviewView]
+    var reviews: [ReviewView]
     var needs: [NeedView]? = nil
     let last: MessageView?
     let latest: MessageView?

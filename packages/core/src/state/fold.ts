@@ -18,7 +18,7 @@ import {
   type Trust,
 } from "../protocol.ts";
 import { DELETED } from "../as-kept.ts";
-import { inlineText } from "../membership.ts";
+import { inlineText } from "../names.ts";
 import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
 import { allowedOnHold, answersAsk, answersLeadAsk, answersLeadOwned, escalationTargets, isLeadRole, isPerson, LEAD, MAIN_LEAD_ONLY, ON_HOLD, sameAuthor } from "./people.ts";
@@ -68,7 +68,7 @@ const CLOCK_BLIND_OPS: ReadonlySet<string> = new Set([
   "compact.propose",
 ]);
 import { carriedPersona } from "../personality.ts";
-import { permissionAnswer } from "../permission.ts";
+import { permissionAnswer } from "../permission-answers.ts";
 import type {
   AskHead,
   ChannelState,

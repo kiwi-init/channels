@@ -77,6 +77,7 @@ export {
   specTitle,
   tickDoneWhen,
   type DoneWhen,
+  unticked,
 } from "./state/specs.ts";
 export { findRoom, newRoomId, noRoom, wireRoom } from "./state/rooms.ts";
 export { bareAt, memberNamed, readsAsHandle } from "./state/mentions.ts";

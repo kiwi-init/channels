@@ -9,13 +9,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Y from "yjs";
 import { signRequest, verifyRequest } from "@kiwi/core/auth.ts";
-import { b64url, decodeJoinCode, encodeJoinCode, fromB64url, open, openBlob, openBytes, openFrom, openWith, ownerFingerprint, seal, sealBytes, sealWith, slotId, toBase64 } from "@kiwi/core/crypto.ts";
+import { open, openBlob, openBytes, openFrom, openWith, seal, sealBytes, sealWith, slotId, toBase64 } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { blocksOf } from "@kiwi/core/doc/blocks.ts";
 import { writerFloor } from "@kiwi/core/doc/level.ts";
 import { canonical, sign, signText, verify, verifyText, type Identity } from "@kiwi/core/identity.ts";
 import { enrollDigits, enrollMailbox } from "@kiwi/core/enroll.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
-import { knownOp, malformationOf, wellFormedEvent } from "@kiwi/core/protocol.ts";
+import { knownOp, malformationOf, wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { commitTo, joinCheckCode, joinNonce, ownerNonceStatement, signedJoinNonce } from "@kiwi/core/sas.ts";
 
 const dir = join(import.meta.dir, "..", "rust", "kiwi-proto", "vectors");

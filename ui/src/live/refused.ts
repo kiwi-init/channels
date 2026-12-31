@@ -1,6 +1,18 @@
 import { t } from "~/i18n/i18n"
+import type { DmWaits } from "~/model"
 
 export class BackInBox extends Error {}
+
+export class DmNotYet extends Error {
+  constructor(
+    readonly waits: DmWaits,
+    why: string
+  ) {
+    super(why)
+  }
+}
+
+export const notTheirs = ({ waits }: { waits?: DmWaits }): boolean => waits === "other" || waits === "unclear"
 
 const FINAL = /^(?:BadRequest|TooLarge|ReadOnly|Denied|Forbidden)$/
 

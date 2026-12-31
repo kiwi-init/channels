@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import "~/i18n/en/shell-later"
 import { useEffect, useRef, useState } from "react"
 
@@ -127,7 +128,6 @@ export function JoinSheet() {
                   <input
                     key="name"
                     ref={focusNow}
-                    className="v2-new-mono"
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}

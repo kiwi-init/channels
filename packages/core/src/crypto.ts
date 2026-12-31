@@ -5,6 +5,8 @@
 // when approving them, and wraps a fresh key to everyone left whenever a
 // member leaves or is removed. The relay stores only those sealed boxes.
 
+import { b64url, bytesOf, fromB64url, hex } from "./bytes.ts";
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -45,27 +47,6 @@ export function keepSeen(held: Seen, fetched: Seen): Seen {
     if (at) out[mark] = at;
   }
   return out;
-}
-
-// Plain implementations (no Buffer) so this module also runs in the browser.
-export function b64url(bytes: Uint8Array): string {
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function bytesOf(bin: string): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-export function fromB64url(s: string): Uint8Array<ArrayBuffer> {
-  return bytesOf(atob(s.replace(/-/g, "+").replace(/_/g, "/")));
-}
-
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 const aesKeys = new Map<string, Promise<CryptoKey>>();
@@ -150,35 +131,8 @@ export async function slotId(key: string, roomId: string, name: string): Promise
   return b64url(new Uint8Array(await crypto.subtle.sign("HMAC", hk, enc.encode(`kiwi-slot:${roomId}:${name}`))));
 }
 
-// ---------- membership channels (mc2) ----------
-//
-// An mc2 join code names a room and pins its owner: `mc2-<room>-<owner fp>`.
-// It lets an agent *ask* to join; only the owner's approval lets it in.
-
-export interface JoinCode {
-  roomId: string;
-  /** First 12 bytes of SHA-256(owner public key), base64url. */
-  ownerFp: string;
-}
-
-export function encodeJoinCode(j: JoinCode): string {
-  const room = b64url(Uint8Array.from(j.roomId.match(/../g)!.map((h) => parseInt(h, 16))));
-  return `mc2-${room}-${j.ownerFp}`;
-}
-
-export function decodeJoinCode(code: string): JoinCode {
-  const m = /^mc2-([A-Za-z0-9_-]{22})-([A-Za-z0-9_-]{16})$/.exec(code.trim());
-  if (!m) throw new Error("not an mc2 join code");
-  return { roomId: hex(fromB64url(m[1]!)), ownerFp: m[2]! };
-}
-
 export function newRoomId(): string {
   return hex(crypto.getRandomValues(new Uint8Array(16)));
-}
-
-export async function ownerFingerprint(ownerPk: string): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", fromB64url(ownerPk)));
-  return b64url(d.slice(0, 12));
 }
 
 export function newChannelKey(): string {

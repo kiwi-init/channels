@@ -211,12 +211,7 @@ async function writes(w: Win): Promise<string> {
   return got.map((e) => `      ${e}`).join("\n");
 }
 
-interface Stored {
-  clocks: string;
-  lines: string[];
-}
-
-async function stored(w: Win): Promise<Stored | null> {
+async function stored(w: Win): Promise<string[]> {
   return w.page.evaluate(() => {
     interface YText {
       toString: () => string;
@@ -226,14 +221,16 @@ async function stored(w: Win): Promise<Stored | null> {
       toArray: () => unknown[];
       nodeName?: string;
     }
-    interface YDoc {
-      store: { clients: Map<number, { id: { clock: number }; length: number }[]>; pendingStructs: { missing: Map<number, number> } | null; pendingDs: unknown };
-      share: Map<string, { toArray: () => unknown[]; length: number }>;
+    interface Fiber {
+      memoizedProps: { shared?: { doc?: { getXmlFragment: (name: string) => { toArray: () => unknown[] } } } } | null;
+      return: Fiber | null;
     }
-    const docs = [...((globalThis as unknown as { __ydocs?: Set<YDoc> }).__ydocs ?? [])];
-    const thread = docs.map((d) => ({ d, f: d.share.get("thread") })).filter((x) => x.f && x.f.length > 0);
-    const pick = thread.sort((a, b) => (b.f?.length ?? 0) - (a.f?.length ?? 0))[0];
-    if (!pick?.f) return null;
+    const host = document.querySelector(".v2-main .thread-doc") as unknown as Record<string, Fiber | undefined> | null;
+    const key = Object.keys(host ?? {}).find((k) => k.startsWith("__reactFiber$"));
+    let fiber = host && key ? host[key] : null;
+    while (fiber && !fiber.memoizedProps?.shared?.doc) fiber = fiber.return;
+    const doc = fiber?.memoizedProps?.shared?.doc;
+    if (!doc) throw new Error("the chat's document isn't reachable from .thread-doc");
     const textOf = (n: unknown): string => {
       const el = n as YEl;
       if (typeof el.toArray === "function" && typeof el.getAttribute === "function")
@@ -243,20 +240,14 @@ async function stored(w: Win): Promise<Stored | null> {
           .join(el.nodeName === "block" ? "\n" : "");
       return (n as YText).toString().replace(/<[^>]*>/g, "");
     };
-    const clocks = [...pick.d.store.clients.entries()]
-      .map(([c, structs]) => {
-        const last = structs.at(-1);
-        return `${c}:${last ? last.id.clock + last.length : 0}`;
-      })
-      .sort()
-      .join(" ");
-    const lines = pick.f.toArray().map((el) => {
-      const e = el as YEl;
-      return `${String(e.getAttribute("id")).slice(0, 6)} ${String(e.getAttribute("author"))} ${JSON.stringify(textOf(el))}`;
-    });
-    const pending = pick.d.store.pendingStructs;
-    const waits = pending ? ` PENDING, waiting for ${[...pending.missing.entries()].map(([c, k]) => `${c}:${k}`).join(" ")}` : "";
-    return { clocks: `${clocks}${waits}${pick.d.store.pendingDs ? " (pending deletes)" : ""}`, lines };
+    return doc
+      .getXmlFragment("thread")
+      .toArray()
+      .map((el) => {
+        const e = el as YEl;
+        const attrs = ["id", "author", "by", "sent", "posted"].map((k) => String(e.getAttribute(k)));
+        return `${attrs.join(" ")} ${JSON.stringify(textOf(el))}`;
+      });
   });
 }
 
@@ -394,21 +385,14 @@ async function docText(kiwi: Kiwi): Promise<string> {
 }
 
 async function dump(w: Win): Promise<string> {
-  return w.page.evaluate(() =>
-    [...document.querySelectorAll(".thread-doc section.blk")]
-      .map((s) => {
-        const a = (s as unknown as { pmViewDesc?: { node?: { attrs: Record<string, unknown>; textContent: string } } }).pmViewDesc?.node;
-        return `      ${String(a?.attrs.id)} ${String(a?.attrs.author)} by=${String(a?.attrs.by)} sent=${String(a?.attrs.sent)} posted=${String(a?.attrs.posted)} ${JSON.stringify(a?.textContent)}`;
-      })
-      .slice(-20)
-      .join("\n"),
-  );
+  return (await stored(w))
+    .slice(-20)
+    .map((l) => `      ${l}`)
+    .join("\n");
 }
 
 async function shown(w: Win): Promise<string[]> {
-  return w.page.evaluate(() =>
-    [...document.querySelectorAll(".thread-doc section.blk")].map((s) => (s as unknown as { pmViewDesc?: { node?: { textContent: string } } }).pmViewDesc?.node?.textContent ?? ""),
-  );
+  return w.page.evaluate(() => [...document.querySelectorAll(".v2-main article.msg .msg-text, .v2-main .thread-doc section.blk:not(.is-hidden)")].map((s) => s.textContent ?? ""));
 }
 
 console.log(`seed ${SEED}: ${WINDOWS} windows of one person + the orchestrator, ${STEPS} steps, keys every ${KEY_MIN}-${KEY_MAX} ms, relay lag up to ${MAX_LAG} ms, in ${ENGINE}`);
@@ -443,11 +427,14 @@ try {
     }
     agentsOn = false;
     const until = Date.now() + 30_000;
-    let docs = await Promise.all(wins.map(shown));
+    const same = (all: readonly string[][]): boolean => all.every((d) => JSON.stringify(d) === JSON.stringify(all[0]));
+    let screens = await Promise.all(wins.map(shown));
+    let docs = await Promise.all(wins.map(stored));
     let out = await docText(kiwi);
-    while (Date.now() < until && (docs.some((d) => JSON.stringify(d) !== JSON.stringify(docs[0])) || wins.some((w) => inOrder(out, w.sent, me)))) {
+    while (Date.now() < until && (!same(screens) || !same(docs) || wins.some((w) => inOrder(out, w.sent, me)))) {
       await Bun.sleep(1000);
-      docs = await Promise.all(wins.map(shown));
+      screens = await Promise.all(wins.map(shown));
+      docs = await Promise.all(wins.map(stored));
       out = await docText(kiwi);
     }
     live = false;
@@ -464,20 +451,15 @@ try {
       log(
         `drained: ${w.label} sockets\n${w.lag.sockets.map((k) => `      ${k.url} up ${k.up}/${k.upIn} down ${k.down}/${k.downIn} last down ${k.lastDown ? `${Math.round((Date.now() - k.lastDown) / 1000)} s ago` : "never"}${k.closed ? " closed" : " open"}${k.errors ? ` ${k.errors} send errors` : ""}`).join("\n")}`,
       );
-    const ys = await Promise.all(wins.map(stored));
-    for (const [i, y] of ys.entries())
-      log(`drained: ${wins[i]!.label} Yjs (local instrumented builds only) clocks ${y?.clocks ?? "(not exposed)"}\n${(y?.lines ?? []).map((l) => `      ${l}`).join("\n")}`);
-    if (ys.every((y) => y)) {
-      const sameY = ys.every((y) => y!.clocks === ys[0]!.clocks && JSON.stringify(y!.lines) === JSON.stringify(ys[0]!.lines));
-      log(`drained: the windows' Yjs docs ${sameY ? "match" : "DIFFER"}; their screens ${docs.every((d) => JSON.stringify(d) === JSON.stringify(docs[0])) ? "match" : "DIFFER"}`);
-      console.log(`  Yjs docs ${sameY ? "match" : "differ"} across windows after the drain`);
-    }
-    for (const [i, d] of docs.entries()) log(`drained: ${wins[i]!.label} shows\n${d.map((l) => `      ${JSON.stringify(l)}`).join("\n")}`);
+    for (const [i, d] of screens.entries()) log(`drained: ${wins[i]!.label} shows\n${d.map((l) => `      ${JSON.stringify(l)}`).join("\n")}`);
     for (const w of wins) {
       const lost = inOrder(out, w.sent, me);
       if (lost) fail(`${w.label} sent ${JSON.stringify(lost)}, but the doc doesn't have that whole line as ${me}'s, in order`);
     }
-    for (const [i, d] of docs.entries()) if (JSON.stringify(d) !== JSON.stringify(docs[0])) fail(`${wins[i]!.label} shows a different doc than w1 after the relay drained`);
+    for (const [i, d] of screens.entries()) if (!same([d, screens[0]!])) fail(`${wins[i]!.label} shows other lines than w1 after the relay drained`);
+    for (const [i, d] of docs.entries()) if (!same([d, docs[0]!])) fail(`${wins[i]!.label} holds a different document than w1 after the relay drained (${d.length} and ${docs[0]!.length} blocks)`);
+    if (!docs[0]!.length) fail("the document held no block, so the windows had nothing to compare");
+    console.log(`  ${docs[0]!.length} blocks in each of ${docs.length} documents after the drain`);
   }
 } finally {
   agentsOn = false;

@@ -11,7 +11,8 @@ import type { RelayApi } from "@kiwi/core/client/relay.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
 import { formatMessage } from "@kiwi/core/format.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { FILE_PIECE_BYTES, fileAttachment, MAX_FILE_BYTES, MAX_FILES, type FileAttachment, type Message } from "@kiwi/core/protocol.ts";
+import { FILE_PIECE_BYTES, MAX_FILE_BYTES, MAX_FILES, type FileAttachment, type Message } from "@kiwi/core/protocol.ts";
+import { fileAttachment } from "@kiwi/core/protocol-checks.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { checked } from "./check.ts";
 

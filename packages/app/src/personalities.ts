@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { cleanPersonalities } from "@kiwi/core/personalities.ts";
-import { type Personality } from "@kiwi/core/personality.ts";
+import type { Personality } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 
 import { writeLocal } from "@kiwi/secrets/local-store.ts";

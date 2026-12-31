@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -75,12 +76,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kiwiinit.channels.engine.AskView
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.MemberView
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Buzz
@@ -93,8 +96,11 @@ import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Outgoing
+import com.kiwiinit.channels.model.Reason
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
+import com.kiwiinit.channels.model.reasonKey
+import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
 import java.io.ByteArrayOutputStream
@@ -143,22 +149,36 @@ fun Dock(
     spot: Spot,
     replyTo: MessageView?,
     answering: AskView?,
-    sendingBack: ReviewView?,
     focus: FocusRequester,
     clearReply: () -> Unit,
     clearAnswer: () -> Unit,
-    clearSendBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tone = Tone.current
     val view = LocalView.current
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     var value by remember { mutableStateOf(TextFieldValue("")) }
     var attached by remember { mutableStateOf<List<Attached>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(spot)
+    val say = words()
+    val sendingBack = model.sendingBack[spot]?.let { model.about(it, spot.code) }
+    val reason = sendingBack?.let { model.reasons[reasonKey(spot.code, it.task)] }?.text.orEmpty()
+    var reasoning by remember(spot, sendingBack?.task) { mutableStateOf(TextFieldValue("")) }
+    val typed = if (sendingBack == null) value else reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
+
+    fun type(now: TextFieldValue) {
+        if (sendingBack == null) {
+            value = now
+            return
+        }
+        reasoning = now
+        val key = reasonKey(spot.code, sendingBack.task)
+        if (now.text.isEmpty()) model.reasons.remove(key) else model.reasons[key] = Reason(now.text, sendingBack.on)
+    }
 
     DisposableEffect(spot) {
         val kept = model.draft(spot)
@@ -167,6 +187,7 @@ fun Dock(
         error = null
         onDispose { model.keep(Draft(value.text, attached), spot) }
     }
+    val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         scope.launch {
@@ -174,12 +195,12 @@ fun Dock(
         }
     }
 
-    val hasText = value.text.isNotBlank()
+    val hasText = typed.text.isNotBlank()
     val deciding = answering != null || sendingBack != null
     val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
-    val mention = mentioning.find(value.text)?.groupValues?.get(1)?.lowercase()
+    val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()
     } else {
@@ -195,14 +216,14 @@ fun Dock(
     }
 
     fun complete(name: String) {
-        val word = mentioning.find(value.text)?.groupValues?.get(1) ?: return
-        val text = value.text.dropLast(word.length + 1) + "@$name "
-        value = TextFieldValue(text, TextRange(text.length))
+        val word = mentioning.find(typed.text)?.groupValues?.get(1) ?: return
+        val text = typed.text.dropLast(word.length + 1) + "@$name "
+        type(TextFieldValue(text, TextRange(text.length)))
         view.buzz(Buzz.Tap)
     }
 
     fun send() {
-        val text = value.text.trim()
+        val text = typed.text.trim()
         if (!canSend) return
         if (attached.isEmpty() && answering == null && sendingBack == null) {
             model.post(spot, text, replyTo?.seq)
@@ -212,6 +233,7 @@ fun Dock(
             view.buzz(Buzz.Tap)
             return
         }
+        val press = watched?.press()
         sending = true
         error = null
         view.buzz(Buzz.Tap)
@@ -222,12 +244,13 @@ fun Dock(
         val pictures = attached.mapIndexed { i, a -> Outgoing("photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}", a.mime, Base64.encodeToString(a.data, Base64.NO_WRAP)) }
         scope.launch {
             try {
-                var body = text
                 if (review != null) {
-                    model.sendBack(from.code, review.task, text)
-                    clearSendBack()
-                    body = ""
-                } else if (ask != null) {
+                    if (press != null) model.sendReason(from, review, press)
+                    sending = false
+                    return@launch
+                }
+                var body = text
+                if (ask != null) {
                     model.answer(from.code, ask.seq, text)
                     clearAnswer()
                     body = ""
@@ -242,8 +265,12 @@ fun Dock(
                     model.keep(Draft(), from)
                 }
             } catch (e: EngineException) {
-                error = e.message
+                error = if (e is SentException || e is ChangedException) e.message else say(R.string.not_sent, e.message.orEmpty())
                 view.buzz(Buzz.Fail)
+                if (e is ChangedException && watched != null) {
+                    if (!watched.whole) keyboard?.hide()
+                    watched.refused(e.changed.shown)
+                }
             }
             sending = false
         }
@@ -251,30 +278,38 @@ fun Dock(
 
     Column(modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         error?.let {
-            Text(stringResource(R.string.not_sent, it), style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
+            Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
         }
         if (mentionable.isNotEmpty()) Mentions(mentionable) { complete(it) }
         if (sendingBack != null) {
-            Bar(Icons.AutoMirrored.Filled.Reply, tone.decide, stringResource(R.string.send_back_task, taskLabel(sendingBack.task)), sendingBack.title, clearSendBack)
+            Bar(
+                Icons.AutoMirrored.Filled.Reply,
+                tone.decide,
+                stringResource(R.string.send_back_task, taskLabel(sendingBack.task)),
+                sendingBack.title,
+                under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
+            ) { model.sendingBack.remove(spot) }
         } else if (answering != null) {
-            Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, clearAnswer)
+            Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, cancel = clearAnswer)
         } else if (replyTo != null) {
-            Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, clearReply)
+            Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
         }
         if (person?.isPerson == true) {
             Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink2, modifier = Modifier.padding(horizontal = 8.dp))
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalIconButton(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_photos))
+            if (sendingBack == null) {
+                FilledTonalIconButton(
+                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_photos))
+                }
             }
             Column(
                 Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                if (attached.isNotEmpty()) {
+                if (attached.isNotEmpty() && sendingBack == null) {
                     LazyRow(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(attached, key = { it.id }) { a ->
                             Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
@@ -296,8 +331,8 @@ fun Dock(
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
                     BasicTextField(
-                        value = value,
-                        onValueChange = { value = it },
+                        value = typed,
+                        onValueChange = { type(it) },
                         modifier = Modifier.weight(1f).padding(start = 18.dp, end = 8.dp, top = 13.dp, bottom = 13.dp).focusRequester(focus),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -314,7 +349,7 @@ fun Dock(
                         FilledIconButton(
                             onClick = { send() },
                             enabled = canSend,
-                            modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(36.dp),
+                            modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(36.dp).then(watched?.finger ?: Modifier),
                             colors = IconButtonDefaults.filledIconButtonColors(),
                         ) {
                             if (sending) {
@@ -350,7 +385,7 @@ private fun Mentions(members: List<MemberView>, pick: (String) -> Unit) {
 }
 
 @Composable
-private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, who: String, body: String, cancel: () -> Unit) {
+private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, who: String, body: String, under: @Composable () -> Unit = {}, cancel: () -> Unit) {
     val tone = Tone.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 14.dp),
@@ -358,17 +393,19 @@ private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Col
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$who: ") }
-                append(body.oneLine())
-            },
-            style = MaterialTheme.typography.labelLarge,
-            color = tone.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$who: ") }
+                    append(body.oneLine())
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = tone.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            under()
+        }
         IconButton(onClick = cancel) { Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.cancel), tint = tone.ink3) }
     }
 }

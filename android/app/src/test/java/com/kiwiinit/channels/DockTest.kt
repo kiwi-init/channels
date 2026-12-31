@@ -81,7 +81,7 @@ class DockTest {
         compose.setContent {
             ChannelsTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Dock(model, room, Spot(DEV, place), replyTo = null, answering = null, sendingBack = null, focus = FocusRequester(), clearReply = {}, clearAnswer = {}, clearSendBack = {})
+                    Dock(model, room, Spot(DEV, place), replyTo = null, answering = null, focus = FocusRequester(), clearReply = {}, clearAnswer = {})
                 }
             }
         }

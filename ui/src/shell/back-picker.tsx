@@ -1,3 +1,4 @@
+import "~/i18n/en/github-later"
 import "~/i18n/en/shell-later"
 import "~/styles/back-picker.css"
 

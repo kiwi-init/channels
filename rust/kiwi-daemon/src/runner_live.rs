@@ -342,6 +342,11 @@ impl Runners {
                     });
                     Some(activity(l, "idle", None))
                 }
+                AgentEvent::OwnTurn => {
+                    l.said = None;
+                    l.tools = 0;
+                    None
+                }
                 AgentEvent::Compacted
                 | AgentEvent::Thought { .. }
                 | AgentEvent::ToolDetail { .. } => None,
@@ -570,7 +575,7 @@ impl Runners {
         // saw nothing new for it, so its harness was never woken again.
         s.look_again();
         let now = crate::store::now_ms();
-        let view = s.state(&shared.store, now).await.ok()?;
+        let view = s.state_to_read(&shared.store, now).await.ok()?;
         let lead_name = view.state.lead.clone();
         let lead = lead_name.as_deref() == Some(agent);
         let d = kiwi_core::agent_state::Delivery {
@@ -680,7 +685,7 @@ impl Runners {
         let mut s = seat.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        let view = match s.state(&shared.store, now).await {
+        let view = match s.state_to_read(&shared.store, now).await {
             Ok(view) => view,
             Err(e) => return Some(Err(e)),
         };

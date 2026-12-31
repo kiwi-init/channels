@@ -1,3 +1,4 @@
+import "~/i18n/en/kit-later"
 import "~/i18n/en/settings"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"

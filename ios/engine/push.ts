@@ -1,5 +1,6 @@
 import { signRequest } from "@kiwi/core/auth.ts";
-import { b64url, decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { speaking } from "@kiwi/core/protocol.ts";
 import { PUSH_PATH, type PushRegistration } from "@kiwi/core/push.ts";
 

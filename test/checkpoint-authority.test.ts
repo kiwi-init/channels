@@ -6,7 +6,8 @@ import { openRows, packEnvelope, packRow, reopenRows } from "@kiwi/core/cache-ro
 import { Channel } from "@kiwi/core/client.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { generateIdentity, sign, type Identity } from "@kiwi/core/identity.ts";
-import { asSent, PROTOCOL_VERSION, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { PROTOCOL_VERSION, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { asSent } from "@kiwi/core/protocol-checks.ts";
 import { seal } from "@kiwi/core/crypto.ts";
 import { fold } from "@kiwi/core/state.ts";
 import { startRelay } from "../src/relay/bun.ts";

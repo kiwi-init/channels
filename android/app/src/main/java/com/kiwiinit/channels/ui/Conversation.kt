@@ -105,6 +105,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.kiwiinit.channels.engine.AskView
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Chosen
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.EngineException
@@ -121,6 +122,7 @@ import com.kiwiinit.channels.model.Pending
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.dmWith
 import com.kiwiinit.channels.model.othersOf
+import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.spotTitle
 import com.kiwiinit.channels.model.taskIn
 import com.kiwiinit.channels.model.taskLabel
@@ -788,6 +790,8 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val unsent = stringResource(R.string.send_failed)
+    val shown = shownWords(words(), room, review) ?: taskLabel(review.task)
+    val watched = watched(model, room.code, review.task, "thread", review.on)
     var approving by remember(review.task) { mutableStateOf(false) }
     var failed by remember(review.task) { mutableStateOf<String?>(null) }
     Column(
@@ -810,21 +814,24 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
             },
             style = MaterialTheme.typography.bodyLarge,
             color = tone.onThem,
-            modifier = Modifier.padding(bottom = 10.dp),
+            modifier = Modifier.padding(bottom = 2.dp),
         )
+        Text(shown, style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = Modifier.padding(bottom = 10.dp).then(watched.shows))
         HorizontalDivider(color = tone.line)
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = !approving) {
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).then(watched.finger).clickable(enabled = !approving) {
+                val press = watched.press()
                 approving = true
                 failed = null
                 view.buzz(Buzz.Tap)
                 scope.launch {
                     try {
-                        model.approve(room.code, review.task)
+                        model.approve(room.code, review.task, press)
                         view.buzz(Buzz.Done)
                     } catch (e: EngineException) {
-                        failed = if (e is SentException) e.message else unsent
+                        failed = if (e is SentException || e is ChangedException) e.message else unsent
                         view.buzz(Buzz.Fail)
+                        if (e is ChangedException) watched.refused(e.changed.shown)
                     }
                     approving = false
                 }
