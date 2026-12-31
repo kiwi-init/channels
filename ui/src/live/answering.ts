@@ -34,9 +34,8 @@ export function forgetAnswers(code: string): void {
 
 export const answersTaken = (): number => taken.size
 
-export async function answerOnce(code: string, id: string, send: () => Promise<number | void>): Promise<boolean> {
-  const key = heldKey(code, id)
-  if (answering.has(key) || settled(code, id)) return false
+async function once(code: string, key: string, send: () => Promise<number | void>): Promise<boolean> {
+  if (answering.has(key)) return false
   if (taken.has(key)) {
     announce(t("live.answer.on.its.way"))
     return false
@@ -56,6 +55,12 @@ export async function answerOnce(code: string, id: string, send: () => Promise<n
     throw err
   }
 }
+
+export async function answerOnce(code: string, id: string, send: () => Promise<number | void>): Promise<boolean> {
+  return !settled(code, id) && (await once(code, heldKey(code, id), send))
+}
+
+export const overruleOnce = (code: string, id: string, send: () => Promise<number>): Promise<boolean> => once(code, heldKey(code, `overrule:${id}`), send)
 
 const subscribe = (l: () => void): (() => void) => {
   listeners.add(l)

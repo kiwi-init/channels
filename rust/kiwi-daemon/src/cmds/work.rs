@@ -25,7 +25,7 @@ use kiwi_core::schedules::{
     RAN_FACT, SCHEDULE_FACT, Schedule, edited_schedule, is_schedule_name, next_run, read_when,
     schedule_name_of, schedule_text, schedules_of, when_text,
 };
-use kiwi_core::state::asks::{Anchors, ask_refusal, may_name_goal};
+use kiwi_core::state::asks::{Anchors, AskLookup, ask_refusal, may_name_goal};
 use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
 use kiwi_core::state::people::is_person;
 use kiwi_core::state::people::owner_of;
@@ -971,8 +971,11 @@ async fn task_add(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let issue_opt = opt_str(c, "issue");
     let now = view_of(shared, &seat).await?.state;
+    let older = seat.lock().await.saved_places();
+    let look = AskLookup::over(&now, &older);
     if let Some(unfiled) = ask_refusal(
         &now,
+        &look,
         &me,
         Anchors {
             re,
@@ -983,7 +986,7 @@ async fn task_add(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     ) {
         return Err(fail(unfiled));
     }
-    if let Some(unspecced) = task_spec_refusal(&now, re, from) {
+    if let Some(unspecced) = task_spec_refusal(&now, &look, re, from) {
         return Err(fail(unspecced));
     }
     let start = flag(c, "start");

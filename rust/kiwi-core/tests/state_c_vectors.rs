@@ -967,7 +967,12 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
         "dmStart",
         json!(
             seqs.iter()
-                .map(|q| direct_thread_start(st, *q))
+                .map(|q| {
+                    st.place_of
+                        .get(q)
+                        .filter(|p| matches!(p, Place::Dm { .. }))
+                        .map(|p| direct_thread_start(st, *q, p))
+                })
                 .collect::<Vec<_>>()
         ),
     );
@@ -975,7 +980,7 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
         "specRefusal",
         json!(
             seqs.iter()
-                .map(|q| task_spec_refusal(st, Some(*q), None))
+                .map(|q| task_spec_refusal(st, &AskLookup::of(st), Some(*q), None))
                 .collect::<Vec<_>>()
         ),
     );
@@ -988,6 +993,7 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                 .flat_map(|n| [
                     ask_refusal(
                         st,
+                        &AskLookup::of(st),
                         n,
                         Anchors {
                             re: Some(first),
@@ -995,9 +1001,10 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                         },
                         "fix"
                     ),
-                    ask_refusal(st, n, Anchors::default(), "fix"),
+                    ask_refusal(st, &AskLookup::of(st), n, Anchors::default(), "fix"),
                     ask_refusal(
                         st,
+                        &AskLookup::of(st),
                         n,
                         Anchors {
                             re: Some(999_999),
@@ -1221,7 +1228,10 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
     let mut replied = Vec::new();
     let mut direct = Vec::new();
     for me in names.iter().take(2) {
-        replied.extend(said.iter().map(|seq| replied_at(st, me, *seq)));
+        replied.extend(
+            said.iter()
+                .map(|seq| replied_at(st, &AskLookup::of(st), me, *seq)),
+        );
         for name in names.iter().take(2) {
             let to = [name.to_string()];
             let dm = Outgoing {
@@ -1253,7 +1263,11 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                 },
                 Outgoing { to: None, ..dm },
             ]);
-            direct.extend(asked.iter().map(|m| not_direct(st, me, name, m)));
+            direct.extend(
+                asked
+                    .iter()
+                    .map(|m| not_direct(st, &AskLookup::of(st), me, name, m)),
+            );
         }
     }
     let mut answering = Vec::new();

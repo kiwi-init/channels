@@ -1,7 +1,7 @@
 import { isEnded } from "../finished.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
-import { askOfMessage } from "./asks.ts";
+import { askOfMessage, type Lookup } from "./asks.ts";
 import { isPerson, sameAuthor } from "./people.ts";
 import { openRound } from "./tasks.ts";
 import type { AskHead, ChannelState, Member, Spec, Task } from "./types.ts";
@@ -32,9 +32,13 @@ export function specGate(specs: Frozen<ReadonlyMap<number, Spec>>, ask: number |
   return null;
 }
 
-export function taskSpecRefusal(state: Pick<ChannelState, "specs" | "specsOnly" | "askHeads" | "threadOf" | "placeOf" | "tasks">, anchors: { re?: number; from?: number }): string | null {
+export function taskSpecRefusal(
+  state: Pick<ChannelState, "specs" | "specsOnly" | "askHeads" | "threadOf" | "placeOf" | "tasks">,
+  anchors: { re?: number; from?: number },
+  look: Lookup = state,
+): string | null {
   if (state.specsOnly === null) return null;
-  const ask = anchors.re !== undefined ? askOfMessage(state, anchors.re) : anchors.from !== undefined ? state.tasks.get(anchors.from)?.ask : undefined;
+  const ask = anchors.re !== undefined ? askOfMessage(look, anchors.re) : anchors.from !== undefined ? state.tasks.get(anchors.from)?.ask : undefined;
   return specGate(state.specs, ask);
 }
 

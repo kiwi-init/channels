@@ -1,3 +1,4 @@
+import "~/i18n/en/specs"
 import { useEffect, useState, useSyncExternalStore } from "react"
 
 import { t } from "~/i18n/i18n"
@@ -38,6 +39,7 @@ const holdIdOf = (meta: SpecHoldMeta): string => (meta.kind === "cancel" || meta
 const decisions = new Map<string, SpecHoldMeta>()
 const boxesMap = new Map<string, readonly BoxMark[]>()
 const savesMap = new Map<string, ReturnedEdit>()
+let saving: ReadonlySet<string> = new Set()
 const sending = new Map<string, Promise<boolean>>()
 const unsure = new Set<string>()
 let lost = new WeakSet<ReturnedEdit>()
@@ -130,6 +132,19 @@ export function holdSpecAction(meta: SpecDecision, commit: (decision: number) =>
   )
 }
 
+function setSave(id: string, edit: ReturnedEdit | null): void {
+  if (edit) savesMap.set(id, edit)
+  else savesMap.delete(id)
+  saving = new Set(savesMap.keys())
+  tellReturned()
+}
+
+export function useSpecSaving(): (code: string, spec: Which) => boolean {
+  const now = () => saving
+  const ids = useSyncExternalStore(onReturned, now, now)
+  return (code, spec) => ids.has(specSaveId(code, spec))
+}
+
 function returnEdit(id: string, edit: ReturnedEdit): void {
   lost.add(edit)
   edits.set(id, [...(edits.get(id) ?? []), edit])
@@ -161,19 +176,24 @@ const readNow = (code: string, spec: SpecRead): SpecRead => ({
   text: wrote(applyMarks(savedText(code, spec) ?? wordsRaw(spec.text), boxesMap.get(specBoxesId(code, spec)) ?? [])),
 })
 
-export function judging(actions: Pick<Actions, "judgeSpec">, code: string, spec: SpecRead, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string): (decision?: number) => Promise<void> {
+function deciding(code: string, spec: SpecRead, send: (read: SpecRead) => Promise<SpecSent>, note?: string): (decision?: number) => Promise<void> {
   const read = readNow(code, spec)
   const save = savesMap.get(specSaveId(code, spec))
   const key = specHoldId(code, spec)
   return async (decision = decided(key)) => {
     const landed = await inTurn(key, async () => {
-      if (!save || !lost.has(save)) return actions.judgeSpec(code, read, verdict, note)
+      if (!save || !lost.has(save)) return send(read)
       announce(t("specs.held.edit.lost"), "error")
       return { kind: "unsent" }
     })
     if (!landed && note !== undefined) returnNote(key, decision, note)
   }
 }
+
+export const judging = (actions: Pick<Actions, "judgeSpec">, code: string, spec: SpecRead, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string) =>
+  deciding(code, spec, (read) => actions.judgeSpec(code, read, verdict, note), note)
+
+export const approving = (actions: Pick<Actions, "approveSpec">, code: string, spec: SpecRead) => deciding(code, spec, (read) => actions.approveSpec(code, read))
 
 export function holdSpecDelete(code: string, { ask, born }: Which, label: string, remove: () => void, stillHere: () => boolean, leave: () => void): void {
   holdSpecAction({ kind: "delete", code, ask, born, label }, () => {
@@ -321,7 +341,7 @@ export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, tex
   if (waiting && !goesOn) returnEdit(id, waiting)
   const edit: ReturnedEdit = { v: spec.v, base: goesOn ? waiting.base : from, text }
   settleHeld(specBoxesId(code, spec))
-  savesMap.set(id, edit)
+  setSave(id, edit)
   haptic("generic")
   hold(
     id,
@@ -329,14 +349,13 @@ export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, tex
     () => {
       haptic("levelChange")
       void inTurn(specHoldId(code, spec), () => send({ ask: spec.ask, born: spec.born, text: wrote(edit.base) }, text)).then((landed) => {
-        savesMap.delete(id)
-        if (landed) tellReturned()
-        else returnEdit(id, edit)
+        setSave(id, null)
+        if (!landed) returnEdit(id, edit)
       })
     },
     UNDO_HOLD_MS,
     () => {
-      savesMap.delete(id)
+      setSave(id, null)
     }
   )
   return true
@@ -374,6 +393,7 @@ export function resetSpecHoldsForTest(): void {
   decisions.clear()
   boxesMap.clear()
   savesMap.clear()
+  saving = new Set()
   sending.clear()
   unsure.clear()
   lost = new WeakSet()

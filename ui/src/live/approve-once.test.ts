@@ -181,13 +181,28 @@ test("a spec that was already accepted isn't accepted twice", async () => {
   expect(sent).toEqual([])
 })
 
-describe("a held approval goes out only for what the person saw", () => {
-  test("a spec: the same version goes once, a newer version can still be approved", async () => {
-    open({ specs: new Map([[1, { v: 2, approved: { by: "maya", at: 1, v: 2, text: "x" } }]]) })
-    await approveSpec("c", 1, 2)
+describe("an approval goes out only for the words the person saw", () => {
+  const approval = (v: number) => [["approved the spec of #1", { kind: "event", ev: { op: "spec.approve", ask: 1, v } }]]
+
+  test("for the version that has them now, also when a box was ticked or the person's own save came first", async () => {
+    spec(ticked, { v: 4, approved: { by: "maya", at: 1, v: 3, text: read } })
+    await approveSpec("c", on())
+    expect(sent).toEqual(approval(4))
+  })
+
+  test("not twice for one version", async () => {
+    spec(read, { approved: { by: "maya", at: 1, v: 3, text: read } })
+    expect(await approveSpec("c", on())).toEqual({ kind: "landed" })
     expect(sent).toEqual([])
-    open({ specs: new Map([[1, { v: 3, approved: { by: "maya", at: 1, v: 2, text: "x" } }]]) })
-    await approveSpec("c", 1, 3)
-    expect(sent).toHaveLength(1)
+  })
+
+  test("not for other words, a new spec or one that is closed", async () => {
+    spec(reworded)
+    await expect(approveSpec("c", on())).rejects.toThrow("nothing was sent. The text of the spec changed after you read it.")
+    spec(read, { started: { seq: 7 } })
+    await expect(approveSpec("c", on())).rejects.toThrow("Another spec was written for this request meanwhile.")
+    spec(read, { result: { verdict: "dropped" } })
+    await expect(approveSpec("c", on())).rejects.toThrow("nothing was sent. The spec was already cancelled.")
+    expect(sent).toEqual([])
   })
 })

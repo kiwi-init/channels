@@ -119,12 +119,13 @@ pub fn spec_gate(specs: &OMap<i64, Spec>, ask: Option<i64>) -> Option<String> {
 /// `taskSpecRefusal`: `re` and `from` are the anchors.
 pub fn task_spec_refusal(
     state: &ChannelState,
+    look: &AskLookup,
     re: Option<i64>,
     from: Option<i64>,
 ) -> Option<String> {
     state.specs_only?;
     let ask = match (re, from) {
-        (Some(re), _) => ask_of_message(&AskLookup::of(state), re),
+        (Some(re), _) => ask_of_message(look, re),
         (None, Some(from)) => state.tasks.get(&from).and_then(|t| t.ask),
         (None, None) => None,
     };
