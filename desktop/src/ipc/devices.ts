@@ -1,5 +1,5 @@
 import os from "node:os";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import type { ChannelIdentityView } from "../bridge.ts";
 import { daemonKeep } from "../daemon-client.ts";
 import type { Serves } from "../calls.ts";

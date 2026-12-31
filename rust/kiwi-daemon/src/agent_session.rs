@@ -680,7 +680,7 @@ fn tape_rows(lines: &[String]) -> Rows {
             }
             AgentEvent::Compacted => rows.push(at, Kind::Compacted),
             AgentEvent::Exit { .. } => rows.settle(),
-            AgentEvent::Started { .. } | AgentEvent::Background { .. } => {}
+            AgentEvent::Started { .. } | AgentEvent::OwnTurn | AgentEvent::Background { .. } => {}
         }
     }
     rows
@@ -740,7 +740,7 @@ impl Tapes {
         if keeps_its_own(harness)
             || matches!(
                 event,
-                AgentEvent::Started { .. } | AgentEvent::Background { .. }
+                AgentEvent::Started { .. } | AgentEvent::OwnTurn | AgentEvent::Background { .. }
             )
         {
             return;

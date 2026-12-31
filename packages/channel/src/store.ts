@@ -1,4 +1,4 @@
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import type { PublicAccess } from "../../../desktop/src/bridge.ts";
 import { ops } from "./channel-ops.ts";
 import { forgetHistory } from "./history.ts";

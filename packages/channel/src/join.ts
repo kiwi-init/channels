@@ -1,5 +1,5 @@
 import { RelayError } from "@kiwi/core/client/relay-errors.ts";
-import { decodeJoinCode, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { ops } from "./channel-ops.ts";
 import { relayUrl } from "@kiwi/secrets/relay.ts";
 import type { ChannelView } from "@kiwi/secrets/secrets.ts";

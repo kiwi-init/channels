@@ -1,5 +1,5 @@
 import { cutText } from "./whole-text.ts";
-import { b64url, fromB64url } from "./crypto.ts";
+import { b64url, fromB64url } from "./bytes.ts";
 import { readDeviceList, type DeviceLink } from "./devices.ts";
 import type { Identity } from "./identity.ts";
 import { openMailbox, type Mailbox } from "./mailbox.ts";

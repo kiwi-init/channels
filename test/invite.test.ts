@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { b64url, fromB64url } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { checkInvite, INVITE_TTL_MS, MAX_INVITE, mintInvite, peekInvite, readInvite, type InviteAsk, type InviteCheck, type InviteRefusal } from "@kiwi/core/invite.ts";
-import { pinned } from "@kiwi/core/pin.ts";
+import { pinned } from "@kiwi/core/persona-pin.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 
 const room = "ef".repeat(16);

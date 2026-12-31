@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts"
-import { PERMISSION_CHOICES, permissionReply } from "@kiwi/core/permission.ts"
+import { PERMISSION_CHOICES } from "@kiwi/core/permission.ts"
+import { permissionReply } from "@kiwi/core/permission-answers.ts"
 import type { Event, Message } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 

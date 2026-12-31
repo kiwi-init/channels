@@ -1,4 +1,4 @@
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 
 import type { FoldInputs, IndexHit, SearchAsk, SearchCalls, Searched, SearchOp, SearchReply } from "./search-types.ts";

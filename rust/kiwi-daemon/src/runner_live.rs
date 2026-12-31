@@ -342,6 +342,11 @@ impl Runners {
                     });
                     Some(activity(l, "idle", None))
                 }
+                AgentEvent::OwnTurn => {
+                    l.said = None;
+                    l.tools = 0;
+                    None
+                }
                 AgentEvent::Compacted
                 | AgentEvent::Thought { .. }
                 | AgentEvent::ToolDetail { .. } => None,

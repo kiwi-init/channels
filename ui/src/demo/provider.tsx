@@ -1,3 +1,4 @@
+import { applyMarks } from "~/specs/boxes"
 import { useEffect, useMemo, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
@@ -1503,6 +1504,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
               ?.slice(2) ?? words.slice(0, 80)
           const spec: Spec = {
             ask: seq,
+            born: seq,
             title: wrote(title),
             words: wrote(words.trim()),
             by: c.you,
@@ -1521,7 +1523,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         })
         return Promise.resolve(made)
       },
-      writeSpec: (code, ask, text) =>
+      writeSpec: async (code, { ask }, text) => {
         edit(code, (c, seq) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask && a.why !== "result")),
@@ -1545,7 +1547,13 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
               ...(changed ? { changed: true as const } : { changed: undefined }),
             }
           }),
-        })),
+        }))
+        return { kind: "landed" }
+      },
+      tickSpec: async (code, { ask }, marks) => {
+        edit(code, (c, seq) => ({ ...c, specs: c.specs?.map((sp) => (sp.ask === ask ? { ...sp, text: wrote(applyMarks(wordsRaw(sp.text), marks)), v: seq } : sp)) }))
+        return { kind: "landed" }
+      },
       approveSpec: (code, ask, v) =>
         edit(code, (c) => ({
           ...c,
@@ -1562,7 +1570,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
               : sp
           ),
         })),
-      deleteSpec: (code, ask) =>
+      deleteSpec: (code, { ask }) =>
         edit(code, (c) => {
           const under = new Set(c.specs?.find((sp) => sp.ask === ask)?.tasks ?? [])
           return {
@@ -1572,7 +1580,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             tasks: c.tasks.map((t) => (under.has(t.id) && t.status !== "done" ? { ...t, status: "done" as const, cancelled: true, updatedAt: Date.now() } : t)),
           }
         }),
-      judgeSpec: (code, ask, verdict, note) =>
+      judgeSpec: async (code, { ask }, verdict, note) => {
         edit(code, (c) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask)),
@@ -1583,7 +1591,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 ? { ...sp, stage: "queued" as const, queue: 1, backs: [...sp.backs, { by: c.you, at: Date.now(), note: wrote(note ?? "") }] }
                 : { ...sp, stage: verdict, result: { verdict, by: c.you, at: Date.now(), ...(note ? { note: wrote(note) } : {}) } }
           ),
-        })),
+        }))
+        return { kind: "landed" }
+      },
       nameGoal: (code, ask, name) =>
         edit(code, (c) => ({
           ...c,

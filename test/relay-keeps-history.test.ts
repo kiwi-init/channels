@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { OPEN_POLICY, Policy } from "../src/relay/policy.ts";
 import { RoomDb, RoomStore, type Sql, type SqlParam } from "../src/relay/room.ts";
 import { append } from "../src/relay/room/messages.ts";

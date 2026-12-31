@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { isTopic, MEMORY_MAX, summaryOf, topicOf, type MemoryNote } from "@kiwi/core/memory.ts"
 

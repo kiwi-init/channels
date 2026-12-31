@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode } from "@kiwi/core/join-code.ts";
 import { localOps, makeLocalPerson, NO_BROWSER_KEYS } from "./channel-local.ts";
 import { CHANNELS_KEY, CHECKS_PREFIX, MEMBER_PREFIX, PENDING_PREFIX, RECORD_PREFIX, readLocal, sweepBrowserKeys } from "./local-store.ts";
 import { devBuild, relayUrl } from "./relay.ts";

@@ -1395,6 +1395,7 @@ export const DEMO_INTERLINKED: Channel = {
   specs: [
     {
       ask: 607,
+      born: 608,
       title: wrote("ClickUp's admin-only pieces: automations, forms, dashboards and the time-tracking reports, behind one owner switch"),
       words: wrote(""),
       by: "jow",

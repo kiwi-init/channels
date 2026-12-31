@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.util.LruCache
@@ -18,6 +19,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import com.kiwiinit.channels.R
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
 import com.kiwiinit.channels.engine.EngineException
@@ -25,14 +28,18 @@ import com.kiwiinit.channels.engine.EnrollDigits
 import com.kiwiinit.channels.engine.EnrollPerson
 import com.kiwiinit.channels.engine.EnrollStart
 import com.kiwiinit.channels.engine.MessageView
+import com.kiwiinit.channels.engine.PressView
 import com.kiwiinit.channels.engine.Push
+import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.engine.StepOutcome
 import com.kiwiinit.channels.engine.wire
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -50,12 +57,12 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import com.kiwiinit.channels.R
 
 sealed interface Phase {
     data object Starting : Phase
@@ -89,7 +96,13 @@ class Attached(val id: String, val image: ImageBitmap, val data: ByteArray, val 
 
 data class Draft(val text: String = "", val attached: List<Attached> = emptyList()) {
     val isEmpty: Boolean get() = text.isBlank() && attached.isEmpty()
+
+    fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text })
 }
+
+data class Reason(val text: String, val on: ShownView)
+
+fun reasonKey(code: String, task: Int): String = "$code/$task"
 
 class Outgoing(val name: String, val mime: String, val data: String)
 
@@ -138,6 +151,8 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
+    val sendingBack = mutableStateMapOf<Spot, ReviewView>()
+    val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
     val pending = mutableStateMapOf<String, List<Pending>>()
     val sentAs = mutableStateMapOf<String, Map<Int, String>>()
@@ -277,6 +292,17 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
 
     fun keep(draft: Draft, spot: Spot) {
         if (draft.isEmpty) drafts.remove(spot.id) else drafts[spot.id] = draft
+    }
+
+    fun about(review: ReviewView, code: String): ReviewView {
+        val then = review.copy(on = reasons[reasonKey(code, review.task)]?.on ?: review.on)
+        return rooms[code]?.reviews?.firstOrNull { it.task == then.task && it.on == then.on } ?: then
+    }
+
+    fun startSendBack(spot: Spot, review: ReviewView) {
+        val key = reasonKey(spot.code, review.task)
+        if (reasons[key]?.text.isNullOrEmpty()) reasons.remove(key)
+        sendingBack[spot] = review
     }
 
     fun open(spot: Spot) {
@@ -454,26 +480,74 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
-    suspend fun approve(code: String, task: Int) {
+    fun card(code: String, card: String, task: Int, on: ShownView, visible: Boolean) {
+        val request = buildJsonObject {
+            put("op", "card")
+            put("code", code)
+            put("card", card)
+            put("task", task)
+            put("on", wire.encodeToJsonElement(on))
+            put("visible", visible)
+            put("at", SystemClock.uptimeMillis())
+        }
+        scope.launch {
+            try {
+                ask(request)
+            } catch (e: EngineException) {
+                // An engine that missed what a card showed asks the person to look once more.
+            }
+        }
+    }
+
+    suspend fun approve(code: String, task: Int, press: PressView) {
         ask(
             buildJsonObject {
                 put("op", "approve")
                 put("code", code)
                 put("task", task)
+                put("press", wire.encodeToJsonElement(press))
             },
         )
     }
 
-    suspend fun sendBack(code: String, task: Int, why: String) {
+    suspend fun sendBack(code: String, task: Int, why: String, press: PressView) {
         ask(
             buildJsonObject {
                 put("op", "sendBack")
                 put("code", code)
                 put("task", task)
                 put("why", why)
+                put("press", wire.encodeToJsonElement(press))
             },
         )
     }
+
+    suspend fun sendReason(spot: Spot, review: ReviewView, press: PressView) =
+        withContext(NonCancellable) {
+            sendReason(spot.code, review, press)
+            if (sendingBack[spot]?.task == review.task && reasonKey(spot.code, review.task) !in reasons) sendingBack.remove(spot)
+        }
+
+    suspend fun sendReason(code: String, review: ReviewView, press: PressView) =
+        withContext(NonCancellable) {
+            val key = reasonKey(code, review.task)
+            val reason = reasons[key] ?: return@withContext
+            try {
+                val sent = reason.text.trim()
+                sendBack(code, review.task, sent, press)
+                reasons[key]?.let {
+                    val left = Draft(it.text).without(sent).text
+                    if (left.isBlank()) reasons.remove(key) else reasons[key] = it.copy(text = left)
+                }
+            } catch (e: ChangedException) {
+                val shown = e.changed.shown
+                if (shown != null) {
+                    reasons[key]?.let { reasons[key] = it.copy(on = shown) }
+                    sendingBack.filter { (spot, about) -> spot.code == code && about.task == review.task }.forEach { (spot, about) -> sendingBack[spot] = about.copy(on = shown) }
+                }
+                throw e
+            }
+        }
 
     suspend fun allow(code: String, id: String, allow: Boolean) {
         ask(
@@ -632,6 +706,8 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         rooms.clear()
         feeds.clear()
         drafts.clear()
+        sendingBack.clear()
+        reasons.clear()
         pending.clear()
         sentAs.clear()
         visited.clear()

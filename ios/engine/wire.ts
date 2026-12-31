@@ -44,8 +44,9 @@ export type Ask =
   | { op: "answer"; code: string; seq: number; text: string }
   | { op: "answerStep"; code: string; seq: number; reply: StepReply }
   | { op: "react"; code: string; seq: number; emoji: string | null }
-  | { op: "approve"; code: string; task: number }
-  | { op: "sendBack"; code: string; task: number; why: string }
+  | ({ op: "card"; code: string } & CardView)
+  | { op: "approve"; code: string; task: number; press: PressView }
+  | { op: "sendBack"; code: string; task: number; why: string; press: PressView }
   | { op: "allow"; code: string; id: string; allow: boolean }
   | { op: "letIn"; code: string; id: string }
   | { op: "turnAway"; code: string; id: string }
@@ -67,7 +68,7 @@ export interface Picture {
   data: string;
 }
 
-export type Reply = { ok: true; value: unknown } | { ok: false; error: string; sent: boolean };
+export type Reply = { ok: true; value: unknown } | { ok: false; error: string; sent: boolean; changed?: ChangedView; unsure?: UnsureView };
 
 export type Fetched = { id: number; status: number; body: string } | { id: number; error: string };
 
@@ -162,11 +163,52 @@ export interface AskView {
   place: string;
 }
 
+export interface ShownView {
+  seen: number | null;
+  round?: number;
+  at?: string;
+}
+
+export interface CardView {
+  card: string;
+  task: number;
+  on: ShownView;
+  visible: boolean;
+  at: number;
+}
+
+export interface PressView {
+  card: string;
+  on: ShownView;
+  at: number;
+}
+
+export type NewsView =
+  | { kind: "new"; name: string | null; round: number | null; at: string | null }
+  | { kind: "owner"; name: string | null }
+  | { kind: "round"; round: number; at: string | null }
+  | { kind: "noRound" };
+
+export interface ChangedView {
+  task: number;
+  sent: boolean;
+  news: NewsView[];
+  shown: ShownView | null;
+}
+
+export interface UnsureView {
+  task: number;
+  verdict: "approved" | "rejected";
+  outcome: "late" | "refused";
+}
+
 export interface ReviewView {
   task: number;
   title: string;
   by: string | null;
+  owner: string | null;
   at: number;
+  on: ShownView;
 }
 
 export type NeedView =

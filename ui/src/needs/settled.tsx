@@ -1,3 +1,4 @@
+import "~/i18n/en/needs"
 import { useState } from "react"
 
 import { oneLine } from "~/chat/earlier"

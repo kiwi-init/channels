@@ -1,3 +1,4 @@
+import "~/i18n/en/spawn"
 import { useSyncExternalStore } from "react"
 
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts"

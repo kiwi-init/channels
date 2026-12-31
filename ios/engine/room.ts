@@ -1,14 +1,13 @@
-import type { Frozen } from "@kiwi/core/state.ts";
 import { BASE_WIRE_VERSION, baseFromWire, readableWire, toWire } from "@kiwi/core/base-wire.ts";
 import type { CachedKept, CachedRow } from "@kiwi/core/cache-row.ts";
 import { ChannelGone, type RoomsSetting, type SendOptions } from "@kiwi/core/client.ts";
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts";
 import { olderRules, type ChannelIcon, type Message, type StepReply } from "@kiwi/core/protocol.ts";
 import { stepReplyText } from "@kiwi/app/step-reply.ts";
-import { permissionReply } from "@kiwi/core/permission.ts";
+import { permissionReply } from "@kiwi/core/permission-answers.ts";
 import { wakeList } from "@kiwi/core/phone-wake.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
-import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor, type Task } from "@kiwi/core/state.ts";
+import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor } from "@kiwi/core/state.ts";
 
 import type { ChannelIdentityView, FollowEvent, WireError } from "../../desktop/src/bridge.ts";
 import type { Keyring } from "../../desktop/src/keyring.ts";
@@ -20,9 +19,10 @@ import { approveTask, sendBackTask, type TaskSend } from "@kiwi/channel/task-act
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
+import { Showings } from "./decide.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, roomKeysFor, roomOfKey, roomView, standLabel } from "./view.ts";
-import type { Connection, NeedView, Picture, RoomView } from "./wire.ts";
+import type { CardView, Connection, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
 const KEEP = 1_500;
@@ -37,12 +37,23 @@ const merged = (prev: readonly Message[], more: readonly Message[]): Message[] =
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
-export class SentError extends Error {}
+const DECIDED = { approved: { what: "The approval of", not: "wasn't approved", again: "approve" }, rejected: { what: "The rejection of", not: "wasn't sent back", again: "send it back" } };
 
-async function within<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
+export class SentError extends Error {
+  constructor(
+    readonly unsure: UnsureView,
+    why?: string,
+  ) {
+    const { what, not, again } = DECIDED[unsure.verdict];
+    const id = taskId(unsure.task);
+    super(unsure.outcome === "late" ? `${what} ${id} was sent, but the channel hasn't confirmed it yet. Look at the task before you ${again} again.` : `${id} ${not}: ${why}`);
+  }
+}
+
+async function within<T>(work: Promise<T>, ms: number, late: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, fail) => {
-    timer = setTimeout(() => fail(new SentError(late)), ms);
+    timer = setTimeout(() => fail(late()), ms);
   });
   try {
     return await Promise.race([work, limit]);
@@ -92,6 +103,7 @@ interface RoomHooks {
   devices: (links: unknown) => void;
   needs?: NeedsOf;
   confirmMs?: number;
+  settleMs?: number;
 }
 
 export class Room {
@@ -127,6 +139,7 @@ export class Room {
   private tendedAt = 0;
   private readonly told = new Set<string>();
   private readonly unfolded = new Map<number, (refused: string | null) => void>();
+  private readonly showings: Showings;
 
   constructor(
     private readonly keyring: Keyring,
@@ -134,6 +147,7 @@ export class Room {
     private readonly hooks: RoomHooks,
   ) {
     this.title = seat.name ?? seat.label;
+    this.showings = new Showings(hooks.settleMs);
   }
 
   get code(): string {
@@ -341,24 +355,24 @@ export class Room {
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);
   }
 
-  async approve(id: number): Promise<number> {
-    const state = this.state;
-    const task = this.reviewing(id);
-    if (!state) throw new Error("this channel hasn't loaded yet");
+  card(card: CardView): void {
+    this.showings.card(card);
+  }
+
+  async approve(id: number, press: PressView): Promise<number> {
+    const { state, task, on } = this.deciding(id, press);
     const digest = closedDigest(state, this.messages, task, { by: this.me });
-    const seq = await this.post(approveTask(task, undefined));
-    const outcome = this.outcome(seq);
+    const { seq, outcome } = await this.decide(approveTask(task, on));
     outcome
       .then((refused) => (refused === null ? this.post(digest) : null))
       .catch((e: unknown) => this.hooks.log(`${taskId(id)} is approved, but its summary didn't go out: ${e instanceof Error ? e.message : String(e)}`));
-    const late = `The approval of ${taskId(id)} was sent, but the channel hasn't confirmed it yet. Look at the task before you approve again.`;
-    const refused = await within(outcome, this.hooks.confirmMs ?? CONFIRM_MS, late);
-    if (refused !== null) throw new SentError(`${taskId(id)} wasn't approved: ${refused}`);
-    return seq;
+    return this.confirmed(id, press.on, seq, outcome, "approved");
   }
 
-  async sendBack(id: number, why: string): Promise<number> {
-    return this.post(sendBackTask(this.reviewing(id), why, undefined));
+  async sendBack(id: number, why: string, press: PressView): Promise<number> {
+    const { task, on } = this.deciding(id, press);
+    const { seq, outcome } = await this.decide(sendBackTask(task, why, on));
+    return this.confirmed(id, press.on, seq, outcome, "rejected");
   }
 
   async allow(id: string, allow: boolean): Promise<number> {
@@ -426,10 +440,25 @@ export class Room {
     }
   }
 
-  private reviewing(id: number): Frozen<Task> {
-    const task = this.state?.tasks.get(id);
-    if (!task || task.state !== "review") throw new Error(`${taskId(id)} isn't waiting for a review any more`);
-    return task;
+  private deciding(id: number, press: PressView) {
+    const { state } = this;
+    if (!state) throw new Error("this channel hasn't loaded yet");
+    const task = state.tasks.get(id);
+    if (!task) throw this.showings.gone(id);
+    return { state, task, on: this.showings.check(state, task, press) };
+  }
+
+  private async decide(decision: TaskSend): Promise<{ seq: number; outcome: Promise<string | null> }> {
+    const seq = await this.post(decision);
+    return { seq, outcome: this.outcome(seq) };
+  }
+
+  private async confirmed(task: number, on: ShownView, seq: number, outcome: Promise<string | null>, verdict: UnsureView["verdict"]): Promise<number> {
+    const refused = await within(outcome, this.hooks.confirmMs ?? CONFIRM_MS, () => new SentError({ task, verdict, outcome: "late" }));
+    if (refused === null) return seq;
+    const e = (this.state && this.showings.refusal(this.state, task, on)) ?? new SentError({ task, verdict, outcome: "refused" }, refused);
+    this.hooks.log(e.message);
+    throw e;
   }
 
   private post({ body, opts }: TaskSend): Promise<number> {

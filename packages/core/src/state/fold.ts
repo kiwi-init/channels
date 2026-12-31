@@ -68,7 +68,7 @@ const CLOCK_BLIND_OPS: ReadonlySet<string> = new Set([
   "compact.propose",
 ]);
 import { carriedPersona } from "../personality.ts";
-import { permissionAnswer } from "../permission.ts";
+import { permissionAnswer } from "../permission-answers.ts";
 import type {
   AskHead,
   ChannelState,

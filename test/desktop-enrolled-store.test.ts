@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { encodeJoinCode, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { checkDevice, rootLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey } from "@kiwi/core/identity.ts";
 import { useHost } from "../desktop/src/host.ts";

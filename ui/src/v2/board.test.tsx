@@ -127,7 +127,7 @@ describe("an approval stays with the words that were approved", () => {
 
   test("a verdict shows the spec it was given on, and its note", () => {
     const dropped = channelOf([...edited, ev(7, "jow", { op: "spec.result", ask: 1, verdict: "dropped", note: "Not now" })])
-    expect(boardDecisions(dropped)).toMatchObject([{ by: "Jow", at: START + 7, answer: "Dropped: Upload", question: "Not now" }])
+    expect(boardDecisions(dropped)).toMatchObject([{ by: "Jow", at: START + 7, answer: "Cancelled: Upload", question: "Not now" }])
   })
 })
 
@@ -197,7 +197,7 @@ describe("text from a members-only room stays with its members", () => {
     expect(shows([...approved, removed], "atlas")).not.toContain(SECRET)
     expect(shows([...dropped, removed], "atlas")).not.toContain(SECRET)
     expect(boardDecisions(channelOf([...approved, removed], "atlas"))).toMatchObject([{ answer: "Approved: #2" }])
-    expect(boardDecisions(channelOf([...dropped, removed], "atlas"))).toMatchObject([{ answer: "Dropped: #2" }])
+    expect(boardDecisions(channelOf([...dropped, removed], "atlas"))).toMatchObject([{ answer: "Cancelled: #2" }])
   })
 
   test("the Specs list and the spec's page call it by its number too, also once the log is trimmed", () => {

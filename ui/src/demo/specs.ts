@@ -203,6 +203,7 @@ const TASKS: Task[] = [
 ]
 
 const spec = (s: Partial<Spec> & Pick<Spec, "ask" | "title" | "words" | "by" | "at" | "text" | "stage">): Spec => ({
+  born: s.ask + 1,
   v: s.ask + 1000,
   edited: { by: "atlas", at: s.at + 60_000 },
   edits: 1,

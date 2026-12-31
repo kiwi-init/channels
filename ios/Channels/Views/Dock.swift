@@ -65,25 +65,33 @@ struct Dock: View {
     let spot: Spot
     @Binding var replyTo: MessageView?
     @Binding var answering: AskView?
-    @Binding var sendingBack: ReviewView?
     var typing: FocusState<Bool>.Binding
     @Environment(AppModel.self) private var model
     @State private var draft = ""
     @State private var sending = false
     @State private var error: String?
+    @State private var answered: String?
     @State private var picked: [PhotosPickerItem] = []
     @State private var choosing = false
     @State private var attached: [Attached] = []
     @State private var drafting: Spot?
     @State private var sent: (text: String, at: Date)?
+    @State private var sight = Sight()
 
     private var here: PlaceView? { room.placeView(spot.place) }
-    private var hasText: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var sendingBack: ReviewView? { model.sendingBack[spot].map { model.about($0, in: spot.code) } }
+    private var words: String {
+        get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? draft }
+        nonmutating set {
+            if let sendingBack { model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code) } else { draft = newValue }
+        }
+    }
+    private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
     private var canSend: Bool { !sending && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
 
     private var mention: String? {
-        guard let token = draft.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
+        guard let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
         return String(token.dropFirst()).lowercased()
     }
 
@@ -97,16 +105,21 @@ struct Dock: View {
             if let error {
                 Text("Not sent: \(error)").type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
+            if let answered {
+                Text(answered).type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }
             if !mentionable.isEmpty { mentions }
             if let sendingBack {
-                bar("arrowshape.turn.up.left.fill", Tone.decide, spoken("Send back \(taskLabel(sendingBack.task))"), sendingBack.title) { self.sendingBack = nil }
+                bar("arrowshape.turn.up.left.fill", Tone.decide, spoken("Send back \(taskLabel(sendingBack.task))"), sendingBack.title, under: sendingBack) {
+                    model.sendingBack[spot] = nil
+                }
             } else if let answering {
                 bar("hand.raised.fill", Tone.decide, room.display(answering.from), answering.plain) { self.answering = nil }
             } else if let replyTo {
                 bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), replyTo.plain) { self.replyTo = nil }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                plus
+                if sendingBack == nil { plus }
                 field
             }
         }
@@ -116,10 +129,12 @@ struct Dock: View {
         .animation(.snappy(duration: 0.25), value: mentionable.map(\.name))
         .photosPicker(isPresented: $choosing, selection: $picked, maxSelectionCount: 4, matching: .images)
         .onAppear { restore(spot) }
+        .covering(choosing)
         .onDisappear { model.keep(Draft(text: draft, attached: attached), spot.code, spot.place) }
         .onChange(of: spot) { old, new in
             model.keep(Draft(text: draft, attached: attached), old.code, old.place)
             error = nil
+            answered = nil
             restore(new)
         }
         .onChange(of: draft) { _, now in
@@ -154,9 +169,9 @@ struct Dock: View {
 
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !attached.isEmpty { tray }
+            if !attached.isEmpty && sendingBack == nil { tray }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(placeholder, text: $draft, axis: .vertical)
+                TextField(placeholder, text: Binding(get: { words }, set: { words = $0 }), axis: .vertical)
                     .type(.body)
                     .foregroundStyle(Tone.ink)
                     .lineLimit(1...6)
@@ -195,13 +210,19 @@ struct Dock: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private func bar(_ symbol: String, _ tint: Color, _ who: String, _ body: String, cancel: @escaping () -> Void) -> some View {
+    private func bar(_ symbol: String, _ tint: Color, _ who: String, _ body: String, under review: ReviewView? = nil, cancel: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(tint)
-            (Text("\(who): ").fontWeight(.semibold) + Text(body.replacingOccurrences(of: "\n", with: " ")))
-                .type(.meta)
-                .foregroundStyle(Tone.ink2)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                (Text("\(who): ").fontWeight(.semibold) + Text(body.replacingOccurrences(of: "\n", with: " ")))
+                    .type(.meta)
+                    .foregroundStyle(Tone.ink2)
+                    .lineLimit(1)
+                if let review {
+                    Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).fixedSize(horizontal: false, vertical: true).watched(review.card("dock", room), sight)
+                        .bringing { typing.wrappedValue = false }
+                }
+            }
             Spacer()
             Button(action: cancel) {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Tone.ink3)
@@ -227,6 +248,7 @@ struct Dock: View {
                         .scaledToFill()
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityIdentifier("attached")
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 attached.removeAll { $0.id == a.id }
@@ -264,6 +286,7 @@ struct Dock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pressed(sight, on: sendingBack?.card("dock", room))
         .disabled(!canSend)
         .transition(.scale.combined(with: .opacity))
         .accessibilityLabel("Send")
@@ -286,10 +309,10 @@ struct Dock: View {
     }
 
     private func complete(_ name: String) {
-        var words = draft.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        if !words.isEmpty { words.removeLast() }
-        words.append("@\(name) ")
-        draft = words.joined(separator: " ")
+        var parts = words.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        if !parts.isEmpty { parts.removeLast() }
+        parts.append("@\(name) ")
+        words = parts.joined(separator: " ")
         Haptic.tap()
     }
 
@@ -317,25 +340,30 @@ struct Dock: View {
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         if attached.isEmpty && answering == nil && sendingBack == nil {
             model.post(spot, text, re: replyTo?.seq)
             clear(sent: text, spot)
             replyTo = nil
             error = nil
+            answered = nil
             Haptic.tap()
             AudioServicesPlaySystemSound(1004)
             return
         }
+        if let sendingBack {
+            sendBack(sendingBack, sight.lift(sendingBack.card("dock", room).press))
+            return
+        }
         sending = true
         error = nil
+        answered = nil
         Haptic.tap()
         let from = spot
         let typed = draft
         let photos = attached
         let quoting = replyTo
-        let review = sendingBack
         let ask = answering
         let pictures = photos.enumerated().map { i, a in Outgoing(name: "photo-\(i + 1).jpg", mime: "image/jpeg", data: a.data.base64EncodedString()) }
         clear(sent: text, from)
@@ -344,11 +372,7 @@ struct Dock: View {
         Task {
             var unsent = typed
             do {
-                if let review {
-                    try await model.sendBack(from.code, task: review.task, why: text)
-                    if sendingBack?.task == review.task { sendingBack = nil }
-                    unsent = ""
-                } else if let ask {
+                if let ask {
                     try await model.answer(from.code, seq: ask.seq, text: text)
                     if answering?.seq == ask.seq { answering = nil }
                     unsent = ""
@@ -358,6 +382,28 @@ struct Dock: View {
                 Trouble.note("send from the composer", error)
                 self.error = error.localizedDescription
                 putBack(Draft(text: unsent, attached: photos), quoting, from)
+            }
+            sending = false
+        }
+    }
+
+    private func sendBack(_ review: ReviewView, _ press: PressView) {
+        sending = true
+        error = nil
+        answered = nil
+        Haptic.tap()
+        let from = spot
+        Task {
+            do {
+                try await model.sendReason(from.code, task: review.task, press: press, sight)
+                if model.sendingBack[from]?.task == review.task && model.reasons[reasonKey(from.code, review.task)] == nil { model.sendingBack[from] = nil }
+            } catch EngineError.changed(let changed) {
+                answered = changed.words
+            } catch EngineError.sent(let why) {
+                answered = why
+            } catch {
+                Trouble.note("send back from the composer", error)
+                self.error = error.localizedDescription
             }
             sending = false
         }
