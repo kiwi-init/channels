@@ -199,9 +199,9 @@ fun Dock(
     val deciding = answering != null || sendingBack != null
     val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
-    val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
-    val readByAll = asked?.readByAll == true || (person?.isPerson == true && here?.membersOnly != true)
+    val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
+    val readByAll = asked != null && (asked.readByAll || (person?.isPerson == true && here?.membersOnly != true))
     val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()

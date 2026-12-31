@@ -5,7 +5,9 @@ import { claimDevice, continuesList, joinList, readDeviceList, readListSet, type
 import { deniedIn, standingIn } from "@kiwi/core/device-standings.ts";
 import type { EnrollGrant } from "@kiwi/core/enroll.ts";
 import type { Signed, SigningBudget } from "@kiwi/core/sas.ts";
+import type { Member } from "@kiwi/core/membership.ts";
 import { handleFor } from "@kiwi/core/names.ts";
+import { personOf } from "@kiwi/core/room-rules.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { pollToken, startDevice, type SignInFetch } from "@kiwi/core/github-device.ts";
 
@@ -434,7 +436,8 @@ async function leftForReal(current: () => boolean, seat: ChannelIdentityView, pe
   const ch = new Channel(access, relay, { name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk });
   try {
     const members = await during(current, ch.members());
-    if (members.some((m) => m.active && m.person === person && m.pk !== seat.pk && m.device?.as !== "phone")) return false;
+    const mine = (m: Member) => m.person === person || personOf(m, members) === `person:${person}`;
+    if (members.some((m) => m.active && mine(m) && m.pk !== seat.pk && m.device?.as !== "phone")) return false;
     await during(current, ch.leave());
   } catch (err) {
     if (err instanceof RoundOver) throw err;
@@ -834,7 +837,14 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    const more = e instanceof ChangedError ? { changed: e.changed } : e instanceof SentError ? { unsure: e.unsure } : e instanceof LaterError ? { later: e.who } : {};
+    const more =
+      e instanceof ChangedError
+        ? { changed: e.changed }
+        : e instanceof SentError
+          ? { unsure: e.unsure }
+          : e instanceof LaterError
+            ? { later: { waits: e.waits, who: e.who, why: withoutPurchaseLinks(e.why) } }
+            : {};
     reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError, ...more };
   }
   return JSON.stringify(reply);

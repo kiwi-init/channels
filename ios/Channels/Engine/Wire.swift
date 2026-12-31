@@ -97,6 +97,27 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
+struct LaterView: Codable, Sendable {
+    let waits: String
+    let who: String
+    var why: String? = nil
+
+    var words: String {
+        guard let why, !why.isEmpty else { return said }
+        return "\(said) (\(why))"
+    }
+
+    private var said: String {
+        switch waits {
+        case "left": spoken("\(who) isn't in the channel any more, so nothing was sent.")
+        case "old": spoken("\(who)'s app is too old for direct messages like this and has to be updated first, so nothing was sent.")
+        case "other", "unclear": spoken("More than one member here has been called \(who), so nothing was sent.")
+        case "unmade": spoken("The conversation with \(who) couldn't be started, so nothing was sent.")
+        default: spoken("This phone doesn't know yet if you and \(who) have a conversation of your own, so nothing was sent. Try again in a moment.")
+        }
+    }
+}
+
 struct ReactionView: Codable, Sendable, Hashable {
     let emoji: String
     let who: [String]
@@ -337,19 +358,19 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let hold: String?
     let charter: String?
     let lead: String?
-    let members: [MemberView]
+    var members: [MemberView]
     var messages: [MessageView]
     let side: [MessageView]?
     let sideKey: String?
     let tasks: [TaskView]
-    let asks: [AskView]
+    var asks: [AskView]
     var reviews: [ReviewView]
     var needs: [NeedView]? = nil
     let last: MessageView?
     let latest: MessageView?
     let latestIn: String
     let place: String
-    let places: [PlaceView]
+    var places: [PlaceView]
     var stand: StandView? = nil
 
     var id: String { code }

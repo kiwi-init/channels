@@ -58,6 +58,8 @@ pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
+#[cfg(all(test, unix))]
+mod test_program;
 mod turn_reason;
 mod waits;
 pub mod wake_log;

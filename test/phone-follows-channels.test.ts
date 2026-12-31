@@ -7,7 +7,7 @@ import { Channel } from "@kiwi/core/client.ts";
 import { accountClient } from "@kiwi/core/account.ts";
 import { AUTH_SKEW_MS } from "@kiwi/core/auth.ts";
 import { decodeJoinCode } from "@kiwi/core/join-code.ts";
-import { certUntil, nextLink, readDeviceList, rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
+import { certUntil, claimDevice, nextLink, readDeviceList, rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { tendOwned } from "../packages/app/src/approval-tend.ts";
 import { placeList, postList } from "../packages/app/src/device-lists.ts";
@@ -142,7 +142,7 @@ async function laterDesk(first: Desk, user: string): Promise<Desk & { restarted(
       if (next) held.seats = next;
       return !!next;
     },
-    prove: async () => null,
+    prove: async (code, memberPk) => (held.device ? { device: await claimDevice(held.device, held.links, decodeJoinCode(code).roomId, memberPk) } : null),
     person: () => held.who?.pk ?? null,
     ...common,
   });
@@ -201,8 +201,8 @@ const saved = (): Saved => {
 const has = (code: string) => () => saved().seats.some((c) => c.code === code && !!c.access);
 const lacks = (code: string) => () => !saved().seats.some((c) => c.code === code);
 
-async function settle(desks: Desk[], done: () => boolean, also: () => Promise<unknown> = async () => {}): Promise<boolean> {
-  const until = Date.now() + 20_000;
+async function settle(desks: Desk[], done: () => boolean, also: () => Promise<unknown> = async () => {}, ms = 20_000): Promise<boolean> {
+  const until = Date.now() + ms;
   while (!done() && Date.now() < until) {
     for (const d of desks) {
       await d.host.poll().catch(() => null);
@@ -797,6 +797,32 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
 });
 
 describe("a signed-in phone follows the desktop's channels", () => {
+  test("a channel of your own that you leave on one computer stays yours, and the phone stays in it", async () => {
+    const user = "owned";
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const seat = saved().seats.find((s) => s.code === first)!;
+    const members = async () => (await desk.ring.call(first, "members")).filter((m) => m.active).map((m) => m.pk);
+
+    const laptop = await laterDesk(desk, user);
+    await laptop.ring.requestJoin(first, "jow");
+    await make(laptop, user, "second");
+    const inside = () => laptop.channels().some((c) => c.code === first && !!c.access);
+    const joining = async () => void (inside() || (await laptop.ring.joinStatus(first).catch(() => null)));
+    expect(await settle([desk, laptop], inside, joining)).toBe(true);
+    expect(await members()).toHaveLength(3);
+
+    await link(laptop, first).leave();
+    await laptop.ring.forget(first);
+    const checked = () => !!saved().hidden?.some((h) => h.seat.code === first) || !saved().seats.some((s) => s.pk === seat.pk);
+    expect(await settle([desk, laptop], checked)).toBe(true);
+    await settle([desk, laptop], () => false, undefined, 2_000);
+    expect(await members()).toContain(seat.pk);
+    expect(await members()).toHaveLength(2);
+  });
+
   test("a channel left on the desktop goes from the phone", async () => {
     const desk = await personDesk("left");
     const mine = await make(desk, "left", "mine");

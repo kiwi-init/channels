@@ -61,15 +61,9 @@ class DockTest {
     }
 
     @Test
-    fun aFirstMessageToAPersonSaysThatEveryoneCanReadIt() {
+    fun aMessageToAPersonHasNoNotice() {
         dock("dm:ana~jow", MemberView("ana", "Ana", "human"))
-        compose.onNodeWithText(NOTICE).assertExists()
-    }
-
-    @Test
-    fun anOwnerWhoseSeatCountsAsAnAgentIsAPersonToo() {
-        dock("dm:ana~jow", MemberView("ana", "Ana", "agent", owner = true))
-        compose.onNodeWithText(NOTICE).assertExists()
+        compose.onNodeWithText(NOTICE).assertDoesNotExist()
     }
 
     @Test
@@ -82,6 +76,12 @@ class DockTest {
     fun anOpenQuestionInAConversationOfTwoHasTheNotice() {
         val asked = AskView(907, "ana", "At ten?", 0.0, "Question for you", place = "dm:ana~jow", readByAll = true)
         dock("dm:ana~jow", MemberView("ana", "Ana", "human"), PlaceView("dm:ana~jow", "dm", "ana", with = listOf("ana", "jow"), membersOnly = true), asked)
+        compose.onNodeWithText(NOTICE).assertExists()
+    }
+
+    @Test
+    fun anAnswerToAPersonWithoutARoomHasTheNotice() {
+        dock("dm:ana~jow", MemberView("ana", "Ana", "human"), answering = AskView(907, "ana", "At ten?", 0.0, "Question for you", place = "dm:ana~jow"))
         compose.onNodeWithText(NOTICE).assertExists()
     }
 

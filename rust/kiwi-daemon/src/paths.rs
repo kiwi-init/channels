@@ -47,6 +47,15 @@ pub fn agents_dir(home: &Path) -> PathBuf {
 
 /// Write a file only this user can read, atomically.
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_beside(path, data, 0o600)
+}
+
+pub fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_beside(path, data, 0o755)
+}
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn write_beside(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -58,7 +67,7 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
+            o.mode(mode);
         }
         let mut f = o.open(&tmp)?;
         f.write_all(data)?;

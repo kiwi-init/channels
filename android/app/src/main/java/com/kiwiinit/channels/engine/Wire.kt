@@ -72,6 +72,13 @@ enum class StepOutcome {
 data class StepAnswer(val by: String, val outcome: StepOutcome? = null)
 
 @Serializable
+data class LaterView(
+    val waits: String,
+    val who: String,
+    val why: String = "",
+)
+
+@Serializable
 data class ReactionView(val emoji: String, val who: List<String> = emptyList(), val mine: Boolean = false)
 
 @Serializable
