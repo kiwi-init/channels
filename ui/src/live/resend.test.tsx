@@ -45,7 +45,12 @@ type Answer = (body: string, opts: SendOptions) => Promise<number>
 function handleOf(connection: "live" | "reconnecting", send: Answer): channels.ChannelHandle {
   const none = async () => {}
   return {
-    ch: { syncMarks: () => new Promise(() => {}), image: async () => stored.image(), fileData: async () => "cGRm" },
+    ch: {
+      syncMarks: () => new Promise(() => {}),
+      image: async () => stored.image(),
+      fileData: async () => "cGRm",
+      putFileData: async (name: string, mime: string) => ({ name, mime, size: 3, pieces: [] }),
+    },
     connection,
     gone: null,
     messages: [answered],
@@ -1275,12 +1280,15 @@ describe("a line of a doc that was not sent goes back into the message box", () 
   })
 
   const uploading = async () => {
+    const aside = { ...answered, id: "m6", seq: 6, body: "between us", to: ["tia"], dm: true } as Wire
+    const left = { name: "tia", pk: "pk-first-tia", owner: false, at: 0, active: false, kind: "human" } as const
     const ch = await opened()
     await ch.live(offline)
-    await ch.say("just for you", { block: { th: "th1", id: "b1" }, media, replyTo: 7, aim: { pk: "pk-first-tia", person: true } }, tia)
+    await ch.holding({ messages: [aside, answered], state: fold([ops, aside, answered], [...roster, left], NOW) })
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, media, replyTo: 6, aim: { pk: "pk-first-tia", person: true } }, tia)
     const id = unsentIn(me)[0]?.id ?? ""
     expect(await ch.toDraft()).toBeNull()
-    const line = { box: { key: dmBox }, images: files, replyTo: 7, block: { th: "", id: "b2" } }
+    const line = { box: { key: dmBox }, images: files, replyTo: 6, block: { th: "", id: "b2" } }
     const upload = async () => {
       let held: ReturnType<NonNullable<NonNullable<ReturnType<typeof openedRun>>["hold"]>> | undefined
       await act(async () => void (held = openedRun("kiwi")?.hold?.(tia, "just for you", line)))
@@ -1296,16 +1304,16 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const { ch, id, upload } = await uploading()
     const failsOnce = async () => {
       const fails = await upload()
-      expect(unsentIn(me)).toMatchObject([{ id, replyTo: 7, aim: { pk: "pk-first-tia" } }])
+      expect(unsentIn(me)).toMatchObject([{ id, replyTo: 6, aim: { pk: "pk-first-tia" } }])
       await fails()
       expect(said).not.toContain("the old way")
       expect(unsentIn(me)).toEqual([])
-      expect([drafts.get(dmBox), attached.get(dmBox), replyBack(dmBox)]).toEqual(["just for you", files, 7])
+      expect([drafts.get(dmBox), attached.get(dmBox), replyBack(dmBox)]).toEqual(["just for you", files, 6])
     }
     await failsOnce()
     await failsOnce()
     await upload()
-    expect(unsentIn(me)).toMatchObject([{ id, replyTo: 7, aim: { pk: "pk-first-tia" } }])
+    expect(unsentIn(me)).toMatchObject([{ id, replyTo: 6, aim: { pk: "pk-first-tia" } }])
     expect(ch.relay.size).toBe(0)
   })
 
@@ -1316,7 +1324,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     drafts.set(dmBox, "typed meanwhile")
     await fails()
     expect(said.at(-1)).toBe(t("live.unsent.box.in.use"))
-    expect(unsentIn(me)).toMatchObject([{ id, text: "just for you", images: files, byHand: true, replyTo: 7, aim: { pk: "pk-first-tia" } }])
+    expect(unsentIn(me)).toMatchObject([{ id, text: "just for you", images: files, byHand: true, replyTo: 6, aim: { pk: "pk-first-tia" } }])
     expect([drafts.get(dmBox), linesNow(dmBox)]).toEqual(["typed meanwhile", []])
     drafts.set(dmBox, "")
     expect(await ch.toDraft()).toBeNull()
