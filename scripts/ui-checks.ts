@@ -135,7 +135,6 @@ export const ELSEWHERE: Readonly<Record<string, string>> = {
   "ui-harness.ts": "builds what the checks open",
   "ui-history-archive-page.ts": "the page ui-history-archive.ts opens",
   "ui-keys.ts": "the classic look only, run by hand until that look goes",
-  "ui-live-shell.ts": "the classic look only, run by hand until that look goes",
   "ui-page-errors.ts": "tries out page-errors.ts, run by hand when that changes",
   "ui-preload-deps.ts": "build / bundles, app",
   "ui-replies-under.ts": "perf.yml, job replies",
