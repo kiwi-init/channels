@@ -554,6 +554,7 @@ impl Session {
             Err(e) if e.stops_everybody() => return End::Failed,
             Ok(None) | Err(_) => return End::OnlyMine,
         };
+        tokio::task::yield_now().await;
         let before = self.held;
         self.took(&whole, head);
         let rows = self.shared_form(&whole, 0);
@@ -585,18 +586,30 @@ impl Session {
         now: i64,
         when_late: WhenLate,
     ) -> Result<Option<Turn>, Refusal> {
+        let pool = self.pool.clone();
+        let mut waited = None;
+        if self.log.is_none() {
+            let until = self.waits_until();
+            let (loaded, place) = pool.turns.first_load(until, || self.cached(store)).await;
+            loaded?;
+            waited = place;
+        }
         self.cached(store)?;
         let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.replay_private(&ours, now).await;
         if !self.stale() {
             return Ok(None);
         }
-        let pool = self.pool.clone();
         let until = self.waits_until();
-        let (turn, saved, late) = match pool.turns.place(until).await {
+        let loaded_since = waited.is_some();
+        let place = match waited {
+            Some(place) => place,
+            None => pool.turns.place(until).await,
+        };
+        let (turn, saved, late) = match place {
             Place::First { turn, saved_before } => (Some(turn), saved_before, false),
-            Place::Saved => (None, true, false),
-            Place::Late { saved } => (None, saved, true),
+            Place::Saved => (None, !loaded_since, false),
+            Place::Late { saved } => (None, saved && !loaded_since, true),
             Place::Failed => return Ok(None),
         };
         if saved {
@@ -985,7 +998,8 @@ impl Session {
                 state = self.fold(&messages, &roster, now);
             }
         }
-        if let Some(trimmed) = self.trim(store, &messages, &roster, since, now) {
+        tokio::task::yield_now().await;
+        if let Some(trimmed) = self.trim(store, &messages, &roster, since, now).await {
             messages = trimmed;
         }
         drop(turn);
@@ -1007,7 +1021,7 @@ impl Session {
     /// CACHE_KEEP into a local base, keeps that base, and drops what it covers (Cache.trim,
     /// keepTail). The seat's unread messages under the new base stay in the log held here,
     /// up to UNREAD_KEPT of them. Returns the log as held after the trim.
-    fn trim(
+    async fn trim(
         &mut self,
         store: &Store,
         messages: &[Message],
@@ -1015,10 +1029,13 @@ impl Session {
         since: i64,
         now: i64,
     ) -> Option<Vec<Message>> {
-        let above: Vec<Message> = messages.iter().filter(|m| m.seq > since).cloned().collect();
-        if above.len() <= CACHE_TRIM_AT || self.partial {
+        let above = messages.iter().filter(|m| m.seq > since);
+        if above.clone().count() <= CACHE_TRIM_AT || self.partial {
             return None;
         }
+        let pool = self.pool.clone();
+        let _one = pool.turns.trims.lock().await;
+        let above: Vec<Message> = above.cloned().collect();
         let sealed_at = messages
             .iter()
             .find(|m| m.op() == Some("room.seal"))
@@ -1037,18 +1054,23 @@ impl Session {
         if cut == 0 {
             return None;
         }
-        let mut older: Option<FoldBase> = None;
-        let mut keep = |b: FoldBase| older = Some(b);
-        fold_with_base(
-            &above[..cut],
-            roster,
-            now,
-            self.rooms_floor.as_ref().and_then(Option::as_ref),
-            self.guard_floor.as_ref().and_then(Option::as_ref),
-            self.base.as_deref(),
-            Some(&mut keep),
-        );
-        let older = older?;
+        let (roster, base) = (roster.clone(), self.base.clone());
+        let (rooms, guard) = (self.rooms_floor.clone(), self.guard_floor.clone());
+        let folds = move || {
+            let mut older: Option<FoldBase> = None;
+            let mut keep = |b: FoldBase| older = Some(b);
+            fold_with_base(
+                &above[..cut],
+                &roster,
+                now,
+                rooms.as_ref().and_then(Option::as_ref),
+                guard.as_ref().and_then(Option::as_ref),
+                base.as_deref(),
+                Some(&mut keep),
+            );
+            older.map(|older| (kiwi_core::base_wire::to_wire(&older), older))
+        };
+        let (base, older) = crate::codex_queue::on_blocking_pool(folds).await.ok()??;
         if kiwi_core::agent_state::strangers(
             older.rejected.iter().map(|(s, w)| (*s, w.as_str())),
             since,
@@ -1056,7 +1078,6 @@ impl Session {
         {
             return None;
         }
-        let base = kiwi_core::base_wire::to_wire(&older);
         store
             .written_by(&self.access.id, self.history, self.keys.as_deref())
             .log_change(&self.room(), Change::Trim { base: &base })
@@ -1523,6 +1544,73 @@ pub(crate) mod tests {
         let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
         assert_eq!(from_start, 2);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn sessions_load_their_saved_state_one_by_one_and_not_while_another_downloads() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let (relay, _, server) = stand_in(Some((0, ""))).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let mut crew = crew(&id, &key, relay, dir.path());
+        let pool = crew[0].pool.clone();
+        let mut loaded_after_one_poll = async || {
+            let looks = crew
+                .iter_mut()
+                .map(|s| s.renew(&store, 5_000, WhenLate::Downloads));
+            let mut looks = Box::pin(futures_util::future::join_all(looks));
+            let polled = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(looks.as_mut().poll(cx).is_pending())
+            });
+            assert!(polled.await);
+            drop(looks);
+            let loaded = crew.iter().filter(|s| s.log.is_some()).count();
+            crew.iter_mut().for_each(|s| s.log = None);
+            loaded
+        };
+        assert_eq!(loaded_after_one_poll().await, 1);
+        let place = pool.turns.place(tokio::time::Instant::now()).await;
+        let Place::First { turn, .. } = place else {
+            panic!("somebody else is first");
+        };
+        assert_eq!(loaded_after_one_poll().await, 0);
+        drop(turn);
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let mut crew = crew(&id, &key, "http://127.0.0.1:9".into(), dir.path());
+        let pool = crew[0].pool.clone();
+        let message = |seq: i64| {
+            serde_json::from_value(json!({
+                "v": 1, "id": format!("m{seq}"), "from": "ann", "pk": "a", "kind": "msg",
+                "body": "hi", "ts": seq, "rts": seq, "seq": seq, "sigOk": true,
+            }))
+            .unwrap()
+        };
+        let log: Vec<Message> = (1..=1_000).map(message).collect();
+        let nobody = Roster::default();
+        let mut trims = Box::pin(crew[0].trim(&store, &log, &nobody, 0, 5_000));
+        let waits =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
+        assert!(waits.await, "the daemon's thread did the work");
+        let another = pool.turns.trims.try_lock();
+        assert!(another.is_err(), "two could trim at once");
+        let _ = trims.await;
+
+        let another = pool.turns.trims.lock().await;
+        let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
+        let soon = Duration::from_millis(300);
+        let early = tokio::time::timeout(soon, trims.as_mut()).await;
+        assert!(early.is_err(), "it didn't wait for the other");
+        drop(another);
+        let _ = trims.await;
     }
 
     #[tokio::test]
