@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
+import { quotedAbove } from "@kiwi/app/quoted.ts"
+import { markdownTree } from "@kiwi/app/mention-tree.ts"
+import { takeParser } from "@kiwi/app/mentions.ts"
 import { linked, named } from "~/chat/linked"
 
 const nobody = new Map<string, string>()
@@ -48,4 +51,11 @@ describe("a pasted link to a message reads as one (T987)", () => {
   test("in code it stays text", () => {
     expect(linked(`\`kiwi://join/${code}?m=12\``, nobody, none, 50)).toBe(`\`kiwi://join/${code}?m=12\``)
   })
+})
+
+test("the words quoted above an answer stay as they were written: no name, message or task of them becomes a link", () => {
+  takeParser(markdownTree)
+  const names = new Map([["ana", "Ana"]])
+  const text = quotedAbove("@ana see #12 and T7, **now** ![x](https://x.test/p.png)", "yes @ana #12")
+  expect(linked(text, names, new Set([7]), 50)).toBe("> `@ana see #12 and T7, **now** ![x](https://x.test/p.png)`\n\nyes [@Ana](kiwi-mention:ana) [#12](kiwi-msg:12)")
 })

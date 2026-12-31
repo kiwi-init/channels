@@ -188,6 +188,7 @@ export default {
   "v2.channel.settings": "채널 설정",
   "v2.side.show": "사이드바 보기",
   "v2.side.hide": "사이드바 숨기기",
+  "v2.ask.open.to.all": "채널의 모든 사람이 읽을 수 있습니다",
   "v2.side.none": "아직 채널이 없습니다.",
   "v2.sched.title": "예약",
   "v2.sched.note": "정한 시간에 오케스트레이터가 어떤 하네스에서든 스스로 실행하는 작업입니다. 실행마다 당신의 요청처럼 전달되고, 결과는 오케스트레이터의 채팅에 올라옵니다.",

@@ -22,6 +22,10 @@ export function out(line: string): void {
   process.stdout.write(line + "\n");
 }
 
+export function err(line: string): void {
+  process.stderr.write(line + "\n");
+}
+
 export { NAME_RE };
 
 export function relayUrl(): string {

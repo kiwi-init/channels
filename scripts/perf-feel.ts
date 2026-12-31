@@ -7,17 +7,17 @@ import { chromium, type CDPSession, type Page, type Request, type WebSocket as P
 import { daemonSock } from "../src/daemon/protocol.ts";
 import { stopDaemon } from "../src/daemon/rpc.ts";
 import { startLocalRelay } from "./local-relay.ts";
-import { approveSpec, composer, firstRun, letIn, newChannel, channelSettings, eraseLine, ROWS, SEND, unfold, view, writeBlock } from "./perf-ui.ts";
+import { approveSpec, chatOpen, composer, handLead, inviteCode, letAllIn, newChannel, openApp, ownName, say, SEND, switchTo } from "./drive-app.ts";
+import { channelSettings, openTimed, watchScreen, type Place } from "./perf-views.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
 import { readSeededFrame, reloadFromHost, watchSeededFrame } from "./seeded-frame.ts";
-import { TASK_VIEW } from "./task-view.ts";
 import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`What a person feels, measured: one channel with PERF_MESSAGES messages (400) and PERF_TASKS tasks (12), behind a relay PERF_RTT_MS away (0).
 Times sending (Enter to the composer emptied, and to the bubble on screen), opening a task, switching views, scrolling the whole channel (frames over 33 ms, blank frames),
-typing, and a reload to the conversation and to a live composer, each PERF_REPS times (5), plus every layout shift.
+typing, coming back to a channel seen before, and a reload to the conversation and to a live composer, each PERF_REPS times (5), plus every layout shift.
 A reload's first screen is the conversation: in the page, the app's kiwi:first-message mark (markerTextMs keeps the old
 seeded text anywhere on the page); from the host, the first frame the newest seeded message is visible, the row the reload opens on. --shots DIR saves a filmstrip of the reload and the send.
 
@@ -73,6 +73,32 @@ const atlas = async (argv: string[]): Promise<string> => {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
+};
+
+const LEAD = "atlas";
+const SPEC = "Make it feel fast";
+const ROWS = ".v2-main article.msg";
+const CHAT: Place = { button: LEAD, shows: ROWS };
+const BOARD: Place = { button: "Board", shows: ".v2-specs-page .v2-spec-line" };
+const SPEC_PAGE: Place = { button: SPEC, shows: ".spec-page .spec-links button" };
+const FEEL: Place = { among: ".v2-side button", button: "feel", shows: ROWS };
+const WORK: Place = { button: "The work", shows: ".spec-page .spec-more" };
+const open = async (page: Page, place: Place, text: string, times = 1): Promise<number> => (await openTimed(page, place, { text, times })).ms;
+const LINE = "the build is green and the switch is fast now ";
+const KEYS_A_ROUND = LINE.length + 3;
+const typeLine = async (page: Page): Promise<void> => {
+  await page.keyboard.type(LINE, { delay: 40 });
+  await later(200);
+  const there = await composer(page).inputValue();
+  if (there !== LINE) throw new Error(`typed "${LINE}" and the composer shows "${there}"`);
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.press("Backspace");
+};
+const keysOf = async (page: Page, rounds: number): Promise<number[]> => {
+  await later(500);
+  const { keys } = await drain(page);
+  if (keys.length !== rounds * KEYS_A_ROUND) throw new Error(`${rounds * KEYS_A_ROUND} keys were pressed and ${keys.length} were timed`);
+  return keys.sort((a, b) => a - b);
 };
 
 const median = (xs: number[]) => {
@@ -171,14 +197,27 @@ const WATCH = () => {
     }),
   ).observe({ type: "layout-shift", buffered: true });
   new PerformanceObserver((l) => l.getEntries().forEach((e) => w.__long.push({ at: Math.round(e.startTime), ms: Math.round(e.duration) }))).observe({ type: "longtask", buffered: true });
-  new PerformanceObserver((l) =>
-    l.getEntries().forEach((e) => {
-      if (e.name.startsWith("key")) w.__keys.push(e.duration);
-    }),
-  ).observe({ type: "event", durationThreshold: 16, buffered: true } as PerformanceObserverInit);
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const at = e.timeStamp;
+      requestAnimationFrame(() => setTimeout(() => w.__keys.push(performance.now() - at)));
+    },
+    true,
+  );
 };
 
-async function drain(page: Page): Promise<{ shifts: number; shiftsNoInput: number; worstShift: number; moved: string[]; longTasks: number; longMs: number; worstLongMs: number; keys: number[] }> {
+async function drain(page: Page): Promise<{
+  shifts: number;
+  shiftsNoInput: number;
+  worstShift: number;
+  moved: string[];
+  longTasks: number;
+  longMs: number;
+  worstLongMs: number;
+  keys: number[];
+  entries: { at: number; value: number; moved: string[] }[];
+}> {
   return page.evaluate(() => {
     const w = window as unknown as { __shifts: { at: number; value: number; input: boolean; moved: string[] }[]; __long: { at: number; ms: number }[]; __keys: number[] };
     const shifts = w.__shifts.splice(0);
@@ -193,6 +232,7 @@ async function drain(page: Page): Promise<{ shifts: number; shiftsNoInput: numbe
       longMs: long.reduce((a, l) => a + l.ms, 0),
       worstLongMs: Math.max(0, ...long.map((l) => l.ms)),
       keys: w.__keys.splice(0),
+      entries: shifts.map(({ at, value, moved }) => ({ at, value, moved })),
     };
   });
 }
@@ -248,11 +288,13 @@ function trace(page: Page, t0: number): () => string[] {
   };
 }
 
+type Sent = { shownMs: number | null };
+
 async function send(page: Page, text: string): Promise<{ shownMs: number }> {
   const area = composer(page);
   await area.fill(text);
   await area.evaluate((el, body) => {
-    const w = window as unknown as { __sent?: Promise<{ shownMs: number }> };
+    const w = window as unknown as { __sent?: Promise<Sent> };
     w.__sent = new Promise((done) => {
       const down = (e: Event) => {
         if (!(e instanceof KeyboardEvent) || e.key !== "Enter") return;
@@ -260,8 +302,8 @@ async function send(page: Page, text: string): Promise<{ shownMs: number }> {
         const t0 = performance.now();
         const tick = () => {
           const now = performance.now();
-          const shown = [...document.querySelectorAll(".main article.msg")].some((m) => m.textContent?.includes(body));
-          if (shown || now - t0 > 15000) return done({ shownMs: shown ? Math.round(now - t0) : -1 });
+          const shown = [...document.querySelectorAll(".v2-main article.msg")].some((m) => m.textContent?.includes(body));
+          if (shown || now - t0 > 15000) return done({ shownMs: shown ? Math.round(now - t0) : null });
           requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -270,7 +312,9 @@ async function send(page: Page, text: string): Promise<{ shownMs: number }> {
     });
   }, text);
   await area.press(SEND);
-  return page.evaluate(() => (window as unknown as { __sent: Promise<{ shownMs: number }> }).__sent);
+  const { shownMs } = await page.evaluate(() => (window as unknown as { __sent: Promise<Sent> }).__sent);
+  if (shownMs === null) throw new Error(`"${text}" was sent and never appeared in the chat within 15 s`);
+  return { shownMs };
 }
 
 async function work(cdp: CDPSession): Promise<{ layout: number; style: number }> {
@@ -287,23 +331,53 @@ async function details(page: Page, cdp: CDPSession, opening: boolean): Promise<{
   return { ms, layoutMs: Math.round((after.layout - before.layout) * 1000), styleMs: Math.round((after.style - before.style) * 1000) };
 }
 
-async function openTask(page: Page, id: number, marker: string): Promise<number> {
-  return page.evaluate(
-    async ([task, text, view]) => {
-      const row = document.querySelector<HTMLElement>(`main a.pg-main[href="kiwi-task:${task}"]`);
-      if (!row) throw new Error(`no row for T${task} on the board`);
-      const t0 = performance.now();
-      row.click();
-      const deadline = t0 + 15000;
-      while (performance.now() < deadline) {
-        await new Promise((r) => requestAnimationFrame(r));
-        if ([...document.querySelectorAll<HTMLElement>(view)].some((el) => el.checkVisibility() && (el.textContent ?? "").includes(text))) break;
-      }
-      if (performance.now() >= deadline) throw new Error(`T${task} opened without “${text}”`);
-      return Math.round(performance.now() - t0);
-    },
-    [id, marker, TASK_VIEW] as const,
-  );
+const AT_ONCE_MS = 100;
+
+interface Opened {
+  panelMs: number;
+  contentMs: number;
+  shifts: { atMs: number; value: number; late: boolean; moved: string[] }[];
+}
+
+async function openTask(page: Page, title: string, marker: string): Promise<Opened> {
+  type Seen = { clickedAt: number; panelMs: number; contentMs: number };
+  await drain(page);
+  const row = page.locator(".spec-page .inside-task").filter({ hasText: title }).first();
+  await row.evaluate((el, text) => {
+    const seen = new Promise<Seen | null>((done) =>
+      el.addEventListener(
+        "click",
+        () => {
+          const clickedAt = performance.now();
+          const since = () => performance.now() - clickedAt;
+          const panelHas = (words: string) => [...document.querySelectorAll<HTMLElement>(".v2-rail .panel")].some((p) => p.checkVisibility() && (p.textContent ?? "").includes(words));
+          let panelMs = -1;
+          const tick = () => {
+            if (panelMs < 0 && panelHas("")) panelMs = since();
+            if (panelHas(text)) return done({ clickedAt, panelMs, contentMs: since() });
+            if (since() > 15000) return done(null);
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        },
+        { capture: true, once: true },
+      ),
+    );
+    Reflect.set(window, "__opened", seen);
+  }, marker);
+  await row.click();
+  const seen = await page.evaluate(() => (window as unknown as { __opened: Promise<Seen | null> }).__opened);
+  if (!seen) throw new Error(`"${title}" opened without “${marker}”`);
+  await later(600);
+  const { entries } = await drain(page);
+  return {
+    panelMs: Math.round(seen.panelMs),
+    contentMs: Math.round(seen.contentMs),
+    shifts: entries.map(({ at, value, moved }) => {
+      const atMs = at - seen.clickedAt;
+      return { atMs: Math.round(atMs), value: Math.round(value * 10000) / 10000, late: atMs > AT_ONCE_MS, moved: moved.slice(0, 5) };
+    }),
+  };
 }
 
 async function scrollAll(page: Page): Promise<{ ms: number; frames: number; over33: number; over50: number; worstFrameMs: number; blankFrames: number; reachedTop: boolean }> {
@@ -354,13 +428,14 @@ const report: Record<string, unknown> = { messages: MESSAGES, tasks: TASKS, rttM
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(WATCH);
+  await watchScreen(context);
   await context.addInitScript(() => {
     const w = window as unknown as { __falseScreens: string[] };
     const seen = new Set<string>();
     w.__falseScreens = [];
     const look = () => {
-      if (document.querySelector('section[aria-label="Add an agent"]')) seen.add("Add an agent");
-      if (document.querySelector(".empty-title")?.textContent === "No tasks yet.") seen.add("No tasks yet");
+      if (document.querySelector(".v2-start-card")) seen.add("the card to start an orchestrator");
+      if (document.querySelector(".v2-empty-title, .v2-empty .v2-new")) seen.add("nothing here yet");
       if (document.querySelector(".feed-start")) seen.add("the start of the room");
       w.__falseScreens = [...seen];
     };
@@ -384,35 +459,39 @@ try {
   const cdp = await context.newCDPSession(page);
 
   const coldAt = performance.now();
-  await page.goto(BASE);
-  await page.getByRole("button", { name: "continue", exact: true }).waitFor();
+  await openApp(page, BASE);
+  await page.getByRole("heading", { name: "Start your first channel" }).or(page.locator(".v2-empty")).first().waitFor();
   report["cold: first run, empty cache"] = {
     readyMs: Math.round(performance.now() - coldAt),
     ...(await page.evaluate(() => ({ fcpMs: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1) }))),
   };
   log("cold", JSON.stringify(report["cold: first run, empty cache"]));
-  await firstRun(page);
-  const code = await newChannel(page, "feel");
-  let joined = false;
-  const joining = kiwi(["join", code, "feel", "--as", "atlas", "--model", "claude-opus-5-5", "--relay", `${UPSTREAM}/`]).then(() => void (joined = true));
-  await letIn(page, () => !joined);
+  await newChannel(page, "feel", data);
+  const code = await inviteCode(page);
+  const joining = kiwi(["join", code, "feel", "--as", LEAD, "--model", "claude-opus-5-5", "--relay", `${UPSTREAM}/`]);
+  await letAllIn(page, [LEAD]);
   await joining;
-  await writeBlock(page, "Make it feel fast");
+  await atlas(["send", "--to", `@${await ownName(page)}`, "ready to lead"]);
+  await handLead(page, LEAD);
+  await switchTo(page, "feel");
+  await chatOpen(page);
+  await say(page, SPEC);
 
   let ask = "";
   while (!ask) {
     const said = (await atlas(["log", "-n", "20", "--json"])).split("\n").flatMap((line) => (line.trim().startsWith("{") ? [JSON.parse(line) as { seq: number; body?: string }] : []));
-    ask = String(said.find((m) => m.body === "Make it feel fast")?.seq ?? "");
+    ask = String(said.find((m) => m.body === SPEC)?.seq ?? "");
     if (!ask) await later(300);
   }
   await atlas(["spec", "write", ask, "# Make it feel fast\n\n## Done when\n- [ ] the app feels fast"]);
   await atlas(["spec", "ready", ask]);
-  await approveSpec(page);
+  await approveSpec(page, SPEC);
   const seedAt = Date.now();
-  const tasks: number[] = [];
+  const tasks: { id: number; title: string }[] = [];
   for (let i = 0; i < TASKS; i++) {
-    const out = await atlas(["task", "add", `Task ${i}: ${["speed up the switch", "fix the relay retry", "polish the sidebar"][i % 3]}`, "--ask", ask]);
-    tasks.push(Number(/T(\d+)/.exec(out)?.[1] ?? 0));
+    const title = `Task ${i}: ${["speed up the switch", "fix the relay retry", "polish the sidebar"][i % 3]}`;
+    const out = await atlas(["task", "add", title, "--ask", ask]);
+    tasks.push({ id: Number(/T(\d+)/.exec(out)?.[1] ?? 0), title });
   }
   const texts = [
     "Numbers are in:\n\n- p50 0.3ms, p95 1ms\n- no refusals in 800 rooms\n\nThe change is in `src/relay/route.ts`:\n\n```ts\nconst program = answer(dispatch(routes, guards, otherwise))\n```",
@@ -420,15 +499,16 @@ try {
     "| step | before | after |\n|---|---|---|\n| first paint | 420ms | 180ms |\n| switch | 270ms | 26ms |",
     "PR is up: https://github.com/kiwi-init/channels/pull/417 — CI green, waiting on review.",
   ];
-  for (let i = 0; i < MESSAGES; i += 10)
+  for (let i = 0; i < MESSAGES - 1; i += 10)
     await Promise.all(
-      Array.from({ length: Math.min(10, MESSAGES - i) }, (_, j) => {
+      Array.from({ length: Math.min(10, MESSAGES - 1 - i) }, (_, j) => {
         const n = i + j;
         const task = n % 5 === 0 ? tasks[n % tasks.length] : undefined;
-        return atlas(["send", ...(task ? ["--to", `T${task}`] : []), `M${n}: ${texts[n % texts.length]}`]);
+        return atlas(["send", ...(task ? ["--to", `T${task.id}`] : []), `M${n}: ${texts[n % texts.length]}`]);
       }),
     );
-  for (const t of tasks) await atlas(["send", "--to", `T${t}`, `last word on T${t}`]);
+  for (const { id } of tasks) await atlas(["send", "--to", `T${id}`, `last word on T${id}`]);
+  await atlas(["send", `M${MESSAGES - 1}: ${texts[(MESSAGES - 1) % texts.length]}`]);
   report.seedSeconds = Math.round((Date.now() - seedAt) / 1000);
   log(`seeded ${MESSAGES} messages and ${TASKS} tasks in ${report.seedSeconds}s`);
   await page
@@ -487,7 +567,7 @@ try {
   };
   log("reload", JSON.stringify(report.reload));
 
-  await view(page, "# general", "M");
+  await open(page, CHAT, "M");
   await later(800);
   await drain(page);
   const sends: { shownMs: number }[] = [];
@@ -510,14 +590,14 @@ try {
   };
   log("send", JSON.stringify(report.send));
 
-  const views: Record<string, number[]> = { Tasks: [], "# general": [] };
+  const views: { Board: number[]; Chat: number[] } = { Board: [], Chat: [] };
   for (let i = 0; i < REPS; i++) {
-    views.Tasks!.push(await view(page, "Specs", "Make it feel fast"));
+    views.Board.push(await open(page, BOARD, SPEC));
     await later(500);
     let back = 0;
-    if (i === 0) await filmstrip(cdp, "view-general", async () => (back = await view(page, "# general", `M${MESSAGES - 1}: `)));
-    else back = await view(page, "# general", `M${MESSAGES - 1}: `);
-    views["# general"]!.push(back);
+    if (i === 0) await filmstrip(cdp, "view-chat", async () => (back = await open(page, CHAT, `M${MESSAGES - 1}: `)));
+    else back = await open(page, CHAT, `M${MESSAGES - 1}: `);
+    views.Chat.push(back);
     await later(500);
   }
   const viewDrain = await drain(page);
@@ -531,23 +611,23 @@ try {
   };
   log("views", JSON.stringify(report.views));
 
-  await view(page, "Specs", "Make it feel fast");
-  await unfold(page, "Make it feel fast");
+  await open(page, SPEC_PAGE, `/${tasks.length}`);
+  await open(page, WORK, "Task ", tasks.length);
   await later(500);
-  const opens: number[] = [];
+  await drain(page);
+  const opens: Opened[] = [];
   for (let i = 0; i < REPS; i++) {
     const t = tasks[(i * 3) % tasks.length]!;
-    let took = 0;
-    if (i === 0) await filmstrip(cdp, "open-task", async () => (took = await openTask(page, t, `last word on T${t}`)));
-    else took = await openTask(page, t, `last word on T${t}`);
-    opens.push(took);
-    await later(600);
+    const run = async () => opens.push(await openTask(page, t.title, `last word on T${t.id}`));
+    if (i === 0) await filmstrip(cdp, "open-task", run);
+    else await run();
   }
-  const openDrain = await drain(page);
-  report.openTask = { medianMs: median(opens), runs: opens, layoutShift: openDrain.shifts, moved: openDrain.moved, longTasks: openDrain.longTasks, worstLongMs: openDrain.worstLongMs };
+  const shiftOf = (late: boolean) => Math.round(opens.flatMap((o) => o.shifts).reduce((sum, s) => sum + (s.late === late ? s.value : 0), 0) * 1000) / 1000;
+  report.openTask = { medianMs: median(opens.map((o) => o.contentMs)), layoutShift: shiftOf(true), shiftFromThePress: shiftOf(false), runs: opens };
   log("open task", JSON.stringify(report.openTask));
 
-  await view(page, "# general", `M${MESSAGES - 1}: `);
+  await page.locator(".v2-rail .panel").getByRole("button", { name: "Close", exact: true }).click();
+  await open(page, CHAT, `M${MESSAGES - 1}: `);
   await later(800);
   await cdp.send("Performance.enable");
   await drain(page);
@@ -563,7 +643,7 @@ try {
   };
   log("details", JSON.stringify(report.details));
 
-  await view(page, "# general", `M${MESSAGES - 1}: `);
+  await open(page, CHAT, `M${MESSAGES - 1}: `);
   await later(1000);
   await drain(page);
   const scroll = await scrollAll(page);
@@ -571,29 +651,40 @@ try {
   report.scroll = { ...scroll, layoutShift: scrollDrain.shifts, moved: scrollDrain.moved, longTasks: scrollDrain.longTasks, longMs: scrollDrain.longMs, worstLongMs: scrollDrain.worstLongMs };
   log("scroll", JSON.stringify(report.scroll));
 
-  await view(page, "# general", `M${MESSAGES - 1}: `);
+  await page.locator(".v2-main .feed-jump").click();
+  await open(page, CHAT, `M${MESSAGES - 1}: `);
   await later(1000);
   await composer(page).click();
   await drain(page);
-  for (let i = 0; i < 2; i++) {
-    await page.keyboard.type("the build is green and the switch is fast now ", { delay: 40 });
-    await eraseLine(page);
-  }
-  const idleKeys = (await drain(page)).keys.sort((a, b) => a - b);
+  for (let i = 0; i < 2; i++) await typeLine(page);
+  const idleKeys = await keysOf(page, 2);
   const posting = (async () => {
     for (let i = 0; i < 12; i++) await atlas(["send", `burst ${i}: ${texts[i % texts.length]}`]);
   })();
   const typing = (async () => {
-    for (let i = 0; i < 3; i++) {
-      await page.keyboard.type("the build is green and the switch is fast now ", { delay: 40 });
-      await eraseLine(page);
-    }
+    for (let i = 0; i < 3; i++) await typeLine(page);
   })();
   await Promise.all([posting, typing]);
-  const busyKeys = (await drain(page)).keys.sort((a, b) => a - b);
-  const keyStats = (keys: number[]) => ({ keyEventsOver16ms: keys.length, over50ms: keys.filter((k) => k > 50).length, worstMs: Math.round(keys.at(-1) ?? 0) });
-  report.typing = { idle: keyStats(idleKeys), whileAnAgentPosts: keyStats(busyKeys), keysTyped: 2 * 47 + 3 * 47 };
+  const busyKeys = await keysOf(page, 3);
+  const keyStats = (keys: number[]) => ({
+    keys: keys.length,
+    p95Ms: Math.round(keys[Math.floor(keys.length * 0.95)] ?? 0),
+    over50ms: keys.filter((k) => k > 50).length,
+    worstMs: Math.round(keys.at(-1) ?? 0),
+  });
+  report.typing = { idle: keyStats(idleKeys), whileAnAgentPosts: keyStats(busyKeys) };
   log("typing", JSON.stringify(report.typing));
+
+  await newChannel(page, "other", data);
+  const revisits: number[] = [];
+  for (let i = 0; i < REPS; i++) {
+    revisits.push(await open(page, FEEL, "burst 11: "));
+    await later(800);
+    await switchTo(page, "other");
+    await later(800);
+  }
+  report.revisit = { medianMs: median(revisits), runs: revisits };
+  log("revisit", JSON.stringify(report.revisit));
 
   if (OUT) writeFileSync(OUT, JSON.stringify(report, null, 2));
   else console.log(JSON.stringify(report, null, 2));

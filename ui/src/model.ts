@@ -526,6 +526,7 @@ export interface QuestionAsk {
   heads?: readonly { readonly id: number; readonly by: string; readonly words: string | null }[]
   task?: number
   idle?: true
+  openToAll?: true
   typed?: { text: Words; by: string; at: number; seq: number }
   step?: Step
   handoff?: { url: string; label: string; expiresAt: number }
@@ -543,6 +544,7 @@ export interface Settled {
   at: number
   question: Words
   answer: Words
+  openToAll?: true
   overruled?: { text: Words; at: number }
 }
 

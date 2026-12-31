@@ -188,6 +188,7 @@ export default {
   "v2.channel.settings": "Configurações do canal",
   "v2.side.show": "Mostrar barra lateral",
   "v2.side.hide": "Ocultar barra lateral",
+  "v2.ask.open.to.all": "Todos no canal podem ler isto",
   "v2.side.none": "Ainda não há canais.",
   "v2.sched.title": "Agendamentos",
   "v2.sched.note": "Tarefas que o orquestrador roda sozinho, em qualquer harness, nos horários que você definir. Cada execução chega como um pedido seu, e ele posta o resultado no chat dele.",

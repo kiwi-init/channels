@@ -104,6 +104,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
   useCatchUp(channel)
+  const jumped = find.jump?.m
+  if (jumped && (nav.tab !== "chat" || !sameWhere(chatOf(channel, jumped), nav.where))) find.setJump(null)
   const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
@@ -325,6 +327,7 @@ function useFind(code: string | null, nav: Nav): Find {
   }
   const [focusAsk, setFocusAsk] = useState(0)
   const [found, setFound] = useState<{ here: string; jump: Jump | null }>({ here, jump: null })
+  if (found.here !== here) setFound({ here, jump: null })
   const [stretch, setStretch] = useState<{ place: string; older: Older } | null>(null)
   if (stretch && stretch.place !== place) setStretch(null)
   const open = useCallback((query = "") => {
@@ -353,7 +356,7 @@ function useFind(code: string | null, nav: Nav): Find {
     searching: searching && !!code,
     focusAsk,
     seed,
-    jump: found.here === here ? found.jump : null,
+    jump: found.jump,
     older: stretch?.place === place ? stretch.older : null,
     open,
     close: () => setSearching(false),

@@ -2296,6 +2296,11 @@ button.v2-step-line:hover,
   white-space: nowrap;
 }
 
+.v2-decide-open {
+  color: var(--ink-3);
+  font: var(--t-meta) var(--ui);
+}
+
 .v2-decide-row {
   display: flex;
   flex-wrap: wrap;

@@ -20,7 +20,7 @@ import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
 import { sameSeats } from "~/live/board"
-import { dmDocOf, dmRoomWith } from "~/live/dm"
+import { aimAt, dmDocOf, dmRoomFor, dmRoomWith } from "~/live/dm"
 import type { Key } from "~/i18n/en"
 import { t, wordsVersion } from "~/i18n/i18n"
 import { pickFor, taskAreas, taskCandidates } from "@kiwi/core/routing.ts"
@@ -1128,7 +1128,19 @@ function outsideRoom(state: ChannelState, m: Wire, me: string): boolean {
   return room ? !!room.members && !sentTo(room, me, state.members) : state.secret.has(id)
 }
 
-function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, replies: ReadonlyMap<number, readonly Wire[]>, me: string, ignore: (m: Wire) => boolean): Settled[] {
+function besideTheirRoom(state: ChannelState, me: string, asker: string, m: Wire): boolean {
+  const who = aimAt(state, asker)
+  return !!who?.person && dmRoomFor(state, me, who.pk) !== undefined && openToAll(state, roomOfMessage(state, m))
+}
+
+function settledOf(
+  state: ChannelState,
+  messages: readonly Wire[],
+  bySeq: ReadonlyMap<number, Wire>,
+  replies: ReadonlyMap<number, readonly Wire[]>,
+  me: string,
+  ignore: (m: Wire) => boolean
+): Settled[] {
   const out: Settled[] = []
   for (const m of messages) {
     if (m.esc || m.kind === "event" || ignore(m)) continue
@@ -1143,6 +1155,7 @@ function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, 
       at: m.ts,
       question: wrote(body.slice(0, Math.max(0, body.lastIndexOf("\n\n")))),
       answer: wrote(m.body),
+      ...(besideTheirRoom(state, me, handed.from, m) ? { openToAll: true as const } : {}),
       ...(overrule ? { overruled: { text: wrote(overrule.body), at: overrule.ts } } : {}),
     })
   }
@@ -1270,6 +1283,7 @@ export function asksOf(
       ...(m.handoff ? { handoff: { url: m.handoff.url, label: handoffLabel(m.handoff), expiresAt: m.handoff.expiresAt } } : {}),
       ...(task !== undefined ? { task } : {}),
       ...(idle ? { idle: true as const } : {}),
+      ...(besideTheirRoom(state, me, m.from, m) ? { openToAll: true as const } : {}),
       ...(askedOf ? { askedOf } : {}),
       ...(m.area && !m.handoff && !m.step ? { area: m.area } : {}),
       ...(via ? { via: via.from } : {}),
@@ -1317,7 +1331,7 @@ export function asksOf(
   const me_ = state.members.get(me)
   for (const t of reviewsFor(state.tasks.values(), me, !!me_ && isPerson(me_))) asks.push({ kind: "review", id: `review-${t.id}`, at: t.updatedAt, from: t.owner ?? t.createdBy, task: t.id })
   if (owner) asks.push(...quietAsks(state, now))
-  const settled = decides || owner ? settledOf(messages, bySeq, replies, me, hidden) : []
+  const settled = decides || owner ? settledOf(state, messages, bySeq, replies, me, hidden) : []
   return { asks, askOf, held, settled }
 }
 

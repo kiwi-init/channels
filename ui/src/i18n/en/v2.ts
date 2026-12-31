@@ -185,6 +185,7 @@ const words = {
   "v2.channel.settings": "Channel settings",
   "v2.side.show": "Show sidebar",
   "v2.side.hide": "Hide sidebar",
+  "v2.ask.open.to.all": "Everyone in the channel can read this",
   "v2.side.none": "No channels yet.",
   "v2.sched.title": "Schedules",
   "v2.sched.note": "Tasks the orchestrator runs on its own, on any harness, at the times you set. Each run reaches it like an ask from you, and it posts the result in its chat.",

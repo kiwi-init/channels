@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from "playwright-core";
 
 export interface Place {
+  among?: string;
   button: string;
   shows: string;
 }
@@ -63,7 +64,7 @@ export async function onScreen(page: Page, selector: string, text: string, timeo
   if (!there) throw new Error(`"${text}" was not on screen in ${selector} within ${timeout} ms`);
 }
 
-export async function openTimed(page: Page, { button, shows }: Place, marker: Marker): Promise<{ ms: number; startMs: number; endMs: number }> {
+export async function openTimed(page: Page, { among = PLACE_BUTTONS, button, shows }: Place, marker: Marker): Promise<{ ms: number; startMs: number; endMs: number }> {
   return page.evaluate(
     async ({ button, shows, marker, buttons }) => {
       const flat = (s: string) => s.replace(/\s+/g, "");
@@ -78,7 +79,7 @@ export async function openTimed(page: Page, { button, shows }: Place, marker: Ma
       const t1 = performance.now();
       return { ms: Math.round(t1 - t0), startMs: t0, endMs: t1 };
     },
-    { button, shows, marker, buttons: PLACE_BUTTONS },
+    { button, shows, marker, buttons: among },
   );
 }
 
