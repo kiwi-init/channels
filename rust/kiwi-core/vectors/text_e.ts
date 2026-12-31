@@ -8,9 +8,9 @@ import { areasOf, pickFor, taskAreas, taskCandidates } from "../../../packages/c
 import { formatCandidates } from "../../../packages/core/src/routing-text.ts";
 import {
   areasOfRoles,
-  balanced,
   briefsOfRoles,
   prefFor,
+  ranked,
   readAreas,
   readBrief,
   readRolePref,
@@ -387,11 +387,11 @@ const global = {
       back: pref ? rolePrefText(pref) : null,
       models: pref ? roleModels(pref) : null,
       first: pref
-        ? (balanced(
+        ? (ranked(
             roleModels(pref),
             () => true,
             () => 0,
-          )?.harness ?? null)
+          )[0]?.harness ?? null)
         : null,
     };
   }),
