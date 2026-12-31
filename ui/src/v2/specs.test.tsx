@@ -107,6 +107,39 @@ describe("v2 specs list and right rail tactile controls", () => {
   })
 })
 
+describe("a spec whose edit is held or on its way is decided on its page only", () => {
+  test("the Board, the side panel, the card and Approve all leave it out until the outcome is known", async () => {
+    const specs = [makeSpec(150), makeSpec(160), makeSpec(170)]
+    const channel = channelOf(specs)
+    const ask = { kind: "spec", id: "s", at: NOW, ask: 150, why: "approve" } as const
+    const offers = () => {
+      const count = (node: React.ReactNode) => wrap(channel, node).match(/>Approve<\/button>/g)?.length ?? 0
+      return {
+        board: count(<SpecsPage channel={channel} />),
+        side: count(<SpecsSection channel={channel} />),
+        card: count(<SpecNeedCard channel={channel} ask={ask} tactile />),
+        page: count(<SpecPage channel={channel} spec={specs[0]!} tactile />),
+      }
+    }
+    const all = { board: 3, side: 3, card: 1, page: 1 }
+    const fewer = { board: 2, side: 2, card: 0, page: 1 }
+    expect(offers()).toEqual(all)
+    expect(wrap(channel, <SpecsPage channel={channel} />)).toContain("Approve all 3")
+    const text = wordsRaw(specs[0]!.text)
+    let tell: (arrived: boolean) => void = () => {}
+    const known = new Promise<boolean>((done) => (tell = done))
+    holdSpecSave("kiwi", specs[0]!, `${text}\nMine.`, text, "Saved", async () => ({ kind: "unsure", known }))
+    expect(offers()).toEqual(fewer)
+    expect(wrap(channel, <SpecsPage channel={channel} />)).toContain("Approve all 2")
+    flushHeld()
+    await Bun.sleep(1)
+    expect(offers()).toEqual(fewer)
+    tell(false)
+    await Bun.sleep(1)
+    expect(offers()).toEqual(all)
+  })
+})
+
 describe("v2 tactile SpecPage", () => {
   test("renders visible Edit button, full-row checklist with live counter and progress bar, and batched Undo", () => {
     const working = makeSpec(160, {

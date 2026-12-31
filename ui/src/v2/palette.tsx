@@ -29,7 +29,7 @@ import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useDisplayed } from "~/tasks/displayed"
 import { useSettled, type Live } from "~/tasks/settled"
 import { heldKey, holdInPalette, undoHeld, useHeld, type Held } from "~/v2/held"
-import { approving } from "~/v2/spec-holds"
+import { approving, useSpecSaving } from "~/v2/spec-holds"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
 
@@ -48,7 +48,7 @@ const STATE_WORDS: Record<ThreadState, () => string> = {
 interface PaletteAct {
   label: string
   primary?: boolean
-  run: (press: Live["press"]) => void
+  hold: (press: Live["press"]) => () => void
 }
 
 interface PaletteItem {
@@ -67,25 +67,28 @@ interface PaletteItem {
 
 type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveTask" | "approveSpec">
 
-function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[] {
+type SpecSaving = ReturnType<typeof useSpecSaving>
+
+function actsOf(code: string, id: string, act: HomeAct, a: Answers, saving: SpecSaving): PaletteAct[] {
   switch (act.kind) {
     case "options":
-      return act.options.map((o, i) => ({ label: o.shown, primary: i === 0, run: () => a.answerQuestion(code, id, o.answer) }))
+      return act.options.map((o, i) => ({ label: o.shown, primary: i === 0, hold: () => () => a.answerQuestion(code, id, o.answer) }))
     case "allow":
       return [
-        { label: t("v2.palette.allow"), primary: true, run: () => a.answerPermission(code, id, true) },
-        { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
+        { label: t("v2.palette.allow"), primary: true, hold: () => () => a.answerPermission(code, id, true) },
+        { label: t("v2.palette.deny"), hold: () => () => a.answerPermission(code, id, false) },
       ]
     case "approve-task":
-      return [{ label: t("v2.palette.approve"), primary: true, run: (press) => void press((on) => a.approveTask(code, act.task, true, on)) }]
+      return [{ label: t("v2.palette.approve"), primary: true, hold: (press) => () => void press((on) => a.approveTask(code, act.task, true, on)) }]
     case "approve-spec":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => void approving(a, code, act.spec)() }]
+      if (saving(code, act.spec)) return []
+      return [{ label: t("v2.palette.approve"), primary: true, hold: () => approving(a, code, act.spec) }]
     case "open":
       return []
   }
 }
 
-export function needsItems(home: readonly HomeChannel[], here: string | null, answers: Answers, open: (code: string) => void): PaletteItem[] {
+export function needsItems(home: readonly HomeChannel[], here: string | null, answers: Answers, open: (code: string) => void, saving: SpecSaving = () => false): PaletteItem[] {
   const mine = home.filter((h) => !h.loading && h.asks.length > 0).sort((a, b) => Number(b.code === here) - Number(a.code === here))
   return mine.flatMap((h) =>
     h.asks.map((ask): PaletteItem => ({
@@ -99,7 +102,7 @@ export function needsItems(home: readonly HomeChannel[], here: string | null, an
       text: `${ask.what} ${ask.text}`,
       ...(h.code === here ? {} : { note: h.title }),
       dot: "needs",
-      acts: actsOf(h.code, ask.id, ask.act, answers),
+      acts: actsOf(h.code, ask.id, ask.act, answers, saving),
       ...(ask.act.kind === "approve-task" ? { decides: { on: ask.act.on } } : {}),
       run: () => open(h.code),
     }))
@@ -116,11 +119,17 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
   const go = useGo()
   const open = useOpenToType()
   const goToType = useGoToType()
-  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, app.actions, (code) => {
-    close()
-    if (code !== channel?.code) go({ to: "channel", code })
-    go({ to: "tab", tab: "needs" })
-  })
+  const items: PaletteItem[] = needsItems(
+    app.home,
+    channel?.code ?? null,
+    app.actions,
+    (code) => {
+      close()
+      if (code !== channel?.code) go({ to: "channel", code })
+      go({ to: "tab", tab: "needs" })
+    },
+    useSpecSaving()
+  )
   if (channel) {
     for (const task of threadsOf(channel).open) {
       const state = stateOf(task)
@@ -354,7 +363,11 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     haptic("generic")
     field.current?.focus()
     setLeaving((was) => new Map(was).set(item.key, chip))
-    holdInPalette(item.key, act.label, () => act.run((send) => live.press(item.key, send)))
+    holdInPalette(
+      item.key,
+      act.label,
+      act.hold((send) => live.press(item.key, send))
+    )
     setTimeout(() => stay(item.key), LEAVE_MS)
   }
   const undo = () => {

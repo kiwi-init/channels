@@ -61,12 +61,17 @@ describe("the palette lists what needs you, with its answers in the row", () => 
     expect(items.every((i) => i.group === "needs")).toBe(true)
   })
 
+  test("a spec isn't approved from here while the person's own edit of it is on its way", () => {
+    const saving = (code: string, spec: { born: number }) => code === "here" && spec.born === 8
+    expect(needsItems(all, "here", answers, () => {}, saving).map((i) => i.acts?.length)).toEqual([2, 1, 0, 0, 2])
+  })
+
   test("each answer button sends that ask's own answer", async () => {
     calls.length = 0
     const items = needsItems(all, "here", answers, () => {})
     const labels = items.map((i) => i.acts?.map((a) => a.label) ?? [])
     expect(labels).toEqual([["Allow", "Deny"], ["Approve"], ["Approve"], [], ["Yes", "No"]])
-    for (const item of items) for (const act of item.acts ?? []) act.run((send) => send(item.decides?.on))
+    for (const item of items) for (const act of item.acts ?? []) act.hold((send) => send(item.decides?.on))()
     await Bun.sleep(1)
     expect(calls).toEqual([
       ["permission", "here", "1", true],

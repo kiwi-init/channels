@@ -17,7 +17,7 @@ import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
 import { boxesOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
-import { approving, holdSpecAction, judging, undoSpecAction, useSpecHold } from "~/v2/spec-holds"
+import { approving, holdSpecAction, judging, undoSpecAction, useSpecHold, useSpecSaving } from "~/v2/spec-holds"
 
 export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
   const tasks = channel ? tasksOf(channel, spec).filter((task) => !task.cancelled) : []
@@ -73,10 +73,12 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
   const { actions, go } = useAct()
   const spec = channel.specs?.find((s) => s.ask === ask.ask)
   const active = useSpecHold(channel.code, spec)
+  const saving = useSpecSaving()
   const held = tactile ? active : null
   if (!spec) return null
   const by = ask.why === "result" ? (workersOf(channel, spec)[0] ?? tasksOf(channel, spec).at(-1)?.owner ?? spec.edited.by) : spec.edited.by
   const boxes = boxesOf(spec)
+  const quick = !saving(channel.code, spec)
   const approve = () => {
     const run = approving(actions, channel.code, spec)
     if (tactile) holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, run)
@@ -146,9 +148,11 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
         <footer className="needs-foot">
           {ask.why === "approve" ? (
             <>
-              <button type="button" className="btn is-primary" onClick={approve}>
-                {t("specs.card.approve")}
-              </button>
+              {quick && (
+                <button type="button" className="btn is-primary" onClick={approve}>
+                  {t("specs.card.approve")}
+                </button>
+              )}
               <button type="button" className="btn" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
                 {t("specs.card.read")}
               </button>
@@ -159,18 +163,22 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
               <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
                 {t("specs.card.see.changes")}
               </button>
-              <button type="button" className="btn" onClick={approve}>
-                {t("specs.card.approve.change")}
-              </button>
+              {quick && (
+                <button type="button" className="btn" onClick={approve}>
+                  {t("specs.card.approve.change")}
+                </button>
+              )}
             </>
           ) : (
             <>
               <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
                 {t("specs.card.open.result")}
               </button>
-              <button type="button" className="btn" onClick={accept}>
-                {t("specs.card.accept")}
-              </button>
+              {quick && (
+                <button type="button" className="btn" onClick={accept}>
+                  {t("specs.card.accept")}
+                </button>
+              )}
             </>
           )}
         </footer>

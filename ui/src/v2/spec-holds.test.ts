@@ -313,6 +313,22 @@ describe("spec holds and quick actions", () => {
     }
   })
 
+  test("what an approval depends on is fixed at the press: a save that fails before the wait is over takes it along", async () => {
+    const approved: string[] = []
+    const approveSpec = async (_code: string, read: SpecRead) => {
+      approved.push(wordsRaw(read.text))
+      return landed
+    }
+    holdSpecSave("kiwi", spec(), mine, wordsRaw(spec().text), "Saved", async () => unsent)
+    const later = approving({ approveSpec }, "kiwi", spec())
+    await settle()
+    expect(takeReturnedEdit("kiwi", spec())?.text).toBe(mine)
+    await later()
+    expect(approved).toEqual([])
+    await approving({ approveSpec }, "kiwi", spec())()
+    expect(approved).toEqual([wordsRaw(spec().text)])
+  })
+
   test("a new spec for the same request shows nothing that is held for the one before it", () => {
     holdSpecAction({ kind: "accept", code: "kiwi", ...at(150), label: "Accepted" }, () => {})
     expect(undoSpecAction("kiwi", { ask: 150, born: 400 })).toBeNull()

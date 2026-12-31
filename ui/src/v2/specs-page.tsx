@@ -31,6 +31,7 @@ import {
   useNewSpecRequest,
   useSpecHold,
   useSpecHolds,
+  useSpecSaving,
   useSpecPulse,
   type SpecHoldKind,
 } from "~/v2/spec-holds"
@@ -55,7 +56,8 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
   const go = useGo()
   const line = stageLine(channel, spec)
   const active = useSpecHold(channel.code, spec)
-  const quick = !active ? specQuickKind(spec) : null
+  const saving = useSpecSaving()
+  const quick = !active && !saving(channel.code, spec) ? specQuickKind(spec) : null
   const shown = previewSpec(spec, active?.meta.kind ?? null)
   const pop = useSpecPulse(active?.meta.kind ?? spec.stage)
   const removing = active?.meta.kind === "cancel" || active?.meta.kind === "delete"
@@ -117,7 +119,8 @@ function batchLabel(specs: readonly Spec[]): string {
 function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
   const actions = useActions()
   const holds = useSpecHolds(channel.code)
-  const pending = specs.filter((s) => !holds.has(s.born) && specQuickKind(s) !== null)
+  const saving = useSpecSaving()
+  const pending = specs.filter((s) => !holds.has(s.born) && !saving(channel.code, s) && specQuickKind(s) !== null)
   const batches = specs.flatMap((s) => holds.get(s.born)?.meta.batch ?? [])
   const batch = batches.length ? Math.max(...batches) : null
   const inBatch = batch === null ? 0 : batches.filter((b) => b === batch).length
