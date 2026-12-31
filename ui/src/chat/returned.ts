@@ -10,7 +10,8 @@ const sumOf = (data: string): number => {
   return sum
 }
 
-export const sameness = (text: string, files: readonly Upload[] = []): string => JSON.stringify([text.trim(), ...files.map((f) => [f.name, f.mime, f.data.length, sumOf(f.data)])])
+export const sameness = (text: string, files: readonly Upload[] = [], replyTo?: number): string =>
+  JSON.stringify([replyTo ?? null, text.trim(), ...files.map((f) => [f.name, f.mime, f.data.length, sumOf(f.data)])])
 
 export const hasFiles = (same: string | undefined): boolean => !!same?.endsWith("]]")
 
@@ -59,8 +60,9 @@ export function returnedOnDisk(): [string, Returned][] {
 
 export function keepReturned(key: string, message: Returned): boolean {
   try {
-    storage()?.setItem(BACK + key, JSON.stringify(message))
-    return true
+    const on = storage()
+    on?.setItem(BACK + key, JSON.stringify(message))
+    return on !== null
   } catch {
     // Full or off: the caller hears that it isn't kept.
     return false

@@ -12,7 +12,7 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { attached, choosesReply, composerKey, drafts, edited, replyBack, takeReturned } from "~/chat/drafts"
+import { attached, choosesReply, composerKey, drafts, edited, keepsReply, replyBack, takeReturned } from "~/chat/drafts"
 import { returnedOnDisk } from "~/chat/returned"
 import { linesNow } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
@@ -628,6 +628,8 @@ describe("one message, one record (#3603)", () => {
 
   test("a held line whose record is gone is not posted", async () => {
     const { shelf, saved } = slow()
+    spies.push(spyOn(drafts, "isSaved").mockImplementation(() => true))
+    spies.push(spyOn(attached, "isSaved").mockImplementation(async () => true))
     await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live()
@@ -1039,6 +1041,8 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     takeReturned(box)
     off = onTakeOut((id) => void taken.push(id), "kiwi")
     spies.push(spyOn(toasts, "announce").mockImplementation((text: string) => void said.push(text)))
+    spies.push(spyOn(drafts, "isSaved").mockImplementation(() => true))
+    spies.push(spyOn(attached, "isSaved").mockImplementation(async () => true))
   })
   afterEach(() => {
     off()
@@ -1133,7 +1137,6 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const ch = await failedLine()
     const saves = Promise.withResolvers<boolean>()
     const saving = spyOn(attached, "isSaved").mockImplementation(() => saves.promise)
-    spies.push(saving)
     await ch.toDraft()
     expect([drafts.get(box), unsentIn(me).length, taken]).toEqual(["ship it", 1, []])
     await act(async () => saves.resolve(false))
@@ -1211,6 +1214,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
   const dmBox = composerKey("kiwi", tia)
   const emptied = () => {
     drafts.delete(dmBox)
+    attached.delete(dmBox)
     takeReturned(dmBox)
   }
 
@@ -1247,6 +1251,83 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(isOver).toBe(true)
     await ch.say("hello", { box: { key: dmBox } }, tia)
     expect(unsentIn(me).map((p) => [p.text, p.aim])).toEqual([["hello", undefined]])
+  })
+
+  const uploading = async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, media, replyTo: 7, aim: { pk: "pk-first-tia", person: true } }, tia)
+    const id = unsentIn(me)[0]?.id ?? ""
+    expect(await ch.toDraft()).toBeNull()
+    const line = { box: { key: dmBox }, images: files, replyTo: 7, block: { th: "", id: "b2" } }
+    const upload = async () => {
+      let held: ReturnType<NonNullable<NonNullable<ReturnType<typeof openedRun>>["hold"]>> | undefined
+      await act(async () => void (held = openedRun("kiwi")?.hold?.(tia, "just for you", line)))
+      drafts.set(dmBox, "")
+      attached.delete(dmBox)
+      return () => act(async () => void (await held?.giveBack("offline", () => said.push("the old way"))))
+    }
+    return { ch, id, upload }
+  }
+
+  test("an upload that fails twice brings person, reply and identity back with the files both times", async () => {
+    emptied()
+    const { ch, id, upload } = await uploading()
+    const failsOnce = async () => {
+      const fails = await upload()
+      expect(unsentIn(me)).toMatchObject([{ id, replyTo: 7, aim: { pk: "pk-first-tia" } }])
+      await fails()
+      expect(said).not.toContain("the old way")
+      expect(unsentIn(me)).toEqual([])
+      expect([drafts.get(dmBox), attached.get(dmBox), replyBack(dmBox)]).toEqual(["just for you", files, 7])
+    }
+    await failsOnce()
+    await failsOnce()
+    await upload()
+    expect(unsentIn(me)).toMatchObject([{ id, replyTo: 7, aim: { pk: "pk-first-tia" } }])
+    expect(ch.relay.size).toBe(0)
+  })
+
+  test("with something new in the box by then, the line stays with all its files", async () => {
+    emptied()
+    const { ch, id, upload } = await uploading()
+    const fails = await upload()
+    drafts.set(dmBox, "typed meanwhile")
+    await fails()
+    expect(said.at(-1)).toBe(t("live.unsent.box.in.use"))
+    expect(unsentIn(me)).toMatchObject([{ id, text: "just for you", images: files, byHand: true, replyTo: 7, aim: { pk: "pk-first-tia" } }])
+    expect([drafts.get(dmBox), linesNow(dmBox)]).toEqual(["typed meanwhile", []])
+    drafts.set(dmBox, "")
+    expect(await ch.toDraft()).toBeNull()
+    expect(attached.get(dmBox)).toEqual(files)
+    attached.delete(dmBox)
+  })
+
+  test("a refused send of a returned line brings its reply and identity back too", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    expect(await ch.toDraft()).toBeNull()
+    ch.answers(refused)
+    drafts.set(box, "")
+    attached.delete(box)
+    await ch.say("ship it", { box: { key: box }, images: files, replyTo: 7 })
+    expect(unsentIn(me)).toEqual([])
+    expect([drafts.get(box), attached.get(box)]).toEqual(["ship it", files])
+    expect(takeReturned(box)).toMatchObject({ id, replyTo: 7 })
+  })
+
+  test("a reply that was cancelled or changed stays so after a restart, and then it is a message of its own", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    keepsReply(box, 9)
+    expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 9 }]])
+    keepsReply(box, undefined)
+    expect(returnedOnDisk()[0]?.[1].replyTo).toBeUndefined()
+    ch.answers(ch.land)
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(ch.relay.size).toBe(2)
   })
 
   test("a file that is gone is left out and said; one that can't be read right now keeps the line", async () => {

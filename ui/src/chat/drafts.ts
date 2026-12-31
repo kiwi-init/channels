@@ -268,7 +268,7 @@ class Attached extends Map<string, Upload[]> {
   }
 
   isSaved(key: string): Promise<boolean> {
-    return this.settled().then(() => !this.unsaved.has(key))
+    return this.settled().then(() => this.on !== null && !this.unsaved.has(key))
   }
 
   async isFree(key: string): Promise<boolean> {
@@ -366,6 +366,8 @@ export const isBoxEmpty = async (key: string): Promise<boolean> => (await attach
 
 export const boxIsFree = (key: string): boolean => !drafts.get(key)?.trim() && !attached.get(key)?.length
 
+export const holdsLine = (key: string): boolean => returned.get(key)?.same !== undefined
+
 export const isBack = (key: string, id: string): boolean => returned.get(key)?.id === id
 
 export function giveBackAs(message: Returned, key: string, text: string, images: readonly Upload[]): void {
@@ -377,9 +379,9 @@ export function giveBackAs(message: Returned, key: string, text: string, images:
 }
 
 export async function lineGivenBack(message: Returned, key: string, text: string, images: readonly Upload[]): Promise<boolean> {
-  const line = { ...message, same: sameness(text, images) }
+  const line = { ...message, same: sameness(text, images, message.replyTo) }
   giveBackAs(line, key, text, images)
-  return keepReturned(key, line) && (drafts.isSaved(key) || !drafts.hasDisk()) && (await attached.isSaved(key))
+  return keepReturned(key, line) && drafts.isSaved(key) && (!images.length || (await attached.isSaved(key)))
 }
 
 export function onlyDirect(key: string, id: string): void {
@@ -387,15 +389,16 @@ export function onlyDirect(key: string, id: string): void {
   if (message && message.id === id) returned.set(key, { ...message, direct: true })
 }
 
-export function takeReplyBack(key: string): number | undefined {
+export function keepsReply(key: string, to: number | undefined): void {
   const message = returned.get(key)
-  if (message?.replyTo === undefined) return undefined
-  const rest = { ...message }
-  delete rest.replyTo
-  delete rest.replyId
-  delete rest.replyFrom
-  returned.set(key, rest)
-  return message.replyTo
+  if (!message || message.replyTo === to) return
+  const next = { ...message }
+  delete next.replyTo
+  delete next.replyId
+  delete next.replyFrom
+  if (to !== undefined) next.replyTo = to
+  returned.set(key, next)
+  if (next.same !== undefined) keepReturned(key, next)
 }
 
 export const replyBack = (key: string): number | undefined => returned.get(key)?.replyTo
@@ -410,14 +413,13 @@ export function takeReturned(key: string): Returned | undefined {
 }
 
 export function edited(key: string): void {
-  const isLine = returned.get(key)?.same !== undefined
-  if (!isLine || (!drafts.get(key)?.trim() && !attached.get(key)?.length)) takeReturned(key)
+  if (!holdsLine(key) || (!drafts.get(key)?.trim() && !attached.get(key)?.length)) takeReturned(key)
 }
 
 export function arrived(key: string, id: string): void {
   if (!isBack(key, id)) return
-  const same = returned.get(key)?.same
-  if (same !== undefined && same !== sameness(drafts.get(key) ?? "", attached.get(key))) return
+  const line = returned.get(key)
+  if (line?.same !== undefined && line.same !== sameness(drafts.get(key) ?? "", attached.get(key), line.replyTo)) return
   takeReturned(key)
   drafts.set(key, "")
   attached.delete(key)

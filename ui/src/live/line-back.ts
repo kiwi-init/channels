@@ -50,7 +50,8 @@ export async function lineToBox(member: StoredMember, id: string, from: BackFrom
     () => block && takeOutBlock(block.id, member.code),
     async () => {
       isTaken = !(await isBoxEmpty(key))
-      return !isTaken && !isLate && (await lineGivenBack(meantBy(row), key, text, files))
+      if (isTaken || isLate) return "no"
+      return (await lineGivenBack(meantBy(row), key, text, files)) ? "saved" : "unsaved"
     }
   )
   isLate = true

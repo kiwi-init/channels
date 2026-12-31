@@ -779,12 +779,13 @@ export function messagesOf(
             ...(p.waits ? { waits: p.waits } : {}),
             ...(p.unsure ? { unsure: true as const } : {}),
             ...(p.lostImages ? { lostImages: p.byHand ? ("choice" as const) : ("unwritten" as const) } : {}),
+            ...(p.images?.some((i) => !isRasterMime(i.mime)) ? { onlyBack: true as const } : {}),
           }
         : { pending: true, ...(p.byHand ? { preparing: true as const } : {}), ...(p.awaits && !p.resend && p.seq === undefined ? { awaits: true as const } : {}) }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),
-      ...(p.images?.length ? { images: p.images.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
+      ...(p.images?.length ? { images: p.images.filter((i) => isRasterMime(i.mime)).map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
       ...(p.block ? { block: p.block.id } : {}),
     })
   }

@@ -443,5 +443,6 @@ describe("whether a box is free", () => {
     isFull = true
     here.set("other", [file])
     expect(await here.isSaved("other")).toBe(false)
+    expect(await keptAttached(null).isSaved("box")).toBe(false)
   })
 })

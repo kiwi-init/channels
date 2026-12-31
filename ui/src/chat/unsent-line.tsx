@@ -15,7 +15,7 @@ function notSent(channel: Channel, why: string, waits: Message["waits"]): Key {
 
 const isHere = (channel: Channel, name: string): boolean => channel.people.some((p) => p.name === name && p.kind === "human")
 
-const canGoAgain = (channel: Channel, m: Message): boolean => !notTheirs(m) && (m.waits !== "left" || (m.where.kind === "dm" && isHere(channel, m.where.with)))
+const canGoAgain = (channel: Channel, m: Message): boolean => !m.onlyBack && !notTheirs(m) && (m.waits !== "left" || (m.where.kind === "dm" && isHere(channel, m.where.with)))
 
 export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()

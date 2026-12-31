@@ -470,6 +470,7 @@ export interface Message {
   waits?: DmWaits
   unsure?: true
   lostImages?: "choice" | "unwritten"
+  onlyBack?: true
   preparing?: true
   awaits?: true
   mentionsYou?: boolean

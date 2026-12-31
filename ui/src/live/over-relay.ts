@@ -96,7 +96,7 @@ export function staysInBox(owner: Owner, { id, box }: Pending): boolean {
 interface Way {
   held: boolean
   byItself: boolean
-  line: { back: "writer" | "gone" } | { back: "box"; from: BackFrom }
+  line: { back: "writer" | "gone" } | { back: "box"; from: BackFrom; isNew?: boolean }
   send: (stillGoes: () => void) => Promise<number>
   refused: (words: string) => string
   failed: (err: unknown, why: string, inBox: boolean) => void
@@ -129,14 +129,14 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
       change({ failed: words, ...(err instanceof DmNotYet ? { waits: err.waits } : {}) })
       throw err
     }
-    if (block && !inBox && way.line.back === "box") {
+    if (!inBox && !way.held && way.line.back === "box" && (block || way.line.isNew)) {
       const back = await lineToBox(member, id, way.line.from, why).catch((stays: unknown) => {
         // The files can't come along right now, so the line keeps its place with both of its buttons.
         change({ failed: stays instanceof Error ? stays.message : why, byHand: true })
         return false
       })
       if (back) announce(way.refused(backWords(why, "composer", 0)), "error")
-      throw err
+      throw way.line.isNew ? new Error(why, { cause: err }) : err
     }
     if (block || inBox) announce(way.refused(t("live.channel.not.sent", { why })), "error")
     if (way.held || inBox) throw err

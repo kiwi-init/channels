@@ -127,6 +127,12 @@ try {
   const again = await rows(page, LOST).allInnerTexts();
   check("after a restart the line is nowhere else", again.length === 0 ? null : `the feed shows ${JSON.stringify(again)}`);
   check("after a restart it still answers the same message", (await replies.count()) === 1 ? null : "it shows no reply");
+  await page.locator(".v2-main .compose-reply button").first().click();
+  await replies.waitFor({ state: "detached", timeout: 5000 });
+  await page.reload();
+  await composer(page).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  check("a cancelled reply stays cancelled after a restart", (await replies.count()) === 0 && (await composer(page).inputValue()) === LOST ? null : "it is back, or the words are gone");
   check("the page never threw", threw.length ? threw.join("; ") : null);
 } finally {
   await browser.close();

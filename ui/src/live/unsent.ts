@@ -254,10 +254,10 @@ function letGo(owner: Owner, id: string): void {
   tell()
 }
 
-async function inTime(done: Promise<boolean>): Promise<boolean> {
+async function inTime<T>(done: Promise<T>, otherwise: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<boolean>((end) => {
-    timer = setTimeout(() => end(false), SAVE_WAIT_MS)
+  const late = new Promise<T>((end) => {
+    timer = setTimeout(() => end(otherwise), SAVE_WAIT_MS)
   })
   const went = await Promise.race([done, late])
   clearTimeout(timer)
@@ -266,7 +266,7 @@ async function inTime(done: Promise<boolean>): Promise<boolean> {
 
 export async function onRecord(owner: Owner, id: string): Promise<boolean> {
   const key = keyOf(owner, id)
-  return (await inTime(writes.get(key) ?? Promise.resolve(true))) || inNote.has(key)
+  return (await inTime(writes.get(key) ?? Promise.resolve(true), false)) || inNote.has(key)
 }
 
 export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[], signal?: AbortSignal): Pending[] {
@@ -289,7 +289,9 @@ export function owedLater(member: Pick<StoredMember, "access" | "identity">, id:
   changeUnsent(ownerOf(member.access.roomId, member.identity.pk), (list) => list.map((p) => (p.id === id ? { ...p, resend: true } : p)))
 }
 
-export async function returnUnsent(owner: Owner, id: string, why: string, place?: () => void, first?: () => Promise<boolean>): Promise<"returned" | "gone" | "kept"> {
+export type Placing = "saved" | "unsaved" | "no"
+
+export async function returnUnsent(owner: Owner, id: string, why: string, place?: () => void, first?: () => Promise<Placing>): Promise<"returned" | "gone" | "kept"> {
   const markFirst = unsentIn(owner).some((p) => p.id === id && p.lostImages && !p.byHand)
   changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why, ...(markFirst ? {} : { byHand: true }) } : p)))
   if (markFirst) void onlyByHand(owner, id)
@@ -299,8 +301,14 @@ export async function returnUnsent(owner: Owner, id: string, why: string, place?
   const standing = stoppedBy(owner, id)
   if (!holds(owner, id)) return "gone"
   if (standing !== null || (isOnDisk(key) && !marked)) return "kept"
-  if (first && !(await inTime(first().catch(() => false)))) return "kept"
+  const placing = first
+    ? await inTime(
+        first().catch((): Placing => "no"),
+        "no"
+      )
+    : "saved"
   if (!holds(owner, id)) return "gone"
+  if (placing === "no" || (placing === "unsaved" && isOnDisk(key))) return "kept"
   if (isOnDisk(key) && !kept.marks.mark(id)) return "kept"
   place?.()
   changeUnsent(owner, (list) => list.filter((p) => p.id !== id))
@@ -354,7 +362,7 @@ export function leaveUnsent(): () => void {
 }
 
 export async function forgetUnsent(owner?: Owner): Promise<void> {
-  const leaving = noteExit(owner) ? null : inTime(finishExits())
+  const leaving = noteExit(owner) ? null : inTime(finishExits(), false)
   if (owner === undefined) {
     byOwner.clear()
     void forgetDrafts()

@@ -10,7 +10,7 @@ import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
 import { justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
-import { attached, choosesReply, composerKey, drafts, edited, giveBack, replyBack, takeReplyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { attached, choosesReply, composerKey, drafts, edited, giveBack, keepsReply, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -74,7 +74,13 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       return list
     })
   }
-  useEffect(() => choosesReply(key, !!quoting), [key, quoting])
+  const barShown = useRef(false)
+  const noteReply = useEffectEvent(() => {
+    choosesReply(key, !!quoting)
+    if (replyTo?.seq === replyBack(key)) barShown.current = true
+    else if (quoting || barShown.current) keepsReply(key, replyTo?.seq)
+  })
+  useEffect(() => noteReply(), [key, quoting])
   const back = useGivenBack(key)
   const seenBack = useRef(back)
   useEffect(() => {
@@ -86,14 +92,12 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setFilesNow(attached.get(key) ?? [])
     if (got) area.current?.focus()
   }, [back, key, moved])
+  const answered = quoting ? undefined : replyBack(key)
+  const missing = answered === undefined ? undefined : channel.messages.find((m) => m.seq === answered)
   const showReply = useEffectEvent(() => {
-    const seq = replyBack(key)
-    const to = replying && channel.messages.find((m) => m.seq === seq)
-    if (!to) return
-    takeReplyBack(key)
-    replying.set(replyingTo(to))
+    if (missing && replyBack(key) === missing.seq) replying?.set(replyingTo(missing))
   })
-  useEffect(() => showReply(), [back, key])
+  useEffect(() => showReply(), [back, key, missing])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
