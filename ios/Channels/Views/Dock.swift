@@ -124,7 +124,7 @@ struct Dock: View {
     }
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
-    private var loading: Bool { room.stillLoading(spot.place) }
+    private var loading: Bool { room.stillLoading(spot.place) || room.stillLoading(asked?.place ?? spot.place) }
     private var canSend: Bool { !busy && !loading && room.connection == .live && (hasText || (!deciding && !photos.isEmpty)) }
 
     private var mention: String? {
@@ -319,6 +319,7 @@ struct Dock: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Remove")
                         }
                 }
             }

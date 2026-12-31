@@ -351,6 +351,21 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     room.stop();
   });
 
+  test("a kept answer goes only to the person who asked", async () => {
+    const line = (pk: string) => ({ id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now(), to: { pk, person: true } });
+    const github = (handle: string) => ({ sponsor: { user: `github:${handle}`, handle: "ana" } });
+    const eve = { ...seats[1]!, ...github("eve"), pk: "pk-eve" };
+    const { room, sent, hears, tells } = await phone({ head: 1, roster: () => [seats[0], { ...seats[1], ...github("ana"), active: false }, eve] });
+    hears(said(1, "ana", "at ten?", { kind: "ask", to: ["me"], dm: true }));
+    tells({ _tag: "Synced", head: 1 });
+    await wait(100);
+    await expect(room.answer(1, "yes", true, [], line("pk-ana"))).rejects.toThrow("More than one member here has been called ana");
+    expect(sent).toEqual([]);
+    await room.answer(1, "yes", true, [], line("pk-eve"));
+    expect(sent.map(([, o]) => [o.to, o.re, o.cid])).toEqual([[["ana"], [1], line("").id]]);
+    room.stop();
+  });
+
   test("a line for an agent doesn't go to a person who took the name, and one without a known person waits", async () => {
     const { room, sent, hears, tells } = await phone({ head: 2 });
     const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now() };

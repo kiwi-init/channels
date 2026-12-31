@@ -14,7 +14,7 @@ struct Unsent {
         let at: Date
         let n: Int
         let photos: [Data]
-        let ask: AskView?
+        let answer: Answering?
         let why: String?
     }
 
@@ -115,7 +115,7 @@ struct Unsent {
         for row in found {
             let photos = row.photos.map { Attached(image: UIImage(data: $0) ?? Self.unseen, data: $0) }
             lines[Spot(code: row.code, place: row.place).id, default: []].append(
-                Pending(id: row.id, body: row.body, re: row.re, at: row.at, to: row.to, attached: photos, failed: true, why: row.why, ask: row.ask))
+                Pending(id: row.id, body: row.body, re: row.re, at: row.at, to: row.to, attached: photos, failed: true, why: row.why, answer: row.answer))
         }
         return lines
     }
@@ -134,7 +134,7 @@ struct Unsent {
             next += 1
             let row = Row(
                 owner: owner, id: item.id, code: spot.code, place: spot.place, to: item.to, body: item.body, re: item.re, at: item.at, n: next,
-                photos: item.attached.map(\.data), ask: item.ask, why: item.why)
+                photos: item.attached.map(\.data), answer: item.answer, why: item.why)
             guard let sealed = try AES.GCM.seal(JSONEncoder().encode(row), using: secret).combined else { throw EngineError.garbled }
             let there = try channel(owner, spot.code)
             try FileManager.default.createDirectory(at: there, withIntermediateDirectories: true)

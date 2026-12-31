@@ -30,7 +30,8 @@
             room.places.append(
                 PlaceView(
                     key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: messages.last?.seq ?? 0, last: messages.last,
-                    membersOnly: made, to: Aim(pk: "ana-key", person: true)))
+                    membersOnly: made,
+                    to: Aim(pk: away != nil && UserDefaults.standard.bool(forKey: "openAgain") ? "another-key" : "ana-key", person: true)))
             let questions = away == nil ? [question] : [question, second]
             for asked in questions {
                 room.asks.append(
@@ -41,14 +42,21 @@
             model.rooms[room.code] = room
             model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
             if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
-            if let away { leave(model, engine, Spot(code: room.code, place: place), hangs: away == "hangs") }
+            if let away { leave(model, engine, Spot(code: room.code, place: place), away) }
         }
 
-        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot, hangs: Bool) {
+        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot, _ away: String) {
             model.demoSends = true
             model.unsent = Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 model.hold(model.unsent.claim("jow") ?? [:])
+                if away == "arrived", let sent = model.answers[spot.id]?.first?.answer, let feed = model.feeds[spot.id], let last = feed.messages.last {
+                    let mine = MessageView(
+                        seq: last.seq + 1, from: "jow", at: last.at, kind: "msg", body: "Tuesday", event: false, mine: true, quote: nil, choices: [], chosen: nil,
+                        waiting: false, images: 1, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday", line: sent.id.uuidString)
+                    model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
+                    model.settle(spot.code)
+                }
                 engine.standIn = { request in
                     MovingReview.note(request)
                     return Data("905".utf8)
@@ -61,8 +69,9 @@
             model.keep(Draft(attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())]), spot.code, spot.place)
             engine.standIn = { request in
                 guard request["op"] as? String == "answer" else { throw EngineError.refused(Demo.refusal) }
+                MovingReview.note(request)
                 model.path = []
-                if hangs { try await Task.sleep(for: .seconds(600)) }
+                if away == "hangs" { try await Task.sleep(for: .seconds(600)) }
                 try await Task.sleep(for: .seconds(2))
                 model.path = [.place(spot)]
                 try await Task.sleep(for: .seconds(2))

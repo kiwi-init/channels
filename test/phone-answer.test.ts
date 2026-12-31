@@ -107,3 +107,54 @@ test("a picture goes with its answer", async () => {
   ]);
   expect((await shown("main")).filter(([, images]) => images !== 0)).toEqual([]);
 });
+
+async function withoutAck(run: () => Promise<unknown>): Promise<number> {
+  const real = globalThis.fetch;
+  let posts = 0;
+  const lossy = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const res = await real(input, init);
+    if (init?.method !== "POST" || !new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/messages")) return res;
+    posts += 1;
+    throw new Error("connection lost");
+  };
+  globalThis.fetch = Object.assign(lossy, { preconnect: real.preconnect });
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = real;
+  }
+  return posts;
+}
+
+const answers = async () => (await mine()).map((m) => [m.body, m.id, m.imgs?.length]);
+const lineOf = (id: string, at = Date.now()) => ({ id, at, to: null });
+
+test("the acknowledgement of an answer is lost: the next try is the same answer, with one picture", async () => {
+  const seq = await asksInARoom();
+  const id = crypto.randomUUID();
+  phone.room.stop();
+  const closed = await openPhone();
+  await until(() => closed.view().asks.some((a) => a.seq === seq));
+  closed.room.stop();
+  const posts = await withoutAck(async () => {
+    await expect(closed.room.answer(seq, "Tuesday", false, [picture], lineOf(id))).rejects.toThrow();
+  });
+  expect(posts).toBeGreaterThan(0);
+  expect(await answers()).toEqual([["Tuesday", id, 1]]);
+  await closed.room.answer(seq, "Tuesday", false, [picture], lineOf(id));
+  expect(await answers()).toEqual([["Tuesday", id, 1]]);
+});
+
+test("an answer that stands in the channel isn't sent again, also when the relay has forgotten its send id", async () => {
+  const seq = await asksInARoom();
+  const [id, other] = [crypto.randomUUID(), crypto.randomUUID()];
+  const at = await phone.room.answer(seq, "Tuesday", false, [picture], lineOf(id));
+  await until(() => phone.view().head >= at);
+  const posts = await withoutAck(async () => expect(await phone.room.answer(seq, "Tuesday", false, [picture], lineOf(id, Date.now() - 2 * 3_600_000))).toBe(at));
+  expect(posts).toBe(0);
+  await phone.room.answer(seq, "Thursday", false, [picture], lineOf(other));
+  expect(await answers()).toEqual([
+    ["Tuesday", id, 1],
+    ["Thursday", other, 1],
+  ]);
+});

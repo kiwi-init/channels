@@ -134,6 +134,7 @@ type NeedsOf = (state: ChannelState, messages: readonly Message[], me: string, o
 interface Answered {
   ask: Message;
   saidOpen: boolean;
+  to?: Aim | null;
 }
 
 interface RoomHooks {
@@ -336,11 +337,8 @@ export class Room {
   }
 
   async send(body: string, re: number | null, imgs: readonly Picture[], at: string | null, line?: Line): Promise<number> {
-    if (line) {
-      const landed = this.messages.find((m) => m.id === line.id && m.from === this.me);
-      if (landed) return landed.seq;
-      if (Date.now() - line.at > RELAY_KNOWS_MS && !this.complete()) throw new Error("this channel is still loading");
-    }
+    const landed = this.landed(line);
+    if (landed) return landed.seq;
     const same = line ? { id: line.id, cid: line.id } : {};
     const names = this.roster.filter((m) => m.active && !m.unverified).map((m) => m.name);
     const named = [...body.matchAll(/(^|\s)@([A-Za-z0-9_.-]+)/g)].map((x) => x[2]!).filter((n) => names.includes(n) && n !== this.me);
@@ -369,6 +367,13 @@ export class Room {
       ...(imgs.length ? { imgs: [...imgs] } : {}),
       ...same,
     });
+  }
+
+  private landed(line: Line | undefined): Message | undefined {
+    if (!line) return undefined;
+    const found = this.messages.find((m) => m.id === line.id && m.from === this.me);
+    if (!found && Date.now() - line.at > RELAY_KNOWS_MS && !this.complete()) throw new Error("this channel is still loading");
+    return found;
   }
 
   private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[], same: Pick<SendOptions, "id" | "cid"> = {}, to?: Aim | null): Promise<number> {
@@ -554,11 +559,13 @@ export class Room {
     return img ? this.keyring.call(this.code, "image", img) : null;
   }
 
-  async answer(seq: number, text: string, saidOpen: boolean, imgs: readonly Picture[] = []): Promise<number> {
+  async answer(seq: number, text: string, saidOpen: boolean, imgs: readonly Picture[] = [], line?: Line): Promise<number> {
+    const landed = this.landed(line);
+    if (landed) return landed.seq;
     const ask = this.messages.find((m) => m.seq === seq);
     if (!ask) throw new Error("that question isn't here any more");
     const { to, re } = answerAddress(ask, (s) => this.messages.find((m) => m.seq === s));
-    return this.reply(text, { to, re, kind: "msg", pick: true, ...(imgs.length ? { imgs: [...imgs] } : {}) }, { ask, saidOpen });
+    return this.reply(text, { to, re, kind: "msg", pick: true, ...(imgs.length ? { imgs: [...imgs] } : {}), ...(line ? { id: line.id, cid: line.id } : {}) }, { ask, saidOpen, to: line?.to });
   }
 
   async answerStep(seq: number, reply: StepReply): Promise<number> {
@@ -580,6 +587,7 @@ export class Room {
     const open = opts.room === undefined && (opts.dm || (answered && !this.staysInRoom(answered.ask)));
     for (const name of open ? (opts.to ?? []) : []) {
       const room = this.provenRoom(name);
+      if (answered?.to && name === answered.ask.from) this.stillMeant(name, answered.to);
       if (answered ? room !== undefined && !answered.saidOpen : !this.namesAgent(name)) throw this.notYet(name);
     }
     const state = this.state;

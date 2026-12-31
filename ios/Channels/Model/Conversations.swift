@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -33,6 +34,19 @@ enum Filter: String, CaseIterable, Sendable {
     }
 }
 
+struct Answering: Codable, Equatable {
+    let ask: AskView
+    let id: UUID
+    let mark: String
+
+    static func mark(_ given: Draft) -> String {
+        var hash = SHA256()
+        hash.update(data: Data(given.text.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
+        for photo in given.attached { hash.update(data: Data(SHA256.hash(data: photo.data))) }
+        return Data(hash.finalize()).base64EncodedString()
+    }
+}
+
 struct Pending: Identifiable, Equatable {
     let id: UUID
     let body: String
@@ -43,9 +57,11 @@ struct Pending: Identifiable, Equatable {
     var seq: Int?
     var failed = false
     var why: String?
-    var ask: AskView?
+    var answer: Answering?
 
-    var blank: Bool { Draft(text: body, attached: attached).isEmpty }
+    var given: Draft { Draft(text: body, attached: attached) }
+    var blank: Bool { given.isEmpty }
+    var ask: AskView? { answer?.ask }
 }
 
 struct Feed {
@@ -172,15 +188,18 @@ extension AppModel {
     func answer(_ spot: Spot, _ ask: AskView, given: Draft, saidOpen: Bool) -> Task<Bool, Never> {
         let account = unsent.owner
         let before = answers[spot.id]?.first { $0.ask?.seq == ask.seq }
+        let mark = Answering.mark(given)
+        let same = before.flatMap { $0.answer?.mark == mark ? $0 : nil }
         let item = Pending(
-            id: before?.id ?? UUID(), body: given.text, re: nil, at: before?.at ?? .now, to: rooms[spot.code]?.placeView(spot.place)?.to,
-            attached: given.attached, ask: ask)
+            id: before?.id ?? UUID(), body: given.text, re: nil, at: same?.at ?? .now,
+            to: before.map(\.to) ?? rooms[spot.code]?.placeView(ask.place ?? spot.place)?.to, attached: given.attached,
+            answer: Answering(ask: ask, id: same?.answer?.id ?? UUID(), mark: mark))
         answers[spot.id] = (answers[spot.id] ?? []).filter { $0.id != item.id } + [item]
         store(item, spot)
         return Task {
             do {
                 try await answer(
-                    spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen, attached: given.attached)
+                    spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen, item: item)
             } catch {
                 Trouble.note("send from the composer", error)
                 guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return false }
@@ -202,9 +221,11 @@ extension AppModel {
 
     func rewrite(_ item: Pending, _ spot: Spot, _ change: (inout Pending) -> Void) {
         guard let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id && $0.failed }) else { return }
-        var now = answers[spot.id]?[at] ?? item
+        let before = answers[spot.id]?[at] ?? item
+        var now = before
         change(&now)
         answers[spot.id]?[at] = now
+        if now.blank { unsent.drop(now.id, spot.code) } else if before.blank { store(now, spot) }
     }
 
     func saveRefused(_ spot: Spot) {
@@ -368,6 +389,20 @@ extension AppModel {
                 return false
             }
             if kept.count != list.count { pending[id] = kept }
+        }
+        dropLandedAnswers(code, room)
+    }
+
+    private func dropLandedAnswers(_ code: String, _ room: RoomView) {
+        let waiting = answers.filter { $0.key.hasPrefix("\(code)|") && !$0.value.isEmpty }
+        guard !waiting.isEmpty else { return }
+        var shown = Set((room.side ?? []).compactMap(\.line))
+        for (id, feed) in feeds where id.hasPrefix("\(code)|") { shown.formUnion(feed.messages.compactMap(\.line)) }
+        for (id, list) in waiting {
+            for item in list where item.failed {
+                guard let answer = item.answer, shown.contains(answer.id.uuidString), answer.mark == Answering.mark(item.given) else { continue }
+                throwAway(item, Spot(code: code, place: String(id.dropFirst(code.count + 1))))
+            }
         }
     }
 }
