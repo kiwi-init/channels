@@ -16,7 +16,8 @@ Object.assign(globalThis, {
 })
 afterAll(() => Object.assign(globalThis, { localStorage: before }))
 
-const { liveStart, noteNonce, noteStart, startsOf } = await import("~/live/lead-start")
+const { noteStart } = await import("~/live/lead-start")
+const { liveStart, noteNonce, startsOf } = await import("~/live/lead-pass")
 const { cancelOn } = await import("~/live/coordinator")
 
 describe("a start is remembered when storage is full", () => {

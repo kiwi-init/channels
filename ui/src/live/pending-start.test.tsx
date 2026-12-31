@@ -2,7 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 
-import { forgetStarts, liveStart, noteNonce, noteStart, pendingSince, startsOf, usePendingStart } from "~/live/lead-start"
+import { forgetStarts, liveStart, noteNonce, startsOf } from "~/live/lead-pass"
+import { noteStart, pendingSince, usePendingStart } from "~/live/lead-start"
 
 const container = () => ({
   nodeType: 1,
