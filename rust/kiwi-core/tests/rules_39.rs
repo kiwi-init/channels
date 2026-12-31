@@ -83,9 +83,7 @@ impl Case {
             let asked: Vec<i64> = s.checkpoint_asks.iter().map(|a| a.seq).collect();
             assert_eq!(json!(asked), self.json["asked"], "{name}");
         }
-        if self.json.get("home").is_some() {
-            assert_eq!(json!(s.home_lead), self.json["home"], "{name}");
-        }
+        assert_eq!(json!(s.home_lead), self.json["home"], "{name}");
         if self.json["checks"].is_array() {
             let checks: Vec<Value> = s
                 .checks

@@ -16,7 +16,7 @@ interface Case {
   joined?: Record<string, number>;
   personaBefore?: Record<string, { seq: number; persona: Roster[number]["persona"] | null }>;
   decidedBefore?: Record<string, { seq: number; on: boolean }>;
-  home?: string | null;
+  home: string | null;
   approved?: string;
   open?: number[];
   asked?: number[];
@@ -54,8 +54,7 @@ function baseAt(c: Case, seq: number): FoldBase {
 }
 
 const checked = (c: Case, s: ChannelState) => {
-  expect({ refused: refusedIn(s), lead: s.lead }).toEqual({ refused: c.refused, lead: c.lead });
-  if (c.home !== undefined) expect(s.homeLead).toBe(c.home);
+  expect({ refused: refusedIn(s), lead: s.lead, home: s.homeLead }).toEqual({ refused: c.refused, lead: c.lead, home: c.home });
   if (c.approved) expect(s.specs.get(1)?.approved?.by).toBe(c.approved);
   if (c.open) expect(s.openAsks.map((m) => m.seq)).toEqual(c.open);
   if (c.asked) expect(s.checkpointAsks.map((a) => a.seq)).toEqual(c.asked);
@@ -94,13 +93,8 @@ describe("one state that goes on line by line, with the members' list of that mo
       if (open && same && open.next([m], now)) went++;
       else open = folded(held, people, now, null, null, null, true);
       const fresh = fold(held, people, now);
-      expect({ seq: m.seq, refused: refusedIn(open.state), lead: open.state.lead, duty: open.state.duty, dutySeq: open.state.dutySeq }).toEqual({
-        seq: m.seq,
-        refused: c.refused.filter((r) => r <= m.seq),
-        lead: fresh.lead,
-        duty: fresh.duty,
-        dutySeq: fresh.dutySeq,
-      });
+      expect({ seq: m.seq, refused: refusedIn(open.state) }).toEqual({ seq: m.seq, refused: c.refused.filter((r) => r <= m.seq) });
+      expect(open.state).toEqual(fresh);
       expect(open.misses).toEqual([]);
     }
     if (open) checked(c, open.state);
