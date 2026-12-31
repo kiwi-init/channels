@@ -14,21 +14,12 @@ setDefaultTimeout(30_000);
 
 describe("where a send goes: the doc of its place, when one is open (T570)", () => {
   const th = newDocId();
-  const state: Parameters<typeof docPlaceOf>[0] = {
+  const state: Parameters<typeof docPlaceOf>[0] & Parameters<typeof docKeepsMessage>[0] = {
     docs: new Map([
       ["task:7", th],
       ["main", "m".repeat(22)],
     ]),
-    placeOf: new Map<number, Place>([
-      [12, { kind: "main" }],
-      [20, { kind: "task", task: 7 }],
-      [21, { kind: "task", task: 8 }],
-      [22, { kind: "dm", with: ["jow", "lead"] }],
-      [23, { kind: "task", task: 7 }],
-      [24, { kind: "task", task: 7 }],
-    ]),
     roomOf: new Map([
-      [13, "design"],
       [23, "hut00001"],
       [24, "design"],
     ]),
@@ -60,24 +51,35 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
     expect(docPlaceOf(state, { task: 8 })).toBeNull();
     expect(docPlaceOf(state, { dm: true })).toBeNull();
     expect(docPlaceOf(state, { room: "design" })).toBeNull();
-    expect(docPlaceOf({ docs: new Map(), placeOf: new Map(), roomOf: new Map(), rooms: new Map(), members: new Map() }, {})).toBeNull();
+    expect(docPlaceOf({ docs: new Map(), rooms: new Map(), members: new Map() }, {})).toBeNull();
   });
 
+  const main: Place = { kind: "main" };
+  const inTask = (task: number): Place => ({ kind: "task", task });
+  const generalDoc = { key: "main", th: "m".repeat(22) };
+
   test("a reply goes into the doc of the thread its message is in, wherever the sender stands (T1256)", () => {
-    expect(docPlaceOf(state, { re: [12] })).toEqual({ key: "main", th: "m".repeat(22) });
-    expect(docPlaceOf(state, { re: [20] })).toEqual({ key: "task:7", th });
-    expect(docPlaceOf(state, { task: 7, re: [12] })).toEqual({ key: "main", th: "m".repeat(22) });
-    expect(docPlaceOf(state, { re: [21] })).toBeNull();
-    expect(docPlaceOf(state, { re: [22] })).toBeNull();
-    expect(docPlaceOf(state, { re: [13] })).toBeNull();
-    expect(docPlaceOf(state, { re: [12], room: "design" })).toBeNull();
-    expect(docPlaceOf(state, { re: [20], room: "design" })).toEqual({ key: "task:7", th });
+    const parent = { lands: "general", place: main };
+    expect(docPlaceOf(state, { parent })).toEqual(generalDoc);
+    expect(docPlaceOf(state, { task: 7, parent })).toEqual(generalDoc);
+    expect(docPlaceOf(state, { parent: { ...parent, place: inTask(7) } })).toEqual({ key: "task:7", th });
+    expect(docPlaceOf(state, { parent: { ...parent, place: inTask(8) } })).toBeNull();
+    expect(docPlaceOf(state, { parent: { ...parent, place: { kind: "dm", with: ["jow", "lead"] } } })).toBeNull();
+    expect(docPlaceOf(state, { parent: { ...parent, lands: "design" } })).toBeNull();
+    expect(docPlaceOf(state, { room: "design", parent: { ...parent, place: inTask(7) } })).toEqual({ key: "task:7", th });
+  });
+
+  test("a reply to something without a room goes into the doc of #general, or into none when a room is named", () => {
+    const parent = { lands: undefined, place: main };
+    expect(docPlaceOf(state, { parent })).toEqual(generalDoc);
+    expect(docPlaceOf(state, { room: "design", parent })).toBeNull();
   });
 
   test("a task's doc takes only what the whole channel is sent: a room with its own members, one nobody knows or a parent nobody knows leaves the doc out", () => {
-    expect(docPlaceOf(state, { re: [24] })).toEqual({ key: "task:7", th });
+    const under = (lands: string | undefined) => ({ parent: { lands, place: inTask(7) } });
+    expect(docPlaceOf(state, under("design"))).toEqual({ key: "task:7", th });
     expect(docPlaceOf(state, { task: 7, room: "#general" })).toEqual({ key: "task:7", th });
-    for (const where of [{ re: [23] }, { task: 7, room: "hut" }, { task: 7, room: "#Hut" }, { re: [20], room: "hut00001" }, { task: 7, room: "nowhere" }, { re: [11] }])
+    for (const where of [under("hut00001"), under("nowhere"), { task: 7, room: "hut" }, { task: 7, room: "#Hut" }, { ...under(undefined), room: "hut00001" }, { task: 7, room: "nowhere" }])
       expect(docPlaceOf(state, where)).toBeNull();
   });
 

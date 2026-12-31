@@ -64,6 +64,8 @@ function scaled(report: Record<string, unknown>, l: Limit, calibration: Record<S
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
+const isOver = (n: number, gate: number | null): gate is number => gate !== null && n > gate + TOLERANCE;
+const shown = (n: number, gate: number | null) => (isOver(n, gate) && round(n) <= gate ? Math.ceil(n * 1000) / 1000 : round(n));
 
 export function perfCheck(runs: readonly string[], nightly = false): { code: 0 | 1; text: string } {
   const read = runs.map((f) => ({ file: f, report: JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown> }));
@@ -110,9 +112,10 @@ export function perfCheck(runs: readonly string[], nightly = false): { code: 0 |
       rows.push(`| ${l.what} | not measured | | ${l.gate ?? "none yet"} | ${l.budget} |`);
       continue;
     }
-    const m = round(median(seen));
-    rows.push(`| ${l.what} | ${round(median(measured))} | ${l.per ? m : ""} | ${l.gate ?? "none yet"} | ${l.budget} |`);
-    if (l.gate !== null && m > l.gate) over.push(`${l.what}: ${m}, over its gate ${l.gate} (${name})`);
+    const mid = median(seen);
+    const m = shown(mid, l.gate);
+    rows.push(`| ${l.what} | ${l.per ? round(median(measured)) : m} | ${l.per ? m : ""} | ${l.gate ?? "none yet"} | ${l.budget} |`);
+    if (isOver(mid, l.gate)) over.push(`${l.what}: ${m}, over its gate ${l.gate} (${name})`);
     if (l.gate === null || l.gate > l.budget) short.push(`${l.what}: gate ${l.gate ?? "none"}, 0.20 budget ${l.budget}`);
   }
 

@@ -1,10 +1,5 @@
 import { useSyncExternalStore } from "react";
 
-// Persisted accessibility toggles, per browser like the theme. Only
-// reduce-motion for now; the module is shaped so dyslexic/bionic options
-// can join without changing callers. New entry points call
-// initAccessibility() before first render (see main.tsx).
-
 export type AccessibilityOption = "reduce-motion" | "reduce-transparency";
 
 const STORAGE_PREFIX = "kiwi:a11y:";

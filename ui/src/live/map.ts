@@ -14,6 +14,7 @@ import { moverOf, type Mover } from "@kiwi/core/mover.ts"
 import { currentStep, stepMove, type LandingStep } from "@kiwi/core/steps.ts"
 import { runSight } from "@kiwi/core/state/landing-steps.ts"
 import { sharedWith } from "@kiwi/core/state/reset.ts"
+import { surelyIn } from "@kiwi/core/state/places.ts"
 import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
@@ -40,6 +41,7 @@ import {
   askWords,
   mayNameGoal,
   outsideRepos,
+  ownPlace,
   placeKey,
   prChecks,
   prKey,
@@ -592,14 +594,18 @@ export interface Pictures {
 
 function whereOf(state: ChannelState, m: Wire, seat: string): Where {
   const me = rootOf(seat, state.members)
-  const place = state.placeOf.get(m.seq) ?? MAIN
+  const place = state.placeOf.get(m.seq) ?? ownPlace(state, m)
   if (place.kind === "task") return { kind: "task", task: place.task }
   if (place.kind === "dm") return place.with.includes(me) ? { kind: "dm", with: place.with[0] === me ? place.with[1] : place.with[0] } : { kind: "theirs", between: place.with }
   const other = dmRoomWith(state, seat, m)
   return other ? { kind: "dm", with: other } : { kind: "room", room: shownRoomOf(state, m) }
 }
 
-const isApart = (state: ChannelState, m: Wire, where: Where): boolean => where.kind === "task" && !openToAll(state, roomOfMessage(state, m))
+function isApart(state: ChannelState, saved: unknown, m: Wire, where: Where): boolean {
+  if (where.kind !== "task") return false
+  const room = surelyIn(state, saved, m)
+  return room === undefined || !openToAll(state, room)
+}
 
 interface Thread {
   replies: number
@@ -673,7 +679,8 @@ export function messagesOf(
   askOf: ReadonlyMap<number, string>,
   pictures: Pictures,
   pending: readonly Pending[],
-  cache: RowCache = rowCache()
+  cache: RowCache = rowCache(),
+  saved?: unknown
 ): Message[] {
   const bySeq = new Map<number, Wire>()
   for (const m of messages) bySeq.set(m.seq, m)
@@ -757,7 +764,7 @@ export function messagesOf(
       where,
       ...(m.to?.length ? { to: m.to } : {}),
       ...(seen.rooms.get(roomOfMessage(seen, m))?.dm ? { membersOnly: true as const } : {}),
-      ...(isApart(seen, m, where) ? { apart: true as const } : {}),
+      ...(isApart(seen, saved, m, where) ? { apart: true as const } : {}),
       ...(gone ? { deleted: true as const } : changed ? { edited: changed.at } : {}),
       ...(!gone && editable(m) && sameAuthor(seen.members.get(m.from), seen.members.get(me)) ? { canChange: true as const } : {}),
       ...(said ? { said } : {}),
@@ -781,7 +788,7 @@ export function messagesOf(
     if (p.seq !== undefined && bySeq.has(p.seq)) continue
     const answered = p.replyTo ?? p.inThread
     const parent = answered === undefined ? undefined : bySeq.get(answered)
-    const apart = p.where.kind === "task" && (parent ? isApart(state, parent, p.where) : answered !== undefined || p.replyId !== undefined)
+    const apart = p.where.kind === "task" && (parent ? isApart(state, saved, parent, p.where) : answered !== undefined || p.replyId !== undefined)
     out.push({
       seq: -p.key,
       from: me,
@@ -800,7 +807,7 @@ export function messagesOf(
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),
-      ...(p.images?.length ? { images: p.images.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
+      ...(p.images?.length ? { images: p.images.filter((i) => isRasterMime(i.mime)).map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
       ...(p.block ? { block: p.block.id } : {}),
     })
   }

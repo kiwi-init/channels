@@ -11,7 +11,7 @@ const { reference, limits: budgets } = (await Bun.file("scripts/perf-budgets.jso
 const dir = mkdtempSync(join(tmpdir(), "kiwi-perf-check-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function run(boardMs: number, i: number, speed = 1, calibrated = true, at: Partial<Record<"@1x" | "@4x", number>> = {}, reload = { total: 500, inPage: 425 }): string {
+function run(boardMs: number, i: number, speed = 1, calibrated = true, at: Partial<Record<"@1x" | "@4x", number>> = {}, reload = { total: 500, inPage: 425 }, builds = 1.9): string {
   const file = join(dir, `run-${i}.json`);
   const calibration = (s: "@1x" | "@4x") => (calibrated ? { calibrationMs: at[s] ?? reference[s] * speed } : {});
   writeFileSync(
@@ -21,7 +21,7 @@ function run(boardMs: number, i: number, speed = 1, calibrated = true, at: Parti
       "reload, in page": { seededFrameMs: reload.inPage },
       "@4x": { switchMedianMs: { Board: boardMs, Spec: 40, Work: 90, Conversation: 95 }, ...calibration("@4x") },
       "typing while 10 agents post": { p95Ms: 30 },
-      soak: { heapSlopeMBPerHour: 60, nodesSlopePerHour: 152000, listenersSlopePerHour: 22000 },
+      soak: { channelBuildsPerMessage: builds, heapSlopeMBPerHour: 60, nodesSlopePerHour: 152000, listenersSlopePerHour: 22000 },
     }),
   );
   return file;
@@ -107,9 +107,9 @@ test("a calibrated run left out of just one timing is named, even when enough ru
   expect(r.out).not.toContain("run-30.json has no usable value");
 });
 
-test("every perf-scale timing with a gate is scaled by the calibration at its CPU speed; perf-feel's and the desktop app's rows aren't scaled", () => {
+test("every perf-scale timing with a gate is scaled by the calibration at its CPU speed; perf-feel's, the desktop app's and the soak's rows aren't scaled", () => {
   for (const [name, l] of Object.entries(budgets))
-    if (l.source === "feel" || l.source === "desktop-eb") expect({ name, per: l.per }).toEqual({ name, per: undefined });
+    if (l.source === "feel" || l.source === "desktop-eb" || l.at[0] === "soak") expect({ name, per: l.per }).toEqual({ name, per: undefined });
     else if (l.gate !== null) expect({ name, per: l.per }).toEqual({ name, per: l.at[0] === "@4x" ? "@4x" : "@1x" });
 });
 
@@ -149,6 +149,19 @@ test("the soak's limits count only in the nightly run, and the gap to 0.20 is li
   expect(check(files).out).not.toContain("Soak: heap growth per hour");
   expect(check(files, "--nightly").out).toContain("Soak: heap growth per hour");
   expect(check(files).out).toContain("Not yet at the 0.20 budget");
+});
+
+test("an open channel built again too often per message fails the nightly run, and only that one", () => {
+  const often = [run(50, 8, 1, true, {}, { total: 500, inPage: 425 }, 3.2)];
+  expect(check(often).code).toBe(0);
+  const nightly = check(often, "--nightly");
+  expect(nightly.code).toBe(1);
+  expect(nightly.out).toContain("times the open channel is built again per message: 3.2, over its gate 2.5");
+  expect(check([run(50, 9)], "--nightly").code).toBe(0);
+  const barely = check([run(50, 8, 1, true, {}, { total: 500, inPage: 425 }, 2.504)], "--nightly");
+  expect(barely.code).toBe(1);
+  expect(barely.out).toContain("times the open channel is built again per message: 2.504, over its gate 2.5");
+  expect(check([run(50, 8, 1, true, {}, { total: 500, inPage: 425 }, 2.5)], "--nightly").code).toBe(0);
 });
 
 test("every workflow step that pipes perf-check runs under pipefail, so an over-gate median fails it", () => {

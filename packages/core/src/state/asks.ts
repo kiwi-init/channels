@@ -14,7 +14,7 @@ interface Whereabouts {
   placeOf: { get(seq: number): Frozen<Place> | undefined };
 }
 
-type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Whereabouts;
+export type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
 type Filing = Pick<ChannelStateDraft, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
@@ -29,6 +29,9 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number,
     ...(room !== undefined ? { room } : {}),
   };
 }
+
+export const tooOldToFileUnder = (seq: number): string =>
+  `#${seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
 
 export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, string>; tasks: ReadonlyMap<number, unknown> }): AskHead {
   const room = look.roomOf.get(head.id) ?? (look.tasks.has(head.id) ? GENERAL_ROOM : head.room);
@@ -67,11 +70,12 @@ export function askRefusal(
   me: string,
   anchors: { re?: number; from?: number; issue?: boolean },
   fix: string,
+  look: Lookup = state,
 ): string | null {
   const member = state.members.get(me);
   if ((member && isPerson(member)) || anchors.from !== undefined || anchors.issue) return null;
   if (anchors.re === undefined) return `a task is filed under the ask it serves: ${fix}`;
-  if (!state.placeOf.has(anchors.re) || askOfMessage(state, anchors.re) !== undefined) return null;
+  if (!state.placeOf.has(anchors.re) || askOfMessage(look, anchors.re) !== undefined) return null;
   return `#${anchors.re} isn't a person's message or a reply under one, so no ask holds it: ${fix}`;
 }
 
@@ -167,13 +171,16 @@ export function handedToLead(state: Pick<ChannelState, "openAsks" | "leadAsks">,
   return state.openAsks.find((a) => a.seq === seq && state.leadAsks.has(seq) && readHandedOver(String(a.body ?? ""))?.from === a.from);
 }
 
-export function directThreadStart(state: Pick<ChannelState, "placeOf">, seq: number): number | null {
-  const place = state.placeOf.get(seq);
-  if (place?.kind !== "dm") return null;
+export function directThreadStart(state: Pick<ChannelState, "placeOf" | "places" | "trust">, seq: number, place: Frozen<Place>): { first: number; whole: boolean } {
   const key = placeKey(place);
   let first = seq;
-  for (const [at, p] of state.placeOf) if (at < first && p.kind === "dm" && placeKey(p) === key) first = at;
-  return first;
+  let held = 0;
+  for (const [at, p] of state.placeOf) {
+    if (placeKey(p) !== key) continue;
+    if (at < first) first = at;
+    if (!ignored(state.trust.get(at))) held++;
+  }
+  return { first, whole: state.placeOf.has(first) && (state.places.get(key)?.count ?? 0) === held };
 }
 
 interface HandedOver {

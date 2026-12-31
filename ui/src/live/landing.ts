@@ -2,12 +2,12 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 
 import { t } from "~/i18n/i18n"
-import { aimedById, type Aimed, type Seen } from "~/live/lead-turns"
+import { aimed, aimedById, type Aimed, type Seen } from "~/live/lead-turns"
 import type { Pending } from "~/live/map"
 import { sendRow, type DmFrom } from "~/live/over-relay"
 import { changeUnsent } from "~/live/unsent"
 import type { Owner } from "~/live/unsent-shelf"
-import type { SendExtras } from "~/model"
+import type { SendExtras, Where } from "~/model"
 
 const LANDS_MS = 60_000
 const UNKNOWN_MS = 10_000
@@ -80,10 +80,19 @@ export class Landing {
   }
 }
 
+const waitsFor = (owner: Owner, id: string) => () => void changeUnsent(owner, (list) => list.map((p) => (p.id === id && p.failed === undefined ? { ...p, awaits: true as const } : p)))
+
+export async function landedAt(landing: Landing, owner: Owner, where: Where, re: number, held: string | undefined): Promise<number | undefined> {
+  const { replyTo, replyId: id, replyFrom: from } = aimed({ replyTo: re }, landing.now())
+  const slow = held === undefined ? () => {} : waitsFor(owner, held)
+  const seq = replyTo ?? (id === undefined || from === undefined ? undefined : (await landing.target({ id, from }, slow)).seq)
+  if (seq !== undefined) await (await import("~/live/where-is")).staysIn(landing.now().from, seq, where)
+  return seq
+}
+
 export async function sendReply(landing: Landing, { owner, row, opts, options, inTurn, stillGoes }: Reply): Promise<number> {
   const { replyId, replyFrom, ...rest } = opts
-  const slow = () => void changeUnsent(owner, (list) => list.map((p) => (p.id === row.id && p.failed === undefined ? { ...p, awaits: true as const } : p)))
-  const at = await landing.target({ id: replyId, from: replyFrom }, slow)
+  const at = await landing.target({ id: replyId, from: replyFrom }, waitsFor(owner, row.id))
   const found: SendExtras = at.seq === undefined ? rest : { ...rest, replyTo: at.seq, ...(at.from === undefined ? {} : { replyFrom: at.from }) }
   return inTurn(async () => {
     const view = landing.now()

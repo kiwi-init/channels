@@ -11,10 +11,12 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import type { LeadTurn, TurnAnswer, TurnReach, TurnSend } from "@kiwi/core/lead-turns.ts"
 import { attached, composerKey, drafts } from "~/chat/drafts"
+import { t } from "~/i18n/i18n"
 import { OpenMember } from "~/live/channel"
 import { openedChannel, openedRun } from "~/live/store"
 import { restoreUnsent, unsentIn } from "~/live/unsent"
 import { ownerOf } from "~/live/unsent-shelf"
+import "~/live/where-is"
 import type { SendExtras, Where } from "~/model"
 import { wordsRaw } from "~/words"
 
@@ -27,12 +29,18 @@ const roster: Roster = [
 const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
 const state = { ...fold([], roster, NOW), lead: "atlas" }
 
+const onRelay: Wire[] = []
+
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
 function handleOf(connection: "live" | "reconnecting", send: Answer): channels.ChannelHandle {
   const none = async () => {}
   return {
-    ch: { syncMarks: () => new Promise(() => {}) },
+    ch: {
+      syncMarks: () => new Promise(() => {}),
+      olderRows: async (before: number, limit: number) => ({ rows: onRelay.filter((m) => m.seq < before).slice(-limit), done: true }),
+      openRows: async (rows: readonly Wire[]) => rows,
+    },
     connection,
     gone: null,
     messages: [],
@@ -105,6 +113,7 @@ afterAll(() => {
 beforeEach(() => {
   drafts.clear()
   kept.clear()
+  onRelay.length = 0
   restoreUnsent(null)
   jest.useFakeTimers({ now: NOW })
 })
@@ -360,9 +369,40 @@ describe("a reply to a message that isn't in the channel yet, while the orchestr
     const { d, ch, id, reply } = await answered()
     const turn = d.turns.get(id)!
     await ch.say("thanks", { replyTo: reply })
+    onRelay.push(wire(`${id}-r`, 5, "atlas", "Shipped."))
     d.turns.set(id, { ...turn, reply: { ...turn.reply!, copy: { state: "published", seq: 5 } } })
     await ch.pass(3_000)
     expect(ch.wired).toMatchObject([{ re: [5], to: ["atlas"] }])
+  })
+
+  test("doesn't go out when its target landed in another conversation, and stays a line that still answers it", async () => {
+    const { ch, id, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.lands({ ...wire(`${id}-r`, 5, "atlas", "Shipped."), room: "design" })
+    await ch.pass(1_000)
+    expect(ch.wired).toEqual([])
+    expect(unsentIn(ownerOf("room", "pk-jow"))).toMatchObject([{ text: "thanks", replyId: `${id}-r`, replyFrom: "atlas", failed: t("live.rare.place.unknown"), byHand: true }])
+    expect(drafts.get(composerKey("kiwi", general)) ?? "").toBe("")
+  })
+
+  test("with a file in a shared doc, is told where its target landed before the file goes up", async () => {
+    const { ch, id, reply } = await answered()
+    const asked = () => openedRun("kiwi")!.landsAt!(general, reply, undefined).catch((e: Error) => e.message)
+    const [here, there] = [asked(), asked()]
+    await ch.lands(wire(`${id}-r`, 5, "atlas", "Shipped."))
+    await ch.pass(1_000)
+    expect(await Promise.all([here, there])).toEqual([5, 5])
+  })
+
+  test("with a file in a shared doc, stops when its target landed in another conversation, and goes without a target that never lands", async () => {
+    const { ch, id, reply } = await answered()
+    const never = openedRun("kiwi")!.landsAt!(general, reply, undefined)
+    await ch.pass(70_000)
+    expect(await never).toBeUndefined()
+    const elsewhere = openedRun("kiwi")!.landsAt!(general, reply, undefined).catch((e: Error) => e.message)
+    await ch.lands({ ...wire(`${id}-r`, 5, "atlas", "Shipped."), room: "design" })
+    await ch.pass(1_000)
+    expect(await elsewhere).toBe("Channels can't tell where that message is, so nothing was sent")
   })
 
   test("says what it waits for after five seconds", async () => {

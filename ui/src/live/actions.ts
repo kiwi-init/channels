@@ -31,10 +31,11 @@ import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
+import { sendAnswer } from "~/live/answer"
 import { isGeneral, lastIn, readPlace } from "~/live/seen-place"
 import { clearGone, closeOpened, leavingOnPurpose, openedRun, runWhenOpened, staying, type Run } from "~/live/store"
 import { owedLater } from "~/live/unsent"
-import { answerOnce, forgetAnswers } from "~/live/answering"
+import { answerOnce, forgetAnswers, overruleOnce } from "~/live/answering"
 import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
@@ -148,6 +149,11 @@ export function makeActions(): Actions {
       return true
     },
     holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts),
+    landsAt: async (code, where, re, held) => {
+      const run = need(code)
+      return run.landsAt ? run.landsAt(where, re, held) : re
+    },
+    answersIn: async (code, where, seq) => (await tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).staysIn(need(code), seq, where).then(() => true))) ?? false,
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -183,7 +189,7 @@ export function makeActions(): Actions {
       markSeenTo(room, upTo)
     },
     openDoc: (code, thread, th, on) => link(code).doc(thread, th, on),
-    keepDocLines: (code, thread, lines) => openedRun(code)?.keepDocLines(thread, lines),
+    keepDocLines: (code, thread, lines, how) => openedRun(code)?.keepDocLines(thread, lines, how),
     findDoc: (code, thread) => findDoc(link(code), code, thread),
     docVersions: async (code, th) => (await rare()).versionsOf(link(code), th),
     restoreDocVersion: async (code, ...a) => (await rare()).restoreOf(link(code), ...a),
@@ -219,17 +225,19 @@ export function makeActions(): Actions {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
-          return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
+          return sendAnswer(run, m, text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
         })
       )) ?? false,
     overrule: (code, id, text) =>
-      attempt(t("live.actions.not.sent"), async () => {
-        const run = need(code)
-        const m = run.messages.find((x) => x.seq === Number(id))
-        if (!m) throw new Error(t("live.actions.question.gone"))
-        const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
-        await run.send(text, { to: handed ? [m.from, handed.from] : [m.from], re: [m.seq], kind: "msg" })
-      }),
+      attempt(t("live.actions.not.sent"), () =>
+        overruleOnce(code, id, async () => {
+          const run = need(code)
+          const m = run.messages.find((x) => x.seq === Number(id))
+          if (!m) throw new Error(t("live.actions.question.gone"))
+          const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
+          return sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
+        })
+      ),
     answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
     answerJoin: (code, id, yes, choice) =>
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
@@ -265,7 +273,7 @@ export function makeActions(): Actions {
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
     writeSpec: (code, read, text) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).saveSpec(code, read, text)),
     tickSpec: (code, spec, marks) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).tickSpec(code, spec, marks)),
-    approveSpec: (code, ask, v) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSpec(code, ask, v)),
+    approveSpec: (code, read) => sentSpec(t("live.actions.not.approved"), async () => (await rare()).approveSpec(code, read)),
     judgeSpec: (code, read, verdict, note) =>
       sentSpec(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
         (await rare()).judgeSpec(code, read, verdict, note)

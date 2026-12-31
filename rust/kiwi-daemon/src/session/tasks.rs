@@ -459,11 +459,22 @@ impl Session {
             )));
         }
         let view = self.state(store, crate::store::now_ms()).await?;
-        let state = view.state;
-        if let Some(re) = opts.re
-            && (!state.place_of.contains_key(&re) || ignored(state.trust.get(&re).copied()))
-        {
-            return Err(rejected(not_shown(re)));
+        let (messages, state) = (view.messages, view.state);
+        if let Some(re) = opts.re {
+            let older = self.saved_places();
+            let lookup = kiwi_core::state::asks::AskLookup::over(&state, &older);
+            let placed = state.place_of.contains_key(&re)
+                || kiwi_core::state::asks::ask_of_message(&lookup, re).is_some();
+            if ignored(state.trust.get(&re).copied()) {
+                return Err(rejected(not_shown(re)));
+            }
+            if !placed {
+                let old = self.message(re, &messages, &state).await?;
+                return Err(rejected(match old.filter(|m| m.kind != "event") {
+                    Some(_) => kiwi_core::state::asks::too_old_to_file_under(re),
+                    None => not_shown(re),
+                }));
+            }
         }
         if let Some(from) = opts.from
             && !state.tasks.contains_key(&from)
