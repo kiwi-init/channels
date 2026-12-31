@@ -18,6 +18,7 @@ const ANSWERED = 128;
 const NEXT_REPLY = 129;
 
 const ROOT = 112;
+const OTHER_ROOT = 127;
 const SIDE_REPLY = 113;
 const LATER_REPLY = 114;
 const NESTED_REPLY = 129;
@@ -66,6 +67,66 @@ async function flatChat() {
     "the message menu has Reply, and no thread either",
   );
   await page.keyboard.press("Escape");
+  await page.close();
+}
+
+async function ownReplies() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=room-threads&v2=1`);
+  const main = page.locator(".v2-main");
+  const panel = page.locator(".v2-rail-panel .panel");
+  const title = page.locator("h1");
+  const row = (seq: number) => main.locator(`.feed [data-seq="${seq}"]`);
+  const bar = async (at: typeof main): Promise<string> => (await at.locator(".compose-reply-text").allTextContents()).join("|");
+  const reply = async (at: typeof main) => {
+    await at.locator(".msg-body").hover();
+    await at.getByRole("button", { name: "Reply", exact: true }).click();
+  };
+  const agent = async () => {
+    await page.locator(".v2-agent-open", { hasText: "atlas" }).click();
+    await title.filter({ hasText: "atlas" }).waitFor();
+  };
+  const room = async () => {
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await title.filter({ hasText: "design" }).waitFor();
+  };
+
+  await reply(row(LATER_REPLY));
+  const inRoom = await bar(main);
+  await main.locator(".composer textarea").fill("typed in the room");
+  await agent();
+  expect((await bar(main)) === "", "a reply chosen in a room does not show in the chat with an agent");
+  await reply(main.locator(".feed [data-seq]", { has: page.locator(".msg-body") }).last());
+  const withAgent = await bar(main);
+  await room();
+  expect(inRoom !== "" && (await bar(main)) === inRoom && (await main.locator(".composer textarea").inputValue()) === "typed in the room", "back in the room, its own reply and text are there");
+  await agent();
+  expect(withAgent !== "" && withAgent !== inRoom && (await bar(main)) === withAgent, "and the chat with the agent kept its own");
+  await main.locator(".compose-reply-x").click();
+  expect((await bar(main)) === "", "a reply can be taken away");
+  await room();
+  expect((await bar(main)) === inRoom, "which leaves the one in the room alone");
+
+  const thread = async (seq: number) => {
+    await row(seq).locator(".msg-thread").click();
+    await panel.locator(`[data-seq="${seq}"]`).waitFor();
+  };
+  const close = async () => {
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "detached" });
+  };
+  await thread(ROOT);
+  await reply(panel.locator(`[data-seq="${ROOT}"]`));
+  const inThread = await bar(panel);
+  await close();
+  await thread(OTHER_ROOT);
+  expect((await bar(panel)) === "", "a reply chosen in one thread does not show in another");
+  await reply(panel.locator(`[data-seq="${OTHER_ROOT}"]`));
+  await close();
+  await thread(ROOT);
+  expect(inThread !== "" && (await bar(panel)) === inThread && (await bar(main)) === inRoom, "each thread keeps its own, apart from the room's");
   await page.close();
 }
 
@@ -123,6 +184,7 @@ async function roomThreads() {
 try {
   await flatChat();
   await roomThreads();
+  await ownReplies();
 } finally {
   await browser.close();
   server.stop(true);

@@ -1,7 +1,27 @@
 import { describe, expect, test } from "bun:test"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
-import { attached, backWords, composerKey, drafts, giveBack, keptAttached, keptDrafts, tooLong, type FileShelf, wordsBack } from "~/chat/drafts"
+import {
+  arrived,
+  attached,
+  backWords,
+  chooseReply,
+  composerKey,
+  drafts,
+  forgetDrafts,
+  giveBack,
+  giveBackAs,
+  isBoxEmpty,
+  keptAttached,
+  keptDrafts,
+  replyBack,
+  replyIn,
+  tooLong,
+  type FileShelf,
+  wordsBack,
+} from "~/chat/drafts"
+import { replyTo } from "~/chat/reply"
 import type { Upload } from "~/model"
+import { wrote } from "~/words"
 import { keysHint } from "~/kit/keys"
 
 const image: Upload = { name: "a.png", mime: "image/png", data: "AAAA" }
@@ -34,6 +54,40 @@ describe("giveBack", () => {
   test("the key matches the composer's: channel, place and thread", () => {
     expect(composerKey("c", { kind: "room", room: "general" })).toBe('c:{"kind":"room","room":"general"}:')
     expect(composerKey("c", { kind: "room", room: "general" }, 7)).toBe('c:{"kind":"room","room":"general"}:7')
+  })
+})
+
+describe("the chosen reply", () => {
+  const answer = (seq: number) => replyTo({ seq, from: "owl", at: 1, text: wrote("the plan"), where: { kind: "room", room: "general" } })
+  const room = composerKey("r1", { kind: "room", room: "general" })
+  const task = composerKey("r1", { kind: "task", task: 4 })
+  const thread = composerKey("r1", { kind: "room", room: "general" }, 7)
+  const otherThread = composerKey("r1", { kind: "room", room: "general" }, 8)
+
+  test("every conversation, task and thread keeps its own, and taking one away leaves the others", () => {
+    const all = [room, task, thread, otherThread]
+    all.forEach((key, i) => chooseReply(key, answer(i + 1)))
+    expect(all.map(replyIn)).toMatchObject([{ to: { seq: 1 } }, { to: { seq: 2 } }, { to: { seq: 3 } }, { to: { seq: 4 } }])
+    chooseReply(task, null)
+    expect(all.map(replyIn)).toMatchObject([{ to: { seq: 1 } }, null, { to: { seq: 3 } }, { to: { seq: 4 } }] as object[])
+  })
+
+  test("a box with only a chosen reply is in use, and leaving the channel takes its replies along", async () => {
+    const other = composerKey("r2", { kind: "room", room: "general" })
+    chooseReply(room, answer(1))
+    chooseReply(other, answer(2))
+    expect(await isBoxEmpty(room)).toBe(false)
+    await forgetDrafts((key) => key.startsWith("r1:"))
+    expect([replyIn(room), await isBoxEmpty(room)]).toEqual([null, true])
+    expect(replyIn(other)).toMatchObject({ to: { seq: 2 } })
+  })
+
+  test("a message that came back takes the chosen reply over, and lets go of it when it arrives after all", () => {
+    giveBackAs({ id: "x1", replyTo: 1 }, room, "ship it", [])
+    chooseReply(room, answer(9))
+    expect(replyBack(room)).toBe(9)
+    arrived(room, "x1")
+    expect([drafts.get(room), replyIn(room)]).toEqual(["", null])
   })
 })
 

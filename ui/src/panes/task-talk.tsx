@@ -1,12 +1,13 @@
 import "~/i18n/en/needs"
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
 
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
+import { composerKey } from "~/chat/drafts"
 import { EditHere } from "~/chat/editing"
 import { MessageRow } from "~/chat/message"
 import { QuotePick } from "~/chat/quote-pick"
-import { jumpTo, ReplyContext, replyTo, type Quoting, type Replying } from "~/chat/reply"
+import { jumpTo, ReplyContext, replyTo, useReplies } from "~/chat/reply"
 import { useWhole } from "~/chat/whole"
 import { Heading } from "~/kit/bits"
 import { openMessage } from "~/live/open-message"
@@ -29,21 +30,15 @@ export function TaskTalk({ channel, task, more, children }: { channel: Channel; 
     },
     [channel.code]
   )
-  const where = `${channel.code}\n${id}`
-  const [reply, setReply] = useState<{ where: string; quoting: Quoting } | null>(null)
-  if (reply && reply.where !== where) setReply(null)
-  const replying = useMemo(
-    (): Replying => ({ quoting: reply?.where === where ? reply.quoting : null, chosen: reply?.where === where ? reply : null, set: (quoting) => setReply(quoting ? { where, quoting } : null) }),
-    [reply, where]
-  )
+  const replying = useReplies(composerKey(channel.code, { kind: "task", task: id }))
   const quoteMessage = useCallback(
     (seq: number, excerpt: string) => {
       const m = talk.find((x) => x.seq === seq)
-      if (m) setReply({ where, quoting: replyTo(m, excerpt) })
+      if (m) replying.set(replyTo(m, excerpt))
     },
-    [talk, where]
+    [talk, replying]
   )
-  const quoteTask = useCallback((task: number, excerpt: string) => setReply({ where, quoting: { kind: "task", task, excerpt } }), [where])
+  const quoteTask = useCallback((task: number, excerpt: string) => replying.set({ kind: "task", task, excerpt }), [replying])
   const last = talk.at(-1)?.seq
   const seen = useRef({ id, last })
   useLayoutEffect(() => {

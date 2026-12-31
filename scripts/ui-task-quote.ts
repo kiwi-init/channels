@@ -235,7 +235,7 @@ async function run(browser: Browser): Promise<string | null> {
     await page.click(PICK);
     await page.locator(TALK).getByText("T10", { exact: true }).first().click();
     await page.waitForFunction(() => !document.querySelector(".panel .task-detail[data-quote-task='12']"), undefined, { timeout: 5_000 });
-    if (await shown(page, BAR)) return "switching to another task keeps the pending quote";
+    if (await shown(page, BAR)) return "a pending quote follows to another task";
     const reopened = await page.evaluate(() => {
       const hit = [...document.querySelectorAll<HTMLElement>("button, a, [role=button]")].find(
         (el) => !el.closest(".panel") && (el.textContent ?? "").includes("Channel settings: four save patterns"),
@@ -245,7 +245,7 @@ async function run(browser: Browser): Promise<string | null> {
     });
     if (!reopened) return "couldn't find T12 in the specs list to go back to it";
     await page.waitForSelector(".panel .task-detail[data-quote-task='12']", { timeout: 5_000 });
-    if (await shown(page, BAR)) return "coming back to the task brings the old quote back";
+    if (!(await shown(page, BAR))) return "coming back to the task loses its pending quote";
     await atRest(page);
     const opened = await place(page);
     if (!opened || opened.top !== opened.end) return `going from one task to another doesn't open it at its newest message (${JSON.stringify(opened)})`;
@@ -278,7 +278,7 @@ async function run(browser: Browser): Promise<string | null> {
       if (!back) return "couldn't find T12 again after switching channels";
     }
     await page.waitForSelector(".panel .task-detail[data-quote-task='12']", { timeout: 5_000 });
-    if (await shown(page, BAR)) return "switching to another channel and back keeps the pending quote";
+    if (!(await shown(page, BAR))) return "switching to another channel and back loses the pending quote";
 
     await open(page, "task-quote-read-only");
     await select(page, { sel: DETAIL, from: "One save pattern", to: "one place per setting" });

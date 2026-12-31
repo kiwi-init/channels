@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 
 import { MAX_SPEC_NOTE } from "@kiwi/core/protocol.ts"
 
-import { replyNextTo } from "~/chat/reply-next"
+import { chooseReply, composerKey } from "~/chat/drafts"
+import { replyTo } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -14,7 +15,7 @@ import { Icon } from "~/kit/icons"
 import { MoreButton } from "~/kit/more-button"
 import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
-import type { Channel, Spec } from "~/model"
+import type { Channel, Spec, Where } from "~/model"
 import { type SpecPart, useAct, useNav, useOpenToType } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { SpecMark } from "~/specs/card"
@@ -361,8 +362,10 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
   const judge = !!spec.canJudge
   const canSendBack = judge && !!spec.approved && spec.stage === "delivered"
   const askChange = () => {
-    replyNextTo(channel.code, spec.ask)
-    openToType(channel.code, { kind: "room", room: "general" })
+    const where: Where = { kind: "room", room: "general" }
+    const m = channel.messages.find((x) => x.seq === spec.ask)
+    if (m && m.where.kind !== "dm") chooseReply(composerKey(channel.code, where), replyTo(m))
+    openToType(channel.code, where)
   }
   const runApprove = () => {
     if (tactile) {

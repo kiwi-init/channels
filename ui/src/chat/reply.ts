@@ -1,5 +1,6 @@
-import { createContext, useContext } from "react"
+import { createContext, useContext, useMemo } from "react"
 
+import { chooseReply, useReplyIn } from "~/chat/drafts"
 import { motionOk } from "~/kit/motion"
 import type { Message } from "~/model"
 
@@ -7,13 +8,10 @@ export type Quoting = { kind: "message"; to: Message; excerpt: string | null } |
 
 export interface Replying {
   quoting: Quoting | null
-  chosen: object | null
   set: (quoting: Quoting | null) => void
 }
 
 export const replyTo = (to: Message, excerpt: string | null = null): Quoting => ({ kind: "message", to, excerpt })
-
-export const givenReplies = new Map<string, Quoting>()
 
 const met = new WeakSet<object>()
 
@@ -26,6 +24,11 @@ export function justChosen(chosen: object | null): boolean {
 export const ReplyContext = createContext<Replying | null>(null)
 
 export const useReplying = (): Replying | null => useContext(ReplyContext)
+
+export function useReplies(key: string): Replying {
+  const quoting = useReplyIn(key)
+  return useMemo(() => ({ quoting, set: (next) => chooseReply(key, next) }), [quoting, key])
+}
 
 export function jumpTo(root: HTMLElement | null, seq: number, motion: "glide" | "instant" = "glide"): boolean {
   const el = root?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)

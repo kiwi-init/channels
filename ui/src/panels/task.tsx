@@ -5,6 +5,7 @@ import "~/styles/task-panel.css"
 import AtGlyph from "@phosphor-icons/core/light/at-light.svg"
 import { useCallback, useMemo, useState } from "react"
 
+import { composerKey } from "~/chat/drafts"
 import { EditHere } from "~/chat/editing"
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
@@ -12,7 +13,7 @@ import { docOf } from "~/chat/doc-of"
 import { named } from "~/chat/linked"
 import { MessageRow } from "~/chat/message"
 import { preview } from "~/chat/preview"
-import { jumpTo, ReplyContext, replyTo, type Quoting, type Replying } from "~/chat/reply"
+import { jumpTo, ReplyContext, replyTo, useReplies } from "~/chat/reply"
 import { QuotePick } from "~/chat/quote-pick"
 import { useStick } from "~/chat/stick"
 import { useWhole } from "~/chat/whole"
@@ -76,16 +77,15 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
     },
     [channel.code, scroller]
   )
-  const [quoting, setQuoting] = useState<Quoting | null>(null)
-  const replying = useMemo((): Replying => ({ quoting, chosen: quoting, set: setQuoting }), [quoting])
+  const replying = useReplies(composerKey(channel.code, { kind: "task", task: id }))
   const quoteMessage = useCallback(
     (seq: number, excerpt: string) => {
       const m = talk.find((x) => x.seq === seq)
-      if (m) setQuoting(replyTo(m, excerpt))
+      if (m) replying.set(replyTo(m, excerpt))
     },
-    [talk]
+    [talk, replying]
   )
-  const quoteTask = useCallback((task: number, excerpt: string) => setQuoting({ kind: "task", task, excerpt }), [])
+  const quoteTask = useCallback((task: number, excerpt: string) => replying.set({ kind: "task", task, excerpt }), [replying])
   if (!task)
     return (
       <>

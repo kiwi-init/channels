@@ -3,9 +3,9 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { isRasterMime } from "@kiwi/core/protocol.ts"
 
 import { takeOutBlock } from "~/chat/doc/give-back"
-import { arrived, backWords, boxIsFree, composerKey, giveBack, giveBackAs, isBack } from "~/chat/drafts"
+import { arrived, backWords, boxIsFree, chooseReply, composerKey, giveBack, giveBackAs, isBack } from "~/chat/drafts"
 import { meantBy } from "~/chat/returned"
-import { givenReplies, replyTo as replyingTo } from "~/chat/reply"
+import { replyTo as replyingTo } from "~/chat/reply"
 import { stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
@@ -112,7 +112,7 @@ export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
 
 function answersAgain(code: string, key: string, seq: number | undefined): boolean {
   const to = openedChannel(code)?.messages.find((m) => m.seq === seq)
-  if (to) givenReplies.set(key, replyingTo(to))
+  if (to) chooseReply(key, replyingTo(to))
   return !!to
 }
 

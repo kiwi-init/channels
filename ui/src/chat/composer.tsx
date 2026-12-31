@@ -9,8 +9,8 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
-import { givenReplies, justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
-import { attached, choosesReply, composerKey, drafts, edited, giveBack, keepsReply, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
+import { attached, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -53,7 +53,6 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const toast = useToast()
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
-  const chosen = replying?.chosen ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
   const excerpt = quoting?.excerpt ?? null
   const key = composerKey(channel.code, where, inThread)
@@ -78,14 +77,6 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       return list
     })
   }
-  const barShown = useRef(false)
-  const noteReply = useEffectEvent(() => {
-    choosesReply(key, !!quoting)
-    if (!quoting && !barShown.current && !repliesTo(key, null)) return
-    barShown.current = true
-    keepsReply(key, replyTo)
-  })
-  useEffect(() => noteReply(), [key, quoting])
   const back = useGivenBack(key)
   const seenBack = useRef(back)
   useEffect(() => {
@@ -102,18 +93,6 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     if (missing && replyBack(key) === missing.seq) replying?.set(replyingTo(missing))
   })
   useEffect(() => showReply(), [back, key, missing])
-  const takeReply = useEffectEvent(() => {
-    const given = givenReplies.get(key)
-    if (!given) return
-    givenReplies.delete(key)
-    replying?.set(given)
-  })
-  useEffect(() => takeReply(), [back, key])
-  const keepReply = useEffectEvent(() => void (quoting && givenReplies.set(key, quoting)))
-  useEffect(() => {
-    if (!busy) return void givenReplies.delete(key)
-    keepReply()
-  }, [busy, key])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
@@ -156,8 +135,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   }, [text])
 
   useEffect(() => {
-    if (justChosen(chosen) || (inThread !== undefined && !onTouch())) area.current?.focus()
-  }, [chosen, inThread])
+    if (justChosen(quoting) || (inThread !== undefined && !onTouch())) area.current?.focus()
+  }, [quoting, inThread])
 
   useEffect(() => {
     const el = area.current
@@ -248,7 +227,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     const had = sayer()
     const back = (t: string, f: readonly Upload[]) => {
       if (giveBack(key, t, f, stashText) === "stash") setCue({ key, back: false, left: 0, lost: f.length })
-      else if (quoting) givenReplies.set(key, quoting)
+      else if (quoting) chooseReply(key, quoting)
     }
     const go = () => {
       const say = sayer()
@@ -261,10 +240,10 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       }
       if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files, opts.box)) actions.send(channel.code, where, sent, opts)
       s.forget()
-      replying?.set(null)
       setFilesNow([])
       setCue(null)
       update("")
+      replying?.set(null)
       forgetUndo(area.current)
     }
     if (answered === undefined || answered <= 0) return go()
