@@ -1,7 +1,10 @@
 use kiwi_core::ChannelState;
 use kiwi_core::base_wire::{base_from_wire, to_wire};
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::fold::fold_with_base;
-use kiwi_core::state::places::{RoomThen, Whereabouts, open_direct, pack_places, place_key};
+use kiwi_core::state::places::{
+    Answered, RoomThen, Whereabouts, open_direct, pack_places, place_key, unpack_places,
+};
 use kiwi_core::state::types::{FoldBase, Place, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::{Value, json};
@@ -128,7 +131,14 @@ fn answering_an_old_direct_message_to_a_person_says_who_can_read_it_and_only_the
     let (_, first) = c.on(None, 6000);
     let (agents, base) = c.on(Some(&first), c.last());
     let says = |state: &ChannelState, re: i64, saved: Option<&Value>| {
-        open_direct(state, "dev", Some(re), None, saved)
+        let older = saved.map(unpack_places).unwrap_or_default();
+        let look = AskLookup::over(state, &older);
+        let parent = Answered {
+            place: look.place_at(re)?,
+            room: look.room_at(re).map(String::as_str),
+            re: &[re],
+        };
+        open_direct(state, &look, "dev", Some(parent), None)
     };
     assert_eq!(says(&agents, 207, base.older_places.as_ref()), None);
 

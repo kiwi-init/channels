@@ -1,11 +1,11 @@
 import type { Frozen } from "./types.ts";
 import { mentionsOf } from "../changes.ts";
-import { GENERAL_ROOM, ignored, type Trust } from "../protocol.ts";
+import { GENERAL_ROOM, ignored, type Message, type Trust } from "../protocol.ts";
 import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { rootOf } from "../room-rules.ts";
 import { isPerson } from "./people.ts";
 import { taskId } from "./tasks.ts";
-import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
+import type { ChannelState, Place, PlaceSummary, Spec, Task } from "./types.ts";
 
 export const MAIN: Place = { kind: "main" };
 
@@ -25,6 +25,55 @@ export function dmPlace(a: string, b: string): Place {
   return { kind: "dm", with: a < b ? [a, b] : [b, a] };
 }
 
+type At<T> = Pick<ReadonlyMap<number, T>, "get">;
+
+const TASK_THREAD_OPS: ReadonlySet<string> = new Set(["task.update", "task.claim", "task.first", "task.landed", "task.nudge", "task.wake"]);
+
+export function placeParent(m: Pick<Message, "seq" | "kind" | "re" | "ev">): number | undefined {
+  const parent = m.kind !== "event" ? m.re?.[0] : m.ev?.op === "ask.close" ? m.ev.ask : undefined;
+  return parent !== undefined && parent < m.seq ? parent : undefined;
+}
+
+export function ownPlace(state: Pick<ChannelState, "tasks" | "members">, m: Pick<Message, "seq" | "kind" | "from" | "to" | "task" | "dm" | "ev">): Place {
+  if (m.kind === "event") {
+    if (m.ev?.op === "task.add") return { kind: "task", task: m.seq };
+    return m.ev && TASK_THREAD_OPS.has(m.ev.op) && "task" in m.ev && typeof m.ev.task === "number" && state.tasks.has(m.ev.task) ? { kind: "task", task: m.ev.task } : MAIN;
+  }
+  if (m.task !== undefined && state.tasks.has(m.task)) return { kind: "task", task: m.task };
+  const to = m.to?.length === 1 ? m.to[0]! : undefined;
+  if (!m.dm || !to || !state.members.has(to)) return MAIN;
+  const [a, b] = [rootOf(m.from, state.members), rootOf(to, state.members)];
+  return a === b ? MAIN : dmPlace(a, b);
+}
+
+export function specRoomOf(state: Pick<ChannelState, "tasks" | "specs"> & { placeOf: At<Frozen<Place>> }, parent: number | undefined, named: number | undefined): string | undefined {
+  const parentPlace = parent !== undefined ? state.placeOf.get(parent) : undefined;
+  const task = parentPlace?.kind === "task" ? parentPlace.task : parent === undefined ? named : undefined;
+  const talk =
+    parent === undefined || parentPlace?.kind !== "main" ? undefined : state.specs.has(parent) ? parent : [...state.specs.values()].find((s) => s.comments?.some((c) => c.seq === parent))?.ask;
+  const ask = task !== undefined ? state.tasks.get(task)?.ask : talk;
+  return ask === undefined ? undefined : state.specs.get(ask)?.room;
+}
+
+export function roomOfNew(
+  state: Pick<ChannelState, "tasks" | "specs" | "rooms"> & { placeOf: At<Frozen<Place>>; roomOf: At<string> },
+  m: Pick<Message, "seq" | "kind" | "re" | "ev" | "room" | "task">,
+): { said: string; room: string } {
+  const parent = placeParent(m);
+  const inherited = parent !== undefined ? state.roomOf.get(parent) : undefined;
+  if (inherited !== undefined && state.rooms.get(inherited)?.spec !== undefined) return { said: GENERAL_ROOM, room: inherited };
+  const said = inherited ?? m.room ?? GENERAL_ROOM;
+  return { said, room: (said === GENERAL_ROOM ? specRoomOf(state, parent, m.task) : undefined) ?? said };
+}
+
+export function placeOfMessage<P extends Frozen<Place>>(
+  state: Pick<ChannelState, "tasks" | "members"> & { placeOf: At<P> },
+  m: Parameters<typeof placeParent>[0] & Parameters<typeof ownPlace>[1],
+): P | Place {
+  const parent = placeParent(m);
+  return (parent !== undefined ? state.placeOf.get(parent) : undefined) ?? ownPlace(state, m);
+}
+
 const UNKNOWN_ROOM = "?";
 
 export interface Whereabouts {
@@ -39,6 +88,58 @@ function fromKey(key: string): Whereabouts | null {
   const [, room, root, where] = /^(\S*) (\d*) (.+)$/.exec(key) ?? [];
   const place = where === undefined ? null : placeFromKey(where);
   return place && { place, ...(room ? { room: room === UNKNOWN_ROOM ? null : room } : {}), ...(root ? { root: Number(root) } : {}) };
+}
+
+interface Recent<P> {
+  placeOf: At<P> & { has(seq: number): boolean };
+  roomOf: At<string>;
+  threadOf: At<number>;
+  specs: Frozen<ReadonlyMap<number, Spec>>;
+}
+
+export function lookupIn<P extends Frozen<Place>>(recent: Recent<P>, older: () => ReadonlyMap<number, Whereabouts>) {
+  const talkOf = (seq: number): number | undefined => (recent.specs.has(seq) ? seq : [...recent.specs.values()].find((s) => s.comments?.some((c) => c.seq === seq))?.ask);
+  const placeAt = (seq: number): P | Place | undefined => recent.placeOf.get(seq) ?? older().get(seq)?.place ?? (talkOf(seq) === undefined ? undefined : MAIN);
+  const roomAt = (seq: number): string | undefined => recent.roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
+  const topOf = (seq: number): number => recent.threadOf.get(seq) ?? older().get(seq)?.root ?? (holds(seq) ? undefined : talkOf(seq)) ?? seq;
+  const holds = (seq: number): boolean => recent.placeOf.has(seq) || older().has(seq);
+  const isLost = (seq: number): boolean => older().get(seq)?.room === null;
+  return { placeAt, roomAt, topOf, holds, isLost };
+}
+
+export type Filed = Pick<ChannelState, "askHeads" | "members" | "rooms" | "specs" | "tasks" | "trust"> & {
+  placeOf: At<Frozen<Place>>;
+  roomOf: At<string>;
+  threadOf: At<number>;
+  isRecent: (seq: number) => boolean;
+  holds: (seq: number) => boolean;
+  isLost: (seq: number) => boolean;
+};
+
+let opened: { saved: unknown; at: ReadonlyMap<number, Whereabouts> } | undefined;
+
+const openedPlaces = (saved: unknown) => (): ReadonlyMap<number, Whereabouts> => {
+  if (!opened || opened.saved !== saved) opened = { saved, at: unpackPlaces(saved) };
+  return opened.at;
+};
+
+export function surelyIn(state: Recent<Frozen<Place>> & { tasks: { has(id: number): boolean } }, saved: unknown, m: Pick<Message, "seq" | "kind" | "re" | "ev" | "room">): string | undefined {
+  const { roomAt, topOf, holds, isLost } = lookupIn(state, openedPlaces(saved));
+  const room = roomAt(m.seq) ?? m.room;
+  if (room !== undefined && room !== GENERAL_ROOM) return room;
+  if (isLost(m.seq)) return undefined;
+  const parent = placeParent(m);
+  if (parent === undefined || state.tasks.has(parent)) return GENERAL_ROOM;
+  const top = topOf(m.seq);
+  if (top === m.seq || isLost(parent)) return undefined;
+  if (state.tasks.has(top)) return GENERAL_ROOM;
+  return holds(top) && !isLost(top) ? (roomAt(top) ?? GENERAL_ROOM) : undefined;
+}
+
+export function filedIn(state: ChannelState, saved: unknown): Filed {
+  const { placeAt, roomAt, topOf, holds, isLost } = lookupIn(state, openedPlaces(saved));
+  const { askHeads, members, rooms, specs, tasks, trust } = state;
+  return { askHeads, members, rooms, specs, tasks, trust, placeOf: { get: placeAt }, roomOf: { get: roomAt }, threadOf: { get: topOf }, isRecent: (seq) => state.placeOf.has(seq), holds, isLost };
 }
 
 export const packPlaces = (at: ReadonlyMap<number, Whereabouts>): Authors => packAuthors(new Map([...at].map(([seq, where]) => [seq, keyOf(where)])));
@@ -175,7 +276,7 @@ export function wentTo(c: ThreadChoice): string {
   return "";
 }
 
-type Placed = Pick<ChannelState, "placeOf" | "roomOf" | "rooms" | "members">;
+type Placed = Pick<Filed, "placeOf" | "roomOf" | "rooms" | "members">;
 
 function placeName(state: Placed, me: string, seq: number): string | null {
   const place = state.placeOf.get(seq);
@@ -230,19 +331,20 @@ export function inGeneral(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: 
   return placeKey(state.placeOf.get(seq) ?? MAIN) === placeKey(MAIN) && (state.roomOf.get(seq) ?? GENERAL_ROOM) === GENERAL_ROOM;
 }
 
-function whereIs(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number, saved: unknown): Frozen<Whereabouts> | undefined {
-  const place = state.placeOf.get(seq);
-  return place ? { place, room: state.roomOf.get(seq) } : unpackPlaces(saved).get(seq);
+interface Answered {
+  place: Frozen<Place>;
+  room?: string | undefined;
+  re: readonly number[];
 }
 
-export function openDirect(state: Pick<ChannelState, "members" | "placeOf" | "roomOf">, me: string, sent: { re?: number | undefined; to?: string | undefined }, saved?: unknown): string | null {
+export function openDirect(state: Pick<Filed, "members" | "isLost">, me: string, sent: { parent?: Answered | undefined; to?: string | undefined }): string | null {
   const mine = rootOf(me, state.members);
-  const { re, to } = sent;
-  const direct = to === undefined ? undefined : { place: dmPlace(mine, rootOf(to, state.members)) };
-  const { place, room = GENERAL_ROOM }: Partial<Frozen<Whereabouts>> = (re === undefined ? direct : whereIs(state, re, saved)) ?? {};
-  const others = place?.kind === "dm" && room === GENERAL_ROOM ? place.with.filter((name) => name !== mine) : [];
-  const toPerson = others.some((name) => {
-    const m = state.members.get(name);
+  const { parent, to } = sent;
+  const place = parent?.place ?? (to === undefined ? undefined : dmPlace(mine, rootOf(to, state.members)));
+  const elsewhere = parent !== undefined && (parent.room === undefined ? parent.re.some(state.isLost) : parent.room !== GENERAL_ROOM);
+  if (place?.kind !== "dm" || elsewhere) return null;
+  const toPerson = place.with.some((name) => {
+    const m = name === mine ? undefined : state.members.get(name);
     return !!m && isPerson(m);
   });
   return toPerson ? "Everyone in the channel can read this." : null;

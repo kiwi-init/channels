@@ -15,6 +15,7 @@ import { forgetChannelGiveBack, giveBackBlock, onForgetChannelDocs } from "~/cha
 import { forgetChannelMade, madeFor, madeHere, thisWindow, type MadeLines } from "~/chat/doc/made"
 import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
+import { withExcerpt } from "~/chat/quote"
 import { t } from "~/i18n/i18n"
 import { noteTyping, tracingTyping } from "~/kit/typing-hook"
 import type { BlockFiles, Held, Lent, Upload } from "~/model"
@@ -66,6 +67,9 @@ const said = (doc: Y.Doc): boolean => blocksOf(doc).some((b) => b.text.trim() !=
 
 const whyNot = (e: WireError): string => (e.kind !== "gone" ? e.message : e.why === "removed" ? t("chat.doc.channel.removed") : t("chat.doc.channel.closed"))
 
+export type Arrived = "coming" | "unreadable" | "whole"
+const ARRIVED: readonly Arrived[] = ["coming", "unreadable", "whole"]
+
 export class LiveDoc implements Shared {
   readonly doc = new Y.Doc()
   readonly awareness = new Awareness(this.doc)
@@ -74,6 +78,7 @@ export class LiveDoc implements Shared {
   private current: object | null = null
   private opened: string | null = null
   private ready: boolean
+  private arrived: Arrived = "coming"
   private dead = false
   private phase = "sync"
   private gaveUp = false
@@ -127,6 +132,10 @@ export class LiveDoc implements Shared {
 
   get isReady(): boolean {
     return this.ready
+  }
+
+  get arrival(): Arrived {
+    return this.arrived
   }
 
   whenReady(l: () => void): () => void {
@@ -254,8 +263,12 @@ export class LiveDoc implements Shared {
       case "Ready":
         this.retryAttempt = 0
         this.phase = "relay"
-        this.isNowReady()
+        this.isNowReady(e.waiting ? "coming" : "whole")
         return this.move()
+      case "Unreadable":
+        return this.isNowReady("unreadable")
+      case "Synced":
+        return this.isNowReady("whole")
       case "Down":
         this.phase = "reconnect"
         this.current = null
@@ -274,14 +287,18 @@ export class LiveDoc implements Shared {
     }
   }
 
+  get takes(): boolean {
+    return !!this.poster && !this.gaveUp && !this.dead && writerFloor(this.doc) <= DOC_LEVEL
+  }
+
   say(
     text: string,
     reply: { re: number; quote?: string } | null,
     back: (text: string) => void,
-    media?: Promise<readonly BlockMedia[]>,
-    more: { uploads?: readonly Upload[]; box?: Lent } = {}
+    media?: () => Promise<readonly BlockMedia[]>,
+    more: { uploads?: readonly Upload[]; box?: Lent; target?: (held: string | undefined) => Promise<number | undefined> } = {}
   ): boolean {
-    if (!this.poster || this.gaveUp || this.dead || writerFloor(this.doc) > DOC_LEVEL) return false
+    if (!this.poster || !this.takes) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
     markPosted(this.doc, id)
     const answered = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : undefined
@@ -296,20 +313,20 @@ export class LiveDoc implements Shared {
       return true
     }
     const done = startUpload(id)
-    media
+    const { target } = more
+    const aimed = async () => (reply && target ? await target(held?.id) : reply?.re)
+    aimed()
+      .then(async (re) => ({ re, m: await media() }))
       .then(
-        (m) => {
+        ({ re, m }) => {
           if (this.dead) return
           attachToBlock(this.doc, id, m)
+          const said =
+            blocksOf(this.doc)
+              .find((b) => b.id === id)
+              ?.text.trim() ?? text
           this.post(
-            {
-              id,
-              text:
-                blocksOf(this.doc)
-                  .find((b) => b.id === id)
-                  ?.text.trim() ?? text,
-              ...answered,
-            },
+            { id, ...(re === undefined && reply?.quote ? { text: withExcerpt(reply.quote, said) } : { text: said }), ...(answered && re !== undefined ? { ...answered, re } : {}) },
             failed,
             moreOf(held, more.box)
           )
@@ -353,10 +370,14 @@ export class LiveDoc implements Shared {
     if (!this.dead && this.ready && !this.gaveUp) raiseWriterFloor(this.doc, DOC_LEVEL)
   }
 
-  private isNowReady(): void {
-    if (this.ready) return
-    this.ready = true
-    this.holdFloor()
+  private isNowReady(arrived: Arrived = "coming"): void {
+    const further = ARRIVED.indexOf(arrived) > ARRIVED.indexOf(this.arrived)
+    if (this.ready && !further) return
+    if (further) this.arrived = arrived
+    if (!this.ready) {
+      this.ready = true
+      this.holdFloor()
+    }
     for (const l of [...this.waiting]) l()
   }
 
@@ -443,7 +464,7 @@ export interface LiveDocTimes {
   linger: number
 }
 
-export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc) => boolean): Promise<boolean> {
+export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc) => boolean, needs: "ready" | "whole" = "ready"): Promise<boolean> {
   return new Promise((done) => {
     let failed = false
     let settled = false
@@ -458,8 +479,11 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       setTimeout(() => live.destroy(), changed ? times.linger : 0)
       done(changed)
     }
-    const ready = (): void => finish(!failed && run(live.doc))
-    if (live.isReady) return ready()
+    const ready = (): void => {
+      if (failed || needs === "ready" || live.arrival === "whole") finish(!failed && run(live.doc))
+    }
+    if (live.isReady) ready()
+    if (settled) return
     late = setTimeout(() => finish(false), times.wait)
     off = live.whenReady(ready)
   })

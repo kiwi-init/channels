@@ -281,10 +281,6 @@ impl Session {
         &self.access.id.name
     }
 
-    pub fn saved_places(&self) -> Option<&serde_json::Value> {
-        self.base.as_ref()?.older_places.as_ref()
-    }
-
     #[cfg(test)]
     pub(crate) fn has_read(&self) -> bool {
         self.log.is_some()

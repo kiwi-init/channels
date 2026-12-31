@@ -7,7 +7,7 @@ use crate::personality::asks_people;
 use crate::room_rules::sent_here;
 use crate::serde_util::OMap;
 use crate::state::people::{answers_ask, is_person};
-use crate::state::places::{Whereabouts, place_key};
+use crate::state::places::{RoomThen, Whereabouts, place_key};
 use crate::state::specs::{commented_spec, talk_of};
 use crate::state::types::{AskHead, ChannelState, Place, Spec, Task};
 use crate::wire::{GENERAL_ROOM, Message, Step, ignored, is_decision_kind, well_formed_area};
@@ -50,6 +50,7 @@ pub struct AskLookup<'a> {
     pub ask_heads: &'a OMap<i64, AskHead>,
     pub thread_of: &'a OMap<i64, i64>,
     pub place_of: &'a OMap<i64, Place>,
+    pub room_of: &'a OMap<i64, String>,
     pub older: Option<&'a OMap<i64, Whereabouts>>,
     pub tasks: &'a OMap<i64, Task>,
     pub specs: &'a OMap<i64, Spec>,
@@ -58,11 +59,20 @@ pub struct AskLookup<'a> {
 impl<'a> AskLookup<'a> {
     /// The lookup over a whole channel state.
     pub fn of(state: &'a ChannelState) -> Self {
+        Self::with(state, None)
+    }
+
+    pub fn over(state: &'a ChannelState, older: &'a OMap<i64, Whereabouts>) -> Self {
+        Self::with(state, Some(older))
+    }
+
+    fn with(state: &'a ChannelState, older: Option<&'a OMap<i64, Whereabouts>>) -> Self {
         AskLookup {
             ask_heads: &state.ask_heads,
             thread_of: &state.thread_of,
             place_of: &state.place_of,
-            older: None,
+            room_of: &state.room_of,
+            older,
             tasks: &state.tasks,
             specs: &state.specs,
         }
@@ -81,6 +91,22 @@ impl<'a> AskLookup<'a> {
         talk_of(self.specs, seq).unwrap_or(seq)
     }
 
+    pub fn is_lost(&self, seq: i64) -> bool {
+        self.older
+            .and_then(|o| o.get(&seq))
+            .is_some_and(|then| then.room == RoomThen::Unknown)
+    }
+
+    pub fn holds(&self, seq: i64) -> bool {
+        self.place_of.contains_key(&seq) || self.older.is_some_and(|o| o.contains_key(&seq))
+    }
+
+    pub fn room_at(&self, seq: i64) -> Option<&'a String> {
+        self.room_of
+            .get(&seq)
+            .or_else(|| self.older?.get(&seq)?.known_room())
+    }
+
     pub fn place_at(&self, seq: i64) -> Option<&'a Place> {
         let older = self.older;
         self.place_of
@@ -88,6 +114,12 @@ impl<'a> AskLookup<'a> {
             .or_else(|| Some(&older?.get(&seq)?.place))
             .or_else(|| older.and_then(|_| talk_of(self.specs, seq).map(|_| &Place::Main)))
     }
+}
+
+pub fn too_old_to_file_under(seq: i64) -> String {
+    format!(
+        "#{seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again"
+    )
 }
 
 pub fn ask_of_message(look: &AskLookup, seq: i64) -> Option<i64> {
@@ -156,7 +188,13 @@ pub struct Anchors {
     pub issue: bool,
 }
 
-pub fn ask_refusal(state: &ChannelState, me: &str, anchors: Anchors, fix: &str) -> Option<String> {
+pub fn ask_refusal(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    anchors: Anchors,
+    fix: &str,
+) -> Option<String> {
     let member = state.members.get(me);
     if member.is_some_and(is_person) || anchors.from.is_some() || anchors.issue {
         return None;
@@ -164,7 +202,7 @@ pub fn ask_refusal(state: &ChannelState, me: &str, anchors: Anchors, fix: &str) 
     let Some(re) = anchors.re else {
         return Some(format!("a task is filed under the ask it serves: {fix}"));
     };
-    if !state.place_of.contains_key(&re) || ask_of_message(&AskLookup::of(state), re).is_some() {
+    if !state.place_of.contains_key(&re) || ask_of_message(look, re).is_some() {
         return None;
     }
     Some(format!(
@@ -384,19 +422,30 @@ pub fn handed_to_lead(state: &ChannelState, seq: i64) -> Option<&Message> {
     })
 }
 
-pub fn direct_thread_start(state: &ChannelState, seq: i64) -> Option<i64> {
-    let place = state.place_of.get(&seq)?;
-    if !matches!(place, Place::Dm { .. }) {
-        return None;
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DirectStart {
+    pub first: i64,
+    pub whole: bool,
+}
+
+pub fn direct_thread_start(state: &ChannelState, seq: i64, place: &Place) -> DirectStart {
     let key = place_key(place);
     let mut first = seq;
+    let mut held = 0;
     for (at, p) in &state.place_of {
-        if *at < first && matches!(p, Place::Dm { .. }) && place_key(p) == key {
-            first = *at;
+        if place_key(p) != key {
+            continue;
+        }
+        first = first.min(*at);
+        if !ignored(state.trust.get(at).copied()) {
+            held += 1;
         }
     }
-    Some(first)
+    let count = state.places.get(&key).map_or(0, |p| p.count);
+    DirectStart {
+        first,
+        whole: state.place_of.contains_key(&first) && count == held,
+    }
 }
 
 /// What `handedOver` writes under the question.

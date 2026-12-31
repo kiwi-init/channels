@@ -161,6 +161,7 @@ describe("agents in threads", () => {
       ["send", "--re", theirs, "yes"],
       ["reply", theirs, "yes"],
       ["reply", own, "and more"],
+      ["send", "--re", own, "--to", "human", "and more"],
     ]) {
       const { out, err, code } = await said(dev, ...way);
       expect({ way, code, inOut: times(out), inErr: times(err) }).toEqual({ way, code: 0, inOut: 0, inErr: 1 });
@@ -184,6 +185,7 @@ describe("agents in threads", () => {
     for (const way of [
       ["send", "--main", "back to work"],
       ["reply", general, "hello"],
+      ["send", "--re", general, "--to", "human", "hello you"],
       ["send", "--dm", "dev2", "between us again"],
       ["reply", between, "and again"],
     ]) {

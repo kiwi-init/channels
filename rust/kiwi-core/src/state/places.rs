@@ -8,10 +8,14 @@ use crate::js;
 use crate::js::digits_number as js_number;
 use crate::room_rules::root_of;
 use crate::serde_util::OMap;
+use crate::state::asks::AskLookup;
 use crate::state::authors::{Authors, pack_authors, unpack_authors};
+use crate::state::specs::talk_of;
 use crate::state::tasks::task_id;
-use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
-use crate::wire::{GENERAL_ROOM, TaskState, Trust, ignored};
+use crate::state::types::{
+    ChannelState, Member, MemberKind, Place, PlaceSummary, Room, Spec, Task,
+};
+use crate::wire::{GENERAL_ROOM, Message, TaskState, Trust, ignored};
 
 pub const MAIN: Place = Place::Main;
 
@@ -49,6 +53,119 @@ pub fn dm_place(a: &str, b: &str) -> Place {
     Place::Dm {
         with: with.map(str::to_owned),
     }
+}
+
+const TASK_THREAD_OPS: [&str; 6] = [
+    "task.update",
+    "task.claim",
+    "task.first",
+    "task.landed",
+    "task.nudge",
+    "task.wake",
+];
+
+fn event_number(m: &Message, key: &str) -> Option<i64> {
+    let v = m.ev.as_ref()?.get(key)?;
+    v.as_i64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() < 9.0e15)
+            .map(|f| f as i64)
+    })
+}
+
+pub fn place_parent(m: &Message) -> Option<i64> {
+    let parent = if m.kind != "event" {
+        *m.re.as_ref()?.first()?
+    } else if m.op() == Some("ask.close") {
+        event_number(m, "ask")?
+    } else {
+        return None;
+    };
+    (parent < m.seq).then_some(parent)
+}
+
+pub fn own_place(tasks: &OMap<i64, Task>, members: &OMap<String, Member>, m: &Message) -> Place {
+    if m.kind == "event" {
+        let op = m.op().unwrap_or_default();
+        if op == "task.add" {
+            return Place::Task { task: m.seq };
+        }
+        return event_number(m, "task")
+            .filter(|t| TASK_THREAD_OPS.contains(&op) && tasks.contains_key(t))
+            .map_or(MAIN, |task| Place::Task { task });
+    }
+    if let Some(task) = m.task.filter(|t| tasks.contains_key(t)) {
+        return Place::Task { task };
+    }
+    match m.to.as_deref() {
+        Some([to]) if m.dm == Some(true) && !to.is_empty() && members.contains_key(to) => {
+            let (a, b) = (root_of(&m.from, members), root_of(to, members));
+            if a == b { MAIN } else { dm_place(&a, &b) }
+        }
+        _ => MAIN,
+    }
+}
+
+pub fn spec_room_of(
+    place_at: impl Fn(i64) -> Option<Place>,
+    tasks: &OMap<i64, Task>,
+    specs: &OMap<i64, Spec>,
+    parent: Option<i64>,
+    named: Option<i64>,
+) -> Option<String> {
+    let ask = match (parent, parent.and_then(place_at)) {
+        (_, Some(Place::Task { task })) => tasks.get(&task)?.ask?,
+        (None, _) => tasks.get(&named?)?.ask?,
+        (Some(p), Some(Place::Main)) => talk_of(specs, p)?,
+        _ => return None,
+    };
+    specs.get(&ask)?.room.clone()
+}
+
+pub struct NewRoom {
+    pub said: String,
+    pub room: String,
+}
+
+pub fn room_of_new(
+    place_at: impl Fn(i64) -> Option<Place>,
+    room_at: impl Fn(i64) -> Option<String>,
+    rooms: &OMap<String, Room>,
+    tasks: &OMap<i64, Task>,
+    specs: &OMap<i64, Spec>,
+    m: &Message,
+) -> NewRoom {
+    let parent = place_parent(m);
+    let inherited = parent.and_then(room_at);
+    if let Some(room) = &inherited
+        && rooms.get(room).is_some_and(|r| r.spec.is_some())
+    {
+        return NewRoom {
+            said: GENERAL_ROOM.to_owned(),
+            room: room.clone(),
+        };
+    }
+    let said = inherited
+        .or_else(|| m.room.clone())
+        .unwrap_or_else(|| GENERAL_ROOM.to_owned());
+    let of_spec = (said == GENERAL_ROOM)
+        .then(|| spec_room_of(place_at, tasks, specs, parent, m.task))
+        .flatten();
+    NewRoom {
+        room: of_spec.unwrap_or_else(|| said.clone()),
+        said,
+    }
+}
+
+pub fn place_of_message(
+    place_at: impl Fn(i64) -> Option<Place>,
+    tasks: &OMap<i64, Task>,
+    members: &OMap<String, Member>,
+    m: &Message,
+) -> Place {
+    place_parent(m)
+        .and_then(place_at)
+        .unwrap_or_else(|| own_place(tasks, members, m))
 }
 
 const UNKNOWN_ROOM: &str = "?";
@@ -476,10 +593,10 @@ pub fn went_to(c: &ThreadChoice) -> String {
     String::new()
 }
 
-fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
-    Some(match state.place_of.get(&seq)? {
+fn place_name(state: &ChannelState, look: &AskLookup, me: &str, seq: i64) -> Option<String> {
+    Some(match look.place_at(seq)? {
         Place::Task { task } => format!("in {}'s thread", task_id(*task)),
-        Place::Main => match state.room_of.get(&seq).filter(|r| *r != GENERAL_ROOM) {
+        Place::Main => match look.room_at(seq).filter(|r| *r != GENERAL_ROOM) {
             None => "in the main conversation".to_owned(),
             Some(room) => format!(
                 "in #{}",
@@ -503,8 +620,8 @@ fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
     })
 }
 
-pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
-    match place_name(state, me, seq) {
+pub fn replied_at(state: &ChannelState, look: &AskLookup, me: &str, seq: i64) -> String {
+    match place_name(state, look, me, seq) {
         Some(place) => format!(" {place}"),
         None => format!(" under #{seq}"),
     }
@@ -519,7 +636,13 @@ pub struct Outgoing<'a> {
     pub dm: bool,
 }
 
-pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> Option<String> {
+pub fn not_direct(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    name: &str,
+    m: &Outgoing,
+) -> Option<String> {
     if name == me || !state.members.get(name).is_some_and(|x| x.active) {
         return Some("a direct message goes to exactly one other member: --to @name".to_owned());
     }
@@ -534,9 +657,9 @@ pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> O
     let thread = dm_place(&mine, &theirs);
     let elsewhere =
         m.re.iter()
-            .find(|seq| !for_them || state.place_of.get(*seq) != Some(&thread));
+            .find(|seq| !for_them || look.place_at(**seq) != Some(&thread));
     if let Some(re) = elsewhere {
-        let at = place_name(state, me, *re)
+        let at = place_name(state, look, me, *re)
             .unwrap_or_else(|| "a message whose place isn't known here".to_owned());
         return Some(format!(
             "#{re} is {at}, and an answer goes where its message is, not to your direct thread with {name}: leave out --dm to answer there, or leave out --re to write to {name} directly; nothing was sent"
@@ -561,35 +684,28 @@ pub fn in_general(state: &ChannelState, seq: i64) -> bool {
         && state.room_of.get(&seq).map_or(GENERAL_ROOM, String::as_str) == GENERAL_ROOM
 }
 
-fn where_is(state: &ChannelState, seq: i64, saved: Option<&Value>) -> Option<Whereabouts> {
-    let Some(place) = state.place_of.get(&seq) else {
-        return unpack_places(saved?).get(&seq).cloned();
-    };
-    let room = state.room_of.get(&seq).cloned();
-    Some(Whereabouts {
-        place: place.clone(),
-        room: room.map_or(RoomThen::None, RoomThen::Known),
-        root: None,
-    })
+#[derive(Clone, Copy, Debug)]
+pub struct Answered<'a> {
+    pub place: &'a Place,
+    pub room: Option<&'a str>,
+    pub re: &'a [i64],
 }
 
 pub fn open_direct(
     state: &ChannelState,
+    look: &AskLookup,
     me: &str,
-    re: Option<i64>,
+    parent: Option<Answered>,
     to: Option<&str>,
-    saved: Option<&Value>,
 ) -> Option<&'static str> {
     let mine = root_of(me, &state.members);
-    let place = match re {
-        Some(re) => {
-            let at = where_is(state, re, saved)?;
-            let general = match &at.room {
-                RoomThen::None => true,
-                RoomThen::Unknown => false,
-                RoomThen::Known(room) => room == GENERAL_ROOM,
+    let place = match parent {
+        Some(at) => {
+            let elsewhere = match at.room {
+                Some(room) => room != GENERAL_ROOM,
+                None => at.re.iter().any(|re| look.is_lost(*re)),
             };
-            general.then_some(at.place)?
+            (!elsewhere).then(|| at.place.clone())?
         }
         None => dm_place(&mine, &root_of(to?, &state.members)),
     };
