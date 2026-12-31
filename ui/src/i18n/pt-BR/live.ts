@@ -269,7 +269,6 @@ export default {
   "live.rare.say.what": "diga o que você quer, com suas palavras",
   "live.rare.spec.empty": "uma especificação precisa de texto",
   "live.rare.spec.too.long": "uma especificação tem no máximo {max} caracteres",
-  "live.rare.spec.changed": "a especificação mudou enquanto você lia: leia de novo e depois aprove",
   "live.rare.spec.text.changed": "O texto da especificação mudou depois que você leu.",
   "live.rare.spec.edit.kept": "O texto mudou enquanto isso, e o seu voltou ao editor.",
   "live.rare.spec.unticked": "Uma caixa da especificação foi desmarcada depois que você leu.",

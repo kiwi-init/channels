@@ -269,7 +269,6 @@ export default {
   "live.rare.say.what": "원하는 것을 직접 적으세요",
   "live.rare.spec.empty": "스펙에는 내용이 필요합니다",
   "live.rare.spec.too.long": "스펙은 최대 {max}자입니다",
-  "live.rare.spec.changed": "읽는 동안 스펙이 바뀌었습니다. 다시 읽은 다음 승인하세요",
   "live.rare.spec.text.changed": "읽은 뒤에 스펙 내용이 바뀌었습니다.",
   "live.rare.spec.edit.kept": "그사이에 내용이 바뀌어, 작성한 글을 편집기로 되돌렸습니다.",
   "live.rare.spec.unticked": "읽은 뒤에 스펙의 체크 하나가 해제되었습니다.",
