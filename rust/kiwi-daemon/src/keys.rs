@@ -92,6 +92,7 @@ pub(crate) struct Opened {
     known: HashMap<Arc<Sealed>, Arc<Value>>,
     order: VecDeque<(Instant, Arc<Sealed>)>,
     bytes: usize,
+    closed: bool,
 }
 
 const SHARED_KEPT: usize = 1_024;
@@ -104,6 +105,13 @@ impl Opened {
             self.known.remove(&oldest);
             self.bytes -= oldest.ct.len();
         }
+    }
+
+    pub(crate) fn close(&mut self) {
+        *self = Opened {
+            closed: true,
+            ..Opened::default()
+        };
     }
 
     pub(crate) fn sweep(&mut self, now: Instant) -> Option<Duration> {
@@ -130,7 +138,7 @@ impl Opened {
 
     fn keep(&mut self, sealed: Sealed, opened: &Arc<Value>, now: Instant) {
         let more = sealed.ct.len();
-        if more > SHARED_BYTES || self.known.contains_key(&sealed) {
+        if self.closed || more > SHARED_BYTES || self.known.contains_key(&sealed) {
             return;
         }
         self.sweep(now);
@@ -735,6 +743,23 @@ mod tests {
         assert_eq!(lacks, Some(Lacks::Settings(0)));
         assert_eq!(keys.lacks_key(&s.seat, &message), None);
         assert!(keys.hear_msg(&s.seat, &message).is_ok());
+    }
+
+    #[test]
+    fn an_opening_under_way_while_the_settings_change_is_not_kept() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let old = crate::settings::read(&s.home).unwrap();
+        let sealed = Sealed::of(&json!({ "iv": "i", "ct": "c" }), &s.room, &k0).unwrap();
+        let heard = once(&old, sealed.clone(), || {
+            let left = json!({ "channels": {} }).to_string();
+            std::fs::write(s.home.join("config.json"), left).unwrap();
+            assert!(crate::settings::read(&s.home)?.room(&s.room).is_none());
+            Some(json!("secret"))
+        })
+        .unwrap();
+        assert_eq!(Arc::strong_count(&heard), 1);
+        assert!(old.opened().find(&sealed, Instant::now()).is_none());
     }
 
     #[test]

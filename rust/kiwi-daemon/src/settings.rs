@@ -295,7 +295,14 @@ impl Known {
                     if seen.is_none_or(|s| s.text != new.text) {
                         state.parsed += 1;
                     }
-                    state.seen.insert(new).settings.clone()
+                    let (old, now) = (state.last(), new.settings.clone());
+                    state.seen = Some(new);
+                    if let Some(old) = old
+                        && !now.as_ref().is_some_and(|now| Arc::ptr_eq(&old, now))
+                    {
+                        old.opened().close();
+                    }
+                    now
                 }
                 Look::Failed => None,
             };
@@ -679,17 +686,20 @@ mod tests {
         let opened = Arc::new(json!("secret"));
         let keep = || {
             let settings = known.read().unwrap();
+            let mut shared = settings.opened();
+            shared.keep_for_test("one", &opened, Instant::now());
+            drop(shared);
             settings
-                .opened()
-                .keep_for_test("one", &opened, Instant::now());
         };
         with_channel(h);
-        keep();
+        let old = keep();
         assert_eq!(Arc::strong_count(&opened), 2);
         save(h, "left");
         assert!(known.read().is_some());
         assert_eq!(Arc::strong_count(&opened), 1);
-        keep();
+        old.opened().keep_for_test("one", &opened, Instant::now());
+        assert_eq!(Arc::strong_count(&opened), 1);
+        let _left = keep();
         std::fs::write(h.join("config.json"), "{ half").unwrap();
         assert!(known.read().is_none());
         assert_eq!(Arc::strong_count(&opened), 1);

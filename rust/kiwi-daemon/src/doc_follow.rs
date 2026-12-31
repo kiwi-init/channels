@@ -333,10 +333,12 @@ impl Follower {
             self.close_all();
             return true;
         }
-        let Some(settings) = crate::settings::read(&self.home) else {
+        let on = crate::settings::read(&self.home)
+            .map(|now| crate::hooks::reach::wake_on(&now.cfg, &self.alias, &self.agent));
+        let Some(on) = on else {
             return false;
         };
-        if !crate::hooks::reach::wake_on(&settings.cfg, &self.alias, &self.agent) {
+        if !on {
             self.close_all();
             return true;
         }
