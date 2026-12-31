@@ -494,6 +494,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
   const drafts = useRef<Drafts>({ posted: () => false, inFeed: () => false, made: (block) => shared.made.has(block), version: 0 })
   const sent = useMemo(() => postedBlocks(channel.messages), [channel.messages])
   const feedKey = `${channel.code}\n${thread}`
+  const [open, setOpen] = useState(false)
   const since = useMemo(() => oldestAt(channel.messages), [channel.messages])
 
   useLayoutEffect(() => {
@@ -502,8 +503,11 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
     let queued = false
     const publish = (redraw: boolean) => {
       if (!active) return
-      const feed = docFeed(blocksOf(shared.doc), richBlocks(shared.doc), sent, since, (block) => filesOf(shared.doc, block))
+      const blocks = blocksOf(shared.doc)
+      const rich = richBlocks(shared.doc)
+      const feed = docFeed(blocks, rich, sent, since, (block) => filesOf(shared.doc, block))
       setDocFeed(feedKey, feed)
+      setOpen(blocks.some((b) => !sent.has(b.id) && !feed.hidden.has(b.id) && (b.text.trim() !== "" || rich.get(b.id)?.media === true)))
       actions.keepDocLines(channel.code, thread, feed.lines)
       drafts.current = {
         posted: (block) => sent.has(block),
@@ -556,7 +560,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
 
   useLayoutEffect(() => {
     const el = mount.current
-    if (!el) return
+    if (!el || !open) return
     const built = makeView(el, shared, me, heads, feet, {
       name: (handle) => nickname(latest.current, handle),
       drafts,
@@ -573,7 +577,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
       v.destroy()
       view.current = null
     }
-  }, [shared, me, heads, feet])
+  }, [open, shared, me, heads, feet])
 
   useEffect(() => {
     shared.awareness.setLocalStateField("user", { name: nickname(channel, me), color: you?.color ?? "blue" })

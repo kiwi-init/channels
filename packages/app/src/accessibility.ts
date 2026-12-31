@@ -8,11 +8,10 @@ import { useSyncExternalStore } from "react";
 export type AccessibilityOption = "reduce-motion" | "reduce-transparency";
 
 const STORAGE_PREFIX = "kiwi:a11y:";
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
 
 const listeners = new Set<() => void>();
-let systemMotionWatched = false;
+let systemWatched = false;
 // Private browsing can refuse storage: the toggle then lasts this load.
 const memory = new Map<string, string>();
 
@@ -36,22 +35,12 @@ function accessibilityOptionEnabled(option: AccessibilityOption): boolean {
   return read(`${STORAGE_PREFIX}${option}`) === "on";
 }
 
-function systemPrefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
-}
-
-function reducedMotionActive(): boolean {
-  return accessibilityOptionEnabled("reduce-motion") || systemPrefersReducedMotion();
-}
-
 function systemPrefersReducedTransparency(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return window.matchMedia(REDUCED_TRANSPARENCY_QUERY).matches;
 }
 
 function syncAccessibilityClasses(): void {
-  document.documentElement.classList.toggle("reduce-motion", reducedMotionActive());
   document.documentElement.classList.toggle("reduce-transparency", accessibilityOptionEnabled("reduce-transparency") || systemPrefersReducedTransparency());
 }
 
@@ -63,13 +52,12 @@ export function setAccessibilityOption(option: AccessibilityOption, enabled: boo
 
 export function initAccessibility(): void {
   syncAccessibilityClasses();
-  if (systemMotionWatched || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-  systemMotionWatched = true;
-  for (const query of [REDUCED_MOTION_QUERY, REDUCED_TRANSPARENCY_QUERY])
-    window.matchMedia(query).addEventListener("change", () => {
-      syncAccessibilityClasses();
-      notify();
-    });
+  if (systemWatched || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+  systemWatched = true;
+  window.matchMedia(REDUCED_TRANSPARENCY_QUERY).addEventListener("change", () => {
+    syncAccessibilityClasses();
+    notify();
+  });
 }
 
 export function useAccessibilityOption(option: AccessibilityOption): boolean {

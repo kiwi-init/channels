@@ -23,7 +23,8 @@ import { changeUnsent, newSendId, nextUnsentKey, openUnsent, returnUnsent, rowOf
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf } from "~/live/unsent-shelf"
 import { aimed } from "~/live/lead-turns"
-import { overRelay, sendRow } from "~/live/over-relay"
+import { Landing, sendReply, type LiveView } from "~/live/landing"
+import { overRelay, sendRow, type DmFrom } from "~/live/over-relay"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
 
@@ -97,6 +98,10 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   )
 
   const [dmOnce] = useState(dmsOnce)
+  const dmFrom = useMemo((): DmFrom => ({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }), [ch, me, send, state, roster, ready, rosterIn, caughtUp, dmOnce])
+  const [landing] = useState(() => new Landing())
+  useEffect(() => landing.saw({ messages, turns: null, lead: lead ?? undefined, from: dmFrom }), [landing, messages, lead, dmFrom])
+  useEffect(() => landing.opens(), [landing])
   const post = useCallback(
     async (where: Where, text: string, extras: SendExtras): Promise<number> => {
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
@@ -104,7 +109,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const body = text.trim()
       const id = extras.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
-      const opts = withDmRoom(aimed(inDoc(state, me, where, extras), messages, []), had, state, me, where)
+      const opts = withDmRoom(aimed(inDoc(state, me, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
       const row = rowOf(where, body, id, had?.key ?? nextUnsentKey(), opts)
       if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }
@@ -112,12 +117,20 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         held: extras.held !== undefined,
         byItself: false,
         blockBack: false,
-        send: (stillGoes) => sendRow({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, row, opts, plain, stillGoes),
+        send: (stillGoes) => {
+          const { replyId, replyFrom } = opts
+          if (replyId === undefined || replyFrom === undefined) return sendRow(dmFrom, owner, row, opts, plain, stillGoes)
+          const options = (view: LiveView, found: SendExtras) => ({
+            ...sendOptions(view.from.state, view.messages, me, where, body, { ...found, id }),
+            ...(found.images?.length ? { imgs: found.images } : {}),
+          })
+          return sendReply(landing, { owner, row, opts: { ...opts, replyId, replyFrom }, options, inTurn: (run) => run(), stillGoes })
+        },
         refused: (words) => t("live.home.refused", { title, text: words }),
         failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
       })
     },
-    [state, messages, me, send, owner, title, member, ch, roster, ready, rosterIn, caughtUp, dmOnce]
+    [state, messages, me, owner, title, member, lead, dmFrom, landing]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))

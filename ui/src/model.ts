@@ -454,6 +454,7 @@ export interface Message {
   text: Words
   block?: string
   membersOnly?: true
+  apart?: true
   where: Where
   to?: readonly string[]
   said?: Said
@@ -477,6 +478,7 @@ export interface Message {
   unsure?: true
   lostImages?: "choice" | "unwritten"
   preparing?: true
+  awaits?: true
   mentionsYou?: boolean
   leftOut?: string
   aside?: string
@@ -888,6 +890,7 @@ export type DmWaits = (typeof DM_WAITS)[number]
 export interface SendExtras {
   replyTo?: number
   replyId?: string
+  replyFrom?: string
   held?: string
   box?: Lent
   inThread?: number

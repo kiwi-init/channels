@@ -65,6 +65,7 @@ export default {
   "chat.message.attachments.lost": "未确认，且无法读取附件",
   "chat.message.send.without": "不带附件发送",
   "chat.message.preparing": "正在准备发送…",
+  "chat.message.awaits": "正在等待它所回复的消息…",
   "chat.message.remove": "移除",
   "chat.message.retry": "重试",
   "chat.message.back.to.draft": "改回草稿",
