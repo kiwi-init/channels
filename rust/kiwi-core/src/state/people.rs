@@ -106,6 +106,12 @@ pub fn own_seat(members: &OMap<String, Member>, by: &str, seat: &str) -> bool {
     mine.starts_with("person:") && person_of(target, &all) == mine
 }
 
+fn decides(members: &OMap<String, Member>, name: &str) -> bool {
+    members
+        .get(name)
+        .is_some_and(|m| m.answers_decisions == Some(true))
+}
+
 pub fn answers_decisions(members: &OMap<String, Member>, name: &str) -> bool {
     members
         .get(name)
@@ -146,7 +152,7 @@ pub struct AskShape<'a> {
 /// `answersAsk` over the shape of an ask (a message, or a step's question).
 pub fn answers_shape(members: &OMap<String, Member>, ask: AskShape, name: &str) -> bool {
     if ask.esc {
-        ask.to.iter().any(|t| t == name) || (ask.plain && answers_decisions(members, name))
+        ask.to.iter().any(|t| t == name) || (ask.plain && decides(members, name))
     } else {
         name != ask.from
     }
@@ -173,8 +179,8 @@ pub fn answers_lead_ask(
     name: &str,
 ) -> bool {
     lead == Some(name)
-        || members.get(name).is_some_and(|m| m.owner && m.active)
-        || (ask.plain && answers_decisions(members, name))
+        || members.get(name).is_some_and(|m| m.owner)
+        || (ask.plain && decides(members, name))
 }
 
 pub fn answers_lead_owned(members: &OMap<String, Member>, ask: &LeadOwned, name: &str) -> bool {
@@ -244,7 +250,9 @@ pub fn is_lead_role(role: Option<&str>) -> bool {
 /// What may still be sent while the owner holds the channel: hello and release, or a
 /// message only to people.
 pub fn allowed_on_hold(m: &Message, is_person_name: impl Fn(&str) -> bool) -> bool {
-    allowed_on_hold_parts(&m.kind, m.op(), m.to.as_deref(), is_person_name)
+    let leaves = m.op() == Some("member.gone")
+        && m.ev.as_ref().and_then(|e| e.get("pk")?.as_str()) == m.pk.as_deref();
+    leaves || allowed_on_hold_parts(&m.kind, m.op(), m.to.as_deref(), is_person_name)
 }
 
 /// [`allowed_on_hold`] for a message not built yet: its kind, its event's op and whom it is to.

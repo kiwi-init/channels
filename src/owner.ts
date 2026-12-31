@@ -8,6 +8,7 @@ import { AgentSession } from "./agent.ts";
 import { Channel, keepAnswersIn, keepRecordsIn, type Relay } from "@kiwi/core/client.ts";
 import { Keystore, type ChannelConfig } from "./config.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
+import { leftUnsaid } from "@kiwi/core/left-unsaid.ts";
 import { personaScopes, type Persona } from "@kiwi/core/personality.ts";
 import { describeScopes, SCOPES, wireScopes, type Scope } from "@kiwi/core/scopes.ts";
 import { MAX_CHARTER, SNAPSHOT_EVERY, type Event, type Message } from "@kiwi/core/protocol.ts";
@@ -42,8 +43,10 @@ class OwnerSession extends AgentSession {
       // the roster changes or a scope.set's second step failed. (Not state(): it calls this.)
       if (this.postingChecked) return;
       const [messages, roster] = yield* Effect.all([this.sync(), this.members()], { concurrency: "unbounded" });
-      yield* owner.fx.reconcilePosting(fold(messages, roster, Date.now(), undefined, undefined, this.base));
+      const state = fold(messages, roster, Date.now(), undefined, undefined, this.base);
+      yield* owner.fx.reconcilePosting(state);
       this.postingChecked = true;
+      yield* Effect.ignore(owner.fx.sayWhoLeft(leftUnsaid(roster, state.gone), state.head));
     });
   }
 

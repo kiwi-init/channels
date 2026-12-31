@@ -233,11 +233,6 @@ function drainGuard(floors: GuardFloors, out: Guarded, seq: number, ownerName: s
   }
 }
 
-function leadOf(members: ReadonlyMap<string, FoldMember>, lead: string | null, signed: ReadonlySet<string>, present: (m: FoldMember | undefined) => m is FoldMember): string | null {
-  const signedLead = [...members.values()].filter((m) => present(m) && signed.has(m.name) && m.persona?.role === "lead").sort((a, b) => a.joined - b.joined)[0]?.name;
-  return signedLead ?? (lead && present(members.get(lead)) && !signed.has(lead) ? lead : null);
-}
-
 interface Inner {
   maps: Record<string, Map<unknown, unknown>>;
   from: FoldBase | null;
@@ -258,8 +253,9 @@ interface Inner {
   standbys: ReadonlyMap<string, Standby>;
   leadAsks: ReadonlyMap<number, LeadAsk>;
   leadOwned: ReadonlyMap<number, LeadOwned>;
-  dutyLead: (home: string | null) => string | null;
-  liveDuty: () => Duty | null;
+  shownLead: (home: string | null) => string | null;
+  shownDuty: () => Duty | null;
+  dutySeq: () => number;
   head: number;
   seen: Set<number>;
   forward: Set<number>;
@@ -366,11 +362,12 @@ export function cursor(
     if (!set) keysByName.set(r.name, (set = new Set()));
     set.add(r.pk);
   }
-  const personaLead = new Map<string, PersonaLead>(from?.personaLeads);
+  const seats = roster.filter((r) => r.kind !== "computer");
+  const seatsOf = new Map<string, Roster>();
+  for (const r of seats) seatsOf.set(r.name, [...(seatsOf.get(r.name) ?? []), r]);
+  const personaLead = new Map<string, PersonaLead>(from?.leadKeys ?? from?.personaLeads?.flatMap(([name, was]) => (seatsOf.get(name) ?? []).map((r): [string, PersonaLead] => [r.pk, was])));
   const leadChanges = lookAhead
-    ? messages.flatMap((m) =>
-        m.seq > after && m.ev?.op === "scope.set" && m.ev.wasLead !== undefined && !personaLead.has(m.ev.member) ? [{ seq: m.seq, member: m.ev.member, was: m.ev.wasLead }] : [],
-      )
+    ? messages.flatMap((m) => (m.seq > after && m.ev?.op === "scope.set" && m.ev.wasLead !== undefined && !personaLead.has(m.ev.pk) ? [{ seq: m.seq, pk: m.ev.pk, was: m.ev.wasLead }] : []))
     : [];
   const powers = new Map<string, Partial<Record<Power, boolean>>>(from?.powers?.map(([name, p]) => [name, { ...p }]));
   const powerChanges = lookAhead
@@ -383,17 +380,18 @@ export function cursor(
   if (leadChanges.length || powerChanges.length) {
     const accepted = folding(messages, roster, now, roomsFloor, guardFloor, given, undefined, false);
     const took = (seq: number) => accepted.trust.get(seq) === "verified" && !accepted.rejected.has(seq);
-    for (const c of leadChanges) if (!personaLead.has(c.member) && took(c.seq)) personaLead.set(c.member, c.was);
+    for (const c of leadChanges) if (!personaLead.has(c.pk) && took(c.seq)) personaLead.set(c.pk, c.was);
     for (const c of powerChanges) if (powers.get(c.pk)?.[c.power] === undefined && took(c.seq)) powers.set(c.pk, { ...powers.get(c.pk), [c.power]: c.was });
   }
   const recordOf = new Map(roster.map((r) => [r.pk, r]));
   const held = (pk: string, power: Power): boolean => powers.get(pk)?.[power] ?? !!recordOf.get(pk)?.[power];
-  for (const member of members.values()) {
-    if (member.kind !== "human" || member.owner) continue;
+  const empower = (member: FoldMember, pk: string): void => {
+    if (member.kind !== "human" || member.owner) return;
     for (const power of POWERS)
-      if (held(member.pk, power)) member[power] = true;
+      if (held(pk, power)) member[power] = true;
       else delete member[power];
-  }
+  };
+  for (const member of members.values()) empower(member, member.pk);
   let duty: Duty | null = from?.duty ?? null;
   let checkpoint: LeadCheckpoint | null = from?.checkpoint ?? null;
   const dutyLeft = new Map<string, number>(from?.offDuty?.left);
@@ -404,16 +402,15 @@ export function cursor(
   const leadAsks = new Map<number, LeadAsk>(from?.leadAsks);
   const leadOwned = new Map<number, LeadOwned>(from?.leadOwned);
   const trusted = (pk: string, member: FoldMember): boolean => member.kind === "human" && !member.owner && canPost(scopesByKey.get(pk) ?? []) && POWERS.every((p) => held(pk, p));
-  const logged = (member: FoldMember): boolean | undefined => {
-    const lead = personaLead.get(member.name);
-    return lead === "roster" ? undefined : lead;
+  const signedLeads = (seat: Pick<Roster[number], "pk" | "name" | "persona">): boolean => {
+    const logged = personaLead.get(seat.pk);
+    return typeof logged === "boolean" ? logged : signed.has(seat.name) && seat.persona?.role === "lead";
   };
-  const homeLeads = (member: FoldMember): boolean => isLeadRole(member.role) || (logged(member) ?? (signed.has(member.name) && member.persona?.role === "lead"));
+  const homeLeads = (member: FoldMember): boolean => isLeadRole(member.role) || signedLeads(recordOf.get(stepKey) ?? member);
   const leads = (member: FoldMember): boolean => {
     if (member.owner) return true;
     if (!duty) return homeLeads(member);
-    if (member.name === duty.lead) return heldWhenSent(duty, member);
-    return !holds(duty) && homeLeads(member);
+    return member.name === duty.lead && (duty.pk === undefined || duty.pk === stepKey);
   };
   const scopesByKey = new Map<string, Scope[]>();
   for (const r of roster) scopesByKey.set(r.pk, scopesOf(r));
@@ -426,6 +423,8 @@ export function cursor(
   const scopeSets = shown<string, { seq: number; scopes: Scope[] }>(from?.scopeSets);
   const roleSets = shown<string, { seq: number; role: string | null; about?: string | null }>(from?.roleSets);
   const gone = shown<string, number>(from?.gone);
+  const listed = new Map([...members].map(([name, m]) => [name, m.active]));
+  for (const m of members.values()) m.active = m.owner || !gone.has(m.pk);
   const nicknames = shown<string, Nickname>(from?.nicknames);
   for (const m of members.values()) {
     const nick = isPerson(m) ? undefined : nicknames.get(m.pk);
@@ -473,7 +472,12 @@ export function cursor(
   }
   let hw = from?.hw ?? 0;
   const placesBefore = from?.placesBefore ?? [];
-  const answered = new Map<number, Set<string>>(from?.answered.map(([seq, by]) => [seq, new Set(by)]));
+  const askAt = new Map<number, Message>(from?.asks.map((a) => [a.seq, a]));
+  const counts = (ask: number, name: string): boolean => {
+    const asked = askAt.get(ask);
+    return !!asked && answersAsk(members, asked, name);
+  };
+  const answered = new Map<number, Set<string>>(from?.answered.map(([seq, by]) => [seq, new Set(from.leadKeys ? by : by.filter((name) => counts(seq, name)))]));
   const closedAsks = new Set<number>();
   const baseAsks = new Set(from?.asks.map((a) => a.seq));
   const askers = new Map([...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])));
@@ -489,6 +493,16 @@ export function cursor(
   const roomOf = shown<number, string>(from?.roomOf);
   let unpacked: Map<number, Whereabouts> | undefined;
   const older = (): Map<number, Whereabouts> => (unpacked ??= unpackPlaces(from?.olderPlaces));
+  const asPlaced = (m: Message): Message => {
+    const parent = earlierParent(m);
+    const isApart = parent !== undefined && m.room !== undefined && !!rooms.get(m.room)?.members && roomAt(parent) !== m.room;
+    return isApart ? omit(m, "re") : m;
+  };
+  const inThread = (m: Message): Message => {
+    const placed = asPlaced(m);
+    const parent = placed === m ? undefined : earlierParent(m);
+    return parent !== undefined && placeAt(parent)?.kind === "task" ? m : placed;
+  };
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
@@ -543,8 +557,8 @@ export function cursor(
     held,
     trusted,
     leads,
-    onDuty: () => liveDuty() !== null,
-    leadOnDuty: () => leadNow(),
+    onDuty: () => duty !== null,
+    isLeadNow: (member) => isLeadNow(member),
     checkpointed: (cp: LeadCheckpoint) => void (checkpoint = cp),
     dutyNote,
     closed: closedNote,
@@ -610,8 +624,7 @@ export function cursor(
       );
     const recorded = leadAsks.get(m.seq) ?? leadOwned.get(m.seq);
     if (recorded) return !recorded.answer;
-    const by = answered.get(m.seq);
-    return !by || ![...by].some((n) => answersAsk(who, m, n));
+    return !answered.get(m.seq)?.size;
   };
   const stillOpen = (m: Message): boolean => openAmong(members, m);
   const clockViewOf = (at: Pick<ClockView, "tasks" | "leases"> & { members: Map<string, FoldMember> }): ClockView => ({
@@ -623,24 +636,49 @@ export function cursor(
   });
   const clockView = (): ClockView => clockViewOf({ tasks, members, leases });
   const inLine = (): number[] => [...leases.values()].flatMap((l) => l.queue.flatMap((q) => (q.task !== undefined ? [q.task] : [])));
-  const present = (m: FoldMember | undefined): m is FoldMember => !!m && m.active && (m.owner || !gone.has(m.pk));
+  const present = (r: Pick<Roster[number], "pk" | "owner">): boolean => r.owner || !gone.has(r.pk);
+  const heard = (r: Pick<Roster[number], "pk" | "name">): boolean => members.get(r.name)?.ops?.[r.pk] !== undefined;
+  const seatHere = (name: string): Roster[number] | undefined => {
+    const here = (seatsOf.get(name) ?? []).filter(present);
+    return here.findLast(heard) ?? here[0];
+  };
   const agentHere = (name: string): boolean => {
-    const who = members.get(name);
-    return present(who) && !isPerson(who);
+    const who = seatHere(name);
+    return !!who && !isPerson(who);
   };
-  const rejoined = (d: Duty, who: FoldMember): boolean => d.at !== undefined && who.joined > d.at;
-  const holds = (d: Duty): boolean => {
-    const who = members.get(d.lead);
-    return present(who) && !rejoined(d, who);
+  const endDuty = (): void => {
+    if (duty?.pk !== undefined && gone.has(duty.pk)) duty = null;
   };
-  const heldWhenSent = (d: Duty, who: FoldMember): boolean => !present(who) || !rejoined(d, who) || stepAt < who.joined;
-  const liveDuty = (): Duty | null => (duty && holds(duty) ? duty : null);
-  const homeLead = (): string | null => leadOf(members, lead, signed, present);
-  const dutyLead = (home: string | null): string | null => liveDuty()?.lead ?? home;
-  const leadNow = (): string | null => dutyLead(homeLead());
+  if (duty && duty.pk === undefined) {
+    const holder = seatHere(duty.lead);
+    duty = holder || !seatsOf.has(duty.lead) ? { ...duty, pk: holder?.pk } : null;
+  }
+  endDuty();
+  const shownDuty = (): Duty | null => (duty?.pk !== undefined && recordOf.get(duty.pk)?.active ? duty : null);
+  const leadSeats = seats.filter((r) => signed.has(r.name));
+  const homeLeadAmong = (byRole: string | null, counts: (seat: Roster[number]) => boolean): string | null => {
+    const signedLead = leadSeats.find((r) => signedLeads(r) && seatHere(r.name) === r && counts(r));
+    if (signedLead || !byRole || signed.has(byRole)) return signedLead?.name ?? null;
+    const seat = seatHere(byRole);
+    return seat && counts(seat) ? byRole : null;
+  };
+  const homeLead = (): string | null => homeLeadAmong(lead, () => true);
+  const leadNow = (): string | null => duty?.lead ?? homeLead();
+  const isLeadNow = (member: FoldMember): boolean => member.name === leadNow() && (duty ? leads(member) : !signed.has(member.name) || homeLeads(member));
+  const personAt = (pk: string): string | undefined => recordOf.get(pk)?.sponsor?.user;
+  const asked = (head: AskHead, member: FoldMember): boolean => {
+    if (head.pk === undefined) return sameAuthor(members.get(head.by), member);
+    return head.pk === stepKey || (personAt(head.pk) !== undefined && personAt(head.pk) === personAt(stepKey));
+  };
+  const judges = (ask: number, member: FoldMember): boolean => {
+    const head = askHeads.get(ask);
+    return !!head && isPerson(recordOf.get(stepKey) ?? member) && (member.owner || !!member.answersDecisions || asked(head, member));
+  };
+  const shownLead = (home: string | null): string | null => shownDuty()?.lead ?? home;
+  const dutySeq = (): number => duty?.since ?? 0;
   const ownerHere = (): string | undefined => [...members.values()].find((x) => x.owner && x.active)?.name;
   const leadHere = (): string | undefined => leadNow() ?? ownerHere();
-  const standsFor = (name: string): string | undefined => (present(members.get(name)) ? name : ownerHere());
+  const standsFor = (name: string): string | undefined => (seatHere(name) ? name : ownerHere());
   const timeTask = (t: Task): void => void (timedStep(t) ? timed.add(t.id) : timed.delete(t.id));
   const keepsWait = (ev: WireEvent): boolean => ev.op === "task.snapshot" || ev.op === "task.hold" || (ev.op === "task.update" && ev.checkpoint === true);
   const tickTask = (t: Task | undefined, seq: number, at: number, by?: string, endsWait = true): void => {
@@ -672,10 +710,11 @@ export function cursor(
   for (const t of tasks.values()) timeTask(t);
 
   const stepped: Message[] = [];
-  let stepAt = Infinity;
+  let stepKey = "";
   const step = (m: Message): void => {
     if (m.seq <= after) return;
     stepped.push(m);
+    if (m.kind === "ask" || m.kind === "blocking") askAt.set(m.seq, m);
     if (Array.isArray(m.re)) for (const r of m.re) if (typeof r === "number" && r > m.seq) forward.add(r);
     passFloors(m.seq);
     passRoleFloors(m.seq);
@@ -683,7 +722,7 @@ export function cursor(
     try {
       head = Math.max(head, m.seq);
       const at = m.rts ?? m.ts;
-      stepAt = at;
+      stepKey = m.pk ?? "";
       rollTimed(at);
       if (doubled.has(m.seq)) {
         trust.set(m.seq, "refused");
@@ -705,6 +744,7 @@ export function cursor(
         return;
       }
       (member.ops ??= {})[m.pk!] = m.ops ?? 0;
+      empower(member, m.pk!);
       const first = sent.get(m.id) ?? (old.size ? old.get(idHash(m.id)) : undefined);
       if (first !== undefined && first !== m.seq) {
         trust.set(m.seq, "refused");
@@ -793,15 +833,16 @@ export function cursor(
         return;
       }
       if (m.kind !== "event") {
-        const parent = earlierParent(m);
-        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomAt } }, m);
+        const placed = asPlaced(m);
+        const parent = earlierParent(placed);
+        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomAt } }, placed);
         const shut = shutTo({ rooms, members }, said, m.from);
         if (shut !== null) {
           trust.set(m.seq, "refused");
           rejected.set(m.seq, shut === "unknown" ? `no room ${said}` : SHUT[shut]);
           return;
         }
-        if (ctx.mainLeadOnly && said === GENERAL_ROOM && !isPerson(member) && !m.esc && !m.permission && m.from !== leadNow()) {
+        if (ctx.mainLeadOnly && said === GENERAL_ROOM && !isPerson(member) && !m.esc && !m.permission && !leads(member)) {
           const parentAt = parent !== undefined ? placeAt(parent) : undefined;
           const toOne = m.to?.length === 1 ? m.to[0]! : undefined;
           const inMain = parentAt
@@ -846,7 +887,7 @@ export function cursor(
           for (const old of [...passedAsks.keys()].slice(0, Math.max(0, passedAsks.size - PASSED_ASKS_KEPT))) passedAsks.delete(old);
           for (const t of questionAnswered(tasks, r, first, { seq: m.seq, by: m.from, at, closed: closedNote })) if (t.state !== "landing") tickTask(t, m.seq, at);
         }
-        const place = placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, m);
+        const place = placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, inThread(m));
         placeOf.set(m.seq, place);
         if (editable(m)) chatBy.set(m.seq, m.from);
         if (m.kind === "done" && m.task !== undefined && tasks.get(m.task)?.state !== "done") rejected.set(m.seq, `${taskId(m.task)} isn't done here`);
@@ -867,7 +908,7 @@ export function cursor(
           leadAsks.set(m.seq, { sentTo: onDuty, from: m.from, plain: !m.handoff && !m.step });
         else if (
           onDuty &&
-          m.from === onDuty &&
+          isLeadNow(member) &&
           !m.permission &&
           !m.check &&
           m.to?.length &&
@@ -893,7 +934,7 @@ export function cursor(
           said: inlineText(String(m.body ?? ""), DUTY_SAID_MAX),
           ...(lostRoom(m.seq) || lostRoom(r) ? {} : { room: roomOf.get(m.seq) ?? GENERAL_ROOM }),
         });
-        if (settles && handed && !handed.answer && answersLeadAsk(members, handed, leadNow(), m.from)) {
+        if (settles && handed && !handed.answer && answersLeadAsk(members, handed, isLeadNow(member) ? m.from : null, m.from)) {
           leadAsks.set(r, { ...handed, answer: { by: m.from, seq: m.seq } });
           dutyNote(said());
         }
@@ -904,7 +945,7 @@ export function cursor(
         }
         let set = answered.get(r);
         if (!set) answered.set(r, (set = new Set()));
-        if (!typedOnly(m, r)) set.add(m.from);
+        if (!typedOnly(m, r) && counts(r, m.from)) set.add(m.from);
         for (const id of holdsOf.get(r) ?? []) tickTask(tasks.get(id), m.seq, at);
         if (m.perm) {
           let replies = permReplies.get(r);
@@ -919,11 +960,11 @@ export function cursor(
       }
 
       if (m.kind !== "event") {
-        const parent = earlierParent(m);
+        const parent = earlierParent(inThread(m));
         const root = parent === undefined ? m.seq : topOf(parent);
         threadOf.set(m.seq, root);
         noteSpecComment(specs, parent, root, m);
-        if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, at, roomOf.get(m.seq)));
+        if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, stepKey, at, roomOf.get(m.seq)));
         let people = threadPeople.get(root);
         if (!people) threadPeople.set(root, (people = new Set()));
         people.add(m.from);
@@ -1001,30 +1042,31 @@ export function cursor(
         return;
       }
       if (ev.op === "lead.standby") {
-        const target = members.get(ev.name);
         if (!member.owner && !trusted(m.pk ?? "", member)) reject("only the owner or a person the owner trusts approves a standby lead");
         else if (!ev.on) {
           standbys.delete(ev.name);
           if (ev.name !== homeLead()) dutyLeft.delete(ev.name);
-        } else if (!present(target) || isPerson(target)) reject(`${ev.name} isn't an agent here`);
+        } else if (!agentHere(ev.name)) reject(`${ev.name} isn't an agent here`);
         else standbys.set(ev.name, { since: m.seq, by: m.from });
         return;
       }
       if (ev.op === "lead.duty") {
-        const current = liveDuty()?.since ?? 0;
-        const onDuty = leadNow();
         const home = homeLead();
+        const current = dutySeq();
+        const onDuty = duty?.lead ?? home;
+        const next = seatHere(ev.to);
+        const hands = isLeadNow(member);
         if (ev.from !== current) reject(`the lead on duty changed since you looked: hand over from the current assignment (${current ? `#${current}` : "the channel's own lead"})`);
-        else if (m.from !== onDuty && !member.owner && !trusted(m.pk ?? "", member)) reject("only the lead on duty, the owner or a person the owner trusts hands the lead over");
+        else if (!hands && !member.owner && !trusted(m.pk ?? "", member)) reject("only the lead on duty, the owner or a person the owner trusts hands the lead over");
         else if (ev.to !== home && !standbys.has(ev.to)) reject(`${ev.to} isn't an approved standby lead`);
-        else if (!present(members.get(ev.to))) reject(`${ev.to} isn't here`);
+        else if (!next) reject(`${ev.to} isn't here`);
         else if (ev.to === onDuty) reject(`${ev.to} is already the lead on duty`);
         else {
-          const handing = m.from === onDuty && (m.ops ?? 0) >= HANDOVER_CHECKPOINT_OPS;
+          const handing = hands && (m.ops ?? 0) >= HANDOVER_CHECKPOINT_OPS;
           const owed = handing ? handoverCheckpointRefusal(ev.checkpoint, tasks.values(), [...(from?.asks ?? []), ...stepped].filter(stillOpen)) : null;
           if (owed) reject(owed);
           else {
-            duty = { lead: ev.to, since: m.seq, by: m.from, at };
+            duty = { lead: ev.to, since: m.seq, by: m.from, at, pk: next.pk };
             if (onDuty) dutyLeft.set(onDuty, m.seq);
             if (ev.checkpoint !== undefined) checkpoint = { text: ev.checkpoint, by: m.from, seq: m.seq, at };
           }
@@ -1048,7 +1090,7 @@ export function cursor(
       }
       if (ev.op === "spec.set" || ev.op === "spec.ready" || ev.op === "spec.unready" || ev.op === "spec.approve" || ev.op === "spec.result" || ev.op === "spec.delete") {
         const before = ev.op === "spec.set" ? specs.get(ev.ask)?.text : undefined;
-        const why = foldSpec(specs, askHeads, members, m, ev, at, leads(member));
+        const why = foldSpec(specs, askHeads, m, ev, at, judges(ev.ask, member), leads(member));
         const boxes = !why && ev.op === "spec.set" && before !== undefined ? newlyTicked(before, ev.text) : 0;
         if (boxes) dutyNote({ kind: "ticked", ask: ev.ask, boxes, seq: m.seq });
         if (why) reject(why);
@@ -1073,6 +1115,7 @@ export function cursor(
       }
       const markWas = member.reset;
       applyEvent(ctx, m, ev, member, at, reject);
+      if (ev.op === "member.gone") endDuty();
       if (ev.op === "lease.take" || ev.op === "lease.free") rollLine(at);
       const marksMoved = !rejected.has(m.seq) && (ev.op === "review.reset.set" || ev.op === "review.reset.waive" || member.reset !== markWas);
       if (!rejected.has(m.seq) && ev.op !== "task.nudge" && ev.op !== "task.wake") {
@@ -1231,7 +1274,11 @@ export function cursor(
         ...(keptUnknown.length ? { roomUnknown: keptUnknown } : {}),
         placeOf: recent(placeOf),
         ...olderPlaces(),
-        personaLeads: [...personaLead],
+        personaLeads: [...members.values()].flatMap((m): [string, PersonaLead][] => {
+          const was = personaLead.get(m.pk);
+          return was === undefined ? [] : [[m.name, was]];
+        }),
+        leadKeys: [...personaLead],
         powers: [...powers].map(([name, p]): [string, Partial<Record<Power, boolean>>] => [name, { ...p }]),
         folded: EVENT_OPS_VERSION,
         rules: from ? Math.min(from.rules ?? 0, FOLD_RULES) : FOLD_RULES,
@@ -1256,7 +1303,8 @@ export function cursor(
       askHeads,
       specs,
       specsOnly,
-      duty: liveDuty(),
+      duty: shownDuty(),
+      dutySeq: dutySeq(),
       checkpoint,
       offDuty: keptOffDuty(dutyLeft, dutyNotes),
       standbys: new Map(standbys),
@@ -1266,7 +1314,7 @@ export function cursor(
       checks,
       threadOf,
       threadPeople,
-      lead: dutyLead(theLead ?? null),
+      lead: shownLead(theLead ?? null),
       rooms,
       secret,
       roomOf,
@@ -1302,9 +1350,10 @@ export function cursor(
     for (const member of v.members.values()) {
       const scopes = v.scopesByKey.get(member.pk) ?? [];
       member.scopes = v.own ? scopes : [...scopes];
-      if (!member.owner && gone.has(member.pk)) member.active = false;
+      member.active = listed.get(member.name) === true && (member.owner || !gone.has(member.pk));
+      empower(member, member.pk);
     }
-    const theLead = leadOf(v.members, v.lead, signed, present);
+    const theLead = homeLeadAmong(v.lead, (seat) => seat.active);
     for (const m of v.members.values()) {
       if (!signed.has(m.name)) {
         const leads = m.name === theLead;
@@ -1415,8 +1464,9 @@ export function cursor(
     standbys,
     leadAsks,
     leadOwned,
-    dutyLead,
-    liveDuty,
+    shownLead,
+    shownDuty,
+    dutySeq,
     head,
     seen,
     forward,

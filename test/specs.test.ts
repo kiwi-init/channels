@@ -120,6 +120,8 @@ describe("a spec: humans and agents write it, a person approves it", () => {
     expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "back" } })).toBe(false);
     expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "back", note: "the dates are off" } })).toBe(true);
     expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "maybe" } })).toBe(false);
+    expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "accepted", v: 2 } })).toBe(true);
+    for (const v of [0, -1, 1.5, "2"]) expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "accepted", v } })).toBe(false);
   });
 });
 

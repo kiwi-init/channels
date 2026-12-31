@@ -869,6 +869,8 @@ pub struct PastAssignment {
 pub struct AskHead {
     pub id: i64,
     pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk: Option<String>,
     pub words: String,
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -950,6 +952,8 @@ pub struct Spec {
     pub comments: Option<Vec<SpecComment>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "wordsAt")]
+    pub words_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
 }
@@ -1149,6 +1153,8 @@ pub struct Duty {
     pub by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1260,6 +1266,8 @@ pub struct ChannelState {
     pub specs: OMap<i64, Spec>,
     pub specs_only: Option<i64>,
     pub duty: Option<Duty>,
+    #[serde(default)]
+    pub duty_seq: i64,
     pub checkpoint: Option<LeadCheckpoint>,
     pub off_duty: Option<OffDuty>,
     pub standbys: OMap<String, Standby>,
@@ -1736,6 +1744,8 @@ pub struct FoldBase {
     pub places_before: Option<Vec<(Place, i64, i64)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona_leads: Option<Vec<(String, PersonaLead)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_keys: Option<Vec<(String, PersonaLead)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub powers: Option<Vec<(String, PowerFlags)>>,
     pub asks: Vec<Message>,

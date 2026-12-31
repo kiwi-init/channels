@@ -542,7 +542,7 @@ export class SessionTasks extends SessionMessaging {
       const ev =
         how === "delete"
           ? ({ op: "spec.delete", ask, ...(note ? { why: note } : {}) } as const)
-          : ({ op: "spec.result", ask, verdict: how === "close" ? "accepted" : "dropped", ...(note ? { note } : {}) } as const);
+          : ({ op: "spec.result", ask, verdict: how === "close" ? "accepted" : "dropped", ...(note ? { note } : {}), v: spec.v } as const);
       const said = how === "delete" ? `deleted #${ask}'s spec` : how === "close" ? `closed #${ask}'s spec` : `cancelled #${ask}'s spec`;
       const seq = yield* this.event(ev, said, notify?.length ? notify : undefined);
       return yield* this.confirm(seq);

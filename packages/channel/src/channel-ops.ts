@@ -114,6 +114,7 @@ export class ChannelLink {
   updateNickname = (...a: Args<"updateNickname">) => this.c("updateNickname", ...a);
   updatePowers = (...a: Args<"updatePowers">) => this.c("updatePowers", ...a);
   reconcilePosting = (...a: Args<"reconcilePosting">) => this.c("reconcilePosting", ...a);
+  sayWhoLeft = (...a: Args<"sayWhoLeft">) => this.c("sayWhoLeft", ...a);
   rotateIfDue = () => this.c("rotateIfDue");
   snapshotIfDue = () => this.c("snapshotIfDue");
   docList = () => this.c("docList");
@@ -153,7 +154,7 @@ export class ChannelLink {
   icon = () => this.c("icon");
   setIcon = (...a: Args<"setIcon">) => this.c("setIcon", ...a);
   close = () => this.c("close");
-  leave = () => this.c("leave");
+  leave = (...a: Args<"leave">) => this.c("leave", ...a);
   send = (...a: Args<"send">) => this.c("send", ...a);
   image = (...a: Args<"image">) => import("./image-bytes.ts").then((m) => m.heldImage(a[0]) ?? this.c("image", ...a));
   putImage = (...a: Args<"putImage">) => this.c("putImage", ...a);

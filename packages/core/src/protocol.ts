@@ -388,7 +388,7 @@ export type Event =
   | { op: "spec.approve"; ask: number; v: number }
   | { op: "spec.ready"; ask: number; v: number }
   | { op: "spec.unready"; ask: number; v: number }
-  | { op: "spec.result"; ask: number; verdict: SpecVerdict; note?: string }
+  | { op: "spec.result"; ask: number; verdict: SpecVerdict; note?: string; v?: number }
   | { op: "spec.delete"; ask: number; why?: string }
   | { op: "specs.only.set"; on: boolean }
   | { op: "lead.standby"; name: string; on: boolean }
@@ -831,7 +831,7 @@ export const isReviewCheck = (name: string): boolean => name === REVIEW_CHECK ||
 export const opsVersion = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 1 && (x as number) <= 10_000;
 export const outgrown = (base: { folded?: number; skipped?: true }): boolean => base.skipped === true && (base.folded ?? 0) < EVENT_OPS_VERSION;
 
-export const FOLD_RULES = 38;
+export const FOLD_RULES = 39;
 export const PLACES_RULES = 38;
 
 export const olderRules = (base: { rules?: number }): boolean => (base.rules ?? 0) < FOLD_RULES;

@@ -1,4 +1,4 @@
-export const UI_CONTRACT = "3.28.0";
+export const UI_CONTRACT = "3.29.0";
 
 export const UI_REQUIRES = "3.0.0";
 
@@ -21,9 +21,10 @@ export const CHANNEL_CALLS_SINCE: Readonly<Record<string, readonly string[]>> = 
   "3.2.0": ["docList", "pruneDocs", "compactDoc", "docVersions", "docVersionState"],
   "3.8.0": ["setCheckpointSchedule"],
   "3.12.0": ["mintInvite"],
+  "3.29.0": ["sayWhoLeft"],
 };
 
-export const CHANNEL_CALLS_BACKGROUND: readonly string[] = ["syncMarks", "sentRooms", "syncGithub", "githubStatus", "goneDevices", "docList", "pruneDocs", "compactDoc"];
+export const CHANNEL_CALLS_BACKGROUND: readonly string[] = ["syncMarks", "sentRooms", "syncGithub", "githubStatus", "goneDevices", "docList", "pruneDocs", "compactDoc", "sayWhoLeft"];
 
 export type SurfaceDelta = { readonly add: readonly string[]; readonly remove: readonly string[] };
 
@@ -211,6 +212,7 @@ export const UI_SURFACE_DELTAS: readonly (readonly [string, SurfaceDelta])[] = [
   ["3.26.0", { add: ["kiwi.leadReach", "kiwi.leadSend", "kiwi.leadTurns", "kiwi.leadWithdraw"], remove: [] }],
   ["3.27.0", { add: ["kiwi.foldersOn", "kiwi.placesOn", "kiwi.remoteHere", "kiwi.startAgentOn", "kiwi.stopAgentOn"], remove: [] }],
   ["3.28.0", { add: ["kiwi.deleteOldPrivate", "kiwi.oldPrivate"], remove: [] }],
+  ["3.29.0", { add: [], remove: [] }],
 ];
 
 export function buildSurfaces(firstVersion: string, firstSurfaces: readonly string[], deltas: readonly (readonly [string, SurfaceDelta])[]): Record<string, readonly string[]> {

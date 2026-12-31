@@ -92,6 +92,14 @@ function assignRefusal(c: Pick<FoldCtx, "leads" | "onDuty">, member: FoldMember,
   return to ? `only the lead on duty or a person gives a task to ${to}` : "only the lead on duty or a person takes a task off its owner";
 }
 
+const saysGone = (members: ReadonlyMap<string, FoldMember>, m: Pick<Message, "from" | "pk">, ev: { member: string; pk: string }): boolean =>
+  !!members.get(m.from)?.owner || m.pk === ev.pk || sponsorsAgent(members, m.from, ev.member) || ownSeat(members, m.from, ev.member);
+
+function hereNow(members: Map<string, FoldMember>, key: { member: string; pk: string }, here: boolean): void {
+  const seat = members.get(key.member);
+  if (seat && !seat.owner && seat.pk === key.pk) seat.active = here;
+}
+
 export interface FoldCtx {
   members: Map<string, FoldMember>;
   signed: ReadonlySet<string>;
@@ -101,7 +109,7 @@ export interface FoldCtx {
   powers: Map<string, Partial<Record<Power, boolean>>>;
   leads: (member: FoldMember) => boolean;
   onDuty: () => boolean;
-  leadOnDuty: () => string | null;
+  isLeadNow: (member: FoldMember) => boolean;
   checkpointed: (cp: LeadCheckpoint) => void;
   dutyNote: (note: DutyNote) => void;
   closed: StepMark["closed"];
@@ -279,17 +287,22 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
     }
 
     case "member.gone": {
-      if (!member.owner && m.pk !== ev.pk && !sponsorsAgent(members, m.from, ev.member) && !ownSeat(members, m.from, ev.member))
-        reject("only the owner, the key itself, or the person it belongs to says a key is gone");
+      if (!saysGone(members, m, ev)) reject("only the owner, the key itself, or the person it belongs to says a key is gone");
       else if (!c.keysByName.get(ev.member)?.has(ev.pk)) reject(`that key isn't one of ${ev.member}'s`);
-      else if (!c.gone.has(ev.pk)) c.gone.set(ev.pk, m.seq);
+      else if (!c.gone.has(ev.pk)) {
+        c.gone.set(ev.pk, m.seq);
+        hereNow(members, ev, false);
+      }
       break;
     }
 
     case "member.back": {
       if (!member.owner) reject("only the owner lets a removed key back in");
       else if (!c.keysByName.get(ev.member)?.has(ev.pk)) reject(`that key isn't one of ${ev.member}'s`);
-      else c.gone.delete(ev.pk);
+      else {
+        c.gone.delete(ev.pk);
+        hereNow(members, ev, true);
+      }
       break;
     }
 
@@ -600,8 +613,8 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const scopes = ev.scopes === null ? [...SCOPES] : (readScopes(ev.scopes) ?? []);
       scopesByKey.set(ev.pk, scopes);
       scopeSets.set(ev.pk, { seq: m.seq, scopes, ...(ev.persona !== undefined ? { persona: ev.persona === null ? null : cleanPersona(ev.persona) } : {}) });
-      if (ev.lead !== undefined) c.personaLead.set(ev.member, ev.lead);
-      else if (!ev.keepLead) c.personaLead.set(ev.member, "roster");
+      if (ev.lead !== undefined) c.personaLead.set(ev.pk, ev.lead);
+      else if (!ev.keepLead) c.personaLead.set(ev.pk, "roster");
       break;
     }
 
@@ -613,7 +626,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else {
         const { power, on } = powerChange(ev);
         c.powers.set(ev.pk, { ...c.powers.get(ev.pk), [power]: on });
-        members.set(ev.member, on ? { ...target, [power]: true } : omit(target, power));
+        if (target.pk === ev.pk) members.set(ev.member, on ? { ...target, [power]: true } : omit(target, power));
       }
       break;
     }
@@ -1051,7 +1064,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       }
       const ttl = ev.ttl === undefined ? undefined : Math.min(Math.max(Number(ev.ttl) || 0, 60), 30 * 24 * 3600) * 1000;
       facts.set(ev.key, { key: ev.key, value: ev.value, by: m.from, ts: at, seq: m.seq, ...(ttl ? { expires: at + ttl } : {}) });
-      if (ev.key === leadCheckpointKey(m.from) && c.leadOnDuty() === m.from) c.checkpointed({ text: ev.value, by: m.from, seq: m.seq, at });
+      if (ev.key === leadCheckpointKey(m.from) && c.isLeadNow(member)) c.checkpointed({ text: ev.value, by: m.from, seq: m.seq, at });
       break;
     }
 

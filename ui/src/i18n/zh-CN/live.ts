@@ -236,6 +236,7 @@ export default {
   "live.manage.removed.key.later": "已移除{name}。频道密钥还没有更新：应用下次连上中继时会更新",
   "live.manage.remove.unchanged": "中继没有接受，所以什么都没有改变。稍后再试",
   "live.manage.remove.still.listed": "这里已标记为移除，但中继仍列着它的密钥。请再移除一次",
+  "live.manage.leave.still.listed": "已记录为离开，但中继仍列着它的密钥。请再离开一次以完成",
   "live.manage.bad.landing": "任务落地方式只能是 merge、release:tag、release:npm:PKG@RANGE、run 或 none",
   "live.manage.bad.branch.prefix": "分支前缀最多 32 个字符，只能包含字母、数字、点、短横线、下划线或斜杠",
   "live.manage.bad.quiet": "可停滞时间是 1 到 {max} 之间的整数分钟",

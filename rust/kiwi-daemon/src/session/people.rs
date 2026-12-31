@@ -702,18 +702,7 @@ impl Session {
             Ok(ids) => (ids, None),
             Err(e) => (Vec::new(), Some(e.text())),
         };
-        let me = self.me().to_string();
-        let pk = self.access.id.pk.clone();
-        let _ = self
-            .event(
-                store,
-                json!({"op": "member.gone", "member": me, "pk": pk}),
-                "left",
-                &[],
-                None,
-                &super::send::Post::default(),
-            )
-            .await;
+        let logged = self.says_it_leaves(store).await?;
         self.access
             .request(
                 "/members/me",
@@ -722,15 +711,129 @@ impl Session {
                     ..Call::default()
                 },
             )
-            .await?;
+            .await
+            .map_err(|e| match logged {
+                true => SendError::Rejected(format!(
+                    "{} is logged as gone, but the relay still lists its key ({}): leave again to finish",
+                    self.me(),
+                    e.text()
+                )),
+                false => e.into(),
+            })?;
         Ok(Leaving::Left { back, failed })
+    }
+
+    async fn says_it_leaves(&mut self, store: &Store) -> Result<bool, SendError> {
+        let me = self.me().to_string();
+        let pk = self.access.id.pk.clone();
+        let stays = |why: String| {
+            SendError::Rejected(format!(
+                "{me} is still in the channel: {why}. Try again in a moment"
+            ))
+        };
+        self.look_again();
+        let state = self
+            .state(store, crate::store::now_ms())
+            .await
+            .map_err(|e| stays(e.text()))?
+            .state;
+        if state.gone.contains_key(&pk) {
+            return Ok(true);
+        }
+        if state
+            .members
+            .get(&me)
+            .is_some_and(|m| !kiwi_core::scopes::can_post(&m.scopes))
+        {
+            return Ok(false);
+        }
+        let ev = json!({"op": "member.gone", "member": me, "pk": pk});
+        let post = super::send::Post::default();
+        let Err(e) = self.event(store, ev, "left", &[], None, &post).await else {
+            return Ok(true);
+        };
+        self.look_again();
+        match self.state(store, crate::store::now_ms()).await {
+            Ok(view) if view.state.gone.contains_key(&pk) => Ok(true),
+            _ => Err(stays(e.text())),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::behind::tests::{Channel, Posts};
     use crate::session::cache::Change;
+
+    struct Wren {
+        ch: Channel,
+        seat: std::sync::Arc<tokio::sync::Mutex<Session>>,
+    }
+
+    impl Wren {
+        async fn here(posts: Posts, refuses_leaving: bool) -> Wren {
+            let ch = Channel::new(1, |seq| ("ash", format!("said {seq}"))).await;
+            let seat = ch.seat(&ch.wren);
+            let wren = Wren { ch, seat };
+            wren.relay(posts, refuses_leaving);
+            wren
+        }
+
+        fn relay(&self, posts: Posts, refuses_leaving: bool) {
+            let mut kept = self.ch.kept.lock().unwrap();
+            kept.posts = posts;
+            kept.refuses_leaving = refuses_leaving;
+        }
+
+        async fn leaves(&self) -> Result<(), String> {
+            let mut s = self.seat.lock().await;
+            let left = s.leave(&self.ch.store).await;
+            left.map(|_| ()).map_err(|e| e.text())
+        }
+
+        async fn traces(&self) -> (usize, usize, bool) {
+            let seat = self.ch.seat(&self.ch.crow);
+            let view = seat.lock().await.state(&self.ch.store, 5_000).await;
+            let gone = view.unwrap().state.gone.contains_key(&self.ch.wren.pk);
+            let kept = self.ch.kept.lock().unwrap();
+            (kept.envs.len() - 1, kept.left, gone)
+        }
+    }
+
+    #[tokio::test]
+    async fn leaving_says_so_in_the_log_first() {
+        let wren = Wren::here(Posts::Kept, false).await;
+        wren.leaves().await.unwrap();
+        assert_eq!(wren.traces().await, (1, 1, true));
+    }
+
+    #[tokio::test]
+    async fn nobody_leaves_while_the_log_refuses_the_entry() {
+        let wren = Wren::here(Posts::Refused, false).await;
+        let why = wren.leaves().await.unwrap_err();
+        assert!(why.starts_with("wren is still in the channel: "), "{why}");
+        assert_eq!(wren.traces().await, (0, 0, false));
+    }
+
+    #[tokio::test]
+    async fn an_entry_whose_answer_got_lost_is_found() {
+        let wren = Wren::here(Posts::AnswerLost, false).await;
+        wren.leaves().await.unwrap();
+        let (entries, left, gone) = wren.traces().await;
+        assert_eq!((entries > 0, left, gone), (true, 1, true));
+    }
+
+    #[tokio::test]
+    async fn a_second_try_finishes_without_a_second_entry() {
+        let wren = Wren::here(Posts::Kept, true).await;
+        let why = wren.leaves().await.unwrap_err();
+        assert!(why.starts_with("wren is logged as gone, but "), "{why}");
+        assert_eq!(wren.traces().await, (1, 0, true));
+        wren.relay(Posts::Kept, false);
+        wren.leaves().await.unwrap();
+        assert_eq!(wren.traces().await, (1, 1, true));
+    }
 
     fn write(p: &Path, v: Value) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

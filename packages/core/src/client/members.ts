@@ -9,6 +9,7 @@ import { ownerFingerprint } from "../join-code.ts";
 import { MAX_NICKNAME } from "../protocol.ts";
 import { sign } from "../identity.ts";
 import { makeRecord, sealRecord, type Member, type MemberInfo, type PersonPowers } from "../membership.ts";
+import { leftUnsaid } from "../left-unsaid.ts";
 import { inlineText } from "../names.ts";
 import { omit } from "../omit.ts";
 import { Rejected, type OwnerOnly } from "../refusals.ts";
@@ -25,9 +26,11 @@ const NO_RECORD = "that key has no record the owner signed: remove it instead";
 
 export type Reconciled = Pick<ChannelState, "members" | "scopeSets" | "roleSets" | "gone" | "nicknames">;
 
+const UNSAID_AT_ONCE = 20;
+
 export interface MembersFx {
   unreached(): Effect.Effect<Unreachable | null, MemberRefusal, Relay>;
-  leave(): Effect.Effect<void, MemberRefusal, Relay>;
+  leave(): Effect.Effect<void, MemberRefusal | NotRemoved | StillListed, Relay>;
   setCanPost(pk: string, post: boolean): Effect.Effect<void, Refused, Relay>;
   updateScopes(m: Member, scopes: readonly Scope[], since: number): Effect.Effect<void, Refused, Relay>;
   updateRole(m: Member, role: string | null, about: string | null | undefined, since: number): Effect.Effect<void, Refused, Relay>;
@@ -35,6 +38,7 @@ export interface MembersFx {
   updateNickname(m: Member, nickname: string | null): Effect.Effect<void, Refused, Relay>;
   updatePowers(m: Member, powers: PersonPowers): Effect.Effect<void, Refused, Relay>;
   reconcilePosting(state: Reconciled, members?: Member[]): Effect.Effect<string[], Refused, Relay>;
+  sayWhoLeft(pks: readonly string[], since: number): Effect.Effect<number, Refused, Relay>;
   remove(pk: string): Effect.Effect<void, ChannelGone | KeyNotRenewed | NotRemoved | StillListed | OwnerOnly, Relay>;
   cutDevices(list: DeviceList, keeps?: Keeps): Effect.Effect<Member[], Refused, Relay>;
   goneDevices(list: DeviceList, keeps?: Keeps): Effect.Effect<Member[], Refused, Relay>;
@@ -59,9 +63,15 @@ export class ChannelMembers {
       ),
 
     leave: Effect.fn("Channel.leave")({ self: this }, function* (this: ChannelMembers) {
-      const me = this.ch.identity;
-      yield* Effect.ignore(this.ch.fx.send(`left`, { kind: "event", ev: { op: "member.gone", member: me.name, pk: me.pk } }));
-      const { left } = yield* this.ch.request<{ left?: unknown }>("/members/me", { method: "DELETE" });
+      const { name, pk } = this.ch.identity;
+      const said = yield* this.saysItLeaves(name, pk);
+      const { left } = yield* this.ch
+        .request<{ left?: unknown }>("/members/me", { method: "DELETE" })
+        .pipe(
+          Effect.mapError((err) =>
+            said && !(err instanceof ChannelGone) ? new StillListed({ message: `${name} is logged as gone, but the relay still lists its key (${reasonOf(err)}): leave again to finish` }) : err,
+          ),
+        );
       if (left !== true) return yield* notTheRelay(this.ch.relay);
     }),
 
@@ -190,6 +200,18 @@ export class ChannelMembers {
       return changed;
     }),
 
+    sayWhoLeft: Effect.fn("Channel.sayWhoLeft")({ self: this }, function* (this: ChannelMembers, pks: readonly string[], since: number) {
+      yield* this.ch.ownerOnly();
+      if (!pks.length) return 0;
+      const { messages } = yield* this.ch.fx.history(since);
+      const said = new Map(messages.flatMap((m) => (m.sigOk && m.ev?.op === "member.gone" ? [[m.ev.pk, m.seq]] : [])));
+      const members = yield* this.ch.fx.members();
+      const left = new Set(leftUnsaid(members, said));
+      const late = members.filter((m) => left.has(m.pk) && pks.includes(m.pk)).slice(0, UNSAID_AT_ONCE);
+      for (const m of late) yield* this.ch.fx.send(`${m.name} left`, { kind: "event", ev: { op: "member.gone", member: m.name, pk: m.pk, why: "left without saying so" }, cid: `${m.pk}-${m.at}` });
+      return late.length;
+    }),
+
     remove: Effect.fn("Channel.remove")({ self: this }, function* (this: ChannelMembers, pk: string) {
       yield* this.ch.ownerOnly();
       let name = `${pk.slice(0, 8)}…`;
@@ -297,6 +319,37 @@ export class ChannelMembers {
       if (closed !== true) return yield* notTheRelay(this.ch.relay);
     }),
   };
+
+  private saysItLeaves(name: string, pk: string): Effect.Effect<boolean, ChannelGone | NotRemoved, Relay> {
+    const stays = (err: MemberRefusal | Refused) => (err instanceof ChannelGone ? err : new NotRemoved({ message: `${name} is still in the channel: ${reasonOf(err)}. Try again in a moment` }));
+    return Effect.gen({ self: this }, function* () {
+      if (yield* this.isLoggedGone(name, pk, 0)) return true;
+      const mine = (yield* this.ch.fx.members()).find((m) => m.pk === pk);
+      if (mine?.readOnly) return false;
+      const before = yield* this.ch.fx.head();
+      yield* this.ch.fx.send("left", { kind: "event", ev: { op: "member.gone", member: name, pk } }).pipe(
+        Effect.catch((err) =>
+          this.isLoggedGone(name, pk, before).pipe(
+            Effect.catch(() => Effect.fail(err)),
+            Effect.flatMap((gone) => (gone ? Effect.void : Effect.fail(err))),
+          ),
+        ),
+      );
+      return true;
+    }).pipe(Effect.mapError(stays));
+  }
+
+  private isLoggedGone(name: string, pk: string, since: number): Effect.Effect<boolean, MemberRefusal | Refused, Relay> {
+    return this.ch.fx.history(since).pipe(
+      Effect.map(({ messages }) => {
+        const byOwnerOrSelf = (m: { pk?: string }) => m.pk === pk || m.pk === this.ch.access.ownerPk;
+        const last = messages.findLast(
+          (m) => m.sigOk && ((m.ev?.op === "member.gone" && m.ev.pk === pk && m.ev.member === name && byOwnerOrSelf(m)) || (m.ev?.op === "member.back" && m.ev.pk === pk)),
+        );
+        return last?.ev?.op === "member.gone";
+      }),
+    );
+  }
 
   private rotation(without?: string, restate?: boolean): Effect.Effect<number, Refused, Relay> {
     return Effect.gen({ self: this }, function* () {

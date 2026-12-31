@@ -123,6 +123,7 @@ export const CHANNEL_CALLS = [
   "updateNickname",
   "updatePowers",
   "reconcilePosting",
+  "sayWhoLeft",
   "rotateIfDue",
   "snapshotIfDue",
   "setGithubRepos",

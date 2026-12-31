@@ -43,7 +43,7 @@ describe.each(["accepted", "back", "dropped"] as const)("a held decision about a
   test("the same words go, also when a box was ticked meanwhile", async () => {
     spec(read)
     await judge()
-    expect(sent).toHaveLength(1)
+    expect(sent).toMatchObject([[expect.any(String), { ev: { op: "spec.result", ask: 1, verdict, v: 3 } }]])
     spec(ticked)
     await judge()
     expect(sent).toHaveLength(1)

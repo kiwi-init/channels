@@ -418,6 +418,10 @@ fn well_formed_duty(x: Option<&Value>) -> bool {
         && seq_ok(d.get("since"))
         && name_ok(d.get("by"))
         && (d.get("at").is_none() || is_number(d.get("at")))
+        && (d.get("pk").is_none()
+            || d.get("pk")
+                .and_then(Value::as_str)
+                .is_some_and(|pk| !pk.is_empty()))
 }
 
 fn well_formed_checkpoint(x: Option<&Value>) -> bool {

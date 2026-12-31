@@ -236,6 +236,7 @@ export default {
   "live.manage.removed.key.later": "Você removeu {name}. A chave do canal ainda não foi renovada: o app renova na próxima vez que alcançar o relay",
   "live.manage.remove.unchanged": "o relay não aceitou, então nada mudou. Tente de novo daqui a pouco",
   "live.manage.remove.still.listed": "está marcado como removido aqui, mas o relay ainda lista a chave. Remova de novo",
+  "live.manage.leave.still.listed": "a saída está registrada, mas o relay ainda lista a chave. Saia de novo para concluir",
   "live.manage.bad.landing": "as tarefas se integram com merge, release:tag, release:npm:PKG@RANGE, run ou none",
   "live.manage.bad.branch.prefix": "um prefixo de branch tem até 32 letras, dígitos, pontos, hífens, sublinhados ou barras",
   "live.manage.bad.quiet": "o tempo parado é um número inteiro de minutos, de 1 a {max}",

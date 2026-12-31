@@ -310,7 +310,7 @@ test("a page that answers a delete or a leave is not the relay saying it's done"
     const portal = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(body, { headers: { "content-type": "application/json" } }) });
     const ch = new Channel(channelAccess(seat)!, portal.url!.origin, { name: "Ada", pk: seat.pk, sk: seat.sk });
     await expect(ch.close()).rejects.toThrow("didn't come from the relay");
-    if (body === "{}") await expect(ch.leave()).rejects.toThrow("didn't come from the relay");
+    if (body === "{}") await expect(ch.leave()).rejects.toThrow("is still in the channel");
     portal.stop(true);
   }
   expect(await keys().relayHas(code)).toBe("yes");

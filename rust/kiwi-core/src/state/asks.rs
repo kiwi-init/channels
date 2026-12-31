@@ -14,10 +14,18 @@ use crate::wire::{GENERAL_ROOM, Message, Step, ignored, is_decision_kind, well_f
 
 const ASK_WORDS_MAX: usize = 200;
 
-pub fn ask_head_of(seq: i64, from: &str, body: &str, at: i64, room: Option<&String>) -> AskHead {
+pub fn ask_head_of(
+    seq: i64,
+    from: &str,
+    pk: &str,
+    body: &str,
+    at: i64,
+    room: Option<&String>,
+) -> AskHead {
     AskHead {
         id: seq,
         by: from.to_owned(),
+        pk: Some(pk.to_owned()),
         words: js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned(),
         at,
         room: room.cloned(),
@@ -171,6 +179,7 @@ pub fn file_task(
         Some(AskHead {
             id: task.id,
             by: task.created_by.clone(),
+            pk: None,
             words: js::slice_to(&task.title, ASK_WORDS_MAX).to_owned(),
             at,
             room: Some(GENERAL_ROOM.to_owned()),

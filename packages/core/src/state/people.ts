@@ -67,19 +67,19 @@ interface AskShape {
   plain: boolean;
 }
 
-function answersShape(members: ReadonlyMap<string, Pick<Member, "active" | "answersDecisions">>, ask: AskShape, name: string): boolean {
-  return ask.esc ? ask.to.includes(name) || (ask.plain && answersDecisions(members, name)) : name !== ask.from;
+function answersShape(members: ReadonlyMap<string, Pick<Member, "answersDecisions">>, ask: AskShape, name: string): boolean {
+  return ask.esc ? ask.to.includes(name) || (ask.plain && !!members.get(name)?.answersDecisions) : name !== ask.from;
 }
 
-export function answersAsk(members: ReadonlyMap<string, Pick<Member, "active" | "answersDecisions">>, m: Frozen<Pick<Message, "from" | "esc" | "to" | "handoff" | "step">>, name: string): boolean {
+export function answersAsk(members: ReadonlyMap<string, Pick<Member, "answersDecisions">>, m: Frozen<Pick<Message, "from" | "esc" | "to" | "handoff" | "step">>, name: string): boolean {
   return answersShape(members, { from: m.from, to: m.to ?? [], esc: !!m.esc, plain: !m.handoff && !m.step }, name);
 }
 
-export function answersLeadAsk(members: ReadonlyMap<string, Pick<Member, "active" | "owner" | "answersDecisions">>, ask: Pick<LeadAsk, "plain">, lead: string | null, name: string): boolean {
-  return name === lead || !!(members.get(name)?.owner && members.get(name)?.active) || (ask.plain && answersDecisions(members, name));
+export function answersLeadAsk(members: ReadonlyMap<string, Pick<Member, "owner" | "answersDecisions">>, ask: Pick<LeadAsk, "plain">, lead: string | null, name: string): boolean {
+  return name === lead || !!members.get(name)?.owner || (ask.plain && !!members.get(name)?.answersDecisions);
 }
 
-export function answersLeadOwned(members: ReadonlyMap<string, Pick<Member, "active" | "answersDecisions">>, ask: Pick<LeadOwned, "author" | "to" | "esc" | "plain">, name: string): boolean {
+export function answersLeadOwned(members: ReadonlyMap<string, Pick<Member, "answersDecisions">>, ask: Pick<LeadOwned, "author" | "to" | "esc" | "plain">, name: string): boolean {
   return answersShape(members, { from: ask.author, to: ask.to, esc: ask.esc, plain: ask.plain }, name);
 }
 
@@ -107,8 +107,8 @@ export const isLeadRole = (role: string | undefined) => {
   return r === LEAD || r === LEGACY_LEAD;
 };
 
-export function allowedOnHold(m: Frozen<Pick<Message, "kind" | "to" | "ev">>, isPersonName: (name: string) => boolean): boolean {
-  if (m.kind === "event") return m.ev?.op === "hello" || m.ev?.op === "release";
+export function allowedOnHold(m: Frozen<Pick<Message, "kind" | "to" | "ev" | "pk">>, isPersonName: (name: string) => boolean): boolean {
+  if (m.kind === "event") return m.ev?.op === "hello" || m.ev?.op === "release" || (m.ev?.op === "member.gone" && m.ev.pk === m.pk);
   return !!m.to?.length && !m.to.includes("*") && m.to.every(isPersonName);
 }
 

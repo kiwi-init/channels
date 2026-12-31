@@ -64,6 +64,7 @@ pub fn checkpoint_ask_for(view: &ChannelState, running: &dyn Fn(&str) -> bool) -
 /// What a checkpoint request is checked against.
 pub struct AskView<'a> {
     pub members: &'a OMap<String, Member>,
+    pub gone: &'a OMap<String, i64>,
     pub trusted: &'a dyn Fn(&str, &Member) -> bool,
     pub checkpoint_daily: Option<&'a CheckpointDaily>,
     pub checkpoint_asks: &'a [CheckpointAsk],
@@ -84,7 +85,7 @@ fn named_refusal(c: &AskView, ev: &AskEvent) -> Option<String> {
         .map(|a| a.agent.as_str())
         .chain(ev.unreachable.iter().map(String::as_str));
     for name in names {
-        let Some(named) = c.members.get(name).filter(|m| m.active) else {
+        let Some(named) = c.members.get(name).filter(|m| !c.gone.contains_key(&m.pk)) else {
             return Some(format!("no member named {name}"));
         };
         if !owes_checkpoints(named) {

@@ -32,6 +32,7 @@ const board = (tasks: Task[]): ChannelState =>
     specs: new Map(),
     specsOnly: null,
     duty: null,
+    dutySeq: 0,
     checkpoint: null,
     offDuty: null,
     standbys: new Map(),

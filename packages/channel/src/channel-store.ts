@@ -6,6 +6,7 @@ import { ChannelGone } from "@kiwi/core/client/relay-errors.ts";
 import type { HumanSession, RoomsSetting, SendOptions } from "@kiwi/core/client.ts";
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts";
 import type { GithubChore, GithubHealth } from "@kiwi/core/github-health.ts";
+import { leftUnsaid } from "@kiwi/core/left-unsaid.ts";
 import { SNAPSHOT_TOO_LARGE, type Message } from "@kiwi/core/protocol.ts";
 import { fold, nextExpiry, type ChannelState, type FoldBase, type GuardFloor, type Roster } from "@kiwi/core/state.ts";
 import type { Folded } from "@kiwi/core/state/fold-on.ts";
@@ -462,6 +463,8 @@ export class ChannelStore {
       on(this.checksDue, () => this.postReviewChecks()),
       on(this.checksDue, () => this.tendDocs()),
       this.every(60_000, () => this.drainGithub()),
+      this.every(60_000, () => this.sayWhoLeft()),
+      on(this.caughtUp, () => this.sayWhoLeft()),
       this.every(60_000, () => this.postReviewChecks()),
       on(this.rulesDue, () => this.githubRules()),
       on(this.state, (state) => this.foldAtNextExpiry(state)),
@@ -1034,6 +1037,13 @@ export class ChannelStore {
         this.reconcileAgain = false;
         this.reconcile();
       });
+  }
+
+  private sayWhoLeft(): void {
+    if (!this.ch.isOwner || !this.caughtUp.peek()) return;
+    const { gone, head } = this.state.peek();
+    const left = leftUnsaid(this.roster.peek(), gone);
+    if (left.length) void this.ch.sayWhoLeft(left, head).catch(() => {});
   }
 
   private snapshotIfDue(head: number): void {

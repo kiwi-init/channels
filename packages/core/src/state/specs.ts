@@ -2,7 +2,7 @@ import { isEnded } from "../finished.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
 import { askOfMessage, type Lookup } from "./asks.ts";
-import { answersDecisions, isPerson, sameAuthor } from "./people.ts";
+import { isPerson, sameAuthor } from "./people.ts";
 import { openRound } from "./tasks.ts";
 import type { AskHead, ChannelState, Member, Spec, Task } from "./types.ts";
 
@@ -17,7 +17,7 @@ type SpecEvent =
   | { op: "spec.approve"; ask: number; v: number }
   | { op: "spec.ready"; ask: number; v: number }
   | { op: "spec.unready"; ask: number; v: number }
-  | { op: "spec.result"; ask: number; verdict: SpecVerdict; note?: string }
+  | { op: "spec.result"; ask: number; verdict: SpecVerdict; note?: string; v?: number }
   | { op: "spec.delete"; ask: number; why?: string };
 
 export const specLease = (ask: number): string => `spec/${ask}`;
@@ -44,25 +44,16 @@ export function taskSpecRefusal(
 
 export function judgesSpec(members: Frozen<ReadonlyMap<string, Member>>, head: Pick<AskHead, "by">, name: string): boolean {
   const m = members.get(name);
-  if (!m?.active || !isPerson(m)) return false;
-  return m.owner || sameAuthor(members.get(head.by), m) || answersDecisions(members, name);
+  if (!m || !isPerson(m)) return false;
+  return m.owner || sameAuthor(members.get(head.by), m) || !!m.answersDecisions;
 }
 
 const JUDGES = "only the person who asked, the owner or a person who answers decisions approves a spec or judges what it delivered";
 
-export function foldSpec(
-  specs: Map<number, Spec>,
-  askHeads: ReadonlyMap<number, AskHead>,
-  members: ReadonlyMap<string, Member>,
-  m: Pick<Message, "seq" | "from">,
-  ev: SpecEvent,
-  at: number,
-  lead = false,
-): string | null {
+export function foldSpec(specs: Map<number, Spec>, askHeads: ReadonlyMap<number, AskHead>, m: Pick<Message, "seq" | "from">, ev: SpecEvent, at: number, judge: boolean, lead: boolean): string | null {
   const head = askHeads.get(ev.ask);
   if (!head || !(ev.ask < m.seq)) return `#${ev.ask} isn't a person's message that a spec is written for`;
   const spec = specs.get(ev.ask);
-  const judge = judgesSpec(members, head, m.from);
   if (ev.op === "spec.delete") {
     if (!spec) return `#${ev.ask} has no spec to delete`;
     if (!lead && !judge) return "only the lead, or a person who approves the spec, deletes it";
@@ -74,13 +65,13 @@ export function foldSpec(
   if (ev.op === "spec.set") {
     if (ev.v !== undefined && ev.v !== spec?.v) return `#${ev.ask}'s spec changed since that version: read it again, then change it`;
     if (!spec) {
-      specs.set(ev.ask, { ask: ev.ask, text: ev.text, v: m.seq, by: m.from, at, started: mark, edits: 1, editors: [m.from], backs: [] });
+      specs.set(ev.ask, { ask: ev.ask, text: ev.text, v: m.seq, by: m.from, at, started: mark, edits: 1, editors: [m.from], backs: [], wordsAt: m.seq });
       return null;
     }
     const editors = spec.editors.includes(m.from) ? spec.editors : [...spec.editors, m.from].slice(-MAX_EDITORS);
     const keeps = spec.approved && !changedSinceApproval(spec) && (lead || judge) ? { approved: { ...spec.approved, v: m.seq, text: ev.text } } : {};
     const changes = spec.approved && unticked(ev.text) !== unticked(spec.text) ? { changes: [...(spec.changes ?? []), m.seq].slice(-MAX_BACKS) } : {};
-    specs.set(ev.ask, { ...spec, text: ev.text, v: m.seq, by: m.from, at, edits: spec.edits + 1, editors, ...keeps, ...changes });
+    specs.set(ev.ask, { ...spec, text: ev.text, v: m.seq, by: m.from, at, edits: spec.edits + 1, editors, ...keeps, ...changes, ...(movedOn(spec.text, ev.text) ? { wordsAt: m.seq } : {}) });
     return null;
   }
   if (!spec) return `#${ev.ask} has no spec yet`;
@@ -110,6 +101,7 @@ export function foldSpec(
     if (ev.verdict === "accepted" && !spec.approved) return `#${ev.ask}'s spec isn't approved: a person approves it before the lead closes it`;
     if (ev.verdict === "accepted" && !allTicked(spec.text)) return `#${ev.ask}'s spec has boxes left to tick under Done when: the lead closes it once every one is ticked`;
   }
+  if (ev.v !== undefined && spec.wordsAt !== undefined && ev.v < spec.wordsAt) return `#${ev.ask}'s spec changed since that version: read it again, then decide`;
   if (ev.verdict === "back") {
     if (!spec.approved) return `#${ev.ask}'s spec isn't approved, so nothing was delivered to send back`;
     specs.set(ev.ask, { ...spec, backs: [...spec.backs, { ...mark, note: ev.note ?? "" }].slice(-MAX_BACKS) });
@@ -176,12 +168,21 @@ export function specTitle(spec: Pick<Spec, "text" | "ask">): string {
 
 const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 
+const linesOf = (text: string): string[] => text.split("\n").map((l) => l.replace(/\r$/, ""));
+
 export const unticked = (text: string): string =>
-  text
-    .split("\n")
+  linesOf(text)
     .map((l) => l.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[ ] ${rest}`).trimEnd())
     .join("\n")
     .trim();
+
+const doneAt = (text: string): boolean[] => linesOf(text.trimStart()).map((l) => (BOX_RE.exec(l)?.[2] ?? " ") !== " ");
+
+function movedOn(before: string, after: string): boolean {
+  if (unticked(before) !== unticked(after)) return true;
+  const now = doneAt(after);
+  return doneAt(before).some((done, line) => done && !now[line]);
+}
 
 export function changedAfterApproval(spec: Frozen<Pick<Spec, "changes">>, seq: number): boolean {
   return !!spec.changes?.includes(seq);
@@ -201,7 +202,7 @@ const DONE_HEADING_RE = /^#{1,6}\s+done\b/i;
 export function doneWhen(text: string): DoneWhen[] {
   let under = false;
   const all: (DoneWhen & { under: boolean })[] = [];
-  for (const line of text.split("\n")) {
+  for (const line of linesOf(text)) {
     if (/^#{1,6}\s/.test(line)) {
       under = DONE_HEADING_RE.test(line);
       continue;
@@ -265,14 +266,15 @@ export function specPlanner(state: Pick<ChannelState, "leases">, ask: number): s
 export function tickDoneWhen(text: string, words: string, done = true): { text: string } | { why: string } {
   const want = words.trim().toLowerCase();
   if (!want) return { why: "say which box: a few words of its line" };
-  const lines = text.split("\n");
-  const hits = lines.flatMap((line, i) => {
+  const hits = linesOf(text).flatMap((line, i) => {
     const box = BOX_RE.exec(line);
     return box && box[3]!.toLowerCase().includes(want) ? [i] : [];
   });
   if (!hits.length) return { why: `no box in the spec says “${words.trim()}”` };
   if (hits.length > 1) return { why: `${hits.length} boxes say “${words.trim()}”: use more of the line` };
   const at = hits[0]!;
-  lines[at] = lines[at]!.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[${done ? "x" : " "}] ${rest}`);
+  const lines = text.split("\n");
+  const end = lines[at]!.endsWith("\r") ? "\r" : "";
+  lines[at] = `${linesOf(lines[at]!)[0]!.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[${done ? "x" : " "}] ${rest}`)}${end}`;
   return { text: lines.join("\n") };
 }

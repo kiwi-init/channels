@@ -678,6 +678,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.ask as number) > 0 &&
         (e.verdict === "accepted" || e.verdict === "back" || e.verdict === "dropped") &&
         opt(e.note, (x): x is string => str(x, MAX_SPEC_NOTE)) &&
+        opt(e.v, (x): x is number => n(x) && x > 0) &&
         (e.verdict !== "back" || (typeof e.note === "string" && e.note.trim().length > 0))
       );
     case "devices":

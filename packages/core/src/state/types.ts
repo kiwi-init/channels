@@ -237,6 +237,7 @@ interface TaskWait {
 export interface AskHead {
   id: number;
   by: string;
+  pk?: string;
   words: string;
   at: number;
   room?: string;
@@ -265,6 +266,7 @@ export interface Spec {
   backs: (SpecMark & { note: string })[];
   comments?: { seq: number; by: string }[];
   changes?: number[];
+  wordsAt?: number;
   room?: string;
 }
 
@@ -354,6 +356,7 @@ export interface ChannelStateDraft {
   specs: Map<number, Spec>;
   specsOnly: number | null;
   duty: Duty | null;
+  dutySeq: number;
   checkpoint: LeadCheckpoint | null;
   offDuty: OffDuty | null;
   standbys: Map<string, Standby>;
@@ -446,6 +449,7 @@ export interface Duty {
   since: number;
   by: string;
   at?: number;
+  pk?: string;
 }
 
 export interface LeadCheckpoint {
@@ -556,6 +560,7 @@ export interface FoldBase {
   hw?: number;
   placesBefore?: [Place, number, number][];
   personaLeads?: [string, PersonaLead][];
+  leadKeys?: [string, PersonaLead][];
   powers?: [string, Partial<Record<Power, boolean>>][];
   asks: Message[];
   askHeads?: AskHead[];

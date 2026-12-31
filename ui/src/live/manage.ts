@@ -33,6 +33,7 @@ import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
 import { nameIn } from "~/live/map"
 import { forgottenComputer } from "@kiwi/core/client/requests.ts"
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts"
+import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import { handEvent, standbyEvent } from "@kiwi/core/duty.ts"
 import { wellFormedDaily, type CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
 
@@ -122,6 +123,14 @@ function removeRefused(err: unknown): false {
   if (tag === "StillListed") throw new Plain(t("live.manage.remove.still.listed"))
   throw err
 }
+
+export const leave = (ch: Pick<ChannelLink, "leave">): Promise<void> =>
+  ch.leave().catch((err: unknown) => {
+    const tag = tagOf(err)
+    if (tag === "NotRemoved") throw new Plain(t("live.manage.remove.unchanged"))
+    if (tag === "StillListed") throw new Plain(t("live.manage.leave.still.listed"))
+    throw err
+  })
 
 export async function removeMember(code: string, name: string): Promise<void> {
   const run = plainly(() => need(code))

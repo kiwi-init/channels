@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::js;
 use crate::serde_util::OMap;
 use crate::state::asks::{AskLookup, ask_of_message};
-use crate::state::people::{answers_decisions, is_person, same_author};
+use crate::state::people::{is_person, same_author};
 use crate::state::tasks::open_round;
 use crate::state::types::{
     AskHead, ChannelState, Member, MemberKind, Spec, SpecApproved, SpecBack, SpecComment, SpecMark,
@@ -52,6 +52,8 @@ pub enum SpecEvent {
         verdict: SpecVerdict,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v: Option<i64>,
     },
     #[serde(rename = "spec.delete")]
     Delete {
@@ -134,10 +136,10 @@ pub fn judges_spec(members: &OMap<String, Member>, head_by: &str, name: &str) ->
     let Some(m) = members.get(name) else {
         return false;
     };
-    if !m.active || !is_person(m) {
-        return false;
-    }
-    m.owner || same_author(members.get(head_by), Some(m)) || answers_decisions(members, name)
+    is_person(m)
+        && (m.owner
+            || same_author(members.get(head_by), Some(m))
+            || m.answers_decisions == Some(true))
 }
 
 const JUDGES: &str = "only the person who asked, the owner or a person who answers decisions approves a spec or judges what it delivered";
@@ -146,23 +148,19 @@ const JUDGES: &str = "only the person who asked, the owner or a person who answe
 pub fn fold_spec(
     specs: &mut OMap<i64, Spec>,
     ask_heads: &OMap<i64, AskHead>,
-    members: &OMap<String, Member>,
     seq: i64,
     from: &str,
     ev: &SpecEvent,
     at: i64,
+    judge: bool,
     lead: bool,
 ) -> Option<String> {
     let ask = ev.ask();
-    let head = match ask_heads.get(&ask) {
-        Some(h) if ask < seq => h,
-        _ => {
-            return Some(format!(
-                "#{ask} isn't a person's message that a spec is written for"
-            ));
-        }
-    };
-    let judge = judges_spec(members, &head.by, from);
+    if ask >= seq || !ask_heads.contains_key(&ask) {
+        return Some(format!(
+            "#{ask} isn't a person's message that a spec is written for"
+        ));
+    }
     if let SpecEvent::Delete { .. } = ev {
         if !specs.contains_key(&ask) {
             return Some(format!("#{ask} has no spec to delete"));
@@ -209,6 +207,7 @@ pub fn fold_spec(
                     backs: vec![],
                     comments: None,
                     changes: None,
+                    words_at: Some(seq),
                     room: None,
                 },
             );
@@ -235,6 +234,9 @@ pub fn fold_spec(
                 changes.push(seq);
                 next.changes = Some(tail(changes, MAX_BACKS));
             }
+        }
+        if moved_on(&spec.text, text) {
+            next.words_at = Some(seq);
         }
         next.text = text.clone();
         next.v = seq;
@@ -311,7 +313,9 @@ pub fn fold_spec(
             specs.insert(ask, next);
             None
         }
-        SpecEvent::Result { verdict, note, .. } => {
+        SpecEvent::Result {
+            verdict, note, v, ..
+        } => {
             if !judge {
                 if !lead || *verdict == SpecVerdict::Back {
                     return Some(JUDGES.to_owned());
@@ -326,6 +330,11 @@ pub fn fold_spec(
                         "#{ask}'s spec has boxes left to tick under Done when: the lead closes it once every one is ticked"
                     ));
                 }
+            }
+            if v.zip(spec.words_at).is_some_and(|(v, at)| v < at) {
+                return Some(format!(
+                    "#{ask}'s spec changed since that version: read it again, then decide"
+                ));
             }
             let mut next = spec;
             if *verdict == SpecVerdict::Back {
@@ -498,6 +507,11 @@ pub fn spec_title_of(text: &str) -> Option<String> {
     Some(js::trim(line).to_owned())
 }
 
+fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+}
+
 /// A `- [ ] words` line: (lead, mark, rest).
 fn box_line(line: &str) -> Option<(&str, char, &str)> {
     let lead_ws = line.trim_start_matches(js::is_space);
@@ -532,8 +546,7 @@ fn box_line(line: &str) -> Option<(&str, char, &str)> {
 }
 
 fn unticked(text: &str) -> String {
-    let lines: Vec<String> = text
-        .split('\n')
+    let lines: Vec<String> = lines_of(text)
         .map(|l| {
             let l = match box_line(l) {
                 Some((lead, _, rest)) => format!("{lead}[ ] {rest}"),
@@ -543,6 +556,20 @@ fn unticked(text: &str) -> String {
         })
         .collect();
     js::trim(&lines.join("\n")).to_owned()
+}
+
+fn moved_on(before: &str, after: &str) -> bool {
+    let done_at = |text: &str| -> Vec<bool> {
+        lines_of(js::trim_start(text))
+            .map(|l| box_line(l).is_some_and(|(_, mark, _)| mark != ' '))
+            .collect()
+    };
+    let now = done_at(after);
+    unticked(before) != unticked(after)
+        || done_at(before)
+            .iter()
+            .enumerate()
+            .any(|(line, done)| *done && !now.get(line).copied().unwrap_or(false))
 }
 
 pub fn changed_after_approval(spec: &Spec, seq: i64) -> bool {
@@ -588,7 +615,7 @@ fn done_heading(line: &str) -> bool {
 pub fn done_when(text: &str) -> Vec<DoneWhen> {
     let mut under = false;
     let mut all: Vec<(DoneWhen, bool)> = Vec::new();
-    for line in text.split('\n') {
+    for line in lines_of(text) {
         if heading(line).is_some() {
             under = done_heading(line);
             continue;
@@ -721,9 +748,7 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
     if want.is_empty() {
         return Err("say which box: a few words of its line".to_owned());
     }
-    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-    let hits: Vec<usize> = lines
-        .iter()
+    let hits: Vec<usize> = lines_of(text)
         .enumerate()
         .filter(|(_, l)| box_line(l).is_some_and(|(_, _, rest)| js::lower(rest).contains(&want)))
         .map(|(i, _)| i)
@@ -739,9 +764,11 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
         ));
     }
     let at = hits[0];
-    if let Some((lead, _, rest)) = box_line(&lines[at]) {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    if let Some((lead, _, rest)) = lines_of(text).nth(at).and_then(box_line) {
         let mark = if done { 'x' } else { ' ' };
-        lines[at] = format!("{lead}[{mark}] {rest}");
+        let end = if lines[at].ends_with('\r') { "\r" } else { "" };
+        lines[at] = format!("{lead}[{mark}] {rest}{end}");
     }
     Ok(lines.join("\n"))
 }

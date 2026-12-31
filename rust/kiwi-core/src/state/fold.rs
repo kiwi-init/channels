@@ -6,6 +6,7 @@
 //! throw in TS (a field read on a value of the wrong type) returns `Err(Malformed)`,
 //! which marks the message forged and "malformed message", as the TS catch does.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -153,6 +154,7 @@ fn spec_event(op: &str, ask: i64, ev: &Ev) -> SpecEvent {
                 _ => crate::wire::SpecVerdict::Dropped,
             },
             note: ev.str("note").map(str::to_owned),
+            v: ev.i64("v"),
         },
     }
 }
@@ -466,29 +468,13 @@ fn drain_guard(
     }
 }
 
-fn present_in(gone: &OMap<String, i64>, m: Option<&Member>) -> bool {
-    m.is_some_and(|m| m.active && (m.owner || !gone.contains_key(&m.pk)))
-}
-
-fn lead_of(
-    members: &OMap<String, Member>,
-    lead: Option<&str>,
-    signed: &HashSet<String>,
-    gone: &OMap<String, i64>,
-) -> Option<String> {
-    let signed_lead = members
-        .values()
-        .filter(|m| {
-            present_in(gone, Some(m))
-                && signed.contains(&m.name)
-                && m.persona.as_ref().is_some_and(|p| p.role == Role::Lead)
-        })
-        .min_by_key(|m| m.joined)
-        .map(|m| m.name.clone());
-    signed_lead.or_else(|| {
-        let l = lead.filter(|l| !l.is_empty())?;
-        (present_in(gone, members.get(l)) && !signed.contains(l)).then(|| l.to_owned())
-    })
+fn empower(m: &mut Member, [adds, answers, manages]: [Option<bool>; 3]) {
+    if m.kind != Some(MemberKind::Human) || m.owner {
+        return;
+    }
+    m.adds_agents = adds;
+    m.answers_decisions = answers;
+    m.manages_agents = manages;
 }
 
 /// What `finalize` settles: the cursor's own maps (the fold) or copies (fold-on).
@@ -607,8 +593,11 @@ pub struct Cursor {
     pub(crate) seen: HashSet<i64>,
     pub(crate) doubled: HashSet<i64>,
     pub(crate) stepped_asks: Vec<Arc<Message>>,
-    /// `stepAt`: None is Infinity (before the first step).
-    pub(crate) step_at: Option<i64>,
+    ask_at: HashMap<i64, Arc<Message>>,
+    seats_of: HashMap<String, Vec<RosterMember>>,
+    lead_seats: Vec<RosterMember>,
+    step_key: String,
+    listed: HashSet<String>,
 }
 
 /// `fold(messages, roster, now, roomsFloor, guardFloor)`.
@@ -815,12 +804,30 @@ impl Cursor {
                 .or_default()
                 .insert(r.pk.clone());
         }
-        let mut persona_lead: OMap<String, PersonaLead> = from
-            .as_ref()
-            .and_then(|f| f.persona_leads.clone())
-            .unwrap_or_default()
-            .into_iter()
+        let seats: Vec<RosterMember> = roster
+            .iter()
+            .filter(|r| r.kind != Some(MemberKind::Computer))
+            .cloned()
             .collect();
+        let mut persona_lead: OMap<String, PersonaLead> = match from.as_ref() {
+            Some(FoldBase {
+                lead_keys: Some(keys),
+                ..
+            }) => keys.iter().cloned().collect(),
+            Some(FoldBase {
+                persona_leads: Some(names),
+                ..
+            }) => names
+                .iter()
+                .flat_map(|(name, was)| {
+                    seats
+                        .iter()
+                        .filter(move |r| r.name == *name)
+                        .map(move |r| (r.pk.clone(), *was))
+                })
+                .collect(),
+            _ => OMap::new(),
+        };
         let mut powers: OMap<String, PowerFlags> = from
             .as_ref()
             .and_then(|f| f.powers.clone())
@@ -829,7 +836,7 @@ impl Cursor {
             .collect();
         struct LeadChange {
             seq: i64,
-            member: String,
+            pk: String,
             was: Option<bool>,
         }
         struct PowerChange {
@@ -848,11 +855,11 @@ impl Cursor {
                 if m.seq > after
                     && ev.op() == "scope.set"
                     && !ev.undef("wasLead")
-                    && !persona_lead.contains_key(&jsv(ev.get("member")))
+                    && !persona_lead.contains_key(&jsv(ev.get("pk")))
                 {
                     lead_changes.push(LeadChange {
                         seq: m.seq,
-                        member: jsv(ev.get("member")),
+                        pk: jsv(ev.get("pk")),
                         was: ev.bool("wasLead"),
                     });
                 }
@@ -896,9 +903,9 @@ impl Cursor {
                     && !accepted.rejected.contains_key(&seq)
             };
             for c in &lead_changes {
-                if !persona_lead.contains_key(&c.member) && took(c.seq) {
+                if !persona_lead.contains_key(&c.pk) && took(c.seq) {
                     if let Some(was) = c.was {
-                        persona_lead.insert(c.member.clone(), PersonaLead::Is(was));
+                        persona_lead.insert(c.pk.clone(), PersonaLead::Is(was));
                     }
                 }
             }
@@ -915,6 +922,15 @@ impl Cursor {
         let mut record_of: HashMap<String, RosterMember> = HashMap::new();
         for r in roster {
             record_of.insert(r.pk.clone(), r.clone());
+        }
+        let lead_seats: Vec<RosterMember> = seats
+            .iter()
+            .filter(|r| signed.contains(&r.name))
+            .cloned()
+            .collect();
+        let mut seats_of: HashMap<String, Vec<RosterMember>> = HashMap::new();
+        for r in seats {
+            seats_of.entry(r.name.clone()).or_default().push(r);
         }
         let mut c = Cursor {
             now,
@@ -1013,7 +1029,11 @@ impl Cursor {
             seen: HashSet::new(),
             doubled: HashSet::new(),
             stepped_asks: Vec::new(),
-            step_at: None,
+            ask_at: HashMap::new(),
+            seats_of,
+            lead_seats,
+            step_key: String::new(),
+            listed: HashSet::new(),
         };
         let names: Vec<String> = c.members.keys().cloned().collect();
         for name in names {
@@ -1088,6 +1108,25 @@ impl Cursor {
                 .into_iter()
                 .collect();
         }
+        c.listed = c
+            .members
+            .values()
+            .filter(|m| m.active)
+            .map(|m| m.name.clone())
+            .collect();
+        let gone = &c.gone;
+        for m in c.members.values_mut() {
+            m.active = m.owner || !gone.contains_key(&m.pk);
+        }
+        if let Some(d) = c.duty.take() {
+            let pk =
+                d.pk.clone()
+                    .or_else(|| c.seat_here(&d.lead).map(|r| r.pk.clone()));
+            if pk.is_some() || !c.seats_of.contains_key(&d.lead) {
+                c.duty = Some(Duty { pk, ..d });
+            }
+        }
+        c.end_duty();
         let nicknames = &c.nicknames;
         for m in c.members.values_mut() {
             if is_person(m) {
@@ -1179,13 +1218,22 @@ impl Cursor {
             }
             c.hw = f.hw.unwrap_or(0);
             c.places_before = f.places_before.clone().unwrap_or_default();
+            c.base_asks = f.asks.iter().map(|a| a.seq).collect();
+            c.base_asks_list = f.asks.iter().cloned().map(Arc::new).collect();
+            c.ask_at = c
+                .base_asks_list
+                .iter()
+                .map(|a| (a.seq, a.clone()))
+                .collect();
+            let settled = f.lead_keys.is_some();
             c.answered = f
                 .answered
                 .iter()
-                .map(|(seq, by)| (*seq, by.iter().cloned().collect()))
+                .map(|(seq, by)| {
+                    let kept = by.iter().filter(|name| settled || c.counts(*seq, name));
+                    (*seq, kept.cloned().collect())
+                })
                 .collect();
-            c.base_asks = f.asks.iter().map(|a| a.seq).collect();
-            c.base_asks_list = f.asks.iter().cloned().map(Arc::new).collect();
         }
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
             if is_question(a) {
@@ -1428,22 +1476,70 @@ impl Cursor {
             && POWERS.iter().all(|p| self.held(pk, *p))
     }
 
-    fn logged(&self, member: &Member) -> Option<bool> {
-        match self.persona_lead.get(&member.name) {
-            Some(PersonaLead::Is(b)) => Some(*b),
-            _ => None,
+    fn powers_of(&self, pk: &str) -> [Option<bool>; 3] {
+        [
+            Power::AddsAgents,
+            Power::AnswersDecisions,
+            Power::ManagesAgents,
+        ]
+        .map(|p| self.held(pk, p).then_some(true))
+    }
+
+    fn counts(&self, ask: i64, name: &str) -> bool {
+        self.ask_at
+            .get(&ask)
+            .is_some_and(|a| answers_ask(&self.members, a, name))
+    }
+
+    pub(crate) fn is_lead_now(&self, member: &Member) -> bool {
+        self.lead_now().as_deref() == Some(member.name.as_str())
+            && if self.duty.is_some() {
+                self.leads(member)
+            } else {
+                !self.signed.contains(&member.name) || self.home_leads(member)
+            }
+    }
+
+    fn person_at(&self, pk: &str) -> Option<&str> {
+        let sponsor = self.record_of.get(pk)?.sponsor.as_ref()?;
+        Some(sponsor.user.as_str())
+    }
+
+    fn judges(&self, ask: i64, member: &Member) -> bool {
+        let Some(head) = self.ask_heads.get(&ask) else {
+            return false;
+        };
+        let person = match self.record_of.get(&self.step_key) {
+            Some(r) => r.owner || r.kind == Some(MemberKind::Human),
+            None => is_person(member),
+        };
+        person
+            && (member.owner
+                || member.answers_decisions == Some(true)
+                || match &head.pk {
+                    None => same_author(self.members.get(&head.by), Some(member)),
+                    Some(pk) => {
+                        *pk == self.step_key
+                            || self
+                                .person_at(pk)
+                                .is_some_and(|p| self.person_at(&self.step_key) == Some(p))
+                    }
+                })
+    }
+
+    fn signed_leads(&self, pk: &str, name: &str, persona: Option<&Persona>) -> bool {
+        match self.persona_lead.get(pk) {
+            Some(PersonaLead::Is(b)) => *b,
+            _ => self.signed.contains(name) && persona.is_some_and(|p| p.role == Role::Lead),
         }
     }
 
     fn home_leads(&self, member: &Member) -> bool {
         is_lead_role(member.role.as_deref())
-            || self.logged(member).unwrap_or_else(|| {
-                self.signed.contains(&member.name)
-                    && member
-                        .persona
-                        .as_ref()
-                        .is_some_and(|p| p.role == Role::Lead)
-            })
+            || match self.record_of.get(&self.step_key) {
+                Some(r) => self.signed_leads(&r.pk, &r.name, r.persona.as_ref()),
+                None => self.signed_leads(&member.pk, &member.name, member.persona.as_ref()),
+            }
     }
 
     /// `leads(member)`.
@@ -1454,59 +1550,90 @@ impl Cursor {
         let Some(duty) = &self.duty else {
             return self.home_leads(member);
         };
-        if member.name == duty.lead {
-            return self.held_when_sent(duty, member);
-        }
-        !self.holds(duty) && self.home_leads(member)
+        member.name == duty.lead && duty.pk.as_ref().is_none_or(|pk| *pk == self.step_key)
     }
 
     pub(crate) fn leads_name(&self, name: &str) -> bool {
         self.members.get(name).is_some_and(|m| self.leads(m))
     }
 
-    pub(crate) fn present(&self, m: Option<&Member>) -> bool {
-        present_in(&self.gone, m)
+    fn present(&self, r: &RosterMember) -> bool {
+        r.owner || !self.gone.contains_key(&r.pk)
+    }
+
+    fn seat_here(&self, name: &str) -> Option<&RosterMember> {
+        self.seat_among(&self.members, name)
+    }
+
+    fn seat_among(&self, members: &OMap<String, Member>, name: &str) -> Option<&RosterMember> {
+        let ops = members.get(name).and_then(|m| m.ops.as_ref());
+        let heard = |r: &&RosterMember| ops.is_some_and(|ops| ops.contains_key(&r.pk));
+        let here = || {
+            self.seats_of
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter(|r| self.present(r))
+        };
+        here().rfind(heard).or_else(|| here().next())
     }
 
     fn agent_here(&self, name: &str) -> bool {
-        let who = self.members.get(name);
-        self.present(who) && !is_person(who.unwrap())
+        self.seat_here(name)
+            .is_some_and(|r| !r.owner && r.kind != Some(MemberKind::Human))
     }
 
-    fn rejoined(d: &Duty, who: &Member) -> bool {
-        d.at.is_some_and(|at| who.joined > at)
+    fn end_duty(&mut self) {
+        let holder = self.duty.as_ref().and_then(|d| d.pk.as_ref());
+        if holder.is_some_and(|pk| self.gone.contains_key(pk)) {
+            self.duty = None;
+        }
     }
 
-    fn holds(&self, d: &Duty) -> bool {
-        let who = self.members.get(&d.lead);
-        self.present(who) && !Self::rejoined(d, who.unwrap())
+    pub(crate) fn duty_seq(&self) -> i64 {
+        self.duty.as_ref().map_or(0, |d| d.since)
     }
 
-    fn held_when_sent(&self, d: &Duty, who: &Member) -> bool {
-        !self.present(Some(who))
-            || !Self::rejoined(d, who)
-            || self.step_at.is_some_and(|s| s < who.joined)
-    }
-
-    pub(crate) fn live_duty(&self) -> Option<&Duty> {
-        self.duty.as_ref().filter(|d| self.holds(d))
+    fn shown_duty(&self) -> Option<&Duty> {
+        self.duty.as_ref().filter(|d| {
+            let holder = d.pk.as_ref().and_then(|pk| self.record_of.get(pk));
+            holder.is_some_and(|r| r.active)
+        })
     }
 
     pub(crate) fn home_lead(&self) -> Option<String> {
-        lead_of(
-            &self.members,
-            self.lead.as_deref(),
-            &self.signed,
-            &self.gone,
-        )
+        self.home_lead_among(&self.members, self.lead.as_deref(), |_| true)
     }
 
-    pub(crate) fn duty_lead(&self, home: Option<String>) -> Option<String> {
-        self.live_duty().map(|d| d.lead.clone()).or(home)
+    fn home_lead_among(
+        &self,
+        members: &OMap<String, Member>,
+        by_role: Option<&str>,
+        counts: impl Fn(&RosterMember) -> bool,
+    ) -> Option<String> {
+        self.lead_seats
+            .iter()
+            .find(|r| {
+                self.signed_leads(&r.pk, &r.name, r.persona.as_ref())
+                    && self
+                        .seat_among(members, &r.name)
+                        .is_some_and(|x| x.pk == r.pk)
+                    && counts(r)
+            })
+            .map(|r| r.name.clone())
+            .or_else(|| {
+                by_role
+                    .filter(|l| !l.is_empty() && !self.signed.contains(*l))
+                    .filter(|l| self.seat_among(members, l).is_some_and(&counts))
+                    .map(str::to_owned)
+            })
     }
 
     pub(crate) fn lead_now(&self) -> Option<String> {
-        self.duty_lead(self.home_lead())
+        self.duty
+            .as_ref()
+            .map(|d| d.lead.clone())
+            .or_else(|| self.home_lead())
     }
 
     fn owner_here(&self) -> Option<String> {
@@ -1521,7 +1648,7 @@ impl Cursor {
     }
 
     fn stands_for(&self, name: &str) -> Option<String> {
-        if self.present(self.members.get(name)) {
+        if self.seat_here(name).is_some() {
             Some(name.to_owned())
         } else {
             self.owner_here()
@@ -1579,10 +1706,7 @@ impl Cursor {
         if let Some(o) = self.lead_owned.get(&m.seq) {
             return o.answer.is_none();
         }
-        match self.answered.get(&m.seq) {
-            None => true,
-            Some(by) => !by.iter().any(|n| answers_ask(members, m, n)),
-        }
+        self.answered.get(&m.seq).is_none_or(|by| by.is_empty())
     }
 
     pub(crate) fn still_open(&self, m: &Arc<Message>) -> bool {
@@ -1709,6 +1833,31 @@ impl Cursor {
         self.ask_lookup().room_at(seq)
     }
 
+    fn as_placed<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
+        let closed = m
+            .room
+            .as_ref()
+            .filter(|r| self.rooms.get(*r).is_some_and(|x| x.members.is_some()));
+        match (earlier_parent(m), closed) {
+            (Some(parent), Some(room)) if self.room_at(parent) != Some(room) => {
+                Cow::Owned(Message {
+                    re: None,
+                    ..m.clone()
+                })
+            }
+            _ => Cow::Borrowed(m),
+        }
+    }
+
+    fn in_thread<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
+        match (self.as_placed(m), earlier_parent(m)) {
+            (Cow::Owned(_), Some(p)) if matches!(self.place_at(p), Some(Place::Task { .. })) => {
+                Cow::Borrowed(m)
+            }
+            (placed, _) => placed,
+        }
+    }
+
     fn place_at(&self, seq: i64) -> Option<Place> {
         self.ask_lookup().place_at(seq).cloned()
     }
@@ -1773,6 +1922,7 @@ impl Cursor {
         }
         if is_ask(&m) {
             self.stepped_asks.push(m.clone());
+            self.ask_at.insert(m.seq, m.clone());
         }
         for r in m.re.iter().flatten() {
             if *r > m.seq {
@@ -1790,6 +1940,7 @@ impl Cursor {
             Some(m.seq),
             &self.owner_name,
         );
+        self.step_key = m.pk.clone().unwrap_or_default();
         if self.step_body(&m).is_err() {
             self.trust.insert(m.seq, Trust::Forged);
             self.rejected.insert(m.seq, "malformed message".to_owned());
@@ -1799,7 +1950,6 @@ impl Cursor {
     fn step_body(&mut self, m: &Arc<Message>) -> Step {
         self.head = self.head.max(m.seq);
         let at = m.rts.unwrap_or(m.ts);
-        self.step_at = Some(at);
         self.roll_timed(at);
         if self.doubled.contains(&m.seq) {
             self.refuse(m.seq, format!("two messages at #{}", m.seq));
@@ -1836,12 +1986,13 @@ impl Cursor {
                 return Ok(());
             }
         }
-        self.members
-            .get_mut(&m.from)
-            .unwrap()
+        let powers = self.powers_of(&pk);
+        let writer = self.members.get_mut(&m.from).unwrap();
+        writer
             .ops
             .get_or_insert_with(Default::default)
             .insert(pk.clone(), m.ops.unwrap_or(0));
+        empower(writer, powers);
         let first = self.sent.get(&m.id).copied().or_else(|| {
             if self.old.is_empty() {
                 None
@@ -1992,14 +2143,15 @@ impl Cursor {
             return Ok(());
         }
         if m.kind != "event" {
-            let parent = earlier_parent(m);
+            let placed = self.as_placed(m);
+            let parent = earlier_parent(&placed);
             let NewRoom { said, room } = room_of_new(
                 |p| self.place_at(p),
                 |p| self.room_at(p).cloned(),
                 &self.rooms,
                 &self.tasks,
                 &self.specs,
-                m,
+                &placed,
             );
             if let Some(shut) = shut_to(&self.rooms, &said, &m.from, &self.members) {
                 self.refuse(m.seq, shut.why(&said));
@@ -2010,7 +2162,7 @@ impl Cursor {
                 && !member_person
                 && !m.esc.unwrap_or(false)
                 && m.permission().is_none()
-                && Some(m.from.as_str()) != self.lead_now().as_deref()
+                && !self.leads(&self.members[&m.from])
             {
                 let parent_at = parent.and_then(|p| self.place_at(p));
                 let to_one = m.to.as_ref().filter(|t| t.len() == 1).map(|t| t[0].clone());
@@ -2170,7 +2322,12 @@ impl Cursor {
                     }
                 }
             }
-            let place = place_of_message(|p| self.place_at(p), &self.tasks, &self.members, m);
+            let place = place_of_message(
+                |p| self.place_at(p),
+                &self.tasks,
+                &self.members,
+                &self.in_thread(m),
+            );
             self.place_of.insert(m.seq, place.clone());
             if editable(m) {
                 self.chat_by.insert(m.seq, m.from.clone());
@@ -2243,7 +2400,7 @@ impl Cursor {
                     );
                 }
                 Some(d)
-                    if m.from == d
+                    if self.is_lead_now(&self.members[&m.from])
                         && m.permission().is_none()
                         && check.is_none()
                         && !to.is_empty()
@@ -2297,7 +2454,13 @@ impl Cursor {
             if let Some(handed) = self.lead_asks.get(&r).cloned() {
                 if settles
                     && handed.answer.is_none()
-                    && answers_lead_ask(&self.members, &handed, self.lead_now().as_deref(), &m.from)
+                    && answers_lead_ask(
+                        &self.members,
+                        &handed,
+                        self.is_lead_now(&self.members[&m.from])
+                            .then_some(m.from.as_str()),
+                        &m.from,
+                    )
                 {
                     self.lead_asks.insert(
                         r,
@@ -2332,9 +2495,9 @@ impl Cursor {
                     self.duty_note(said());
                 }
             }
-            let typed = self.typed_only(m, r);
+            let counts = !self.typed_only(m, r) && self.counts(r, &m.from);
             let set = self.answered.entry(r).or_default();
-            if !typed {
+            if counts {
                 set.insert(m.from.clone());
             }
             for id in self.holds_of.get(&r).cloned().unwrap_or_default() {
@@ -2351,7 +2514,7 @@ impl Cursor {
         }
 
         if m.kind != "event" {
-            let parent = earlier_parent(m);
+            let parent = earlier_parent(&self.in_thread(m));
             let root = match parent {
                 None => m.seq,
                 Some(p) => self.ask_lookup().top_of(p),
@@ -2361,7 +2524,14 @@ impl Cursor {
             if member_person {
                 self.ask_heads.insert(
                     m.seq,
-                    ask_head_of(m.seq, &m.from, &m.body, at, self.room_of.get(&m.seq)),
+                    ask_head_of(
+                        m.seq,
+                        &m.from,
+                        &self.step_key,
+                        &m.body,
+                        at,
+                        self.room_of.get(&m.seq),
+                    ),
                 );
             }
             let people = self.thread_people.entry(root).or_default();
@@ -2596,8 +2766,7 @@ impl Cursor {
                     self.duty_left.delete(&name);
                 }
             } else {
-                let target = self.members.get(&name);
-                if !self.present(target) || is_person(target.unwrap()) {
+                if !self.agent_here(&name) {
                     self.reject(seq, format!("{name} isn't an agent here"));
                 } else {
                     self.standbys.insert(
@@ -2612,11 +2781,17 @@ impl Cursor {
             return Ok(());
         }
         if op == "lead.duty" {
-            let current = self.live_duty().map_or(0, |d| d.since);
-            let on_duty = self.lead_now();
             let home = self.home_lead();
+            let current = self.duty_seq();
+            let on_duty = self
+                .duty
+                .as_ref()
+                .map(|d| d.lead.clone())
+                .or_else(|| home.clone());
             let to = jsv(ev.get("to"));
+            let next = self.seat_here(&to).map(|r| r.pk.clone());
             let member = &self.members[&m.from];
+            let hands = self.is_lead_now(member);
             let member_owner = member.owner;
             let trusted = self.trusted(m.pk.as_deref().unwrap_or(""), member);
             if ev.i64("from") != Some(current) {
@@ -2631,20 +2806,19 @@ impl Cursor {
                         }
                     ),
                 );
-            } else if Some(m.from.as_str()) != on_duty.as_deref() && !member_owner && !trusted {
+            } else if !hands && !member_owner && !trusted {
                 self.reject(
                     seq,
                     "only the lead on duty, the owner or a person the owner trusts hands the lead over".to_owned(),
                 );
             } else if Some(to.as_str()) != home.as_deref() && !self.standbys.contains_key(&to) {
                 self.reject(seq, format!("{to} isn't an approved standby lead"));
-            } else if !self.present(self.members.get(&to)) {
+            } else if next.is_none() {
                 self.reject(seq, format!("{to} isn't here"));
             } else if Some(to.as_str()) == on_duty.as_deref() {
                 self.reject(seq, format!("{to} is already the lead on duty"));
             } else {
-                let handing = Some(m.from.as_str()) == on_duty.as_deref()
-                    && m.ops.unwrap_or(0) >= HANDOVER_CHECKPOINT_OPS;
+                let handing = hands && m.ops.unwrap_or(0) >= HANDOVER_CHECKPOINT_OPS;
                 let checkpoint = ev.text("checkpoint")?;
                 let owed = if handing {
                     let open: Vec<i64> = self
@@ -2666,6 +2840,7 @@ impl Cursor {
                         since: seq,
                         by: m.from.clone(),
                         at: Some(at),
+                        pk: next,
                     });
                     if let Some(d) = on_duty {
                         self.duty_left.insert(d, seq);
@@ -2734,15 +2909,16 @@ impl Cursor {
                 )),
                 Some(ask) => {
                     let lead = self.leads_name(&m.from);
+                    let judge = self.judges(ask, &self.members[&m.from]);
                     let sev = spec_event(op, ask, &ev);
                     fold_spec(
                         &mut self.specs,
                         &self.ask_heads,
-                        &self.members,
                         seq,
                         &m.from,
                         &sev,
                         at,
+                        judge,
                         lead,
                     )
                 }
@@ -2877,6 +3053,9 @@ impl Cursor {
         }
         let mark_was = self.members[&m.from].reset.clone();
         self.apply_event(m, ev, at)?;
+        if op == "member.gone" {
+            self.end_duty();
+        }
         if op == "lease.take" || op == "lease.free" {
             self.roll_line(at);
         }
@@ -3057,7 +3236,8 @@ impl Cursor {
             ask_heads: self.ask_heads.clone(),
             specs: self.specs.clone(),
             specs_only: self.specs_only,
-            duty: self.live_duty().cloned(),
+            duty: self.shown_duty().cloned(),
+            duty_seq: self.duty_seq(),
             checkpoint: self.checkpoint.clone(),
             off_duty: kept_off_duty(&self.duty_left, &self.duty_notes),
             standbys: self.standbys.clone(),
@@ -3067,7 +3247,7 @@ impl Cursor {
             checks: self.checks.clone(),
             thread_of: self.thread_of.clone(),
             thread_people: self.thread_people.clone(),
-            lead: self.duty_lead(the_lead),
+            lead: self.shown_duty().map(|d| d.lead.clone()).or(the_lead),
             rooms: self.rooms.clone(),
             secret: self.secret.clone(),
             room_of: self.room_of.clone(),
@@ -3110,11 +3290,11 @@ impl Cursor {
         v.lead = drain_role_floors(&mut v.role_floors, &mut v.members, lead, None);
         for member in v.members.values_mut() {
             member.scopes = v.scopes_by_key.get(&member.pk).cloned().unwrap_or_default();
-            if !member.owner && self.gone.contains_key(&member.pk) {
-                member.active = false;
-            }
+            member.active = self.listed.contains(&member.name)
+                && (member.owner || !self.gone.contains_key(&member.pk));
+            empower(member, self.powers_of(&member.pk));
         }
-        let the_lead = lead_of(&v.members, v.lead.as_deref(), &self.signed, &self.gone);
+        let the_lead = self.home_lead_among(&v.members, v.lead.as_deref(), |seat| seat.active);
         for m in v.members.values_mut() {
             if !self.signed.contains(&m.name) {
                 let leads = Some(m.name.as_str()) == the_lead.as_deref();
@@ -3478,6 +3658,12 @@ impl Cursor {
                     .collect(),
             ),
             persona_leads: Some(
+                self.members
+                    .values()
+                    .filter_map(|m| Some((m.name.clone(), *self.persona_lead.get(&m.pk)?)))
+                    .collect(),
+            ),
+            lead_keys: Some(
                 self.persona_lead
                     .iter()
                     .map(|(k, v)| (k.clone(), *v))
