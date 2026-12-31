@@ -307,7 +307,9 @@ extension AppModel {
 
     func markRead(_ spot: Spot) {
         keptUnread.remove(spot.id)
-        guard let room = rooms[spot.code], let top = room.placeView(spot.place)?.lastSeq else { return }
+        guard let place = rooms[spot.code]?.placeView(spot.place) else { return }
+        if place.late == true { readLate(spot) }
+        let top = place.lastSeq
         if spot.general {
             guard top > (seen[spot.code] ?? 0) else { return }
             seen[spot.code] = top
@@ -316,6 +318,18 @@ extension AppModel {
             guard top > (placeSeen[spot.id] ?? 0) else { return }
             placeSeen[spot.id] = top
             UserDefaults.standard.set(placeSeen, forKey: "placeSeen")
+        }
+    }
+
+    private func readLate(_ spot: Spot) {
+        guard let at = rooms[spot.code]?.places.firstIndex(where: { $0.key == spot.place }) else { return }
+        rooms[spot.code]?.places[at].late = false
+        Task {
+            do {
+                try await engine.ask(["op": "read", "code": spot.code, "place": spot.place])
+            } catch {
+                Trouble.note("read \(spot.place)", error)
+            }
         }
     }
 

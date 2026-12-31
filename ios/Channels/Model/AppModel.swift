@@ -114,7 +114,9 @@ final class AppModel {
     }
 
     func fresh(_ room: RoomView, _ key: String) -> Bool {
-        guard let place = room.placeView(key), let last = place.last, !last.mine else { return false }
+        guard let place = room.placeView(key) else { return false }
+        if place.late == true { return true }
+        guard let last = place.last, !last.mine else { return false }
         let mark = key == "main" ? (seen[room.code] ?? 0) : (placeSeen["\(room.code)|\(key)"] ?? 0)
         return place.lastSeq > mark
     }

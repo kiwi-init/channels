@@ -140,6 +140,9 @@ struct ConversationScreen: View {
                     }
                 }
                 .onChange(of: room.placeView(spot.place)?.lastSeq) { _, _ in seen() }
+                .onChange(of: room.placeView(spot.place)?.late) { _, late in
+                    if late == true { seen() }
+                }
             } else {
                 Centered(title: "This channel is gone", detail: spoken("Its owner closed it, or this phone was removed from it."))
             }

@@ -234,6 +234,7 @@ data class PlaceView(
     val task: Int? = null,
     val lastSeq: Int = 0,
     val last: MessageView? = null,
+    val late: Boolean = false,
     val membersOnly: Boolean = false,
     val to: Aim? = null,
     val shut: Shut? = null,

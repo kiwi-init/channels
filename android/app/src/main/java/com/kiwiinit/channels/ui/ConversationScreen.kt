@@ -165,8 +165,8 @@ fun ConversationScreen(
         }
         return
     }
-    val lastSeq = room.placeView(spot.place)?.lastSeq
-    LaunchedEffect(spot, lastSeq, resumed) {
+    val place = room.placeView(spot.place)
+    LaunchedEffect(spot, place?.lastSeq, place?.late, resumed) {
         if (resumed.isAtLeast(Lifecycle.State.RESUMED)) model.markRead(spot)
     }
 

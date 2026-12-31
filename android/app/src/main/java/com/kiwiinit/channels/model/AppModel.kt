@@ -348,6 +348,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     fun fresh(room: RoomView, key: String): Boolean {
         val place = room.placeView(key) ?: return false
+        if (place.late) return true
         val last = place.last ?: return false
         if ("${room.code}|$key" in heldUnread) return true
         if (last.mine) return false
@@ -919,7 +920,9 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     fun markRead(spot: Spot) {
         if (heldUnread.remove(spot.id)) saveHeldUnread()
         val room = rooms[spot.code] ?: return
-        val top = room.placeView(spot.place)?.lastSeq ?: return
+        val place = room.placeView(spot.place) ?: return
+        if (place.late) readLate(spot, room)
+        val top = place.lastSeq
         if (spot.general) {
             if (top <= (seen[spot.code] ?: 0)) return
             seen[spot.code] = top
@@ -928,6 +931,23 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
             if (top <= (placeSeen[spot.id] ?: 0)) return
             placeSeen[spot.id] = top
             saveCounts("placeSeen", placeSeen)
+        }
+    }
+
+    private fun readLate(spot: Spot, room: RoomView) {
+        rooms[spot.code] = room.copy(places = room.places.map { if (it.key == spot.place) it.copy(late = false) else it })
+        scope.launch {
+            try {
+                ask(
+                    buildJsonObject {
+                        put("op", "read")
+                        put("code", spot.code)
+                        put("place", spot.place)
+                    },
+                )
+            } catch (e: EngineException) {
+                // The engine still holds these as unread, so its next view shows the dot again.
+            }
         }
     }
 
