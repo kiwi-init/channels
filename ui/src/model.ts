@@ -448,6 +448,7 @@ export interface Message {
   text: Words
   block?: string
   membersOnly?: true
+  apart?: true
   where: Where
   to?: readonly string[]
   said?: Said

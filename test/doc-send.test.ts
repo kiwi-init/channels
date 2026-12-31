@@ -8,10 +8,11 @@ import { attachToBlock, blocksOf, markPosted, newBlock } from "@kiwi/core/doc/bl
 import type { ThreadDoc } from "@kiwi/core/doc/thread-doc.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
+import { fold, rosterOf } from "@kiwi/core/state.ts";
 import * as Y from "yjs";
 import { docsDir, saveIdentity, updateConfig } from "../src/config.ts";
 import { startRelay } from "../src/relay/bun.ts";
-import { addressed } from "../src/agent/docs.ts";
+import { addressed, readDoc } from "../src/agent/docs.ts";
 import { joinAgent, kiwiCmd, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 
 setDefaultTimeout(60_000);
@@ -89,6 +90,36 @@ describe("kiwi send and reply write their line into the shared doc (T1353)", () 
         .map((b) => b.id);
     while (inDoc().length < 2 && Date.now() < deadline) await Bun.sleep(50);
     expect(inDoc().sort()).toEqual([sent.block!.id, replied.block!.id].sort());
+  });
+});
+
+describe("a message for a room with its own members stays out of its task's shared doc", () => {
+  test("a send and a reply there reach the room, and a reader of the task outside it finds neither in the doc", async () => {
+    const room = await owner.ownerCh.makeRoom("hut", [{ name: "dev", pk: devId.pk, xpk: devId.xpk! }]);
+    const task = await owner.ownerCh.send("added a task", { kind: "event", ev: { op: "task.add", title: "paint the fence" } });
+    const shared = await owner.ownerCh.threadDoc(`task:${task}`);
+    await shared.whenSynced();
+
+    expect(await cli("send", "--to", `T${task}`, "FENCE open")).toMatchObject({ code: 0 });
+    const sending = await cli("send", "--to", "#hut", "--re", String(task), "HUT first");
+    expect(sending).toMatchObject({ code: 0 });
+    expect(sending.out).not.toContain("into its shared doc");
+    const first = await message((m) => m.body.includes("HUT first"));
+    expect(await cli("reply", String(first.seq), "HUT second")).toMatchObject({ code: 0 });
+    const second = await message((m) => m.body.includes("HUT second"));
+    const now = fold((await owner.ownerCh.history(0)).messages, rosterOf(await owner.ownerCh.members()));
+    expect([first, second].map((m) => ({ room: now.roomOf.get(m.seq), place: now.placeOf.get(m.seq), block: m.block }))).toEqual(
+      [first, second].map(() => ({ room, place: { kind: "task", task }, block: undefined })),
+    );
+
+    const outside = await joinAgent(owner, "guest", await pairComputer(owner.person));
+    const at = { key: `task:${task}`, th: shared.th };
+    const read = async () => readDoc(outside.ch, second.seq, at);
+    const deadline = Date.now() + 8_000;
+    let seen = await read();
+    while (!seen.includes("FENCE open") && Date.now() < deadline) seen = await read();
+    expect(seen).toContain("FENCE open");
+    expect(seen).not.toContain("HUT");
   });
 });
 
