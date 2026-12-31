@@ -600,6 +600,22 @@ pub(super) fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
         .collect()
 }
 
+/// The rooms of the channels here and of those set aside, or None when one can't be read.
+pub(super) fn rooms_kept(home: &Path) -> Option<BTreeSet<String>> {
+    let mut rooms = rooms_here(home)?;
+    let cfg = crate::hooks::config::load(home).ok()?;
+    match cfg.get("aside") {
+        None | Some(Value::Null) => {}
+        Some(aside) => {
+            for ch in aside.as_object()?.values() {
+                let room = ch.get("roomId")?.as_str()?;
+                rooms.insert((!room.is_empty()).then(|| room.to_string())?);
+            }
+        }
+    }
+    Some(rooms)
+}
+
 pub(super) fn seat_here(home: &Path, room: &str) -> bool {
     match std::fs::read_dir(crate::session::people::identity_dir(home, room)) {
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,

@@ -806,6 +806,13 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        match store.drop_left_members(home) {
+            Ok(0) => {}
+            Ok(n) => log(format!(
+                "deleted the saved members of {n} channels left before"
+            )),
+            Err(e) => log(format!("the saved members of channels left before: {e}")),
+        }
         store.keep_cleaning(home, std::time::Duration::ZERO);
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
