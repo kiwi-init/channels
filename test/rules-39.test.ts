@@ -16,6 +16,7 @@ interface Case {
   joined?: Record<string, number>;
   personaBefore?: Record<string, { seq: number; persona: Roster[number]["persona"] | null }>;
   decidedBefore?: Record<string, { seq: number; on: boolean }>;
+  home?: string | null;
   approved?: string;
   open?: number[];
   asked?: number[];
@@ -54,6 +55,7 @@ function baseAt(c: Case, seq: number): FoldBase {
 
 const checked = (c: Case, s: ChannelState) => {
   expect({ refused: refusedIn(s), lead: s.lead }).toEqual({ refused: c.refused, lead: c.lead });
+  if (c.home !== undefined) expect(s.homeLead).toBe(c.home);
   if (c.approved) expect(s.specs.get(1)?.approved?.by).toBe(c.approved);
   if (c.open) expect(s.openAsks.map((m) => m.seq)).toEqual(c.open);
   if (c.asked) expect(s.checkpointAsks.map((a) => a.seq)).toEqual(c.asked);
@@ -138,6 +140,15 @@ describe("a state that the rules 38 core saved goes on under rules 39", () => {
   test("a decision on a spec it saved counts (#3751)", () => {
     const { on, whole } = goesOn("a decision on a spec saved before the rules knew its words");
     for (const s of [on, whole]) expect([refusedIn(s), s.specs.get(1)?.result?.verdict]).toEqual([[], "accepted"]);
+  });
+
+  test("a decision older than the words of a saved spec counts as it did, because the state doesn't say since when they stand", () => {
+    const c = cases.find((x) => x.name === "accepted, and the words changed meanwhile")!;
+    const base = { ...baseAt(c, 4), rules: 38 };
+    for (const spec of base.specs ?? []) delete spec.wordsAt;
+    const rest = c.messages.filter((m) => m.seq > 4);
+    const s = fold(rest, c.roster, now, null, null, base);
+    expect([refusedIn(s), s.specs.get(1)?.result?.verdict]).toEqual([[], "accepted"]);
   });
 });
 

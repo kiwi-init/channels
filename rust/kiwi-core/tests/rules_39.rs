@@ -83,6 +83,9 @@ impl Case {
             let asked: Vec<i64> = s.checkpoint_asks.iter().map(|a| a.seq).collect();
             assert_eq!(json!(asked), self.json["asked"], "{name}");
         }
+        if self.json.get("home").is_some() {
+            assert_eq!(json!(s.home_lead), self.json["home"], "{name}");
+        }
         if self.json["checks"].is_array() {
             let checks: Vec<Value> = s
                 .checks
@@ -258,6 +261,24 @@ fn a_decision_on_a_spec_saved_by_rules_38_counts() {
         assert!(refused_in(s).is_empty());
         assert_eq!(json!(s.specs[&1].result)["verdict"], "accepted");
     }
+}
+
+#[test]
+fn a_decision_older_than_the_words_of_a_saved_spec_counts_as_it_did() {
+    let (now, cases) = cases();
+    let c = cases
+        .iter()
+        .find(|c| c.name == "accepted, and the words changed meanwhile")
+        .unwrap();
+    let mut base = saved(&c.upto(4), &c.roster(), now);
+    base.rules = Some(38);
+    for spec in base.specs.iter_mut().flatten() {
+        spec.words_at = None;
+    }
+    let rest: Vec<Message> = c.messages.iter().filter(|m| m.seq > 4).cloned().collect();
+    let s = fold_with_base(&rest, &c.roster(), now, None, None, Some(&base), None);
+    assert!(refused_in(&s).is_empty());
+    assert!(s.specs[&1].result.is_some());
 }
 
 #[test]
