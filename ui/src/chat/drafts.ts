@@ -414,6 +414,8 @@ function keepsReply(key: string, to: Target | null): void {
 
 export const replyBack = (key: string): number | undefined => returned.get(key)?.replyTo
 
+export const returnedIn = (key: string): Returned | undefined => returned.get(key)
+
 export function takeReturned(key: string): Returned | undefined {
   const message = returned.get(key)
   if (!message) return undefined

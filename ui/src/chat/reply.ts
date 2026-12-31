@@ -1,8 +1,9 @@
 import { createContext, useContext, useMemo } from "react"
 
-import { chooseReply, useReplyIn } from "~/chat/drafts"
+import { chooseReply, returnedIn, useReplyIn } from "~/chat/drafts"
 import { motionOk } from "~/kit/motion"
-import type { Message, Where } from "~/model"
+import { localSeq } from "~/live/lead-turns"
+import type { Actions, Message, Where } from "~/model"
 import { sameWhere } from "~/nav"
 
 export type Target = Pick<Message, "seq" | "local"> & { from?: string }
@@ -33,6 +34,14 @@ export function replyByNumber(messages: readonly Message[], seq: number, where: 
   const at = resolved(messages, seq, where)
   return at.state === "elsewhere" ? null : replyTo(at.state === "here" ? at.m : { seq })
 }
+
+export function savedReply(key: string): Quoting | null {
+  const { replyTo: seq, replyId: id, replyFrom: from } = returnedIn(key) ?? {}
+  if (seq !== undefined) return replyTo({ seq, ...(from === undefined ? {} : { from }) })
+  return id === undefined || from === undefined ? null : replyTo({ seq: localSeq({ id, from }), from, local: { id, copy: { state: "waiting" } } })
+}
+
+export const numberNow = (code: string, { seq, from, local }: Target, numberOf: Actions["numberOf"]): number => (local && from !== undefined ? (numberOf?.(code, { id: local.id, from }) ?? seq) : seq)
 
 const met = new WeakSet<object>()
 

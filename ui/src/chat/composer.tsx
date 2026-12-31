@@ -10,7 +10,7 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
-import { justChosen, preview, replyTo as replyingTo, resolved, useReplying } from "~/chat/reply"
+import { justChosen, numberNow, preview, resolved, savedReply, useReplying } from "~/chat/reply"
 import { attached, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
@@ -55,7 +55,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
-  const target = useMemo(() => replyTo && resolved(channel.messages, replyTo.seq, where), [channel.messages, replyTo, where])
+  const target = useMemo(() => replyTo && resolved(channel.messages, numberNow(channel.code, replyTo, actions.numberOf), where), [channel.code, channel.messages, replyTo, where, actions.numberOf])
   const answering = target?.state === "here" ? target.m : undefined
   const excerpt = target?.state === "deleted" || target?.state === "elsewhere" ? null : (quoting?.excerpt ?? null)
   const author = answering?.from ?? (target?.state === "elsewhere" ? undefined : replyTo?.from)
@@ -93,11 +93,11 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setFilesNow(attached.get(key) ?? [])
     if (got) area.current?.focus()
   }, [back, key, moved])
-  const missing = saved === undefined ? undefined : channel.messages.find((m) => m.seq === saved)
   const showReply = useEffectEvent(() => {
-    if (missing && replyBack(key) === missing.seq) replying?.set(replyingTo(missing))
+    const chosen = quoting ? null : savedReply(key)
+    if (chosen) replying?.set(chosen)
   })
-  useEffect(() => showReply(), [back, key, missing])
+  useEffect(() => showReply(), [back, key])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
