@@ -212,6 +212,7 @@ const ROUND = ["Spec", "Work", "Conversation", "Board"] as const satisfies reado
 const eachPlace = <T>(of: (v: PlaceName) => T): Record<PlaceName, T> => ({ Conversation: of("Conversation"), Board: of("Board"), Spec: of("Spec"), Work: of("Work") });
 const VIEWS = eachPlace((v) => PLACES[v].button);
 const ANY = { text: "", times: 1 };
+const LAST = "the last line of the soak";
 const tab = (page: Page, place: PlaceName, marker: Marker) => openTimed(page, PLACES[place], marker);
 
 async function work(cdp: CDPSession): Promise<Record<string, number>> {
@@ -604,6 +605,18 @@ try {
     if (minute === 1 || minute % 5 === 0 || Date.now() >= soakEnd) log(`census at soak minute ${minute}`, JSON.stringify(await census(page)));
   }
   await posting;
+  if (soakSent) {
+    await as(LEAD, ["send", LAST]);
+    soakSent++;
+    await page
+      .locator(PLACES.Conversation.shows)
+      .filter({ hasText: LAST })
+      .first()
+      .waitFor({ timeout: 30000 })
+      .catch((cause: unknown) => {
+        throw new Error(`the page never showed "${LAST}", so what it did in the soak counts for nothing`, { cause });
+      });
+  }
   const built = await page.evaluate(() => (window as unknown as { __builds: number }).__builds);
   if (soakSent && !built) throw new Error("the open channel was never built again in the soak: the counter found no component with a member and a view");
   await cdp.send("HeapProfiler.collectGarbage");
@@ -633,7 +646,7 @@ try {
   const last = soakHeap.at(-1);
   report.soak = {
     messagesSent: soakSent,
-    channelBuildsPerMessage: soakSent ? Math.round((built / soakSent) * 100) / 100 : null,
+    channelBuildsPerMessage: soakSent ? built / soakSent : null,
     longTasks: soak.longTasks,
     longMs: soak.longMs,
     worstMs: soak.worstMs,

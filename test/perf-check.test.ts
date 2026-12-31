@@ -158,6 +158,10 @@ test("an open channel built again too often per message fails the nightly run, a
   expect(nightly.code).toBe(1);
   expect(nightly.out).toContain("times the open channel is built again per message: 3.2, over its gate 2.5");
   expect(check([run(50, 9)], "--nightly").code).toBe(0);
+  const barely = check([run(50, 8, 1, true, {}, { total: 500, inPage: 425 }, 2.504)], "--nightly");
+  expect(barely.code).toBe(1);
+  expect(barely.out).toContain("times the open channel is built again per message: 2.504, over its gate 2.5");
+  expect(check([run(50, 8, 1, true, {}, { total: 500, inPage: 425 }, 2.5)], "--nightly").code).toBe(0);
 });
 
 test("every workflow step that pipes perf-check runs under pipefail, so an over-gate median fails it", () => {
