@@ -49,6 +49,14 @@ impl Door {
         }
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn asked_long_ago(&self) {
+        let mut wants = self.wants();
+        wants
+            .values_mut()
+            .for_each(|want| want.until = Instant::now());
+    }
+
     pub(crate) fn wanted(&self) -> HashSet<Name> {
         let mut wants = self.wants();
         wants.retain(|_, want| want.lasts());

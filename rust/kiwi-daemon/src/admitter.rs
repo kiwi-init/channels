@@ -35,6 +35,8 @@ static WATCHES: LazyLock<Mutex<BTreeMap<String, Watch>>> =
 pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
     let now = crate::store::now_ms();
     let key = format!("{relay} {room}");
+    #[cfg(all(test, unix))]
+    WATCHED.lock().unwrap().push(key.clone());
     let mut w = WATCHES.lock().unwrap();
     match w.get_mut(&key) {
         Some(x) if x.owner == owner => {
@@ -56,12 +58,14 @@ pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn is_watched(relay: &str, room: &str) -> bool {
-    WATCHES
-        .lock()
-        .unwrap()
-        .contains_key(&format!("{relay} {room}"))
+#[cfg(all(test, unix))]
+static WATCHED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Mutex::default);
+
+#[cfg(all(test, unix))]
+pub(crate) fn times_watched(relay: &str, room: &str) -> usize {
+    let key = format!("{relay} {room}");
+    let watched = WATCHED.lock().unwrap();
+    watched.iter().filter(|k| **k == key).count()
 }
 
 /// The room an `admit` verb names (readAdmitRoom): an http(s) relay, a 32-hex room and a

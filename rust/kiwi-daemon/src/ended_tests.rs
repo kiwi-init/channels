@@ -224,10 +224,11 @@ async fn a_join_request_is_seen_through_the_only_seat() {
     let d = here.daemon().await;
     comes_to(&d, &["ash"]).await;
     is_open(&d, "ash").await;
-    let watched = || crate::admitter::is_watched(here.relay.url(), ROOM);
-    until("the start's own look to end", || !watched()).await;
+    let looks = || crate::admitter::times_watched(here.relay.url(), ROOM);
+    until("the looks of the start", || looks() >= 2).await;
+    let before = looks();
     here.relay.say_request();
-    until("the look at the request", watched).await;
+    until("the look at the request", || looks() > before).await;
     end(d).await;
 }
 
@@ -238,12 +239,13 @@ async fn a_join_request_made_while_the_only_seat_is_removed_is_seen_by_the_next_
     let d = here.daemon().await;
     comes_to(&d, &["ash"]).await;
     is_open(&d, "ash").await;
-    let watched = || crate::admitter::is_watched(here.relay.url(), ROOM);
-    until("the start's own look to end", || !watched()).await;
+    let looks = || crate::admitter::times_watched(here.relay.url(), ROOM);
+    until("the looks of the start", || looks() >= 2).await;
+    let before = looks();
     here.relay.remove("ash");
     until("the seat to be gone", || link(&d, "ash") == "gone").await;
     here.relay.say_request();
-    until("the look at the request", watched).await;
+    until("the look at the request", || looks() > before).await;
     is_open(&d, "kit").await;
     end(d).await;
 }
@@ -254,6 +256,22 @@ async fn a_relay_that_is_away_closes_nothing_and_the_channel_is_read_once_it_is_
     here.relay.set_away(true);
     let d = here.daemon().await;
     stays(&d, &["kit", "wren"]).await;
+    here.relay.set_away(false);
+    comes_to(&d, &["kit"]).await;
+    end(d).await;
+}
+
+#[tokio::test]
+async fn a_reading_that_failed_is_tried_again() {
+    let here = Here::with(&["kit", "wren"], &["wren"]).await;
+    let d = here.daemon().await;
+    is_open(&d, "kit").await;
+    is_open(&d, "wren").await;
+    here.relay.set_away(true);
+    stays(&d, &["kit", "wren"]).await;
+    assert!(!d.shared.seats_asked.lock().unwrap().is_empty());
+    let [kit, wren] = ["kit", "wren"].map(|name| d.shared.session("main", name).unwrap());
+    drop((kit.lock().await, wren.lock().await));
     here.relay.set_away(false);
     comes_to(&d, &["kit"]).await;
     end(d).await;
@@ -383,7 +401,10 @@ async fn a_listener_on_the_socket_keeps_the_seat_and_opens_a_closed_one() {
     let mut wren = Client::new(here.home.path()).await;
     assert_eq!(wren.call("listen", listen("wren")).await["ok"], true);
     comes_to(&d, &["kit", "wren"]).await;
+    d.shared.door.asked_long_ago();
+    let seat = d.shared.agent("main", "wren").unwrap();
     stays(&d, &["kit", "wren"]).await;
+    assert!(!*seat.done.borrow());
     let mut fern = Client::new(here.home.path()).await;
     assert_eq!(fern.call("listen", listen("fern")).await["ok"], true);
     assert_eq!(open(&d), ["fern", "kit", "wren"]);
