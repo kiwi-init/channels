@@ -4843,7 +4843,6 @@ button.v2-step-line:hover,
 }
 
 .v2 .task-box {
-  border: 0;
   background: var(--hover-grey);
 }
 
