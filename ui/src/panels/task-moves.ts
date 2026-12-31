@@ -3,14 +3,13 @@ import { whereLabel } from "~/chat/search-hits"
 import { ANYONE } from "@kiwi/channel/task-actions.ts"
 import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
 import { t } from "~/i18n/i18n"
-import { keepsApart } from "~/live/aside"
 import type { Channel, TaskEvent } from "~/model"
 import { nickname } from "~/names"
 
 export const someone = (channel: Channel, name: string): string => (name === channel.you ? t("panels.moves.you") : nickname(channel, name))
 
 function mentioned(channel: Channel, e: TaskEvent): string {
-  if (!e.where || (keepsApart() && e.where.kind === "room" && e.where.room === GENERAL_ROOM)) return t("panels.moves.mention")
+  if (!e.where || (e.where.kind === "room" && e.where.room === GENERAL_ROOM)) return t("panels.moves.mention")
   const label = whereLabel(channel, e.where)
   if (label.startsWith("@ ")) return t("panels.moves.mention.dm", { name: label.slice(2) })
   return t("panels.moves.mention.in", { where: label.replace(/^# /, "#") })

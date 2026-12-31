@@ -4,7 +4,7 @@ import { setAccessibilityOption, useAccessibilityOption } from "@kiwi/app/access
 import { setAppearance, setTextFont, setTextSize, useAppearance, useTextFont, useTextSize, type TextSize } from "@kiwi/app/theme.ts"
 import type { CustomTheme, Prefs } from "~/model"
 import { cleanCodes, cleanFolders } from "~/shell/rail-items"
-import { cleanThemes, deletedTheme, movedDark, savedTheme, type ThemePrefs } from "~/theme/themes"
+import { cleanThemes, deletedTheme, movedDark, savedTheme } from "~/theme/themes"
 
 type Own = Pick<Prefs, "muted" | "darkTheme" | "lightTheme" | "customThemes" | "folders" | "tabOrder">
 
@@ -72,10 +72,9 @@ function writeOwn(next: Own): void {
 
 export const ownPrefs = (): Own => readOwn()
 
-export function storedThemePrefs(): ThemePrefs {
+export function storedMode(): Prefs["theme"] {
   const mode = document.documentElement.dataset.theme
-  const { darkTheme, lightTheme, customThemes } = readOwn()
-  return { theme: mode === "dark" || mode === "light" ? mode : "system", darkTheme, lightTheme, customThemes }
+  return mode === "dark" || mode === "light" ? mode : "system"
 }
 
 export function usePrefs(): Prefs {

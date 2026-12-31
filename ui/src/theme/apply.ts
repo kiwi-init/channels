@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react"
 
-import { TOKENS, type ColorTheme, type Colors } from "~/theme/derive"
-import { activeTheme, isBuiltin, type ThemePrefs } from "~/theme/themes"
+import type { ColorTheme } from "~/theme/derive"
 
 let preview: ColorTheme | null = null
 const listeners = new Set<() => void>()
@@ -30,20 +29,3 @@ export const useSystemDark = (): boolean =>
     m.addEventListener("change", l)
     return () => m.removeEventListener("change", l)
   }, systemDark)
-
-export function applyTheme(colors: Colors | null): void {
-  const style = document.documentElement.style
-  for (const t of TOKENS) {
-    if (colors) style.setProperty(`--${t}`, colors[t])
-    else style.removeProperty(`--${t}`)
-  }
-}
-
-export const colorsOf = (t: ColorTheme): Colors | null => (isBuiltin(t) ? null : t.colors)
-
-export function bootTheme(p: ThemePrefs): void {
-  const root = document.documentElement
-  if (p.theme === "system") delete root.dataset.theme
-  else root.dataset.theme = p.theme
-  applyTheme(colorsOf(activeTheme(p, systemDark())))
-}

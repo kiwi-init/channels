@@ -1,4 +1,4 @@
-import { Fragment, lazy, memo, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
+import { Fragment, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
 
 import { useLanguage } from "~/i18n/i18n"
 import { watchScrollbar } from "~/kit/scrollbar"
@@ -14,12 +14,9 @@ import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
 import "~/styles/palette.css"
 import { useLimitHit } from "~/usage/store"
-import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
-import { loadRex, useRex } from "~/theme/rex"
-import { activeTheme, wantsRex } from "~/theme/themes"
-import { closeFocused } from "~/panes/store"
+import { showMode } from "~/theme/mode"
 import { closeTopLayer } from "~/v2/dismiss"
-import { PALETTE_TOGGLE, V2_PALETTE, v2Wanted } from "~/v2/flag"
+import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/palette-call"
 import { useSaveOnLeave } from "~/v2/kept-words"
 import { useOnePlace } from "~/v2/one-place"
 import { useNoMatch } from "~/start/no-match"
@@ -28,7 +25,6 @@ const FirstRun = later(() => import("~/start/first-run").then((m) => m.FirstRun)
 const EnrollDialog = later(() => import("~/settings/enroll").then((m) => m.EnrollDialog))
 const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRoomDialog))
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
-const Classic = lazy(() => import("~/shell/classic").then((m) => ({ default: m.Classic })))
 const V2Shell = later(() => import("~/v2/shell").then((m) => m.V2Shell))
 const Blueprint = later(() => import("~/kit/blueprint").then((m) => m.Blueprint))
 const LimitDialog = later(() => import("~/usage/limit").then((m) => m.LimitDialog))
@@ -62,9 +58,8 @@ function useListed(channels: App["channels"], nav: Nav, go: (go: Go) => void): {
 }
 
 function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
-  const [v2] = useState(v2Wanted)
   const { nav: at, go: goTo } = useListed(app.channels, all, goAny)
-  const { nav, go } = useOnePlace(v2, app.channel, at, useSaveOnLeave(v2, at, goTo))
+  const { nav, go } = useOnePlace(app.channel, at, useSaveOnLeave(at, goTo))
   const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()
   const ctx = useMemo(() => ({ app, nav, go, toast }), [app, nav, go, toast])
@@ -74,12 +69,8 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
   }, [app])
   const now = useCallback(() => latest.current, [])
   const act = useMemo(() => ({ actions: app.actions, go, toast, now }), [app.actions, go, toast, now])
-  const togglePalette = useCallback(
-    () => (v2 ? window.dispatchEvent(new CustomEvent(V2_PALETTE, { detail: PALETTE_TOGGLE })) : go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" })),
-    [v2, go, nav.dialog]
-  )
-  usePaletteKey(togglePalette)
-  const sheet = !!nav.modal || (v2 && nav.page === "settings")
+  usePaletteKey()
+  const sheet = !!nav.modal || nav.page === "settings"
   const blueprint = useBlueprint()
   useLayoutEffect(watchScrollbar, [])
   useEffect(() => {
@@ -102,14 +93,14 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
           if (!document.querySelector("dialog[open]")) togglePalette()
         } else if (c === "back" || c === "forward") {
           if (historyFree(sheet)) go({ to: "history", step: c })
-        } else if (c === "close-pane" && !(v2 && closeTopLayer()) && !closeFocused()) app.actions.windowControl("close")
+        } else if (c === "close-pane" && !closeTopLayer()) app.actions.windowControl("close")
       }),
-    [v2, go, togglePalette, sheet, app.actions]
+    [go, sheet, app.actions]
   )
   useHistoryKeys(go, sheet)
-  useTheme(app, v2)
+  useTheme(app)
 
-  if (!app.account || app.signIn?.stage === "sign-in" || (v2 && (app.enrolling || missed)))
+  if (!app.account || app.signIn?.stage === "sign-in" || app.enrolling || missed)
     return (
       <Parts ctx={ctx}>
         <ActContext value={act}>
@@ -126,15 +117,9 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
   return (
     <Parts ctx={ctx}>
       <ActContext value={act}>
-        {v2 ? (
-          <Suspense fallback={null}>
-            <V2Shell broken={broken} />
-          </Suspense>
-        ) : (
-          <Suspense fallback={null}>
-            <Classic app={app} nav={nav} go={go} broken={broken} />
-          </Suspense>
-        )}
+        <Suspense fallback={null}>
+          <V2Shell broken={broken} />
+        </Suspense>
         {nav.dialog === "new-room" && app.channel && (
           <Suspense fallback={null}>
             <NewRoomDialog channel={app.channel} />
@@ -223,42 +208,31 @@ function useHistoryKeys(go: (go: Go) => void, sheet: boolean) {
   }, [go, sheet])
 }
 
-function usePaletteKey(toggle: () => void) {
+const togglePalette = () => window.dispatchEvent(new CustomEvent(V2_PALETTE, { detail: PALETTE_TOGGLE }))
+
+function usePaletteKey() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       keyRan("jump")
-      toggle()
+      togglePalette()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [toggle])
+  }, [])
 }
 
-function useTheme(app: App, v2: boolean) {
-  const { theme, reduceMotion, darkTheme, lightTheme, customThemes } = app.prefs
-  const systemDark = useSystemDark()
-  const preview = usePreview()
-  const rex = useRex()
-  const wants = wantsRex({ darkTheme, lightTheme, customThemes })
-  useEffect(() => {
-    if (wants) void loadRex()
-  }, [wants])
-  const active = useMemo(() => activeTheme({ theme, darkTheme, lightTheme, customThemes }, systemDark, rex), [theme, darkTheme, lightTheme, customThemes, systemDark, rex])
+function useTheme(app: App) {
+  const { theme, reduceMotion } = app.prefs
   useLayoutEffect(() => {
     const root = document.documentElement
-    if (v2) root.dataset.ui = "v2"
-    const apply = () => {
-      const mode = preview?.appearance ?? theme
-      if (mode === "system") delete root.dataset.theme
-      else root.dataset.theme = mode
-      applyTheme(v2 ? null : colorsOf(preview ?? active))
+    root.dataset.ui = "v2"
+    const frame = requestAnimationFrame(() => {
+      showMode(theme)
       if (reduceMotion) root.dataset.motion = "reduced"
       else delete root.dataset.motion
-    }
-    if (!v2) return apply()
-    const frame = requestAnimationFrame(apply)
+    })
     return () => cancelAnimationFrame(frame)
-  }, [theme, reduceMotion, active, preview, v2])
+  }, [theme, reduceMotion])
 }

@@ -157,7 +157,6 @@ export const SHOTS: Record<string, Shot> = {
   invite: kiwi({ modal: { kind: "invite" } }),
   "add-agent": kiwi({ modal: { kind: "add-agent" } }),
   "add-agent-copy-refused": { ...kiwi({ modal: { kind: "add-agent" } }), copyRefused: true },
-  palette: kiwi({ dialog: "palette" }),
   "new-channel": kiwi({ dialog: "new-channel" }),
   join: kiwi({ dialog: "join" }),
   "new-room": kiwi({ dialog: "new-room" }),

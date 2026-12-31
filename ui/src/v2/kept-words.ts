@@ -86,7 +86,7 @@ function saveOnLeave(): void {
 export const closesSheet = (at: Nav, next: Nav): boolean =>
   (at.modal !== null && next.modal !== at.modal) || (at.dialog !== null && next.dialog !== at.dialog) || (at.page === "settings" && next.page !== "settings")
 
-export function useSaveOnLeave(on: boolean, nav: Nav, goTo: (go: Go) => void): (go: Go) => void {
+export function useSaveOnLeave(nav: Nav, goTo: (go: Go) => void): (go: Go) => void {
   const at = useRef(nav)
   const composing = useRef(false)
   useEffect(() => {
@@ -104,9 +104,9 @@ export function useSaveOnLeave(on: boolean, nav: Nav, goTo: (go: Go) => void): (
   }, [])
   return useCallback(
     (to) => {
-      if (on && !composing.current && closesSheet(at.current, navigate(at.current, to))) saveOnLeave()
+      if (!composing.current && closesSheet(at.current, navigate(at.current, to))) saveOnLeave()
       goTo(to)
     },
-    [on, goTo]
+    [goTo]
   )
 }

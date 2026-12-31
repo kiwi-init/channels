@@ -18,7 +18,3 @@ export function feedTags(repo: string, feed: string): string[] {
 export const newestFirst = (tags: readonly string[]): string[] => [...new Set(tags.filter((tag) => RELEASE_TAG.test(tag)))].sort((a, b) => compareVersions(b.slice(1), a.slice(1)));
 
 export const newestTag = (tags: readonly string[]): string | null => newestFirst(tags)[0] ?? null;
-
-export const v2Offered = (track: Track, argv: readonly string[]): boolean => argv.includes("--v2") || track === "rc";
-
-export const v2Mark = (track: Track, argv: readonly string[]): string => `document.documentElement.dataset.v2 = "${v2Offered(track, argv) ? "1" : "0"}";\n`;

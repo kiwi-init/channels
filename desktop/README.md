@@ -92,14 +92,13 @@ a dev shell only:
 
 ```sh
 bun run ui:build && cd desktop && bun run start:el          # opens the app
-bun run start:el -- --v2                                    # opens the v2 shell
 KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an isolated relay and data folder
 ```
 
 - `src/main-el.ts` — one instance, the page on `app://channels/index.html` served from
   `ui/dist` by `protocol.handle` with `csp(relay)` as a real header (`src/el-page.ts`), the
-  keys Worker, and the window. Navigation stays on that page (its query and hash too, so
-  `?v2` works); links, `window.open` and any other navigation go to the browser; every
+  keys Worker, and the window. Navigation stays on that page (its query and hash
+  too); links, `window.open` and any other navigation go to the browser; every
   permission but a sanitized clipboard write is denied; only the page's own `blob:` and
   `data:` downloads go through; no `<webview>`. The renderer is sandboxed with context
   isolation and no Node. The window shows when its page is ready, or after 8 seconds

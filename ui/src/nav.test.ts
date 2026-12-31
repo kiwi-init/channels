@@ -145,7 +145,7 @@ describe("every place you can go to is a step back (T1848)", () => {
   })
 
   test("a panel, a modal and a dialog are not places", () => {
-    const nav = run(startNav("a"), { to: "panel", panel: { kind: "task", task: 7 } }, { to: "modal", modal: { kind: "invite" } }, { to: "modal", modal: null }, { to: "dialog", dialog: "palette" })
+    const nav = run(startNav("a"), { to: "panel", panel: { kind: "task", task: 7 } }, { to: "modal", modal: { kind: "invite" } }, { to: "modal", modal: null }, { to: "dialog", dialog: "join" })
     expect(nav.back).toEqual([])
   })
 })
@@ -355,8 +355,8 @@ describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => 
     expect([nav.page, nav.section, nav.modal, nav.dialog, nav.invite]).toEqual(["settings", "agents", null, null, undefined])
   })
 
-  test("opening bring-back or palette from settings keeps settings open and returns to it on close", () => {
-    for (const dialog of ["bring-back", "palette"] as const) {
+  test("opening bring-back or join from settings keeps settings open and returns to it on close", () => {
+    for (const dialog of ["bring-back", "join"] as const) {
       const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog })
       expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", dialog, null])
       const closed = navigate(opened, { to: "dialog", dialog: null })

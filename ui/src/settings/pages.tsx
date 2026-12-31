@@ -30,7 +30,6 @@ import { NOTES } from "~/whatsnew/list"
 import { TypesafeKeyField } from "~/whatsnew/typesafe-key"
 import { useUsage, type SeenUsage } from "~/usage/store"
 import { canUpgrade, levelOf, planHint, planName, resetsIn, seemsUnlimited, upgradeLabel, usageHint, usedOf } from "~/usage/words"
-import { setV2Look, v2LookOn, v2Offered } from "~/v2/flag"
 import { FontPicker, SettingsHeld, SizeSlider } from "~/v2/settings-controls"
 import { canUnlink, changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
@@ -427,14 +426,6 @@ function aboutPage(
           track.now === "rc",
           a.act(t("settings.sections.candidates"), () => track.ask(track.now === "rc" ? "stable" : "rc")),
           say("settings.sections.candidates.hint"),
-          "*"
-        )
-      : "",
-    v2Offered()
-      ? toggle(
-          v2LookOn(),
-          a.act(t("settings.sections.look"), () => setV2Look(!v2LookOn())),
-          say("settings.sections.look.hint"),
           "*"
         )
       : "",

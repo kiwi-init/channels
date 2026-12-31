@@ -45,7 +45,7 @@ const rare = () => import("~/live/rare")
 const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
-import { asideIn, keepsApart, writtenAside } from "~/live/aside"
+import { asideIn, writtenAside } from "~/live/aside"
 import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
@@ -175,9 +175,9 @@ export function makeActions(): Actions {
     markRead: (code, where) => {
       const run = openedRun(code)
       if (!run) return
-      const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
+      const last = lastIn(run.messages, run.state, run.me, where, asideIn(run.state, run.messages))
       if (!last) return
-      const split = keepsApart() && !!run.state.lead
+      const split = !!run.state.lead
       readPlace(run.roomId, run.state, where, run.me, last, run.messages, split ? writtenAside(run.state, run.messages) : undefined)
       if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },

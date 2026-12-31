@@ -14,14 +14,13 @@ import { loadSpecCard } from "~/specs/card-load"
 import { startLanguage } from "~/i18n/i18n"
 import { warmLater } from "~/kit/later"
 import { LiveDuties, useLive } from "~/live/live"
-import { storedThemePrefs } from "~/live/prefs"
+import { storedMode } from "~/live/prefs"
 import { navigate, startNav, useKeepPlace, type Go, type Nav } from "~/nav"
 import { Root } from "~/shell/root"
 import { bootSideWidth } from "~/shell/side-width"
 import { markWindowManager } from "~/shell/window-manager"
-import { bootTheme } from "~/theme/apply"
-import { loadRex } from "~/theme/rex"
-import { wantsRex, type ThemePrefs } from "~/theme/themes"
+import type { Prefs } from "~/model"
+import { showMode } from "~/theme/mode"
 import { runCommand } from "~/kit/commands"
 import { watchUndo } from "~/kit/undo"
 import { migrateChannelsToStore } from "@kiwi/channel/store.ts"
@@ -108,16 +107,15 @@ const warmColdOpen = () => {
   )
 }
 
-const start = (prefs: ThemePrefs, app: ReactNode) => {
+const start = (mode: Prefs["theme"], app: ReactNode) => {
   const go = () => {
-    bootTheme(prefs)
+    showMode(mode)
     render(app)
     warmColdOpen()
     if (!demo || !params.has("frozen")) warmLater()
   }
-  const ready = Promise.all([startLanguage(), wantsRex(prefs) ? loadRex() : undefined])
-  void ready.then(go, go)
+  void startLanguage().then(go, go)
 }
 
-if (demo) void import("~/demo/app").then(({ DemoApp, demoPrefs }) => start(demoPrefs, <DemoApp />))
-else start(storedThemePrefs(), <LiveApp />)
+if (demo) void import("~/demo/app").then(({ DemoApp, demoPrefs }) => start(demoPrefs.theme, <DemoApp />))
+else start(storedMode(), <LiveApp />)
