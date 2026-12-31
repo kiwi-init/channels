@@ -619,8 +619,9 @@ export class Channel {
         if (opened) theirs = opened.marks;
       }
       const merged = mergeMarks(theirs, local);
+      if (!write) return merged;
       const kept = noteMarks(merged);
-      if (!write || (had && sameMarks(kept, theirs))) return merged;
+      if (had && sameMarks(kept, theirs)) return merged;
       const put = await run(this.fx.putNote(id, await sealNote(key, this.roomId, id, this.core.identity, kept), had?.version ?? null));
       if (!put.conflict) return merged;
     }

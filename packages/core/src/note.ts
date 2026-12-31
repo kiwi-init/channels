@@ -9,7 +9,7 @@ const MAX_PLACES = 2_000;
 const MAX_KEY = 200;
 const MARKS_BYTES = 48_000;
 const MARK_DIGITS = 16;
-const FIRST_KEPT: readonly string[] = ["floor", "main"];
+const KEPT_FIRST = [/^(floor|main)$/, /^room:/, /^(?!dm:|shown:)/];
 const PER_MESSAGE = [
   ["shown:", 2 ** 22],
   ["follow:", 2],
@@ -30,13 +30,17 @@ export function mergeMarks(a: Marks, b: Marks): Marks {
   return out;
 }
 
-const messageOf = (key: string, mark: number): number => (FIRST_KEPT.includes(key) ? Infinity : Math.floor(mark / (PER_MESSAGE.find(([kind]) => key.startsWith(kind))?.[1] ?? 1)));
+const rankOf = (key: string): number => {
+  const at = KEPT_FIRST.findIndex((kind) => kind.test(key));
+  return at < 0 ? KEPT_FIRST.length : at;
+};
+const messageOf = (key: string, mark: number): number => Math.floor(mark / (PER_MESSAGE.find(([kind]) => key.startsWith(kind))?.[1] ?? 1));
 
 export function noteMarks(all: Marks): Marks {
   const newestFirst = Object.entries(all)
     .filter(([key]) => key.length <= MAX_KEY)
-    .map(([key, mark]) => ({ key, mark, message: messageOf(key, mark) }))
-    .sort((a, b) => (a.message !== b.message ? (a.message < b.message ? 1 : -1) : b.mark - a.mark || (a.key < b.key ? -1 : 1)));
+    .map(([key, mark]) => ({ key, mark, rank: rankOf(key), message: messageOf(key, mark) }))
+    .sort((a, b) => a.rank - b.rank || b.message - a.message || b.mark - a.mark || (a.key < b.key ? -1 : 1));
   const out: Record<string, number> = {};
   let places = 0;
   let bytes = 0;

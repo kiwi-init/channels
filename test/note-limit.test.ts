@@ -39,10 +39,19 @@ describe("a person's note of read marks never outgrows what every device can rea
   });
 
   test("a mark that holds more than a message number is weighed by its message, not by its size", () => {
-    const kept = noteMarks({ ...threads(3_000, 10), "shown:owl": 5 * PART + 1, "shown:fox": 3_005 * PART + 1, "follow:7": 15, "follow:3004": 6_009 });
-    expect(kept).toMatchObject({ "shown:fox": 3_005 * PART + 1, "follow:3004": 6_009 });
-    expect(kept["shown:owl"]).toBeUndefined();
+    const kept = noteMarks({ ...threads(3_000, 10), "follow:7": 2_000, "follow:3004": 6_009 });
+    expect(kept["follow:3004"]).toBe(6_009);
     expect(kept["follow:7"]).toBeUndefined();
+    const chats = noteMarks({ ...longNames(2_500, "a", 10), "shown:owl": 5 * PART + 1, "shown:fox": 3_005 * PART + 1 });
+    expect(chats["shown:fox"]).toBe(3_005 * PART + 1);
+    expect(chats["shown:owl"]).toBeUndefined();
+  });
+
+  test("a mark whose absence hides news stays longer than one whose absence only shows a badge too many", () => {
+    const old = { "room:design": 1, "task:7": 2, "thread:8": 3, "aside:owl": 4, "follow:8": 17 };
+    const kept = noteMarks({ ...longNames(2_500, "a", 1_000), ...old });
+    expect(kept).toMatchObject(old);
+    expect(noteMarks({ ...threads(3_000, 10), "room:design": 1 })["room:design"]).toBe(1);
   });
 
   test("the box fits at the relay with long names, wide letters and the largest marks", async () => {
@@ -72,10 +81,19 @@ describe("a person's note of read marks never outgrows what every device can rea
   });
 
   test("two places of which only one fits don't push each other out in turn", () => {
-    const full = noteMarks(longNames(2_500, "a", 1_000));
-    const older = { [`dm:${"x".repeat(20)}~1`]: 900 };
-    const newer = { [`dm:${"y".repeat(190)}~1`]: 901 };
-    expect(untilStill(full, [older, newer, older]).writes).toBeLessThanOrEqual(2);
+    const entry = (letter: string, bytes: number, at: number): Marks => ({ [`dm:${letter.repeat(bytes - 23)}`]: at });
+    const size = (marks: Marks): number => Object.keys(marks).reduce((sum, key) => sum + key.length + 20, 0);
+    const full = { ...Object.fromEntries(Array.from({ length: 1_593 }, (_, i) => [`dm:${1_000 + i}abc`, 1_000 + i])), ...entry("f", 114, 5_000) };
+    expect([size(full), sameMarks(noteMarks(full), full)]).toEqual([48_000 - 96, true]);
+    const [x, a, b, c] = [entry("x", 46, 904), entry("a", 70, 903), entry("b", 50, 902), entry("c", 26, 901)];
+    const large = entry("l", 100, 905);
+    expect(sameMarks(noteMarks({ ...full, ...large }), full)).toBe(true);
+    expect([a, b, c].map((one) => sameMarks(noteMarks({ ...full, ...one }), { ...full, ...one }))).toEqual([true, true, true]);
+    expect(noteMarks({ ...full, ...a, ...b })).toEqual({ ...full, ...a });
+    expect(untilStill(full, [b, large]).note).toEqual({ ...full, ...b });
+    expect(untilStill(full, [c, b, a]).writes).toBeLessThanOrEqual(3);
+    const { note } = untilStill(full, [{ ...a, ...b, ...c }, c]);
+    expect(untilStill(note, [x, { ...a, ...b, ...c }, c]).writes).toBeLessThanOrEqual(3);
   });
 
   test("a mark that gains a digit stays in", () => {
