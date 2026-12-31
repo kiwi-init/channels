@@ -208,8 +208,8 @@ const closedAs = (verdict: SpecVerdict): string => `${t("live.decide.unsent")} $
 
 function specMoved(seen: string, now: string): "text" | "box" | null {
   if (!sameWords(seen, now)) return "text"
-  const is = boxesIn(evenLines(now))
-  return boxesIn(evenLines(seen)).some((box) => box.done && !is[box.at]?.done) ? "box" : null
+  const is = new Set(boxesIn(evenLines(now)).flatMap((box) => (box.done ? [box.line] : [])))
+  return boxesIn(evenLines(seen)).some((box) => box.done && !is.has(box.line)) ? "box" : null
 }
 
 export async function approveSpec(code: string, read: SpecRead): Promise<SpecSent> {

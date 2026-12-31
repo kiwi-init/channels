@@ -158,4 +158,8 @@ fn a_tick_keeps_the_line_end_of_its_line() {
         tick_done_when("- [ ] green\r\n- [ ] dry\r\n", "green", true).unwrap(),
         "- [x] green\r\n- [ ] dry\r\n"
     );
+    assert_eq!(
+        tick_done_when("- [ ]\r\n- [ ] dry\n- [x] gate\r", "gate", false).unwrap(),
+        "- [ ]\r\n- [ ] dry\n- [ ] gate\r"
+    );
 }

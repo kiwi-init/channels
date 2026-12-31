@@ -54,7 +54,17 @@ const daily = [ev(1, "jow", { op: "checkpoint.ask", asks: [{ agent: "win", tasks
 
 const write = (seq: number, text: string, v?: number) => ev(seq, "owl", { op: "spec.set", ask: 1, text, ...(v ? { v } : {}) });
 const judge = (seq: number, by: string, verdict: string, v?: number) => ev(seq, by, { op: "spec.result", ask: 1, verdict, ...(verdict === "back" ? { note: "the gate" } : {}), ...(v ? { v } : {}) });
-const spec39 = (more: Raw[]): Raw[] => [raw(1, "jow", { kind: "msg", body: "paint the fence" }), write(2, "# Fence\n\n- [x] green\n- [ ] dry"), ev(3, "jow", { op: "spec.approve", ask: 1, v: 2 }), ...more];
+const specSaying = (text: string, more: Raw[]): Raw[] => [raw(1, "jow", { kind: "msg", body: "paint the fence" }), write(2, text), ev(3, "jow", { op: "spec.approve", ask: 1, v: 2 }), ...more];
+const spec39 = (more: Raw[]): Raw[] => specSaying("# Fence\n\n- [x] green\n- [ ] dry", more);
+const rewritten = (name: string, was: string, is: string, stands: boolean, boxes: [string, boolean][]): Case => ({
+  name,
+  roster: here,
+  messages: specSaying(was, [write(4, is), judge(5, "jow", "accepted", 2)]),
+  refused: stands ? [] : [5],
+  lead: "owl",
+  verdict: stands ? "accepted" : null,
+  boxes,
+});
 const here = [jow, seat("owl", lead)];
 
 const HUT = "hutroom1";
@@ -105,6 +115,17 @@ const cases: Case[] = [
   { name: "words changed and changed back", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [ ] dry"), write(5, "# Fence\n\n- [x] green\n- [ ] dry"), judge(6, "jow", "accepted", 2)]), refused: [6], lead: "owl", verdict: null },
   { name: "the lead closes a spec whose words changed", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [x] dry"), judge(5, "owl", "accepted", 2)]), refused: [5], lead: "owl", verdict: null },
   { name: "only the line ends changed", roster: here, messages: spec39([write(4, "# Fence\r\n\r\n- [x] green\r\n- [ ] dry\r\n"), judge(5, "jow", "accepted", 2)]), refused: [], lead: "owl", verdict: "accepted", boxes: [["green", true], ["dry", false]] },
+  rewritten("a box is unticked while an empty one above it loses its Windows line end", "- [ ]\r\n- [x] dry", "- [ ]\n- [ ] dry", false, [["dry", false]]),
+  rewritten("a box is unticked while an empty one above it gets a Windows line end", "- [ ]\n- [x] dry", "- [ ]\r\n- [ ] dry", false, [["dry", false]]),
+  rewritten("an empty box loses its Windows line end", "- [ ]\r\n- [x] dry", "- [ ]\n- [x] dry", true, [["dry", true]]),
+  rewritten("an empty box gets a Windows line end", "- [ ]\n- [x] dry", "- [ ]\r\n- [x] dry", true, [["dry", true]]),
+  rewritten("a box is unticked while an empty one above it loses a space", "- [ ] \n- [x] dry", "- [ ]\n- [ ] dry", false, [["dry", false]]),
+  rewritten("a box is unticked while an empty one above it gets a space and a tick", "- [ ]\n- [x] dry", "- [x] \n- [ ] dry", false, [["", true], ["dry", false]]),
+  rewritten("an empty box loses its space", "- [ ] \n- [x] dry", "- [ ]\n- [x] dry", true, [["dry", true]]),
+  rewritten("blank lines above the boxes go", "\r\n \n- [ ] green\n- [x] dry", "- [ ] green\n- [x] dry", true, [["green", false], ["dry", true]]),
+  rewritten("blank lines above the boxes go and a box is unticked", "\n\n- [x] green\n- [ ] dry", "- [ ] green\n- [x] dry", false, [["green", false], ["dry", true]]),
+  rewritten("mixed line ends and an empty box at the end", "# Fence\r\n\n- [x] green\n- [ ] dry\r\n- [ ]\r", "# Fence\n\r\n- [x] green\r\n- [ ] dry\n- [ ]", true, [["green", true], ["dry", false]]),
+  rewritten("a line with only a hash is no heading, whatever ends it", "## Done when\n#\n- [x] green", "## Done when\r\n#\r\n- [x] green", true, [["green", true]]),
   { name: "the lead can't close a spec with Windows line ends and an open box", roster: here, messages: spec39([write(4, "# Fence\r\n\r\n- [x] green\r\n- [ ] dry\r\n"), judge(5, "owl", "accepted", 4), write(6, "# Fence\r\n\r\n- [x] green\r\n- [x] dry\r\n"), judge(7, "owl", "accepted", 6)]), refused: [5], lead: "owl", verdict: "accepted", boxes: [["green", true], ["dry", true]] },
   { name: "an answer in a room for two stays in that room", roster: people, messages: hut([answer(3, "jow", 1, { room: HUT }), answer(4, "ann", 3), answer(5, "ann", 1)]), refused: [], lead: null, stands: [[1, "general", "dm", 1], [3, HUT, "main", 3], [4, HUT, "main", 3], [5, "general", "dm", 1]] },
   { name: "an answer in a room for two to a line of that room", roster: people, messages: hut([raw(3, "ann", { kind: "msg", body: "here", room: HUT }), answer(4, "jow", 3, { room: HUT })]), refused: [], lead: null, stands: [[3, HUT, "main", 3], [4, HUT, "main", 3]] },

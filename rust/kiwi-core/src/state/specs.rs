@@ -511,8 +511,13 @@ pub fn spec_title_of(text: &str) -> Option<String> {
     Some(js::trim(line).to_owned())
 }
 
+fn without_cr(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
 /// A `- [ ] words` line: (lead, mark, rest).
 fn box_line(line: &str) -> Option<(&str, char, &str)> {
+    let line = without_cr(line);
     let lead_ws = line.trim_start_matches(js::is_space);
     let bullet = lead_ws
         .chars()
@@ -537,7 +542,6 @@ fn box_line(line: &str) -> Option<(&str, char, &str)> {
     if rest.len() == after_box.len() {
         return None;
     }
-    let rest = rest.strip_suffix('\r').unwrap_or(rest);
     // `(.*)$`: `.` stops at line terminators.
     if rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
         return None;
@@ -560,16 +564,18 @@ fn unticked(text: &str) -> String {
 }
 
 fn moved_on(before: &str, after: &str) -> bool {
-    let marks = |text: &str| -> Vec<bool> {
-        text.split('\n')
-            .filter_map(|l| box_line(l).map(|(_, mark, _)| mark != ' '))
+    let done_at = |text: &str| -> Vec<bool> {
+        js::trim_start(text)
+            .split('\n')
+            .map(|l| box_line(l).is_some_and(|(_, mark, _)| mark != ' '))
             .collect()
     };
+    let now = done_at(after);
     unticked(before) != unticked(after)
-        || marks(before)
+        || done_at(before)
             .iter()
-            .zip(marks(after))
-            .any(|(was, is)| *was && !is)
+            .enumerate()
+            .any(|(line, done)| *done && !now.get(line).copied().unwrap_or(false))
 }
 
 pub fn changed_after_approval(spec: &Spec, seq: i64) -> bool {
@@ -615,7 +621,7 @@ fn done_heading(line: &str) -> bool {
 pub fn done_when(text: &str) -> Vec<DoneWhen> {
     let mut under = false;
     let mut all: Vec<(DoneWhen, bool)> = Vec::new();
-    for line in text.split('\n') {
+    for line in text.split('\n').map(without_cr) {
         if heading(line).is_some() {
             under = done_heading(line);
             continue;

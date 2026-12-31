@@ -86,4 +86,5 @@ describe("a decision about a spec counts for the words it was made about (#3751)
 
 test("a tick keeps the line end of its line", () => {
   expect(tickDoneWhen("- [ ] green\r\n- [ ] dry\r\n", "green", true)).toEqual({ text: "- [x] green\r\n- [ ] dry\r\n" });
+  expect(tickDoneWhen("- [ ]\r\n- [ ] dry\n- [x] gate\r", "gate", false)).toEqual({ text: "- [ ]\r\n- [ ] dry\n- [ ] gate\r" });
 });

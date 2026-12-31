@@ -175,25 +175,22 @@ export function specTitle(spec: Pick<Spec, "text" | "ask">): string {
   return specTitleOf(spec.text) ?? `#${spec.ask}`;
 }
 
-const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)(\r?)$/;
+const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
+
+const linesOf = (text: string): string[] => text.split("\n").map((l) => l.replace(/\r$/, ""));
 
 export const unticked = (text: string): string =>
-  text
-    .split("\n")
+  linesOf(text)
     .map((l) => l.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[ ] ${rest}`).trimEnd())
     .join("\n")
     .trim();
 
-const marksIn = (text: string): boolean[] =>
-  text
-    .split("\n")
-    .flatMap((l) => BOX_RE.exec(l)?.[2] ?? [])
-    .map((mark) => mark !== " ");
+const doneAt = (text: string): boolean[] => linesOf(text.trimStart()).map((l) => (BOX_RE.exec(l)?.[2] ?? " ") !== " ");
 
 function movedOn(before: string, after: string): boolean {
   if (unticked(before) !== unticked(after)) return true;
-  const now = marksIn(after);
-  return marksIn(before).some((done, at) => done && !now[at]);
+  const now = doneAt(after);
+  return doneAt(before).some((done, line) => done && !now[line]);
 }
 
 export function changedAfterApproval(spec: Frozen<Pick<Spec, "changes">>, seq: number): boolean {
@@ -214,7 +211,7 @@ const DONE_HEADING_RE = /^#{1,6}\s+done\b/i;
 export function doneWhen(text: string): DoneWhen[] {
   let under = false;
   const all: (DoneWhen & { under: boolean })[] = [];
-  for (const line of text.split("\n")) {
+  for (const line of linesOf(text)) {
     if (/^#{1,6}\s/.test(line)) {
       under = DONE_HEADING_RE.test(line);
       continue;
@@ -278,14 +275,15 @@ export function specPlanner(state: Pick<ChannelState, "leases">, ask: number): s
 export function tickDoneWhen(text: string, words: string, done = true): { text: string } | { why: string } {
   const want = words.trim().toLowerCase();
   if (!want) return { why: "say which box: a few words of its line" };
-  const lines = text.split("\n");
-  const hits = lines.flatMap((line, i) => {
+  const hits = linesOf(text).flatMap((line, i) => {
     const box = BOX_RE.exec(line);
     return box && box[3]!.toLowerCase().includes(want) ? [i] : [];
   });
   if (!hits.length) return { why: `no box in the spec says “${words.trim()}”` };
   if (hits.length > 1) return { why: `${hits.length} boxes say “${words.trim()}”: use more of the line` };
   const at = hits[0]!;
-  lines[at] = lines[at]!.replace(BOX_RE, (_, lead: string, _mark: string, rest: string, end: string) => `${lead}[${done ? "x" : " "}] ${rest}${end}`);
+  const lines = text.split("\n");
+  const end = lines[at]!.endsWith("\r") ? "\r" : "";
+  lines[at] = `${linesOf(lines[at]!)[0]!.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[${done ? "x" : " "}] ${rest}`)}${end}`;
   return { text: lines.join("\n") };
 }
