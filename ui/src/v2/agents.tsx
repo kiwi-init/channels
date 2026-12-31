@@ -26,6 +26,7 @@ import { ago, useElapsedNow, useNow } from "~/kit/time"
 import { sameWhere, useAct, useApp, useGo, useNav, useGoToType } from "~/nav"
 import { seatRoot, shown } from "~/names"
 import { GENERAL, setStartCard } from "~/v2/first-ask"
+import { Checkpoints } from "~/v2/checkpoints"
 import { agentGo } from "~/v2/lead-place"
 import { wantsLead } from "~/v2/parts"
 import { PlaceTray } from "~/v2/remote-place"
@@ -228,7 +229,8 @@ export function AgentList({ channel, tray, canSpawn = true, onPick = (then) => t
   const shownStarting = starting.filter((s) => !hasJoined(s, hereNow, knownNow, now)).map((s) => ({ ...s, late: isLate(s, now) }))
   return (
     <>
-      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting.filter((s) => !s.late)} canSpawn={canSpawn} onSpawn={spawn} onPick={onPick} />}
+      {tray && <SpawnTray channel={channel} starting={shownStarting.filter((s) => !s.late)} canSpawn={canSpawn} onSpawn={spawn} onPick={onPick} />}
+      {tray && <Checkpoints channel={channel} />}
       {agents.length === 0 && shownStarting.length === 0 ? (
         <p className="v2-rail-empty">{t("v2.agents.none")}</p>
       ) : (
@@ -297,7 +299,7 @@ function SpawnTray({
   }
   return (
     <div className="v2-spawn" role="group" aria-label={t("v2.spawn.title")}>
-      {wantsLead(channel) && (
+      {channel.youOwn && wantsLead(channel) && (
         <button type="button" className="v2-spawn-chip v2-spawn-lead" onClick={startLead}>
           {t("v2.new.start")}
         </button>

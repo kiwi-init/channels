@@ -342,6 +342,21 @@ try {
   if (await page.locator(".msg", { hasText: BEFORE }).count()) throw new Error("a message to the orchestrator is in another agent's chat");
   step(at);
 
+  at = "the Agents menu asks every agent for a checkpoint, and says who was asked, also after a reload";
+  const asked = async () => {
+    await rail.getByRole("button", { name: "Add an agent" }).click();
+    return rail.locator(".v2-checkpoints li");
+  };
+  if (await (await asked()).count()) throw new Error("the menu shows a round of checkpoints before anybody asked for one");
+  await rail.getByRole("button", { name: "Ask every agent for a checkpoint" }).click();
+  await rail.locator(".v2-checkpoints li", { hasText: "Asked at" }).waitFor({ timeout: 15000 });
+  await page.reload();
+  const round = await asked();
+  await round.filter({ hasText: "Asked at" }).waitFor({ timeout: 15000 });
+  await round.filter({ hasText: NEXT }).waitFor({ timeout: 5000 });
+  await rail.getByRole("button", { name: "Add an agent" }).click();
+  step(at);
+
   at = "a reply waits for its place in a locked box, and one that has none stays there, out of the channel and its shared doc";
   await runCall({
     cmd: "bun",

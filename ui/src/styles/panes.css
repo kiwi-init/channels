@@ -425,10 +425,6 @@
   list-style: none;
 }
 
-.page.is-agents .pg-row > .av {
-  display: none;
-}
-
 .pg-row {
   position: relative;
   display: flex;

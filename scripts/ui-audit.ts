@@ -16,7 +16,6 @@ const SHOTS = [
   "specs",
   "spec-inside",
   "spec-result",
-  "agents",
   "agent",
   "github",
   "github-pr",

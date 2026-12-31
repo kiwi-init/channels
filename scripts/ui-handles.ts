@@ -48,7 +48,6 @@ const SHOTS: Record<string, Screen> = {
   "agent-working": { ready: ".person-name-text", mentions: true },
   "agent-offline": { ready: ".person-name-text", mentions: true },
   "needs-panel": { ready: ".person-name-text" },
-  agents: { ready: ".page.is-agents .pg-title" },
 };
 
 const SETTLE_MS = 250;

@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { wrote } from "~/words"
-import type { Channel, Message, Person, PullRequest, Task } from "~/model"
+import type { Channel, Person, PullRequest, Task } from "~/model"
 import { headerLine, startOfDay } from "~/header-line"
-import { lanesOf, laneOf, nowOf, stageWords } from "~/now"
+import { nowOf, stageWords } from "~/now"
 
 const NOW = new Date(2026, 9, 28, 15, 0).getTime()
 const ago = (min: number): number => NOW - min * 60_000
@@ -96,51 +95,5 @@ describe("headerLine", () => {
     expect(headerLine(channel({ people, mergedAt: [ago(10), ago(60 * 24)] }), 2, NOW)).toEqual(["1 working", "1 merged today", "2 need you"])
     expect(headerLine(channel({ people: [] }), 1, NOW)).toEqual(["1 needs you"])
     expect(headerLine(channel({}), 0, NOW)).toEqual([])
-  })
-})
-
-describe("lanes", () => {
-  const win = agent("win", { display: "Win", load: { level: "busy", doing: [1], queued: [3], waiting: [2] } })
-  const lead = agent("atlas", { load: { level: "free", doing: [], queued: [], waiting: [] } })
-  const tasks = [
-    task(1, { owner: "win" }),
-    task(2, { owner: "win", status: "waiting" }),
-    task(3, { owner: "win", status: "todo" }),
-    task(4, { owner: "pixel", status: "review", pr: pr(44) }),
-    task(5, { owner: "pixel", status: "review", pr: pr(45, { state: "merged" }) }),
-  ]
-  const msg = (seq: number, more: Omit<Partial<Message>, "text"> & { text?: string }): Message => ({
-    seq,
-    from: "win",
-    at: ago(100 - seq),
-    where: { kind: "room", room: "general" },
-    ...more,
-    text: wrote(more.text ?? ""),
-  })
-  const messages = [
-    msg(1, { system: true, task: 1, text: "Win took T1 “Task 1”" }),
-    msg(2, { text: "just chatting" }),
-    msg(3, { task: 1, done: true, text: "Finished T1:\n  PR is up" }),
-    msg(4, { system: true, task: 2, text: "Win moved T2 to review" }),
-    msg(5, { task: 2, text: "Talking about T2 in #general" }),
-    msg(6, { system: true, task: 2, text: "Win asked for review" }),
-    msg(7, { from: "atlas", system: true, task: 3, text: "atlas added T3" }),
-  ]
-  const ch = channel({ lead: "atlas", people: [agent("ridge", { presence: "offline" }), win, lead, agent("gone", { left: true })], tasks, messages })
-
-  test("an agent's lane holds its tasks, its queue and its last three task events", () => {
-    const lane = laneOf(ch, win)
-    expect(lane.current.map((t) => t.id)).toEqual([1, 2])
-    expect(lane.next.map((t) => t.id)).toEqual([3])
-    expect(lane.watching).toEqual([])
-    expect(lane.recent.map((r) => r.text)).toEqual(["asked for review", "moved T2 to review", "Finished T1: PR is up"])
-  })
-
-  test("the lead watches other agents' open PRs", () => {
-    expect(laneOf(ch, lead).watching.map((p) => [p.number, p.task])).toEqual([[44, 4]])
-  })
-
-  test("the lead comes first, then busy agents, and agents who left have no lane", () => {
-    expect(lanesOf({ ...ch, people: [...ch.people, agent("busy", { activity: { state: "working" } })] }).map((l) => l.person.name)).toEqual(["atlas", "busy", "win", "ridge"])
   })
 })
