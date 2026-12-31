@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
-import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
@@ -1764,7 +1763,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return Promise.resolve(true)
       },
       setPrefs: (p) => {
-        if (p.reduceTransparency !== undefined) setAccessibilityOption("reduce-transparency", p.reduceTransparency)
         setState((s) => ({ ...s, prefs: { ...s.prefs, ...p } }))
       },
       searchOlder: async (...[, query, before]: Parameters<Actions["searchOlder"]>) => demoOlder(query, before),

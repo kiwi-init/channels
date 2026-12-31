@@ -195,12 +195,6 @@ const motions = () =>
     ["reduced", t("settings.sections.motion.reduced")],
   ] as const
 
-const transparencies = () =>
-  [
-    ["full", t("settings.sections.transparency.full")],
-    ["reduced", t("settings.sections.transparency.reduced")],
-  ] as const
-
 function LanguageSelect() {
   const { pref } = useLanguage()
   return (
@@ -240,7 +234,6 @@ export function AppearancePage() {
   const sizeOpts = sizes()
   const fontOpts = fonts()
   const motionOpts = motions()
-  const transOpts = transparencies()
 
   const pickWithUndo = <T,>(label: string, valueLabel: string, apply: (v: T) => void, prev: T, next: T) => {
     if (prev === next) return
@@ -266,14 +259,6 @@ export function AppearancePage() {
         nested: [
           choices(a, motionOpts, prefs.reduceMotion ? "reduced" : "full", (m) =>
             pickWithUndo(t("settings.sections.motion"), labelOf(motionOpts, m), (v) => set({ reduceMotion: v === "reduced" }), prefs.reduceMotion ? "reduced" : "full", m)
-          ),
-        ],
-      }),
-      row({
-        label: t("settings.sections.transparency"),
-        nested: [
-          choices(a, transOpts, prefs.reduceTransparency ? "reduced" : "full", (m) =>
-            pickWithUndo(t("settings.sections.transparency"), labelOf(transOpts, m), (v) => set({ reduceTransparency: v === "reduced" }), prefs.reduceTransparency ? "reduced" : "full", m)
           ),
         ],
       }),

@@ -96,10 +96,10 @@ describe("the top bar's controls float", () => {
     expect(body).not.toContain("var(--shadow-float)");
   });
 
-  test("the composer floats frosted: bg-3 at 68% over an 18px blur, with the float's shadow", () => {
+  test("the composer floats solid on the ground, with the float's shadow", () => {
     const body = rule(chat, ".composer");
-    expect(body).toContain("background: color-mix(in srgb, var(--bg-3) 68%, transparent)");
-    expect(body).toContain("backdrop-filter: blur(18px)");
+    expect(body).toContain("background: var(--ground)");
+    expect(body).not.toContain("backdrop-filter");
     expect(body).toContain("box-shadow: var(--shadow-float)");
   });
 });

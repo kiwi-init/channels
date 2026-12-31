@@ -18,8 +18,10 @@ test("what only the old look read goes, and nothing else", () => {
     ["ui.prefs.oled", "1"],
     ["ui.prefs.cinder", "1"],
     ["ui.prefs.channels-dark", "1"],
+    ["kiwi:a11y:reduce-transparency", "on"],
+    ["kiwi:a11y:reduce-motion", "on"],
   ])
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { removeItem: (k: string) => void disk.delete(k) } })
   dropOldKeys()
-  expect([...disk.keys()]).toEqual(["kiwi:v2:column", "kiwi:draft:k", "ui.prefs"])
+  expect([...disk.keys()]).toEqual(["kiwi:v2:column", "kiwi:draft:k", "ui.prefs", "kiwi:a11y:reduce-motion"])
 })

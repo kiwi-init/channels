@@ -14,6 +14,7 @@ const OLD_KEYS = [
   "ui.prefs.oled",
   "ui.prefs.cinder",
   "ui.prefs.channels-dark",
+  "kiwi:a11y:reduce-transparency",
 ] as const
 
 export function dropOldKeys(): void {
