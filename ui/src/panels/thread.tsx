@@ -1,17 +1,17 @@
 import "~/i18n/en/needs"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { useHold } from "~/chat/whole"
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, ReadOnly, useNames, useTaskIds } from "~/chat/conversation"
 import { useStick } from "~/chat/stick"
+import { composerKey } from "~/chat/drafts"
 import { EditHere } from "~/chat/editing"
 import { useDrawnWhole } from "~/chat/drawn-whole"
 import { MessageRow } from "~/chat/message"
-import { threadReply } from "~/chat/quote"
 import { threadRoot } from "~/chat/thread-root"
 import { QuotePick } from "~/chat/quote-pick"
-import { jumpTo, ReplyContext, replyTo, type Replying } from "~/chat/reply"
+import { jumpTo, ReplyContext, replyTo, useReplies } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { Empty } from "~/kit/empty"
 import { useLate } from "~/kit/late"
@@ -39,16 +39,7 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
   const bySeq = useMemo(() => new Map(channel.messages.map((m) => [m.seq, m])), [channel.messages])
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
-  const reply = useSyncExternalStore(threadReply.subscribe, threadReply.get)
-  const replying = useMemo((): Replying => {
-    const here = reply?.code === channel.code && reply.root === seq ? reply : null
-    const to = (here && (here.to === seq ? root : replies.find((m) => m.seq === here.to))) ?? null
-    return {
-      quoting: to ? replyTo(to, here?.excerpt ?? null) : null,
-      chosen: to ? here : null,
-      set: (quoting) => threadReply.set(quoting?.kind === "message" ? { code: channel.code, root: seq, to: quoting.to.seq, excerpt: quoting.excerpt } : null),
-    }
-  }, [reply, channel.code, seq, root, replies])
+  const replying = useReplies(root ? composerKey(channel.code, root.where, seq) : "")
   const { actions } = useAct()
   const { earlierTo } = actions
   const code = channel.code
@@ -112,7 +103,13 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
     if (last !== undefined && replies.at(-1)?.from === channel.you) toBottom(false)
   }, [seq, last, replies, channel.you, toBottom])
   const onQuote = useCallback((target: number) => void jumpTo(content.current, target), [content])
-  const quote = useCallback((at: number, excerpt: string) => threadReply.set({ code: channel.code, root: seq, to: at, excerpt }), [channel.code, seq])
+  const quote = useCallback(
+    (at: number, excerpt: string) => {
+      const m = at === seq ? root : replies.find((r) => r.seq === at)
+      if (m) replying.set(replyTo(m, excerpt))
+    },
+    [seq, root, replies, replying]
+  )
   const following = channel.threads?.find((th) => th.root === seq)?.following ?? channel.follows?.[seq] ?? (root?.from === channel.you || !!root?.mentionsYou)
 
   if (waiting)

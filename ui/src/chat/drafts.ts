@@ -5,11 +5,12 @@ import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
 import { boxOf, isOpenBox, noteUnkept, ownKey } from "~/chat/box-key"
 import { change, everyIn, hasDatabase } from "~/chat/kept-db"
 import { noteSaved } from "~/chat/older"
+import type { Quoting, Target } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
 import { dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
-import type { Lent, Message, SendExtras, Upload, Where } from "~/model"
+import type { Lent, SendExtras, Upload, Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
 export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`
@@ -330,6 +331,7 @@ export function forgetDrafts(mine: (key: string) => boolean = () => true, kept: 
 
 function forgetReturned(mine: (key: string) => boolean): void {
   for (const key of [...returned.keys()].filter(mine)) returned.delete(key)
+  for (const key of [...replies.keys()].filter(mine)) replies.delete(key)
   forgetReturnedOnDisk(mine)
 }
 
@@ -358,13 +360,22 @@ export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "replyFrom" | "d
 
 const returned = new Map(returnedOnDisk().filter(([key, { same }]) => !drafts.isFree(key) || hasFiles(same)))
 
-const replying = new Set<string>()
+const replies = new Map<string, Quoting>()
 
-export const choosesReply = (key: string, isChosen: boolean): void => void (isChosen ? replying.add(key) : replying.delete(key))
+export const replyIn = (key: string): Quoting | null => replies.get(key) ?? null
 
-export const isBoxEmpty = async (key: string): Promise<boolean> => (await attached.isFree(key)) && !attached.get(key)?.length && drafts.isFree(key) && !replying.has(key)
+export function chooseReply(key: string, quoting: Quoting | null): void {
+  if (quoting) replies.set(key, quoting)
+  else replies.delete(key)
+  keepsReply(key, quoting?.kind === "message" ? quoting.to : null)
+  for (const l of listeners) l()
+}
 
-export const boxIsFree = (key: string): boolean => !drafts.get(key)?.trim() && !attached.get(key)?.length
+export const useReplyIn = (key: string): Quoting | null => useSyncExternalStore(listen, () => replyIn(key))
+
+export const isBoxEmpty = async (key: string): Promise<boolean> => (await attached.isFree(key)) && drafts.isFree(key) && boxIsFree(key)
+
+export const boxIsFree = (key: string): boolean => !drafts.get(key)?.trim() && !attached.get(key)?.length && !replies.has(key)
 
 export const holdsLine = (key: string): boolean => returned.get(key)?.same !== undefined
 
@@ -383,22 +394,20 @@ export function onlyDirect(key: string, id: string): void {
   if (message && message.id === id) returned.set(key, { ...message, direct: true })
 }
 
-type Answered = Pick<Message, "seq" | "from" | "local">
-
-export function repliesTo(key: string, to: Answered | null): boolean {
+export function repliesTo(key: string, to: Target | null): boolean {
   const { replyTo, replyId } = returned.get(key) ?? {}
   if (!to) return replyTo === undefined && replyId === undefined
   return to.seq > 0 ? replyTo === to.seq : replyId !== undefined && replyId === to.local?.id
 }
 
-export function keepsReply(key: string, to: Answered | null): void {
+function keepsReply(key: string, to: Target | null): void {
   const message = returned.get(key)
   if (!message || repliesTo(key, to)) return
   const plain = { ...message }
   delete plain.replyTo
   delete plain.replyId
   delete plain.replyFrom
-  const next = !to ? plain : to.seq > 0 ? { ...plain, replyTo: to.seq } : to.local ? { ...plain, replyId: to.local.id, replyFrom: to.from } : plain
+  const next = !to ? plain : to.seq > 0 ? { ...plain, replyTo: to.seq } : to.local && to.from !== undefined ? { ...plain, replyId: to.local.id, replyFrom: to.from } : plain
   returned.set(key, next)
   if (next.same !== undefined && !keepReturned(key, next)) keepReturned(key, plain)
 }
@@ -421,15 +430,17 @@ export function edited(key: string): void {
 export function arrived(key: string, id: string): void {
   if (!isBack(key, id)) return
   const line = returned.get(key)
-  if (line?.same !== undefined && line.same !== sameness(drafts.get(key) ?? "", attached.get(key), line.replyTo ?? line.replyId)) return
+  const text = drafts.get(key) ?? ""
+  if (line?.same !== undefined && (text !== text.trim() || line.same !== sameness(text, attached.get(key), line.replyTo ?? line.replyId))) return
   takeReturned(key)
+  replies.delete(key)
   drafts.set(key, "")
   attached.delete(key)
   noteBack(key)
 }
 
 export function wordsBack(key: string, text: string, stash: (key: string, text: string) => void): void {
-  if (drafts.get(key)?.trim()) stash(key, text)
+  if (drafts.get(key)?.trim() || replies.has(key)) stash(key, text)
   else drafts.set(key, text)
   drafts.flush()
   noteBack(key)

@@ -12,10 +12,10 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { attached, choosesReply, composerKey, drafts, edited, keepsReply, replyBack, takeReturned } from "~/chat/drafts"
-import { givenReplies } from "~/chat/reply"
+import { attached, chooseReply, composerKey, drafts, edited, replyBack, replyIn, takeReturned } from "~/chat/drafts"
+import { replyTo } from "~/chat/reply"
 import { returnedOnDisk } from "~/chat/returned"
-import { linesNow } from "~/chat/stash"
+import { forgetStashes, linesNow, stashText } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import * as toasts from "~/kit/toasts"
@@ -25,7 +25,8 @@ import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
 import { changeUnsent, forgetUnsent, restoreUnsent, rowOf, returnUnsent, unsentIn } from "~/live/unsent"
 import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
-import type { SendExtras, Upload, Where } from "~/model"
+import type { Message, SendExtras, Upload, Where } from "~/model"
+import { wrote } from "~/words"
 
 const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
@@ -35,6 +36,7 @@ const answered = { v: 1, id: "m7", seq: 7, from: "jow", pk: "pk-jow", sigOk: tru
 const ops = { v: 1, id: "ops", seq: 1, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "event", body: "", ev: { op: "room.create", id: "ops", name: "ops" } } as Wire
 const state = fold([ops, answered], roster, NOW)
 const me = ownerOf("room", "pk-jow")
+const replyAt = (seq: number, from: string, local?: Message["local"]) => replyTo({ seq, from, at: NOW, text: wrote(""), where: general, ...(local ? { local } : {}) })
 const ROWS = "kiwi:unsent:notes"
 const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)
 
@@ -1033,6 +1035,142 @@ describe("one message, one record (#3603)", () => {
     })
   })
 
+  describe("little room is left", () => {
+    const box = composerKey("kiwi", general)
+    const long = "a long thought ".repeat(20).trim()
+    const refused = () => Promise.reject(Object.assign(new Error("too long"), { _tag: "Rejected" }))
+    const stashed = () => linesNow(box).map((line) => line.text)
+    const wireOf = (seq: number) => ({ v: 1, id: `w${seq}`, seq, from: "atlas", pk: "pk-atlas", sigOk: true, kind: "msg", body: "Shipped.", ts: NOW, rts: NOW }) as Wire
+    const tight = async (hasRoom = false) => {
+      const disk = slow()
+      await restoreUnsent(disk.shelf, storage)
+      drafts.set(box, "")
+      attached.delete(box)
+      forgetStashes()
+      takeReturned(box)
+      spies.push(spyOn(drafts, "isSaved").mockImplementation((key) => hasRoom || (drafts.get(key) ?? "").length <= 200))
+      if (!hasRoom)
+        spies.push(
+          spyOn(storage, "setItem").mockImplementation((k: string, v: string) => {
+            if (v.length > 200) throw new Error("QuotaExceededError")
+            kept.set(k, v)
+          })
+        )
+      const ch = await opened()
+      await ch.live(refused)
+      return { ...disk, ch }
+    }
+    const refuse = async ({ ch, saved }: Awaited<ReturnType<typeof tight>>, extras: SendExtras = {}, typed = "") => {
+      await ch.say(long, { box: { key: box }, ...extras })
+      if (typed) drafts.set(box, typed)
+      for (let i = 0; i < 4; i++) await saved()
+    }
+
+    test.each(["", "and the notes"])("a refused message stays as a line that is on the disk when the box or the stash can't be saved (typed: %j)", async (typed) => {
+      const disk = await tight()
+      await refuse(disk, {}, typed)
+      expect([...disk.rows.values()]).toMatchObject([{ text: long, failed: "too long", byHand: true }])
+      expect(unsentIn(me)).toMatchObject([{ text: long, failed: "too long", byHand: true }])
+      expect([drafts.get(box) ?? "", stashed()]).toEqual([typed, []])
+    })
+
+    test.each(["", "and the notes"])("with room the words go back and the line goes (typed: %j)", async (typed) => {
+      const disk = await tight(true)
+      await refuse(disk, {}, typed)
+      expect([unsentIn(me), disk.rows.size]).toEqual([[], 0])
+      expect([drafts.get(box), stashed()]).toEqual(typed ? [typed, [long]] : [long, []])
+    })
+
+    test("its pictures stay with it when they can't be saved in the box", async () => {
+      spies.push(spyOn(attached, "isSaved").mockImplementation(async () => false))
+      const disk = await tight(true)
+      await refuse(disk, { images: [image] })
+      expect([...disk.rows.values()]).toMatchObject([{ text: long, images: [image], byHand: true }])
+      expect([drafts.get(box) ?? "", attached.has(box)]).toEqual(["", false])
+    })
+
+    test.each([undefined, { th: "th1", id: "b1" }])("typed on meanwhile, one with a picture stays a line, and nothing goes to the stash (block: %j)", async (block) => {
+      const disk = await tight(true)
+      await refuse(disk, { images: [image], ...(block ? { block } : {}) }, "and the notes")
+      expect([...disk.rows.values()]).toMatchObject([{ text: long, images: [image], failed: "too long", byHand: true }])
+      expect([drafts.get(box), stashed()]).toEqual(["and the notes", []])
+    })
+
+    test("a reply stays a line when the box is in use, under its own id", async () => {
+      const disk = await tight(true)
+      await disk.ch.holding({ messages: [wireOf(7)] })
+      await refuse(disk, { replyTo: 7 }, "and the notes")
+      expect([...disk.rows.values()]).toMatchObject([{ id: disk.ch.tried[0]?.id, text: long, replyTo: 7, byHand: true }])
+      expect([drafts.get(box), stashed()]).toEqual(["and the notes", []])
+    })
+
+    test("a full stash gives nothing up for it", async () => {
+      const disk = await tight(true)
+      for (let i = 0; i < 20; i++) stashText(box, `line ${i}`)
+      await refuse(disk, {}, "and the notes")
+      expect([...disk.rows.values()]).toMatchObject([{ text: long, byHand: true }])
+      expect([stashed().length, stashed().at(-1)]).toEqual([20, "line 0"])
+    })
+
+    test.each([false, true])("a line in an open document goes back only once it is saved (room: %j)", async (hasRoom) => {
+      const disk = await tight(hasRoom)
+      const takenOut: string[] = []
+      const off = onTakeOut((id) => void takenOut.push(id), "kiwi")
+      await refuse(disk, { block: { th: "th1", id: "b1" } })
+      off()
+      expect([...disk.rows.values()]).toMatchObject(hasRoom ? [] : [{ text: long, failed: "too long", byHand: true }])
+      expect([drafts.get(box) ?? "", takenOut]).toEqual(hasRoom ? [long, ["b1"]] : ["", []])
+    })
+
+    test("a file added while the returned picture is being saved is never thrown away", async () => {
+      const added: Upload = { ...image, name: "added.png" }
+      spies.push(
+        spyOn(attached, "isSaved").mockImplementation(async () => {
+          attached.set(box, [image, added])
+          return false
+        })
+      )
+      const disk = await tight(true)
+      await refuse(disk, { images: [image] })
+      expect([...disk.rows.values()]).toMatchObject([{ text: long, images: [image], byHand: true }])
+      expect(attached.get(box)).toEqual([image, added])
+    })
+
+    test("a file held for a document is on the disk from the first write, also when a later one fails", async () => {
+      const pdf: Upload = { name: "plan.pdf", mime: "application/pdf", data: "cGRm" }
+      const { shelf, rows, saved } = slow()
+      let isFull = false
+      const tightens: RecordShelf = { ...shelf, put: (...row) => (isFull ? Promise.reject(new Error("QuotaExceededError")) : shelf.put(...row)) }
+      await restoreUnsent(tightens, storage)
+      const ch = await opened()
+      await ch.live(offline)
+      drafts.set(box, "typed meanwhile")
+      const held = openedRun("kiwi")?.hold?.(general, "see the plan", { block: { th: "", id: "b1" }, images: [pdf], box: { key: box } })
+      await saved()
+      await saved()
+      expect([...rows.values()]).toMatchObject([{ id: held?.id, text: "see the plan", images: [pdf] }])
+      isFull = true
+      await act(async () => void (await held?.giveBack("too long", () => {})))
+      await act(async () => root?.unmount())
+      await restoreUnsent(tightens, storage)
+      expect(unsentIn(me)).toMatchObject([{ id: held?.id, text: "see the plan", images: [pdf] }])
+      expect(unsentIn(me)[0]?.lostImages).toBeUndefined()
+    })
+
+    test("one held for a document that didn't take it stays too", async () => {
+      const disk = await tight()
+      const held = openedRun("kiwi")?.hold?.(general, long, { block: { th: "", id: "b1" }, box: { key: box } })
+      await disk.saved()
+      const back = held?.giveBack("too long", () => {
+        throw new Error("placed twice")
+      })
+      for (let i = 0; i < 4; i++) await disk.saved()
+      await back
+      expect([...disk.rows.values()]).toMatchObject([{ text: long, failed: "too long", byHand: true }])
+      expect(drafts.get(box) ?? "").toBe("")
+    })
+  })
+
   test("words the note could save are kept: no box, a row with Retry", async () => {
     const { shelf, saved } = slow(true)
     await restoreUnsent(shelf, storage)
@@ -1065,6 +1203,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     drafts.delete(box)
     attached.delete(box)
     takeReturned(box)
+    chooseReply(box, null)
     off = onTakeOut((id) => void taken.push(id), "kiwi")
     spies.push(spyOn(toasts, "announce").mockImplementation((text: string) => void said.push(text)))
     spies.push(spyOn(drafts, "isSaved").mockImplementation(() => true))
@@ -1122,6 +1261,30 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(said.at(-1)).toBe(t("chat.drafts.back.composer", { why: "too long" }))
   })
 
+  test("a refused Retry whose picture is gone stays a line with its files, and only Back to draft leaves it out", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    stored.image = () => null
+    ch.answers(refused)
+    await ch.retry()
+    expect(unsentIn(me)).toMatchObject([{ id, text: "ship it", replyTo: 7, media, block: line.block, failed: "too long", byHand: true }])
+    expect([drafts.get(box) ?? "", attached.has(box), taken]).toEqual(["", false, []])
+    expect(await ch.toDraft()).toBeNull()
+    expect([drafts.get(box), attached.get(box)]).toEqual(["ship it", files.slice(1)])
+  })
+
+  test("a new line typed while the returned one is being saved stays in the box", async () => {
+    const ch = await failedLine()
+    const saves = Promise.withResolvers<boolean>()
+    spies.push(spyOn(attached, "isSaved").mockImplementation(() => saves.promise))
+    await ch.toDraft()
+    drafts.set(box, "ship it\n")
+    edited(box)
+    await act(async () => saves.resolve(false))
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
+    expect(drafts.get(box)).toBe("ship it\n")
+  })
+
   test("words, a file or a chosen reply in the box: the line stays and says so, also without files of its own", async () => {
     const ch = await failedLine({ block: { th: "th1", id: "b1" } })
     const stays = async () => {
@@ -1137,9 +1300,9 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     await stays()
     expect(attached.get(box)).toEqual(files)
     attached.delete(box)
-    choosesReply(box, true)
+    chooseReply(box, replyAt(9, "jow"))
     await stays()
-    choosesReply(box, false)
+    chooseReply(box, null)
     expect(await ch.toDraft()).toBeNull()
     expect(drafts.get(box)).toBe("ship it")
   })
@@ -1350,9 +1513,9 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const id = unsentIn(me)[0]?.id ?? ""
     ch.relay.set(id, "ship it")
     expect(await ch.toDraft()).toBeNull()
-    keepsReply(box, { seq: 9, from: "jow" })
+    chooseReply(box, replyAt(9, "jow"))
     expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 9 }]])
-    keepsReply(box, null)
+    chooseReply(box, null)
     expect(returnedOnDisk()[0]?.[1].replyTo).toBeUndefined()
     ch.answers(ch.land)
     await ch.say("ship it", { box: { key: box }, images: files })
@@ -1364,7 +1527,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const id = unsentIn(me)[0]?.id ?? ""
     ch.relay.set(id, "ship it")
     expect(await ch.toDraft()).toBeNull()
-    keepsReply(box, { seq: -5, from: "atlas", local: { id: "lead-b", copy: { state: "waiting" } } })
+    chooseReply(box, replyAt(-5, "atlas", { id: "lead-b", copy: { state: "waiting" } }))
     const [, saved] = returnedOnDisk()[0] ?? []
     expect(saved).toMatchObject({ id, replyId: "lead-b", replyFrom: "atlas" })
     expect(saved?.replyTo).toBeUndefined()
@@ -1384,7 +1547,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
       throw new Error("QuotaExceededError")
     })
     spies.push(full)
-    keepsReply(box, { seq: 9, from: "jow" })
+    chooseReply(box, replyAt(9, "jow"))
     expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 7 }]])
     expect(replyBack(box)).toBe(9)
   })
@@ -1421,7 +1584,8 @@ describe("an answer to a message in a room with its own members, in a task with 
   const inTask = async (answer: Answer) => {
     drafts.set(box, "")
     attached.delete(box)
-    givenReplies.clear()
+    chooseReply(box, null)
+    takeReturned(box)
     const stored: string[] = []
     const went: SendOptions[] = []
     const ch = await opened()
@@ -1461,8 +1625,32 @@ describe("an answer to a message in a room with its own members, in a task with 
     const { say } = await inTask(tooBig)
     await say([note])
     expect([drafts.get(box), attached.get(box)]).toEqual(["see this", [note]])
-    expect(givenReplies.get(box)).toMatchObject({ kind: "message", to: { seq: 10 } })
+    expect(replyBack(box)).toBe(10)
     expect(unsentIn(me)).toEqual([])
+  })
+
+  test("refused after another reply was chosen, an answer stays a line and the new choice stays", async () => {
+    const { ch, say } = await inTask(async () => {
+      chooseReply(box, replyAt(12, "jow"))
+      return tooBig()
+    })
+    await say([note])
+    expect(drafts.get(box) ?? "").toBe("")
+    expect(replyIn(box)).toMatchObject({ to: { seq: 12 } })
+    expect(unsentIn(me)).toMatchObject([{ text: "see this", replyTo: 10, failed: "too long", byHand: true }])
+    expect(ch.tried).toHaveLength(1)
+  })
+
+  test("refused after a reply was chosen, a plain message with a picture stays a line, not beside that reply", async () => {
+    const { ch } = await inTask(async () => {
+      chooseReply(box, replyAt(12, "jow"))
+      return tooBig()
+    })
+    await ch.say("just saying", { images: [picture] }, place)
+    for (let i = 0; i < 5; i++) await act(async () => void (await import("~/live/stored-files")))
+    expect([drafts.get(box) ?? "", attached.get(box)]).toEqual(["", undefined])
+    expect(replyIn(box)).toMatchObject({ to: { seq: 12 } })
+    expect(unsentIn(me)).toMatchObject([{ text: "just saying", images: [picture], failed: "too long", byHand: true }])
   })
 
   test("refused with something new in the box, it stays a line that still answers the same message", async () => {
@@ -1470,7 +1658,7 @@ describe("an answer to a message in a room with its own members, in a task with 
     drafts.set(box, "typed meanwhile")
     await say([note])
     expect(drafts.get(box)).toBe("typed meanwhile")
-    expect(givenReplies.has(box)).toBe(false)
+    expect(replyIn(box)).toBeNull()
     expect(unsentIn(me)).toMatchObject([{ text: "see this", images: [note], replyTo: 10, failed: "too long", byHand: true }])
     ch.answers(async (_, opts) => (went.push(opts), 11))
     await ch.retry()

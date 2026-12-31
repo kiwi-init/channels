@@ -3,6 +3,7 @@ import { chromium, type Locator, type Page } from "playwright-core";
 
 import { SETTLE_MS, UNDO_HOLD_MS } from "../ui/src/kit/hold.ts";
 import { pageErrors } from "./page-errors.ts";
+import { tracePage } from "./page-trace.ts";
 import { serveDist } from "./serve-dist.ts";
 
 const flag = (name: string): string | undefined => {
@@ -89,6 +90,7 @@ async function onPage(screen: Screen, run: (page: Page, root: Locator) => Promis
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.setDefaultTimeout(LOAD_MS);
+  const trace = tracePage(page);
   await pageErrors(page, (e) => fails.push(`${screen.name}: page threw: ${e}`));
   if (screen.panes) await page.addInitScript((saved) => localStorage.setItem("mc.panes", saved), PANE);
   await page.clock.install();
@@ -102,7 +104,7 @@ async function onPage(screen: Screen, run: (page: Page, root: Locator) => Promis
     await run(page, root);
   } catch (e) {
     fails.push(`${screen.name}: ${e instanceof Error ? e.message : String(e)}`);
-    console.log(`FAIL ${fails.at(-1)}`);
+    console.log(`FAIL ${fails.at(-1)}\n    ${await trace()}`);
   } finally {
     await context.close();
   }
