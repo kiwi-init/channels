@@ -1,5 +1,3 @@
-import "~/i18n/en/kit-later"
-
 import { adoptThisComputer } from "@kiwi/app/computers.ts"
 
 import { t } from "~/i18n/i18n"
