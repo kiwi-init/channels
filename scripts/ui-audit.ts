@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
+import { onlyKnown } from "./known-options.ts";
 import { pageErrors } from "./page-errors.ts";
 import { serveDist } from "./serve-dist.ts";
 
@@ -41,6 +42,8 @@ Without --dist it builds ui/ into a temporary folder first. SMOKE_CHROMIUM=<path
 Sizes: ${SIZES.join(", ")} unless --size names others.`);
   process.exit(0);
 }
+
+onlyKnown(process.argv.slice(2), ["--help", "--dist", "--only", "--size", "--browser", "--theme", "--json"]);
 
 const ROOT = resolve(import.meta.dir, "..");
 const flag = (name: string): string | undefined => {

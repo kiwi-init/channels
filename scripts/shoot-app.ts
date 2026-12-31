@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 
+import { onlyKnown } from "./known-options.ts";
 import { reactionsOn, settleRequests, stopFetchOnLeave } from "./settle-requests.ts";
 import { missingStyles, sheetsIn } from "./missing-styles.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const args = process.argv.slice(2);
+onlyKnown(args, ["--url", "--dist", "--theme", "--browser", "--size", "--only", "--text-scale", "--forced-colors", "--shard"]);
 const flag = (name: string): string | undefined => {
   const i = args.indexOf(name);
   return i < 0 ? undefined : args.splice(i, 2)[1];

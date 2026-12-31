@@ -31,7 +31,6 @@ const LINES = Number(flag("lines") ?? 60);
 if (!existsSync(join(OLD_DIST, "index.html"))) throw new Error(`no harness build in ${OLD_DIST}: run bun scripts/ui-harness.ts in ${OLD}`);
 
 interface Look {
-  address: string;
   main: string;
   composer(page: Page): ReturnType<Page["locator"]>;
 }
@@ -46,12 +45,11 @@ interface ClassicDriver {
   docOpen(page: Page): Promise<void>;
   composer(page: Page): ReturnType<Page["locator"]>;
 }
-const NOW: Look = { address: "", main: ".v2-main", composer };
+const NOW: Look = { main: ".v2-main", composer };
 
 async function classicLook(): Promise<Old> {
   const driver = (await import(join(OLD, "scripts/perf-ui.ts"))) as ClassicDriver;
   return {
-    address: "",
     main: ".main",
     composer: driver.composer,
     say: driver.say,
@@ -131,7 +129,7 @@ const port = relay.port;
 const BASE = `http://127.0.0.1:${port}/`;
 try {
   let { context, page } = await open();
-  await page.goto(`${BASE}${old.address}`);
+  await page.goto(BASE);
   await old.start(page, "kept", data);
   for (let n = 1; n <= LINES; n++) await old.say(page, `line ${n} of ${LINES}: written by the old release`);
   expect(await shows(page, old, last, 120000), `the old release sent ${LINES} lines`);
@@ -159,7 +157,7 @@ try {
 
   relay = await startLocalRelay(join(data, "relay"), NEW_DIST, { rateLimits: false, port });
   ({ context, page } = await open());
-  await page.goto(`${BASE}${then.address}`);
+  await page.goto(BASE);
   const back = await shows(page, then, last, 30000);
   expect(back, "this build opens the old release's channel with its last line there");
   console.log(`local storage as this build finds it: ${await kept(page)}`);
