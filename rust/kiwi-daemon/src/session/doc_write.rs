@@ -1,5 +1,5 @@
 //! A seat writing its line into a thread's shared doc: src/agent/docs.ts (docPlaceOf,
-//! addressed, writeBlock, dropBlock) and SessionMessaging.sendToDoc. The doc is read and
+//! addressed) and SessionMessaging.sendToDoc. The doc is read and
 //! written over a socket of its own for the one write (docs.ts inThreadDoc): subscribe,
 //! wait for `doc.ready`, change the doc, send the change signed and sealed
 //! (kiwi_proto::doc::seal_update), wait for the relay's ack, unsubscribe.
@@ -9,6 +9,7 @@ use super::state::Session;
 use super::where_is::Whereabouts;
 use crate::relay::WS_PROTOCOL;
 use crate::store::Store;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
@@ -17,14 +18,18 @@ use kiwi_core::send::SendOptions;
 use kiwi_core::state::rooms::{find_room, open_to_all};
 use kiwi_core::state::types::Place;
 use kiwi_core::wire::GENERAL_ROOM;
-use kiwi_proto::doc::yrs::{Doc, ReadTxn, StateVector, Transact};
-use kiwi_proto::doc::{BlockKind, apply_update, mark_posted, new_block, open_update, seal_update};
+use kiwi_proto::doc::yrs::{Doc, ReadTxn, Snapshot, Transact};
+use kiwi_proto::doc::{
+    BlockKind, apply_update, blocks_of, mark_posted, new_block, open_update, seal_update,
+};
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio::net::TcpStream;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 /// docs.ts DOC_WAIT_MS.
 pub const DOC_WAIT: Duration = Duration::from_millis(15_000);
@@ -241,6 +246,77 @@ fn rejected(t: impl Into<String>) -> SendError {
     SendError::Rejected(t.into())
 }
 
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct OpenDoc {
+    doc: Doc,
+    before: Snapshot,
+    th: String,
+    until: Instant,
+    tx: SplitSink<Socket, WsMessage>,
+    rx: SplitStream<Socket>,
+}
+
+pub(super) struct DocLine {
+    id: String,
+    at: DocPlace,
+    text: String,
+    kind: BlockKind,
+}
+
+impl DocLine {
+    pub(super) fn new(at: DocPlace, text: &str, agent: bool) -> Self {
+        Self {
+            id: new_doc_id(),
+            at,
+            text: text.into(),
+            kind: if agent {
+                BlockKind::Agent
+            } else {
+                BlockKind::Text
+            },
+        }
+    }
+
+    pub(super) fn block(&self) -> Value {
+        json!({"th": self.at.th, "id": self.id})
+    }
+}
+
+enum Words {
+    AsSent,
+    Edited(String),
+    Deleted,
+}
+
+fn put_line(doc: &Doc, line: &DocLine, author: &str, words: &Words) {
+    let text = match words {
+        Words::AsSent if blocks_of(doc).iter().any(|b| b.id == line.id) => return,
+        Words::AsSent => &line.text,
+        Words::Edited(text) => {
+            remove_block(doc, &line.id);
+            text
+        }
+        Words::Deleted => {
+            remove_block(doc, &line.id);
+            return;
+        }
+    };
+    let now = crate::store::now_ms() as u64;
+    new_block(doc, &line.id, line.kind, author, text, now);
+    mark_posted(doc, &line.id);
+}
+
+#[derive(Debug)]
+pub struct SentToDoc {
+    pub seq: i64,
+    pub no_line: Option<String>,
+}
+
+pub fn no_line_words(why: &str) -> String {
+    format!("but its line isn't in the shared doc: {why}")
+}
+
 impl Session {
     /// docs.ts inThreadDoc: open thread doc `at` on a socket of its own, run `work` on it
     /// once it has caught up, and send what `work` changed. Err is the reason, in words.
@@ -250,6 +326,13 @@ impl Session {
         at: &DocPlace,
         work: impl FnOnce(&Doc) -> T,
     ) -> Result<T, String> {
+        let open = self.open_doc(since, at).await?;
+        let out = work(&open.doc);
+        self.save_doc(open).await?;
+        Ok(out)
+    }
+
+    async fn open_doc(&mut self, since: i64, at: &DocPlace) -> Result<OpenDoc, String> {
         let until = Instant::now() + DOC_WAIT;
         crate::relay::tls_provider();
         let query = kiwi_core::wire::speaking_query(&format!("since={}", since.max(0)));
@@ -336,10 +419,29 @@ impl Session {
                 _ => {}
             }
         }
-        let before: StateVector = doc.transact().state_vector();
-        let out = work(&doc);
-        let update = doc.transact().encode_state_as_update_v1(&before);
-        let changed = doc.transact().state_vector() != before;
+        let before = doc.transact().snapshot();
+        Ok(OpenDoc {
+            doc,
+            before,
+            th,
+            until,
+            tx,
+            rx,
+        })
+    }
+
+    async fn save_doc(&mut self, open: OpenDoc) -> Result<(), String> {
+        let OpenDoc {
+            doc,
+            before,
+            th,
+            until,
+            mut tx,
+            mut rx,
+        } = open;
+        let room = self.access.room.clone();
+        let update = doc.transact().encode_state_as_update_v1(&before.state_map);
+        let changed = doc.transact().snapshot() != before;
         if changed {
             let mut e = self.access.epoch;
             if self.access.key(e).is_none() {
@@ -393,54 +495,63 @@ impl Session {
         let unsub = json!({"t": "doc.unsub", "th": th}).to_string();
         let _ = tx.send(WsMessage::Text(unsub)).await;
         let _ = tx.close().await;
-        Ok(out)
+        Ok(())
     }
 
-    /// docs.ts writeBlock(…, posted = true): this seat's line in the doc, marked posted.
-    /// The block's id.
-    pub async fn write_block(
+    pub(super) async fn line_of(
         &mut self,
+        store: &Store,
         since: i64,
-        at: &DocPlace,
-        body: &str,
-        agent: bool,
-    ) -> Result<String, String> {
-        let me = self.me().to_string();
-        let id = new_doc_id();
-        let kind = if agent {
-            BlockKind::Agent
-        } else {
-            BlockKind::Text
-        };
-        let now = crate::store::now_ms() as u64;
-        let bid = id.clone();
-        let text = body.to_string();
-        self.in_thread_doc(since, at, move |doc| {
-            new_block(doc, &bid, kind, &me, &text, now);
-            mark_posted(doc, &bid);
-        })
-        .await?;
-        Ok(id)
+        line: &DocLine,
+        seq: i64,
+    ) -> Option<String> {
+        if self.write_line(store, since, line, seq).await.is_ok() {
+            return None;
+        }
+        self.write_line(store, since, line, seq).await.err()
     }
 
-    /// docs.ts dropBlock: take block `id` out of the doc (a line whose message failed).
-    pub async fn drop_block(&mut self, since: i64, at: &DocPlace, id: &str) -> bool {
-        let id = id.to_string();
-        self.in_thread_doc(since, at, move |doc| remove_block(doc, &id))
+    async fn write_line(
+        &mut self,
+        store: &Store,
+        since: i64,
+        line: &DocLine,
+        seq: i64,
+    ) -> Result<(), String> {
+        let open = self.open_doc(since, &line.at).await?;
+        let words = tokio::time::timeout_at(open.until, self.words_now(store, seq))
             .await
-            .unwrap_or(false)
+            .map_err(|_| "reading the message again took over 15 s".to_string())??;
+        put_line(&open.doc, line, self.me(), &words);
+        self.save_doc(open).await
     }
 
-    /// messaging.ts sendToDoc: the line goes into the thread's doc (addressed with `@name`s
-    /// unless it is a reply), then out as a message pointing at its block. When the send
-    /// is refused, the line is taken out of the doc again.
+    async fn words_now(&mut self, store: &Store, seq: i64) -> Result<Words, String> {
+        self.look_again();
+        let state = self
+            .state(store, crate::store::now_ms())
+            .await
+            .map_err(|e| e.text())?
+            .state;
+        if state.deleted.contains_key(&seq) {
+            return Ok(Words::Deleted);
+        }
+        Ok(state
+            .edits
+            .get(&seq)
+            .map_or(Words::AsSent, |e| Words::Edited(e.body.clone())))
+    }
+
+    /// The message goes out first, naming its line (addressed with `@name`s unless it is a
+    /// reply). The line goes into the thread's doc only once the relay has the message, so a
+    /// refused message leaves none behind.
     pub async fn send_to_doc(
         &mut self,
         store: &Store,
         text: &str,
         at: &DocPlace,
         opts: SendOptions,
-    ) -> Result<i64, SendError> {
+    ) -> Result<SentToDoc, SendError> {
         if opts.direct.is_some() || opts.dm {
             return Err(rejected(
                 "a direct message never goes into a shared doc: nothing was sent",
@@ -455,24 +566,12 @@ impl Session {
             addressed(text, opts.to.as_deref())
         };
         let agent = !state.members.get(&me).is_some_and(is_person);
-        let head = state.head;
-        let id = self
-            .write_block(head, at, &body, agent)
-            .await
-            .map_err(|e| {
-                rejected(format!(
-                    "couldn't write to the shared doc: {e}; nothing was sent"
-                ))
-            })?;
+        let line = DocLine::new(at.clone(), &body, agent);
         let mut sending = opts;
-        sending.block = Some(json!({"th": at.th, "id": id}));
-        match self.post_msg(store, &body, sending).await {
-            Ok(seq) => Ok(seq),
-            Err(e) => {
-                self.drop_block(head, at, &id).await;
-                Err(e)
-            }
-        }
+        sending.block = Some(line.block());
+        let seq = self.post_msg(store, &body, sending).await?;
+        let no_line = self.line_of(store, state.head, &line, seq).await;
+        Ok(SentToDoc { seq, no_line })
     }
 }
 

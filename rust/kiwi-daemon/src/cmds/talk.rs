@@ -4,7 +4,7 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::behind::{STILL_FETCHING, gone_note};
-use crate::session::doc_write::{doc_place_of, goes_to_general};
+use crate::session::doc_write::{doc_place_of, goes_to_general, no_line_words};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
 use crate::session::where_is::wired;
@@ -1011,22 +1011,33 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             None
         }
     };
-    let into_doc = if doc.is_some() {
-        ", into its shared doc"
-    } else {
-        ""
-    };
     match &doc {
         Some(place) => s.may_post_in(&shared.store, place, opts.clone()).await,
         None => s.may_post(&shared.store, opts.clone()).await,
     }
     .map_err(|e| fail(e.text()))?;
     (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
-    let seq = match doc {
-        Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
-        None => s.post_msg(&shared.store, &body, opts).await,
-    }
-    .map_err(|e| fail(e.text()))?;
+    let (seq, into_doc, no_line) = match doc {
+        Some(place) => {
+            let sent = s
+                .send_to_doc(&shared.store, &body, &place, opts)
+                .await
+                .map_err(|e| fail(e.text()))?;
+            let no_line = sent.no_line.as_deref().map(no_line_words);
+            let into_doc = no_line.as_ref().map_or_else(
+                || ", into its shared doc".to_owned(),
+                |words| format!(", {words}"),
+            );
+            (sent.seq, into_doc, no_line)
+        }
+        None => {
+            let seq = s
+                .post_msg(&shared.store, &body, opts)
+                .await
+                .map_err(|e| fail(e.text()))?;
+            (seq, String::new(), None)
+        }
+    };
     if let Some(id) = answers {
         let _ = shared.store.said_posted(&alias, &agent, seq, &id, &body);
     }
@@ -1037,6 +1048,11 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .collect();
         return done_beside(lines.join("\n"), json!({ "seq": seq }), read_by);
     };
+    let beside: Vec<String> = read_by
+        .map(str::to_owned)
+        .into_iter()
+        .chain(no_line.map(|words| format!("channels: sent #{seq}, {words}")))
+        .collect();
     // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
     let replies = s
         .await_replies(
@@ -1050,9 +1066,8 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if replies.is_empty() {
         return Ok(json!({
             "text": "",
-            "stderr": read_by
+            "stderr": beside
                 .into_iter()
-                .map(str::to_owned)
                 .chain([format!("channels: no answer to #{seq} within {wait_text}; replies will still arrive when you listen")])
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -1065,7 +1080,8 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
         .collect();
     let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
-    done_beside(lines.join("\n"), data, read_by)
+    let beside = (!beside.is_empty()).then(|| beside.join("\n"));
+    done_beside(lines.join("\n"), data, beside.as_deref())
 }
 
 /// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
@@ -1742,6 +1758,9 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .said_posted(&alias, &agent, placed.seq, &id, &body);
     }
     let mut text = format!("sent #{}", placed.seq);
+    if let Some(why) = &placed.no_line {
+        text.push_str(&format!(", {}", no_line_words(why)));
+    }
     if let Some((answer, by)) = &placed.under {
         text.push_str(&format!(
             "\n{by} answered #{seq} first (#{answer}): yours went under that answer"

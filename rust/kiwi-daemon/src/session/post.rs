@@ -3,7 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
-use super::doc_write::{DocPlace, doc_place_of, goes_to_general};
+use super::doc_write::{DocLine, DocPlace, doc_place_of, goes_to_general};
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
@@ -146,6 +146,7 @@ pub struct Placed {
     pub under: Option<(i64, String)>,
     pub general: bool,
     pub read_by: Option<&'static str>,
+    pub no_line: Option<String>,
 }
 
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
@@ -562,22 +563,11 @@ impl Session {
         let at = (into_doc && kind == "msg")
             .then(|| doc_place_of(&state, None, false, None, Some(&parent)))
             .flatten();
-        let block = match at {
-            Some(at) => {
-                let agent = !state.members.get(&me).is_some_and(is_person);
-                let id = self
-                    .write_block(state.head, &at, body, agent)
-                    .await
-                    .map_err(|e| {
-                        rejected(format!(
-                            "couldn't write to the shared doc: {e}; nothing was sent"
-                        ))
-                    })?;
-                replying.block = Some(serde_json::json!({ "th": at.th, "id": id }));
-                Some((at, id))
-            }
-            None => None,
-        };
+        let line = at.map(|at| {
+            let agent = !state.members.get(&me).is_some_and(is_person);
+            DocLine::new(at, body, agent)
+        });
+        replying.block = line.as_ref().map(DocLine::block).or(replying.block);
         replying.wake = Some(wake_list(&state, &me, &replying));
         let seat = state.members.get(&me);
         let to_only_me = orig
@@ -607,6 +597,7 @@ impl Session {
                 under: None,
 general,
 read_by,
+no_line: None,
             }),
             Err(SendError::Refused(Refusal::Relay(e))) if e.tag == "Taken" => {
                 let holds: i64 = e
@@ -659,6 +650,7 @@ read_by,
                         under: None,
 general,
 read_by,
+no_line: None,
                     });
                 };
                 if let Some(mine) = messages.iter().find(|m| {
@@ -677,18 +669,18 @@ read_by,
                     under: Some((first.seq, first.from.clone())),
 general,
 read_by,
+no_line: None,
                 })
             }
             Err(e) => Err(e),
         }
         }
         .await;
-        if placed.is_err()
-            && let Some((at, id)) = &block
-        {
-            self.drop_block(state.head, at, id).await;
+        let mut placed = placed?;
+        if let Some(line) = &line {
+            placed.no_line = self.line_of(store, state.head, line, placed.seq).await;
         }
-        placed
+        Ok(placed)
     }
 
     /// messaging.ts escalate: ask the channel's people (or, while a Lead leads, the Lead)
