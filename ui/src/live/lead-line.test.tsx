@@ -11,6 +11,7 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import type { LeadTurn, TurnAnswer, TurnReach, TurnSend } from "@kiwi/core/lead-turns.ts"
 import { attached, composerKey, drafts } from "~/chat/drafts"
+import { t } from "~/i18n/i18n"
 import { OpenMember } from "~/live/channel"
 import { openedChannel, openedRun } from "~/live/store"
 import { restoreUnsent, unsentIn } from "~/live/unsent"
@@ -374,14 +375,14 @@ describe("a reply to a message that isn't in the channel yet, while the orchestr
     expect(ch.wired).toMatchObject([{ re: [5], to: ["atlas"] }])
   })
 
-  test("doesn't go out when its target landed in another conversation", async () => {
+  test("doesn't go out when its target landed in another conversation, and stays a line that still answers it", async () => {
     const { ch, id, reply } = await answered()
     await ch.say("thanks", { replyTo: reply })
     await ch.lands({ ...wire(`${id}-r`, 5, "atlas", "Shipped."), room: "design" })
     await ch.pass(1_000)
     expect(ch.wired).toEqual([])
-    expect(unsentIn(ownerOf("room", "pk-jow"))).toEqual([])
-    expect(drafts.get(composerKey("kiwi", general))).toBe("thanks")
+    expect(unsentIn(ownerOf("room", "pk-jow"))).toMatchObject([{ text: "thanks", replyId: `${id}-r`, replyFrom: "atlas", failed: t("live.rare.place.unknown"), byHand: true }])
+    expect(drafts.get(composerKey("kiwi", general)) ?? "").toBe("")
   })
 
   test("with a file in a shared doc, is told where its target landed before the file goes up", async () => {
