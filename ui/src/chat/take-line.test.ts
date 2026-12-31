@@ -3,6 +3,7 @@ import { afterAll, beforeEach, expect, mock, test } from "bun:test"
 const disk = new Map<string, string>()
 const files = new Map<string, unknown>()
 let isFull = false
+let held = Promise.resolve()
 const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
@@ -22,7 +23,11 @@ Object.defineProperty(globalThis, "localStorage", {
 const stores = { files: { put: (v: unknown, k: string) => void files.set(k, v), delete: (k: string) => void files.delete(k) } }
 void mock.module("~/chat/kept-db", () => ({
   hasDatabase: () => true,
-  everyIn: async () => [...files],
+  everyIn: async () => {
+    const rows = [...files]
+    await held
+    return rows
+  },
   oneIn: async () => undefined,
   change: async (act: (s: typeof stores) => void) => act(stores),
 }))
@@ -40,6 +45,7 @@ let box = ""
 let boxes = 0
 beforeEach(() => {
   isFull = false
+  held = Promise.resolve()
   box = composerKey(`c${++boxes}`, { kind: "room", room: "general" })
   park(box, { id: "l", text: "from the stash", at: 1 })
 })
@@ -73,20 +79,18 @@ test("with a chosen reply nothing is taken: the words would answer a message the
   expect([now(), replyIn(box)]).toMatchObject([["my answer", ["from the stash"]], { to: { seq: 4 } }])
 })
 
-test("words written in another window stay: this window shows them first and takes nothing", async () => {
+test("words written in another window: nothing is taken, and nothing changes here or on the disk", async () => {
   elsewhere("written in the other window")
-  expect(await takeLine(box, box, "l")).toBe("changed")
-  expect(now()).toEqual(["written in the other window", ["from the stash"]])
-  expect(await takeLine(box, box, "l")).toBe("taken")
-  expect(now()).toEqual(["from the stash", ["written in the other window"]])
+  const before = [...disk]
+  expect([await takeLine(box, box, "l"), await takeLine(box, box, "l")]).toEqual(["changed", "changed"])
+  expect([now(), [...disk]]).toEqual([[undefined, ["from the stash"]], before])
 })
 
-test("a file attached in another window counts as well, and shows", async () => {
+test("a file attached in another window counts as well", async () => {
   await attached.settled()
   files.set(box, { files: [picture], at: Date.now() + 1000 })
   expect(await takeLine(box, box, "l")).toBe("changed")
-  expect(attached.get(box)).toEqual([picture])
-  expect(await takeLine(box, box, "l")).toBe("busy")
+  expect([now(), files.has(box)]).toEqual([[undefined, ["from the stash"]], true])
 })
 
 test("a line another window took is gone here too, and the box keeps its words", async () => {
@@ -130,20 +134,45 @@ test("words the other window saves while the files are looked up count as well",
   const taking = takeLine(box, box, "l")
   elsewhere("saved there")
   expect(await taking).toBe("changed")
-  expect(now()).toEqual(["saved there", ["from the stash"]])
+  expect(now()).toEqual(["typed here", ["from the stash"]])
 })
 
-test("words and a file the other window cleared go here too, and aren't stashed again", async () => {
+test("words and a file stay in this box when their saved copy is gone, and nothing is taken", async () => {
   drafts.set(box, "typed here")
   drafts.flush()
+  disk.delete(`kiwi:draft:${box}`)
+  expect(await takeLine(box, box, "l")).toBe("changed")
+  expect(now()).toEqual(["typed here", ["from the stash"]])
+  drafts.set(box, "")
   attached.set(box, [picture])
   await attached.settled()
-  disk.delete(`kiwi:draft:${box}`)
   files.delete(box)
+  expect(await takeLine(box, box, "l")).toBe("busy")
+  expect([attached.get(box), words()]).toEqual([[picture], ["from the stash"]])
+})
+
+test("a file attached here while the disk is looked up stays in the box", async () => {
+  await attached.settled()
+  let show = () => {}
+  held = new Promise((go) => (show = go))
+  const taking = takeLine(box, box, "l")
+  await Bun.sleep(1)
+  attached.set(box, [picture])
+  show()
+  expect(await taking).toBe("busy")
+  await attached.settled()
+  expect([attached.get(box), files.has(box), words()]).toEqual([[picture], true, ["from the stash"]])
+})
+
+test("a reply another window gave back keeps its own words, also when a line is asked for twice", async () => {
+  elsewhere("my answer")
+  disk.set(`kiwi:back:${box}`, JSON.stringify({ id: "m", same: "s", replyTo: 7 }))
+  expect([await takeLine(box, box, "l"), await takeLine(box, box, "l")]).toEqual(["changed", "changed"])
+  disk.delete(`kiwi:draft:${box}`)
   expect(await takeLine(box, box, "l")).toBe("changed")
-  expect([drafts.get(box), attached.get(box), words()]).toEqual(["", undefined, ["from the stash"]])
-  expect(await takeLine(box, box, "l")).toBe("taken")
-  expect(now()).toEqual(["from the stash", []])
+  elsewhere("my answer")
+  const { keptDrafts } = await import("~/chat/drafts")
+  expect([keptDrafts(localStorage).get(box), words()]).toEqual(["my answer", ["from the stash"]])
 })
 
 test("a file that was sent from here is no change of another window", async () => {

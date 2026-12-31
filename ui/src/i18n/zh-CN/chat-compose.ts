@@ -116,6 +116,7 @@ export default {
   "chat.composer.back.from.stash": "已从暂存取回",
   "chat.composer.stashed": "已暂存",
   "chat.composer.not.stashed": "未暂存：此电脑的存储空间已满。你写的内容仍在输入框中。",
+  "chat.stash.box.changed": "这条消息已在另一个窗口中更改",
   "chat.stash.box.in.use": "请先发送或清空消息框里的内容",
   "chat.stash.older.draft": "之前的草稿已暂存：{keys} 可取回",
   "chat.composer.left": "剩余 {count} 条",

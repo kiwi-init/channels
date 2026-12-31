@@ -217,6 +217,7 @@ const words = {
   "chat.search.box.meaning.found": "By meaning",
   "chat.stash.list.label": "Stashed drafts",
   "chat.stash.list.drops.one": "{key} drops one",
+  "chat.stash.box.changed": "This message was changed in another window",
   "chat.stash.box.in.use": "Send or clear what's in the box first",
   "chat.stash.older.draft": "Your older draft is in the stash: {keys} brings it back",
   "chat.step.copied": "Command copied",

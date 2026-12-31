@@ -98,13 +98,9 @@ class Kept extends Map<string, string> {
     return this.on !== null
   }
 
-  reread(key: string): boolean {
+  isOtherOnDisk(key: string): boolean {
     const saved = this.savedNow(key)
-    if (saved === undefined || saved === (this.seen.get(key) ?? null)) return false
-    if (this.waiting.has(key)) return true
-    this.seen.set(key, saved)
-    super.set(key, saved === null ? "" : entryIn(key, saved).text)
-    return true
+    return saved !== undefined && saved !== (this.seen.get(key) ?? null)
   }
 
   isFree(key: string): boolean {
@@ -199,7 +195,7 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "reread" | "isFree" | "isTouched" | "takeIn" | "showSaved">
+export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isOtherOnDisk" | "isFree" | "isTouched" | "takeIn" | "showSaved">
 
 export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 
@@ -298,17 +294,9 @@ class Attached extends Map<string, Upload[]> {
     return this.settled().then(() => this.on !== null && !this.unsaved.has(key))
   }
 
-  async reread(key: string): Promise<boolean> {
+  async isOtherOnDisk(key: string): Promise<boolean> {
     const saved = await this.savedNow(key)
-    if (!this.on || this.unsaved.has(key) || this.stamps.get(key) === saved?.at) return false
-    if (saved) {
-      super.set(key, saved.files)
-      this.stamps.set(key, saved.at)
-    } else {
-      super.delete(key)
-      this.stamps.delete(key)
-    }
-    return true
+    return this.on !== null && !this.unsaved.has(key) && this.stamps.get(key) !== saved?.at
   }
 
   async isFree(key: string): Promise<boolean> {
@@ -358,7 +346,7 @@ class Attached extends Map<string, Upload[]> {
   }
 }
 
-export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "reread" | "isFree">
+export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "isOtherOnDisk" | "isFree">
 
 export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}, first: Promise<boolean> = Promise.resolve(true), whose: Whose = () => null): KeptAttached =>
   new Attached(on, onLoad, first, whose)
@@ -427,6 +415,11 @@ export const boxWaits = (key: string, isWaiting: boolean): void => void (isWaiti
 export function boxHolds(key: string): "nothing" | "words" | "more" {
   if (attached.get(key)?.length || replies.has(key) || !repliesTo(key, null) || waiting.has(key)) return "more"
   return drafts.get(key)?.trim() ? "words" : "nothing"
+}
+
+export function isReplyOtherOnDisk(key: string): boolean {
+  const [saved, known] = [returnedOnDisk().find(([name]) => name === key)?.[1], returned.get(key)]
+  return saved !== undefined && (saved.id !== known?.id || saved.replyTo !== known.replyTo || saved.replyId !== known.replyId)
 }
 
 export const boxIsFree = (key: string): boolean => boxHolds(key) === "nothing"
