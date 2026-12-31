@@ -216,7 +216,10 @@ impl Ways {
                     Some(&self.store),
                 )
             })
-            && self.store.take_wait(alias, agent)
+    }
+
+    pub(crate) fn take_late(&self, alias: &str, agent: &str) -> bool {
+        self.store.take_wait(alias, agent)
     }
 
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
@@ -1441,7 +1444,11 @@ mod tests {
         let held = seat.lock().await;
         let before = Arc::strong_count(&seat);
         let harness: &dyn crate::agent::Harness = &*seats.sup;
-        assert!(harness.joined_reach("main", "gone", false).late);
+        for _ in 0..2 {
+            assert!(harness.joined_reach("main", "gone", false).late);
+        }
+        assert!(harness.take_late("main", "gone"));
+        assert!(!harness.joined_reach("main", "gone", false).late);
         seats.sup.wake_joined("main".into(), "gone".into());
         soon("nobody came to read the channel", || {
             Arc::strong_count(&seat) > before
@@ -1454,7 +1461,11 @@ mod tests {
         seats.waits("gone").await;
         assert!(posts.lock().unwrap().is_empty());
         drop(held);
-        assert!(harness.joined_reach("main", "gone", false).late);
+        for _ in 0..2 {
+            assert!(harness.joined_reach("main", "gone", false).late);
+        }
+        assert!(harness.take_late("main", "gone"));
+        assert!(!harness.joined_reach("main", "gone", false).late);
         seats.sup.wake_joined("main".into(), "gone".into());
         woken_once(&posts).await;
         assert!(seats.saved().is_empty());

@@ -913,6 +913,10 @@ impl Harness for Supervised {
         }
     }
 
+    fn take_late(&self, channel: &str, agent: &str) -> bool {
+        self.ways.take_late(channel, agent)
+    }
+
     fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
         self.runners
             .shared()
