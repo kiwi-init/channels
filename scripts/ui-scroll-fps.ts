@@ -8,6 +8,7 @@ import { serveDist } from "./serve-dist.ts";
 
 const SLOW_MS = 16;
 const MOST_ROWS = 400;
+const LEAST_TRAVEL = 1000;
 
 if (process.argv.includes("--help")) {
   console.log(`Frame times while the new UI's conversation scrolls: the long-feed demo shot (1500 messages in #general) at 1440x900@2x,
@@ -61,6 +62,8 @@ interface Frames {
   jumps: number[];
   jumped: string[];
   most: number;
+  travel: number;
+  watchedFrames: number;
   trace: Step[];
 }
 
@@ -150,6 +153,8 @@ async function scroll(page: Page, phases: { dy: number; frames: number; rest?: n
       let watched: { el: Element; top: number } | null = null;
       let most = 0;
       let applied = 0;
+      let travel = 0;
+      let watchedFrames = 0;
       let count = 0;
       let held = -1;
       const trace: Step[] = [];
@@ -173,6 +178,7 @@ async function scroll(page: Page, phases: { dy: number; frames: number; rest?: n
       const painted = new ResizeObserver(() => {
         const kids = laid();
         if (watched?.el.isConnected) {
+          watchedFrames++;
           const drift = watched.el.getBoundingClientRect().top - watched.top + applied;
           if (Math.abs(drift) > 1) {
             jumps.push(Math.abs(drift));
@@ -255,6 +261,7 @@ async function scroll(page: Page, phases: { dy: number; frames: number; rest?: n
           const before = feed.scrollTop;
           feed.scrollTop += step.dy;
           applied = feed.scrollTop - before;
+          travel += Math.abs(applied);
           rested = applied === 0 ? rested + 1 : 0;
           probe.style.width = probe.style.width === "1px" ? "2px" : "1px";
           channel.port2.postMessage(0);
@@ -271,7 +278,7 @@ async function scroll(page: Page, phases: { dy: number; frames: number; rest?: n
       painted.disconnect();
       probe.remove();
       await new Promise((r) => setTimeout(r, 50));
-      return { intervals, work, jumps, jumped, most, trace, long: [...w.__long] };
+      return { intervals, work, jumps, jumped, most, travel, watchedFrames, trace, long: [...w.__long] };
     },
     { steps: phases, jumpy, busy },
   );
@@ -320,7 +327,7 @@ async function watch(page: Page, ms: number, act: () => Promise<void>): Promise<
   return page.evaluate(async () => {
     const w = window as unknown as { __long: number[]; __watch: Promise<{ intervals: number[]; work: number[] }> };
     const f = await w.__watch;
-    return { ...f, jumps: [], jumped: [], most: 0, trace: [], long: [...w.__long] };
+    return { ...f, jumps: [], jumped: [], most: 0, travel: 0, watchedFrames: 0, trace: [], long: [...w.__long] };
   });
 }
 
@@ -328,6 +335,8 @@ const browser = engine === "webkit" ? await webkit.launch() : await chromium.lau
 const report: Record<string, Stats | number> = {};
 const held: { pace: string; most: number; trace: Step[] }[] = [];
 const jumped: string[] = [];
+const jumps: Frames[] = [];
+const paces = ["the trackpad scroll", "the fling", "the long fling", `the long fling with every frame ${SLOW_MS} ms busier`, "the scroll thrown to the end"];
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SCALE, colorScheme: theme === "light" ? "light" : "dark" });
   const errors: string[] = [];
@@ -392,7 +401,7 @@ try {
     fars.push(await scroll(page, far));
     await page.waitForTimeout(300);
   }
-  const jumps = [await scroll(page, trackpad, true), await scroll(page, fling, true)];
+  jumps.push(await scroll(page, trackpad, true), await scroll(page, fling, true));
   await toLatest(page);
   const long = await scroll(page, far, true);
   await toLatest(page);
@@ -400,7 +409,6 @@ try {
   await toLatest(page);
   const end = await scroll(page, thrown, true);
   jumps.push(long, slow, end);
-  const paces = ["the trackpad scroll", "the fling", "the long fling", `the long fling with every frame ${SLOW_MS} ms busier`, "the scroll thrown to the end"];
   jumped.push(...jumps.flatMap((f, i) => f.jumped.map((j) => `${paces[i]}, ${j}`)));
   if (TIMED) {
     report.idle = stats(idles, longOn);
@@ -466,6 +474,9 @@ if (check) {
   const failed = [
     ...(typeof report.rows === "number" && report.rows < 1000 ? [] : [`the feed rendered ${report.rows} rows at once: it should render the latest ones and add older ones on the way up`]),
     ...held.flatMap(({ pace, most }) => (most < MOST_ROWS ? [] : [`the feed held ${most} children during ${pace}: it should drop rows far from the screen`])),
+    ...jumps.flatMap(({ travel, watchedFrames }, i) =>
+      travel >= LEAST_TRAVEL && watchedFrames > 0 ? [] : [`${paces[i]} moved the feed by ${Math.round(travel)} px with a row watched in ${watchedFrames} frames: too little to say anything`],
+    ),
     ...(report.jumpMax === 0 ? [] : [`the content jumped ${report.jumps} times while scrolling, up to ${report.jumpMax} px`]),
   ];
   if (failed.length) {
