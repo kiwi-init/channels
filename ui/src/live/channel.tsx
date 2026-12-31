@@ -6,6 +6,7 @@ import { GENERAL_ROOM, isRasterMime, QUIET_MINUTES, reviewCheckOf, type Message 
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
 import { docTakesRoom, docThread } from "@kiwi/core/doc/threads.ts"
+import { surelyIn } from "@kiwi/core/state/places.ts"
 import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@kiwi/core/state.ts"
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
@@ -75,7 +76,7 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
-import { Landing, sendReply, type LiveView } from "~/live/landing"
+import { landedAt, Landing, sendReply, type LiveView } from "~/live/landing"
 import { aimed, localSeq, reachableHere, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
 import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
@@ -150,12 +151,16 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   return wire.spec !== undefined ? { ...base, ...(re === undefined ? { re: [wire.spec] } : {}) } : { ...base, room: where.room }
 }
 
-export function inDoc(state: Pick<ChannelState, "docs" | "rooms" | "roomOf" | "members">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
+export function inDoc({ state, me, messages, savedPlaces }: Pick<Run, "state" | "me" | "messages" | "savedPlaces">, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
   if (!opts.block) return opts
   const { block, ...rest } = opts
   const thread = docThread(where.kind === "dm" ? dmPlace(me, where.with) : where)
   const answered = opts.replyTo ?? opts.inThread
-  if (where.kind === "task" && answered !== undefined && !docTakesRoom(state, thread, state.roomOf.get(answered) ?? GENERAL_ROOM)) return rest
+  if (where.kind === "task" && answered !== undefined && answered > 0) {
+    const m = messages.find((x) => x.seq === answered)
+    const room = m && surelyIn(state, savedPlaces, m)
+    if (room === undefined || !docTakesRoom(state, thread, room)) return rest
+  }
   if (block.th) return opts
   const th = state.docs.get(thread)
   return th ? { ...rest, block: { th, id: block.id } } : rest
@@ -195,6 +200,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     refreshRequests,
     refreshRoster,
     foldFrom,
+    savedPlaces,
     marks,
     pkOf,
     github,
@@ -261,7 +267,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     if (unsent !== pending) setPending((list) => landedOut(list, mine))
   }, [unsent, pending, mine, setPending])
   const [cache] = useState(rowCache)
-  const channelRows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
+  const channelRows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache, savedPlaces), [state, messages, me, asks.askOf, pictures, unsent, cache, savedPlaces])
   const rows = useMemo(() => {
     void restored
     return withTurns(channelRows, messages, line.turns, { me, lead: state.lead ?? undefined }, (id) => attached.get(turnImages(code, id)) ?? [])
@@ -470,7 +476,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     ]
   )
 
-  const dmFrom = useMemo((): DmFrom => ({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }), [ch, me, send, state, roster, ready, rosterIn, caughtUp, dmOnce])
+  const dmFrom = useMemo(
+    (): DmFrom => ({ ch, me, messages, send, state, savedPlaces, roster, settled: ready && rosterIn && caughtUp, dmOnce }),
+    [ch, me, messages, send, state, savedPlaces, roster, ready, rosterIn, caughtUp, dmOnce]
+  )
   const [landing] = useState(() => new Landing())
   useEffect(() => landing.saw({ messages, turns: line.turns, lead: leadSeat?.name, from: dmFrom }), [landing, messages, line.turns, leadSeat?.name, dmFrom])
   useEffect(() => landing.opens(), [landing])
@@ -494,7 +503,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       const before = comesBack(extras)
       const typed = extras.block?.id
       if (again && typed) queueMicrotask(() => takeOutBlock(typed, code))
-      const meant = inDoc(state, me, where, again ? resendOf(again) : { ...before, ...extras })
+      const meant = inDoc(dmFrom, where, again ? resendOf(again) : { ...before, ...extras })
       const id = meant.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
       const key = had?.key ?? nextUnsentKey()
@@ -593,6 +602,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     },
     [setPending, comesBack, owner, messages, line, leadSeat?.name, state, me]
   )
+  const landsAt = useCallback((where: Where, re: number, held: string | undefined) => landedAt(landing, owner, where, re, held), [landing, owner])
   const [pace] = useState(() => new Pace())
   const goAgain = useCallback(
     async (key: number, byItself: boolean): Promise<number> => {
@@ -677,12 +687,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       synced,
       ch,
       state,
+      savedPlaces,
       messages,
       roster,
       requests,
       send,
       post,
       hold: holdLine,
+      landsAt,
       retry,
       discard,
       takeBack,
@@ -692,7 +704,31 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       older,
       keepDocLines,
     }),
-    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, holdLine, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    [
+      code,
+      roomId,
+      me,
+      isOwner,
+      synced,
+      ch,
+      state,
+      savedPlaces,
+      messages,
+      roster,
+      requests,
+      send,
+      post,
+      holdLine,
+      landsAt,
+      retry,
+      discard,
+      takeBack,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    ]
   )
 
   useLayoutEffect(() => staying(code), [code])

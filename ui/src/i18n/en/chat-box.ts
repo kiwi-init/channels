@@ -13,6 +13,7 @@ const words = {
   "chat.attach.attached.files": "Attached files",
   "chat.attach.remove.name": "Remove {name}",
   "chat.attach.remove": "Remove",
+  "chat.composer.doc.closed": "Not sent: the shared doc closed while your reply was checked. It is still in the composer.",
   "chat.composer.image": "Image",
   "chat.composer.add.to.message": "Add to the message",
   "chat.composer.commands": "Commands",

@@ -20,8 +20,8 @@ import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission-answers.ts"
 import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type SpecVerdict, type StepReply } from "@kiwi/core/protocol.ts"
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
-import { roomOfMessage } from "@kiwi/core/state/rooms.ts"
-import { taskId, type ChannelState, type Frozen, type Spec } from "@kiwi/core/state.ts"
+import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
+import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
@@ -30,6 +30,7 @@ import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { t } from "~/i18n/i18n"
 import { Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { roomOnly, sendAnswer } from "~/live/answer"
 import { ownPrefs, setPrefs } from "~/live/prefs"
 import { nameIn } from "~/live/map"
 import { muteKey } from "~/live/mute"
@@ -37,6 +38,7 @@ import { goneWords, unlessChanged, unlessRefused } from "~/live/decide"
 import { event, memberOf, need, owner } from "~/live/run"
 import { waits } from "~/live/answering"
 import { landedIn, whenLanded, whenLandedOrClosed, type Run } from "~/live/store"
+import { whereIs } from "~/live/where-is"
 import type { Seen, SpecRead, SpecSent, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
 import { reasonKey, reasonTaken } from "~/tasks/drafts"
@@ -243,9 +245,10 @@ export async function judgeSpec(code: string, read: SpecRead, verdict: "accepted
   return sent
 }
 
-function keepsLine(state: ChannelState, m: Message): boolean {
+function keepsLine({ state, savedPlaces }: Run, m: Message, walked: string | undefined): boolean {
   const thread = [...state.docs].find(([, th]) => th === m.block?.th)?.[0]
-  return thread !== undefined && docTakesRoom(state, thread, roomOfMessage(state, m))
+  const room = surelyIn(state, savedPlaces, m) ?? (filedIn(state, savedPlaces).holds(m.seq) ? undefined : walked)
+  return thread !== undefined && room !== undefined && docTakesRoom(state, thread, room)
 }
 
 export async function change(code: string, seq: number, text: string | null): Promise<void> {
@@ -254,16 +257,17 @@ export async function change(code: string, seq: number, text: string | null): Pr
   if (!original) throw new Error(t("live.rare.message.not.loaded"))
   const ev: Event = text === null ? { op: "msg.delete", seq } : { op: "msg.edit", seq, body: text.trim() }
   const to = changeTo(original)
-  const room = run.state.roomOf.get(seq)
-  await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...(room && room !== GENERAL_ROOM ? { room } : {}) })
-  if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null || !keepsLine(run.state, original) ? null : text.trim())
+  const { room, agrees } = await whereIs(run, seq)
+  if (text !== null && !agrees) throw new Error(t("live.rare.place.unknown"))
+  await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
+  if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null || !keepsLine(run, original, room) ? null : text.trim())
 }
 
 export async function answerStep(code: string, id: string, reply: StepReply): Promise<number> {
   const run = need(code)
   const m = run.messages.find((x) => x.seq === Number(id))
   if (!m) throw new Error(t("live.rare.step.gone"))
-  return run.send(stepReplyText(reply), { to: [m.from], re: [m.seq], kind: "msg", side: true, stepReply: reply })
+  return sendAnswer(run, m, stepReplyText(reply), { to: [m.from], kind: "msg", side: true, stepReply: reply })
 }
 
 export function setMute(code: string, room: string | null, on: boolean): void {
@@ -291,7 +295,7 @@ export async function answerPermission(code: string, id: string, allow: boolean)
   if (!m) throw new Error(t("live.run.request.gone"))
   const perm = permissionReply(m, allow, run.state)
   if (!perm) throw new Error(t("live.rare.terminal.only"))
-  return run.send(allow ? ALLOW_ONCE : DENY, { to: [m.from], re: [m.seq], kind: "msg", side: true, perm })
+  return sendAnswer(run, m, allow ? ALLOW_ONCE : DENY, { to: [m.from], kind: "msg", side: true, perm })
 }
 
 export async function approveTask(code: string, id: number, approve: boolean, on: Seen, why?: string): Promise<void> {

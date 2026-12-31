@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, newChannel, newChat, openApp, say, SEND, switchTo } from "./drive-app.ts";
+import { agentCli, composer, letIn, newChannel, newChat, openApp, ownName, say, SEND, switchTo } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
@@ -14,7 +14,8 @@ refused sends that come back late and out of order never overwrite the draft bei
 refused into an empty composer comes back with its image; a PDF goes out as a file of its line; Edit and ↑ open your
 line in the composer, Esc or leaving puts the draft back and saving changes the line in place; a pasted image goes out with its
 line while uploads are slow, also when you switch channels before they end; the / menu stays on screen at every width;
-and ⌘/Ctrl+Enter sends with a suggestion open. The relay refuses on cue: the check answers the app's message posts.
+⌘/Ctrl+Enter sends with a suggestion open; and a refused answer comes back with what it answers, also after a character
+is changed and when this computer can't save anything, or stays a line. The relay refuses on cue: the check answers the app's message posts.
 
   bun scripts/ui-composer-doc.ts [--webkit] [--dist=ui/dist-harness]
 
@@ -305,6 +306,86 @@ async function slashMenu(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 860 });
 }
 
+async function refusedAnswers(page: Page): Promise<void> {
+  const channel = "refused-answers";
+  const asked = "which colour should the fence be?";
+  const kiwi = agentCli(join(data, "answers"));
+  await newChannel(page, channel, data);
+  await letIn(page, kiwi, channel, "painter");
+  await kiwi(["-c", channel, "--as", "painter", "send", "--to", `@${await ownName(page)}`, asked]);
+  await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15000 });
+  await page
+    .getByRole("button", { name: /^painter\b/ })
+    .first()
+    .click({ timeout: 15000 });
+  const rows = (text: string) => page.locator(".v2-main article.msg", { hasText: text });
+  const area = composer(page);
+  const bar = page.locator(".v2-main .compose-reply");
+  await rows(asked).first().waitFor({ timeout: 30000 });
+  await say(page, "a line in between");
+  await rows("a line in between").first().waitFor({ timeout: 15000 });
+  const answer = async (text: string) => {
+    await rows(asked).first().hover();
+    await rows(asked).first().locator('button[aria-label="Reply"]').first().dispatchEvent("click");
+    await bar.waitFor({ timeout: 5000 });
+    refusing.on = true;
+    await say(page, text);
+    await until(`the post of ${text}`, () => refusing.held.length >= 1);
+  };
+
+  const quoted = async (text: string) => (await rows(text).first().locator(".msg-quote-text").allTextContents()).join(" ");
+  const comesBack = async (text: string, when: string) => {
+    await answer(text);
+    await page.waitForTimeout(800);
+    const during = await area.inputValue();
+    refusing.held.shift()?.();
+    await bar.waitFor({ timeout: 10000 }).catch(() => {
+      // The check below says that it isn't there.
+    });
+    refusing.on = false;
+    const now = await area.inputValue();
+    const bars = await bar.count();
+    check(
+      `a refused answer comes back with its words and what it answers in one step, ${when}`,
+      during === "" && now === text && bars === 1 ? null : `during ${JSON.stringify(during)}, then ${JSON.stringify(now)} with ${bars} reply bar(s)`,
+    );
+    await area.press("End");
+    await page.keyboard.type("!");
+    await page.keyboard.press(SEND);
+    await rows(`${text}!`).first().waitFor({ timeout: 15000 });
+    check(`with one character changed it still answers that message, ${when}`, (await quoted(`${text}!`)).includes("which colour") ? null : "it went out as a message of its own");
+  };
+
+  await comesBack("green, I think", "as usual");
+  await page.evaluate(() => {
+    const full = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    Storage.prototype.setItem = full;
+    IDBObjectStore.prototype.put = full;
+  });
+  await comesBack("or blue", "where nothing can be saved");
+
+  await answer("or red");
+  await page.keyboard.type("typed meanwhile");
+  refusing.held.shift()?.();
+  const failed = rows("or red").locator(".msg-failed");
+  await failed
+    .first()
+    .waitFor({ timeout: 10000 })
+    .catch(() => {
+      // The check below says that it isn't there.
+    });
+  refusing.on = false;
+  const lines = await failed.count();
+  const typed = await area.inputValue();
+  check("with something new in the box, a refused answer stays a line", lines === 1 && typed === "typed meanwhile" ? null : `${lines} failed line(s), the box holds ${JSON.stringify(typed)}`);
+  if (!lines) return;
+  await failed.first().getByRole("button", { name: "Retry" }).click();
+  await failed.first().waitFor({ state: "detached", timeout: 15000 });
+  check("and Retry sends it as that answer", (await quoted("or red")).includes("which colour") ? null : "it lost what it answers");
+}
+
 async function sendOverMenu(): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   try {
@@ -363,6 +444,7 @@ try {
   await pdf(page);
   await pasted(page);
   await slashMenu(page);
+  await refusedAnswers(page);
   check("no page errors", errors.length ? errors.slice(0, 3).join("; ") : null);
   await sendOverMenu();
 } finally {

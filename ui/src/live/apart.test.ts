@@ -7,7 +7,8 @@ import { blocksOf } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
-import { fold, type Roster } from "@kiwi/core/state.ts"
+import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts"
+import { surelyIn } from "@kiwi/core/state/places.ts"
 import { letSay, sayerFor } from "~/chat/doc/sayer"
 import type { DocEvent } from "../../../desktop/src/bridge.ts"
 import { inDoc } from "~/live/channel"
@@ -43,6 +44,7 @@ const log = [
   msg(4, "dev", "only between us", { re: [2], room: HUT }),
 ]
 const state = { ...fold(log, roster, 0), docs: new Map([["task:2", "t".repeat(22)]]) }
+const here = { state, me: "jow", messages: log, savedPlaces: undefined }
 
 describe("a message for a room with its own members stays out of its task's shared doc", () => {
   test("the task's thread shows both, and marks the one from the room", () => {
@@ -68,7 +70,7 @@ describe("a message for a room with its own members stays out of its task's shar
   test("the message box writes into the open doc, but not a reply to a message from the room", () => {
     const [open, room] = messagesOf(state, log, "jow", new Map(), pictures, []).filter((m) => !m.system)
     const say = () => true
-    const off = letSay("c\ntask:2", say)
+    const off = letSay("c\ntask:2", say, () => true)
     expect([null, open!, room!].map((answered) => sayerFor("c", "task:2", answered))).toEqual([say, say, null])
     expect(sayerFor("c", null, null)).toBeNull()
     off()
@@ -76,9 +78,56 @@ describe("a message for a room with its own members stays out of its task's shar
 
   test("a reply to it carries no line of the task's doc", () => {
     const block = { th: "", id: "b1" }
-    expect(inDoc(state, "jow", where, { replyTo: 3, block }).block).toEqual({ th: "t".repeat(22), id: "b1" })
-    expect(inDoc(state, "jow", where, { replyTo: 4, block }).block).toBeUndefined()
-    expect(inDoc(state, "jow", where, { replyTo: 4, block: { th: "t".repeat(22), id: "b1" } }).block).toBeUndefined()
+    expect(inDoc(here, where, { replyTo: 3, block }).block).toEqual({ th: "t".repeat(22), id: "b1" })
+    expect(inDoc(here, where, { replyTo: 4, block }).block).toBeUndefined()
+    expect(inDoc(here, where, { replyTo: 4, block: { th: "t".repeat(22), id: "b1" } }).block).toBeUndefined()
+  })
+})
+
+describe("an old answer that names only its task and what it answers keeps the room it landed in", () => {
+  const B = 5
+  const early = [...log, msg(B, "jow", "between us too", { re: [4], task: 2 })]
+  const late = Array.from({ length: 5_010 }, (_, i) => msg(100 + i, "maya", "hello"))
+  const kept: { base?: FoldBase } = {}
+  fold([...early, ...late], roster, 0, null, null, null, (base) => void (kept.base = base))
+  const docs = new Map([["task:2", "t".repeat(22)]])
+  const packed = { ...fold([], roster, 0, null, null, kept.base), docs }
+  const savedPlaces = kept.base?.olderPlaces
+  const messages = [...early, ...late.slice(-3)]
+  const block = { th: "", id: "b1" }
+  const rows = (saved: unknown) => new Map(messagesOf(packed, messages, "jow", new Map(), pictures, [], undefined, saved).map((m) => [m.seq, m]))
+
+  test("the base is really packed: the state alone no longer knows the answer", () => {
+    expect([packed.placeOf.has(B), packed.roomOf.has(B)]).toEqual([false, false])
+    expect(savedPlaces).toBeDefined()
+    expect(
+      surelyIn(
+        packed,
+        savedPlaces,
+        early.find((m) => m.seq === B)!
+      )
+    ).toBe(HUT)
+  })
+
+  test("the message box keeps an answer to it out of the document, and the send names no line of it", () => {
+    const shown = rows(savedPlaces)
+    expect(shown.get(B)).toMatchObject({ where, apart: true })
+    const off = letSay(
+      "c\ntask:2",
+      () => true,
+      () => true
+    )
+    expect(sayerFor("c", "task:2", shown.get(B)!)).toBeNull()
+    expect(sayerFor("c", "task:2", shown.get(3)!)).not.toBeNull()
+    off()
+    const run = { state: packed, me: "jow", messages, savedPlaces }
+    expect(inDoc(run, where, { replyTo: B, block }).block).toBeUndefined()
+    expect(inDoc(run, where, { replyTo: 3, block }).block).toEqual({ th: "t".repeat(22), id: "b1" })
+  })
+
+  test("without the saved places its room can't be known, and the document gets nothing", () => {
+    expect(rows(undefined).get(B)).toMatchObject({ apart: true })
+    expect(inDoc({ state: packed, me: "jow", messages, savedPlaces: undefined }, where, { replyTo: B, block }).block).toBeUndefined()
   })
 })
 
@@ -90,7 +139,7 @@ describe("an edit in the app writes into a document only what its own readers ma
   ]
   const th = "d".repeat(22)
 
-  async function edited(thread: string, room: string | undefined, re?: number): Promise<string[]> {
+  async function edited(thread: string, room: string | undefined, re?: number, then: Partial<Pick<Run, "savedPlaces">> & { state?: ReturnType<typeof fold> } = {}): Promise<string[]> {
     const doc = new Y.Doc()
     const line = agentBlock(doc, "jow", "text")
     line.write("before")
@@ -101,7 +150,8 @@ describe("an edit in the app writes into a document only what its own readers ma
       code: "c",
       me: "jow",
       messages,
-      state: { ...fold(messages, roster, 0), docs: new Map([[thread, th]]) },
+      savedPlaces: then.savedPlaces,
+      state: { ...(then.state ?? fold(messages, roster, 0)), docs: new Map([[thread, th]]) },
       send: () => Promise.resolve(6),
       ch: {
         doc: (_thread: string, _th: string, on: (e: DocEvent) => void) => {
@@ -124,6 +174,16 @@ describe("an edit in the app writes into a document only what its own readers ma
     expect(await edited("dm:jow~maya", PAIR)).toEqual(["after"])
     expect(await edited(`room:${HUT}`, HUT)).toEqual(["after"])
     expect(await edited("task:2", undefined, 2)).toEqual(["after"])
+  })
+
+  test("an old message whose room only the saved places know loses its line in the task's document too", async () => {
+    const answer = msg(5, "jow", "before", { re: [4], task: 2 })
+    const other = Array.from({ length: 5_010 }, (_, i) => msg(100 + i, "maya", "hello"))
+    const kept: { base?: FoldBase } = {}
+    fold([...log, answer, ...other], roster, 0, null, null, null, (base) => void (kept.base = base))
+    const state = fold([], roster, 0, null, null, kept.base)
+    expect(state.roomOf.has(5)).toBe(false)
+    expect(await edited("task:2", undefined, 4, { state, savedPlaces: kept.base?.olderPlaces })).toEqual([])
   })
 
   test("a room's or a conversation's message that already has a line in another document loses it", async () => {

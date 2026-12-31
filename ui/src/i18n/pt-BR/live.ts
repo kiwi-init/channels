@@ -283,6 +283,8 @@ export default {
   "live.rare.accepted": "Aceito",
   "live.rare.sent.back": "Devolvido: recomeça quando um agente estiver livre",
   "live.rare.dropped": "Cancelado",
+  "live.rare.members.only": "Só os membros de #{room} podem escrever lá, então nada foi enviado",
+  "live.rare.place.unknown": "não dá para saber onde está essa mensagem, então nada foi enviado",
   "live.rare.message.not.loaded": "essa mensagem não está carregada",
   "live.rare.step.gone": "esse passo não existe mais",
   "live.rare.terminal.only": "esta só pode ser respondida no terminal",

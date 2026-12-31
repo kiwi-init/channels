@@ -54,6 +54,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     refreshRequests,
     refreshRoster,
     foldFrom,
+    savedPlaces,
     older,
     keepDocLines,
     synced,
@@ -98,7 +99,10 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   )
 
   const [dmOnce] = useState(dmsOnce)
-  const dmFrom = useMemo((): DmFrom => ({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }), [ch, me, send, state, roster, ready, rosterIn, caughtUp, dmOnce])
+  const dmFrom = useMemo(
+    (): DmFrom => ({ ch, me, messages, send, state, savedPlaces, roster, settled: ready && rosterIn && caughtUp, dmOnce }),
+    [ch, me, messages, send, state, savedPlaces, roster, ready, rosterIn, caughtUp, dmOnce]
+  )
   const [landing] = useState(() => new Landing())
   useEffect(() => landing.saw({ messages, turns: null, lead: lead ?? undefined, from: dmFrom }), [landing, messages, lead, dmFrom])
   useEffect(() => landing.opens(), [landing])
@@ -109,7 +113,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const body = text.trim()
       const id = extras.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
-      const opts = withDmRoom(aimed(inDoc(state, me, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
+      const opts = withDmRoom(aimed(inDoc(dmFrom, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
       const row = rowOf(where, body, id, had?.key ?? nextUnsentKey(), opts)
       if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }
@@ -148,8 +152,30 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   }, [])
 
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({
+      code,
+      roomId,
+      me,
+      isOwner,
+      synced,
+      ch,
+      state,
+      savedPlaces,
+      messages,
+      roster,
+      requests,
+      send,
+      post,
+      retry,
+      discard,
+      takeBack,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    }),
+    [code, roomId, me, isOwner, synced, ch, state, savedPlaces, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => publishHome(code, gone ? null : { channel: summary, run }), [code, summary, run, gone])

@@ -79,6 +79,7 @@ export interface ChannelHandle {
   roster: Member[];
   rosterIn: boolean;
   state: ChannelState;
+  savedPlaces: FoldBase["olderPlaces"];
   online: Map<string, Online>;
   asleep: readonly string[];
   answered: boolean;
@@ -331,6 +332,7 @@ export class ChannelStore {
       roster: this.roster.value,
       rosterIn: this.rosterIn.value,
       state: this.state.value,
+      savedPlaces: this.base.value?.olderPlaces,
       online: live.value,
       asleep: asleep.value,
       answered: this.connection.value === "live" && this.answered.value,
