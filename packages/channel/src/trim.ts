@@ -4,6 +4,16 @@ import type { RoomsSetting } from "@kiwi/core/client.ts";
 
 const WAITS_AT_LEAST = 800;
 
+const FAILED_AT_MOST = 100;
+
+export const newestFailed = (failed: Iterable<number>, base: FoldBase | null): Set<number> =>
+  new Set(
+    [...new Set(failed)]
+      .filter((seq) => seq > (base?.n ?? 0))
+      .sort((a, b) => a - b)
+      .slice(-FAILED_AT_MOST),
+  );
+
 const slackOf = (keep: number): number => Math.max(50, keep >> 2);
 
 export function trimmed(

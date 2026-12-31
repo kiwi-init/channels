@@ -4,7 +4,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 
-import { trimmed } from "./trim.ts";
+import { newestFailed, trimmed } from "./trim.ts";
 
 const ids: Record<string, Identity> = {};
 let roster: Roster;
@@ -61,4 +61,11 @@ test("a message that failed to read stops the base before it, until twice the le
   expect(trim(1_002, [200, 500], first)?.n).toBe(499);
   expect(trim(701, [1])).toBeNull();
   expect(trim(701, [650])?.n).toBe(300);
+});
+
+test("only the newest hundred failed messages past the base are remembered", () => {
+  const failed = Array.from({ length: 150 }, (_, i) => 300 - i);
+  expect([...newestFailed(failed, null)]).toEqual(Array.from({ length: 100 }, (_, i) => 201 + i));
+  const base = trimmed(log.slice(0, 650), roster, 10_000, null, null, null, 400);
+  expect([...newestFailed(failed, base)]).toEqual(Array.from({ length: 50 }, (_, i) => 251 + i));
 });

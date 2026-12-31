@@ -1,5 +1,5 @@
 import { BASE_WIRE_VERSION, baseFromWire, readableWire, toWire } from "@kiwi/core/base-wire.ts";
-import type { CachedKept, CachedRow } from "@kiwi/core/cache-row.ts";
+import type { CachedKept, CachedRow, Unread } from "@kiwi/core/cache-row.ts";
 import { ChannelGone, type RoomsSetting, type SendOptions } from "@kiwi/core/client.ts";
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts";
 import { olderRules, type ChannelIcon, type Message, type StepReply } from "@kiwi/core/protocol.ts";
@@ -15,7 +15,7 @@ import type { Keyring } from "../../desktop/src/keyring.ts";
 import { usableBase } from "@kiwi/channel/base-plan.ts";
 import { foldRoster } from "@kiwi/channel/fold-roster.ts";
 import { hear, onlineByName, type Online } from "@kiwi/channel/online.ts";
-import { trimmed } from "@kiwi/channel/trim.ts";
+import { newestFailed, trimmed } from "@kiwi/channel/trim.ts";
 import { approveTask, sendBackTask, type TaskSend } from "@kiwi/channel/task-actions.ts";
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
@@ -131,6 +131,8 @@ function heldOf(x: unknown): { resume: unknown; rows: unknown[] } | null {
 
 type NeedsOf = (state: ChannelState, messages: readonly Message[], me: string, owner: boolean, requests: readonly JoinRequest[], roster: readonly Member[], now: number) => NeedView[];
 
+const failedIn = (rows: readonly (Message | Unread | null)[]): number[] => rows.flatMap((m) => (m && "unread" in m && m.failed ? [m.seq] : []));
+
 interface Answered {
   ask: Message;
   saidOpen: boolean;
@@ -170,7 +172,7 @@ export class Room {
   private covered = false;
   private synced = false;
   private readonly later = new Map<number, CachedRow | null>();
-  private readonly failed = new Set<number>();
+  private failed = new Set<number>();
   private readonly rows = new Map<number, CachedRow>();
   private sealed: { last: number; since: number; base: FoldBase | null; held: Held } | null = null;
   private title: string;
@@ -288,12 +290,9 @@ export class Room {
     for (const row of held.rows as CachedRow[]) this.rows.set(row.seq, row);
     this.later.clear();
     this.failed.clear();
-    for (const m of opened) {
-      if (!m || !("unread" in m)) continue;
-      if (m.failed) this.failed.add(m.seq);
-      else if (m.later) this.later.set(m.seq, this.rows.get(m.seq) ?? null);
-    }
-    const read = new Set([...this.messages.map((m) => m.seq), ...this.failed]);
+    for (const m of opened) if (m && "unread" in m && m.later) this.later.set(m.seq, this.rows.get(m.seq) ?? null);
+    const failed = failedIn(opened);
+    const read = new Set([...this.messages.map((m) => m.seq), ...failed]);
     for (const seq of at.waits) if (!read.has(seq)) this.later.set(seq, this.rows.get(seq) ?? null);
     this.covered = at.covered;
     this.base = at.base;
@@ -302,6 +301,7 @@ export class Room {
     this.upto = at.last;
     this.head = Math.max(this.head, at.last);
     this.resumed = at.proven;
+    this.cameFailed(failed);
   }
 
   async held(): Promise<Held | null> {
@@ -512,11 +512,9 @@ export class Room {
     const opened = await this.keyring.openRows(this.code, rows).catch((): null[] => []);
     const now = opened.flatMap((m) => (m && !("unread" in m) ? [m] : []));
     if (this.closed) return;
-    for (const m of opened) {
-      if (!m || !("unread" in m) || !m.failed) continue;
-      this.later.delete(m.seq);
-      this.failed.add(m.seq);
-    }
+    const failed = failedIn(opened);
+    for (const seq of failed) this.later.delete(seq);
+    this.cameFailed(failed);
     if (!now.length) return;
     for (const m of now) this.later.delete(m.seq);
     this.messages = merged(this.messages, now);
@@ -809,7 +807,7 @@ export class Room {
         break;
       case "Unread":
         this.took(ev.seq, ev.row);
-        if (ev.failed) this.failed.add(ev.seq);
+        if (ev.failed) this.cameFailed([ev.seq]);
         else if (ev.later && ev.seq > (this.base?.n ?? 0)) this.later.set(ev.seq, ev.row);
         return;
       case "Synced":
@@ -857,6 +855,12 @@ export class Room {
     this.last = Math.max(this.last, seq);
   }
 
+  private cameFailed(seqs: readonly number[]): void {
+    const all = [...this.failed, ...seqs];
+    this.failed = newestFailed(all, this.base);
+    for (const seq of all) if (!this.failed.has(seq)) this.rows.delete(seq);
+  }
+
   private schedule(): void {
     if (this.timer || this.closed) return;
     this.timer = setTimeout(() => {
@@ -874,7 +878,8 @@ export class Room {
       this.base = next;
       this.messages = this.messages.filter((m) => m.seq > next.n);
     }
-    const floor = this.messages.at(-(this.failed.size ? 2 * WINDOW : WINDOW) - 1)?.seq;
+    this.cameFailed([]);
+    const floor = this.messages.at(-(this.failed.size || this.later.size ? 2 * WINDOW : WINDOW) - 1)?.seq;
     if (floor !== undefined) for (const seq of this.rows.keys()) if (seq <= floor) this.rows.delete(seq);
     this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
     this.settle(this.state);

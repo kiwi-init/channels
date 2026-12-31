@@ -1055,6 +1055,16 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     expect((await grown(901, true)).n).toBe(501);
   });
 
+  test("a tail of nothing but failures is remembered by its newest hundred", async () => {
+    const r = relay(1_300);
+    const { store, close } = await opened(r);
+    for (let seq = 1; seq <= 1_300; seq++) r.say(seq > 100 ? { _tag: "Unread", seq, row: null, failed: true } : { _tag: "Message", message: msg(seq), row: null });
+    await until(() => store.handle.value.arrived);
+    close();
+    expect(warmOf(CODE)?.failed).toEqual(Array.from({ length: 100 }, (_, i) => 1_201 + i));
+    expect(warmOf(CODE)?.messages).toHaveLength(100);
+  });
+
   test("a newest message this device can't read has arrived, though not been read, and never before the ones ahead of it", async () => {
     const r = relay(3);
     const { store, close } = await opened(r);

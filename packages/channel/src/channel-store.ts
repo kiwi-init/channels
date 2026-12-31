@@ -26,7 +26,7 @@ import { forgetChannel, keptWhenLost, loadMember, renameChannel, type StoredMemb
 import { asleepNames, hear, onlineByName, sharedOnline, type Online } from "./online.ts";
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts";
 import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
-import { trimmed } from "./trim.ts";
+import { newestFailed, trimmed } from "./trim.ts";
 import { foldRoster } from "./fold-roster.ts";
 import { addedDocLines, asKept, toKept, withDocLines, type DocLine, type DocLines } from "./kept.ts";
 import { handOver, onceEach, openChannel, warmUp } from "./open.ts";
@@ -174,7 +174,7 @@ export class ChannelStore {
   private readonly back = signal<Message[]>([]);
   private readonly shown: ReadonlySignal<Message[]>;
   private readonly unread: Signal<number[]>;
-  private readonly failed: Set<number>;
+  private failed: Set<number>;
   private readonly roster: Signal<Member[]>;
   private readonly rosterIn = signal(false);
   private readonly rosterDue: ReadonlySignal<boolean>;
@@ -820,7 +820,7 @@ export class ChannelStore {
           return enqueue(ev.message, ev.row);
         case "Unread":
           unopened.push(ev.seq);
-          if (ev.failed) this.failed.add(ev.seq);
+          if (ev.failed) this.failed = newestFailed([...this.failed, ev.seq], this.base.peek());
           if (!pending.length) landUnopened();
           if (ev.row)
             void rememberRow(ch.roomId, ch.pk, ev.row).then(
@@ -878,7 +878,7 @@ export class ChannelStore {
         reopenCached(ch.roomId, ch.pk, ch.reopenRows, REACH)
           .then((cache) => {
             markOnce("kiwi:cache-open");
-            for (const m of cache.opened) if ("unread" in m && m.failed) this.failed.add(m.seq);
+            this.failed = newestFailed([...this.failed, ...cache.opened.flatMap((m) => ("unread" in m && m.failed ? [m.seq] : []))], this.base.peek());
             return cache;
           })
           .catch(() => null),
@@ -995,7 +995,7 @@ export class ChannelStore {
     const lean = leanNow();
     if (!lean) return void leanLoaded().then(() => this.trim());
     const out = messages.filter((m) => m.seq <= next.n);
-    for (const seq of this.failed) if (seq <= next.n) this.failed.delete(seq);
+    this.failed = newestFailed(this.failed, next);
     batch(() => {
       this.base.value = next;
       this.messages.value = messages.filter((m) => m.seq > next.n);

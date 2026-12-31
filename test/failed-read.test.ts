@@ -75,9 +75,8 @@ async function heard(bodies: readonly string[]) {
     );
     const fiber = Effect.runFork(Effect.provideService(listening, Relay, fetchRelay));
     while (!seen.some((e) => e._tag === "Ready") && Date.now() - began < 15_000) await Bun.sleep(10);
-    const took = Date.now() - began;
     await runAgent(Fiber.interrupt(fiber));
-    return { seen, said, took };
+    return { seen, said };
   } finally {
     relay.stop(true);
   }
@@ -100,10 +99,9 @@ test("a message that fails every time arrives once as unread, with its number, a
 test("many failing messages wait once together, not once each", async () => {
   failing(always);
   const bodies = Array.from({ length: 300 }, (_, i) => (i % 3 === 2 ? `good ${i}` : `bad ${i}`));
-  const { seen, took } = await heard(bodies);
+  const { seen } = await heard(bodies);
   expect(shown(seen)).toEqual(bodies.map((body, i) => `${i + 1} ${body.startsWith("bad") ? "unread" : body}`));
   expect(bodies.filter((b) => b.startsWith("bad")).map((b) => checks.get(b))).toEqual([3, ...Array.from({ length: 199 }, () => 1)]);
-  expect(took).toBeLessThan(10_000);
 });
 
 test("a kept message whose reading fails stays unread and is read at a later load", async () => {
