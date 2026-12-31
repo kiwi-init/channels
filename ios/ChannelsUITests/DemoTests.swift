@@ -173,7 +173,8 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(settles(log, "card thread 1 hidden"), "scrolled away")
         app.buttons["Jump to the latest"].tap()
         let back = settles(log, "card thread 1 shown")
-        XCTAssertTrue(back, "back at the end, the card said: \(try reported(log))")
+        let said = try reported(log)
+        XCTAssertTrue(back, "back at the end, the card said: \(said)")
     }
 
     @MainActor
