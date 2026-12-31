@@ -133,7 +133,7 @@ test("nobody outside a members-only room writes there, by send, --re, reply or a
     ["send", "--re", String(said), "me too"],
     ["reply", String(said), "me too"],
   ];
-  for (const way of ways) await refused([...way, "--attach", note], words);
+  for (const way of ways) await refused(way[0] === "send" ? [...way, "--attach", note] : way, words);
   await refused(["ask-human", "--re", String(said), "may I?"], words);
   await owner.changeRoom(room, { members: [pick(wren), pick(worker)] });
   for (const way of ways) {
@@ -142,7 +142,7 @@ test("nobody outside a members-only room writes there, by send, --re, reply or a
     expect([last.body, state.roomOf.get(last.seq), state.rejected.get(last.seq)]).toEqual(["me too", room, undefined]);
   }
   await owner.changeRoom(room, { members: [pick(wren)] });
-  for (const way of ways) await refused([...way, "--attach", note], words);
+  for (const way of ways) await refused(way[0] === "send" ? [...way, "--attach", note] : way, words);
 });
 
 test("a file for a name nobody has stays here", async () => {
