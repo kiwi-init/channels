@@ -9,7 +9,6 @@ import "~/styles/settings.css"
 import "~/styles/v2.css"
 import { useDemo } from "./provider.tsx"
 import type { Channel } from "../model.ts"
-import { LookContext } from "../kit/look.ts"
 import { RoomsPage } from "../v2/rooms.tsx"
 import { AppContext, navigate, startNav, type Go, type Nav } from "../nav.ts"
 import { whereKey } from "../places.ts"
@@ -70,11 +69,9 @@ function Page() {
   }
   return (
     <AppContext.Provider value={{ app, nav, go, toast: () => {} }}>
-      <LookContext value="logos">
-        <main className="v2-sheet" data-place={whereKey(nav.where)}>
-          <RoomsPage channel={channel} />
-        </main>
-      </LookContext>
+      <main className="v2-sheet" data-place={whereKey(nav.where)}>
+        <RoomsPage channel={channel} />
+      </main>
     </AppContext.Provider>
   )
 }

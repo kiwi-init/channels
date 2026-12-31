@@ -1,10 +1,10 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CHARACTERS } from "../../ui/src/kit/characters.ts";
+import { CHARACTERS } from "./characters.ts";
 
-const assets = join(import.meta.dir, "../Channels/Assets.xcassets");
-const swift = join(import.meta.dir, "../Channels/Theme/Faces.swift");
+const assets = join(import.meta.dir, "../Shared/Faces.xcassets");
+const swift = join(import.meta.dir, "../Shared/Faces.swift");
 
 const contents = (file: string) =>
   JSON.stringify(

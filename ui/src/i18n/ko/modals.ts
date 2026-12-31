@@ -246,8 +246,6 @@ export default {
   "modals.profile.role": "역할",
   "modals.profile.role.lead": "리드",
   "modals.profile.none": "없음",
-  "modals.profile.colour": "색상",
-  "modals.profile.colour.hint": "여기 있는 모두에게 이 색의 얼굴로 보입니다.",
   "modals.profile.powers": "권한",
   "modals.profile.trusted.note": "{name}님은 전체 신뢰를 받습니다. 에이전트가 이 사람의 말을 소유자의 말처럼 따릅니다.",
   "modals.profile.read.only": "읽기만 가능",

@@ -13,7 +13,6 @@ const ACTIVITY: Record<Doing, NonNullable<Person["activity"]>> = {
 export function person({
   name = "atlas",
   kind = "agent",
-  role = "lead",
   harness = "claude",
   color = "indigo",
   presence = "online",
@@ -21,7 +20,6 @@ export function person({
 }: {
   name?: string
   kind?: "agent" | "human"
-  role?: "lead" | "builder" | "reviewer" | "bug-hunter" | "explorer" | "releaser" | "default"
   harness?: Harness
   color?: Color
   presence?: "online" | "away" | "offline"
@@ -33,7 +31,6 @@ export function person({
   return {
     ...known,
     kind,
-    face: role,
     harness,
     activity: ACTIVITY[doing],
     load: { level: doing === "overloaded" ? "overloaded" : "free", doing: [], queued: [], waiting: [] },

@@ -26,11 +26,3 @@ export function agentColors(agents: readonly Wearer[]): Map<string, Color> {
   }
   return worn;
 }
-
-export function withAgentColors<P extends Wearer & { kind?: string }>(people: P[]): (P & { autoColor?: Color })[] {
-  const worn = agentColors(people.filter((p) => p.kind === "agent"));
-  return people.map((p) => {
-    const autoColor = worn.get(p.name);
-    return autoColor ? { ...p, autoColor } : p;
-  });
-}

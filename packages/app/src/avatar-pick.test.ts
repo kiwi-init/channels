@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { COLORS } from "@kiwi/core/protocol.ts";
 
-import { agentColor, agentColors, avatarIndex, withAgentColors } from "./avatar-pick";
+import { agentColor, agentColors, avatarIndex } from "./avatar-pick";
 
 describe("avatarIndex", () => {
   test("is the same robot for the same name, every time", () => {
@@ -82,14 +82,5 @@ describe("agentColors: no two agents in a channel share a colour while one is le
   test("the same colours whatever order the list comes in", () => {
     const agents = ["pixel", "sage", "scout", "lead", "otter", "win", "nova"].map((name, i) => ({ name, joined: i }));
     expect([...agentColors([...agents].reverse())].sort()).toEqual([...agentColors(agents)].sort());
-  });
-
-  test("withAgentColors gives an auto colour only to agents nobody picked one for", () => {
-    const people = withAgentColors([
-      { name: "jow", kind: "human", joined: 0 },
-      { name: "win", kind: "agent", joined: 1 },
-      { name: "nova", kind: "agent", joined: 2, color: "teal" as const },
-    ]);
-    expect(people.map((p) => p.autoColor)).toEqual([undefined, agentColor("win"), undefined]);
   });
 });

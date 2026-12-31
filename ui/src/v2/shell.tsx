@@ -24,7 +24,6 @@ import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
-import { LookContext } from "~/kit/look"
 import { ago, useNow } from "~/kit/time"
 import type { Channel, Message, Person, Task, Where } from "~/model"
 import { openAsks } from "~/needs/open"
@@ -160,145 +159,136 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     return () => deleteWithUndo(null)
   }, [remove])
   return (
-    <LookContext value="logos">
-      <div className={cx("v2", side.open && wide && "has-side")}>
-        {side.open && (
-          <Boundary
-            resetKey={spot}
-            frame={(crashed) => (
-              <CrashedSide over={!wide} close={closeSide}>
-                {crashed}
-              </CrashedSide>
-            )}
-          >
-            <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />
-          </Boundary>
-        )}
-        <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
-          <Boundary resetKey={spot} frame={(_, retry, again) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} again={again} end={controls} />}>
-            <TopBar
-              sideOpen={side.open}
-              openSide={() => side.set(true)}
-              find={live ? find : null}
-              channel={channel ?? null}
-              live={live}
-              crumb={crumb}
-              task={thread}
-              railOpen={rail}
-              agentsShown={rail && !panel && !icons}
-              toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
-              needsOpen={needsOpen}
-              toggleNeeds={toggleNeeds}
-              end={controls}
-            />
-          </Boundary>
-          <div className={cx("v2-workspace", rail && "has-rail")}>
-            <Boundary resetKey={spot} onCrash={sayLost}>
-              {broken ? (
-                <Plate>
-                  <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
-                    <button type="button" className="btn is-primary" onClick={broken.retry}>
-                      {t("kit.boundary.retry")}
+    <div className={cx("v2", side.open && wide && "has-side")}>
+      {side.open && (
+        <Boundary
+          resetKey={spot}
+          frame={(crashed) => (
+            <CrashedSide over={!wide} close={closeSide}>
+              {crashed}
+            </CrashedSide>
+          )}
+        >
+          <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />
+        </Boundary>
+      )}
+      <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
+        <Boundary resetKey={spot} frame={(_, retry, again) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} again={again} end={controls} />}>
+          <TopBar
+            sideOpen={side.open}
+            openSide={() => side.set(true)}
+            find={live ? find : null}
+            channel={channel ?? null}
+            live={live}
+            crumb={crumb}
+            task={thread}
+            railOpen={rail}
+            agentsShown={rail && !panel && !icons}
+            toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+            needsOpen={needsOpen}
+            toggleNeeds={toggleNeeds}
+            end={controls}
+          />
+        </Boundary>
+        <div className={cx("v2-workspace", rail && "has-rail")}>
+          <Boundary resetKey={spot} onCrash={sayLost}>
+            {broken ? (
+              <Plate>
+                <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
+                  <button type="button" className="btn is-primary" onClick={broken.retry}>
+                    {t("kit.boundary.retry")}
+                  </button>
+                  {broken.channel && (
+                    <button type="button" className="btn" onClick={() => go({ to: "home" })}>
+                      {t("kit.boundary.home")}
                     </button>
-                    {broken.channel && (
-                      <button type="button" className="btn" onClick={() => go({ to: "home" })}>
-                        {t("kit.boundary.home")}
-                      </button>
-                    )}
-                  </Crashed>
-                </Plate>
-              ) : channel?.waiting ? (
+                  )}
+                </Crashed>
+              </Plate>
+            ) : channel?.waiting ? (
+              <Plate>
+                <Suspense fallback={null}>
+                  <Waiting key={channel.code} channel={channel} />
+                </Suspense>
+              </Plate>
+            ) : !channel ? (
+              opening(app, nav) ? (
+                <main className="v2-home" />
+              ) : app.gone ? (
                 <Plate>
                   <Suspense fallback={null}>
-                    <Waiting key={channel.code} channel={channel} />
+                    <Gone gone={app.gone} aside />
                   </Suspense>
                 </Plate>
-              ) : !channel ? (
-                opening(app, nav) ? (
-                  <main className="v2-home" />
-                ) : app.gone ? (
-                  <Plate>
-                    <Suspense fallback={null}>
-                      <Gone gone={app.gone} aside />
-                    </Suspense>
-                  </Plate>
-                ) : (
-                  <Home />
-                )
               ) : (
-                <>
-                  <div className="v2-main">
-                    {offline && (
-                      <p className="v2-conn" role="status">
-                        <span className="v2-dot is-working" aria-hidden="true" />
-                        {channel.connection === "connecting" ? t("shell.channel.connecting") : t("shell.channel.reconnecting")}
-                      </p>
-                    )}
-                    {find.older ? (
-                      <Canvas>
-                        <OlderView channel={channel} older={find.older} places={placesIn(channel)} onBack={() => find.setOlder(null)} />
-                      </Canvas>
-                    ) : view ? (
-                      <PageView channel={channel} view={view} />
-                    ) : thread ? (
-                      <ThreadView channel={channel} task={thread} jump={activeJump} />
-                    ) : place ? (
-                      <PlaceView channel={channel} jump={activeJump} />
-                    ) : (
-                      <LeadView channel={channel} jump={activeJump} />
-                    )}
-                    {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
-                  </div>
-                  {rail && wide && (
-                    <ColumnGrip
-                      key={panel ? "details" : "list"}
-                      size={size}
-                      limits={limits}
-                      onLive={setDragged}
-                      onKeep={setColumn}
-                      onFold={panel ? () => go({ to: "panel", panel: null }) : undefined}
-                    />
+                <Home />
+              )
+            ) : (
+              <>
+                <div className="v2-main">
+                  {offline && (
+                    <p className="v2-conn" role="status">
+                      <span className="v2-dot is-working" aria-hidden="true" />
+                      {channel.connection === "connecting" ? t("shell.channel.connecting") : t("shell.channel.reconnecting")}
+                    </p>
                   )}
-                  {panel ? (
-                    <PanelColumn channel={channel} over={!wide} />
-                  ) : rail && icons ? (
-                    <RailIcons id={RAIL_ID} channel={channel} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                  {find.older ? (
+                    <Canvas>
+                      <OlderView channel={channel} older={find.older} places={placesIn(channel)} onBack={() => find.setOlder(null)} />
+                    </Canvas>
+                  ) : view ? (
+                    <PageView channel={channel} view={view} />
+                  ) : thread ? (
+                    <ThreadView channel={channel} task={thread} jump={activeJump} />
+                  ) : place ? (
+                    <PlaceView channel={channel} jump={activeJump} />
                   ) : (
-                    rail && <RightPanel key={channel.code} channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                    <LeadView channel={channel} jump={activeJump} />
                   )}
-                </>
-              )}
-            </Boundary>
-          </div>
+                  {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
+                </div>
+                {rail && wide && (
+                  <ColumnGrip key={panel ? "details" : "list"} size={size} limits={limits} onLive={setDragged} onKeep={setColumn} onFold={panel ? () => go({ to: "panel", panel: null }) : undefined} />
+                )}
+                {panel ? (
+                  <PanelColumn channel={channel} over={!wide} />
+                ) : rail && icons ? (
+                  <RailIcons id={RAIL_ID} channel={channel} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                ) : (
+                  rail && <RightPanel key={channel.code} channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                )}
+              </>
+            )}
+          </Boundary>
         </div>
-        {nav.page === "settings" && (
-          <SheetGuard close={() => go({ to: "back" })}>
-            <SettingsSheet />
-          </SheetGuard>
-        )}
-        {nav.dialog === "new-channel" && (
-          <SheetGuard close={closeDialog}>
-            <NewProjectSheet />
-          </SheetGuard>
-        )}
-        {nav.dialog === "join" && (
-          <SheetGuard key={nav.invited} close={closeDialog}>
-            <JoinSheet />
-          </SheetGuard>
-        )}
-        <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
-        {channel && channelModal && (
-          <SheetGuard key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])} close={closeModal}>
-            <ChannelSheet channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={closeModal} />
-          </SheetGuard>
-        )}
-        {channel && nav.modal && !channelModal && (
-          <SheetGuard key={JSON.stringify(nav.modal)} close={closeModal}>
-            <ModalView channel={channel} frame={(crashed) => <CrashedSheet close={closeModal}>{crashed}</CrashedSheet>} />
-          </SheetGuard>
-        )}
       </div>
-    </LookContext>
+      {nav.page === "settings" && (
+        <SheetGuard close={() => go({ to: "back" })}>
+          <SettingsSheet />
+        </SheetGuard>
+      )}
+      {nav.dialog === "new-channel" && (
+        <SheetGuard close={closeDialog}>
+          <NewProjectSheet />
+        </SheetGuard>
+      )}
+      {nav.dialog === "join" && (
+        <SheetGuard key={nav.invited} close={closeDialog}>
+          <JoinSheet />
+        </SheetGuard>
+      )}
+      <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
+      {channel && channelModal && (
+        <SheetGuard key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])} close={closeModal}>
+          <ChannelSheet channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={closeModal} />
+        </SheetGuard>
+      )}
+      {channel && nav.modal && !channelModal && (
+        <SheetGuard key={JSON.stringify(nav.modal)} close={closeModal}>
+          <ModalView channel={channel} frame={(crashed) => <CrashedSheet close={closeModal}>{crashed}</CrashedSheet>} />
+        </SheetGuard>
+      )}
+    </div>
   )
 }
 

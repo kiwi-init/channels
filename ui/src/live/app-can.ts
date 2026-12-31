@@ -7,9 +7,9 @@ const ownCalls = (b: object): string[] =>
     .filter(([, call]) => typeof call === "function")
     .map(([name]) => `kiwi.${name}`)
 
-type Served = { ok: true; calls: ReadonlySet<string> | null } | { ok: false }
+type Served = { ok: true; calls: ReadonlySet<string> } | { ok: false }
 
-async function askServedBy(b: Pick<KiwiBridge, "capabilities">): Promise<Served> {
+export async function askServedBy(b: Pick<KiwiBridge, "capabilities">): Promise<Served> {
   if (typeof b.capabilities !== "function") return { ok: true, calls: new Set<string>() }
   try {
     const { channelCalls } = await b.capabilities()
@@ -18,12 +18,6 @@ async function askServedBy(b: Pick<KiwiBridge, "capabilities">): Promise<Served>
     // An app that can't say what it serves is treated as serving none of the newer calls until it answers.
     return { ok: false }
   }
-}
-
-export async function callsServedBy(b: Pick<KiwiBridge, "capabilities"> | null): Promise<ReadonlySet<string> | null> {
-  if (!b) return null
-  const got = await askServedBy(b)
-  return got.ok ? got.calls : new Set<string>()
 }
 
 let served: Promise<ReadonlySet<string> | null> | null = null

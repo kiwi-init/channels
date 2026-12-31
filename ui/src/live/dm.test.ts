@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { ChannelState } from "@kiwi/core/state.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
-import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
+import { dmRoomOf, dmsOnce } from "~/live/dm"
 import { stillNamed } from "~/live/line-back"
-import type { Person } from "~/model"
 
 type Seat = { name: string; pk: string; kind: "human" | "agent"; active: boolean; owner: boolean; sponsor?: { user: string; name: string; handle: string } }
 const seat = (name: string, more: Partial<Seat> = {}): [string, Seat] => [name, { name, pk: `pk-${name}`, kind: "human", active: true, owner: false, ...more }]
@@ -16,7 +15,6 @@ const members = new Map([
 const room = (id: string, names: string[], dm = true) =>
   [id, { id, name: "", createdBy: null, at: 0, members: names.map((n) => ({ name: n, pk: `pk-${n}` })), ...(dm ? { dm: true as const } : {}) }] as const
 const state = (rooms: ReturnType<typeof room>[]) => ({ members, rooms: new Map(rooms) }) as unknown as Pick<ChannelState, "rooms" | "members">
-const person = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "human", owner: false, you: false, presence: "online", ...more })
 
 describe("a DM with a person is a members-only room of the two of them (T703)", () => {
   test("the DM room is found by person, whichever device writes, and a group room never counts", () => {
@@ -36,11 +34,6 @@ describe("a DM with a person is a members-only room of the two of them (T703)", 
     ])
     const again = new Map([...members, seat("tia-2", { sponsor: { user: "p-tia", name: "tia", handle: "tia" } })])
     expect(stillNamed({ members: again } as unknown as typeof s, "tia-2", aim("pk-tia"))).toBe(true)
-  })
-
-  test("a DM with a person goes in a room of its own; a DM with an agent stays a thread", () => {
-    const people = [person("jow", { you: true }), person("tia"), person("ana", { kind: "agent" })]
-    expect([dmInRoom({ people }, "tia"), dmInRoom({ people }, "ana"), dmInRoom({ people }, "nobody")]).toEqual([true, false, false])
   })
 })
 

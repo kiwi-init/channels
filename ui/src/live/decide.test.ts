@@ -416,8 +416,7 @@ describe("a landing step and closing without landing", () => {
     show()
     expect(screen().onScreen).toEqual({ seen: old?.seen ?? 0, step: step() })
     expect(makeActions().endStep("c1", TASK, step(), old)).toBe(false)
-    expect(makeActions().closeTask("c1", TASK, "moved elsewhere", old)).toBe(false)
-    expect(said.map((s) => s.text)).toEqual(["Step not marked done", "Not closed"].map((what) => `${what}: nothing was sent. T2 is now at the step “publish”. Check it and press again.`))
+    expect(said.map((s) => s.text)).toEqual(["Step not marked done: nothing was sent. T2 is now at the step “publish”. Check it and press again."])
     expect(task()?.state).toBe("landing")
     expect(makeActions().endStep("c1", TASK, step(), screen().onScreen)).toBe(true)
     await settle()
@@ -426,7 +425,6 @@ describe("a landing step and closing without landing", () => {
 
   const onLanding: [string, (on: Task["onScreen"]) => boolean][] = [
     ["cancel", (on) => makeActions().cancelTask("c1", TASK, "stop", on)],
-    ["close", (on) => makeActions().closeTask("c1", TASK, "stop", on)],
     ["delete", (on) => makeActions().deleteTask("c1", TASK, on)],
     ["done", (on) => makeActions().finishTask("c1", TASK, on)],
     ["end the step", (on) => makeActions().endStep("c1", TASK, step(), on)],
@@ -447,21 +445,4 @@ describe("a landing step and closing without landing", () => {
       expect(task()?.state).toBe("landing")
       expect(said).toHaveLength(1)
     })
-
-  test("closing sends the step that was on the screen", async () => {
-    landing()
-    expect(makeActions().closeTask("c1", TASK, "moved elsewhere", screen().onScreen)).toBe(true)
-    await settle()
-    expect(log.at(-1)?.ev).toEqual({ op: "task.update", task: TASK, state: "done", close: "moved elsewhere", seen: screen().onScreen?.seen, step: "s1" })
-  })
-
-  test("closing late is refused, and works after a fresh look", async () => {
-    landing()
-    const old = screen().onScreen
-    moves()
-    expect(makeActions().closeTask("c1", TASK, "moved elsewhere", old)).toBe(false)
-    expect(makeActions().closeTask("c1", TASK, "moved elsewhere", screen().onScreen)).toBe(true)
-    await settle()
-    expect(task()?.state).toBe("done")
-  })
 })

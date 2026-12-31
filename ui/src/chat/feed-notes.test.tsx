@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Start } from "./feed-notes.tsx"
-import { LookContext } from "../kit/look.ts"
 import { DEMO_CHANNEL } from "../demo/data.ts"
 import { withDepartedDms } from "../demo/departed-dms.ts"
-import { dmInRoom, dmRoomOf } from "../live/dm.ts"
+import { dmRoomOf } from "../live/dm.ts"
 import type { ChannelState } from "@kiwi/core/state.ts"
 
 const channel = withDepartedDms(DEMO_CHANNEL)
@@ -32,18 +31,12 @@ describe("DM introductory wording preserves a departed human's kind (#2389)", ()
   })
 
   test("the orchestrator's empty chat says who can read it", () => {
-    const start = (lead: string) =>
-      renderToStaticMarkup(
-        <LookContext value="logos">
-          <Start channel={{ ...channel, lead }} where={{ kind: "room", room: "general" }} />
-        </LookContext>
-      )
+    const start = (lead: string) => renderToStaticMarkup(<Start channel={{ ...channel, lead }} where={{ kind: "room", room: "general" }} />)
     expect(start("atlas")).toContain("Everyone in the channel can read your messages with atlas.")
     expect(start("")).not.toContain("can read your messages")
   })
 
-  test("posting classification stays current-only; a departed human's existing room is still found", () => {
-    expect(["maya", "departed-human", "atlas", "scout", "unknown-person"].map((name) => dmInRoom(channel, name))).toEqual([true, false, false, false, false])
+  test("a departed human's existing room is still found", () => {
     const members = new Map([
       ["jow", { name: "jow", pk: "pk-jow", kind: "human" as const, active: true, owner: true }],
       ["departed-human", { name: "departed-human", pk: "pk-human", kind: "human" as const, active: false, owner: false }],

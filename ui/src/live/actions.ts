@@ -278,7 +278,6 @@ export function makeActions(): Actions {
     finishTask: (code, id, on) => decide(code, id, on, t("live.actions.status.not.changed"), async () => (await rare()).finishTask(code, id, on)),
     reopenTask: (code, id) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).reopenTask(code, id)),
     cancelTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why, on)),
-    closeTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.closed"), async () => (await rare()).closeTask(code, id, why, on)),
     editTask: (code, id, change) => attempt(t("live.actions.not.saved"), async () => (await rare()).editTask(code, id, change)),
     deleteTask: (code, id, on) => decide(code, id, on, t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id, on)),
     assignTask: (code, id, to, why) =>
@@ -290,7 +289,6 @@ export function makeActions(): Actions {
         await sends(run, assignTask(task, to, why.trim() || (task.owner ? `was ${task.owner}'s` : "nobody had it")))
       }),
     setReviewer: (code, id, reviewer) => attempt(t("live.actions.reviewer.not.changed"), async () => (await rare()).setReviewer(code, id, reviewer)),
-    nameGoal: (code, ask, name) => attempt(t("live.actions.goal.not.named"), async () => (await rare()).nameGoal(code, ask, name)),
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
     writeSpec: (code, read, text) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).saveSpec(code, read, text)),
     tickSpec: (code, spec, marks) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).tickSpec(code, spec, marks)),
@@ -307,7 +305,6 @@ export function makeActions(): Actions {
     setStandby: (code, name, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setStandby(code, name, on)),
     handLead: (code, name) => attempt(t("live.actions.not.changed"), async () => (await manage()).handLead(code, name)),
     setWake: (code, name, on) => attempt(t("live.actions.not.changed"), () => setWake(need(code).roomId, name, on)),
-    setAgentColor: (code, name, color) => attempt(t("live.actions.colour.not.changed"), async () => (await manage()).setAgentColor(code, name, color)),
     setNickname: (code, name, nickname) => attempt(t("live.actions.nickname.not.changed"), async () => (await manage()).setNickname(code, name, nickname)),
     setPowers: (code, name, powers) => attempt(t("live.actions.not.changed"), async () => (await manage()).setPowers(code, name, powers)),
     addRoom: async (code, typed, members) => (await manage()).addRoom(code, typed, members),

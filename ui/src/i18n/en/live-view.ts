@@ -20,9 +20,6 @@ const words = {
   "now.shipped.in": "shipped in {release}",
   "now.pr.merged": "{pr} merged",
   "now.done": "done",
-  "now.working": "{count} working",
-  "now.merged.today": "{count} merged today",
-  "now.need.you": { one: "{count} needs you", other: "{count} need you" },
 } as const satisfies Record<string, Msg>
 
 addWords(words)

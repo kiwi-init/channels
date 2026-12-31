@@ -23,11 +23,11 @@ Colour means a state, never decoration.
 - CSS custom properties are the contract. `tokens.css` writes them on `:root`
   in dark, and again for light under `:root[data-theme="light"]` and
   `prefers-color-scheme: light` (unless `data-theme="dark"`).
-- The colour tokens are the list in `TOKENS` (`ui/src/theme/derive.ts`):
+- The colour tokens are the names in `TokenName` (`ui/src/theme/derive.ts`):
   `bg, bg-2, bg-3, ink, ink-2, ink-3, line, line-2, line-3, wash, wash-2,
   scrim, link, on-ink, accent, accent-wash, live, doing, review, decide,
   decide-wash, alert, alert-wash` and the ten `c-*` colours. The rest of
-  `:root` (fonts, type steps, radii, sizes, motion, `shadow-pop`, `h-*`) is
+  `:root` (fonts, type steps, radii, sizes, motion, `shadow-pop`) is
   the same in dark and light, except `float` and `shadow-float`, which each
   side sets (§5).
 - Two surfaces, the page and the frame (§5), are made of those tokens and
@@ -76,7 +76,6 @@ The colours (`tokens.css`, `channels.ts`):
   light, pure white at 10% in dark, never a tinted grey.
 - `c-red … c-brown` are the member colours: a person's initials and the
   tint behind them (`.av[data-color]`, 18%). They never colour chrome.
-- `h-claude, h-codex, h-gemini, h-opencode` colour the harness badge on an agent's face.
 
 ## 4. Typography
 
@@ -405,10 +404,8 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   thread, a task, a PR or an issue.
 - `Avatar` (`.av` 32px, `av-sm` 24px, `av-lg` 56px). A person shows their
   picture or initials in their member colour, with a presence `pip` (`live`
-  online, `decide` away, `ink-3` off). An agent shows its role character
-  (`RoleFace`, lazy) in its member colour or `ink`, with its harness badge in
-  the top-left corner; its eyes carry its state (`moodOf` in `kit/mood.ts`),
-  so an agent has no pip.
+  online, `decide` away, `ink-3` off). An agent shows its harness's mark
+  (`HarnessLogo`) in `ink`, without a pip.
 - `Dot`: a task's state as one 8px mark: to do (`ink-2` ring), working
   (`doing` open ring, turning), in review (`review`, half filled), done (`live`,
   filled), needs you (`decide`, filled with a halo).
@@ -690,20 +687,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 
 ## 12. Faces and marks
 
-- Agents wear a role character (`kit/characters.ts`): a silhouette per role
-  and an eye rig (lead cat, builder ghost, reviewer shield, bug-hunter
-  spider, explorer magnifier, releaser rocket; any other role, or none, a
-  chat bubble). No tile and no frame; it takes the member colour or `ink`.
-  The eyes are die-cut and say what the agent is doing: open (free), up
-  (thinking), narrowed and scanning (running a tool), wide with a `decide`
-  "!" (waits on a person), `> <` with the body squashed (overloaded), happy
-  arcs with a `live` spark (just finished a task, for a few seconds), `alert`
-  crosses (its PR's checks are red and it isn't working on them), shut and
-  faded (offline). Each still pose reads on its own from 16px; a move (a
-  hop, a shake, a perk) plays once when the state starts, and thinking and
-  running a tool sway a few times, then rest. Their harness rides as a badge
-  in the top-left corner, die-cut out of the face, in its `h-*` colour or
-  `ink`. A badge is the lab's own
+- An agent wears its harness's mark (`HarnessLogo`), in `ink`: the lab's own
   published mark where its brand allows (Cursor, OpenCode, Pi); the rest keep
   today's icons until their brands answer. People wear their picture, or their
   initials in their member colour.
@@ -723,7 +707,7 @@ that isn't answering an action.
 Words: show the least that says what someone needs. A line the layout
 already says goes (a page subtitle that repeats its title, a status in a
 header and again in the rows below, the harness name on every message when
-the face carries its badge, an empty state under a composer that invites
+the avatar is its mark, an empty state under a composer that invites
 the same thing). Explain only what someone can't see: a consequence, a
 limit, a scope. More specific detail waits for a more specific intent (the
 profile, the task panel), not every row.
@@ -755,7 +739,7 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
   `bubbleThem` the raised fill; the accent is for actions and links only. Round buttons, the
   name pill, the composer and the search capsule are Liquid Glass tinted with `raised`
   (flat `raised` with a hairline before iOS 26). Agents wear §12's
-  role face (`ios/scripts/faces.ts` writes it from `ui/src/kit/characters.ts`) with the
+  role face (`ios/scripts/faces.ts` writes it from `ios/scripts/characters.ts`) with the
   harness as a top-left badge, drawn in the member colour (`c-*`) when it has one; a person is
   one letter in a circle, in their colour on an 18% wash of it. A channel's face is the desktop rail's:
   its picture, else its title's first letter.

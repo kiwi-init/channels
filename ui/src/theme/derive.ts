@@ -2,43 +2,40 @@ import { CHANNELS_DARK, CHANNELS_LIGHT } from "./channels"
 
 type Appearance = "dark" | "light"
 
-export const TOKENS = [
-  "bg",
-  "bg-2",
-  "bg-3",
-  "ink",
-  "ink-2",
-  "ink-3",
-  "line",
-  "line-2",
-  "line-3",
-  "wash",
-  "wash-2",
-  "scrim",
-  "link",
-  "on-ink",
-  "accent",
-  "accent-wash",
-  "live",
-  "doing",
-  "review",
-  "decide",
-  "decide-wash",
-  "alert",
-  "alert-wash",
-  "c-red",
-  "c-orange",
-  "c-yellow",
-  "c-green",
-  "c-teal",
-  "c-blue",
-  "c-indigo",
-  "c-violet",
-  "c-pink",
-  "c-brown",
-] as const
-
-type TokenName = (typeof TOKENS)[number]
+type TokenName =
+  | "bg"
+  | "bg-2"
+  | "bg-3"
+  | "ink"
+  | "ink-2"
+  | "ink-3"
+  | "line"
+  | "line-2"
+  | "line-3"
+  | "wash"
+  | "wash-2"
+  | "scrim"
+  | "link"
+  | "on-ink"
+  | "accent"
+  | "accent-wash"
+  | "live"
+  | "doing"
+  | "review"
+  | "decide"
+  | "decide-wash"
+  | "alert"
+  | "alert-wash"
+  | "c-red"
+  | "c-orange"
+  | "c-yellow"
+  | "c-green"
+  | "c-teal"
+  | "c-blue"
+  | "c-indigo"
+  | "c-violet"
+  | "c-pink"
+  | "c-brown"
 
 export type Colors = Record<TokenName, string>
 

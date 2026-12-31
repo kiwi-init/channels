@@ -167,7 +167,6 @@ export const SHOTS: Record<string, Shot> = {
   "agent-command-rail": { scenario: "agent-command", channel: "kiwi" },
   "agent-limit": { scenario: "agent-limit", channel: "kiwi" },
   "specs-live": { scenario: "specs-live", channel: "kiwi" },
-  "moods-live": { scenario: "moods-live", channel: "kiwi" },
   "side-update-moved": { scenario: "update-moved", channel: "kiwi" },
   "side-update-moved-mac": { scenario: "update-moved-mac", channel: "kiwi" },
   "settings-forget-agents": { scenario: "devices", channel: "kiwi", nav: { page: "settings", section: "computers" } },

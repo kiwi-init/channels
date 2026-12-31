@@ -72,12 +72,10 @@ export interface Person {
   duty?: "on" | "off" | "standby"
   standby?: boolean
   color?: Color
-  autoColor?: Color
   picture?: string
   owner: boolean
   you: boolean
   seatOf?: string
-  face?: string
   presence: Presence
   activity?: Activity
   reach?: "listening" | "running" | "wakes"
@@ -100,8 +98,6 @@ export interface Person {
   yours?: boolean
   about?: string
   load?: Load
-  red?: true
-  doneAt?: number
   readOnly?: boolean
   wakes?: boolean
   addsAgents?: boolean
@@ -915,12 +911,10 @@ export interface Actions {
   finishTask(code: string, task: number, on: Seen): boolean
   reopenTask(code: string, task: number): void
   cancelTask(code: string, task: number, why: string, on: Seen): boolean
-  closeTask(code: string, task: number, why: string, on: Seen): boolean
   editTask(code: string, task: number, change: { title?: string; detail?: string }): void
   deleteTask(code: string, task: number, on: Seen): boolean
   assignTask(code: string, task: number, to: string, why: string): void
   setReviewer(code: string, task: number, reviewer: string): void
-  nameGoal(code: string, ask: number, name: string | null): void
   newSpec(code: string, words: string, text: string): Promise<number>
   writeSpec(code: string, read: SpecRead, text: string): Promise<SpecSent>
   tickSpec(code: string, spec: Pick<Spec, "ask" | "born">, marks: readonly BoxMark[]): Promise<SpecSent>
@@ -936,7 +930,6 @@ export interface Actions {
   handLead(code: string, name: string): void
   setWake(code: string, name: string, on: boolean): void
   setNickname(code: string, name: string, nickname: string | null): void
-  setAgentColor(code: string, name: string, color: Color | null): void
   setPowers(code: string, name: string, powers: Partial<Powers>): void
   addRoom(code: string, name: string, members?: string[]): Promise<string>
   renameRoom(code: string, id: string, name: string): Promise<boolean>

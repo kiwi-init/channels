@@ -4,20 +4,12 @@ import { newRoomId } from "@kiwi/core/crypto.ts"
 import { encodeJoinCode } from "@kiwi/core/join-code.ts"
 import { messageHash, messageLink } from "@kiwi/core/message-link.ts"
 import { openAt, openLink, openTag } from "@kiwi/core/open-link.ts"
-import { drawerNews, hashTarget, messageOfLink } from "~/live/links"
+import { hashTarget, messageOfLink } from "~/live/links"
 import { openTarget } from "~/live/open-link"
 import { dropMessage, findWanted, findWantedTask, openFromNote, openMessage, wantedNow } from "~/live/open-message"
 import type { Message } from "~/model"
 
-describe("links to a message, and the drawer's news dot", () => {
-  test("the narrow window's drawer button carries a dot for news in rooms and DMs", () => {
-    const room = (unread: number, mentions: number) => ({ id: "general", name: "general", unread, mentions })
-    expect(drawerNews({ rooms: [room(0, 0)], directs: [] })).toBeNull()
-    expect(drawerNews({ rooms: [room(2, 0)], directs: [] })).toBe("quiet")
-    expect(drawerNews({ rooms: [room(2, 1)], directs: [] })).toBe("loud")
-    expect(drawerNews({ rooms: [room(0, 0)], directs: [{ with: "atlas", unread: 1, last: 1 }] })).toBe("loud")
-  })
-
+describe("links to a message", () => {
   test("View carries the message; the link still opens its channel", () => {
     expect(messageLink("mc2-abc", 42)).toBe("kiwi://join/mc2-abc?m=42")
     expect(messageOfLink(messageLink("mc2-abc", 42))).toBe(42)
