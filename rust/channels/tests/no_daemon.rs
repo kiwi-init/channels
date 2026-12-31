@@ -134,5 +134,27 @@ fn a_hook_starts_the_daemon_only_where_its_session_has_a_seat() {
     seat(&home);
     let o = home.hook("session-start");
     assert!(o.status.success(), "{}", said(&o));
-    assert!(home.up(), "{}", said(&o));
+    assert!(
+        home.up_after_hooks("session-start"),
+        "{}\n{}",
+        said(&o),
+        home.log()
+    );
+}
+
+#[test]
+fn a_hook_ends_before_a_slow_daemon_answers_and_the_daemon_still_comes_up() {
+    let home = Home::new();
+    seat(&home);
+    let slow = kiwi_ipc::try_exclusive(&home.kiwi().join("daemon.lock.guard"))
+        .unwrap()
+        .expect("no daemon runs here");
+    let began = Instant::now();
+    let o = home.hook("prompt");
+    assert!(began.elapsed() >= Duration::from_millis(1_800));
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(o.stdout.is_empty() && o.stderr.is_empty(), "{}", said(&o));
+    assert!(!home.up());
+    drop(slow);
+    assert!(home.up_after_hooks("prompt"), "{}", home.log());
 }
