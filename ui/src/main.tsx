@@ -72,7 +72,7 @@ function LiveApp() {
   )
 }
 
-if (hasBridge()) void import("~/kit/desktop").then((m) => m.bootDesktop())
+if (hasBridge()) void import("~/kit/native-menu").then((m) => m.quietNativeMenu())
 
 if (!demo) {
   dropOldKeys()

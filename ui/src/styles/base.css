@@ -386,10 +386,6 @@ kbd {
   height: 62%;
 }
 
-.av.is-off {
-  opacity: 0.5;
-}
-
 .av-gone {
   background: var(--wash);
 }

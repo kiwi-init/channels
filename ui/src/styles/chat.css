@@ -583,10 +583,6 @@ html .day.is-members {
   margin: 0 auto;
 }
 
-.md-mermaid-drawn svg {
-  max-width: none;
-}
-
 .md-mermaid-tools {
   position: absolute;
   top: 6px;

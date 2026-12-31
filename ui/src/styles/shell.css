@@ -270,14 +270,6 @@
   margin: -8px 0;
 }
 
-:root[data-glass]:not(.reduce-transparency) body {
-  background: none;
-}
-
-:root[data-glass="image"]:not(.reduce-transparency) body {
-  background: var(--backdrop, var(--frame)) center / cover no-repeat;
-}
-
 .top-history {
   display: flex;
   align-items: center;
