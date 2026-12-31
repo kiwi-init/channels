@@ -10,8 +10,8 @@ const sumOf = (data: string): number => {
   return sum
 }
 
-export const sameness = (text: string, files: readonly Upload[] = [], replyTo?: number): string =>
-  JSON.stringify([replyTo ?? null, text.trim(), ...files.map((f) => [f.name, f.mime, f.data.length, sumOf(f.data)])])
+export const sameness = (text: string, files: readonly Upload[] = [], answered?: number | string): string =>
+  JSON.stringify([answered ?? null, text.trim(), ...files.map((f) => [f.name, f.mime, f.data.length, sumOf(f.data)])])
 
 export const hasFiles = (same: string | undefined): boolean => !!same?.endsWith("]]")
 

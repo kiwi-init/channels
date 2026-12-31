@@ -10,7 +10,7 @@ import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
 import { justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
-import { attached, choosesReply, composerKey, drafts, edited, giveBack, keepsReply, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { attached, choosesReply, composerKey, drafts, edited, giveBack, keepsReply, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -77,8 +77,9 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const barShown = useRef(false)
   const noteReply = useEffectEvent(() => {
     choosesReply(key, !!quoting)
-    if (replyTo?.seq === replyBack(key)) barShown.current = true
-    else if (quoting || barShown.current) keepsReply(key, replyTo?.seq)
+    if (!quoting && !barShown.current && !repliesTo(key, null)) return
+    barShown.current = true
+    keepsReply(key, replyTo)
   })
   useEffect(() => noteReply(), [key, quoting])
   const back = useGivenBack(key)

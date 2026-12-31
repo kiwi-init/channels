@@ -1321,13 +1321,42 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const id = unsentIn(me)[0]?.id ?? ""
     ch.relay.set(id, "ship it")
     expect(await ch.toDraft()).toBeNull()
-    keepsReply(box, 9)
+    keepsReply(box, { seq: 9, from: "jow" })
     expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 9 }]])
-    keepsReply(box, undefined)
+    keepsReply(box, null)
     expect(returnedOnDisk()[0]?.[1].replyTo).toBeUndefined()
     ch.answers(ch.land)
     await ch.say("ship it", { box: { key: box }, images: files })
     expect(ch.relay.size).toBe(2)
+  })
+
+  test("a reply changed to a message still on its way is saved as that message, and after a restart it answers it once it has landed", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    keepsReply(box, { seq: -5, from: "atlas", local: { id: "lead-b", copy: { state: "waiting" } } })
+    const [, saved] = returnedOnDisk()[0] ?? []
+    expect(saved).toMatchObject({ id, replyId: "lead-b", replyFrom: "atlas" })
+    expect(saved?.replyTo).toBeUndefined()
+    const wired: SendOptions[] = []
+    await ch.arrived({ v: 1, id: "lead-b", seq: 12, from: "atlas", pk: "pk-atlas", sigOk: true, kind: "msg", body: "Shipped.", ts: NOW, rts: NOW } as Wire)
+    ch.answers(async (body, opts) => (wired.push(opts), ch.land(body, opts)))
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(wired).toMatchObject([{ re: [12] }])
+    expect(wired[0]?.cid).not.toBe(id)
+  })
+
+  test("when the changed reply can't be saved, the old one doesn't come back after a restart", async () => {
+    const ch = await failedLine()
+    expect(await ch.toDraft()).toBeNull()
+    const full = spyOn(storage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    spies.push(full)
+    keepsReply(box, { seq: 9, from: "jow" })
+    expect(returnedOnDisk()).toEqual([])
+    expect(replyBack(box)).toBe(9)
   })
 
   test("a file that is gone is left out and said; one that can't be read right now keeps the line", async () => {

@@ -477,7 +477,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       if (!before) return extras
       setPending((list) => list.filter((p) => p.id !== before.id))
       const { id, aim, dmRoom, direct, same } = before
-      const isSame = same === undefined || same === sameness(text, extras.images, extras.replyTo ?? before.replyTo)
+      const isSame = same === undefined || same === sameness(text, extras.images, extras.replyTo !== undefined && extras.replyTo > 0 ? extras.replyTo : (before.replyTo ?? before.replyId))
       return withReply({ ...(isSame ? { id } : {}), ...(aim ? { aim } : {}), ...(dmRoom === undefined ? {} : { dmRoom }), ...(direct ? { direct } : {}), ...extras }, before)
     },
     [setPending]

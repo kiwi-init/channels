@@ -9,7 +9,7 @@ import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
 import { dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
-import { type Lent, type SendExtras, type Upload, type Where } from "~/model"
+import { type Lent, type Message, type SendExtras, type Upload, type Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
 export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`
@@ -379,7 +379,7 @@ export function giveBackAs(message: Returned, key: string, text: string, images:
 }
 
 export async function lineGivenBack(message: Returned, key: string, text: string, images: readonly Upload[]): Promise<boolean> {
-  const line = { ...message, same: sameness(text, images, message.replyTo) }
+  const line = { ...message, same: sameness(text, images, message.replyTo ?? message.replyId) }
   giveBackAs(line, key, text, images)
   return keepReturned(key, line) && drafts.isSaved(key) && (!images.length || (await attached.isSaved(key)))
 }
@@ -389,16 +389,24 @@ export function onlyDirect(key: string, id: string): void {
   if (message && message.id === id) returned.set(key, { ...message, direct: true })
 }
 
-export function keepsReply(key: string, to: number | undefined): void {
+type Answered = Pick<Message, "seq" | "from" | "local">
+
+export function repliesTo(key: string, to: Answered | null): boolean {
+  const { replyTo, replyId } = returned.get(key) ?? {}
+  if (!to) return replyTo === undefined && replyId === undefined
+  return to.seq > 0 ? replyTo === to.seq : replyId !== undefined && replyId === to.local?.id
+}
+
+export function keepsReply(key: string, to: Answered | null): void {
   const message = returned.get(key)
-  if (!message || message.replyTo === to) return
-  const next = { ...message }
-  delete next.replyTo
-  delete next.replyId
-  delete next.replyFrom
-  if (to !== undefined) next.replyTo = to
+  if (!message || repliesTo(key, to)) return
+  const plain = { ...message }
+  delete plain.replyTo
+  delete plain.replyId
+  delete plain.replyFrom
+  const next = !to ? plain : to.seq > 0 ? { ...plain, replyTo: to.seq } : to.local ? { ...plain, replyId: to.local.id, replyFrom: to.from } : plain
   returned.set(key, next)
-  if (next.same !== undefined) keepReturned(key, next)
+  if (next.same !== undefined && !keepReturned(key, next) && !keepReturned(key, plain)) dropReturned(key)
 }
 
 export const replyBack = (key: string): number | undefined => returned.get(key)?.replyTo
@@ -419,7 +427,7 @@ export function edited(key: string): void {
 export function arrived(key: string, id: string): void {
   if (!isBack(key, id)) return
   const line = returned.get(key)
-  if (line?.same !== undefined && line.same !== sameness(drafts.get(key) ?? "", attached.get(key), line.replyTo)) return
+  if (line?.same !== undefined && line.same !== sameness(drafts.get(key) ?? "", attached.get(key), line.replyTo ?? line.replyId)) return
   takeReturned(key)
   drafts.set(key, "")
   attached.delete(key)
