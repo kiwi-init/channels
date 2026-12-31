@@ -480,6 +480,22 @@ try {
   }
   step(at);
 
+  at = "another mode repaints the open window at once";
+  const paint = () => page.evaluate(() => [".v2-side", ".v2-main", ".v2-rail"].map((part) => getComputedStyle(document.querySelector(part) ?? document.body).color));
+  await page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: "Settings", exact: true }).click();
+  const appSettings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await appSettings.getByRole("button", { name: "Appearance", exact: true }).click();
+  await appSettings.getByRole("button", { name: "Light", exact: true }).click();
+  await page.waitForTimeout(500);
+  const light = await paint();
+  await appSettings.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.waitForTimeout(500);
+  const dark = await paint();
+  if (dark.some((color, i) => color === light[i])) throw new Error(`light paints ${light.join(" | ")}, dark paints ${dark.join(" | ")}`);
+  await page.keyboard.press("Escape");
+  await appSettings.waitFor({ state: "detached", timeout: 15000 });
+  step(at);
+
   at = "the owner renames a room";
   await openSettings("Rooms");
   await settings

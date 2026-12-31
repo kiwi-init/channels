@@ -18,6 +18,7 @@
     "typingP95Ms": { "what": "Typing while agents post, p95 key event", "at": ["typing", "p95Ms"], "per": "@1x", "budget": 32, "gate": 32 },
     "feelReloadMs": { "what": "Reload to the conversation's first message, 150 ms RTT, in page", "at": ["reload", "firstScreenInPageMs"], "source": "feel", "budget": 300, "gate": 440 },
     "feelSendMs": { "what": "Enter to your message in the chat, 150 ms RTT", "at": ["send", "shownMs"], "source": "feel", "budget": 50, "gate": 100 },
+    "feelRevisitMs": { "what": "Back to a channel seen before, click to its last message", "at": ["revisit", "medianMs"], "source": "feel", "budget": 100, "gate": null },
     "feelFalseScreens": { "what": "False screens in 5 reloads (start an orchestrator, no channels yet)", "at": ["reload", "falseScreens"], "source": "feel", "budget": 0.5, "gate": 0.5 },
     "feelViewShift": { "what": "Layout shift, 10 switches Board / chat", "at": ["views", "layoutShift"], "source": "feel", "budget": 0.01, "gate": 0.01 },
     "feelTaskShift": { "what": "Layout shift, opening 5 tasks", "at": ["openTask", "layoutShift"], "source": "feel", "budget": 0.01, "gate": 0.01 },

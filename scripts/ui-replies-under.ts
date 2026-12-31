@@ -87,12 +87,12 @@ try {
     "the two others are refused, and told why",
   );
 
-  const shows = (text: string): Promise<number> => page.locator(".v2-main article.msg", { hasText: text }).count();
+  const shows = (text: string): Promise<number> => page.locator(".v2-main article.msg, .v2-main .thread-doc section.blk", { hasText: text }).count();
   await page.locator(".v2-main article.msg", { hasText: ANSWERS[0] }).first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(3000);
   const counts = await Promise.all(ANSWERS.map(shows));
-  expect(counts[0] === 1, `the chat shows the orchestrator's answer once (${counts[0]})`);
-  expect(counts[1] === 0 && counts[2] === 0, `no text of the two refused is left in the chat (${counts.slice(1).join(", ")})`);
+  expect(counts[0] === 1, `the chat and its document show the orchestrator's answer once (${counts[0]})`);
+  expect(counts[1] === 0 && counts[2] === 0, `no text of the two refused is left in the chat or its document (${counts.slice(1).join(", ")})`);
   await page.waitForTimeout(800);
   if (SHOT) await page.screenshot({ path: SHOT });
   expect(errors.length === 0, `nothing threw${errors.length ? `: ${errors.slice(0, 3).join("; ")}` : ""}`);

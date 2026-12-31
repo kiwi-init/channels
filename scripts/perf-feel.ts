@@ -17,7 +17,7 @@ import { ownHome } from "../test/kiwi-home.ts";
 if (process.argv.includes("--help")) {
   console.log(`What a person feels, measured: one channel with PERF_MESSAGES messages (400) and PERF_TASKS tasks (12), behind a relay PERF_RTT_MS away (0).
 Times sending (Enter to the composer emptied, and to the bubble on screen), opening a task, switching views, scrolling the whole channel (frames over 33 ms, blank frames),
-typing, and a reload to the conversation and to a live composer, each PERF_REPS times (5), plus every layout shift.
+typing, coming back to a channel seen before, and a reload to the conversation and to a live composer, each PERF_REPS times (5), plus every layout shift.
 A reload's first screen is the conversation: in the page, the app's kiwi:first-message mark (markerTextMs keeps the old
 seeded text anywhere on the page); from the host, the first frame the newest seeded message is visible, the row the reload opens on. --shots DIR saves a filmstrip of the reload and the send.
 
@@ -81,11 +81,24 @@ const ROWS = ".v2-main article.msg";
 const CHAT: Place = { button: LEAD, shows: ROWS };
 const BOARD: Place = { button: "Board", shows: ".v2-specs-page .v2-spec-line" };
 const SPEC_PAGE: Place = { button: SPEC, shows: ".spec-page .spec-links button" };
+const FEEL: Place = { among: ".v2-side button", button: "feel", shows: ROWS };
 const WORK: Place = { button: "The work", shows: ".spec-page .spec-more" };
 const open = async (page: Page, place: Place, text: string, times = 1): Promise<number> => (await openTimed(page, place, { text, times })).ms;
-const eraseLine = async (page: Page): Promise<void> => {
+const LINE = "the build is green and the switch is fast now ";
+const KEYS_A_ROUND = LINE.length + 3;
+const typeLine = async (page: Page): Promise<void> => {
+  await page.keyboard.type(LINE, { delay: 40 });
+  await later(200);
+  const there = await composer(page).inputValue();
+  if (there !== LINE) throw new Error(`typed "${LINE}" and the composer shows "${there}"`);
   await page.keyboard.press("Shift+Home");
   await page.keyboard.press("Backspace");
+};
+const keysOf = async (page: Page, rounds: number): Promise<number[]> => {
+  await later(500);
+  const { keys } = await drain(page);
+  if (keys.length !== rounds * KEYS_A_ROUND) throw new Error(`${rounds * KEYS_A_ROUND} keys were pressed and ${keys.length} were timed`);
+  return keys.sort((a, b) => a - b);
 };
 
 const median = (xs: number[]) => {
@@ -264,11 +277,13 @@ function trace(page: Page, t0: number): () => string[] {
   };
 }
 
+type Sent = { shownMs: number | null };
+
 async function send(page: Page, text: string): Promise<{ shownMs: number }> {
   const area = composer(page);
   await area.fill(text);
   await area.evaluate((el, body) => {
-    const w = window as unknown as { __sent?: Promise<{ shownMs: number }> };
+    const w = window as unknown as { __sent?: Promise<Sent> };
     w.__sent = new Promise((done) => {
       const down = (e: Event) => {
         if (!(e instanceof KeyboardEvent) || e.key !== "Enter") return;
@@ -277,7 +292,7 @@ async function send(page: Page, text: string): Promise<{ shownMs: number }> {
         const tick = () => {
           const now = performance.now();
           const shown = [...document.querySelectorAll(".v2-main article.msg")].some((m) => m.textContent?.includes(body));
-          if (shown || now - t0 > 15000) return done({ shownMs: shown ? Math.round(now - t0) : -1 });
+          if (shown || now - t0 > 15000) return done({ shownMs: shown ? Math.round(now - t0) : null });
           requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -286,7 +301,9 @@ async function send(page: Page, text: string): Promise<{ shownMs: number }> {
     });
   }, text);
   await area.press(SEND);
-  return page.evaluate(() => (window as unknown as { __sent: Promise<{ shownMs: number }> }).__sent);
+  const { shownMs } = await page.evaluate(() => (window as unknown as { __sent: Promise<Sent> }).__sent);
+  if (shownMs === null) throw new Error(`"${text}" was sent and never appeared in the chat within 15 s`);
+  return { shownMs };
 }
 
 async function work(cdp: CDPSession): Promise<{ layout: number; style: number }> {
@@ -554,6 +571,7 @@ try {
   await open(page, SPEC_PAGE, `/${tasks.length}`);
   await open(page, WORK, "Task ", tasks.length);
   await later(500);
+  await drain(page);
   const opens: number[] = [];
   for (let i = 0; i < REPS; i++) {
     const t = tasks[(i * 3) % tasks.length]!;
@@ -597,22 +615,16 @@ try {
   await later(1000);
   await composer(page).click();
   await drain(page);
-  for (let i = 0; i < 2; i++) {
-    await page.keyboard.type("the build is green and the switch is fast now ", { delay: 40 });
-    await eraseLine(page);
-  }
-  const idleKeys = (await drain(page)).keys.sort((a, b) => a - b);
+  for (let i = 0; i < 2; i++) await typeLine(page);
+  const idleKeys = await keysOf(page, 2);
   const posting = (async () => {
     for (let i = 0; i < 12; i++) await atlas(["send", `burst ${i}: ${texts[i % texts.length]}`]);
   })();
   const typing = (async () => {
-    for (let i = 0; i < 3; i++) {
-      await page.keyboard.type("the build is green and the switch is fast now ", { delay: 40 });
-      await eraseLine(page);
-    }
+    for (let i = 0; i < 3; i++) await typeLine(page);
   })();
   await Promise.all([posting, typing]);
-  const busyKeys = (await drain(page)).keys.sort((a, b) => a - b);
+  const busyKeys = await keysOf(page, 3);
   const keyStats = (keys: number[]) => ({
     keys: keys.length,
     p95Ms: Math.round(keys[Math.floor(keys.length * 0.95)] ?? 0),
@@ -621,6 +633,17 @@ try {
   });
   report.typing = { idle: keyStats(idleKeys), whileAnAgentPosts: keyStats(busyKeys) };
   log("typing", JSON.stringify(report.typing));
+
+  await newChannel(page, "other", data);
+  const revisits: number[] = [];
+  for (let i = 0; i < REPS; i++) {
+    revisits.push(await open(page, FEEL, "burst 11: "));
+    await later(800);
+    await switchTo(page, "other");
+    await later(800);
+  }
+  report.revisit = { medianMs: median(revisits), runs: revisits };
+  log("revisit", JSON.stringify(report.revisit));
 
   if (OUT) writeFileSync(OUT, JSON.stringify(report, null, 2));
   else console.log(JSON.stringify(report, null, 2));
