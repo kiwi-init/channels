@@ -19,8 +19,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import android.net.Uri
 import com.kiwiinit.channels.R
 import com.kiwiinit.channels.engine.Aim
+import com.kiwiinit.channels.engine.AskView
 import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
@@ -39,17 +41,18 @@ import com.kiwiinit.channels.engine.StepOutcome
 import com.kiwiinit.channels.engine.wire
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -101,12 +104,19 @@ class Attached(val id: String, val image: ImageBitmap, val data: ByteArray, val 
 data class Draft(val text: String = "", val attached: List<Attached> = emptyList()) {
     val isEmpty: Boolean get() = text.isBlank() && attached.isEmpty()
 
-    fun before(later: Draft): Draft = Draft(listOf(text, later.text).filter { it.isNotBlank() }.joinToString("\n"), attached + later.attached)
+    val mark: String
+        get() {
+            val hash = MessageDigest.getInstance("SHA-256")
+            hash.update(text.trim().encodeToByteArray())
+            for (photo in attached) hash.update(MessageDigest.getInstance("SHA-256").digest(photo.data))
+            return Base64.encodeToString(hash.digest(), Base64.NO_WRAP)
+        }
 
     fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text })
 }
 
-class Returned(val draft: Draft, val why: String)
+@Serializable
+data class Answering(val ask: AskView, val id: String, val mark: String)
 
 data class Reason(val text: String, val on: ShownView)
 
@@ -122,7 +132,10 @@ data class Pending(
     val why: String? = null,
     val attached: List<Attached> = emptyList(),
     val to: Aim? = null,
-)
+    val answer: Answering? = null,
+) {
+    val given: Draft get() = Draft(body, attached)
+}
 
 data class Feed(val messages: List<MessageView>, val whole: Boolean)
 
@@ -173,7 +186,10 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
-    val returned = mutableStateMapOf<String, Returned>()
+    val answers = mutableStateMapOf<String, List<Pending>>()
+    val picks = mutableStateListOf<Pick>()
+    private var resting: Job? = null
+    var prepare: suspend (Uri) -> Attached? = { shrink(app, it) }
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
@@ -210,9 +226,14 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     fun claim(account: String?) {
         val kept = unsent.claim(account) ?: return
         pending.clear()
-        pending.putAll(kept)
+        answers.clear()
+        picks.clear()
+        for ((id, items) in kept) {
+            val (given, lines) = items.partition { it.answer != null }
+            if (lines.isNotEmpty()) pending[id] = lines
+            if (given.isNotEmpty()) answers[id] = given
+        }
         sentAs.clear()
-        returned.clear()
     }
 
     private suspend fun startEngine(): Boolean {
@@ -305,7 +326,10 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 settle(room.code)
                 if (room.connection == Connection.Live) pullOnce(room.code)
             }
-            is Push.Gone -> rooms.remove(push.code)
+            is Push.Gone -> {
+                rooms.remove(push.code)
+                picks.removeAll { it.spot.code == push.code }
+            }
             is Push.Left -> left(push.code)
             is Push.Log, is Push.Fetch -> Unit
             is Push.TwoLists -> twoLists = push.on
@@ -319,7 +343,8 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     fun left(code: String) {
         unsent.leave(code)
         for (id in pending.keys.toList()) if (id.startsWith("$code|")) pending.remove(id)
-        for (id in returned.keys.toList()) if (id.startsWith("$code|")) returned.remove(id)
+        for (id in answers.keys.toList()) if (id.startsWith("$code|")) answers.remove(id)
+        picks.removeAll { it.spot.code == code }
     }
 
     fun fresh(room: RoomView, key: String): Boolean {
@@ -451,14 +476,16 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 put("body", item.body)
                 put("re", item.re?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("imgs", outgoing(item.attached))
-                putJsonObject("line") {
-                    put("id", item.id)
-                    put("at", item.at)
-                    put("to", item.to?.let { wire.encodeToJsonElement(Aim.serializer(), it) } ?: JsonNull)
-                }
+                put("line", line(item, item.id))
             },
         )
         return (value as? JsonPrimitive)?.intOrNull ?: 0
+    }
+
+    private fun line(item: Pending, id: String) = buildJsonObject {
+        put("id", id)
+        put("at", item.at)
+        put("to", item.to?.let { wire.encodeToJsonElement(Aim.serializer(), it) } ?: JsonNull)
     }
 
     private fun outgoing(attached: List<Attached>) = buildJsonArray {
@@ -504,23 +531,76 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         )
     }
 
-    fun answer(spot: Spot, seq: Int, given: Draft, saidOpen: Boolean): Deferred<Boolean> {
+    fun answer(spot: Spot, ask: AskView, given: Draft, saidOpen: Boolean) {
         val account = unsent.owner
-        return scope.async {
+        val before = answers[spot.id].orEmpty().find { it.answer?.ask?.seq == ask.seq }
+        val mark = given.mark
+        val same = before?.takeIf { it.answer?.mark == mark }
+        val item = Pending(
+            id = before?.id ?: UUID.randomUUID().toString(),
+            body = given.text,
+            re = null,
+            at = same?.at ?: System.currentTimeMillis(),
+            attached = given.attached,
+            to = if (before != null) before.to else rooms[spot.code]?.placeView(ask.place ?: spot.place)?.to,
+            answer = Answering(ask, same?.answer?.id ?: UUID.randomUUID().toString(), mark),
+        )
+        answers[spot.id] = answers[spot.id].orEmpty().filter { it.id != item.id } + item
+        unsent.save(item, spot)
+        scope.launch {
             try {
-                answer(spot.code, seq, given.text.trim(), saidOpen, given.attached)
+                answer(spot.code, ask.seq, given.text.trim(), saidOpen, item)
             } catch (e: EngineException) {
-                if (unsent.owner == account) {
-                    returned[spot.id] = Returned(given.before(returned[spot.id]?.draft ?: Draft()), e.message.orEmpty())
+                if (unsent.owner == account) settle(spot.code)
+                if (unsent.owner == account && answers[spot.id].orEmpty().any { it.id == item.id }) {
+                    val back = item.copy(failed = true, why = e.message.orEmpty())
+                    answers[spot.id] = answers[spot.id].orEmpty().map { if (it.id == item.id) back else it }
+                    unsent.save(back, spot)
                     buzz.tryEmit(Buzz.Fail)
                 }
-                return@async false
+                return@launch
             }
-            true
+            if (unsent.owner == account) throwAway(item, spot)
         }
     }
 
-    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean, attached: List<Attached> = emptyList()) {
+    fun refused(spot: Spot): List<Pending> = answers[spot.id].orEmpty().filter { it.failed && !it.given.isEmpty }
+
+    fun rewrite(item: Pending, spot: Spot, change: (Pending) -> Pending) {
+        val before = answers[spot.id].orEmpty().find { it.id == item.id && it.failed } ?: return
+        val changed = change(before)
+        val cleared = changed.given.isEmpty && !before.given.isEmpty
+        val now = if (cleared) changed.copy(id = UUID.randomUUID().toString()) else changed
+        answers[spot.id] = answers[spot.id].orEmpty().map { if (it.id == item.id) now else it }
+        when {
+            cleared -> {
+                unsent.drop(before.id, spot.code)
+                endPicks(spot, before.id)
+            }
+            now.given.isEmpty -> Unit
+            before.given.isEmpty || now.attached != before.attached -> unsent.save(now, spot)
+            else -> {
+                resting?.cancel()
+                resting = scope.launch {
+                    delay(TYPING_REST_MS)
+                    saveRefused(spot)
+                }
+            }
+        }
+    }
+
+    fun saveRefused(spot: Spot) {
+        for (item in refused(spot)) unsent.save(item, spot)
+    }
+
+    fun throwAway(item: Pending, spot: Spot) {
+        endPicks(spot, item.id)
+        unsent.drop(item.id, spot.code)
+        val left = answers[spot.id].orEmpty().filter { it.id != item.id }
+        if (left.isEmpty()) answers.remove(spot.id) else answers[spot.id] = left
+    }
+
+    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean, item: Pending? = null) {
         ask(
             buildJsonObject {
                 put("op", "answer")
@@ -528,7 +608,10 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 put("seq", seq)
                 put("text", text)
                 put("saidOpen", saidOpen)
-                put("imgs", outgoing(attached))
+                item?.answer?.let {
+                    put("imgs", outgoing(item.attached))
+                    put("line", line(item, it.id))
+                }
             },
         )
     }
@@ -700,6 +783,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     fun wentToBack() {
         front = false
+        for (id in answers.keys.toList()) saveRefused(Spot(id.substringBefore('|'), id.substringAfter('|')))
         scope.launch { syncMarks(write = true) }
         tellFront()
     }
@@ -788,7 +872,8 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         rooms.clear()
         feeds.clear()
         drafts.clear()
-        returned.clear()
+        answers.clear()
+        picks.clear()
         sendingBack.clear()
         reasons.clear()
         pending.clear()
@@ -924,6 +1009,17 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         for (id in landed.values) unsent.drop(id, code)
         if (landed.isNotEmpty()) sentAs[code] = (sentAs[code] ?: emptyMap()) + landed
         pending.putAll(settledPending(code, room.sideKey, room.side, pending.toMap(), feeds.toMap()))
+        dropLandedAnswers(code, room)
+    }
+
+    private fun dropLandedAnswers(code: String, room: RoomView) {
+        val waiting = answers.filterKeys { it.startsWith("$code|") }
+        if (waiting.isEmpty()) return
+        val messages = feeds.filterKeys { it.startsWith("$code|") }.values.flatMap { it.messages } + room.side.orEmpty()
+        val shown = messages.mapNotNull { it.line }.toSet()
+        for ((id, items) in waiting) {
+            for (item in items) if (item.answer?.id in shown && item.answer?.mark == item.given.mark) throwAway(item, Spot(code, id.substringAfter('|')))
+        }
     }
 
     private fun deviceName(): String =
@@ -969,5 +1065,6 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     private companion object {
         const val PICTURE_SIDE = 2048
+        const val TYPING_REST_MS = 500L
     }
 }

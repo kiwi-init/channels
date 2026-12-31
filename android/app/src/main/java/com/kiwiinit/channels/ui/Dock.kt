@@ -1,11 +1,6 @@
 package com.kiwiinit.channels.ui
 
 import androidx.compose.ui.text.style.TextOverflow
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -53,7 +49,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,11 +57,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,14 +80,15 @@ import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.PickState
+import com.kiwiinit.channels.model.chosen
+import com.kiwiinit.channels.model.endPicks
+import com.kiwiinit.channels.model.leaveBox
+import com.kiwiinit.channels.model.openPicker
+import com.kiwiinit.channels.model.picksIn
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Buzz
-import com.kiwiinit.channels.model.JPEG_FLOOR
-import com.kiwiinit.channels.model.MAX_IMAGE_BYTES
-import com.kiwiinit.channels.model.WEBP_FLOOR
-import com.kiwiinit.channels.model.capped
 import com.kiwiinit.channels.model.dmWith
-import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Reason
@@ -103,42 +99,10 @@ import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.stillLoading
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.kiwiinit.channels.R
-
-private const val PREVIEW_SIDE = 512
-
-private suspend fun shrink(context: Context, uri: Uri): Attached? =
-    withContext(Dispatchers.IO) {
-        try {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            val full = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                val (w, h) = capped(info.size.width, info.size.height)
-                decoder.setTargetSize(w, h)
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-            val webp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-            val format = if (webp) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.JPEG
-            var drawn = full
-            val fit = fitImage(full.width, full.height, MAX_IMAGE_BYTES, if (webp) WEBP_FLOOR else JPEG_FLOOR) { w, h, quality ->
-                if (drawn.width != w || drawn.height != h) drawn = Bitmap.createScaledBitmap(full, w, h, true)
-                val out = ByteArrayOutputStream()
-                if (drawn.compress(format, quality, out)) out.toByteArray() else null
-            } ?: return@withContext null
-            val thumb = PREVIEW_SIDE.toFloat() / maxOf(drawn.width, drawn.height)
-            val preview = if (thumb < 1f) Bitmap.createScaledBitmap(drawn, maxOf(1, (drawn.width * thumb).toInt()), maxOf(1, (drawn.height * thumb).toInt()), true) else drawn
-            Attached(UUID.randomUUID().toString(), preview.asImageBitmap(), fit.bytes, if (webp) "image/webp" else "image/jpeg")
-        } catch (e: IOException) {
-            // A file the decoder can't read isn't attached; the others still are.
-            null
-        }
-    }
 
 private val mentioning = Regex("""(?:^|\s)@([^\s@]*)$""")
 
@@ -153,26 +117,47 @@ fun Dock(
     clearReply: () -> Unit,
     clearAnswer: () -> Unit,
     modifier: Modifier = Modifier,
+    takeUp: (AskView) -> Unit = {},
 ) {
     val tone = Tone.current
     val view = LocalView.current
-    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     var value by remember { mutableStateOf(TextFieldValue("")) }
-    var attached by remember { mutableStateOf<List<Attached>>(emptyList()) }
+    val attached = model.draft(spot).attached
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val current by rememberUpdatedState(spot)
+    var heldFor by remember(spot) { mutableStateOf<Int?>(null) }
     val say = words()
     val sendingBack = model.sendingBack[spot]?.let { model.about(it, spot.code) }
     val reason = sendingBack?.let { model.reasons[reasonKey(spot.code, it.task)] }?.text.orEmpty()
     var reasoning by remember(spot, sendingBack?.task) { mutableStateOf(TextFieldValue("")) }
-    val typed = if (sendingBack == null) value else reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
+    val given = if (sendingBack == null && answering != null) model.answers[spot.id].orEmpty().find { it.answer?.ask?.seq == answering.seq } else null
+    val refused = given?.takeIf { it.failed }
+    val locked = given?.failed == false
+    val another = model.refused(spot).firstOrNull { it.id != given?.id }?.answer?.ask
+    var rewording by remember(spot, given?.id) { mutableStateOf(TextFieldValue("")) }
+    val typed = when {
+        sendingBack != null -> reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
+        given != null -> rewording.takeIf { it.text == given.body } ?: TextFieldValue(given.body, TextRange(given.body.length))
+        else -> value
+    }
+    val photos = given?.attached ?: attached
+    val picks = if (sendingBack == null) model.picksIn(spot, answering?.seq, given?.id) else emptyList()
+    val loadingPhotos = picks.filter { it.state == PickState.Loading }
+    val unread = picks.count { it.state == PickState.Failed }
 
     fun type(now: TextFieldValue) {
+        if (given != null) {
+            if (locked) return
+            rewording = now
+            model.rewrite(given, spot) { it.copy(body = now.text) }
+            return
+        }
         if (sendingBack == null) {
+            val cleared = value.text.isNotBlank() && now.text.isBlank() && attached.isEmpty()
             value = now
+            if (cleared) model.endPicks(spot, null)
             return
         }
         reasoning = now
@@ -180,37 +165,52 @@ fun Dock(
         if (now.text.isEmpty()) model.reasons.remove(key) else model.reasons[key] = Reason(now.text, sendingBack.on)
     }
 
+    fun takeOut(photo: Attached) {
+        if (given != null) {
+            model.rewrite(given, spot) { it.copy(attached = it.attached.filter { a -> a.id != photo.id }) }
+            return
+        }
+        val draft = model.draft(spot)
+        val left = draft.attached.filter { it.id != photo.id }
+        model.keep(draft.copy(attached = left), spot)
+        if (left.isEmpty() && value.text.isBlank()) model.endPicks(spot, null)
+    }
+
     DisposableEffect(spot) {
         val kept = model.draft(spot)
         value = TextFieldValue(kept.text, TextRange(kept.text.length))
-        attached = kept.attached
         error = null
-        onDispose { model.keep(Draft(value.text, attached), spot) }
+        onDispose {
+            model.keep(Draft(value.text, model.draft(spot).attached), spot)
+            model.saveRefused(spot)
+            model.leaveBox(spot)
+        }
     }
-    LaunchedEffect(spot, model.returned[spot.id]) {
-        val back = model.returned.remove(spot.id) ?: return@LaunchedEffect
-        val now = back.draft.before(Draft(value.text, attached))
-        value = TextFieldValue(now.text, TextRange(now.text.length))
-        attached = now.attached
-        error = say(R.string.not_sent, back.why)
+    val seq = answering?.seq
+    val held = seq != null && model.answers[spot.id].orEmpty().any { it.answer?.ask?.seq == seq }
+    LaunchedEffect(spot, seq, held, heldFor) {
+        if (held) {
+            heldFor = seq
+        } else {
+            if (seq != null && heldFor == seq) clearAnswer()
+            heldFor = null
+        }
     }
     val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
-        scope.launch {
-            for (uri in uris) shrink(context, uri)?.let { attached = attached + it }
-        }
-    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { model.chosen(it) }
 
     val hasText = typed.text.isNotBlank()
     val deciding = answering != null || sendingBack != null
-    val loading = room.stillLoading(spot.place)
-    val canSend = !sending && !loading && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
+    val loading = room.stillLoading(spot.place) || room.stillLoading(asked?.place ?: spot.place)
+    val busy = sending || locked
+    val ready = !busy && !loading && room.connection == Connection.Live && (hasText || (!deciding && (photos.isNotEmpty() || loadingPhotos.isNotEmpty())))
+    val canSend = ready && loadingPhotos.isEmpty()
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val readByAll = asked != null && (asked.readByAll || (person?.isPerson == true && here?.membersOnly != true))
-    val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
+    val mention = if (locked) null else mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()
     } else {
@@ -238,32 +238,31 @@ fun Dock(
         if (!canSend) return
         if (answering == null && sendingBack == null) {
             model.post(spot, text, replyTo?.seq, attached)
+            model.endPicks(spot, null)
             value = TextFieldValue("")
-            attached = emptyList()
+            model.keep(Draft(), spot)
             clearReply()
             error = null
             view.buzz(Buzz.Tap)
             return
         }
         val press = watched?.press()
-        sending = true
         error = null
         view.buzz(Buzz.Tap)
-        val from = spot
         val ask = asked
         if (sendingBack == null && ask != null) {
-            val out = model.answer(from, ask.seq, Draft(value.text, attached), readByAll)
-            value = TextFieldValue("")
-            attached = emptyList()
-            scope.launch {
-                if (out.await() && current == from) {
-                    clearAnswer()
-                    clearReply()
-                }
-                sending = false
+            model.answer(spot, ask, Draft(typed.text, photos), readByAll)
+            model.endPicks(spot, given?.id)
+            if (refused == null) {
+                value = TextFieldValue("")
+                model.keep(Draft(), spot)
             }
+            heldFor = ask.seq
+            clearReply()
             return
         }
+        val from = spot
+        sending = true
         scope.launch {
             try {
                 if (sendingBack != null && press != null) model.sendReason(from, sendingBack, press)
@@ -280,8 +279,22 @@ fun Dock(
     }
 
     Column(modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        error?.let {
+        if (another != null) {
+            Text(
+                stringResource(R.string.not_sent, "${room.display(another.from)}: ${another.plain.oneLine()}"),
+                style = MaterialTheme.typography.labelMedium,
+                color = tone.alert,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clickable { takeUp(another) }.heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 8.dp),
+            )
+        }
+        val trouble = if (refused == null || refused.given.isEmpty) error else refused.why?.let { stringResource(R.string.not_sent, it) } ?: stringResource(R.string.answer_unclear)
+        trouble?.let {
             Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
+        }
+        if (unread > 0) {
+            Text(pluralStringResource(R.plurals.n_photos_not_added, unread, unread), style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
         }
         if (mentionable.isNotEmpty()) Mentions(mentionable) { complete(it) }
         if (sendingBack != null) {
@@ -293,7 +306,10 @@ fun Dock(
                 under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
             ) { model.sendingBack.remove(spot) }
         } else if (asked != null) {
-            Bar(Icons.Filled.PanTool, tone.decide, room.display(asked.from), asked.plain, cancel = clearAnswer)
+            Bar(Icons.Filled.PanTool, tone.decide, room.display(asked.from), asked.plain) {
+                if (refused != null) model.throwAway(refused, spot)
+                clearAnswer()
+            }
         } else if (replyTo != null) {
             Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
         }
@@ -303,7 +319,11 @@ fun Dock(
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (sendingBack == null) {
                 FilledTonalIconButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onClick = {
+                        model.openPicker(spot, seq, given?.id)
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    enabled = !locked,
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_photos))
@@ -312,21 +332,18 @@ fun Dock(
             Column(
                 Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                if (attached.isNotEmpty() && sendingBack == null) {
+                if ((photos.isNotEmpty() || loadingPhotos.isNotEmpty()) && sendingBack == null) {
                     LazyRow(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(attached, key = { it.id }) { a ->
-                            Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
+                        items(photos, key = { it.id }) { a ->
+                            Slot(remove = if (locked) null else ({ takeOut(a) })) {
                                 Image(a.image, contentDescription = stringResource(R.string.attached_photo), contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp))
-                                Box(
-                                    Modifier.align(Alignment.TopEnd)
-                                        .padding(3.dp)
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { attached = attached.filter { it.id != a.id } },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.remove), tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        items(loadingPhotos, key = { it.id }) { pick ->
+                            val name = stringResource(R.string.loading_photo)
+                            Slot(remove = { model.picks.remove(pick) }) {
+                                Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest).semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 }
                             }
                         }
@@ -336,6 +353,7 @@ fun Dock(
                     BasicTextField(
                         value = typed,
                         onValueChange = { type(it) },
+                        readOnly = locked,
                         modifier = Modifier.weight(1f).padding(start = 18.dp, end = 8.dp, top = 13.dp, bottom = 13.dp).focusRequester(focus),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -343,19 +361,19 @@ fun Dock(
                         maxLines = 6,
                         decorationBox = { inner ->
                             Box {
-                                if (value.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = tone.ink3, maxLines = 1)
+                                if (typed.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = tone.ink3, maxLines = 1)
                                 inner()
                             }
                         },
                     )
-                    AnimatedVisibility(visible = canSend || sending, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                    AnimatedVisibility(visible = ready || busy, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                         FilledIconButton(
                             onClick = { send() },
                             enabled = canSend,
                             modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(36.dp).then(watched?.finger ?: Modifier),
                             colors = IconButtonDefaults.filledIconButtonColors(),
                         ) {
-                            if (sending) {
+                            if (busy) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             } else {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send), modifier = Modifier.size(18.dp))
@@ -364,6 +382,24 @@ fun Dock(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Slot(remove: (() -> Unit)?, content: @Composable () -> Unit) {
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
+        content()
+        if (remove != null) Box(
+            Modifier.align(Alignment.TopEnd)
+                .padding(3.dp)
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable { remove() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.remove), tint = Color.White, modifier = Modifier.size(16.dp))
         }
     }
 }
