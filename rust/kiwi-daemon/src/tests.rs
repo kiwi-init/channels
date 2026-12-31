@@ -56,6 +56,11 @@ impl Client {
             .unwrap();
         serde_json::from_str(&l).unwrap()
     }
+    pub(crate) async fn next(&mut self) -> Option<Value> {
+        let mut l = String::new();
+        let read = self.r.read_line(&mut l).await.unwrap_or(0);
+        (read > 0).then(|| serde_json::from_str(&l).unwrap())
+    }
     pub(crate) async fn call(&mut self, verb: &str, params: Value) -> Value {
         self.send(verb, params).await;
         self.line().await
