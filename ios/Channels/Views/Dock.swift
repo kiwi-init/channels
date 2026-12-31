@@ -80,7 +80,12 @@ struct Dock: View {
 
     private var here: PlaceView? { room.placeView(spot.place) }
     private var asked: AskView? { answering.map { a in room.asks.first { $0.seq == a.seq } ?? a } }
-    private var readByAll: Bool { asked?.readByAll == true }
+    private var readByAll: Bool {
+        guard let asked else { return false }
+        if asked.readByAll == true { return true }
+        guard here?.membersOnly != true, let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
+        return room.member(other)?.isPerson == true
+    }
     private var sendingBack: ReviewView? { model.sendingBack[spot].map { model.about($0, in: spot.code) } }
     private var words: String {
         get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? draft }

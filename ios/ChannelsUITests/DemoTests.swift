@@ -85,27 +85,45 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     func testAConversationForTwo() throws {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-demo", "YES", "-twoPeople", "YES", "-shot", "conversation", "-place", "dm:ana~jow", "-lockOff", "YES", "-language", "system", "-AppleLanguages",
-            "(en)", "-AppleLocale", "en_US",
-        ]
-        app.launch()
+        let app = try twoPeople()
         XCTAssertTrue(
             app.staticTexts["From here on, new messages are sent to you and Ana alone"].waitForExistence(timeout: 15), "the line between open and closed messages")
-        let everyone = app.staticTexts.matching(NSPredicate(format: "label == 'Everyone in the channel can read this'"))
+        let everyone = everyoneReads(app)
         XCTAssertEqual(everyone.count, 1, "the open question's card says who reads the answer")
         add(shot(app, "two people"))
 
-        app.buttons["Something else…"].firstMatch.tap()
-        let composer = NSPredicate(format: "placeholderValue == 'Answer Ana'")
-        let view = app.textViews.matching(composer).firstMatch
-        XCTAssertTrue(view.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "the box answers the question")
+        answerAna(app)
         let last = app.staticTexts["Take your time."].firstMatch
         XCTAssertTrue(last.waitForExistence(timeout: 5), "the last message")
         let lowest = everyone.allElementsBoundByIndex.map(\.frame.minY).max() ?? 0
         XCTAssertGreaterThan(lowest, last.frame.maxY, "the line above the box says who reads the answer")
         add(shot(app, "two people answer"))
+    }
+
+    @MainActor
+    func testAnAnswerToAPersonWithoutARoomSaysWhoReadsIt() throws {
+        let app = try twoPeople(["-noRoom", "YES"])
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15), "the question")
+        XCTAssertEqual(everyoneReads(app).count, 0, "nothing is said before an answer")
+        answerAna(app)
+        XCTAssertTrue(everyoneReads(app).firstMatch.waitForExistence(timeout: 5), "the line above the box says who reads the answer")
+        add(shot(app, "two people no room"))
+    }
+
+    @MainActor
+    func testARefusedFirstLineSaysWhyAndCanBeTriedAgain() throws {
+        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES"])
+        let why = app.staticTexts["Ana's app is too old for direct messages like this and has to be updated first, so nothing was sent."]
+        XCTAssertTrue(why.waitForExistence(timeout: 15), "the reason stands at the line")
+        XCTAssertTrue(app.staticTexts["Not Delivered"].exists)
+        add(shot(app, "two people refused"))
+
+        app.buttons["Not delivered"].firstMatch.tap()
+        let again = app.buttons["Try Again"].firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 5), "the line can be tried again")
+        again.tap()
+        XCTAssertTrue(why.waitForNonExistence(timeout: 5), "the second try goes out")
+        XCTAssertTrue(app.staticTexts["Tuesday is fine"].exists, "the line is still there")
     }
 
     @MainActor
@@ -380,6 +398,31 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func text(_ app: XCUIApplication, _ part: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", part)).firstMatch
+    }
+
+    @MainActor
+    private func twoPeople(_ more: [String] = []) throws -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments =
+            [
+                "-demo", "YES", "-twoPeople", "YES", "-shot", "conversation", "-place", "dm:ana~jow", "-lockOff", "YES", "-language", "system", "-AppleLanguages",
+                "(en)", "-AppleLocale", "en_US",
+            ] + more
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func everyoneReads(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.staticTexts.matching(NSPredicate(format: "label == 'Everyone in the channel can read this'"))
+    }
+
+    @MainActor
+    private func answerAna(_ app: XCUIApplication) {
+        app.buttons["Something else…"].firstMatch.tap()
+        let composer = NSPredicate(format: "placeholderValue == 'Answer Ana'")
+        let view = app.textViews.matching(composer).firstMatch
+        XCTAssertTrue(view.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "the box answers the question")
     }
 
     @MainActor

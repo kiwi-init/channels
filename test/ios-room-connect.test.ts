@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import { openKept, openRows, packEnvelope, packKept, type CachedRow } from "@kiwi/core/cache-row.ts";
+import { Unreachable } from "@kiwi/core/client/errors.ts";
 import { received } from "@kiwi/core/client/history.ts";
+import { RelayError } from "@kiwi/core/client/relay-errors.ts";
 import { BASE_WIRE_VERSION } from "@kiwi/core/base-wire.ts";
 import { newChannelKey, seal } from "@kiwi/core/crypto.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
@@ -198,6 +200,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     };
   }
   const UNSURE = "doesn't know yet if you and ana have a conversation of your own, so nothing was sent";
+  const UNMADE = "The conversation with ana couldn't be started, so nothing was sent.";
   const toAna = (room: Room, re: number | null = null) => room.send("yes", re, [], "dm:ana~me");
 
   test("a line goes into the room, also when the room only just arrived", async () => {
@@ -241,7 +244,8 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
   test("when the room can't be made, nothing is sent and the phone says why", async () => {
     const change = (more: object) => seats.map((s) => (s.name === "ana" ? { ...s, ...more } : s));
     const cases: [Parameters<typeof phone>[0], string][] = [
-      [{ makeDm: () => Promise.reject(new Error("busy")) }, UNSURE],
+      [{ makeDm: () => Promise.reject(new RelayError(429, "too many messages, slow down")) }, `${UNMADE} (too many messages, slow down)`],
+      [{ makeDm: () => Promise.reject(new Unreachable({ cause: new Error("offline") })) }, `${UNMADE} (offline)`],
       [{ roster: () => change({ xpk: undefined }) }, "ana's app is too old"],
       [{ roster: () => change({ active: false }) }, "ana isn't in the channel any more"],
       [{ roster: () => [...seats, { ...seats[1], pk: "pk-other", active: false }] }, "More than one member here has been called ana"],
@@ -255,6 +259,25 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
       expect(sent).toEqual([]);
       room.stop();
     }
+  });
+
+  test("two rooms made at the same moment are one conversation: lines of both are shown, new ones go into the older room", async () => {
+    const { room, asked, sent, views, hears, tells } = await phone({ head: 5 });
+    const twin = said(3, "me", "", { kind: "event", ev: { op: "room.create", id: "dm000002", name: "", members, dm: true } });
+    hears(older, made, twin, said(4, "ana", "from the first", { room: "dm000001" }), said(5, "me", "from the second", { room: "dm000002" }));
+    tells({ _tag: "Synced", head: 5 });
+    room.open("dm:ana~me");
+    await wait(100);
+    const seen = views.at(-1)!;
+    expect(seen.messages.map((m) => [m.body, m.membersOnly])).toEqual([
+      ["can **you** come?", false],
+      ["from the first", true],
+      ["from the second", true],
+    ]);
+    expect(seen.places.map((p) => p.key).filter((key) => key !== "main")).toEqual(["dm:ana~me"]);
+    await toAna(room);
+    expect([asked, sent.map(([, o]) => o.room)]).toEqual([[], ["dm000001"]]);
+    room.stop();
   });
 
   test("while the channel still loads, or the connection is gone, nothing goes out open", async () => {

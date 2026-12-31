@@ -5437,6 +5437,34 @@
         }
       }
     },
+    "The conversation with %@ couldn't be started, so nothing was sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ との会話を開始できなかったため、何も送信していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@님과의 대화를 시작할 수 없어 아무것도 보내지 않았습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível iniciar a conversa com %@, então nada foi enviado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法开始与 %@ 的对话，所以什么都没有发送。"
+          }
+        }
+      }
+    },
     "The engine answered something this app can't read." : {
       "localizations" : {
         "ja" : {

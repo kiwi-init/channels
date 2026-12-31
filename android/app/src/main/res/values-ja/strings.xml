@@ -241,5 +241,6 @@
     <string name="two_left">%1$s はもうチャンネルにいないため、何も送信していません。</string>
     <string name="two_old">%1$s のアプリが古いため、何も送信していません。ダイレクトメッセージを送るには先に相手側の更新が必要です。</string>
     <string name="two_unclear">%1$s という名前のメンバーが複数いたため、何も送信していません。</string>
+    <string name="two_unmade">%1$s との会話を開始できなかったため、何も送信していません。</string>
     <string name="two_lists">このスマートフォンはあなたのデバイスの異なるリストを 2 つ見つけ、どちらが正しいか判断できません。「あなた」でサインアウトしてから、もう一度サインインしてください。</string>
 </resources>

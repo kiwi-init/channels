@@ -20,7 +20,8 @@ import { approveTask, sendBackTask, type TaskSend } from "@kiwi/channel/task-act
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
-import { dmPlan, type DmHold } from "@kiwi/app/dm-plan.ts";
+import { dmPlan } from "@kiwi/app/dm-plan.ts";
+import { downWhy } from "@kiwi/core/client/relay.ts";
 import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
@@ -52,14 +53,16 @@ const WAITS = {
   old: (who: string) => `${who}'s app is too old for direct messages like this and has to be updated first, so nothing was sent.`,
   other: (who: string) => `More than one member here has been called ${who}, so nothing was sent.`,
   unclear: (who: string) => `More than one member here has been called ${who}, so nothing was sent.`,
+  unmade: (who: string) => `The conversation with ${who} couldn't be started, so nothing was sent.`,
 };
 
 export class LaterError extends Error {
   constructor(
-    readonly waits: DmHold | "soon",
+    readonly waits: keyof typeof WAITS,
     readonly who: string,
+    readonly why = "",
   ) {
-    super(WAITS[waits](who));
+    super(why ? `${WAITS[waits](who)} (${why})` : WAITS[waits](who));
   }
 }
 
@@ -369,8 +372,8 @@ export class Room {
     return this.sendWoken(words, { kind: "msg", room, ...link, ...pictures });
   }
 
-  private notYet(name: string, waits: DmHold | "soon" = "soon"): LaterError {
-    return new LaterError(waits, this.state?.members.get(name)?.display ?? name);
+  private notYet(name: string, waits: keyof typeof WAITS = "soon", why?: string): LaterError {
+    return new LaterError(waits, this.state?.members.get(name)?.display ?? name, why);
   }
 
   private async madeFor(name: string): Promise<string | undefined> {
@@ -383,8 +386,9 @@ export class Room {
     try {
       return await this.keyring.call(this.code, "makeDm", plan.seat);
     } catch (e) {
-      this.hooks.log(`a room for two wasn't made: ${e instanceof Error ? e.message : String(e)}`);
-      throw this.notYet(name);
+      const why = downWhy(e);
+      this.hooks.log(`a room for two wasn't made: ${why}`);
+      throw this.notYet(name, "unmade", why);
     }
   }
 

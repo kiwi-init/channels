@@ -100,12 +100,19 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
 struct LaterView: Codable, Sendable {
     let waits: String
     let who: String
+    var why: String? = nil
 
     var words: String {
+        guard let why, !why.isEmpty else { return said }
+        return "\(said) (\(why))"
+    }
+
+    private var said: String {
         switch waits {
         case "left": spoken("\(who) isn't in the channel any more, so nothing was sent.")
         case "old": spoken("\(who)'s app is too old for direct messages like this and has to be updated first, so nothing was sent.")
         case "other", "unclear": spoken("More than one member here has been called \(who), so nothing was sent.")
+        case "unmade": spoken("The conversation with \(who) couldn't be started, so nothing was sent.")
         default: spoken("This phone doesn't know yet if you and \(who) have a conversation of your own, so nothing was sent. Try again in a moment.")
         }
     }

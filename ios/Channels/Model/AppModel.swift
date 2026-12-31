@@ -85,6 +85,11 @@ final class AppModel {
     var reasons: [String: Reason] = [:]
     let covers = Covers()
     var feeds: [String: Feed] = [:]
+    #if DEBUG
+        var demoSends = false
+    #else
+        let demoSends = false
+    #endif
     var pending: [String: [Pending]] = [:]
     var sentAs: [String: [Int: UUID]] = [:]
 
@@ -721,7 +726,7 @@ final class AppModel {
             phase = .ready
             #if DEBUG
                 if UserDefaults.standard.bool(forKey: "reviewMoves") { MovingReview.start(self, engine) }
-                if UserDefaults.standard.bool(forKey: "twoPeople") { TwoPeople.start(self) }
+                if UserDefaults.standard.bool(forKey: "twoPeople") { TwoPeople.start(self, engine) }
             #endif
         } catch {
             Trouble.note("open the sample channel", error)

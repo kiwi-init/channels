@@ -80,6 +80,12 @@ class DockTest {
     }
 
     @Test
+    fun anAnswerToAPersonWithoutARoomHasTheNotice() {
+        dock("dm:ana~jow", MemberView("ana", "Ana", "human"), answering = AskView(907, "ana", "At ten?", 0.0, "Question for you", place = "dm:ana~jow"))
+        compose.onNodeWithText(NOTICE).assertExists()
+    }
+
+    @Test
     fun theNoticeComesWhileAnAnswerIsTypedAndGoesWithIt() {
         val sent = mutableListOf<JsonObject>()
         val model = sample(RuntimeEnvironment.getApplication()) { request ->

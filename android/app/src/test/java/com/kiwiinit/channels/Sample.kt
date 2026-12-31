@@ -192,20 +192,22 @@ fun stepAsked(model: AppModel, waiting: Boolean, step: StepView = SIGN_STEP, ans
 
 const val TWO_PEOPLE = "dm:ana~jow"
 
-fun twoPeople(model: AppModel) {
-    val room = model.rooms.getValue(DEV)
+fun twoPeople(model: AppModel, room: Boolean = true) {
+    val dev = model.rooms.getValue(DEV)
     val start = System.currentTimeMillis() - 10 * MINUTE
     val question = MessageView(51, "ana", start + MINUTE, "msg", "Which day do we ship?", choices = listOf("Tuesday", "Thursday"), waiting = true)
-    val messages = listOf(
-        MessageView(50, "ana", start, "msg", "The release notes are ready."),
-        question,
+    val inside = if (!room) emptyList() else listOf(
         MessageView(52, "jow", start + 2 * MINUTE, "msg", "I'll read the notes first.", mine = true, membersOnly = true),
         MessageView(53, "ana", start + 3 * MINUTE, "msg", "Take your time.", membersOnly = true),
     )
-    model.rooms[DEV] = room.copy(
-        members = room.members + MemberView("ana", "Ana", "human", here = true),
-        places = room.places + PlaceView(TWO_PEOPLE, "dm", "Ana", with = listOf("ana", "jow"), lastSeq = 53, last = messages.last(), membersOnly = true),
-        asks = room.asks + AskView(question.seq, question.from, question.body, question.at, "Question for you", question.choices, place = TWO_PEOPLE, readByAll = true),
+    val messages = listOf(
+        MessageView(50, "ana", start, "msg", "The release notes are ready."),
+        question,
+    ) + inside
+    model.rooms[DEV] = dev.copy(
+        members = dev.members + MemberView("ana", "Ana", "human", here = true),
+        places = dev.places + PlaceView(TWO_PEOPLE, "dm", "Ana", with = listOf("ana", "jow"), lastSeq = messages.last().seq, last = messages.last(), membersOnly = room),
+        asks = dev.asks + AskView(question.seq, question.from, question.body, question.at, "Question for you", question.choices, place = TWO_PEOPLE, readByAll = room),
     )
     model.feeds["$DEV|$TWO_PEOPLE"] = Feed(messages, whole = true)
 }

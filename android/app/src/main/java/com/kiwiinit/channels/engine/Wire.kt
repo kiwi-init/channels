@@ -75,6 +75,7 @@ data class StepAnswer(val by: String, val outcome: StepOutcome? = null)
 data class LaterView(
     val waits: String,
     val who: String,
+    val why: String = "",
 )
 
 @Serializable

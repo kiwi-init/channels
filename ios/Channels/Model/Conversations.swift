@@ -249,7 +249,7 @@ extension AppModel {
     }
 
     private func deliver(_ item: Pending, _ spot: Spot) {
-        if demo {
+        if demo && !demoSends {
             if let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) { pending[spot.id]?[at].seq = -1 - at }
             return
         }

@@ -5,16 +5,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.kiwiinit.channels.engine.LaterException
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -50,7 +58,37 @@ class TwoPeopleTest {
         compose.onRoot().captureRoboImage("build/screens/two-people-answer.png")
     }
 
+    @Test
+    fun aRefusedFirstLineSaysWhyAndCanBeTriedAgain() {
+        val sent = mutableListOf<String>()
+        val model = sample(RuntimeEnvironment.getApplication()) { request ->
+            if (request.getValue("op").jsonPrimitive.content != "send") return@sample JsonNull
+            sent += request.getValue("body").jsonPrimitive.content
+            if (sent.size == 1) throw LaterException(WHY)
+            JsonPrimitive(954)
+        }
+        twoPeople(model, room = false)
+        compose.setContent {
+            ChannelsTheme {
+                Surface(Modifier.fillMaxSize()) { ConversationScreen(model, Spot(DEV, TWO_PEOPLE), back = {}) }
+            }
+        }
+        compose.onAllNodesWithText(NOTICE).assertCountEquals(0)
+        compose.onNode(hasSetTextAction()).performTextInput("Tuesday is fine")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(WHY).assertExists()
+        compose.onRoot().captureRoboImage("build/screens/two-people-refused.png")
+        compose.onNodeWithContentDescription("Not delivered").performClick()
+        compose.onNodeWithText("Try again").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(WHY).assertDoesNotExist()
+        compose.onNodeWithText("Tuesday is fine").assertExists()
+        assertEquals(listOf("Tuesday is fine", "Tuesday is fine"), sent)
+    }
+
     private companion object {
+        const val WHY = "Ana's app is too old for direct messages like this and has to be updated first, so nothing was sent."
         const val NOTICE = "Everyone in the channel can read this"
     }
 }
