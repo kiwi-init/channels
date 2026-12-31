@@ -474,14 +474,13 @@ fn present_in(gone: &OMap<String, i64>, m: Option<&Member>) -> bool {
 
 fn lead_of(
     members: &OMap<String, Member>,
-    seats: &[RosterMember],
+    lead_seats: &[RosterMember],
     lead: Option<&str>,
     signed: &HashSet<String>,
     gone: &OMap<String, i64>,
 ) -> Option<String> {
-    let signed_lead = seats
+    let signed_lead = lead_seats
         .iter()
-        .filter(|r| signed.contains(&r.name))
         .filter_map(|r| members.get(&r.name))
         .find(|m| {
             present_in(gone, Some(m)) && m.persona.as_ref().is_some_and(|p| p.role == Role::Lead)
@@ -609,7 +608,8 @@ pub struct Cursor {
     pub(crate) seen: HashSet<i64>,
     pub(crate) doubled: HashSet<i64>,
     pub(crate) stepped_asks: Vec<Arc<Message>>,
-    seats: Vec<RosterMember>,
+    seats_of: HashMap<String, Vec<RosterMember>>,
+    lead_seats: Vec<RosterMember>,
     step_key: String,
     listed: HashSet<String>,
 }
@@ -937,6 +937,15 @@ impl Cursor {
         for r in roster {
             record_of.insert(r.pk.clone(), r.clone());
         }
+        let lead_seats: Vec<RosterMember> = seats
+            .iter()
+            .filter(|r| signed.contains(&r.name))
+            .cloned()
+            .collect();
+        let mut seats_of: HashMap<String, Vec<RosterMember>> = HashMap::new();
+        for r in seats {
+            seats_of.entry(r.name.clone()).or_default().push(r);
+        }
         let mut c = Cursor {
             now,
             forward: HashSet::new(),
@@ -1034,7 +1043,8 @@ impl Cursor {
             seen: HashSet::new(),
             doubled: HashSet::new(),
             stepped_asks: Vec::new(),
-            seats,
+            seats_of,
+            lead_seats,
             step_key: String::new(),
             listed: HashSet::new(),
         };
@@ -1122,10 +1132,9 @@ impl Cursor {
             m.active = m.owner || !gone.contains_key(&m.pk);
         }
         if let Some(d) = c.duty.take() {
-            let pk = d
-                .pk
-                .clone()
-                .or_else(|| c.seat_here(&d.lead).map(|r| r.pk.clone()));
+            let pk =
+                d.pk.clone()
+                    .or_else(|| c.seat_here(&d.lead).map(|r| r.pk.clone()));
             c.duty = Some(Duty { pk, ..d });
         }
         c.end_duty();
@@ -1512,9 +1521,11 @@ impl Cursor {
 
     fn seat_here(&self, name: &str) -> Option<&RosterMember> {
         let here = || {
-            self.seats
-                .iter()
-                .filter(|r| r.name == name && self.present(r))
+            self.seats_of
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter(|r| self.present(r))
         };
         here().rfind(|r| self.heard(r)).or_else(|| here().next())
     }
@@ -1543,11 +1554,10 @@ impl Cursor {
     }
 
     pub(crate) fn home_lead(&self) -> Option<String> {
-        self.seats
+        self.lead_seats
             .iter()
             .find(|r| {
-                self.signed.contains(&r.name)
-                    && self.signed_leads(&r.pk, &r.name, r.persona.as_ref())
+                self.signed_leads(&r.pk, &r.name, r.persona.as_ref())
                     && self.seat_here(&r.name).is_some_and(|x| x.pk == r.pk)
             })
             .map(|r| r.name.clone())
@@ -3213,7 +3223,7 @@ impl Cursor {
         }
         let the_lead = lead_of(
             &v.members,
-            &self.seats,
+            &self.lead_seats,
             v.lead.as_deref(),
             &self.signed,
             &self.gone,

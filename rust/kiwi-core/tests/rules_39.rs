@@ -197,11 +197,23 @@ fn goes_on(name: &str) -> GoesOn {
     let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
     let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
     let base: FoldBase = serde_json::from_value(c["base"].clone()).unwrap();
-    let rest: Vec<Message> = messages.iter().filter(|m| m.seq > base.n).cloned().collect();
+    let rest: Vec<Message> = messages
+        .iter()
+        .filter(|m| m.seq > base.n)
+        .cloned()
+        .collect();
     let mut next = None;
     let mut keep = |b: FoldBase| next = Some(b);
     GoesOn {
-        on: fold_with_base(&rest, &roster, now, None, None, Some(&base), Some(&mut keep)),
+        on: fold_with_base(
+            &rest,
+            &roster,
+            now,
+            None,
+            None,
+            Some(&base),
+            Some(&mut keep),
+        ),
         whole: fold(&messages, &roster, now, None, None),
         next: next.unwrap(),
     }
