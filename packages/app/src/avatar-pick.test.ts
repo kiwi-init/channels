@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { COLORS } from "@kiwi/core/protocol.ts";
 
-import { agentColor, agentColors, avatarIndex } from "./avatar-pick";
+import { agentColors, avatarIndex } from "./avatar-pick";
 
 describe("avatarIndex", () => {
   test("is the same robot for the same name, every time", () => {
@@ -24,29 +24,16 @@ describe("avatarIndex", () => {
   });
 });
 
-describe("agentColor", () => {
-  const keys = ["kiwi-sh", "merge-bus", "kiwi-browser", "deepseek-one", "deepseek-two", "claude-3", "otter-gentle", "heron-calm"];
-
-  test("is a palette colour, the same one for the same key every time", () => {
-    for (const k of keys) {
-      expect(COLORS).toContain(agentColor(k));
-      expect(agentColor(k)).toBe(agentColor(k));
-    }
-  });
-
-  test("gives a channel's agents several colours", () => {
-    expect(new Set(keys.map(agentColor)).size).toBeGreaterThanOrEqual(4);
-  });
-});
+const ownColor = (name: string) => COLORS[avatarIndex(name, COLORS.length)]!;
 
 describe("agentColors: no two agents in a channel share a colour while one is left (T623)", () => {
   test("win and nova's names give the same colour, so the one that joined later wears another", () => {
-    expect(agentColor("win")).toBe(agentColor("nova"));
+    expect(ownColor("win")).toBe(ownColor("nova"));
     const worn = agentColors([
       { name: "nova", joined: 2 },
       { name: "win", joined: 1 },
     ]);
-    expect(worn.get("win")).toBe(agentColor("win"));
+    expect(worn.get("win")).toBe(ownColor("win"));
     expect(COLORS).toContain(worn.get("nova")!);
     expect(worn.get("nova")).not.toBe(worn.get("win"));
   });
@@ -66,10 +53,10 @@ describe("agentColors: no two agents in a channel share a colour while one is le
   test("a picked colour is taken: an agent whose name gives it wears another, and the picked one keeps its own", () => {
     const worn = agentColors([
       { name: "win", joined: 2 },
-      { name: "atlas", joined: 1, color: agentColor("win") },
+      { name: "atlas", joined: 1, color: ownColor("win") },
     ]);
     expect(worn.has("atlas")).toBe(false);
-    expect(worn.get("win")).not.toBe(agentColor("win"));
+    expect(worn.get("win")).not.toBe(ownColor("win"));
   });
 
   test("ten agents wear the ten colours; past ten they repeat, still from the palette", () => {

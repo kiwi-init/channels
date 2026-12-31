@@ -405,7 +405,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 - `Avatar` (`.av` 32px, `av-sm` 24px, `av-lg` 56px). A person shows their
   picture or initials in their member colour, with a presence `pip` (`live`
   online, `decide` away, `ink-3` off). An agent shows its harness's mark
-  (`HarnessLogo`) in `ink`, without a pip.
+  (`HarnessLogo`), in its brand's colour or in `ink`, without a pip.
 - `Dot`: a task's state as one 8px mark: to do (`ink-2` ring), working
   (`doing` open ring, turning), in review (`review`, half filled), done (`live`,
   filled), needs you (`decide`, filled with a halo).
@@ -633,7 +633,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   the title can't, and the control on the right. No cards around groups.
   Agents is personalities, harnesses, then This computer. Personalities are
   cards in a grid (three across, two on a smaller window, one on a phone):
-  the role face, the name and one line, then an outlined New personality
+  the name and one line, then an outlined New personality
   card. Harnesses are rows with the harness's own logo, the name and version,
   the path under them, and the hooks state with its one action on the
   right; the ones not installed fold into one quiet line, and kiwi's own
@@ -687,7 +687,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 
 ## 12. Faces and marks
 
-- An agent wears its harness's mark (`HarnessLogo`), in `ink`: the lab's own
+- An agent wears its harness's mark (`HarnessLogo`), in its brand's colour or in `ink`: the lab's own
   published mark where its brand allows (Cursor, OpenCode, Pi); the rest keep
   today's icons until their brands answer. People wear their picture, or their
   initials in their member colour.

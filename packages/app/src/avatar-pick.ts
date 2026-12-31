@@ -9,10 +9,6 @@ export function avatarIndex(key: string, count: number): number {
   return count > 0 ? (h >>> 0) % count : 0;
 }
 
-export function agentColor(key: string): Color {
-  return COLORS[avatarIndex(key, COLORS.length)]!;
-}
-
 type Wearer = { name: string; joined: number; color?: Color | null | undefined };
 
 export function agentColors(agents: readonly Wearer[]): Map<string, Color> {

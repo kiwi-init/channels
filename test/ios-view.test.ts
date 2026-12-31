@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import type { Event, Message, Step, StepReply } from "@kiwi/core/protocol.ts";
+import { COLORS, type Event, type Message, type Step, type StepReply } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
-import { agentColor } from "@kiwi/app/avatar-pick.ts";
+import { avatarIndex } from "@kiwi/app/avatar-pick.ts";
 
 import { roomsFor, roomView, type RoomInput } from "../ios/engine/view.ts";
 import type { RoomView } from "../ios/engine/wire.ts";
@@ -563,7 +563,7 @@ describe("an agent's colour on the phone (T623)", () => {
   test("an agent nobody picked a colour for wears the one its name gives, a picked one wins, a person has none", async () => {
     const log = await signedLog([ev("jow", { op: "color.set", member: "lead", color: "teal" })]);
     const color = (name: string) => view(log, "jow").members.find((m) => m.name === name)?.color;
-    expect(color("dev")).toBe(agentColor("dev"));
+    expect(color("dev")).toBe(COLORS[avatarIndex("dev", COLORS.length)]!);
     expect(color("lead")).toBe("teal");
     expect(color("jow")).toBeNull();
   });
@@ -576,7 +576,7 @@ describe("an agent's colour on the phone (T623)", () => {
     ];
     const members = roomView({ ...inputOf([], "jow"), state: fold([], pair, T0) }).members;
     const color = (name: string) => members.find((m) => m.name === name)?.color;
-    expect(color("win")).toBe(agentColor("win"));
+    expect(color("win")).toBe(COLORS[avatarIndex("win", COLORS.length)]!);
     expect(color("nova")).not.toBe(color("win"));
   });
 });
