@@ -62,7 +62,6 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
 }
 
 fn fake_claude(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("claude");
     let script = r#"#!/bin/sh
 while read -r line; do
@@ -79,8 +78,7 @@ while read -r line; do
   fi
 done
 "#;
-    std::fs::write(&bin, script.replace("DIR", &dir.to_string_lossy())).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::put_program(&bin, &script.replace("DIR", &dir.to_string_lossy()));
     bin
 }
 
@@ -115,7 +113,7 @@ while read -r line; do
   esac
 done
 "#;
-    std::fs::write(&bin, script.replace("DIR", &dir.to_string_lossy())).unwrap();
+    crate::test_program::put_program(&bin, &script.replace("DIR", &dir.to_string_lossy()));
     bin
 }
 

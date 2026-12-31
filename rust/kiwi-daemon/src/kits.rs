@@ -370,7 +370,6 @@ impl Talk {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const CODEX: &str = r#"
 while read -r line; do
@@ -409,8 +408,7 @@ done"#;
             let script = format!(
                 "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.2.3; exit 0; fi\necho run >> \"$0.runs\"\n{body}\n"
             );
-            std::fs::write(&bin, script).unwrap();
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::put_program(&bin, &script);
             bin
         }
 
@@ -560,8 +558,7 @@ done"#;
         let script = format!(
             "#!/bin/sh\necho \"$1\" >> \"$0.phases\"\n{seen}[ \"$1\" != --version ] || {{ echo 1.2.3; exit 0; }}\n{CODEX}\n"
         );
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&bin, &script);
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

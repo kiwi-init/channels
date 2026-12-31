@@ -6,14 +6,15 @@
 
 use kiwi_core::harness_inventory::Row;
 use kiwi_daemon::cmds::ops::{VERSION_LIMIT, inventory_in};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+
+#[path = "../src/test_program.rs"]
+mod test_program;
 
 fn script(dir: &Path, name: &str, body: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let p = dir.join(name);
-    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    test_program::put_program(&p, &format!("#!/bin/sh\n{body}\n"));
 }
 
 fn row<'a>(rows: &'a [Row], h: &str) -> &'a Row {

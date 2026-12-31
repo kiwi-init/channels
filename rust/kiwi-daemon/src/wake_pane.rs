@@ -985,15 +985,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn a_tmux_that_hangs_or_fails_says_nothing_about_the_pane() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         for (name, script) in [
             ("hangs", "exec sleep 60"),
             ("fails", "printf '\\t17\\n'; exit 1"),
         ] {
             let bin = dir.path().join(name);
-            std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&bin, PermissionsExt::from_mode(0o755)).unwrap();
+            crate::test_program::put_program(&bin, &format!("#!/bin/sh\n{script}\n"));
             let env = [("KIWI_TMUX".to_owned(), bin.to_string_lossy().into_owned())].into();
             assert_eq!(
                 type_in(&env, &agy_seat(), PROMPT).await,

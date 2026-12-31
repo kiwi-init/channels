@@ -8,6 +8,10 @@ use kiwi_daemon::cmds::tools::{
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+#[cfg(unix)]
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 fn write(path: &Path, v: &Value) {
     std::fs::write(path, serde_json::to_string_pretty(v).unwrap()).unwrap();
 }
@@ -183,13 +187,11 @@ fn hooks_are_ok_once_installed() {
 #[cfg(unix)]
 #[test]
 fn a_different_kiwi_on_path_is_reported_with_its_version() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let bins = home.path().join("bins");
     std::fs::create_dir_all(&bins).unwrap();
     let kiwi = bins.join("kiwi");
-    std::fs::write(&kiwi, "#!/bin/sh\necho 'kiwi 0.0.1'\n").unwrap();
-    std::fs::set_permissions(&kiwi, std::fs::Permissions::from_mode(0o755)).unwrap();
+    test_program::put_program(&kiwi, "#!/bin/sh\necho 'kiwi 0.0.1'\n");
     let env = env_of(&[
         ("HOME", home.path().to_str().unwrap()),
         ("PATH", bins.to_str().unwrap()),

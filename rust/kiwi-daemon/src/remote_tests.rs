@@ -288,13 +288,11 @@ async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_join_that_fails_soon_is_the_answer_to_the_start() {
-    use std::os::unix::fs::PermissionsExt;
     let w = world().await;
     let shared = &w.daemon.shared;
     set(shared, true).await.unwrap();
     let bin = w.home.path().join("claude");
-    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::put_program(&bin, "#!/bin/sh\nexit 0\n");
     let go = start_of(&w.args(), crate::store::now_ms(), None).unwrap();
     let gate = Gate {
         signer: w.person.pk.clone(),

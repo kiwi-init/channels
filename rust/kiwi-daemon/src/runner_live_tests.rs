@@ -307,7 +307,6 @@ impl Watcher {
 }
 
 fn fake_agent(dir: &Path, said: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("claude");
     let script = r#"#!/bin/sh
 while read -r line; do
@@ -328,8 +327,7 @@ done
     let script = script
         .replace("DIR", &dir.to_string_lossy())
         .replace("SAID", said);
-    std::fs::write(&bin, script).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::put_program(&bin, &script);
     std::fs::write(dir.join("bad"), "").unwrap();
     bin
 }
@@ -738,7 +736,7 @@ impl Scene {
 
     fn runs(&mut self, harness: &str, script: &str) {
         let script = script.replace("DIR", &self.work.path().to_string_lossy());
-        std::fs::write(self.ask.bin.as_ref().unwrap(), script).unwrap();
+        crate::test_program::put_program(self.ask.bin.as_ref().unwrap(), &script);
         self.ask.harness = harness.into();
     }
 
@@ -1114,7 +1112,7 @@ printf '%s\n' "$line" >> DIR/asked
 "#;
     let bin = s.ask.bin.clone().unwrap();
     let script = script.replace("DIR", &s.work.path().to_string_lossy());
-    std::fs::write(&bin, script).unwrap();
+    crate::test_program::put_program(&bin, &script);
     s.ask.harness = "pi".into();
     s.read_all().await;
     s.mark("dies");
