@@ -1,6 +1,7 @@
 import "~/i18n/en/shell-view"
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
+import "~/i18n/en/v2"
 import "~/styles/panes.css"
 import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import { Suspense, useCallback, useMemo, type ReactNode } from "react"
@@ -180,6 +181,7 @@ export function askCard(channel: Channel, a: Ask, actions: Actions, m: Maker): s
     return card([
       `### ${t("panes.page.asks", { name: `@${a.from}` })}`,
       inert(wordsRaw(a.text)),
+      a.openToAll ? t("v2.ask.open.to.all") : "",
       a.options.map((o) => `- ${m.act(wordsRaw(o), () => actions.answerQuestion(code, a.id, wordsRaw(o)))}`).join("\n"),
     ])
   if (a.kind === "join")

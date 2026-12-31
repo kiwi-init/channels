@@ -189,6 +189,7 @@ export default {
   "v2.channel.settings": "频道设置",
   "v2.side.show": "显示侧边栏",
   "v2.side.hide": "隐藏侧边栏",
+  "v2.ask.open.to.all": "频道里的每个人都能读到这里的内容",
   "v2.side.none": "还没有频道。",
   "v2.sched.title": "定时任务",
   "v2.sched.note": "编排者在你设定的时间自动运行的任务，适用于任何 harness。每次运行都像你提出的请求一样送达，结果会发到编排者的聊天中。",

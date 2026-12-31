@@ -20,7 +20,7 @@ import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
 import { sameSeats } from "~/live/board"
-import { dmDocOf, dmRoomWith } from "~/live/dm"
+import { aimAt, dmDocOf, dmRoomFor, dmRoomWith } from "~/live/dm"
 import type { Key } from "~/i18n/en"
 import { t, wordsVersion } from "~/i18n/i18n"
 import { pickFor, taskAreas, taskCandidates } from "@kiwi/core/routing.ts"
@@ -108,10 +108,9 @@ import type {
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
 import { asideIn, type AsideOf } from "~/live/aside"
-import type { Parts } from "~/live/asides-from"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
-import { asideKey, seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt, shownPart } from "@kiwi/app/threads.ts"
 
 type Seen = Readonly<Record<string, number>>
 
@@ -307,20 +306,14 @@ export function formerOf(state: ChannelState, me: string): Person[] {
 
 const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
 
-export function asideReadIn(messages: readonly Wire[], writer: AsideOf, seen: Seen, asidesFrom: number, together: number, here: Parts = {}): (m: Wire) => number | undefined {
-  const known = new Map<string, number>()
-  const readOf = (agent: string): number => {
-    const read = asideSeenAt(seen, agent, asidesFrom, together)
-    const part = here[agent]
-    if (!part || part.upTo <= read) return read
-    return messages.some((m) => m.seq > read && m.seq < part.from && writer(m) === agent) ? read : part.upTo
-  }
+export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, together: number, here?: ReadonlySet<number>): (m: Wire) => number | undefined {
   return (m) => {
     const agent = writer(m)
     if (agent === undefined) return undefined
-    const read = known.get(agent) ?? readOf(agent)
-    known.set(agent, read)
-    return read
+    const part = shownPart(seen, agent)
+    const read = asideSeenAt(seen, agent, asidesFrom, together)
+    const shown = part && part.from <= m.seq ? Math.max(read, part.upTo) : read
+    return here?.has(m.seq) ? Math.max(shown, m.seq) : shown
   }
 }
 
@@ -363,13 +356,14 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, here: Parts = {}): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, here?: ReadonlySet<number>): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
   const unread = new Map<string, number>()
   const marks = new Map<string, number>()
   const asides = new Map<string, number>()
+  const asideNews = new Set<string>()
   for (const m of messages) {
     const place = state.placeOf.get(m.seq)
     if (place?.kind !== "dm" || !place.with.includes(me) || ignored(state.trust.get(m.seq))) continue
@@ -387,15 +381,17 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
-  const readAt = asideOf && asideReadIn(messages, asideOf, seen, asidesFrom, together, here)
+  const readAt = asideOf && asideReadIn(asideOf, seen, asidesFrom, together, here)
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     const read = readAt?.(m)
     if (!other || read === undefined) continue
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
-    asides.set(other, read)
-    if (m.seq > read) unread.set(other, (unread.get(other) ?? 0) + 1)
+    if (!asideNews.has(other)) asides.set(other, Math.max(asides.get(other) ?? 0, read))
+    if (m.seq <= read) continue
+    asideNews.add(other)
+    unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue
@@ -1132,7 +1128,19 @@ function outsideRoom(state: ChannelState, m: Wire, me: string): boolean {
   return room ? !!room.members && !sentTo(room, me, state.members) : state.secret.has(id)
 }
 
-function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, replies: ReadonlyMap<number, readonly Wire[]>, me: string, ignore: (m: Wire) => boolean): Settled[] {
+function besideTheirRoom(state: ChannelState, me: string, asker: string, m: Wire): boolean {
+  const who = aimAt(state, asker)
+  return !!who?.person && dmRoomFor(state, me, who.pk) !== undefined && openToAll(state, roomOfMessage(state, m))
+}
+
+function settledOf(
+  state: ChannelState,
+  messages: readonly Wire[],
+  bySeq: ReadonlyMap<number, Wire>,
+  replies: ReadonlyMap<number, readonly Wire[]>,
+  me: string,
+  ignore: (m: Wire) => boolean
+): Settled[] {
   const out: Settled[] = []
   for (const m of messages) {
     if (m.esc || m.kind === "event" || ignore(m)) continue
@@ -1147,6 +1155,7 @@ function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, 
       at: m.ts,
       question: wrote(body.slice(0, Math.max(0, body.lastIndexOf("\n\n")))),
       answer: wrote(m.body),
+      ...(besideTheirRoom(state, me, handed.from, m) ? { openToAll: true as const } : {}),
       ...(overrule ? { overruled: { text: wrote(overrule.body), at: overrule.ts } } : {}),
     })
   }
@@ -1274,6 +1283,7 @@ export function asksOf(
       ...(m.handoff ? { handoff: { url: m.handoff.url, label: handoffLabel(m.handoff), expiresAt: m.handoff.expiresAt } } : {}),
       ...(task !== undefined ? { task } : {}),
       ...(idle ? { idle: true as const } : {}),
+      ...(besideTheirRoom(state, me, m.from, m) ? { openToAll: true as const } : {}),
       ...(askedOf ? { askedOf } : {}),
       ...(m.area && !m.handoff && !m.step ? { area: m.area } : {}),
       ...(via ? { via: via.from } : {}),
@@ -1321,7 +1331,7 @@ export function asksOf(
   const me_ = state.members.get(me)
   for (const t of reviewsFor(state.tasks.values(), me, !!me_ && isPerson(me_))) asks.push({ kind: "review", id: `review-${t.id}`, at: t.updatedAt, from: t.owner ?? t.createdBy, task: t.id })
   if (owner) asks.push(...quietAsks(state, now))
-  const settled = decides || owner ? settledOf(messages, bySeq, replies, me, hidden) : []
+  const settled = decides || owner ? settledOf(state, messages, bySeq, replies, me, hidden) : []
   return { asks, askOf, held, settled }
 }
 

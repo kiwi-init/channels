@@ -75,13 +75,21 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
     stillGoes()
     return stored
   }
-  if (room === null) return from.send(text, await whole(plain))
+  const insideOnly = async (into: string, sending: SendOptions): Promise<[string, SendOptions]> => {
+    if (re === undefined || re < 0) return [text, sending]
+    return (await import("~/live/where-is")).answering(from, into, re, text, sending)
+  }
+  if (room === null) {
+    const [words, goes] = plain.room !== undefined && from.state.rooms.get(plain.room)?.members ? await insideOnly(plain.room, plain) : ([text, plain] as const)
+    return from.send(words, await whole(goes))
+  }
   if (row.dmRoom !== room) {
     changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, ...(made ? { aim: made.aim } : {}), dmRoom: room } : p)))
     await onRecord(owner, id)
   }
-  const sending = await whole(inRoom(room, id, opts))
-  return toRoom(from, room, () => from.send(text, sending))
+  const [words, goes] = await insideOnly(room, inRoom(room, id, opts))
+  const sending = await whole(goes)
+  return toRoom(from, room, () => from.send(words, sending))
 }
 
 const told = new Set<string>()
