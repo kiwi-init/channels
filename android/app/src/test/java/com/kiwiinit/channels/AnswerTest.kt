@@ -26,6 +26,7 @@ import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Draft
+import com.kiwiinit.channels.model.Pending
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.Unsent
 import com.kiwiinit.channels.theme.ChannelsTheme
@@ -37,7 +38,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -82,32 +82,17 @@ class AnswerTest {
     private val sent = mutableListOf<JsonObject>()
 
     @Test
-    fun anAnswerWithAPhotoAnswersTheQuestionThenSendsThePhoto() {
+    fun aPhotoGoesOutInsideItsAnswer() {
         var answeringNow = true
         withPhoto { answeringNow = false }
         compose.onNode(hasSetTextAction()).performTextInput("this one")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.waitForIdle()
-        assertEquals(listOf("answer", "send"), sent.map { it.getValue("op").jsonPrimitive.content })
+        assertEquals(listOf("answer"), sent.map { it.getValue("op").jsonPrimitive.content })
         assertEquals("this one", sent[0].getValue("text").jsonPrimitive.content)
         assertEquals(ASK_SEQ.toString(), sent[0].getValue("seq").jsonPrimitive.content)
-        assertEquals("", sent[1].getValue("body").jsonPrimitive.content)
-        assertEquals(1, (sent[1].getValue("imgs") as JsonArray).size)
+        assertEquals(1, (sent[0].getValue("imgs") as JsonArray).size)
         assertFalse(answeringNow)
-    }
-
-    @Test
-    fun aPhotoBesideAnAnswerIsKeptBeforeTheAnswerGoesOut() {
-        val dir = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "beside-test")
-        val kept = mutableListOf<Int>()
-        val lines = Unsent(dir) { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
-        withPhoto(lines, { kept += dir.walk().count { it.isFile } }) {}
-        compose.onNode(hasSetTextAction()).performTextInput("this one")
-        compose.onNodeWithContentDescription("Send").performClick()
-        compose.waitForIdle()
-        assertEquals(listOf("answer", "send"), sent.map { it.getValue("op").jsonPrimitive.content })
-        assertEquals(listOf(1, 1), kept)
-        assertEquals(0, dir.walk().count { it.isFile })
     }
 
     @Test
@@ -117,23 +102,20 @@ class AnswerTest {
         compose.onAllNodesWithContentDescription("Attached photo").assertCountEquals(1)
         compose.onNodeWithText("Not sent: no connection").assertExists()
         assertEquals(listOf("answer"), left.sent())
-        assertEquals(0, left.files())
         assertEquals(0, left.model.pending[Spot(DEV).id].orEmpty().size)
     }
 
     @Test
-    fun anAnswerThatArrivesAfterTheScreenWasLeftSendsItsPhotoOnce() {
+    fun anAnswerThatArrivesAfterTheScreenWasLeftIsGoneFromTheBox() {
         val left = answeredWhileAway {}
         compose.onNode(hasSetTextAction()).assert(hasText(""))
         compose.onNodeWithContentDescription("Attached photo").assertDoesNotExist()
-        assertEquals(listOf("answer", "send"), left.sent())
-        assertEquals(0, left.files())
+        assertEquals(listOf("answer"), left.sent())
+        assertEquals(emptyList<Pending>(), left.model.pending[Spot(DEV).id].orEmpty())
     }
 
-    private inner class Left(val model: AppModel, private val dir: File) {
+    private inner class Left(val model: AppModel) {
         fun sent() = this@AnswerTest.sent.map { it.getValue("op").jsonPrimitive.content }
-
-        fun files() = dir.walk().count { it.isFile }
     }
 
     private fun answeredWhileAway(answers: () -> Unit): Left {
@@ -142,7 +124,6 @@ class AnswerTest {
         val gate = CompletableDeferred<Unit>()
         val model = sample(app, Unsent(dir) { SecretKeySpec(ByteArray(32) { 7 }, "AES") }) { request ->
             sent += request
-            if (request.getValue("op").jsonPrimitive.content == "send") return@sample JsonPrimitive(900)
             gate.await()
             answers()
             JsonNull
@@ -162,11 +143,10 @@ class AnswerTest {
                 }
             }
         }
-        val left = Left(model, dir)
+        val left = Left(model)
         compose.onNode(hasSetTextAction()).performTextInput("this one")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.waitForIdle()
-        assertEquals(1, left.files())
         open = false
         compose.waitForIdle()
         assertTrue(model.draft(spot).isEmpty)
@@ -187,11 +167,10 @@ class AnswerTest {
         assertEquals(0, sent.size)
     }
 
-    private fun withPhoto(unsent: Unsent = Unsent.onPhone(RuntimeEnvironment.getApplication()), asked: () -> Unit = {}, clearAnswer: () -> Unit) {
-        val model = sample(RuntimeEnvironment.getApplication(), unsent) { request ->
+    private fun withPhoto(clearAnswer: () -> Unit) {
+        val model = sample(RuntimeEnvironment.getApplication()) { request ->
             sent += request
-            asked()
-            if (request.getValue("op").jsonPrimitive.content == "send") JsonPrimitive(900) else JsonNull
+            JsonNull
         }
         model.claim("jow-key")
         val spot = Spot(DEV)

@@ -66,7 +66,6 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 sealed interface Phase {
@@ -451,15 +450,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 put("place", spot.place)
                 put("body", item.body)
                 put("re", item.re?.let { JsonPrimitive(it) } ?: JsonNull)
-                putJsonArray("imgs") {
-                    item.attached.forEachIndexed { i, a ->
-                        addJsonObject {
-                            put("name", "photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}")
-                            put("mime", a.mime)
-                            put("data", Base64.encodeToString(a.data, Base64.NO_WRAP))
-                        }
-                    }
-                }
+                put("imgs", outgoing(item.attached))
                 putJsonObject("line") {
                     put("id", item.id)
                     put("at", item.at)
@@ -468,6 +459,16 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
             },
         )
         return (value as? JsonPrimitive)?.intOrNull ?: 0
+    }
+
+    private fun outgoing(attached: List<Attached>) = buildJsonArray {
+        attached.forEachIndexed { i, a ->
+            addJsonObject {
+                put("name", "photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}")
+                put("mime", a.mime)
+                put("data", Base64.encodeToString(a.data, Base64.NO_WRAP))
+            }
+        }
     }
 
     suspend fun image(code: String, seq: Int, index: Int): ImageBitmap? {
@@ -503,26 +504,23 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         )
     }
 
-    fun answer(spot: Spot, seq: Int, given: Draft, re: Int?, saidOpen: Boolean): Deferred<Boolean> {
+    fun answer(spot: Spot, seq: Int, given: Draft, saidOpen: Boolean): Deferred<Boolean> {
         val account = unsent.owner
-        val beside = if (given.attached.isEmpty()) null else kept(spot, "", re, given.attached)
         return scope.async {
             try {
-                answer(spot.code, seq, given.text.trim(), saidOpen)
+                answer(spot.code, seq, given.text.trim(), saidOpen, given.attached)
             } catch (e: EngineException) {
                 if (unsent.owner == account) {
-                    if (beside != null) drop(beside, spot)
                     returned[spot.id] = Returned(given.before(returned[spot.id]?.draft ?: Draft()), e.message.orEmpty())
                     buzz.tryEmit(Buzz.Fail)
                 }
                 return@async false
             }
-            if (beside != null && unsent.owner == account) post(spot, beside)
             true
         }
     }
 
-    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean) {
+    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean, attached: List<Attached> = emptyList()) {
         ask(
             buildJsonObject {
                 put("op", "answer")
@@ -530,6 +528,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 put("seq", seq)
                 put("text", text)
                 put("saidOpen", saidOpen)
+                put("imgs", outgoing(attached))
             },
         )
     }

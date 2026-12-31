@@ -252,7 +252,7 @@ fun Dock(
         val from = spot
         val ask = asked
         if (sendingBack == null && ask != null) {
-            val out = model.answer(from, ask.seq, Draft(value.text, attached), replyTo?.seq, readByAll)
+            val out = model.answer(from, ask.seq, Draft(value.text, attached), readByAll)
             value = TextFieldValue("")
             attached = emptyList()
             scope.launch {

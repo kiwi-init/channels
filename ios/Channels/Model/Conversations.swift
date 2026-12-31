@@ -169,17 +169,18 @@ extension AppModel {
         answers = kept.mapValues { $0.filter { $0.ask != nil } }
     }
 
-    func answer(_ spot: Spot, _ ask: AskView, given: Draft, re: Int?, saidOpen: Bool) -> Task<Bool, Never> {
+    func answer(_ spot: Spot, _ ask: AskView, given: Draft, saidOpen: Bool) -> Task<Bool, Never> {
         let account = unsent.owner
         let before = answers[spot.id]?.first { $0.ask?.seq == ask.seq }
         let item = Pending(
-            id: before?.id ?? UUID(), body: given.text, re: re, at: before?.at ?? .now, to: rooms[spot.code]?.placeView(spot.place)?.to,
+            id: before?.id ?? UUID(), body: given.text, re: nil, at: before?.at ?? .now, to: rooms[spot.code]?.placeView(spot.place)?.to,
             attached: given.attached, ask: ask)
         answers[spot.id] = (answers[spot.id] ?? []).filter { $0.id != item.id } + [item]
         store(item, spot)
         return Task {
             do {
-                try await answer(spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen)
+                try await answer(
+                    spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen, attached: given.attached)
             } catch {
                 Trouble.note("send from the composer", error)
                 guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return false }
@@ -190,15 +191,7 @@ extension AppModel {
                 store(back, spot)
                 return false
             }
-            guard unsent.owner == account, answers[spot.id]?.contains(where: { $0.id == item.id }) == true else { return true }
-            answers[spot.id]?.removeAll { $0.id == item.id }
-            if item.attached.isEmpty {
-                unsent.drop(item.id, spot.code)
-            } else {
-                let beside = Pending(id: item.id, body: "", re: re, at: item.at, to: item.to, attached: item.attached)
-                store(beside, spot)
-                post(spot, beside)
-            }
+            if unsent.owner == account { throwAway(item, spot) }
             return true
         }
     }

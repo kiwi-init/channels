@@ -493,9 +493,8 @@ final class AppModel {
 
     @discardableResult
     func send(_ spot: Spot, _ item: Pending) async throws -> Int? {
-        let pictures = item.attached.enumerated().map { i, a in ["name": "photo-\(i + 1).jpg", "mime": "image/jpeg", "data": a.data.base64EncodedString()] }
         var ask: [String: Any] = [
-            "op": "send", "code": spot.code, "place": spot.place, "body": item.body, "imgs": pictures,
+            "op": "send", "code": spot.code, "place": spot.place, "body": item.body, "imgs": outgoing(item.attached),
             "line": ["id": item.id.uuidString, "at": (item.at.timeIntervalSince1970 * 1000).rounded(), "to": item.to?.asked ?? NSNull()] as [String: Any],
         ]
         ask["re"] = item.re ?? NSNull()
@@ -530,8 +529,12 @@ final class AppModel {
         try await engine.ask(["op": "react", "code": code, "seq": seq, "emoji": emoji ?? NSNull()])
     }
 
-    func answer(_ code: String, seq: Int, text: String, saidOpen: Bool) async throws {
-        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen])
+    private func outgoing(_ attached: [Attached]) -> [[String: String]] {
+        attached.enumerated().map { i, a in ["name": "photo-\(i + 1).jpg", "mime": "image/jpeg", "data": a.data.base64EncodedString()] }
+    }
+
+    func answer(_ code: String, seq: Int, text: String, saidOpen: Bool, attached: [Attached] = []) async throws {
+        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen, "imgs": outgoing(attached)])
     }
 
     func answerStep(_ code: String, seq: Int, outcome: StepOutcome, note: String) async throws {

@@ -554,11 +554,11 @@ export class Room {
     return img ? this.keyring.call(this.code, "image", img) : null;
   }
 
-  async answer(seq: number, text: string, saidOpen: boolean): Promise<number> {
+  async answer(seq: number, text: string, saidOpen: boolean, imgs: readonly Picture[] = []): Promise<number> {
     const ask = this.messages.find((m) => m.seq === seq);
     if (!ask) throw new Error("that question isn't here any more");
     const { to, re } = answerAddress(ask, (s) => this.messages.find((m) => m.seq === s));
-    return this.reply(text, { to, re, kind: "msg", pick: true }, { ask, saidOpen });
+    return this.reply(text, { to, re, kind: "msg", pick: true, ...(imgs.length ? { imgs: [...imgs] } : {}) }, { ask, saidOpen });
   }
 
   async answerStep(seq: number, reply: StepReply): Promise<number> {

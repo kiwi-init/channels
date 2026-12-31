@@ -436,7 +436,7 @@ struct Dock: View {
         answered = nil
         Haptic.tap()
         let again = refused
-        let out = model.answer(spot, ask, given: Draft(text: words, attached: photos), re: again?.re ?? replyTo?.seq, saidOpen: readByAll)
+        let out = model.answer(spot, ask, given: Draft(text: words, attached: photos), saidOpen: readByAll)
         if again == nil {
             clear(sent: text, spot)
             attached = []
