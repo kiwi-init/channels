@@ -21,6 +21,7 @@ use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Answer this group's paths; `None` for any other path.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
@@ -116,26 +117,9 @@ pub fn read_settings(path: &Path) -> Result<Settings, String> {
 /// Write the settings whole, 2-space JSON with a final newline, through a temp file renamed over
 /// the target (following a symlink to its real file, keeping its mode), as TS writeJson does.
 pub fn write_settings(path: &Path, s: &Settings) -> Result<(), String> {
-    let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if let Some(dir) = real.parent() {
-        std::fs::create_dir_all(dir).map_err(err)?;
-    }
     let mut text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
     text.push('\n');
-    let tmp = PathBuf::from(format!(
-        "{}.{}.kiwi-tmp",
-        real.display(),
-        std::process::id()
-    ));
-    std::fs::write(&tmp, text).map_err(err)?;
-    if let Ok(meta) = std::fs::metadata(&real) {
-        let _ = std::fs::set_permissions(&tmp, meta.permissions());
-    }
-    std::fs::rename(&tmp, &real).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        err(e)
-    })
+    write_text(path, &text)
 }
 
 /// Install this binary's hooks into the settings at `path` (TS installHooks).
@@ -716,10 +700,55 @@ fn set_harness_choice(home: &Path, choices: &[(&str, &str)]) -> Result<(), Strin
 }
 
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    write_whole(&behind_links(path), text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn behind_links(path: &Path) -> PathBuf {
+    let next = |link: &PathBuf| {
+        let to = std::fs::read_link(link).ok()?;
+        Some(link.parent()?.join(to))
+    };
+    std::iter::successors(Some(path.to_path_buf()), next)
+        .take(40)
+        .last()
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+fn write_whole(real: &Path, text: &str) -> std::io::Result<()> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = real.parent() {
+        std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    let rights = std::fs::metadata(real).ok().map(|m| m.permissions());
+    let mut tmp = real.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}-{}.kiwi-tmp",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = PathBuf::from(tmp);
+    let written = fill(&tmp, text, rights).and_then(|()| std::fs::rename(&tmp, real));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+fn fill(tmp: &Path, text: &str, rights: Option<std::fs::Permissions>) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    if rights.is_some() {
+        use std::os::unix::fs::OpenOptionsExt;
+        new.mode(0o600);
+    }
+    let mut file = new.open(tmp)?;
+    if let Some(rights) = rights {
+        let _ = file.set_permissions(rights);
+    }
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 fn remove_if_exists(path: &Path) -> Result<(), String> {
@@ -2321,5 +2350,91 @@ mod hooks_status_tests {
 
         d.shared.stop();
         d.wait().await;
+    }
+}
+
+#[cfg(test)]
+mod whole_file_tests {
+    use super::*;
+
+    fn kimi_in(home: &Path) -> (Map<String, Value>, PathBuf) {
+        let env = json!({ "HOME": home, "USERPROFILE": home });
+        let env = env.as_object().unwrap().clone();
+        let path = harness_path("kimi", &env).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        (env, path)
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_persons_kimi_settings_are_replaced_whole_while_kimi_reads_them() {
+        use std::io::Read;
+        let home = tempfile::tempdir().unwrap();
+        let (env, path) = kimi_in(home.path());
+        std::fs::write(&path, "theme = \"dark\"\n").unwrap();
+        let mut kimi = std::fs::File::open(&path).unwrap();
+        install_extra_at(home.path(), "kimi", &env, "/opt/kiwi").unwrap();
+        let mut read = String::new();
+        kimi.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "theme = \"dark\"\n");
+        let now = std::fs::read_to_string(&path).unwrap();
+        assert!(now.contains("theme = \"dark\"") && now.contains("/opt/kiwi"));
+        assert_eq!(names_in(path.parent().unwrap()), ["config.toml"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_kimi_config_keeps_its_link_and_its_rights() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let home = tempfile::tempdir().unwrap();
+        let (env, path) = kimi_in(home.path());
+        let dotfiles = home.path().join("dotfiles");
+        std::fs::create_dir(&dotfiles).unwrap();
+        let target = dotfiles.join("kimi.toml");
+        std::fs::write(&target, "theme = \"dark\"\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("kimi.toml", dotfiles.join("current")).unwrap();
+        symlink(dotfiles.join("current"), &path).unwrap();
+        install_extra_at(home.path(), "kimi", &env, "/opt/kiwi").unwrap();
+        assert_eq!(std::fs::read_link(&path).unwrap(), dotfiles.join("current"));
+        assert!(
+            std::fs::read_to_string(&target)
+                .unwrap()
+                .contains("/opt/kiwi")
+        );
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        assert_eq!(names_in(&dotfiles), ["current", "kimi.toml"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_that_is_not_there_yet_gets_its_file() {
+        let home = tempfile::tempdir().unwrap();
+        let (env, path) = kimi_in(home.path());
+        let target = home.path().join("later.toml");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        install_extra_at(home.path(), "kimi", &env, "/opt/kiwi").unwrap();
+        assert_eq!(std::fs::read_link(&path).unwrap(), target);
+        assert!(target.is_file());
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_the_file_and_nothing_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = dir.path().join("config.toml");
+        std::fs::create_dir(&taken).unwrap();
+        std::fs::write(taken.join("mine"), "kept").unwrap();
+        assert!(write_text(&taken, "new").is_err());
+        assert_eq!(names_in(dir.path()), ["config.toml"]);
+        assert_eq!(std::fs::read(taken.join("mine")).unwrap(), b"kept");
     }
 }
