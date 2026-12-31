@@ -65,6 +65,47 @@ fn for_admission(head: &str) -> bool {
         || line.starts_with("POST ") && of("/members")
 }
 
+#[cfg(unix)]
+impl FakeRelay {
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) fn remove(&self, name: &str) {
+        self.room.lock().unwrap().removed.insert(name.to_string());
+        let _ = self.kicked.send(name.to_string());
+    }
+
+    pub(crate) fn set_away(&self, away: bool) {
+        self.room.lock().unwrap().away = away;
+    }
+
+    pub(crate) fn joined_at(&self, name: &str, at: i64) {
+        self.room.lock().unwrap().joined.insert(name.into(), at);
+    }
+
+    pub(crate) fn admits_through(&self, url: &str) {
+        let at = url.strip_prefix("http://").unwrap().to_owned();
+        self.room.lock().unwrap().admits = Some(at);
+    }
+
+    pub(crate) fn opens_no_seat(&self, shut: bool) {
+        self.room.lock().unwrap().shut = shut;
+    }
+
+    pub(crate) fn holds_the_machine(&self, holds: bool) {
+        self.room.lock().unwrap().holds_machine = holds;
+    }
+
+    pub(crate) fn machine_is_held(&self) -> bool {
+        self.room.lock().unwrap().machine_held
+    }
+
+    pub(crate) fn asks(&self) -> usize {
+        self.room.lock().unwrap().asks
+    }
+}
+
 impl FakeRelay {
     pub(crate) async fn start(names: &[&str], first: &str) -> Arc<FakeRelay> {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -192,40 +233,6 @@ impl FakeRelay {
         .collect()
     }
 
-    pub(crate) fn url(&self) -> &str {
-        &self.url
-    }
-
-    pub(crate) fn remove(&self, name: &str) {
-        self.room.lock().unwrap().removed.insert(name.to_string());
-        let _ = self.kicked.send(name.to_string());
-    }
-
-    pub(crate) fn set_away(&self, away: bool) {
-        self.room.lock().unwrap().away = away;
-    }
-
-    pub(crate) fn joined_at(&self, name: &str, at: i64) {
-        self.room.lock().unwrap().joined.insert(name.into(), at);
-    }
-
-    pub(crate) fn admits_through(&self, url: &str) {
-        let at = url.strip_prefix("http://").unwrap().to_owned();
-        self.room.lock().unwrap().admits = Some(at);
-    }
-
-    pub(crate) fn opens_no_seat(&self, shut: bool) {
-        self.room.lock().unwrap().shut = shut;
-    }
-
-    pub(crate) fn holds_the_machine(&self, holds: bool) {
-        self.room.lock().unwrap().holds_machine = holds;
-    }
-
-    pub(crate) fn machine_is_held(&self) -> bool {
-        self.room.lock().unwrap().machine_held
-    }
-
     async fn is_held(&self, head: &str) -> bool {
         let path = head.split_whitespace().nth(1).unwrap_or_default();
         let Some(path) = path.strip_prefix(&format!("/v1/rooms/{ROOM}")) else {
@@ -248,10 +255,6 @@ impl FakeRelay {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         true
-    }
-
-    pub(crate) fn asks(&self) -> usize {
-        self.room.lock().unwrap().asks
     }
 
     fn messages(&self, head: &str) -> String {
