@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/shell-view"
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"

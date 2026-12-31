@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from "react"
 
-import { decodeJoinCode } from "@kiwi/core/crypto.ts"
+import { decodeJoinCode } from "@kiwi/core/join-code.ts"
 import type { PendingJoin } from "@kiwi/channel/store.ts"
 import { t } from "~/i18n/i18n"
 import { inviteOwner } from "~/live/invites"

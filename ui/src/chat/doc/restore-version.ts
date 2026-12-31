@@ -1,4 +1,4 @@
-import { fromB64url } from "@kiwi/core/crypto.ts"
+import { fromB64url } from "@kiwi/core/bytes.ts"
 import { restoreThread } from "@kiwi/core/doc/blocks.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { DocVersion } from "~/model"

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
-import { permissionReply } from "@kiwi/core/permission.ts";
+import { permissionReply } from "@kiwi/core/permission-answers.ts";
 import { fold } from "@kiwi/core/state.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { saveIdentity, updateConfig } from "../src/config.ts";

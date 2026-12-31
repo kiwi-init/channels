@@ -471,6 +471,14 @@ impl Closings {
                     mine.text.clear();
                     mine.tools = true;
                 }
+                AgentEvent::OwnTurn => {
+                    let mine = self.0.entry(agent.clone()).or_default();
+                    mine.text.clear();
+                    mine.tools = false;
+                    if let Some((channel, name)) = split(agent) {
+                        let _ = store.said_no_posts(channel, name);
+                    }
+                }
                 AgentEvent::TurnEnd {
                     ok, result, error, ..
                 } => {

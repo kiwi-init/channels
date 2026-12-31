@@ -1,4 +1,4 @@
-import { fromB64url } from "@kiwi/core/crypto.ts";
+import { fromB64url } from "@kiwi/core/bytes.ts";
 import type { PinCheck } from "@kiwi/core/pin.ts";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

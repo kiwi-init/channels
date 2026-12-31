@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/shell-view"
 import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 import "~/i18n/en/shell-later"
 

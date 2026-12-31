@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/modals"
 import "~/i18n/en/shell-later"
 import "~/styles/new-room.css"
 import "~/styles/rooms-page.css"

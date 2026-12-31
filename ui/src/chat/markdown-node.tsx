@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-later"
 import { createElement, useId, useState } from "react"
 import { blockRenderers } from "react-native-enriched-markdown/lib/module/web/renderers/BlockRenderers.js"
 import { inlineRenderers } from "react-native-enriched-markdown/lib/module/web/renderers/InlineRenderers.js"

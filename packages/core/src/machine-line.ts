@@ -1,4 +1,5 @@
-import { b64url, fromB64url, openWith, sealWith } from "./crypto.ts";
+import { openWith, sealWith } from "./crypto.ts";
+import { b64url, fromB64url } from "./bytes.ts";
 import { mailboxId } from "./mailbox.ts";
 
 export const LINE_FRAME_MAX = 256 * 1024;

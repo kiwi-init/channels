@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 
 import type { JoinRequest } from "@kiwi/core/membership.ts"
-import { pinned, type Pin } from "@kiwi/core/pin.ts"
+import type { Pin } from "@kiwi/core/pin.ts"
+import { pinned } from "@kiwi/core/persona-pin.ts"
 import { cleanPersonalities } from "@kiwi/core/personalities.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useSecrets } from "@kiwi/secrets/secrets.ts"

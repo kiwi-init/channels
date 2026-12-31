@@ -1,3 +1,6 @@
+import "~/i18n/en/shell-view"
+import "~/i18n/en/chat-view"
+import "~/i18n/en/kit-view"
 import "~/i18n/en/chat-later"
 import "~/i18n/en/v2"
 import "~/styles/v2.css"

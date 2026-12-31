@@ -1,5 +1,5 @@
 import { AUTH_SKEW_MS, verifyRequest } from "@kiwi/core/auth.ts";
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import type { FreshNotice } from "@kiwi/core/account.ts";
 import { addBranch, approvingDevice, continuesList, currentDevice, honouredList, readDeviceList, speaksForPerson, type Device, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { heldIn, standingsIn } from "@kiwi/core/device-standings.ts";

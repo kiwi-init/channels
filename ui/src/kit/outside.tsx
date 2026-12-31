@@ -1,3 +1,4 @@
+import "~/i18n/en/kit-view"
 import type { ComponentProps, MouseEvent } from "react"
 
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"

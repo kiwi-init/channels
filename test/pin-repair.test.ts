@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { b64url, decodeJoinCode, encodeJoinCode, fromB64url, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { inviteCheck } from "@kiwi/core/invite-check.ts";
 import { makePin, MAX_PIN, pinFits, type PinCheck } from "@kiwi/core/pin.ts";
