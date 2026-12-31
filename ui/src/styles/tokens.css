@@ -221,7 +221,6 @@
     );
   --press: 0.97;
   --side-ground: var(--ground);
-  --t-index: 2.75rem;
   --code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, var(--cjk), monospace;
   --ring: light-dark(rgb(20 20 19 / 0.1), rgb(250 249 245 / 0.08));
   --ring-2: light-dark(rgb(20 20 19 / 0.2), rgb(250 249 245 / 0.16));
@@ -256,6 +255,7 @@
   --t-body: 0.9375rem;
   --t-title: 1.0625rem;
   --t-display: 1.5rem;
+  --t-index: 2.75rem;
 
   --r-tick: 2px;
   --r-tag: 6px;

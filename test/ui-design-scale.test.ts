@@ -61,14 +61,31 @@ describe("the top bar's controls float", () => {
     return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
   };
 
-  test("every theme side sets the float fill and its shadow", () => {
-    const sides = [":root {", ':root[data-theme="light"] {', ':root:not([data-theme="dark"]) {'].map((head) => {
-      const at = tokens.indexOf(head);
-      return at < 0 ? "" : tokens.slice(at, tokens.indexOf("}", at));
+  const root = tokens.slice(tokens.indexOf(":root {"), tokens.indexOf("\n}", tokens.indexOf(":root {")));
+  const whole = (name: string): string => {
+    const value = new RegExp(`\\n  --${name}: ([^;]+);`).exec(root)?.[1] ?? "";
+    return value.replace(/var\(--([\w-]+)\)/g, (_, next: string) => whole(next));
+  };
+  const sides = (value: string): string[][] =>
+    [...value.matchAll(/light-dark\(/g)].map((pair) => {
+      const rest = value.slice(pair.index + pair[0].length);
+      const args = [""];
+      let depth = 0;
+      for (const c of rest) {
+        if (c === ")" && depth === 0) break;
+        if (c === "(") depth++;
+        if (c === ")") depth--;
+        if (c === "," && depth === 0) args.push("");
+        else args[args.length - 1] += c;
+      }
+      return args.map((arg) => arg.trim());
     });
-    for (const side of sides) {
-      expect(side).toContain("--float:");
-      expect(side).toContain("--shadow-float:");
+
+  test("the float fill and its shadow have a light and a dark side", () => {
+    for (const name of ["float", "shadow-float"]) {
+      const pairs = sides(whole(name));
+      expect([name, pairs.length > 0]).toEqual([name, true]);
+      for (const pair of pairs) expect([name, pair.length, pair.every(Boolean)]).toEqual([name, 2, true]);
     }
   });
 
