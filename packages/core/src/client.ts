@@ -600,7 +600,7 @@ export class Channel {
     const key = room?.key ?? (plain ? this.core.access.keys[String(epoch)] : undefined);
     const members = room?.meta?.members ?? plain?.[1].members;
     if (!key || !members) return null;
-    const { mergeMarks, noteId, openNote, sealNote } = await import("./note.ts");
+    const { mergeMarks, noteId, noteMarks, openNote, sameMarks, sealNote } = await import("./note.ts");
     const mine = new Set([...members.map((m) => m.pk), ...seats.filter((r) => r.active).map((r) => r.pk)]);
     const scope = plain ? `${this.roomId}/${plain[0]}` : this.roomId;
     const id = await noteId(scope, key);
@@ -619,9 +619,10 @@ export class Channel {
         if (opened) theirs = opened.marks;
       }
       const merged = mergeMarks(theirs, local);
-      const moved = Object.entries(merged).some(([k, v]) => (theirs[k] ?? -1) !== v);
-      if (!write || (had && !moved)) return merged;
-      const put = await run(this.fx.putNote(id, await sealNote(key, this.roomId, id, this.core.identity, merged), had?.version ?? null));
+      if (!write) return merged;
+      const kept = noteMarks(merged);
+      if (had && sameMarks(kept, theirs)) return merged;
+      const put = await run(this.fx.putNote(id, await sealNote(key, this.roomId, id, this.core.identity, kept), had?.version ?? null));
       if (!put.conflict) return merged;
     }
     return null;

@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { SendOptions } from "@kiwi/core/client.ts";
-import { chooseThread, type ChannelState, type Place } from "@kiwi/core/state.ts";
+import { chooseThread, MAIN, placeKey, type ChannelState, type Place } from "@kiwi/core/state.ts";
 import { dropWrite, writeLater } from "@kiwi/channel/write-behind.ts";
 
 export { MAIN, dmPlace, placeFromKey, placeKey, type Place } from "@kiwi/core/state.ts";
@@ -29,6 +29,7 @@ export function sendFrom(state: Pick<ChannelState, "tasks" | "lead" | "members">
 
 const seenKey = (room: string) => `mc.places-seen.${room}`;
 const SEEN_KEEP = 500;
+const MAIN_KEY = placeKey(MAIN);
 const seenCache = new Map<string, Record<string, number>>();
 const seenListeners = new Set<() => void>();
 
@@ -58,7 +59,7 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   for (const entries of [all.filter(([k]) => !ofAsides(k) && !ofShown(k)), all.filter(([k]) => ofAsides(k)), all.filter(([k]) => ofShown(k))])
     if (entries.length > SEEN_KEEP)
       for (const [k] of entries
-        .filter(([k]) => k !== READ_FLOOR)
+        .filter(([k]) => k !== READ_FLOOR && k !== MAIN_KEY)
         .sort((a, b) => a[1] - b[1])
         .slice(0, entries.length - SEEN_KEEP))
         delete next[k];

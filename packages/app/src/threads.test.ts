@@ -35,6 +35,12 @@ test("what's been seen where keeps the newest 500 places, dropping the ones seen
   expect(seen["task:600"]).toBe(600);
 });
 
+test("#general keeps its mark however many places were read after it", () => {
+  const room = "seen-general-room";
+  markSeenIn(room, { main: 1, ...Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`task:${i}`, 10 + i])) });
+  expect(seenIn(room).main).toBe(1);
+});
+
 test("reading an old chat of an agent sticks beside 499 newer marks, however often it's opened", () => {
   const room = "seen-aside-room";
   markSeenIn(room, Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`task:${i}`, 1000 + i])));
