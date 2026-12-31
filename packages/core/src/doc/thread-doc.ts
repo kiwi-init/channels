@@ -58,6 +58,13 @@ interface Signed {
 
 const REMOTE = Symbol("remote");
 const NO_KEY = Symbol("no key");
+const NOT_OPENED = Symbol("not opened");
+
+interface Unread {
+  from: number;
+  to: number;
+  tried: readonly string[];
+}
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const ad = (roomId: string, th: string) => `kiwi-doc\n${roomId}\n${th}`;
@@ -88,9 +95,12 @@ export class ThreadDoc {
   private chain: Promise<void> = Promise.resolve();
   private readonly waiters: (() => void)[] = [];
   private readonly wholeWaiters: (() => void)[] = [];
+  private readonly unreadableWaiters: (() => void)[] = [];
   private sealedWith: string | null = null;
   private stale = false;
-  private hole: { dseq: number; e: number | undefined } | null = null;
+  private readonly unread = new Map<number | undefined, Unread>();
+  private keyCheck: ReturnType<typeof setTimeout> | null = null;
+  private keyChecks = 0;
   private skipped: number | null = null;
   private readonly big = new Set<string>();
   private snapping: { id: string; covers: string[] } | null = null;
@@ -128,7 +138,7 @@ export class ThreadDoc {
 
   save(): DocSaved {
     const unsent = [...this.pending, ...this.inFlight.values()];
-    const head = Math.min(this.covered(), this.hole ? this.hole.dseq - 1 : this.head);
+    const head = Math.min(this.covered(), this.keyless() - 1, this.head);
     return { head, state: Y.encodeStateAsUpdate(this.doc), unsent: unsent.length ? Y.mergeUpdates(unsent) : null };
   }
 
@@ -140,12 +150,17 @@ export class ThreadDoc {
     return this.ready ? Promise.resolve() : new Promise((done) => this.waiters.push(done));
   }
 
-  get whole(): boolean {
-    return this.ready && !this.hole && this.head >= this.known;
+  get arrival(): "coming" | "unreadable" | "whole" {
+    if (!this.ready || this.head < this.known) return "coming";
+    return this.unread.size ? "unreadable" : "whole";
   }
 
   whenWhole(): Promise<void> {
-    return this.whole ? Promise.resolve() : new Promise((done) => this.wholeWaiters.push(done));
+    return this.arrival === "whole" ? Promise.resolve() : new Promise((done) => this.wholeWaiters.push(done));
+  }
+
+  whenUnreadable(): Promise<void> {
+    return this.arrival === "unreadable" ? Promise.resolve() : new Promise((done) => this.unreadableWaiters.push(done));
   }
 
   start(since = this.head): void {
@@ -162,12 +177,14 @@ export class ThreadDoc {
   receive(frame: DocIn): Promise<void> {
     return this.queue(async () => {
       await this.take(frame);
-      this.tellWhole();
+      this.tellArrival();
     });
   }
 
-  private tellWhole(): void {
-    if (this.whole) for (const done of this.wholeWaiters.splice(0)) done();
+  private tellArrival(): void {
+    const { arrival } = this;
+    if (arrival === "whole") for (const done of this.wholeWaiters.splice(0)) done();
+    if (arrival === "unreadable") for (const done of this.unreadableWaiters.splice(0)) done();
   }
 
   applyAwareness(update: Uint8Array): void {
@@ -186,8 +203,8 @@ export class ThreadDoc {
   }
 
   async version(env: { iv: string; ct: string; e?: number }): Promise<Uint8Array | null> {
-    const update = await this.open(env.iv, env.ct, env.e);
-    return update && update !== NO_KEY ? update : null;
+    const update = await this.open(env.iv, env.ct, await this.o.keys.opening(env.e));
+    return update instanceof Uint8Array ? update : null;
   }
 
   async compactNow(): Promise<boolean> {
@@ -209,6 +226,7 @@ export class ThreadDoc {
     if (this.timer) clearTimeout(this.timer);
     if (this.resub) clearTimeout(this.resub);
     if (this.refetch) clearTimeout(this.refetch);
+    if (this.keyCheck) clearTimeout(this.keyCheck);
     this.clearSnapRetry();
     this.doc.off("update", this.onUpdate);
     this.awareness.off("update", this.onAwareness);
@@ -250,18 +268,53 @@ export class ThreadDoc {
     }, this.o.retryMs ?? RETRY_MS);
   }
 
+  private keyless(): number {
+    return Math.min(...[...this.unread.values()].filter((u) => !u.tried.length).map((u) => u.from), Infinity);
+  }
+
+  private cannotOpen(dseq: number, e: number | undefined, tried: readonly string[]): void {
+    const had = this.unread.get(e);
+    this.unread.set(e, had ? { from: Math.min(had.from, dseq), to: Math.max(had.to, dseq), tried: had.tried } : { from: dseq, to: dseq, tried });
+    this.keyChecks = 0;
+    this.checkKeysLater();
+  }
+
+  private checkKeysLater(): void {
+    if (this.keyCheck || this.closed || !this.unread.size) return;
+    this.keyCheck = setTimeout(
+      () => {
+        this.keyCheck = null;
+        void this.queue(() => this.refill()).then(() => this.checkKeysLater());
+      },
+      (this.o.retryMs ?? RETRY_MS) * 2 ** Math.min(this.keyChecks++, MAX_BACKOFF_STEPS),
+    );
+  }
+
+  private coveredBySnapshot(upto: number): void {
+    for (const [e, u] of [...this.unread]) {
+      if (u.to <= upto) this.unread.delete(e);
+      else if (u.from <= upto) this.unread.set(e, { ...u, from: upto + 1 });
+    }
+    if (this.skipped !== null && this.skipped <= upto) this.skipped = null;
+  }
+
   private async refill(): Promise<void> {
-    const hole = this.hole;
-    if (!hole || this.closed || !(await this.o.keys.opening(hole.e)).length) return;
-    this.hole = null;
-    this.head = Math.min(this.head, hole.dseq - 1);
+    if (this.closed) return;
+    let from = Infinity;
+    for (const [e, u] of this.unread) if (u.from < from && (await this.o.keys.opening(e)).some((key) => !u.tried.includes(key))) from = u.from;
+    if (from === Infinity) return;
+    for (const [e, u] of [...this.unread]) {
+      if (u.from >= from) this.unread.delete(e);
+      else this.unread.set(e, { ...u, to: Math.min(u.to, from - 1) });
+    }
+    if (this.skipped !== null && this.skipped >= from) this.skipped = null;
+    this.head = Math.min(this.head, from - 1);
     this.seen.clear();
     this.ready = false;
     this.start(this.head);
   }
 
-  private async open(iv: string, ct: string, e: number | undefined): Promise<Uint8Array | null | typeof NO_KEY> {
-    const keys = await this.o.keys.opening(e);
+  private async open(iv: string, ct: string, keys: readonly string[]): Promise<Uint8Array | null | typeof NO_KEY | typeof NOT_OPENED> {
     if (!keys.length) return NO_KEY;
     let plain: Uint8Array<ArrayBuffer> | null = null;
     for (const [i, key] of keys.entries()) {
@@ -270,7 +323,7 @@ export class ThreadDoc {
       if (i > 0) this.stale = true;
       break;
     }
-    if (!plain) return null;
+    if (!plain) return NOT_OPENED;
     let body: unknown;
     try {
       body = JSON.parse(dec.decode(plain));
@@ -317,7 +370,7 @@ export class ThreadDoc {
   }
 
   private async compact(due = false): Promise<void> {
-    if (this.closed || !this.ready || this.hole || this.snapping) return;
+    if (this.closed || !this.ready || this.keyless() < Infinity || this.snapping) return;
     if (!due && this.snapRetry) return;
     const upto = Math.min(this.head, this.covered());
     if (upto <= 0) return;
@@ -426,7 +479,7 @@ export class ThreadDoc {
       this.known = Math.max(this.known, f.head);
       this.saw(0);
       this.subFails = 0;
-      this.tellWhole();
+      this.tellArrival();
       for (const done of this.waiters.splice(0)) done();
       if (this.resend) {
         this.resend = false;
@@ -436,18 +489,18 @@ export class ThreadDoc {
       return;
     }
     if (!f.snap && (f.dseq <= this.head || this.seen.has(f.dseq))) return;
-    const update = await this.open(f.iv, f.ct, f.e);
+    const keys = await this.o.keys.opening(f.e);
+    const update = await this.open(f.iv, f.ct, keys);
     if (f.snap) this.saw(0, f.dseq);
     else this.saw(f.dseq);
-    if (update === NO_KEY) {
-      if (!this.hole || f.dseq < this.hole.dseq) this.hole = { dseq: f.dseq, e: f.e };
-      return;
-    }
-    if (!update) {
+    if (update === NO_KEY || update === NOT_OPENED) this.cannotOpen(f.dseq, f.e, keys);
+    if (update === NO_KEY) return;
+    if (!update || update === NOT_OPENED) {
       if (this.skipped === null || f.dseq < this.skipped) this.skipped = f.dseq;
     } else {
       for (const [id, mine] of this.inFlight) if (!f.snap && sameBytes(mine, update)) this.landed(id, f.dseq);
       Y.applyUpdate(this.doc, update, REMOTE);
+      if (f.snap) this.coveredBySnapshot(f.dseq);
     }
     await this.refill();
   }

@@ -17,6 +17,7 @@ export interface WriterGate {
 
 export interface Arrival {
   whole: Promise<void>;
+  unreadable: Promise<void>;
   patienceMs: number;
 }
 
@@ -35,9 +36,14 @@ export function pipeDoc(doc: Y.Doc, awareness: Awareness, on: (out: PipeOut) => 
   doc.on("update", onUpdate);
   awareness.on("update", onAware);
   let whole = false;
+  let unreadable = false;
   void (arrival?.whole ?? synced).then(() => {
     whole = true;
     if (ready && !closed) on({ _tag: "Synced" });
+  });
+  void arrival?.unreadable.then(() => {
+    unreadable = true;
+    if (ready && !closed && !whole) on({ _tag: "Unreadable" });
   });
   const opened = arrival ? Promise.race([synced, new Promise<void>((done) => setTimeout(done, arrival.patienceMs))]) : synced;
   void opened.then(() => {
@@ -47,6 +53,7 @@ export function pipeDoc(doc: Y.Doc, awareness: Awareness, on: (out: PipeOut) => 
     const ids = others([...awareness.getStates().keys()]);
     if (ids.length) on({ _tag: "Aware", u: b64url(encodeAwarenessUpdate(awareness, ids)) });
     on(whole ? { _tag: "Ready" } : { _tag: "Ready", waiting: true });
+    if (unreadable && !whole) on({ _tag: "Unreadable" });
   });
   const close = (): void => {
     if (closed) return;

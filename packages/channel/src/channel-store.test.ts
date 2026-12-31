@@ -671,6 +671,25 @@ describe("the sealed keep", () => {
     close();
   }, 10_000);
 
+  test("while a document isn't whole the saved lines are only added to: nothing is replaced or removed", async () => {
+    const r = relay(0);
+    const { store, close } = await opened(r);
+    const saved = said(doc("one", "two"));
+    store.keepDocLines("room:general", saved);
+    store.keepDocLines(
+      "room:general",
+      [
+        { ...saved[0]!, text: "half" },
+        { id: "late", author: "atlas", at: saved[1]!.at + 1, text: "three" },
+      ],
+      "add",
+    );
+    store.keepDocLines("room:general", [], "add");
+    await sleep(3_300);
+    expect(r.kept.flatMap((k) => (k.state as { docLines: Record<string, { text: string }[]> }).docLines["room:general"]!.map((l) => l.text))).toEqual([...saved.map((l) => l.text), "three"]);
+    close();
+  }, 10_000);
+
   test("closing before the delay seals nothing", async () => {
     const r = relay(0);
     const { close } = await opened(r);

@@ -271,6 +271,7 @@ describe("restoring an older version needs the whole document", () => {
     const t = track(restore.start(o))
     await flush()
     o.emit({ _tag: "Ready", waiting: true })
+    o.emit({ _tag: "Unreadable" })
     jest.advanceTimersByTime(WAIT - 1)
     await flush()
     expect(t.state).toBe("pending")

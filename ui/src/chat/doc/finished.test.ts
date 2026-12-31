@@ -57,6 +57,13 @@ describe("saved lines stand in for a document that has not arrived", () => {
     expect(feed.lines).toEqual(saved.filter((l) => l.id === "a"))
   })
 
+  test("everything arrived but a part can't be read: the document's words win where it knows the line, a saved line it never had stays", () => {
+    const now = [line("a", "atlas", T, { sent: true, text: "a, edited elsewhere" })]
+    const own = docFeed(now, new Map(), new Set(), T)
+    const feed = withSaved(own, saved, new Set(), new Set(["a"]), new Set())
+    expect(feed.lines.map((l) => l.text)).toEqual(["a, edited elsewhere", "b", "c"])
+  })
+
   test("a line that was in the document and was taken out stays out", () => {
     const own = docFeed([], new Map(), new Set(), T)
     expect(withSaved(own, saved, new Set(), new Set(["a"]), new Set()).lines.map((l) => l.id)).not.toContain("a")
