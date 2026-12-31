@@ -1,8 +1,15 @@
 package com.kiwiinit.channels
 
+import android.net.Uri
+import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -20,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.app.ActivityOptionsCompat
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kiwiinit.channels.engine.AskView
@@ -27,15 +36,22 @@ import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Attached
+import com.kiwiinit.channels.model.Buzz
 import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Feed
+import com.kiwiinit.channels.model.Pending
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.Unsent
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
 import java.io.File
+import java.time.Duration
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -50,6 +66,7 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -69,12 +86,22 @@ class RefusedAnswerTest {
     private var relay: suspend () -> Unit = { throw EngineException("no connection") }
     private var shown by mutableStateOf<AppModel?>(null)
 
+    private val gallery = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                dispatchResult(requestCode, listOf(Uri.parse("content://photos/late")))
+            }
+        }
+    }
+
     @Before
     fun show() {
         compose.setContent {
             ChannelsTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    shown?.let { ConversationScreen(it, spot, back = {}) }
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides gallery) {
+                    Surface(Modifier.fillMaxSize()) {
+                        shown?.let { ConversationScreen(it, spot, back = {}) }
+                    }
                 }
             }
         }
@@ -236,6 +263,202 @@ class RefusedAnswerTest {
         nothingIsKept()
     }
 
+    @Test
+    fun aRefusedAnswerThatIsThrownAwayIsGone() {
+        start(photo)
+        answer(FIRST, "this one")
+        throwAway()
+        isOpen("Which day do we ship?", 0)
+        boxHas("")
+        pictures(0)
+        nothingIsKept()
+        close()
+        nothingIsKept()
+    }
+
+    @Test
+    fun aRetryThatFailsAfterItsAnswerTurnedUpCountsAsSent() {
+        val gate = CompletableDeferred<Unit>()
+        val model = uncertain()
+        val felt = mutableListOf<Buzz>()
+        val ear = CoroutineScope(Dispatchers.Unconfined)
+        ear.launch { model.buzz.collect { felt += it } }
+        relay = { refuseAfter(gate) }
+        send()
+        turnsUp(model, settles = false)
+        assertEquals(1, model.answers[spot.id].orEmpty().size)
+        finish(gate)
+        ear.cancel()
+        assertEquals(emptyList<Buzz>(), felt)
+        compose.onNodeWithText(REFUSED).assertDoesNotExist()
+        isOpen("Which day do we ship?", 0)
+        boxHas("my own line")
+        nothingIsKept()
+    }
+
+    @Test
+    fun aRetryShowsItsOwnAnswerAndTakesNoChanges() {
+        val gate = CompletableDeferred<Unit>()
+        relay = { CompletableDeferred<Unit>().await() }
+        start(photo)
+        answer(FIRST, "this one")
+        close()
+        val model = start(Draft("my own line"))
+        relay = { refuseAfter(gate) }
+        send()
+        compose.onNodeWithText("this one").assertExists()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        pictures(1)
+        compose.onNodeWithContentDescription("Remove").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Add photos").assertIsNotEnabled()
+        finish(gate)
+        holdsTheAnswer()
+        compose.onNodeWithText(REFUSED).assertExists()
+        relay = {}
+        send()
+        boxHas("my own line")
+        pictures(0)
+        close()
+        assertEquals("my own line", model.draft(spot).text)
+        assertEquals(0, model.draft(spot).attached.size)
+    }
+
+    @Test
+    fun aPictureTakenOutIsSavedAtOnceAndWordsAfterAPause() {
+        start(photo)
+        answer(FIRST, "this one")
+        compose.onNodeWithContentDescription("Remove").performClick()
+        compose.waitForIdle()
+        assertEquals(0, onDisk().attached.size)
+        assertEquals("this one", onDisk().body)
+        write("the other one")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+        assertEquals("the other one", onDisk().body)
+        assertEquals("no connection", onDisk().why)
+    }
+
+    @Test
+    fun aPictureThatIsReadyAfterItsAnswerWasThrownAwayGoesNowhere() {
+        val model = start()
+        answer(FIRST, "this one")
+        val ready = pick(model)
+        throwAway()
+        ready.complete(late())
+        compose.waitForIdle()
+        boxHas("")
+        noPictureAnywhere(model)
+        nothingIsKept()
+    }
+
+    @Test
+    fun aPictureThatIsReadyAfterItsAnswerTurnedUpGoesNowhere() {
+        val model = uncertain()
+        val ready = pick(model)
+        turnsUp(model)
+        ready.complete(late())
+        compose.waitForIdle()
+        boxHas("my own line")
+        noPictureAnywhere(model)
+        assertEquals("my own line", model.draft(spot).text)
+    }
+
+    @Test
+    fun aPictureThatIsReadyDuringARetryWaitsForItsAnswer() {
+        val gate = CompletableDeferred<Unit>()
+        val model = start()
+        answer(FIRST, "this one")
+        val ready = pick(model)
+        relay = { refuseAfter(gate) }
+        send()
+        ready.complete(late())
+        compose.waitForIdle()
+        pictures(0)
+        finish(gate)
+        holdsTheAnswer()
+        assertEquals(1, onDisk().attached.size)
+        noPictureAnywhere(model)
+    }
+
+    @Test
+    fun aPictureThatIsReadyInAnotherConversationGoesToTheAnswerItWasPickedFor() {
+        val model = start()
+        answer(FIRST, "this one")
+        val ready = pick(model)
+        toGeneral()
+        ready.complete(late())
+        compose.waitForIdle()
+        pictures(0)
+        assertEquals(1, onDisk().attached.size)
+        noPictureAnywhere(model)
+        show(model)
+        holdsTheAnswer()
+    }
+
+    @Test
+    fun aPictureThatIsReadyInAnotherConversationDoesNotLandThere() {
+        val model = start()
+        val ready = pick(model)
+        toGeneral()
+        ready.complete(late())
+        compose.waitForIdle()
+        noPictureAnywhere(model)
+    }
+
+    @Test
+    fun aPictureLandsInTheConversationItWasPickedFor() {
+        val model = start()
+        val ready = pick(model)
+        ready.complete(late())
+        compose.waitForIdle()
+        pictures(1)
+        close()
+        assertEquals(1, model.draft(spot).attached.size)
+    }
+
+    private suspend fun refuseAfter(gate: CompletableDeferred<Unit>) {
+        gate.await()
+        throw EngineException("no connection")
+    }
+
+    private fun finish(gate: CompletableDeferred<Unit>) {
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+    }
+
+    private fun throwAway() {
+        compose.onNodeWithContentDescription("Cancel").performClick()
+        compose.waitForIdle()
+    }
+
+    private fun toGeneral() {
+        compose.onNodeWithContentDescription("Open # general").performClick()
+        compose.waitForIdle()
+    }
+
+    private fun late() = Attached("p2", ImageBitmap(4, 4), ByteArray(9), "image/jpeg")
+
+    private fun pick(model: AppModel): CompletableDeferred<Attached> {
+        val ready = CompletableDeferred<Attached>()
+        model.prepare = { ready.await() }
+        compose.onNodeWithContentDescription("Add photos").performClick()
+        compose.waitForIdle()
+        return ready
+    }
+
+    private fun noPictureAnywhere(model: AppModel) {
+        close()
+        assertEquals(0, model.draft(spot).attached.size)
+        assertEquals(0, model.draft(Spot(DEV)).attached.size)
+    }
+
+    private fun onDisk(): Pending = store().claim("jow-key")!!.getValue(spot.id).single()
+
+    private fun store() = Unsent(dir) { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
+
+    private fun pictures(count: Int) {
+        compose.onAllNodesWithContentDescription("Attached photo").assertCountEquals(count)
+    }
+
     private val photo get() = Draft(attached = listOf(Attached("p1", ImageBitmap(4, 4), ByteArray(8), "image/jpeg")))
 
     private fun uncertain(): AppModel {
@@ -246,18 +469,18 @@ class RefusedAnswerTest {
         return start(Draft("my own line"), second = true)
     }
 
-    private fun turnsUp(model: AppModel) {
+    private fun turnsUp(model: AppModel, settles: Boolean = true) {
         compose.runOnIdle {
             val feed = model.feeds.getValue(spot.id)
             val mine = MessageView(60, "jow", System.currentTimeMillis().toDouble(), "msg", "this one", mine = true, line = lineOf(0))
             model.feeds[spot.id] = Feed(feed.messages + mine, whole = true)
-            model.settle(DEV)
+            if (settles) model.settle(DEV)
         }
         compose.waitForIdle()
     }
 
     private fun start(draft: Draft = Draft(), second: Boolean = false): AppModel {
-        val model = sample(app, Unsent(dir) { SecretKeySpec(ByteArray(32) { 7 }, "AES") }) { request ->
+        val model = sample(app, store()) { request ->
             if (request.getValue("op").jsonPrimitive.content == "answer") {
                 sent += request
                 relay()
@@ -319,7 +542,7 @@ class RefusedAnswerTest {
 
     private fun holdsTheAnswer() {
         boxHas("this one")
-        compose.onAllNodesWithContentDescription("Attached photo").assertCountEquals(1)
+        pictures(1)
         isOpen("Which day do we ship?", 1)
     }
 

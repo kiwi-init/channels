@@ -1,11 +1,6 @@
 package com.kiwiinit.channels.ui
 
 import androidx.compose.ui.text.style.TextOverflow
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,11 +45,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,9 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
@@ -87,12 +85,7 @@ import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Buzz
-import com.kiwiinit.channels.model.JPEG_FLOOR
-import com.kiwiinit.channels.model.MAX_IMAGE_BYTES
-import com.kiwiinit.channels.model.WEBP_FLOOR
-import com.kiwiinit.channels.model.capped
 import com.kiwiinit.channels.model.dmWith
-import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Reason
@@ -102,43 +95,23 @@ import com.kiwiinit.channels.model.reasonKey
 import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.stillLoading
 import com.kiwiinit.channels.model.taskLabel
+import com.kiwiinit.channels.engine.wire
 import com.kiwiinit.channels.theme.Tone
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.util.UUID
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import androidx.compose.ui.res.stringResource
 import com.kiwiinit.channels.R
 
-private const val PREVIEW_SIDE = 512
-
-private suspend fun shrink(context: Context, uri: Uri): Attached? =
-    withContext(Dispatchers.IO) {
-        try {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            val full = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                val (w, h) = capped(info.size.width, info.size.height)
-                decoder.setTargetSize(w, h)
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-            val webp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-            val format = if (webp) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.JPEG
-            var drawn = full
-            val fit = fitImage(full.width, full.height, MAX_IMAGE_BYTES, if (webp) WEBP_FLOOR else JPEG_FLOOR) { w, h, quality ->
-                if (drawn.width != w || drawn.height != h) drawn = Bitmap.createScaledBitmap(full, w, h, true)
-                val out = ByteArrayOutputStream()
-                if (drawn.compress(format, quality, out)) out.toByteArray() else null
-            } ?: return@withContext null
-            val thumb = PREVIEW_SIDE.toFloat() / maxOf(drawn.width, drawn.height)
-            val preview = if (thumb < 1f) Bitmap.createScaledBitmap(drawn, maxOf(1, (drawn.width * thumb).toInt()), maxOf(1, (drawn.height * thumb).toInt()), true) else drawn
-            Attached(UUID.randomUUID().toString(), preview.asImageBitmap(), fit.bytes, if (webp) "image/webp" else "image/jpeg")
-        } catch (e: IOException) {
-            // A file the decoder can't read isn't attached; the others still are.
-            null
-        }
+@Serializable
+private data class Picking(val place: String, val seq: Int?, val row: String?) {
+    companion object {
+        val saver: Saver<Picking?, String> = Saver(
+            save = { it?.let { from -> wire.encodeToString(serializer(), from) } },
+            restore = { wire.decodeFromString(serializer(), it) },
+        )
     }
+}
 
 private val mentioning = Regex("""(?:^|\s)@([^\s@]*)$""")
 
@@ -157,11 +130,13 @@ fun Dock(
 ) {
     val tone = Tone.current
     val view = LocalView.current
-    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     var value by remember { mutableStateOf(TextFieldValue("")) }
-    var attached by remember { mutableStateOf<List<Attached>>(emptyList()) }
+    val box = remember(spot) { mutableStateOf<List<Attached>>(emptyList()) }
+    var attached by box
+    var picking by rememberSaveable(stateSaver = Picking.saver) { mutableStateOf<Picking?>(null) }
+    val asking by rememberUpdatedState(answering?.seq)
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var heldFor by remember(spot) { mutableStateOf<Int?>(null) }
@@ -171,19 +146,21 @@ fun Dock(
     var reasoning by remember(spot, sendingBack?.task) { mutableStateOf(TextFieldValue("")) }
     val given = if (sendingBack == null && answering != null) model.answers[spot.id].orEmpty().find { it.answer?.ask?.seq == answering.seq } else null
     val refused = given?.takeIf { it.failed }
+    val locked = given?.failed == false
     val another = model.refused(spot).firstOrNull { it.id != given?.id }?.answer?.ask
-    var rewording by remember(spot, refused?.id) { mutableStateOf(TextFieldValue("")) }
+    var rewording by remember(spot, given?.id) { mutableStateOf(TextFieldValue("")) }
     val typed = when {
         sendingBack != null -> reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
-        refused != null -> rewording.takeIf { it.text == refused.body } ?: TextFieldValue(refused.body, TextRange(refused.body.length))
+        given != null -> rewording.takeIf { it.text == given.body } ?: TextFieldValue(given.body, TextRange(given.body.length))
         else -> value
     }
-    val photos = refused?.attached ?: attached
+    val photos = given?.attached ?: attached
 
     fun type(now: TextFieldValue) {
-        if (sendingBack == null && refused != null) {
+        if (given != null) {
+            if (locked) return
             rewording = now
-            model.rewrite(refused, spot) { it.copy(body = now.text) }
+            model.rewrite(given, spot) { it.copy(body = now.text) }
             return
         }
         if (sendingBack == null) {
@@ -195,9 +172,25 @@ fun Dock(
         if (now.text.isEmpty()) model.reasons.remove(key) else model.reasons[key] = Reason(now.text, sendingBack.on)
     }
 
-    fun changePhotos(change: (List<Attached>) -> List<Attached>) {
-        val moved = refused != null && model.rewrite(refused, spot) { it.copy(attached = change(it.attached)) }
-        if (!moved) attached = change(attached)
+    fun takeOut(photo: Attached) {
+        if (given == null) attached = attached.filter { it.id != photo.id } else model.rewrite(given, spot) { it.copy(attached = it.attached.filter { a -> a.id != photo.id }) }
+    }
+
+    suspend fun land(photo: Attached, from: Picking, at: Spot, into: MutableState<List<Attached>>) {
+        val open = from.place == at.id
+        if (from.seq == null) {
+            if (open) into.value += photo
+            return
+        }
+        var row = from.row
+        val kept = snapshotFlow { model.answers[from.place].orEmpty().find { it.answer?.ask?.seq == from.seq } }.first {
+            if (it != null && row == null) row = it.id
+            it == null || it.failed
+        }
+        when {
+            kept != null && kept.id == row -> model.rewrite(kept, Spot(from.place.substringBefore('|'), from.place.substringAfter('|'))) { it.copy(attached = it.attached + photo) }
+            row == null && open && asking == from.seq -> into.value += photo
+        }
     }
 
     DisposableEffect(spot) {
@@ -223,9 +216,9 @@ fun Dock(
     val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
-        scope.launch {
-            for (uri in uris) shrink(context, uri)?.let { photo -> changePhotos { it + photo } }
-        }
+        val from = picking
+        picking = null
+        if (from != null) model.later { for (uri in uris) model.prepare(uri)?.let { land(it, from, spot, box) } }
     }
 
     val hasText = typed.text.isNotBlank()
@@ -233,11 +226,11 @@ fun Dock(
     val here = room.placeView(spot.place)
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
     val loading = room.stillLoading(spot.place) || room.stillLoading(asked?.place ?: spot.place)
-    val busy = sending || given?.failed == false
+    val busy = sending || locked
     val canSend = !busy && !loading && room.connection == Connection.Live && (hasText || (!deciding && photos.isNotEmpty()))
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val readByAll = asked != null && (asked.readByAll || (person?.isPerson == true && here?.membersOnly != true))
-    val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
+    val mention = if (locked) null else mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()
     } else {
@@ -341,7 +334,11 @@ fun Dock(
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (sendingBack == null) {
                 FilledTonalIconButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onClick = {
+                        picking = Picking(spot.id, seq, given?.id)
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    enabled = !locked,
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_photos))
@@ -355,13 +352,13 @@ fun Dock(
                         items(photos, key = { it.id }) { a ->
                             Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
                                 Image(a.image, contentDescription = stringResource(R.string.attached_photo), contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp))
-                                Box(
+                                if (!locked) Box(
                                     Modifier.align(Alignment.TopEnd)
                                         .padding(3.dp)
                                         .size(20.dp)
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { changePhotos { all -> all.filter { it.id != a.id } } },
+                                        .clickable { takeOut(a) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.remove), tint = Color.White, modifier = Modifier.size(16.dp))
@@ -374,6 +371,7 @@ fun Dock(
                     BasicTextField(
                         value = typed,
                         onValueChange = { type(it) },
+                        readOnly = locked,
                         modifier = Modifier.weight(1f).padding(start = 18.dp, end = 8.dp, top = 13.dp, bottom = 13.dp).focusRequester(focus),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

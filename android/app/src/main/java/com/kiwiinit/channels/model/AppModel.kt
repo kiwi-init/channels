@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import android.net.Uri
 import com.kiwiinit.channels.R
 import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.AskView
@@ -45,6 +46,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -185,6 +187,8 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
     val answers = mutableStateMapOf<String, List<Pending>>()
+    private var resting: Job? = null
+    var prepare: suspend (Uri) -> Attached? = { shrink(app, it) }
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
@@ -541,6 +545,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
             try {
                 answer(spot.code, ask.seq, given.text.trim(), saidOpen, item)
             } catch (e: EngineException) {
+                if (unsent.owner == account) settle(spot.code)
                 if (unsent.owner == account && answers[spot.id].orEmpty().any { it.id == item.id }) {
                     val back = item.copy(failed = true, why = e.message.orEmpty())
                     answers[spot.id] = answers[spot.id].orEmpty().map { if (it.id == item.id) back else it }
@@ -555,12 +560,21 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     fun refused(spot: Spot): List<Pending> = answers[spot.id].orEmpty().filter { it.failed && !it.given.isEmpty }
 
-    fun rewrite(item: Pending, spot: Spot, change: (Pending) -> Pending): Boolean {
-        val before = answers[spot.id].orEmpty().find { it.id == item.id && it.failed } ?: return false
+    fun rewrite(item: Pending, spot: Spot, change: (Pending) -> Pending) {
+        val before = answers[spot.id].orEmpty().find { it.id == item.id && it.failed } ?: return
         val now = change(before)
         answers[spot.id] = answers[spot.id].orEmpty().map { if (it.id == item.id) now else it }
-        if (now.given.isEmpty) unsent.drop(now.id, spot.code) else if (before.given.isEmpty) unsent.save(now, spot)
-        return true
+        when {
+            now.given.isEmpty -> unsent.drop(now.id, spot.code)
+            before.given.isEmpty || now.attached != before.attached -> unsent.save(now, spot)
+            else -> {
+                resting?.cancel()
+                resting = scope.launch {
+                    delay(TYPING_REST_MS)
+                    saveRefused(spot)
+                }
+            }
+        }
     }
 
     fun saveRefused(spot: Spot) {
@@ -990,7 +1004,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         val messages = feeds.filterKeys { it.startsWith("$code|") }.values.flatMap { it.messages } + room.side.orEmpty()
         val shown = messages.mapNotNull { it.line }.toSet()
         for ((id, items) in waiting) {
-            for (item in items) if (item.failed && item.answer?.id in shown && item.answer?.mark == item.given.mark) throwAway(item, Spot(code, id.substringAfter('|')))
+            for (item in items) if (item.answer?.id in shown && item.answer?.mark == item.given.mark) throwAway(item, Spot(code, id.substringAfter('|')))
         }
     }
 
@@ -1037,5 +1051,6 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     private companion object {
         const val PICTURE_SIDE = 2048
+        const val TYPING_REST_MS = 500L
     }
 }
