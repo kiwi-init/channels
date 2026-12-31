@@ -7,7 +7,6 @@ import type { Nav } from "~/nav"
 
 const VIEW_NAMES = {
   specs: "shell.channel.specs",
-  agents: "shell.channel.agents",
   github: "shell.channel.github",
   needs: "shell.channel.needs.you",
 } as const
@@ -20,7 +19,7 @@ export function placeName(channel: Channel, nav: Nav): string {
   return where.kind === "theirs" ? between(channel, where.between) : `T${where.task}`
 }
 
-export type View = { kind: "specs" } | { kind: "spec"; ask: number } | { kind: "agents" } | { kind: "github" } | { kind: "needs" }
+export type View = { kind: "specs" } | { kind: "spec"; ask: number } | { kind: "github" } | { kind: "needs" }
 
 export function viewOf(nav: Nav): View | null {
   if (nav.tab === "chat") return null

@@ -57,7 +57,7 @@ describe("back and forward walk the places you were (T978)", () => {
   })
 
   test("tabs are places, and nothing happens at either end", () => {
-    const nav = run(startNav("a"), { to: "tab", tab: "agents" })
+    const nav = run(startNav("a"), { to: "tab", tab: "github" })
     expect(nav.back.map((p) => p.at === "channel" && p.tab)).toEqual(["chat"])
     const start = startNav("a")
     expect(navigate(start, { to: "history", step: "back" })).toBe(start)

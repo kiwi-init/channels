@@ -9,7 +9,7 @@ export const startOfDay = (now: number): number => {
   return d.getTime()
 }
 
-export const agents = (channel: Channel): Person[] => channel.people.filter((p) => p.kind === "agent" && !p.left)
+const agents = (channel: Channel): Person[] => channel.people.filter((p) => p.kind === "agent" && !p.left)
 
 export function headerLine(channel: Channel, needs: number, now = Date.now()): string[] {
   const working = agents(channel).filter((p) => liveOf(p)?.busy).length

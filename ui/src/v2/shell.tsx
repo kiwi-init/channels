@@ -672,7 +672,7 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
   const agents = shownAgents(channel)
   const canStart = useAppCan("kiwi.startAgent")
   const spawnHere = !!channel.youOwn && canStart && (!!bridge() || import.meta.env.DEV)
-  const menuHere = spawnHere || wantsLead(channel)
+  const menuHere = spawnHere || wantsLead(channel) || channel.people.some((p) => p.kind === "agent" && !p.left)
   const [tray, setTray] = useState(false)
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>

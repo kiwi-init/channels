@@ -874,6 +874,19 @@ button.v2-step-line:hover,
   -webkit-line-clamp: 3;
 }
 
+.v2-checkpoints {
+  padding: 2px 8px 8px;
+  animation: v2-pop var(--quick);
+}
+
+.v2-checkpoints ul {
+  margin: 4px 0 0;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font: var(--t-meta) / 1.5 var(--ui);
+  list-style: none;
+}
+
 .v2-agent-switch {
   align-self: flex-start;
   margin-block: 4px 2px;

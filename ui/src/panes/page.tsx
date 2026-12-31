@@ -2,20 +2,18 @@ import "~/i18n/en/shell-view"
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
 import "~/styles/panes.css"
-import { Suspense, useCallback, useMemo, type ReactNode } from "react"
+import { Suspense, useCallback, useMemo, useState, type ReactNode } from "react"
 
 import { Body } from "~/chat/body"
 import { useNames, useTaskIds } from "~/chat/conversation"
 import { later } from "~/kit/later"
 import { openMessage } from "~/live/open-message"
-import type { Actions, Channel, CheckpointAgent, PullRequest, Task } from "~/model"
-import { useAct, useApp } from "~/nav"
-import { clock, useNow } from "~/kit/time"
+import type { Channel, PullRequest, Task } from "~/model"
+import { useAct } from "~/nav"
+import { useNow } from "~/kit/time"
 import { useSightMemo } from "~/live/sight"
-import { lanesOf } from "~/now"
 import { inert, pieces, seal, useLookup, type Lookup, type Seal } from "~/panes/engine"
 import type { View } from "~/panes/place"
-import { statusOf } from "~/shell/status-of"
 import { viewImage as openImage } from "~/chat/image-view"
 import { wordsPlain, wrote } from "~/words"
 import { t, wordsVersion } from "~/i18n/i18n"
@@ -23,8 +21,6 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 
 const NeedsYou = later(() => import("~/needs/needs").then((m) => m.NeedsYou))
 const SpecsView = later(() => import("~/specs/view").then((m) => m.SpecsView))
-
-type BoardView = Extract<View, { kind: "agents" } | { kind: "github" }>
 
 export interface Maker {
   seal: Seal
@@ -69,43 +65,6 @@ export const taskRow = (channel: Channel, task: Task, more = ""): string => `- $
 export const prTail = (pr: PullRequest): string => `${pr.state === "draft" || pr.state === "closed" ? ` · ${pr.state}` : ""}${pr.checks === "none" || pr.state === "merged" ? "" : ` · ${pr.checks}`}`
 const prRow = (pr: PullRequest): string => `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${prTail(pr)}`
 
-function owedWords(agent: Extract<CheckpointAgent, { state: "pending" }>): string {
-  return [...agent.tasks.map((id) => `T${id}`), ...(agent.lead ? [t("panes.page.checkpoints.channel")] : [])].join(", ")
-}
-
-function checkpointWord(agent: CheckpointAgent | undefined): string {
-  if (!agent) return ""
-  if (agent.state === "saved") return ` · ${t("panes.page.checkpoints.saved")}`
-  if (agent.state === "unreachable") return ` · ${t("panes.page.checkpoints.unreachable")}`
-  return ` · ${t("panes.page.checkpoints.waiting", { items: owedWords(agent) })}`
-}
-
-function checkpointLines(channel: Channel, actions: Actions, m: Maker): string {
-  const round = channel.checkpoints
-  const can = channel.youOwn || !!channel.youTrusted
-  const running = channel.people.filter((p) => p.kind === "agent" && p.reach === "running").map((p) => p.name)
-  const ask = can ? main(m.act(t("panes.page.checkpoints.ask"), () => actions.askCheckpoints(channel.code, running))) : ""
-  if (!round) return ask
-  const count = (state: CheckpointAgent["state"]): number => round.agents.filter((a) => a.state === state).length
-  const parts = [
-    count("saved") ? t("panes.page.checkpoints.saved.count", { count: count("saved") }) : "",
-    count("pending") ? t("panes.page.checkpoints.waiting.count", { count: count("pending") }) : "",
-    count("unreachable") ? t("panes.page.checkpoints.unreachable.count", { count: count("unreachable") }) : "",
-  ].filter(Boolean)
-  const head = t(round.daily ? "panes.page.checkpoints.daily" : "panes.page.checkpoints.asked", { time: clock(round.at) })
-  return join([ask, parts.length ? `${head}: ${parts.join(" · ")}` : head])
-}
-
-function agentsPage(channel: Channel, actions: Actions, m: Maker): string {
-  const lanes = lanesOf(channel).map((lane) =>
-    join([
-      `## @${lane.person.name} · ${statusOf(lane.person, channel)}${checkpointWord(channel.checkpoints?.agents.find((a) => a.name === lane.person.name))}`,
-      [...lane.current.map((x) => taskRow(channel, x, steps(x))), ...lane.next.map((x) => taskRow(channel, x, ` · ${t("panes.page.next").toLowerCase()}`)), ...lane.watching.map(prRow)].join("\n"),
-    ])
-  )
-  return join([`# ${t("shell.channel.agents")}`, lanes.length ? checkpointLines(channel, actions, m) : "", ...lanes, lanes.length ? "" : t("panes.page.empty")])
-}
-
 function githubPage(channel: Channel): string {
   const prs = (channel.prs ?? []).filter((p) => p.state === "open" || p.state === "draft").map(prRow)
   const merged = (channel.prs ?? []).filter((p) => p.state === "merged").map(prRow)
@@ -117,12 +76,6 @@ function githubPage(channel: Channel): string {
     section(t("panes.page.done"), merged),
     prs.length + issues.length + merged.length ? "" : t("panes.page.empty"),
   ])
-}
-
-function boardText(channel: Channel, view: BoardView, actions: Actions): { md: string; seal: Seal } {
-  const m = maker()
-  const md = view.kind === "agents" ? agentsPage(channel, actions, m) : githubPage(channel)
-  return { md, seal: m.seal }
 }
 
 export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { channel: Channel; md: string; seal: Seal; fields?: ReadonlyMap<string, () => ReactNode>; look?: Partial<Lookup> }) {
@@ -143,7 +96,7 @@ export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { chan
       const spec = /^spec:(\d+)(?::(spec|inside|result))?$/.exec(to)
       if (spec) return go({ to: "spec", ask: Number(spec[1]), part: spec[2] === "inside" || spec[2] === "result" ? spec[2] : "spec" })
       if (to === "specs") return go({ to: "spec", ask: null })
-      if (to === "agents" || to === "github" || to === "needs") return go({ to: "tab", tab: to })
+      if (to === "github" || to === "needs") return go({ to: "tab", tab: to })
     },
     [seal, go]
   )
@@ -173,16 +126,16 @@ export function Page({ channel, view }: { channel: Channel; view: View }) {
         <SpecsView channel={channel} />
       </Suspense>
     )
-  return <Board channel={channel} view={view} />
+  return <Github channel={channel} />
 }
 
-function Board({ channel, view }: { channel: Channel; view: BoardView }) {
-  const { app } = useApp()
+function Github({ channel }: { channel: Channel }) {
   const tick = useNow(TASK_TICK_MS)
-  const built = useSightMemo(channel, (seen) => boardText(seen, view, app.actions), [view, app.actions, tick, wordsVersion()])
+  const [nothing] = useState(seal)
+  const md = useSightMemo(channel, githubPage, [tick, wordsVersion()])
   return (
-    <PageFrame kind={view.kind}>
-      <PageText channel={channel} md={built.md} seal={built.seal} />
+    <PageFrame kind="github">
+      <PageText channel={channel} md={md} seal={nothing} />
     </PageFrame>
   )
 }

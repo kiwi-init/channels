@@ -186,17 +186,6 @@ const words = {
   "panes.page.prs": "Pull requests",
   "panes.page.issues": "Issues",
   "panes.page.empty": "Nothing here.",
-  "panes.page.next": "Next",
-  "panes.page.checkpoints.ask": "Save your checkpoints",
-  "panes.page.checkpoints.asked": "Checkpoints asked at {time}",
-  "panes.page.checkpoints.daily": "Daily checkpoints asked at {time}",
-  "panes.page.checkpoints.saved.count": "{count} saved",
-  "panes.page.checkpoints.waiting.count": "{count} waiting",
-  "panes.page.checkpoints.unreachable.count": "{count} not running when asked",
-  "panes.page.checkpoints.saved": "checkpoint saved",
-  "panes.page.checkpoints.waiting": "checkpoint waiting on {items}",
-  "panes.page.checkpoints.unreachable": "wasn't running when asked",
-  "panes.page.checkpoints.channel": "the channel",
 } as const satisfies Record<string, Msg>
 
 addWords(words)
