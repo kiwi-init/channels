@@ -54,13 +54,16 @@ async function lineGivenBack(message: Returned, key: string, text: string, image
 
 const isWordsOnly = (row: Pending, files: readonly Upload[]): boolean => !files.length && Object.keys(meantBy(row)).length === 1
 
-async function moveLine(member: StoredMember, id: string, from: BackFrom, why: string, isRefused: boolean): Promise<Placed | "taken" | "unsaved" | "gone"> {
+type Asked = "person" | "retry" | "send"
+
+async function moveLine(member: StoredMember, id: string, from: BackFrom, why: string, asked: Asked): Promise<Placed | "taken" | "unsaved" | "missing" | "gone"> {
   const owner = ownerOf(member.access.roomId, member.identity.pk)
   const row = unsentIn(owner).find((p) => p.id === id)
   if (!row) return "gone"
   const { aim, block, text, where } = row
   const key = row.box?.key ?? composerKey(member.code, where, row.inThread)
   const { files, missing } = await filesOf(from.files, row)
+  const isShort = missing && asked !== "person"
   let isTaken = false
   let unstash = () => {}
   let isLate = false
@@ -71,9 +74,9 @@ async function moveLine(member: StoredMember, id: string, from: BackFrom, why: s
     () => block && takeOutBlock(block.id, member.code),
     async () => {
       isTaken = !(await isBoxEmpty(key))
-      if (isLate || (isRefused && missing)) return "no"
+      if (isLate || isShort) return "no"
       if (isTaken) {
-        const undo = isRefused && isWordsOnly(row, files) ? stashReturned(key, text) : null
+        const undo = asked === "send" && isWordsOnly(row, files) ? stashReturned(key, text) : null
         if (undo) unstash = undo
         return undo ? "saved" : "no"
       }
@@ -84,6 +87,7 @@ async function moveLine(member: StoredMember, id: string, from: BackFrom, why: s
   if (went !== "returned") unstash()
   if (went === "gone") return "gone"
   if (went === "kept" && isTaken) return "taken"
+  if (went === "kept" && isShort) return "missing"
   if (went === "kept") {
     arrived(key, id)
     return "unsaved"
@@ -99,10 +103,11 @@ async function moveLine(member: StoredMember, id: string, from: BackFrom, why: s
   return "composer"
 }
 
-export async function lineToBox(member: StoredMember, id: string, from: BackFrom, why: string): Promise<boolean> {
-  const went = await moveLine(member, id, from, why, false)
+export async function lineToBox(member: StoredMember, id: string, from: BackFrom, why: string, asked: "person" | "retry"): Promise<boolean> {
+  const went = await moveLine(member, id, from, why, asked)
   if (went === "taken") throw new Error(t("live.unsent.box.in.use"))
   if (went === "unsaved") throw new Error(t("live.unsent.not.removed"))
+  if (went === "missing") throw new Error(why)
   return went === "composer"
 }
 
@@ -117,7 +122,7 @@ export async function refusedBack(member: StoredMember, id: string, from: BackFr
   const row = unsentIn(owner).find((p) => p.id === id)
   if (row && !answersShown(member.code, row)) return stays(why)
   try {
-    const went = await moveLine(member, id, from, why, true)
+    const went = await moveLine(member, id, from, why, "send")
     return went === "composer" || went === "stash" ? went : null
   } catch (err) {
     // The files can't come along right now, so the line keeps its place with both of its buttons.
@@ -130,6 +135,6 @@ export async function discardLine(member: StoredMember, key: number, from: BackF
   const p = unsentIn(owner).find((x) => x.key === key)
   if (!p) return
   const why = p.failed ?? t("chat.message.not.sent")
-  if (p.block && !p.lostImages) await lineToBox(member, p.id, from, why)
+  if (p.block && !p.lostImages) await lineToBox(member, p.id, from, why, "person")
   else if ((await returnUnsent(owner, p.id, why)) === "kept") throw new Error(t("live.unsent.not.removed"))
 }

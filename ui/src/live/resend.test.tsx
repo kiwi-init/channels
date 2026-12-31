@@ -1136,6 +1136,27 @@ describe("one message, one record (#3603)", () => {
       expect(attached.get(box)).toEqual([image, added])
     })
 
+    test("a file held for a document is on the disk from the first write, also when a later one fails", async () => {
+      const pdf: Upload = { name: "plan.pdf", mime: "application/pdf", data: "cGRm" }
+      const { shelf, rows, saved } = slow()
+      let isFull = false
+      const tightens: RecordShelf = { ...shelf, put: (...row) => (isFull ? Promise.reject(new Error("QuotaExceededError")) : shelf.put(...row)) }
+      await restoreUnsent(tightens, storage)
+      const ch = await opened()
+      await ch.live(offline)
+      drafts.set(box, "typed meanwhile")
+      const held = openedRun("kiwi")?.hold?.(general, "see the plan", { block: { th: "", id: "b1" }, images: [pdf], box: { key: box } })
+      await saved()
+      await saved()
+      expect([...rows.values()]).toMatchObject([{ id: held?.id, text: "see the plan", images: [pdf] }])
+      isFull = true
+      await act(async () => void (await held?.giveBack("too long", () => {})))
+      await act(async () => root?.unmount())
+      await restoreUnsent(tightens, storage)
+      expect(unsentIn(me)).toMatchObject([{ id: held?.id, text: "see the plan", images: [pdf] }])
+      expect(unsentIn(me)[0]?.lostImages).toBeUndefined()
+    })
+
     test("one held for a document that didn't take it stays too", async () => {
       const disk = await tight()
       const held = openedRun("kiwi")?.hold?.(general, long, { block: { th: "", id: "b1" }, box: { key: box } })
@@ -1238,6 +1259,30 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect([drafts.get(box), attached.get(box), replyBack(box)]).toEqual(["ship it", files, 7])
     expect(taken).toEqual(["b1"])
     expect(said.at(-1)).toBe(t("chat.drafts.back.composer", { why: "too long" }))
+  })
+
+  test("a refused Retry whose picture is gone stays a line with its files, and only Back to draft leaves it out", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    stored.image = () => null
+    ch.answers(refused)
+    await ch.retry()
+    expect(unsentIn(me)).toMatchObject([{ id, text: "ship it", replyTo: 7, media, block: line.block, failed: "too long", byHand: true }])
+    expect([drafts.get(box) ?? "", attached.has(box), taken]).toEqual(["", false, []])
+    expect(await ch.toDraft()).toBeNull()
+    expect([drafts.get(box), attached.get(box)]).toEqual(["ship it", files.slice(1)])
+  })
+
+  test("a new line typed while the returned one is being saved stays in the box", async () => {
+    const ch = await failedLine()
+    const saves = Promise.withResolvers<boolean>()
+    spies.push(spyOn(attached, "isSaved").mockImplementation(() => saves.promise))
+    await ch.toDraft()
+    drafts.set(box, "ship it\n")
+    edited(box)
+    await act(async () => saves.resolve(false))
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
+    expect(drafts.get(box)).toBe("ship it\n")
   })
 
   test("words, a file or a chosen reply in the box: the line stays and says so, also without files of its own", async () => {

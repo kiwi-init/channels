@@ -155,7 +155,7 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
       throw err
     }
     if (!inBox && !way.held && way.line.back === "box" && (block || way.line.isNew)) {
-      const back = await lineToBox(member, id, way.from, why).catch((stays: unknown) => {
+      const back = await lineToBox(member, id, way.from, why, "retry").catch((stays: unknown) => {
         // The files can't come along right now, so the line keeps its place with both of its buttons.
         change({ failed: stays instanceof Error ? stays.message : why, byHand: true })
         return false

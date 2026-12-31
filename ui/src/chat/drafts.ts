@@ -430,7 +430,8 @@ export function edited(key: string): void {
 export function arrived(key: string, id: string): void {
   if (!isBack(key, id)) return
   const line = returned.get(key)
-  if (line?.same !== undefined && line.same !== sameness(drafts.get(key) ?? "", attached.get(key), line.replyTo ?? line.replyId)) return
+  const text = drafts.get(key) ?? ""
+  if (line?.same !== undefined && (text !== text.trim() || line.same !== sameness(text, attached.get(key), line.replyTo ?? line.replyId))) return
   takeReturned(key)
   replies.delete(key)
   drafts.set(key, "")

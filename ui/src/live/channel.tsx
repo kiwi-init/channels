@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
-import { GENERAL_ROOM, isRasterMime, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
 import { docTakesRoom, docThread } from "@kiwi/core/doc/threads.ts"
@@ -591,8 +591,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       const id = extras.held ?? meant.id ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
       const row = rowOf(where, text.trim(), id, had?.key ?? nextUnsentKey(), withDmRoom(aimed(meant, { messages, turns: line.turns, lead: leadSeat?.name }), had, state, me, where))
-      const picturesOnly = (row.images ?? []).every((f) => isRasterMime(f.mime))
-      setPending((list) => withRow(list, picturesOnly ? row : { ...row, images: [], lostImages: true }))
+      setPending((list) => withRow(list, row))
       void keptOrBoxed(owner, row)
       const giveBack: Held["giveBack"] = async (why, place) => {
         if (!isLine && !row.box) return void (await returnUnsent(owner, id, why, place))
@@ -601,7 +600,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
           const placed = await refusedBack(member, id, { files: ch, state }, why)
           return announce(placed ? backWords(why, placed, 0) : t("live.channel.not.sent", { why }), "error")
         }
-        await lineToBox(member, id, { files: ch, state }, why).catch((err: unknown) => announce(err instanceof Error ? err.message : why, "error"))
+        await lineToBox(member, id, { files: ch, state }, why, "retry").catch((err: unknown) => announce(err instanceof Error ? err.message : why, "error"))
       }
       return { id, giveBack }
     },
