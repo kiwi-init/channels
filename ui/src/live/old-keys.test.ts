@@ -1,0 +1,20 @@
+import { afterAll, expect, test } from "bun:test"
+
+import { dropOldKeys } from "~/live/old-keys"
+
+const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+afterAll(() => (was ? Object.defineProperty(globalThis, "localStorage", was) : Reflect.deleteProperty(globalThis, "localStorage")))
+
+test("what only the old look read goes, and nothing else", () => {
+  const disk = new Map([
+    ["kiwi:v2", "1"],
+    ["kiwi:v2:off", "1"],
+    ["mc.panes", "{}"],
+    ["kiwi:v2:column", "320"],
+    ["kiwi:draft:k", "{}"],
+    ["ui.prefs", "{}"],
+  ])
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { removeItem: (k: string) => void disk.delete(k) } })
+  dropOldKeys()
+  expect([...disk.keys()]).toEqual(["kiwi:v2:column", "kiwi:draft:k", "ui.prefs"])
+})

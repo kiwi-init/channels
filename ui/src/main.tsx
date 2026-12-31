@@ -14,6 +14,7 @@ import { loadSpecCard } from "~/specs/card-load"
 import { startLanguage } from "~/i18n/i18n"
 import { warmLater } from "~/kit/later"
 import { LiveDuties, useLive } from "~/live/live"
+import { dropOldKeys } from "~/live/old-keys"
 import { storedMode } from "~/live/prefs"
 import { navigate, startNav, useKeepPlace, type Go, type Nav } from "~/nav"
 import { Root } from "~/shell/root"
@@ -75,6 +76,7 @@ function LiveApp() {
 if (hasBridge()) void import("~/kit/desktop").then((m) => m.bootDesktop())
 
 if (!demo) {
+  dropOldKeys()
   applyStoredAppearance()
   initAccessibility()
   bridge()?.onTextStep(stepTextSize)

@@ -32,6 +32,13 @@ export function readPrefs(store: Store): Own {
     lightTheme: typeof raw.lightTheme === "string" ? raw.lightTheme : DEFAULTS.lightTheme,
     customThemes: cleanThemes(raw.customThemes),
   }
+  if (Object.keys(raw).some((key) => !(key in read))) {
+    try {
+      store.setItem(KEY, JSON.stringify(read))
+    } catch {
+      // Without room it is tried again at the next start; what is old in it is never read.
+    }
+  }
   if (!moved.oled || !moved.cinder || !moved.channels) {
     try {
       if (typeof raw.darkTheme === "string" && raw.darkTheme !== read.darkTheme) store.setItem(KEY, JSON.stringify(read))

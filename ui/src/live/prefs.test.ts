@@ -40,3 +40,13 @@ test("a choice kept from before it went (AFK, Calm, ⌘Enter to send) is dropped
   expect(Object.keys(kept)).not.toContain("calm")
   expect(Object.keys(kept)).not.toContain("enterSends")
 })
+
+test("folders and the order of tabs leave the saved settings, and the rest stays", () => {
+  const all = { "ui.prefs.oled": "1", "ui.prefs.cinder": "1", "ui.prefs.channels-dark": "1" }
+  const store = storeOf({ "ui.prefs": JSON.stringify({ muted: ["a"], folders: [{ id: "f" }], tabOrder: ["a"] }), ...all })
+  expect(readPrefs(store).muted).toEqual(["a"])
+  const left: unknown = JSON.parse(store.m.get("ui.prefs") ?? "{}")
+  expect(left).toEqual(readPrefs(store))
+  expect(left).not.toHaveProperty("folders")
+  expect(left).not.toHaveProperty("tabOrder")
+})
