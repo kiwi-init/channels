@@ -6,6 +6,14 @@ export const NOTE_MAX_BYTES = 64 * 1024;
 export const NOTES_PER_KEY = 4;
 export const NOTE_IDLE_MS = 90 * 86_400_000;
 const MAX_PLACES = 2_000;
+const MAX_KEY = 200;
+const MARKS_BYTES = 48_000;
+const MARK_DIGITS = 16;
+const FIRST_KEPT: readonly string[] = ["floor", "main"];
+const PER_MESSAGE = [
+  ["shown:", 2 ** 22],
+  ["follow:", 2],
+] as const;
 
 export type Marks = Readonly<Record<string, number>>;
 
@@ -22,13 +30,37 @@ export function mergeMarks(a: Marks, b: Marks): Marks {
   return out;
 }
 
+const messageOf = (key: string, mark: number): number => (FIRST_KEPT.includes(key) ? Infinity : Math.floor(mark / (PER_MESSAGE.find(([kind]) => key.startsWith(kind))?.[1] ?? 1)));
+
+export function noteMarks(all: Marks): Marks {
+  const newestFirst = Object.entries(all)
+    .filter(([key]) => key.length <= MAX_KEY)
+    .map(([key, mark]) => ({ key, mark, message: messageOf(key, mark) }))
+    .sort((a, b) => (a.message !== b.message ? (a.message < b.message ? 1 : -1) : b.mark - a.mark || (a.key < b.key ? -1 : 1)));
+  const out: Record<string, number> = {};
+  let places = 0;
+  let bytes = 0;
+  for (const { key, mark } of newestFirst) {
+    const size = enc.encode(JSON.stringify(key)).length + 2 + MARK_DIGITS;
+    if (places === MAX_PLACES) break;
+    if (bytes + size > MARKS_BYTES) continue;
+    out[key] = mark;
+    places++;
+    bytes += size;
+  }
+  return out;
+}
+
+export function sameMarks(a: Marks, b: Marks): boolean {
+  const entries = Object.entries(a);
+  return entries.length === Object.keys(b).length && entries.every(([k, v]) => b[k] === v);
+}
+
 const cleanMarks = (x: unknown): Marks | null => {
   if (!x || typeof x !== "object" || Array.isArray(x)) return null;
-  const entries = Object.entries(x as Record<string, unknown>);
-  if (entries.length > MAX_PLACES) return null;
   const out: Record<string, number> = {};
-  for (const [k, v] of entries) {
-    if (k.length > 200 || !Number.isSafeInteger(v) || (v as number) < 0) return null;
+  for (const [k, v] of Object.entries(x as Record<string, unknown>)) {
+    if (!Number.isSafeInteger(v) || (v as number) < 0) return null;
     out[k] = v as number;
   }
   return out;

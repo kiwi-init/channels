@@ -6,6 +6,7 @@ import { Channel } from "@kiwi/core/client.ts";
 import { newRoomId } from "@kiwi/core/crypto.ts";
 import { certUntil, claimDevice, nextLink, readDeviceList, rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
+import { sealNote } from "@kiwi/core/note.ts";
 import { fold, rosterOf } from "@kiwi/core/state.ts";
 import { runAgent } from "../src/agent.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -97,6 +98,30 @@ describe("what you've read follows you across your devices (T976)", () => {
     const members = [desk.id, bo.id].map((w) => ({ name: w.name, pk: w.pk }));
     const seq = await desk.ch.send("keeps their own notes", { kind: "event", ev: { op: "room.create", id: newRoomId(), name: "", members, self: true } });
     expect((await state(bo.ch)).rejected.get(seq)).toBe("a person's own room holds only that person's devices");
+  });
+
+  test("a note that grew over the limit is read whole and written back within it, and then nobody writes again", async () => {
+    const one = await joinPerson(s, "eva", await generateIdentity("eva-person"));
+    await one.ch.syncMarks({ main: 1 });
+    const getNote = one.ch.fx.getNote.bind(one.ch.fx);
+    let slot = "";
+    one.ch.fx.getNote = (id) => {
+      slot = id;
+      return getNote(id);
+    };
+    const over = { main: 5, ...Object.fromEntries(Array.from({ length: 2_300 }, (_, i) => [`thread:${i + 10}`, i + 10])) };
+    await one.ch.syncMarks({}, { write: false });
+    const had = (await runAgent(getNote(slot)))!;
+    const box = await sealNote(one.ch.access.keys[String(one.ch.access.epoch)]!, s.roomId, slot, one.id, over);
+    await runAgent(one.ch.fx.putNote(slot, box, had.version));
+    expect(await one.ch.syncMarks({ main: 6 })).toEqual({ ...over, main: 6 });
+    const after = (await runAgent(getNote(slot)))!;
+    expect(after.version).toBe(had.version + 2);
+    const left = (await one.ch.syncMarks({}, { write: false }))!;
+    expect(Object.keys(left).length).toBeLessThanOrEqual(2_000);
+    expect(left).toMatchObject({ main: 6, "thread:2309": 2309 });
+    await one.ch.syncMarks({ "thread:10": 10, "thread:11": 11 });
+    expect((await runAgent(getNote(slot)))!.version).toBe(after.version);
   });
 
   test("removing the phone keeps the marks on the desktop", async () => {
