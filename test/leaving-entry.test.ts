@@ -114,8 +114,27 @@ test("a second try after the entry finishes the leaving without a second entry",
   await expect(ch.leave()).rejects.toThrow("cy is logged as gone, but the relay still lists its key");
   expect(await traces(id.pk)).toEqual({ entries: 1, listed: true });
   trouble = null;
-  await ch.leave((await state()).gone.has(id.pk));
+  await ch.leave();
   expect(await traces(id.pk)).toEqual({ entries: 1, listed: false });
+});
+
+test("a second try after the channel was closed and opened again writes no second entry", async () => {
+  const { id, ch } = await joined("cleo");
+  trouble = "refuses the leaving";
+  await expect(ch.leave()).rejects.toThrow("cleo is logged as gone");
+  trouble = null;
+  await new Channel(ch.access, between.url.origin, id).leave();
+  expect(await traces(id.pk)).toEqual({ entries: 1, listed: false });
+});
+
+test("one let back in whose key was never off the list writes an entry again", async () => {
+  const { id, ch } = await joined("cora");
+  trouble = "refuses the leaving";
+  await expect(ch.leave()).rejects.toThrow("cora is logged as gone");
+  trouble = null;
+  await s.ownerCh.send("let cora back in", { kind: "event", ev: { op: "member.back", member: "cora", pk: id.pk } });
+  await ch.leave();
+  expect(await traces(id.pk)).toEqual({ entries: 2, listed: false });
 });
 
 test("a key that may only read leaves without the entry, and the owner's device writes it once", async () => {

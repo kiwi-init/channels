@@ -124,8 +124,8 @@ function removeRefused(err: unknown): false {
   throw err
 }
 
-export const leave = (ch: Pick<ChannelLink, "leave">, logged = false): Promise<void> =>
-  ch.leave(logged).catch((err: unknown) => {
+export const leave = (ch: Pick<ChannelLink, "leave">): Promise<void> =>
+  ch.leave().catch((err: unknown) => {
     const tag = tagOf(err)
     if (tag === "NotRemoved") throw new Plain(t("live.manage.remove.unchanged"))
     if (tag === "StillListed") throw new Plain(t("live.manage.leave.still.listed"))

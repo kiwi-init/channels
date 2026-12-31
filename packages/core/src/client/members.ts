@@ -30,7 +30,7 @@ const UNSAID_AT_ONCE = 20;
 
 export interface MembersFx {
   unreached(): Effect.Effect<Unreachable | null, MemberRefusal, Relay>;
-  leave(logged?: boolean): Effect.Effect<void, MemberRefusal | NotRemoved | StillListed, Relay>;
+  leave(): Effect.Effect<void, MemberRefusal | NotRemoved | StillListed, Relay>;
   setCanPost(pk: string, post: boolean): Effect.Effect<void, Refused, Relay>;
   updateScopes(m: Member, scopes: readonly Scope[], since: number): Effect.Effect<void, Refused, Relay>;
   updateRole(m: Member, role: string | null, about: string | null | undefined, since: number): Effect.Effect<void, Refused, Relay>;
@@ -62,9 +62,9 @@ export class ChannelMembers {
         Effect.catch((err) => (err instanceof Unreachable && !brokenAnswer(err) && !standsIn(err) ? Effect.succeed(err) : Effect.fail(err))),
       ),
 
-    leave: Effect.fn("Channel.leave")({ self: this }, function* (this: ChannelMembers, logged = false) {
+    leave: Effect.fn("Channel.leave")({ self: this }, function* (this: ChannelMembers) {
       const { name, pk } = this.ch.identity;
-      const said = logged || (yield* this.saysItLeaves(name, pk));
+      const said = yield* this.saysItLeaves(name, pk);
       const { left } = yield* this.ch
         .request<{ left?: unknown }>("/members/me", { method: "DELETE" })
         .pipe(
@@ -323,19 +323,30 @@ export class ChannelMembers {
   private saysItLeaves(name: string, pk: string): Effect.Effect<boolean, ChannelGone | NotRemoved, Relay> {
     const stays = (err: MemberRefusal | Refused) => (err instanceof ChannelGone ? err : new NotRemoved({ message: `${name} is still in the channel: ${reasonOf(err)}. Try again in a moment` }));
     return Effect.gen({ self: this }, function* () {
+      if (yield* this.isLoggedGone(pk, 0)) return true;
       const mine = (yield* this.ch.fx.members()).find((m) => m.pk === pk);
       if (mine?.readOnly) return false;
       const before = yield* this.ch.fx.head();
       yield* this.ch.fx.send("left", { kind: "event", ev: { op: "member.gone", member: name, pk } }).pipe(
         Effect.catch((err) =>
-          this.ch.fx.history(before).pipe(
+          this.isLoggedGone(pk, before).pipe(
             Effect.catch(() => Effect.fail(err)),
-            Effect.flatMap(({ messages }) => (messages.some((m) => m.sigOk && m.pk === pk && m.ev?.op === "member.gone" && m.ev.pk === pk) ? Effect.void : Effect.fail(err))),
+            Effect.flatMap((gone) => (gone ? Effect.void : Effect.fail(err))),
           ),
         ),
       );
       return true;
     }).pipe(Effect.mapError(stays));
+  }
+
+  private isLoggedGone(pk: string, since: number): Effect.Effect<boolean, MemberRefusal | Refused, Relay> {
+    return this.ch.fx.history(since).pipe(
+      Effect.map(({ messages }) => {
+        const byOwnerOrSelf = (m: { pk?: string }) => m.pk === pk || m.pk === this.ch.access.ownerPk;
+        const last = messages.findLast((m) => m.sigOk && ((m.ev?.op === "member.gone" && m.ev.pk === pk && byOwnerOrSelf(m)) || (m.ev?.op === "member.back" && m.ev.pk === pk)));
+        return last?.ev?.op === "member.gone";
+      }),
+    );
   }
 
   private rotation(without?: string, restate?: boolean): Effect.Effect<number, Refused, Relay> {
