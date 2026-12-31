@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
 const BUSY: &str = "another turn is already in progress";
+pub const BUSY_TOO_LONG: &str = "it is busy with a turn of its own and takes no message";
 const BUSY_WAIT: Duration = Duration::from_secs(10);
 const BUSY_LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -179,6 +180,7 @@ pub struct Acp {
     note: Option<String>,
     skipped: Vec<String>,
     settings_left: usize,
+    unasked: bool,
     sent: Option<Said>,
     refused: Option<(Said, Instant)>,
     busy_wait: Duration,
@@ -202,6 +204,7 @@ impl Acp {
             note: None,
             skipped: Vec::new(),
             settings_left: 0,
+            unasked: false,
             sent: None,
             refused: None,
             busy_wait: BUSY_WAIT,
@@ -294,10 +297,18 @@ impl Acp {
     }
 
     fn prompt(&mut self, said: Said, out: &mut Out) {
+        if self.kind == HarnessKind::Kimi && std::mem::take(&mut self.unasked) {
+            self.flush(out);
+            out.event(AgentEvent::OwnTurn);
+        }
         let params =
             json!({ "sessionId": self.session, "prompt": [{ "type": "text", "text": said.text }] });
         self.sent = Some(said);
         self.rpc.request("session/prompt", params, Req::Prompt, out);
+    }
+
+    fn refuses(&self, e: &str) -> bool {
+        self.kind == HarnessKind::Kimi && e.contains(BUSY)
     }
 
     fn may_wait(&mut self) -> bool {
@@ -307,7 +318,6 @@ impl Acp {
 
     fn prompt_again(&mut self, out: &mut Out) {
         if let Some((said, _)) = self.refused.take() {
-            self.flush(out);
             self.prompt(said, out);
         }
     }
@@ -342,6 +352,8 @@ impl Harness for Acp {
             out.event(AgentEvent::turn_failed("cancelled"));
             self.turns.ended();
             self.pump(out);
+        } else if self.kind == HarnessKind::Kimi {
+            self.sent = None;
         }
         true
     }
@@ -420,7 +432,7 @@ impl Harness for Acp {
             Incoming::Reply {
                 tag: Req::Prompt,
                 result: Err(e),
-            } if e.contains(BUSY) && self.may_wait() => {
+            } if self.refuses(&e) && self.sent.is_some() && self.may_wait() => {
                 let due = Instant::now() + self.busy_wait;
                 self.refused = self.sent.take().map(|said| (said, due));
             }
@@ -432,11 +444,16 @@ impl Harness for Acp {
                 let e = match result {
                     Ok(r) => {
                         self.flush(out);
+                        self.unasked = false;
                         match s(r.get("stopReason")).unwrap_or("end_turn") {
                             "end_turn" => AgentEvent::turn_ok(),
                             stop => AgentEvent::turn_failed(stop),
                         }
                     }
+                    Err(e) if self.refuses(&e) && self.sent.is_none() => {
+                        AgentEvent::turn_failed("cancelled")
+                    }
+                    Err(e) if self.refuses(&e) => AgentEvent::turn_failed(BUSY_TOO_LONG),
                     Err(e) => AgentEvent::turn_failed(e),
                 };
                 out.event(e);
@@ -463,7 +480,9 @@ impl Harness for Acp {
                     return;
                 }
                 let update = obj(params.get("update"));
-                match s(update.get("sessionUpdate")) {
+                let kind = s(update.get("sessionUpdate"));
+                self.unasked |= matches!(kind, Some("agent_message_chunk" | "tool_call"));
+                match kind {
                     Some("agent_message_chunk") => {
                         self.flush_thought(out);
                         self.said
@@ -506,7 +525,18 @@ impl Harness for Acp {
             self.prompt_again(out);
         }
     }
+    fn waiting_since(&self) -> Option<Instant> {
+        self.busy_since
+    }
+    fn waits_since(&mut self, since: Option<Instant>) {
+        self.busy_since = since;
+    }
     fn closed(&mut self, out: &mut Out) {
+        if self.refused.take().is_some() {
+            out.event(AgentEvent::turn_failed("session/prompt: the agent exited"));
+        } else {
+            self.busy_since = None;
+        }
         for (_, error) in self.rpc.drain() {
             out.event(AgentEvent::turn_failed(error));
         }
@@ -879,7 +909,10 @@ mod tests {
                 AgentEvent::turn_ok(),
             ]
         };
-        let own = [AgentEvent::text("The build is stopped.")];
+        let own = [
+            AgentEvent::text("The build is stopped."),
+            AgentEvent::OwnTurn,
+        ];
         assert_eq!(
             peer.run(&mut a, |a, out| a.line(&over, out)),
             own.into_iter()
@@ -924,9 +957,7 @@ mod tests {
         a.try_again_at(Instant::now());
         assert_eq!(
             peer.run(&mut a, |a, out| a.tick(out)),
-            [AgentEvent::turn_failed(format!(
-                "session/prompt: {REFUSAL}"
-            ))]
+            [AgentEvent::turn_failed(BUSY_TOO_LONG)]
         );
         a.try_again_at(Instant::now());
         assert_eq!(peer.run(&mut a, |a, out| a.tick(out)), []);
@@ -952,6 +983,70 @@ mod tests {
         let over = told(json!({ "sessionUpdate": "usage_update", "used": 1, "size": 2 }));
         assert_eq!(peer.run(&mut a, |a, out| a.line(&over, out)), []);
         assert_eq!(prompts(&peer).len(), 2, "it isn't sent again");
+    }
+
+    #[test]
+    fn an_interrupt_just_before_a_refusal_ends_the_wait_as_well() {
+        let mut peer = busy_twice(REFUSAL);
+        let mut a = Acp::new(&spec(HarnessKind::Kimi));
+        peer.run(&mut a, |a, out| a.start(out));
+        let both = |a: &mut Acp, out: &mut Out| {
+            a.send("look at #12", out);
+            a.interrupt(out);
+        };
+        assert_eq!(
+            peer.run(&mut a, both),
+            [AgentEvent::turn_failed("cancelled")]
+        );
+        assert!(a.refused.is_none());
+        assert_eq!(prompts(&peer).len(), 2);
+    }
+
+    #[test]
+    fn an_exit_while_a_message_waits_is_a_failed_turn_and_the_next_process_keeps_the_clock() {
+        let mut peer = busy_twice(REFUSAL);
+        let mut a = Acp::new(&spec(HarnessKind::Kimi));
+        peer.run(&mut a, |a, out| a.start(out));
+        assert_eq!(peer.run(&mut a, |a, out| a.send("look at #12", out)), []);
+        let mut out = Out::default();
+        a.closed(&mut out);
+        assert_eq!(
+            out.events,
+            [AgentEvent::turn_failed("session/prompt: the agent exited")]
+        );
+        let since = a.waiting_since();
+        assert!(since.is_some());
+
+        let mut peer = acp_server(|row, say| {
+            let prompt = row["method"] == "session/prompt";
+            if prompt {
+                say(json!({ "jsonrpc": "2.0", "id": row["id"], "error": { "message": REFUSAL } }));
+            }
+            prompt
+        });
+        let mut next = Acp::new(&spec(HarnessKind::Kimi));
+        next.waits_since(since);
+        next.busy_limit = Duration::ZERO;
+        let got = peer.run(&mut next, |a, out| a.start(out));
+        assert_eq!(got.last(), Some(&AgentEvent::turn_failed(BUSY_TOO_LONG)));
+
+        let mut idle = Acp::new(&spec(HarnessKind::Kimi));
+        idle.waits_since(since);
+        idle.closed(&mut Out::default());
+        assert!(idle.waiting_since().is_none());
+    }
+
+    #[test]
+    fn only_kimi_has_turns_of_its_own() {
+        let mut peer = busy_twice(REFUSAL);
+        let mut a = Acp::new(&spec(HarnessKind::Grok));
+        peer.run(&mut a, |a, out| a.start(out));
+        assert_eq!(
+            peer.run(&mut a, |a, out| a.send("look at #12", out)),
+            [AgentEvent::turn_failed(format!(
+                "session/prompt: {REFUSAL}"
+            ))]
+        );
     }
 
     #[test]

@@ -359,6 +359,7 @@ struct Slot {
     fresh: bool,
     briefed: bool,
     unanswered: bool,
+    waiting_since: Option<std::time::Instant>,
     failed_starts: u32,
     run: Run,
     began: Instant,
@@ -552,6 +553,7 @@ impl Actor {
                     fresh: false,
                     briefed: false,
                     unanswered: false,
+                    waiting_since: None,
                     failed_starts: 0,
                     run: self.last_run.next(),
                     began: now,
@@ -862,7 +864,10 @@ impl Actor {
             .map_err(|e| format!("couldn't start {}: {e}", spec.bin.display()))?;
         let pid = proc.pid();
         let host = self.new_host(Io::Proc(proc), None, None);
-        let lane = adapter(&spec);
+        let mut lane = adapter(&spec);
+        if let Some(slot) = self.slots.get_mut(agent) {
+            lane.waits_since(slot.waiting_since.take());
+        }
         self.hosts
             .get_mut(&host)
             .expect("just added")
@@ -1189,6 +1194,9 @@ impl Actor {
             let mut out = Out::default();
             if let Some(lane) = h.lanes.get_mut(&agent) {
                 lane.closed(&mut out);
+                if let Some(slot) = self.slots.get_mut(&agent) {
+                    slot.waiting_since = lane.waiting_since();
+                }
             }
             for event in out.events {
                 if let AgentEvent::TurnEnd { error, .. } = event {

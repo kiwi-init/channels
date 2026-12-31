@@ -19,7 +19,6 @@ const SPENT: &[&str] = &[
     "hit your limit",
     "reached your limit",
 ];
-const OWN_TURN: &[&str] = &["another turn is already in progress"];
 const RATE: &[&str] = &["rate limit", "rate limited", "too many requests"];
 const CONTENT: &[&str] = &[
     "content policy",
@@ -171,7 +170,7 @@ pub(crate) fn limit_in_answer(said: Option<&str>, now: i64) -> Option<Reason> {
 pub(crate) fn why_failed(error: Option<&str>, now: i64) -> (Reason, bool) {
     let text = error.unwrap_or_default();
     let low = plain(text);
-    if says(&low, OWN_TURN) {
+    if text == kiwi_harness::acp::BUSY_TOO_LONG {
         return (Reason::OwnTurn, true);
     }
     let spent = spent(&low);
@@ -235,10 +234,11 @@ mod tests {
             ("Please run /login", &Reason::SignedOut, false),
             ("API Error: 529 Overloaded", &Reason::Unreachable, false),
             ("API Error: Connection error.", &Reason::Unreachable, false),
+            (kiwi_harness::acp::BUSY_TOO_LONG, &Reason::OwnTurn, true),
             (
-                "session/prompt: Invalid request: another turn is already in progress",
-                &Reason::OwnTurn,
-                true,
+                "session/prompt: another turn is already in progress",
+                &Reason::Unknown,
+                false,
             ),
             ("max turns", &Reason::Unknown, false),
             ("disk quota exceeded", &Reason::Unknown, false),

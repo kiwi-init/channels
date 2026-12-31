@@ -1520,6 +1520,7 @@ while read -r line; do
       printf '%s\n' "$line" >> DIR/asked
       if [ -e DIR/bad ]; then
         echo "{$id,\"error\":{\"code\":-32600,\"message\":\"Invalid request: another turn is already in progress\"}}"
+        if [ -e DIR/dies ]; then sleep 0.1; exit 3; fi
       else
         echo x >> DIR/turns
         echo "{$id,\"result\":{\"stopReason\":\"end_turn\"}}"
@@ -1560,6 +1561,24 @@ async fn a_message_kimi_refuses_while_busy_is_given_again_after_a_restart_of_kiw
     s.stop();
 }
 
+#[tokio::test]
+async fn a_kimi_that_refuses_and_exits_again_and_again_is_told_to_the_lead() {
+    let mut s = Scene::start_with("", 60_000, quick()).await;
+    s.runs("kimi", KIMI);
+    s.mark("dies");
+    s.wake();
+    let blocked = s.watcher.until("can't work right now").await;
+    assert!(
+        blocked.body.contains("3 turns in a row failed"),
+        "{}",
+        blocked.body
+    );
+    s.mend();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 1);
+    s.stop();
+}
+
 fn quick_ends() -> kiwi_harness::Knobs {
     kiwi_harness::Knobs {
         grace: Duration::from_millis(200),
@@ -1570,7 +1589,7 @@ fn quick_ends() -> kiwi_harness::Knobs {
 #[test]
 fn a_turn_of_its_own_that_never_ends_is_told_at_once_and_in_plain_words() {
     let mut l = Live::default();
-    let busy = "session/prompt: Invalid request: another turn is already in progress";
+    let busy = kiwi_harness::acp::BUSY_TOO_LONG;
     let news = l.judge("wren", false, Some(busy)).unwrap();
     assert_eq!(
         news.text("wren", &["T2".into()]),
