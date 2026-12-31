@@ -193,6 +193,8 @@ export default {
   "v2.checkpoints.ask": "모든 에이전트에게 체크포인트 요청",
   "v2.checkpoints.asked": "{time}에 요청함",
   "v2.checkpoints.daily": "{time}에 요청함 (매일)",
+  "v2.checkpoints.asked.on": "{day} {time}에 요청함",
+  "v2.checkpoints.daily.on": "{day} {time}에 요청함 (매일)",
   "v2.checkpoints.saved": "저장됨 {count}",
   "v2.checkpoints.waiting": "{name}은(는) 아직 저장 전: {items}",
   "v2.checkpoints.unreachable": "{name}은(는) 실행 중이 아니었습니다",

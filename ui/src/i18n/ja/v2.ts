@@ -193,6 +193,8 @@ export default {
   "v2.checkpoints.ask": "すべてのエージェントにチェックポイントを依頼",
   "v2.checkpoints.asked": "{time} に依頼しました",
   "v2.checkpoints.daily": "{time} に依頼しました（毎日）",
+  "v2.checkpoints.asked.on": "{day} {time} に依頼しました",
+  "v2.checkpoints.daily.on": "{day} {time} に依頼しました（毎日）",
   "v2.checkpoints.saved": "保存済み {count}",
   "v2.checkpoints.waiting": "{name} は未保存: {items}",
   "v2.checkpoints.unreachable": "{name} は稼働していませんでした",

@@ -190,6 +190,8 @@ const words = {
   "v2.checkpoints.ask": "Ask every agent for a checkpoint",
   "v2.checkpoints.asked": "Asked at {time}",
   "v2.checkpoints.daily": "Asked at {time}, as every day",
+  "v2.checkpoints.asked.on": "Asked on {day} at {time}",
+  "v2.checkpoints.daily.on": "Asked on {day} at {time}, as every day",
   "v2.checkpoints.saved": "{count} saved",
   "v2.checkpoints.waiting": "{name} still has to save: {items}",
   "v2.checkpoints.unreachable": "{name} wasn't running",

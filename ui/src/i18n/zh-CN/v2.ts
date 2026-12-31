@@ -193,6 +193,8 @@ export default {
   "v2.checkpoints.ask": "请每个智能体保存检查点",
   "v2.checkpoints.asked": "{time} 已请求",
   "v2.checkpoints.daily": "{time} 已请求（每日）",
+  "v2.checkpoints.asked.on": "{day} {time} 已请求",
+  "v2.checkpoints.daily.on": "{day} {time} 已请求（每日）",
   "v2.checkpoints.saved": "已保存 {count}",
   "v2.checkpoints.waiting": "{name} 尚未保存：{items}",
   "v2.checkpoints.unreachable": "{name} 当时未在运行",

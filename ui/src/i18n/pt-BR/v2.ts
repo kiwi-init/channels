@@ -193,6 +193,8 @@ export default {
   "v2.checkpoints.ask": "Pedir um checkpoint a cada agente",
   "v2.checkpoints.asked": "Pedido às {time}",
   "v2.checkpoints.daily": "Pedido às {time}, como todo dia",
+  "v2.checkpoints.asked.on": "Pedido em {day} às {time}",
+  "v2.checkpoints.daily.on": "Pedido em {day} às {time}, como todo dia",
   "v2.checkpoints.saved": "{count} já salvaram",
   "v2.checkpoints.waiting": "{name} ainda precisa salvar: {items}",
   "v2.checkpoints.unreachable": "{name} não estava em execução",
