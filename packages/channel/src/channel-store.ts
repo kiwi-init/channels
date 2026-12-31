@@ -177,6 +177,7 @@ export class ChannelStore {
   private readonly rosterDue: ReadonlySignal<boolean>;
   private readonly rosterFresh = signal(false);
   private readonly replayed = signal(false);
+  private readonly allSent = signal(false);
   private readonly online = signal<ReadonlyMap<string, Online>>(new Map());
   private readonly answered = signal(false);
   private readonly marks: Signal<Marks>;
@@ -286,7 +287,7 @@ export class ChannelStore {
     });
     this.arrived = computed(() => {
       const start = this.start.value;
-      return this.caughtUp.value || (!!start?.whole && Math.max(0, ...this.unread.value) >= start.head);
+      return this.caughtUp.value || (!!start?.whole && (this.allSent.value || Math.max(0, ...this.unread.value) >= start.head));
     });
     this.partial = computed(() => {
       const start = this.start.value;
@@ -735,6 +736,11 @@ export class ChannelStore {
       this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
       unopened = [];
     };
+    const landed = () =>
+      batch(() => {
+        this.replayed.value = true;
+        this.allSent.value = true;
+      });
     const enqueue = (message: Message, row: CachedRow | null) => {
       pending.push({ message, row });
       flush ??= setTimeout(() => {
@@ -748,7 +754,7 @@ export class ChannelStore {
           );
           landUnopened();
         });
-        if (synced) this.replayed.value = true;
+        if (synced) landed();
         lent.emit({ _tag: "Head", seq: Math.max(...batched.map((b) => b.message.seq)) });
         if (batched.some((b) => b.message.kind === "event" && b.message.ev?.op === "card")) noteAgentWorked();
         void rememberRows(
@@ -830,7 +836,7 @@ export class ChannelStore {
           return answerWhenSynced();
         case "Synced":
           synced = true;
-          if (!pending.length) this.replayed.value = true;
+          if (!pending.length) landed();
           return answerWhenSynced();
         case "Head":
         case "Status":
@@ -931,6 +937,7 @@ export class ChannelStore {
             this.base.value = null;
           }
           this.unread.value = this.unread.peek().filter((seq) => seq <= opened.since);
+          this.allSent.value = false;
           this.start.value = { head: opened.head, whole: opened.whole };
         });
         stopLive = ch.follow(opened.since, onEvent);

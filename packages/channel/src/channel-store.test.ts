@@ -1002,6 +1002,72 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     }
   });
 
+  test("a channel whose newest message is hidden from this device has arrived once the relay sent everything and it is shown, also after the line dropped", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    r.say({ _tag: "Open" });
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    await until(() => store.handle.value.messages.length === 2);
+    expect(store.handle.value.arrived).toBe(false);
+    r.say({ _tag: "Down" });
+    r.say({ _tag: "Open" });
+    expect(store.handle.value.arrived).toBe(false);
+    r.say({ _tag: "Synced" });
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value.caughtUp).toBe(false);
+    r.say({ _tag: "Down" });
+    r.say({ _tag: "Open" });
+    expect(store.handle.value.arrived).toBe(true);
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    stop();
+    close();
+  });
+
+  test("the relay having sent everything doesn't make a channel arrive before its last messages are shown", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    r.say({ _tag: "Open" });
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    r.say({ _tag: "Synced" });
+    expect(store.handle.value.arrived).toBe(false);
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value.caughtUp).toBe(false);
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    stop();
+    close();
+  });
+
+  test("a channel opened again without its cache has arrived when its newest message, unreadable before, is hidden now", async () => {
+    useHistoryDb({ ...archive(3, 3), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const kept = toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} });
+      const early = relay(3, { kept, open: (rows) => rows.map((x) => ({ seq: x.seq, unread: true })), answers: { head: () => new Promise(() => {}) } });
+      const first = new ChannelStore(member, undefined, { link: early.link, lend: early.lend });
+      const leave = opening(first);
+      await until(() => first.handle.value.ready);
+      leave();
+      expect(warmOf(CODE)?.unread).toEqual([3]);
+
+      useHistoryDb({ ...archive(3, 3), newest: () => Promise.reject(new Error("the disk can't be read")) });
+      const r = relay(3);
+      const { store, close } = await opened(r);
+      r.say({ _tag: "Open" });
+      for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.messages.length === 2);
+      expect(store.handle.value.arrived).toBe(false);
+      r.say({ _tag: "Synced" });
+      await until(() => store.handle.value.arrived);
+      expect(store.handle.value.caughtUp).toBe(false);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
   test("opening a channel and receiving live messages never reads older history from the relay", async () => {
     useHistoryDb(archive(50, 60));
     try {
