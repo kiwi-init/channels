@@ -175,14 +175,15 @@ for await (const chunk of Bun.stdin.stream()) {
       process.stdout.write(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: ["stub turn failure"] }) + "\\n");
       continue;
     }
-    if (ctl.autoListen !== false && typeof content === "string" && content.includes("listen --now")) {
+    const handed = typeof content === "string" ? [...content.matchAll(/^[^\\n(]+ \\(#(\\d+)\\): /gm)].at(-1) : undefined;
+    if (ctl.autoListen !== false && typeof content === "string" && (handed || content.includes("listen --now"))) {
       const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
-      const r = Bun.spawnSync(cmd, { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
-      const out = r.stdout.toString();
-      const err = r.stderr.toString();
-      note({ ev: "listened", pid: process.pid, as: process.env.KIWI_AS, sid, code: r.exitCode, out, err });
+      const r = handed ? null : Bun.spawnSync(cmd, { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
+      const out = r ? r.stdout.toString() : content;
+      const err = r ? r.stderr.toString() : "";
+      note({ ev: "listened", pid: process.pid, as: process.env.KIWI_AS, sid, code: r ? r.exitCode : 0, out, err });
       if (ctl.replyPrefix && out.trim()) {
-        const hit = /^#(\\d+)\\s/m.exec(out);
+        const hit = handed ?? /^#(\\d+)\\s/m.exec(out);
         const replyArgs = hit ? ["kiwi", "reply", hit[1], ctl.replyPrefix + " #" + hit[1]] : ["kiwi", "send", ctl.replyPrefix];
         const sent = Bun.spawnSync(replyArgs, { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
         note({ ev: "replied", pid: process.pid, as: process.env.KIWI_AS, sid, code: sent.exitCode, out: sent.stdout.toString(), err: sent.stderr.toString() });
