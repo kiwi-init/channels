@@ -268,7 +268,7 @@ fn keep_approval(
     }
 }
 
-pub(crate) fn says_gone(members: &OMap<String, Member>, m: &Message, who: &str, pk: &str) -> bool {
+fn says_gone(members: &OMap<String, Member>, m: &Message, who: &str, pk: &str) -> bool {
     members.get(&m.from).is_some_and(|x| x.owner)
         || m.pk.as_deref() == Some(pk)
         || sponsors_agent(members, &m.from, who)
@@ -285,7 +285,7 @@ impl Cursor {
         next: Option<Option<&str>>,
     ) -> Option<String> {
         let next = next?;
-        if self.live_duty().is_none() || is_person(member) || self.leads(member) {
+        if self.duty.is_none() || is_person(member) || self.leads(member) {
             return None;
         }
         let to = or_none(next);
@@ -359,6 +359,16 @@ impl Cursor {
         match pr_of_task(&self.github, self.branch_prefix.as_deref(), t) {
             Some(pr) if !pr.repo.is_empty() => recorded_runs(&self.github, &pr.repo, at),
             _ => Vec::new(),
+        }
+    }
+
+    fn here_now(&mut self, name: &str, pk: &str, here: bool) {
+        if self
+            .members
+            .get(name)
+            .is_some_and(|m| !m.owner && m.pk == pk)
+        {
+            self.members.get_mut(name).unwrap().active = here;
         }
     }
 
@@ -536,6 +546,7 @@ impl Cursor {
                     );
                 } else if !self.gone.contains_key(gone_pk) {
                     self.gone.insert(gone_pk.to_owned(), seq);
+                    self.here_now(who, gone_pk, false);
                 }
             }
 
@@ -555,6 +566,7 @@ impl Cursor {
                     );
                 } else {
                     self.gone.delete(back_pk);
+                    self.here_now(who, back_pk, true);
                 }
             }
 

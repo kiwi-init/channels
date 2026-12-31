@@ -107,8 +107,8 @@ export const isLeadRole = (role: string | undefined) => {
   return r === LEAD || r === LEGACY_LEAD;
 };
 
-export function allowedOnHold(m: Frozen<Pick<Message, "kind" | "to" | "ev">>, isPersonName: (name: string) => boolean): boolean {
-  if (m.kind === "event") return m.ev?.op === "hello" || m.ev?.op === "release";
+export function allowedOnHold(m: Frozen<Pick<Message, "kind" | "to" | "ev" | "pk">>, isPersonName: (name: string) => boolean): boolean {
+  if (m.kind === "event") return m.ev?.op === "hello" || m.ev?.op === "release" || (m.ev?.op === "member.gone" && m.ev.pk === m.pk);
   return !!m.to?.length && !m.to.includes("*") && m.to.every(isPersonName);
 }
 

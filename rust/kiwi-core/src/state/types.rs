@@ -1151,6 +1151,8 @@ pub struct Duty {
     pub by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1262,6 +1264,8 @@ pub struct ChannelState {
     pub specs: OMap<i64, Spec>,
     pub specs_only: Option<i64>,
     pub duty: Option<Duty>,
+    #[serde(default)]
+    pub duty_seq: i64,
     pub checkpoint: Option<LeadCheckpoint>,
     pub off_duty: Option<OffDuty>,
     pub standbys: OMap<String, Standby>,

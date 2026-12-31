@@ -355,6 +355,7 @@ export interface ChannelStateDraft {
   specs: Map<number, Spec>;
   specsOnly: number | null;
   duty: Duty | null;
+  dutySeq: number;
   checkpoint: LeadCheckpoint | null;
   offDuty: OffDuty | null;
   standbys: Map<string, Standby>;
@@ -447,6 +448,7 @@ export interface Duty {
   since: number;
   by: string;
   at?: number;
+  pk?: string;
 }
 
 export interface LeadCheckpoint {

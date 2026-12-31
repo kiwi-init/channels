@@ -402,7 +402,10 @@ pub fn may_i(
     }
     let hold = state.hold.as_ref()?;
     let person = |n: &str| state.members.get(n).is_some_and(is_person);
-    if seat.is_some_and(|s| !is_person(s)) && !allowed_on_hold_parts(kind, op, Some(to), person) {
+    if op != Some("member.gone")
+        && seat.is_some_and(|s| !is_person(s))
+        && !allowed_on_hold_parts(kind, op, Some(to), person)
+    {
         let note = hold
             .note
             .as_deref()

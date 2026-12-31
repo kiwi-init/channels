@@ -3354,6 +3354,7 @@ mod format_g_tests {
             since: 1,
             by: "lead".into(),
             at: None,
+            pk: None,
         });
         state.lead = Some("spare".into());
         state.home_lead = Some("lead".into());

@@ -87,7 +87,7 @@ pub fn hand_event(
     let mut ev = serde_json::json!({
         "op": "lead.duty",
         "to": to,
-        "from": state.duty.as_ref().map_or(0, |d| d.since),
+        "from": state.duty_seq,
     });
     if let Some(c) = checkpoint.filter(|c| !c.is_empty()) {
         ev["checkpoint"] = serde_json::json!(c);
@@ -410,6 +410,7 @@ mod tests {
                 since: 1,
                 by: home.into(),
                 at: None,
+                pk: None,
             }),
             off_duty: Some(OffDuty {
                 left: left.iter().map(|n| (n.to_string(), 1)).collect(),

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { leadsNow } from "@kiwi/core/duty.ts";
+import { handEvent, leadsNow } from "@kiwi/core/duty.ts";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { leadLine } from "@kiwi/core/format.ts";
@@ -82,8 +82,9 @@ describe("lead duty follows presence (spec #22389)", () => {
 
   test("once the standby on duty leaves, the channel's own lead moves a review, rewrites a task's body and ticks a spec box, and every reader names it", async () => {
     const c = await handedToSpare();
+    const gone = await ev("spare", { op: "member.gone", member: "spare", pk: ids.spare!.pk });
     const ops = await leadOnlyOps(c, "lead");
-    const s = hereThen(c.log, "left", 0, ops);
+    const s = hereThen(c.log, "left", 0, [gone, ...ops]);
     expect(refusals(s, ops)).toEqual([null, null, null]);
     expect(s.tasks.get(c.task)).toMatchObject({ review: "spare", detail: "export the runs as csv" });
     expect(s.specs.get(c.ask)?.approved?.v).toBe(ops[2]!.seq);
@@ -96,10 +97,12 @@ describe("lead duty follows presence (spec #22389)", () => {
   test("a standby that left and joined again doesn't take the lead back: the channel's own lead keeps it until someone hands it over", async () => {
     const c = await handedToSpare();
     const before = await ev("spare", { op: "task.update", task: c.task, detail: "while on duty" });
+    const gone = await ev("spare", { op: "member.gone", member: "spare", pk: ids.spare!.pk });
+    const back = await ev("jon", { op: "member.back", member: "spare", pk: ids.spare!.pk });
     const rejoinAt = T0 + seq + 1;
     const after = await ev("spare", { op: "task.update", task: c.task, review: "dev" });
     const byLead = await ev("lead", { op: "task.update", task: c.task, review: "spare" });
-    const s = hereThen([...c.log, before], "rejoined", rejoinAt, [after, byLead]);
+    const s = hereThen([...c.log, before], "rejoined", rejoinAt, [gone, back, after, byLead]);
     expect(s.tasks.get(c.task)?.detail).toBe("while on duty");
     expect(s.rejected.get(after.seq)).toBe(`only a person, the lead or rev changes who reviews T${c.task}`);
     expect(s.rejected.get(byLead.seq)).toBeUndefined();
@@ -107,9 +110,27 @@ describe("lead duty follows presence (spec #22389)", () => {
     expect(s.duty).toBeNull();
     expect(leadsNow(s, "spare")).toBe(false);
     const again = await ev("lead", { op: "lead.duty", to: "spare", from: 0 });
-    const back = hereThen([...c.log, before], "rejoined", rejoinAt, [after, byLead, again]);
-    expect(back.rejected.get(again.seq)).toBeUndefined();
-    expect(back.lead).toBe("spare");
+    const handed = hereThen([...c.log, before], "rejoined", rejoinAt, [gone, back, after, byLead, again]);
+    expect(handed.rejected.get(again.seq)).toBeUndefined();
+    expect(handed.lead).toBe("spare");
+  });
+
+  test("whoever is on duty keeps the duty when their record is signed again", async () => {
+    const c = await handedToSpare();
+    const byStandby = await leadOnlyOps(c, "spare");
+    const s = fold([...c.log, ...byStandby], rosterWith("rejoined", T0 + seq + 1), now());
+    expect([s.lead, s.duty?.lead, s.dutySeq]).toEqual(["spare", "spare", c.hand.seq]);
+    expect(refusals(s, byStandby)).toEqual([null, null, null]);
+  });
+
+  test("when the standby on duty leaves without a word, the screen names the channel's own lead and the owner hands over from the log's assignment", async () => {
+    const c = await handedToSpare();
+    const left = hereThen(c.log, "left", 0, []);
+    expect([left.lead, left.duty, left.dutySeq]).toEqual(["lead", null, c.hand.seq]);
+    const { ev: hand } = handEvent(left, "lead");
+    const taken = await ev("jon", hand);
+    const s = hereThen(c.log, "left", 0, [taken]);
+    expect([s.rejected.get(taken.seq), s.lead, s.dutySeq]).toEqual([undefined, "lead", taken.seq]);
   });
 
   test("kiwi lead and kiwi status name the lead with the rights", async () => {

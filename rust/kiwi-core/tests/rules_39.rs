@@ -1,6 +1,7 @@
 use kiwi_core::ChannelState;
 use kiwi_core::base_wire::{base_from_wire, to_wire};
 use kiwi_core::state::fold::{fold, fold_with_base};
+use kiwi_core::state::fold_on::OpenFold;
 use kiwi_core::state::specs::{done_when, tick_done_when};
 use kiwi_core::state::types::{FoldBase, Roster};
 use kiwi_core::wire::Message;
@@ -31,6 +32,12 @@ impl Case {
 
     fn roster_at(&self, seq: i64, now: i64) -> Roster {
         let mut seats = self.json["roster"].as_array().unwrap().clone();
+        for r in &mut seats {
+            let joined = &self.json["joined"][r["pk"].as_str().unwrap()];
+            if joined.is_i64() {
+                r["at"] = joined.clone();
+            }
+        }
         seats.retain(|r| r["at"].as_i64().unwrap() <= now - SPAN + seq * 1000);
         for r in &mut seats {
             let pk = r["pk"].as_str().unwrap().to_owned();
@@ -135,21 +142,95 @@ fn posts_handovers_and_decisions_are_judged_by_who_was_what_when_they_were_sent(
 }
 
 #[test]
-fn a_decision_on_a_spec_from_a_state_saved_before_counts_as_it_did() {
+fn one_state_that_goes_on_line_by_line_says_the_same() {
     let (now, cases) = cases();
-    let c = cases
-        .iter()
-        .find(|c| c.name == "accepted, and the words changed meanwhile")
-        .unwrap();
-    let mut base = saved(&c.upto(4), &c.roster(), now);
-    base.rules = Some(38);
-    for spec in base.specs.iter_mut().flatten() {
-        spec.words_at = None;
+    let mut went = 0;
+    for c in &cases {
+        let mut open: Option<OpenFold> = None;
+        let mut people = Roster::default();
+        let last = c.messages.len() - 1;
+        for (i, m) in c.messages.iter().enumerate() {
+            let held = &c.messages[..=i];
+            let here = if i == last {
+                c.roster()
+            } else {
+                c.roster_at(m.seq, now)
+            };
+            let same = here == people;
+            people = here;
+            let on = open
+                .as_mut()
+                .filter(|_| same)
+                .and_then(|o| o.step(std::slice::from_ref(m), now));
+            went += i32::from(on.is_some());
+            let state = on.unwrap_or_else(|| {
+                let (o, state) = OpenFold::start(held, &people, now, None, None, None);
+                open = Some(o);
+                state
+            });
+            let fresh = fold(held, &people, now, None, None);
+            let at = format!("{}, live at #{}", c.name, m.seq);
+            let mut refused = c.refused();
+            refused.retain(|r| *r <= m.seq);
+            assert_eq!(refused_in(&state), refused, "{at}");
+            assert!(state == fresh, "{at}");
+            if i == last {
+                c.check(&state, "live");
+            }
+        }
     }
-    let rest: Vec<Message> = c.messages.iter().filter(|m| m.seq > 4).cloned().collect();
-    let s = fold_with_base(&rest, &c.roster(), now, None, None, Some(&base), None);
-    assert!(refused_in(&s).is_empty());
-    assert!(s.specs[&1].result.is_some());
+    assert!(went > 200, "{went}");
+}
+
+struct GoesOn {
+    on: ChannelState,
+    whole: ChannelState,
+    next: FoldBase,
+}
+
+fn goes_on(name: &str) -> GoesOn {
+    let saved: Value =
+        serde_json::from_str(include_str!("../vectors/rules_38_bases.json")).unwrap();
+    let now = saved["now"].as_i64().unwrap();
+    let cases = saved["cases"].as_array().unwrap();
+    let c = cases.iter().find(|c| c["name"] == name).unwrap();
+    let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
+    let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
+    let base: FoldBase = serde_json::from_value(c["base"].clone()).unwrap();
+    let rest: Vec<Message> = messages.iter().filter(|m| m.seq > base.n).cloned().collect();
+    let mut next = None;
+    let mut keep = |b: FoldBase| next = Some(b);
+    GoesOn {
+        on: fold_with_base(&rest, &roster, now, None, None, Some(&base), Some(&mut keep)),
+        whole: fold(&messages, &roster, now, None, None),
+        next: next.unwrap(),
+    }
+}
+
+#[test]
+fn a_duty_saved_by_rules_38_stays_with_the_key_that_had_it() {
+    let first = goes_on("saved while the first of two with one name was on duty");
+    assert_eq!(refused_in(&first.whole), [5, 9, 12]);
+    assert_eq!(refused_in(&first.on), [5, 9, 12]);
+    assert_eq!(first.on.duty, first.whole.duty);
+    assert_eq!(first.on.duty.unwrap().pk.as_deref(), Some("pk-win2"));
+    assert_eq!(first.next.rules, Some(38));
+
+    let second = goes_on("saved after both had written, the second on duty");
+    assert_eq!(refused_in(&second.whole), [5, 9, 12]);
+    assert_eq!(refused_in(&second.on), [4, 9, 12]);
+    for s in [&second.on, &second.whole] {
+        assert_eq!((s.lead.as_deref(), s.duty_seq), (Some("owl"), 14));
+    }
+}
+
+#[test]
+fn a_decision_on_a_spec_saved_by_rules_38_counts() {
+    let f = goes_on("a decision on a spec saved before the rules knew its words");
+    for s in [&f.on, &f.whole] {
+        assert!(refused_in(s).is_empty());
+        assert_eq!(json!(s.specs[&1].result)["verdict"], "accepted");
+    }
 }
 
 #[test]

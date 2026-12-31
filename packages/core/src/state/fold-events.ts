@@ -92,8 +92,13 @@ function assignRefusal(c: Pick<FoldCtx, "leads" | "onDuty">, member: FoldMember,
   return to ? `only the lead on duty or a person gives a task to ${to}` : "only the lead on duty or a person takes a task off its owner";
 }
 
-export const saysGone = (members: ReadonlyMap<string, FoldMember>, m: Pick<Message, "from" | "pk">, ev: { member: string; pk: string }): boolean =>
+const saysGone = (members: ReadonlyMap<string, FoldMember>, m: Pick<Message, "from" | "pk">, ev: { member: string; pk: string }): boolean =>
   !!members.get(m.from)?.owner || m.pk === ev.pk || sponsorsAgent(members, m.from, ev.member) || ownSeat(members, m.from, ev.member);
+
+function hereNow(members: Map<string, FoldMember>, key: { member: string; pk: string }, here: boolean): void {
+  const seat = members.get(key.member);
+  if (seat && !seat.owner && seat.pk === key.pk) seat.active = here;
+}
 
 export interface FoldCtx {
   members: Map<string, FoldMember>;
@@ -284,14 +289,20 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
     case "member.gone": {
       if (!saysGone(members, m, ev)) reject("only the owner, the key itself, or the person it belongs to says a key is gone");
       else if (!c.keysByName.get(ev.member)?.has(ev.pk)) reject(`that key isn't one of ${ev.member}'s`);
-      else if (!c.gone.has(ev.pk)) c.gone.set(ev.pk, m.seq);
+      else if (!c.gone.has(ev.pk)) {
+        c.gone.set(ev.pk, m.seq);
+        hereNow(members, ev, false);
+      }
       break;
     }
 
     case "member.back": {
       if (!member.owner) reject("only the owner lets a removed key back in");
       else if (!c.keysByName.get(ev.member)?.has(ev.pk)) reject(`that key isn't one of ${ev.member}'s`);
-      else c.gone.delete(ev.pk);
+      else {
+        c.gone.delete(ev.pk);
+        hereNow(members, ev, true);
+      }
       break;
     }
 
