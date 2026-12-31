@@ -172,7 +172,7 @@ test("a session read over a line is whole each time, though only what changed is
     { rows: [row("c", "three")], skip: 1, keep: 1 },
   ];
   daemon!.answer = () => ({ ok: true, hosted: true, working: true, more: false, seen: "s", ...answers.shift() });
-  const ask = { room: "r", agent: "fox", limit: 2 };
+  const ask = { room: "r", agent: "fox-in-the-den", limit: 2 };
   const texts = async (seen?: string) => {
     const got = await sessionOnLine(asker(), to(), { ...ask, ...(seen ? { seen } : {}) });
     return got.hosted && "rows" in got ? got.rows.map((r) => ("text" in r ? r.text : "")) : null;
@@ -181,7 +181,7 @@ test("a session read over a line is whole each time, though only what changed is
   expect(await texts("s")).toEqual(["two", "three"]);
   expect(daemon!.asked[1]).toMatchObject({ verb: "session", seen: "s", working: true });
   expect(daemon!.ends.size).toBe(1);
-  expect(daemon!.raw.join("")).not.toContain("fox");
+  expect(daemon!.raw.join("")).not.toContain(ask.agent);
 });
 
 test("a removed app's line closes at once and doesn't open again", async () => {

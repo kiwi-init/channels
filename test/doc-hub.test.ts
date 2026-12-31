@@ -337,7 +337,7 @@ describe("the doc hub keeps each thread's doc on the live socket", () => {
       expect(await store.load(th)).toEqual({ head: 3, state: words, unsent: Uint8Array.of(9) });
       const onDisk = readFileSync(join(dir, `${th}.doc`), "utf8");
       expect(onDisk).not.toContain(b64url(words));
-      expect(onDisk).not.toContain("head");
+      expect(onDisk).not.toContain('"head"');
       expect(await fileDocStore(dir, { roomId, sk: (await generateIdentity("bo")).sk }).load(th)).toBeNull();
       expect(await fileDocStore(dir, { roomId: newRoomId(), sk: seat.sk }).load(th)).toBeNull();
       await Bun.write(join(dir, `${th}.doc`), "{torn");

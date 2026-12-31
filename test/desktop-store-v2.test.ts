@@ -120,7 +120,7 @@ describe("store v2", () => {
     }
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(readdirSync(dir).sort()).toEqual([STORE_FILE, `${STORE_FILE}.bak`]);
-    expect(read(dir).includes("Ana")).toBe(false);
+    expect(read(dir).includes(STORE.relayUrl)).toBe(false);
     expect(opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "darwin" })).json).toEqual(STORE);
     expect(k.sets()).toBe(1);
   });
