@@ -502,6 +502,16 @@ test("a message that couldn't be opened ends the part, and is unread once it can
   expect(owl()?.unread).toBe(0)
 })
 
+test("the new line of a chat stands at the message that came in late, not at one that was read before it", async () => {
+  const room = "split-late-between"
+  markSeenIn(room, { main: 5 })
+  const now = { lead: "win", roster: roled }
+  const ch = await opened(room, { ...now, messages: [said(7, "owl"), said(9, "owl")], holes: [8] })
+  await ch.show(owlChat)
+  await ch.now({ ...now, messages: [said(7, "owl"), said(8, "owl"), said(9, "owl")] }, null)
+  expect(owl()).toMatchObject({ unread: 1, asideSeen: 7 })
+})
+
 describe("however the lead changes, a post nobody saw stays unread and never moves into the orchestrator's chat", () => {
   type Step = { from: string; ev?: Wire["ev"]; gone?: string; dm?: true }
   const post = (from: string): Step => ({ from })

@@ -386,7 +386,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     if (!other || read === undefined) continue
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
-    if (!asideNews.has(other)) asides.set(other, read)
+    if (!asideNews.has(other)) asides.set(other, Math.max(asides.get(other) ?? 0, read))
     if (m.seq <= read) continue
     asideNews.add(other)
     unread.set(other, (unread.get(other) ?? 0) + 1)
