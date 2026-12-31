@@ -116,6 +116,7 @@ export default {
   "chat.composer.back.from.stash": "De volta dos guardados",
   "chat.composer.stashed": "Guardado",
   "chat.composer.not.stashed": "Não guardado: o armazenamento deste computador está cheio. Suas palavras continuam na caixa.",
+  "chat.stash.box.in.use": "Primeiro envie ou limpe o que está na caixa",
   "chat.stash.older.draft": "Seu rascunho anterior está nos guardados: {keys} traz de volta",
   "chat.composer.left": "{count} restantes",
   "chat.composer.key.brings.back": "{key} traz de volta",

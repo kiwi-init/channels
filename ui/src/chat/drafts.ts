@@ -97,6 +97,14 @@ class Kept extends Map<string, string> {
     return this.on !== null
   }
 
+  reread(key: string): boolean {
+    this.flush()
+    const saved = this.onDisk().find((one) => one.key === key)?.text ?? ""
+    if (this.waiting.has(key) || !saved.trim() || saved === this.withLent(key)) return false
+    super.set(key, saved)
+    return true
+  }
+
   isFree(key: string): boolean {
     this.flush()
     return !this.get(key)?.trim() && !this.onDisk().some((saved) => saved.key === key && saved.text.trim())
@@ -175,7 +183,7 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isFree" | "isTouched" | "takeIn" | "showSaved">
+export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "reread" | "isFree" | "isTouched" | "takeIn" | "showSaved">
 
 export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 
@@ -272,10 +280,23 @@ class Attached extends Map<string, Upload[]> {
     return this.settled().then(() => this.on !== null && !this.unsaved.has(key))
   }
 
+  async reread(key: string): Promise<boolean> {
+    const saved = await this.savedNow(key)
+    if (!saved || this.unsaved.has(key) || this.stamps.get(key) === saved.at) return false
+    super.set(key, saved.files)
+    this.stamps.set(key, saved.at)
+    return true
+  }
+
   async isFree(key: string): Promise<boolean> {
+    const saved = await this.savedNow(key)
+    return !this.get(key)?.length && !saved
+  }
+
+  private async savedNow(key: string): Promise<KeptFiles | null> {
     await this.settled()
     const saved = (await this.on?.all())?.find(([name]) => name === key)?.[1]
-    return !this.get(key)?.length && !(isKeptFiles(saved) && isTheirs(saved, this.whose(key)))
+    return isKeptFiles(saved) && isTheirs(saved, this.whose(key)) ? saved : null
   }
 
   private write(act: (on: FileShelf) => Promise<void>, refused: () => void = () => {}): void {
@@ -313,7 +334,7 @@ class Attached extends Map<string, Upload[]> {
   }
 }
 
-export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "isFree">
+export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "reread" | "isFree">
 
 export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}, first: Promise<boolean> = Promise.resolve(true), whose: Whose = () => null): KeptAttached =>
   new Attached(on, onLoad, first, whose)
@@ -446,7 +467,7 @@ export function wordsBack(key: string, text: string, stash: (key: string, text: 
   noteBack(key)
 }
 
-function noteBack(key: string): void {
+export function noteBack(key: string): void {
   backs.set(key, (backs.get(key) ?? 0) + 1)
   for (const l of listeners) l()
 }

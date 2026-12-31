@@ -55,6 +55,20 @@ try {
   await page.waitForTimeout(100);
   expect((await area.inputValue()) === "second draft", "clicking the last row brings it back");
   expect((await chip.count()) === 0, "the chip goes once the stash is empty");
+
+  await area.press("Control+s");
+  await chip.waitFor();
+  await page.locator('.v2-main .composer input[type="file"]').setInputFiles({ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") });
+  const file = page.locator(".v2-main .compose-file");
+  await file.waitFor();
+  await area.press("Control+Shift+S");
+  await page.waitForTimeout(300);
+  expect((await area.inputValue()) === "" && (await file.count()) === 1 && (await chip.count()) === 1, "with a file in the box the draft stays in the stash");
+  expect((await page.getByText("Send or clear what's in the box first").count()) > 0, "and the app says why");
+  await file.getByRole("button").click();
+  await area.press("Control+Shift+S");
+  await page.waitForTimeout(300);
+  expect((await area.inputValue()) === "second draft", "with the file gone it comes back");
 } finally {
   await browser.close();
   await server.stop(true);
