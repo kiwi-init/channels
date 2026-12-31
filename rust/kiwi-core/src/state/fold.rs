@@ -1815,6 +1815,15 @@ impl Cursor {
         }
     }
 
+    fn in_thread<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
+        match (self.as_placed(m), earlier_parent(m)) {
+            (Cow::Owned(_), Some(p)) if matches!(self.place_at(p), Some(Place::Task { .. })) => {
+                Cow::Borrowed(m)
+            }
+            (placed, _) => placed,
+        }
+    }
+
     fn place_at(&self, seq: i64) -> Option<Place> {
         self.ask_lookup().place_at(seq).cloned()
     }
@@ -2280,7 +2289,12 @@ impl Cursor {
                     }
                 }
             }
-            let place = place_of_message(|p| self.place_at(p), &self.tasks, &self.members, &placed);
+            let place = place_of_message(
+                |p| self.place_at(p),
+                &self.tasks,
+                &self.members,
+                &self.in_thread(m),
+            );
             self.place_of.insert(m.seq, place.clone());
             if editable(m) {
                 self.chat_by.insert(m.seq, m.from.clone());
@@ -2461,7 +2475,7 @@ impl Cursor {
         }
 
         if m.kind != "event" {
-            let parent = earlier_parent(&self.as_placed(m));
+            let parent = earlier_parent(&self.in_thread(m));
             let root = match parent {
                 None => m.seq,
                 Some(p) => self.ask_lookup().top_of(p),

@@ -504,6 +504,11 @@ export function cursor(
     const isApart = parent !== undefined && m.room !== undefined && !!rooms.get(m.room)?.members && roomAt(parent) !== m.room;
     return isApart ? omit(m, "re") : m;
   };
+  const inThread = (m: Message): Message => {
+    const placed = asPlaced(m);
+    const parent = placed === m ? undefined : earlierParent(m);
+    return parent !== undefined && placeAt(parent)?.kind === "task" ? m : placed;
+  };
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
@@ -879,7 +884,7 @@ export function cursor(
           for (const old of [...passedAsks.keys()].slice(0, Math.max(0, passedAsks.size - PASSED_ASKS_KEPT))) passedAsks.delete(old);
           for (const t of questionAnswered(tasks, r, first, { seq: m.seq, by: m.from, at, closed: closedNote })) if (t.state !== "landing") tickTask(t, m.seq, at);
         }
-        const place = placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, placed);
+        const place = placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, inThread(m));
         placeOf.set(m.seq, place);
         if (editable(m)) chatBy.set(m.seq, m.from);
         if (m.kind === "done" && m.task !== undefined && tasks.get(m.task)?.state !== "done") rejected.set(m.seq, `${taskId(m.task)} isn't done here`);
@@ -952,7 +957,7 @@ export function cursor(
       }
 
       if (m.kind !== "event") {
-        const parent = earlierParent(asPlaced(m));
+        const parent = earlierParent(inThread(m));
         const root = parent === undefined ? m.seq : topOf(parent);
         threadOf.set(m.seq, root);
         noteSpecComment(specs, parent, root, m);
