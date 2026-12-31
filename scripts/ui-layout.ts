@@ -35,7 +35,7 @@ const CHANNEL_BUTTONS = '.v2-bar [aria-label="Channel settings"]';
 const CHATS = ["channel", "long-feed"];
 const PAGES: Readonly<Record<string, readonly string[]>> = {
   specs: [".v2-specs-page .v2-spec-line", CHANNEL_BUTTONS],
-  "task-waiting": [".v2-specs-page .v2-spec-line", CHANNEL_BUTTONS],
+  "task-waiting": [".v2-specs-page .v2-spec-line", ".v2-rail .panel .task-title", CHANNEL_BUTTONS],
   settings: ['[role="dialog"][aria-label="Settings"]', ".v2-main article.msg", CHANNEL_BUTTONS],
   waiting: [".v2-home .start-wait"],
   "channel-broken": [".v2-home .crash-title"],
