@@ -238,5 +238,9 @@
     <string name="only_owner_lets_in">只有频道所有者能允许其加入。</string>
     <string name="join_code">验证码</string>
     <string name="lock_turned_off">关闭</string>
+    <string name="two_left">%1$s 已不在频道里，所以什么都没有发送。</string>
+    <string name="two_old">%1$s 的应用版本太旧，需要先更新才能收到这样的私信，所以什么都没有发送。</string>
+    <string name="two_unclear">这里不止一个成员用过 %1$s 这个名字，所以什么都没有发送。</string>
+    <string name="two_unmade">无法开始与 %1$s 的对话，所以什么都没有发送。</string>
     <string name="two_lists">这部手机发现了两份不同的设备列表，无法判断哪一份正确。请在“你”中退出登录，然后重新登录。</string>
 </resources>

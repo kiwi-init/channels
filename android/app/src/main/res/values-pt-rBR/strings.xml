@@ -252,5 +252,9 @@
     <string name="only_owner_lets_in">Só o dono do canal pode deixar entrar.</string>
     <string name="join_code">Código</string>
     <string name="lock_turned_off">Desativado</string>
+    <string name="two_left">%1$s não está mais no canal, então nada foi enviado.</string>
+    <string name="two_old">O app de %1$s é antigo demais para mensagens diretas e precisa ser atualizado antes, então nada foi enviado.</string>
+    <string name="two_unclear">Mais de um membro daqui já usou o nome %1$s, então nada foi enviado.</string>
+    <string name="two_unmade">Não foi possível iniciar a conversa com %1$s, então nada foi enviado.</string>
     <string name="two_lists">Este celular encontrou duas listas diferentes dos seus dispositivos e não consegue saber qual está certa. Saia da conta em Você e entre de novo.</string>
 </resources>

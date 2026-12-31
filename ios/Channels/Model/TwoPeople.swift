@@ -1,0 +1,52 @@
+#if DEBUG
+    import Foundation
+
+    @MainActor
+    enum TwoPeople {
+        private static let made = !UserDefaults.standard.bool(forKey: "noRoom")
+
+        static func start(_ model: AppModel, _ engine: Engine) {
+            guard var room = model.rooms.values.first else { return }
+            let place = room.dmKey(with: "ana")
+            let start = Date.now.timeIntervalSince1970 * 1000 - 10 * 60_000
+            func line(_ seq: Int, _ from: String, _ body: String, choices: [String] = [], membersOnly: Bool = false) -> MessageView {
+                MessageView(
+                    seq: seq, from: from, at: start + Double(seq - 900) * 60_000, kind: "msg", body: body, event: false, mine: from == room.me, quote: nil,
+                    choices: choices, chosen: nil, waiting: !choices.isEmpty, images: 0, task: nil, reactions: [], shown: body, plain: body,
+                    membersOnly: membersOnly)
+            }
+            let question = line(902, "ana", "Which day do we ship?", choices: ["Tuesday", "Thursday"])
+            let inside = [
+                line(903, room.me, "I'll read the notes first.", membersOnly: true), line(904, "ana", "Take your time.", membersOnly: true),
+            ]
+            let messages = [line(901, "ana", "The release notes are ready."), question] + (made ? inside : [])
+            room.members.append(
+                MemberView(
+                    name: "ana", display: "Ana", kind: "human", role: nil, owner: false, lead: false, color: nil, here: true, activity: nil, sponsor: nil,
+                    model: nil, harness: nil, mono: false, doing: []))
+            room.places.append(
+                PlaceView(
+                    key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: messages.last?.seq ?? 0, last: messages.last,
+                    membersOnly: made))
+            room.asks.append(
+                AskView(
+                    seq: question.seq, from: question.from, body: question.body, at: question.at, label: "Question for you", choices: question.choices, task: nil,
+                    place: place, shown: question.shown, plain: question.plain, readByAll: made))
+            model.rooms[room.code] = room
+            model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
+            if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, Spot(code: room.code, place: place)) }
+        }
+
+        private static func refuse(_ model: AppModel, _ engine: Engine, _ spot: Spot) {
+            var tries = 0
+            engine.standIn = { request in
+                guard request["op"] as? String == "send" else { throw EngineError.refused(Demo.refusal) }
+                tries += 1
+                if tries == 1 { throw EngineError.later(LaterView(waits: "old", who: "Ana")) }
+                return Data("905".utf8)
+            }
+            model.demoSends = true
+            model.post(spot, "Tuesday is fine", re: nil)
+        }
+    }
+#endif

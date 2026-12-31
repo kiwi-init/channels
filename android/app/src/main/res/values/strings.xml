@@ -245,5 +245,9 @@
     <string name="only_owner_lets_in">Only the channel\'s owner can let them in.</string>
     <string name="join_code">Code</string>
     <string name="lock_turned_off">Off</string>
+    <string name="two_left">%1$s isn\'t in the channel any more, so nothing was sent.</string>
+    <string name="two_old">%1$s\'s app is too old for direct messages like this and has to be updated first, so nothing was sent.</string>
+    <string name="two_unclear">More than one member here has been called %1$s, so nothing was sent.</string>
+    <string name="two_unmade">The conversation with %1$s couldn\'t be started, so nothing was sent.</string>
     <string name="two_lists">This phone found two different lists of your devices and can\'t tell which one is right. Sign out under You, then sign in again.</string>
 </resources>

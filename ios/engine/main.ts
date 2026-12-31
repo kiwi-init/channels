@@ -834,7 +834,14 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    const more = e instanceof ChangedError ? { changed: e.changed } : e instanceof SentError ? { unsure: e.unsure } : e instanceof LaterError ? { later: e.who } : {};
+    const more =
+      e instanceof ChangedError
+        ? { changed: e.changed }
+        : e instanceof SentError
+          ? { unsure: e.unsure }
+          : e instanceof LaterError
+            ? { later: { waits: e.waits, who: e.who, why: withoutPurchaseLinks(e.why) } }
+            : {};
     reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError, ...more };
   }
   return JSON.stringify(reply);

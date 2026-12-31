@@ -81,7 +81,8 @@ struct Dock: View {
     private var here: PlaceView? { room.placeView(spot.place) }
     private var asked: AskView? { answering.map { a in room.asks.first { $0.seq == a.seq } ?? a } }
     private var readByAll: Bool {
-        if asked?.readByAll == true { return true }
+        guard let asked else { return false }
+        if asked.readByAll == true { return true }
         guard here?.membersOnly != true, let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
         return room.member(other)?.isPerson == true
     }

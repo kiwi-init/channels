@@ -20,6 +20,8 @@ import { approveTask, sendBackTask, type TaskSend } from "@kiwi/channel/task-act
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
+import { dmPlan } from "@kiwi/app/dm-plan.ts";
+import { downWhy } from "@kiwi/core/client/relay.ts";
 import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
@@ -45,9 +47,22 @@ const merged = (prev: readonly Message[], more: readonly Message[]): Message[] =
 
 const DECIDED = { approved: { what: "The approval of", not: "wasn't approved", again: "approve" }, rejected: { what: "The rejection of", not: "wasn't sent back", again: "send it back" } };
 
+const WAITS = {
+  soon: (who: string) => `This phone doesn't know yet if you and ${who} have a conversation of your own, so nothing was sent. Try again in a moment.`,
+  left: (who: string) => `${who} isn't in the channel any more, so nothing was sent.`,
+  old: (who: string) => `${who}'s app is too old for direct messages like this and has to be updated first, so nothing was sent.`,
+  other: (who: string) => `More than one member here has been called ${who}, so nothing was sent.`,
+  unclear: (who: string) => `More than one member here has been called ${who}, so nothing was sent.`,
+  unmade: (who: string) => `The conversation with ${who} couldn't be started, so nothing was sent.`,
+};
+
 export class LaterError extends Error {
-  constructor(readonly who: string) {
-    super(`This phone doesn't know yet if you and ${who} have a conversation of your own, so nothing was sent. Try again in a moment.`);
+  constructor(
+    readonly waits: keyof typeof WAITS,
+    readonly who: string,
+    readonly why = "",
+  ) {
+    super(why ? `${WAITS[waits](who)} (${why})` : WAITS[waits](who));
   }
 }
 
@@ -351,14 +366,30 @@ export class Room {
     const pictures = imgs.length ? { imgs: [...imgs] } : {};
     if (this.roomShown(name) === undefined) await this.gather(name);
     this.flush();
-    const room = this.roomShown(name);
+    const room = this.roomShown(name) ?? (await this.madeFor(name));
     if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...pictures });
     const { words, ...link } = this.inside(this.state, room, body, re);
     return this.sendWoken(words, { kind: "msg", room, ...link, ...pictures });
   }
 
-  private notYet(name: string): LaterError {
-    return new LaterError(this.state?.members.get(name)?.display ?? name);
+  private notYet(name: string, waits: keyof typeof WAITS = "soon", why?: string): LaterError {
+    return new LaterError(waits, this.state?.members.get(name)?.display ?? name, why);
+  }
+
+  private async madeFor(name: string): Promise<string | undefined> {
+    if (this.namesAgent(name)) return undefined;
+    const proven = this.provenRoom(name);
+    if (proven !== undefined || !this.state) return proven;
+    const plan = dmPlan({ me: this.me, state: this.state, roster: this.roster.filter((m) => !m.unverified) }, name);
+    if (plan.kind === "room") return plan.room;
+    if (plan.kind !== "make") throw this.notYet(name, plan.kind === "hold" ? plan.why : "soon");
+    try {
+      return await this.keyring.call(this.code, "makeDm", plan.seat);
+    } catch (e) {
+      const why = downWhy(e);
+      this.hooks.log(`a room for two wasn't made: ${why}`);
+      throw this.notYet(name, "unmade", why);
+    }
   }
 
   private roomShown(name: string): string | undefined {
@@ -517,7 +548,8 @@ export class Room {
   private async sendWoken(body: string, opts: SendOptions, answered?: Answered): Promise<number> {
     const open = opts.room === undefined && (opts.dm || (answered && !this.staysInRoom(answered.ask)));
     for (const name of open ? (opts.to ?? []) : []) {
-      if (this.provenRoom(name) !== undefined && !answered?.saidOpen) throw this.notYet(name);
+      const room = this.provenRoom(name);
+      if (answered ? room !== undefined && !answered.saidOpen : !this.namesAgent(name)) throw this.notYet(name);
     }
     const state = this.state;
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);

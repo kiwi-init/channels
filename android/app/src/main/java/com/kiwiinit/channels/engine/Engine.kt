@@ -37,6 +37,7 @@ import org.json.JSONObject
 import com.kiwiinit.channels.R
 import com.kiwiinit.channels.model.Words
 import com.kiwiinit.channels.model.changedWords
+import com.kiwiinit.channels.model.laterWords
 import com.kiwiinit.channels.model.unsureWords
 
 open class EngineException(message: String) : Exception(message)
@@ -123,7 +124,7 @@ class Engine(private val app: Context, private val words: () -> Words, private v
             val changed = reply["changed"]?.let { wire.decodeFromJsonElement(ChangedView.serializer(), it) }
             if (changed != null) throw ChangedException(changedWords(words(), changed), changed)
             reply["unsure"]?.let { throw SentException(unsureWords(words(), wire.decodeFromJsonElement(UnsureView.serializer(), it))) }
-            reply["later"]?.jsonPrimitive?.contentOrNull?.let { throw LaterException(words()(R.string.not_known_yet, it)) }
+            reply["later"]?.let { throw LaterException(laterWords(words(), wire.decodeFromJsonElement(LaterView.serializer(), it))) }
             throw if (reply["sent"]?.jsonPrimitive?.booleanOrNull == true) SentException(why) else EngineException(why)
         }
         return reply["value"] ?: JsonNull
