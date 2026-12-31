@@ -291,24 +291,25 @@ export function owedLater(member: Pick<StoredMember, "access" | "identity">, id:
 
 export type Placing = "saved" | "unsaved" | "no"
 
-export function onlyAgainByHand(owner: Owner, id: string, why: string): void {
+export async function onlyAgainByHand(owner: Owner, id: string, why: string): Promise<boolean> {
   const line = unsentIn(owner).find((p) => p.id === id)
   const key = keyOf(owner, id)
   const isWritten = busy.has(key) || !writes.has(key)
-  if (line?.byHand && line.failed === why && isWritten) return
-  const markFirst = !!line?.lostImages && !line.byHand
-  changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why, ...(markFirst ? {} : { byHand: true }) } : p)))
-  if (markFirst) void onlyByHand(owner, id)
+  if (!line?.byHand || line.failed !== why || !isWritten) {
+    const markFirst = !!line?.lostImages && !line.byHand
+    changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why, ...(markFirst ? {} : { byHand: true }) } : p)))
+    if (markFirst) void onlyByHand(owner, id)
+  }
+  return (await onRecord(owner, id)) || !isOnDisk(key)
 }
 
 export async function returnUnsent(owner: Owner, id: string, why: string, place?: () => void, first?: () => Promise<Placing>): Promise<"returned" | "gone" | "kept"> {
-  onlyAgainByHand(owner, id, why)
-  const marked = await onRecord(owner, id)
+  const marked = await onlyAgainByHand(owner, id, why)
   if (!holds(owner, id)) return "gone"
   const key = keyOf(owner, id)
   const standing = stoppedBy(owner, id)
   if (!holds(owner, id)) return "gone"
-  if (standing !== null || (isOnDisk(key) && !marked)) return "kept"
+  if (standing !== null || !marked) return "kept"
   const placing = first
     ? await inTime(
         first().catch((): Placing => "no"),

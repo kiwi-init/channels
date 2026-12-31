@@ -235,7 +235,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
   const holds = useCallback((id: string) => unsentIn(owner).some((p) => p.id === id), [owner])
   useEffect(() => void openUnsent(member), [member])
-  useBackToBox(pending)
+  useBackToBox(owner, pending)
   const [inTurn] = useState(sendsInTurn)
   const [dmOnce] = useState(dmsOnce)
   const shown = useShown()
