@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 
 import { bytesOf, sizeText } from "~/chat/doc/bytes"
 import { ImageButton, warmFeed } from "~/chat/image-button"
+import { keyedFiles, keyedImages } from "~/chat/media-keys"
 import { pictureBox } from "~/chat/picture-box"
 import { keepPictureSize, pictureSize } from "~/live/picture-sizes"
 import type { BlockFiles, DocFile, DocImage, Image } from "~/model"
@@ -73,15 +74,15 @@ export function BlockFilesView({ code, media, open }: { code: string; media: Blo
     <>
       {media.imgs.length > 0 && (
         <div className="msg-images">
-          {media.imgs.map((img) => (
-            <DocShot key={img.ref.id} code={code} img={img} open={open} />
+          {keyedImages(media.imgs).map(({ key, item: img }) => (
+            <DocShot key={key} code={code} img={img} open={open} />
           ))}
         </div>
       )}
       {media.files.length > 0 && (
         <div className="msg-files">
-          {media.files.map((f) => (
-            <DocFileChip key={f.pieces.map((p) => p.id).join("+") || f.name} code={code} file={f} />
+          {keyedFiles(media.files).map(({ key, item: f }) => (
+            <DocFileChip key={key} code={code} file={f} />
           ))}
         </div>
       )}
