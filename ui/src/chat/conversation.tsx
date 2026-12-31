@@ -17,8 +17,8 @@ import { MessageRow } from "~/chat/message"
 import { KeepPlace } from "~/chat/keep-place"
 import { useStick } from "~/chat/stick"
 import { linked } from "~/chat/linked"
-import { replyTaken, replyWaiting } from "~/chat/reply-next"
-import { flash, jumpTo, ReplyContext, replyTo, useReplying, type Quoting, type Replying } from "~/chat/reply"
+import { composerKey } from "~/chat/drafts"
+import { flash, jumpTo, ReplyContext, replyTo, useReplies, useReplying } from "~/chat/reply"
 import type { Jump } from "~/chat/search-box"
 import { paintHits } from "~/chat/search-paint"
 import { t } from "~/i18n/i18n"
@@ -242,15 +242,7 @@ export function Conversation({
     }
   }, [target, visit, code, earlierTo])
   const waiting = target !== null && reached !== visit
-  const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(() => {
-    const m = channel.messages.find((x) => x.seq === replyWaiting(code))
-    return m && !also?.has(m) ? { key, quoting: replyTo(m) } : null
-  })
-  useEffect(() => replyTaken(code), [code])
-  const replying = useMemo((): Replying => {
-    const here = reply?.key === key ? reply : null
-    return { quoting: here?.quoting ?? null, chosen: here, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
-  }, [reply, key])
+  const replying = useReplies(composerKey(code, where))
   const doc = docOf(channel, where)
   const placeName =
     where.kind === "room"

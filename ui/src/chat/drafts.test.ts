@@ -1,7 +1,27 @@
 import { describe, expect, test } from "bun:test"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
-import { attached, backWords, composerKey, drafts, giveBack, keptAttached, keptDrafts, tooLong, type FileShelf, wordsBack } from "~/chat/drafts"
+import {
+  arrived,
+  attached,
+  backWords,
+  chooseReply,
+  composerKey,
+  drafts,
+  forgetDrafts,
+  giveBack,
+  giveBackAs,
+  isBoxEmpty,
+  keptAttached,
+  keptDrafts,
+  replyBack,
+  replyIn,
+  tooLong,
+  type FileShelf,
+  wordsBack,
+} from "~/chat/drafts"
+import { replyByNumber, replyTo, resolved } from "~/chat/reply"
 import type { Upload } from "~/model"
+import { wrote } from "~/words"
 import { keysHint } from "~/kit/keys"
 
 const image: Upload = { name: "a.png", mime: "image/png", data: "AAAA" }
@@ -34,6 +54,80 @@ describe("giveBack", () => {
   test("the key matches the composer's: channel, place and thread", () => {
     expect(composerKey("c", { kind: "room", room: "general" })).toBe('c:{"kind":"room","room":"general"}:')
     expect(composerKey("c", { kind: "room", room: "general" }, 7)).toBe('c:{"kind":"room","room":"general"}:7')
+  })
+})
+
+describe("the chosen reply", () => {
+  const answer = (seq: number) => replyTo({ seq, from: "owl", at: 1, text: wrote("the plan"), where: { kind: "room", room: "general" } })
+  const room = composerKey("r1", { kind: "room", room: "general" })
+  const task = composerKey("r1", { kind: "task", task: 4 })
+  const thread = composerKey("r1", { kind: "room", room: "general" }, 7)
+  const otherThread = composerKey("r1", { kind: "room", room: "general" }, 8)
+
+  test("every conversation, task and thread keeps its own, and taking one away leaves the others", () => {
+    const all = [room, task, thread, otherThread]
+    all.forEach((key, i) => chooseReply(key, answer(i + 1)))
+    expect(all.map(replyIn)).toMatchObject([{ to: { seq: 1 } }, { to: { seq: 2 } }, { to: { seq: 3 } }, { to: { seq: 4 } }])
+    chooseReply(task, null)
+    expect(all.map(replyIn)).toMatchObject([{ to: { seq: 1 } }, null, { to: { seq: 3 } }, { to: { seq: 4 } }] as object[])
+  })
+
+  test("a box with only a chosen reply is in use, and leaving the channel takes its replies along", async () => {
+    const other = composerKey("r2", { kind: "room", room: "general" })
+    chooseReply(room, answer(1))
+    chooseReply(other, answer(2))
+    expect(await isBoxEmpty(room)).toBe(false)
+    await forgetDrafts((key) => key.startsWith("r1:"))
+    expect([replyIn(room), await isBoxEmpty(room)]).toEqual([null, true])
+    expect(replyIn(other)).toMatchObject({ to: { seq: 2 } })
+  })
+
+  test("text that comes back never lands beside a reply chosen meanwhile", () => {
+    const stashed: string[] = []
+    drafts.set(room, "")
+    chooseReply(room, answer(2))
+    expect(giveBack(room, "refused", [], (_k, words) => stashed.push(words))).toBe("stash")
+    wordsBack(room, "from before the restart", (_k, words) => stashed.push(words))
+    expect([stashed, drafts.get(room)]).toEqual([["refused", "from before the restart"], ""])
+    expect(replyIn(room)).toMatchObject({ to: { seq: 2 } })
+    chooseReply(room, null)
+  })
+
+  test("it holds whom it answers, not the words", () => {
+    chooseReply(room, answer(3))
+    expect(replyIn(room)).toEqual({ kind: "message", to: { seq: 3, from: "owl" }, excerpt: null })
+    chooseReply(room, null)
+  })
+
+  test("a message named by its number: the loaded one, the bare number when it isn't loaded, none when it stands in another place", () => {
+    const general = { kind: "room", room: "general" } as const
+    const at = (seq: number, id: string) => ({ seq, from: "owl", at: 1, text: wrote("x"), where: { kind: "room", room: id } }) as const
+    const messages = [at(4, "general"), at(5, "hut")]
+    expect(replyByNumber(messages, 4, general)).toEqual({ kind: "message", to: { seq: 4, from: "owl" }, excerpt: null })
+    expect(replyByNumber(messages, 3, general)).toEqual({ kind: "message", to: { seq: 3 }, excerpt: null })
+    expect(replyByNumber(messages, 5, general)).toBeNull()
+  })
+
+  test("chosen by its number while it wasn't loaded, a message of another room shows nothing once that room is loaded", () => {
+    const general = { kind: "room", room: "general" } as const
+    const hut = { kind: "room", room: "hut" } as const
+    const secret = { seq: 5, from: "owl", at: 1, text: wrote("only for the hut"), where: hut }
+    chooseReply(room, replyByNumber([], 5, general))
+    const seq = 5
+    expect(replyIn(room)).toEqual({ kind: "message", to: { seq }, excerpt: null })
+    expect(resolved([], seq, general)).toEqual({ state: "unloaded" })
+    expect(resolved([secret], seq, general)).toEqual({ state: "elsewhere" })
+    expect(resolved([secret], seq, hut)).toEqual({ state: "here", m: secret })
+    expect(resolved([{ ...secret, deleted: true }], seq, hut)).toEqual({ state: "deleted" })
+    chooseReply(room, null)
+  })
+
+  test("a message that came back takes the chosen reply over, and lets go of it when it arrives after all", () => {
+    giveBackAs({ id: "x1", replyTo: 1 }, room, "ship it", [])
+    chooseReply(room, answer(9))
+    expect(replyBack(room)).toBe(9)
+    arrived(room, "x1")
+    expect([drafts.get(room), replyIn(room)]).toEqual(["", null])
   })
 })
 

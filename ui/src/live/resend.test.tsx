@@ -12,8 +12,8 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { attached, choosesReply, composerKey, drafts, edited, keepsReply, replyBack, takeReturned } from "~/chat/drafts"
-import { givenReplies } from "~/chat/reply"
+import { attached, chooseReply, composerKey, drafts, edited, replyBack, replyIn, takeReturned } from "~/chat/drafts"
+import { replyTo } from "~/chat/reply"
 import { returnedOnDisk } from "~/chat/returned"
 import { linesNow } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
@@ -25,7 +25,8 @@ import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
 import { changeUnsent, forgetUnsent, restoreUnsent, rowOf, returnUnsent, unsentIn } from "~/live/unsent"
 import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
-import type { SendExtras, Upload, Where } from "~/model"
+import type { Message, SendExtras, Upload, Where } from "~/model"
+import { wrote } from "~/words"
 
 const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
@@ -35,6 +36,7 @@ const answered = { v: 1, id: "m7", seq: 7, from: "jow", pk: "pk-jow", sigOk: tru
 const ops = { v: 1, id: "ops", seq: 1, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "event", body: "", ev: { op: "room.create", id: "ops", name: "ops" } } as Wire
 const state = fold([ops, answered], roster, NOW)
 const me = ownerOf("room", "pk-jow")
+const replyAt = (seq: number, from: string, local?: Message["local"]) => replyTo({ seq, from, at: NOW, text: wrote(""), where: general, ...(local ? { local } : {}) })
 const ROWS = "kiwi:unsent:notes"
 const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)
 
@@ -1065,6 +1067,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     drafts.delete(box)
     attached.delete(box)
     takeReturned(box)
+    chooseReply(box, null)
     off = onTakeOut((id) => void taken.push(id), "kiwi")
     spies.push(spyOn(toasts, "announce").mockImplementation((text: string) => void said.push(text)))
     spies.push(spyOn(drafts, "isSaved").mockImplementation(() => true))
@@ -1137,9 +1140,9 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     await stays()
     expect(attached.get(box)).toEqual(files)
     attached.delete(box)
-    choosesReply(box, true)
+    chooseReply(box, replyAt(9, "jow"))
     await stays()
-    choosesReply(box, false)
+    chooseReply(box, null)
     expect(await ch.toDraft()).toBeNull()
     expect(drafts.get(box)).toBe("ship it")
   })
@@ -1350,9 +1353,9 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const id = unsentIn(me)[0]?.id ?? ""
     ch.relay.set(id, "ship it")
     expect(await ch.toDraft()).toBeNull()
-    keepsReply(box, { seq: 9, from: "jow" })
+    chooseReply(box, replyAt(9, "jow"))
     expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 9 }]])
-    keepsReply(box, null)
+    chooseReply(box, null)
     expect(returnedOnDisk()[0]?.[1].replyTo).toBeUndefined()
     ch.answers(ch.land)
     await ch.say("ship it", { box: { key: box }, images: files })
@@ -1364,7 +1367,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     const id = unsentIn(me)[0]?.id ?? ""
     ch.relay.set(id, "ship it")
     expect(await ch.toDraft()).toBeNull()
-    keepsReply(box, { seq: -5, from: "atlas", local: { id: "lead-b", copy: { state: "waiting" } } })
+    chooseReply(box, replyAt(-5, "atlas", { id: "lead-b", copy: { state: "waiting" } }))
     const [, saved] = returnedOnDisk()[0] ?? []
     expect(saved).toMatchObject({ id, replyId: "lead-b", replyFrom: "atlas" })
     expect(saved?.replyTo).toBeUndefined()
@@ -1384,7 +1387,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
       throw new Error("QuotaExceededError")
     })
     spies.push(full)
-    keepsReply(box, { seq: 9, from: "jow" })
+    chooseReply(box, replyAt(9, "jow"))
     expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 7 }]])
     expect(replyBack(box)).toBe(9)
   })
@@ -1421,7 +1424,7 @@ describe("an answer to a message in a room with its own members, in a task with 
   const inTask = async (answer: Answer) => {
     drafts.set(box, "")
     attached.delete(box)
-    givenReplies.clear()
+    chooseReply(box, null)
     const stored: string[] = []
     const went: SendOptions[] = []
     const ch = await opened()
@@ -1461,7 +1464,31 @@ describe("an answer to a message in a room with its own members, in a task with 
     const { say } = await inTask(tooBig)
     await say([note])
     expect([drafts.get(box), attached.get(box)]).toEqual(["see this", [note]])
-    expect(givenReplies.get(box)).toMatchObject({ kind: "message", to: { seq: 10 } })
+    expect(replyIn(box)).toMatchObject({ kind: "message", to: { seq: 10 } })
+    expect(unsentIn(me)).toEqual([])
+  })
+
+  test("refused after another reply was chosen, an answer stays a line and the new choice stays", async () => {
+    const { ch, say } = await inTask(async () => {
+      chooseReply(box, replyAt(12, "jow"))
+      return tooBig()
+    })
+    await say([note])
+    expect(drafts.get(box) ?? "").toBe("")
+    expect(replyIn(box)).toMatchObject({ to: { seq: 12 } })
+    expect(unsentIn(me)).toMatchObject([{ text: "see this", replyTo: 10, failed: "too long", byHand: true }])
+    expect(ch.tried).toHaveLength(1)
+  })
+
+  test("refused after a reply was chosen, a plain message goes to the stash, not beside that reply", async () => {
+    const { ch } = await inTask(async () => {
+      chooseReply(box, replyAt(12, "jow"))
+      return tooBig()
+    })
+    await ch.say("just saying", { images: [picture] }, place)
+    for (let i = 0; i < 5; i++) await act(async () => void (await import("~/live/stored-files")))
+    expect([drafts.get(box) ?? "", attached.get(box)]).toEqual(["", undefined])
+    expect(replyIn(box)).toMatchObject({ to: { seq: 12 } })
     expect(unsentIn(me)).toEqual([])
   })
 
@@ -1470,7 +1497,7 @@ describe("an answer to a message in a room with its own members, in a task with 
     drafts.set(box, "typed meanwhile")
     await say([note])
     expect(drafts.get(box)).toBe("typed meanwhile")
-    expect(givenReplies.has(box)).toBe(false)
+    expect(replyIn(box)).toBeNull()
     expect(unsentIn(me)).toMatchObject([{ text: "see this", images: [note], replyTo: 10, failed: "too long", byHand: true }])
     ch.answers(async (_, opts) => (went.push(opts), 11))
     await ch.retry()
