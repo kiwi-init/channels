@@ -500,6 +500,11 @@ export function cursor(
   let unpacked: Map<number, Whereabouts> | undefined;
   const older = (): Map<number, Whereabouts> => (unpacked ??= unpackPlaces(from?.olderPlaces));
   const roomAt = (seq: number): string | undefined => roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
+  const parentIn = (m: Message): number | undefined => {
+    const parent = earlierParent(m);
+    const isApart = parent !== undefined && m.room !== undefined && !!rooms.get(m.room)?.members && roomAt(parent) !== m.room;
+    return isApart ? undefined : parent;
+  };
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
@@ -830,7 +835,7 @@ export function cursor(
         return;
       }
       if (m.kind !== "event") {
-        const parent = earlierParent(m);
+        const parent = parentIn(m);
         const inherited = parent !== undefined ? roomAt(parent) : undefined;
         const fromSpec = inherited !== undefined && rooms.get(inherited)?.spec !== undefined ? inherited : undefined;
         const said = (fromSpec ? GENERAL_ROOM : inherited) ?? m.room ?? GENERAL_ROOM;
@@ -971,7 +976,7 @@ export function cursor(
       }
 
       if (m.kind !== "event") {
-        const parent = earlierParent(m);
+        const parent = parentIn(m);
         const root = parent === undefined ? m.seq : topOf(parent);
         threadOf.set(m.seq, root);
         noteSpecComment(specs, parent, root, m);

@@ -1800,6 +1800,17 @@ impl Cursor {
             .or_else(|| self.older.get(&seq)?.known_room())
     }
 
+    fn parent_in(&self, m: &Message) -> Option<i64> {
+        let parent = earlier_parent(m)?;
+        let closed = m
+            .room
+            .as_ref()
+            .filter(|r| self.rooms.get(*r).is_some_and(|x| x.members.is_some()));
+        closed
+            .is_none_or(|r| self.room_at(parent) == Some(r))
+            .then_some(parent)
+    }
+
     fn place_at(&self, seq: i64) -> Option<Place> {
         self.ask_lookup().place_at(seq).cloned()
     }
@@ -2109,7 +2120,7 @@ impl Cursor {
             return Ok(());
         }
         if m.kind != "event" {
-            let parent = earlier_parent(m);
+            let parent = self.parent_in(m);
             let inherited = parent.and_then(|p| self.room_at(p).cloned());
             let from_spec = inherited
                 .clone()
@@ -2515,7 +2526,7 @@ impl Cursor {
         }
 
         if m.kind != "event" {
-            let parent = earlier_parent(m);
+            let parent = self.parent_in(m);
             let root = match parent {
                 None => m.seq,
                 Some(p) => self.ask_lookup().top_of(p),

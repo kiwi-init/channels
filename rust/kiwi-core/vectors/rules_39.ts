@@ -27,6 +27,7 @@ interface Case {
   asked?: number[];
   verdict?: string | null;
   boxes?: [string, boolean][];
+  stands?: [seq: number, room: string, place: string, root: number][];
 }
 
 const raw = (seq: number, from: string, more: object, pk = `pk-${from}`): Raw => ({ v: 1, id: `m${seq}`, seq, from, pk, sigOk: true, ts: T + seq * 1000, rts: T + seq * 1000, ops: 37, ...more });
@@ -55,6 +56,13 @@ const write = (seq: number, text: string, v?: number) => ev(seq, "owl", { op: "s
 const judge = (seq: number, by: string, verdict: string, v?: number) => ev(seq, by, { op: "spec.result", ask: 1, verdict, ...(verdict === "back" ? { note: "the gate" } : {}), ...(v ? { v } : {}) });
 const spec39 = (more: Raw[]): Raw[] => [raw(1, "jow", { kind: "msg", body: "paint the fence" }), write(2, "# Fence\n\n- [x] green\n- [ ] dry"), ev(3, "jow", { op: "spec.approve", ask: 1, v: 2 }), ...more];
 const here = [jow, seat("owl", lead)];
+
+const HUT = "hutroom1";
+const NEST = "nestroom1";
+const people = [jow, ann(true), seat("win")];
+const room = (seq: number, by: string, id: string, names: string[], more: object = {}) => ev(seq, by, { op: "room.create", id, name: "", members: names.map((name) => ({ name, pk: `pk-${name}` })), ...more });
+const answer = (seq: number, from: string, re: number, more: object = {}) => raw(seq, from, { kind: "msg", body: `answer ${seq}`, re: [re], ...more });
+const hut = (more: Raw[], names = ["jow", "ann"]): Raw[] => [raw(1, "ann", { kind: "msg", body: "the plan", to: ["jow"], dm: true }), room(2, "jow", HUT, names, { dm: true }), ...more];
 
 const cases: Case[] = [
   { name: "the lead leaves", roster: [jow, seat("owl", { ...lead, active: false }), seat("win")], messages: [only, say(2, "owl"), say(3, "win"), gone(4, "owl"), say(5, "win")], refused: [3, 5], lead: null, left: { "pk-owl": 4 } },
@@ -98,6 +106,11 @@ const cases: Case[] = [
   { name: "the lead closes a spec whose words changed", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [x] dry"), judge(5, "owl", "accepted", 2)]), refused: [5], lead: "owl", verdict: null },
   { name: "only the line ends changed", roster: here, messages: spec39([write(4, "# Fence\r\n\r\n- [x] green\r\n- [ ] dry\r\n"), judge(5, "jow", "accepted", 2)]), refused: [], lead: "owl", verdict: "accepted", boxes: [["green", true], ["dry", false]] },
   { name: "the lead can't close a spec with Windows line ends and an open box", roster: here, messages: spec39([write(4, "# Fence\r\n\r\n- [x] green\r\n- [ ] dry\r\n"), judge(5, "owl", "accepted", 4), write(6, "# Fence\r\n\r\n- [x] green\r\n- [x] dry\r\n"), judge(7, "owl", "accepted", 6)]), refused: [5], lead: "owl", verdict: "accepted", boxes: [["green", true], ["dry", true]] },
+  { name: "an answer in a room for two stays in that room", roster: people, messages: hut([answer(3, "jow", 1, { room: HUT }), answer(4, "ann", 3), answer(5, "ann", 1)]), refused: [], lead: null, stands: [[1, "general", "dm", 1], [3, HUT, "main", 3], [4, HUT, "main", 3], [5, "general", "dm", 1]] },
+  { name: "an answer in a room for two to a line of that room", roster: people, messages: hut([raw(3, "ann", { kind: "msg", body: "here", room: HUT }), answer(4, "jow", 3, { room: HUT })]), refused: [], lead: null, stands: [[3, HUT, "main", 3], [4, HUT, "main", 3]] },
+  { name: "an answer in a members-only room to a line of the main chat, a task and another such room", roster: people, messages: [say(1, "ann"), ev(2, "jow", { op: "task.add", title: "fence" }), raw(3, "ann", { kind: "msg", body: "on it", task: 2 }), room(4, "jow", HUT, ["jow", "ann"]), room(5, "jow", NEST, ["jow", "ann"]), raw(6, "ann", { kind: "msg", body: "here", room: NEST }), answer(7, "jow", 1, { room: HUT }), answer(8, "jow", 3, { room: HUT }), answer(9, "jow", 6, { room: HUT }), answer(10, "jow", 3)], refused: [], lead: null, stands: [[7, HUT, "main", 7], [8, HUT, "main", 8], [9, HUT, "main", 9], [10, "general", "task", 3]] },
+  { name: "an answer to a line of a members-only room stays there when it names an open one", roster: people, messages: [ev(1, "jow", { op: "room.create", id: "opsroom1", name: "ops" }), room(2, "jow", HUT, ["jow", "ann"]), raw(3, "ann", { kind: "msg", body: "here", room: HUT }), answer(4, "jow", 3, { room: "opsroom1" }), answer(5, "jow", 3, { room: "general" }), say(6, "ann"), answer(7, "jow", 6, { room: "opsroom1" })], refused: [], lead: null, stands: [[4, HUT, "main", 3], [5, HUT, "main", 3], [7, "general", "main", 6]] },
+  { name: "nobody answers in a members-only room they aren't in", roster: people, messages: hut([answer(3, "win", 1, { room: HUT })]), refused: [3], lead: null, stands: [[1, "general", "dm", 1]] },
 ];
 
 writeFileSync(join(import.meta.dir, "rules_39.json"), `${JSON.stringify({ now: T + 100_000, cases })}\n`);

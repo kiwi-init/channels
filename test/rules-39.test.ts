@@ -18,6 +18,7 @@ interface Case {
   asked?: number[];
   verdict?: SpecVerdict | null;
   boxes?: [string, boolean][];
+  stands?: [seq: number, room: string, place: string, root: number][];
 }
 const { now, cases } = saved as unknown as { now: number; cases: Case[] };
 const START = now - 100_000;
@@ -46,6 +47,7 @@ const checked = (c: Case, s: ChannelState) => {
   if (c.open) expect(s.openAsks.map((m) => m.seq)).toEqual(c.open);
   if (c.asked) expect(s.checkpointAsks.map((a) => a.seq)).toEqual(c.asked);
   if (c.verdict !== undefined) expect(s.specs.get(1)?.result?.verdict ?? null).toBe(c.verdict);
+  if (c.stands) expect(c.stands.map(([seq]) => [seq, s.roomOf.get(seq), s.placeOf.get(seq)?.kind, s.threadOf.get(seq)])).toEqual(c.stands);
   if (c.boxes) expect(doneWhen(s.specs.get(1)?.text ?? "").map((b): [string, boolean] => [b.text, b.done])).toEqual(c.boxes);
 };
 

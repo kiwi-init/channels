@@ -80,6 +80,16 @@ impl Case {
                 "{name}"
             );
         }
+        for stands in self.json["stands"].as_array().into_iter().flatten() {
+            let seq = stands[0].as_i64().unwrap();
+            let is = json!([
+                seq,
+                s.room_of.get(&seq),
+                json!(s.place_of.get(&seq))["kind"],
+                s.thread_of.get(&seq)
+            ]);
+            assert_eq!(&is, stands, "{name}");
+        }
         if self.json["boxes"].is_array() {
             let boxes: Vec<(String, bool)> = done_when(&s.specs[&1].text)
                 .into_iter()
