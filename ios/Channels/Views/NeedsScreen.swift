@@ -221,10 +221,15 @@ private struct AskDetail: View {
     @State private var doing = Doing()
     @State private var other = ""
 
+    private var readByAll: Bool { ((model.rooms[room.code] ?? room).asks.first { $0.seq == ask.seq } ?? ask).readByAll == true }
+
     var body: some View {
         Form {
             Section {
                 Text(LocalizedStringKey(ask.shown)).type(.body).foregroundStyle(Tone.ink)
+                if readByAll {
+                    Text("Everyone in the channel can read this").type(.meta).foregroundStyle(Tone.ink3)
+                }
             } header: {
                 Text(NeedText.asked(ask, room))
             }
@@ -254,7 +259,8 @@ private struct AskDetail: View {
     private func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        act($doing, dismiss) { try await model.answer(room.code, seq: ask.seq, text: text) }
+        let saidOpen = readByAll
+        act($doing, dismiss) { try await model.answer(room.code, seq: ask.seq, text: text, saidOpen: saidOpen) }
     }
 }
 

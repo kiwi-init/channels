@@ -41,7 +41,7 @@ export type Ask =
   | { op: "enrollCancel" }
   | { op: "send"; code: string; body: string; re: number | null; imgs: Picture[]; place?: string }
   | { op: "image"; code: string; seq: number; index: number }
-  | { op: "answer"; code: string; seq: number; text: string }
+  | { op: "answer"; code: string; seq: number; text: string; saidOpen: boolean }
   | { op: "answerStep"; code: string; seq: number; reply: StepReply }
   | { op: "react"; code: string; seq: number; emoji: string | null }
   | ({ op: "card"; code: string } & CardView)
@@ -53,6 +53,8 @@ export type Ask =
   | { op: "approveSpec"; code: string; ask: number; v: number }
   | { op: "askReport"; code: string; place: string }
   | { op: "open"; code: string; place: string }
+  | { op: "placeOf"; code: string; seq: number }
+  | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
   | { op: "nudge" }
   | { op: "front"; on: boolean }
@@ -129,6 +131,7 @@ export interface MessageView {
   images: number;
   task: number | null;
   reactions: ReactionView[];
+  membersOnly: boolean;
 }
 
 interface ReactionView {
@@ -161,6 +164,7 @@ export interface AskView {
   choices: readonly string[];
   task: number | null;
   place: string;
+  readByAll: boolean;
 }
 
 export interface ShownView {
@@ -251,6 +255,7 @@ export interface PlaceView {
   last: MessageView | null;
   count: number;
   done: boolean;
+  membersOnly: boolean;
 }
 
 export type IconView = { kind: "robot"; robot: string } | { kind: "emoji"; emoji: string } | { kind: "image"; mime: string; data: string };

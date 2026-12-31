@@ -85,6 +85,7 @@ struct ConversationScreen: View {
                     ToolbarItem(placement: .principal) {
                         TitlePill(room: room, spot: spot) { next in
                             guard next != spot else { return }
+                            model.stay()
                             replyTo = nil
                             answering = nil
                             withAnimation(Motion.ease) { spot = next }
@@ -121,6 +122,9 @@ struct ConversationScreen: View {
             }
         }
         .onDisappear { visible = false }
+        .onChange(of: typing) { _, now in if now { model.stay() } }
+        .onChange(of: replyTo?.seq) { _, _ in model.stay() }
+        .onChange(of: answering?.seq) { _, _ in model.stay() }
         .onChange(of: scene) { _, _ in seen() }
         .onChange(of: lock.locked) { _, _ in seen() }
         .task(id: spot) {

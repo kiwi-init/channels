@@ -2037,6 +2037,34 @@
         }
       }
     },
+    "From here on, new messages are sent to you and %@ alone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ここから先の新しいメッセージは、あなたと %@ だけに送られます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금부터 새 메시지는 나와 %@에게만 보내집니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daqui em diante, novas mensagens vão só para você e %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从这里开始，新消息只发送给你和 %@"
+          }
+        }
+      }
+    },
     "From the board" : {
       "localizations" : {
         "ja" : {
@@ -5713,6 +5741,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 已将这部 iPhone 从你的设备中移除，因此它删除了自己的密钥和频道。登录即可重新添加。"
+          }
+        }
+      }
+    },
+    "This phone doesn't know yet if you and %@ have a conversation of your own, so nothing was sent. Try again in a moment." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この端末は、あなたと %@ だけの会話があるかどうかをまだ確認できていないため、何も送信していません。少し待ってからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대전화는 나와 %@만의 대화가 있는지 아직 알 수 없어서 아무것도 보내지 않았습니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este celular ainda não sabe se você e %@ têm uma conversa só de vocês, então nada foi enviado. Tente de novo daqui a pouco."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这部手机还不知道你和 %@ 是否有单独的对话，所以什么都没有发送。请稍后再试。"
           }
         }
       }

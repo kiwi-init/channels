@@ -328,6 +328,72 @@ describe("named rooms on the phone (#437)", () => {
   });
 });
 
+describe("the room for two people is the conversation with that person (#3756)", () => {
+  let was: Roster;
+  const members = () => [
+    { name: "jow", pk: ids.jow!.pk },
+    { name: "ana", pk: ids.ana!.pk },
+  ];
+  const direct = (): Draft[] => [
+    say("lead", "lunch?"),
+    say("ana", "an older line", { to: ["jow"], dm: true }),
+    ev("jow", { op: "room.create", id: "dm000001", name: "", members: members(), dm: true }),
+    say("ana", "just for you", { room: "dm000001" }),
+  ];
+
+  beforeAll(async () => {
+    ids.ana = await generateIdentity("ana");
+    ids.bea = await generateIdentity("bea");
+    was = roster;
+    roster = [...was, { name: "ana", pk: ids.ana.pk, owner: false, at: 0, active: true, kind: "human" }, { name: "bea", pk: ids.bea.pk, owner: false, at: 0, active: true, kind: "human" }];
+  });
+  afterAll(() => {
+    roster = was;
+  });
+
+  test("older lines and the room's lines stand together, each saying which it is", async () => {
+    const log = await signedLog(direct());
+    const seen = roomView({ ...inputOf(log, "jow"), place: "dm:ana~jow" });
+    expect(seen.place).toBe("dm:ana~jow");
+    expect(seen.messages.map((m) => [m.body, m.membersOnly])).toEqual([
+      ["an older line", false],
+      ["just for you", true],
+    ]);
+    expect(seen.places.find((p) => p.key === "dm:ana~jow")).toMatchObject({ title: "ana", lastSeq: 4, count: 2, membersOnly: true });
+    expect(seen.places.some((p) => p.kind === "room")).toBe(false);
+    expect([seen.latest?.body, seen.latestIn]).toEqual(["just for you", "dm:ana~jow"]);
+  });
+
+  test("a question that stands outside the room says that everyone can read the answer", async () => {
+    const [first, older, made] = direct();
+    const ask = (from: string, more: Parameters<typeof say>[2] = {}) => say(from, "at ten?", { kind: "ask", to: ["jow"], dm: true, ...more });
+    const said = async (log: (Draft | undefined)[]) => view(await signedLog(log.flatMap((d) => d ?? [])), "jow").asks.map((a) => [a.from, a.readByAll]);
+    expect(await said([first, older, ask("ana"), made])).toEqual([["ana", true]]);
+    expect(await said([first, made, ask("ana", { room: "dm000001" })])).toEqual([["ana", false]]);
+    expect(await said([first, older, ask("ana")])).toEqual([["ana", false]]);
+    expect(await said([ev("lead", { op: "task.add", title: "the gate", owner: "lead" }), made, say("lead", "at ten?", { kind: "ask", to: ["jow"], esc: true, task: 1 })])).toEqual([["lead", false]]);
+  });
+
+  test("without a room the conversation is open, and so is one with an agent", async () => {
+    const log = await signedLog([say("ana", "an older line", { to: ["jow"], dm: true }), say("dev", "done", { to: ["jow"], dm: true })]);
+    expect(view(log, "jow").places.map((p) => [p.key, p.membersOnly])).toEqual([
+      ["main", false],
+      ["dm:jow~lead", false],
+      ["dm:dev~jow", false],
+      ["dm:ana~jow", false],
+    ]);
+  });
+
+  test("nobody else sees its lines, not even as the channel's latest", async () => {
+    const log = await signedLog(direct());
+    for (const name of ["bea", "lead"]) {
+      const seen = view(log, name);
+      expect(JSON.stringify(seen)).not.toContain("just for you");
+      expect(seen.latest?.body).toBe("an older line");
+    }
+  });
+});
+
 describe("a phone answers every question asked of its seat, as the desktop does (#2514)", () => {
   const waiting = (log: Message[], me: string, seq: number) => roomView(inputOf(log, me)).messages.find((m) => m.seq === seq)?.waiting;
   const chosen = (log: Message[], me: string, seq: number) => roomView(inputOf(log, me)).messages.find((m) => m.seq === seq)?.chosen ?? null;
