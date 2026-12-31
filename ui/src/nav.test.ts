@@ -367,3 +367,25 @@ describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => 
     expect(onSettings.page).toBe("settings")
   })
 })
+
+describe("a room you leave", () => {
+  test("lands you in the orchestrator's chat with the window over it still open, and back and forward skip the room", () => {
+    const nav = run(
+      startNav("a"),
+      { to: "where", where: room("design") },
+      { to: "where", where: room("plan") },
+      { to: "modal", modal: { kind: "channel", tab: "rooms" } },
+      { to: "left", channel: "a", where: room("plan") }
+    )
+    expect([nav.where, nav.modal]).toEqual([general, { kind: "channel", tab: "rooms" }])
+    const moved = run(startNav("a"), { to: "where", where: room("plan") }, { to: "where", where: room("design") }, { to: "left", channel: "a", where: room("plan") })
+    expect(moved.back.map((p) => p.where)).toEqual([general])
+  })
+
+  test("moves nobody who is somewhere else by then", () => {
+    const elsewhere = run(startNav("a"), { to: "where", where: room("plan") }, { to: "where", where: room("design") })
+    expect(at(navigate(elsewhere, { to: "left", channel: "a", where: room("plan") }))).toEqual(at(elsewhere))
+    const other = run(startNav("b"), { to: "where", where: room("plan") })
+    expect(at(navigate(other, { to: "left", channel: "a", where: room("plan") }))).toEqual(at(other))
+  })
+})

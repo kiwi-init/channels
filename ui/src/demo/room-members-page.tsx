@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import "~/i18n/en/modals"
 import type {} from "./room-members-api.ts"
 import { createRoot } from "react-dom/client"
@@ -11,10 +11,10 @@ import { useDemo } from "./provider.tsx"
 import type { Channel } from "../model.ts"
 import { LookContext } from "../kit/look.ts"
 import { RoomsPage } from "../v2/rooms.tsx"
-import { AppContext, startNav } from "../nav.ts"
+import { AppContext, navigate, startNav, type Go, type Nav } from "../nav.ts"
+import { whereKey } from "../places.ts"
 
 const saved: string[][] = []
-const went: string[] = []
 
 function Page() {
   const demo = useDemo("full", "kiwi")
@@ -31,16 +31,24 @@ function Page() {
     }
   })
   const [fail, setFail] = useState(false)
+  const leaving = useRef<Promise<void>>(undefined)
+  const [nav, setNav] = useState<Nav>(() => ({ ...startNav(demo.channel?.code ?? null), where: { kind: "room", room: "probe" } }))
+  const go = useCallback((to: Go) => setNav((was) => navigate(was, to)), [])
   useEffect(() => {
     window.roomCheck = {
       saved,
-      went,
+      hold: () => {
+        const held = Promise.withResolvers<void>()
+        leaving.current = held.promise
+        return held.resolve
+      },
+      visit: (where) => go({ to: "where", where, replace: true }),
       powers: (youOwn, youTrusted) => setChannel((c) => ({ ...c, youOwn, youTrusted })),
       update: (members) => setChannel((c) => ({ ...c, rooms: c.rooms.map((r) => ({ ...r, members })) })),
       leave: (name, left) => setChannel((c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, left } : p)) })),
       fail: setFail,
     }
-  }, [])
+  }, [go])
   const app = {
     ...demo,
     channel,
@@ -54,15 +62,16 @@ function Page() {
       },
       leaveRoom: async (_code: string, id: string) => {
         if (fail) return false
+        await leaving.current
         setChannel((c) => ({ ...c, rooms: c.rooms.filter((r) => r.id !== id) }))
         return true
       },
     },
   }
   return (
-    <AppContext.Provider value={{ app, nav: { ...startNav(channel.code), where: { kind: "room", room: "probe" } }, go: (to) => went.push(JSON.stringify(to)), toast: () => {} }}>
+    <AppContext.Provider value={{ app, nav, go, toast: () => {} }}>
       <LookContext value="logos">
-        <main className="v2-sheet">
+        <main className="v2-sheet" data-place={whereKey(nav.where)}>
           <RoomsPage channel={channel} />
         </main>
       </LookContext>

@@ -45,6 +45,7 @@ type Listed = readonly Pick<ChannelTile, "code">[]
 export type Go =
   | { to: "channel"; code: string; jump?: true }
   | { to: "where"; where: Where; jump?: true; replace?: true; person?: string }
+  | { to: "left"; channel: string; where: Where }
   | { to: "tab"; tab: Tab }
   | { to: "spec"; ask: number | null; part?: SpecPart }
   | { to: "panel"; panel: Panel | null }
@@ -93,6 +94,7 @@ function samePlace(a: Place, b: Place): boolean {
 
 export function navigate(nav: Nav, go: Go): Nav {
   if (go.to === "history") return nav.modal ? { ...nav, modal: null } : travel(go.among ? withoutGone(nav, go.among) : nav, go.step)
+  if (go.to === "left") return withoutPlace(nav, go.channel, go.where)
   const next = step(nav, go)
   const was = placeOf(nav)
   const restore = next.restore === undefined ? next : { ...next, restore: undefined }
@@ -159,6 +161,12 @@ export function withoutGone(nav: Nav, listed: Listed): Nav {
   return back === nav.back && ahead === nav.ahead ? nav : { ...nav, back, ahead }
 }
 
+function withoutPlace(nav: Nav, channel: string, where: Where): Nav {
+  const stays = (p: Place): boolean => p.at !== "channel" || p.channel !== channel || !sameWhere(p.where, where)
+  const there = nav.channel === channel && sameWhere(nav.where, where)
+  return { ...nav, ...(there ? { where: GENERAL } : {}), back: nav.back.filter(stays), ahead: nav.ahead.filter(stays) }
+}
+
 function travel(nav: Nav, way: "back" | "forward"): Nav {
   const from = way === "back" ? nav.back : nav.ahead
   const to = from.at(-1)
@@ -169,7 +177,7 @@ function travel(nav: Nav, way: "back" | "forward"): Nav {
   return way === "back" ? { ...moved, back: rest, ahead: [...nav.ahead, here] } : { ...moved, ahead: rest, back: [...nav.back, here] }
 }
 
-function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
+function step(nav: Nav, go: Exclude<Go, { to: "history" } | { to: "left" }>): Nav {
   switch (go.to) {
     case "channel": {
       const where = go.code === nav.channel ? nav.where : keptPlace(go.code)?.where

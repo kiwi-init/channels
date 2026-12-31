@@ -24,7 +24,6 @@ import { useApp, useOpenToType } from "~/nav"
 import { DraftMoved } from "~/v2/draft-moved"
 import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
 import { BLANK_ROOM, changeMembers, makeRoom, memberSaves, NEW_ROOM, type NewRoom, newRoomName, newRooms, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
-import { LEAD_CHAT } from "~/v2/one-place"
 import { roomField } from "~/v2/unsaved-sections"
 
 type Editing = { kind: "new" } | { kind: "name"; id: string } | { kind: "members"; id: string } | { kind: "leave"; id: string }
@@ -263,14 +262,14 @@ function MembersForm({ channel, room, members, saving, onClose }: { channel: Cha
 }
 
 function LeaveAsk({ code, room, alone, onClose }: { code: string; room: Room; alone: boolean; onClose: () => void }) {
-  const { app, nav, go } = useApp()
+  const { app, go } = useApp()
   const here = useStillHere()
   const [busy, setBusy] = useState(false)
   const question = t("modals.channel.settings.room.leave.ask", { room: room.name })
   const leave = async () => {
     setBusy(true)
     const ok = await app.actions.leaveRoom(code, room.id, room.name)
-    if (ok && nav.channel === code && nav.where.kind === "room" && nav.where.room === room.id) go({ to: "where", where: LEAD_CHAT, replace: true })
+    if (ok) go({ to: "left", channel: code, where: { kind: "room", room: room.id } })
     if (!here.current) return
     if (ok) onClose()
     else setBusy(false)
