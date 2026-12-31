@@ -3,6 +3,11 @@ import ApplicationServices
 
 let kinds = ["AXButton": "button", "AXCheckBox": "button", "AXRadioButton": "button", "AXTextField": "field", "AXTextArea": "field"]
 let keys: [String: (CGKeyCode, CGEventFlags)] = ["enter": (36, []), "paste": (9, .maskCommand)]
+var found: [(box: CGRect, field: Bool, element: AXUIElement)] = []
+
+func note(_ line: String) {
+  FileHandle.standardError.write("\(line)\n".data(using: .utf8)!)
+}
 
 func value(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
   var out: CFTypeRef?
@@ -25,6 +30,7 @@ func seen(_ e: AXUIElement, _ out: inout [[String: Any]], _ depth: Int) {
   let text = value(e, kAXValueAttribute) as? String ?? ""
   let title = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { value(e, $0) as? String }.first { !$0.isEmpty } ?? (kind == nil ? text : "")
   if kind != nil || !title.isEmpty, let b = box(e), b.width > 0 {
+    if let kind { found.append((box: b, field: kind == "field", element: e)) }
     out.append(["kind": kind ?? "other", "name": title, "value": kind == "field" ? text : "", "x": Int(b.minX), "y": Int(b.minY), "w": Int(b.width), "h": Int(b.height)])
   }
   for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { seen(child, &out, depth + 1) }
@@ -40,6 +46,7 @@ func look() -> [[String: Any]] {
   app.activate()
   let root = AXUIElementCreateApplication(app.processIdentifier)
   AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+  found = []
   var out: [[String: Any]] = []
   for window in value(root, kAXWindowsAttribute) as? [AXUIElement] ?? [] { seen(window, &out, 0) }
   return out
@@ -55,13 +62,14 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags) {
 }
 
 func click(_ x: Int, _ y: Int) {
-  let at = CGPoint(x: x, y: y)
-  for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    let e = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)
-    if kind != .mouseMoved { e?.setIntegerValueField(.mouseEventClickState, value: 1) }
-    e?.post(tap: .cghidEventTap)
-    usleep(50000)
+  guard let hit = found.last(where: { abs($0.box.midX - CGFloat(x)) <= 2 && abs($0.box.midY - CGFloat(y)) <= 2 }) else {
+    note("nothing to press at \(x),\(y)")
+    return
   }
+  let answer = hit.field
+    ? AXUIElementSetAttributeValue(hit.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    : AXUIElementPerformAction(hit.element, kAXPressAction as CFString)
+  if answer != .success { note("the \(hit.field ? "field" : "button") at \(x),\(y) answered with error \(answer.rawValue)") }
 }
 
 func type(_ text: String) {
@@ -89,7 +97,7 @@ func shot(_ file: String) {
   p.waitUntilExit()
 }
 
-FileHandle.standardError.write("accessibility allowed: \(AXIsProcessTrusted())\n".data(using: .utf8)!)
+note("accessibility allowed: \(AXIsProcessTrusted()), sending keys allowed: \(CGPreflightPostEventAccess())")
 while let line = readLine() {
   let ask = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
   var said: Any = NSNull()
