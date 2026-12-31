@@ -89,16 +89,13 @@ async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
   announce(t("live.unsent.only.here"), "error")
 }
 
+const isReply = ({ replyTo, replyId }: Pending): boolean => replyTo !== undefined || replyId !== undefined
+
 export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
-  const { id, box, replyTo, replyId, replyFrom } = row
+  const { id, box } = row
   if (await onRecord(owner, id)) return
-  if (!box || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
-  giveBackAs(
-    { id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }), ...(replyFrom === undefined ? {} : { replyFrom }) },
-    box.key,
-    row.text,
-    row.images ?? []
-  )
+  if (!box || isReply(row) || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
+  giveBackAs({ id }, box.key, row.text, row.images ?? [])
   announce(t("live.unsent.not.kept"), "error")
 }
 
@@ -154,16 +151,19 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
       throw err
     }
     if (block || inBox) announce(way.refused(t("live.channel.not.sent", { why })), "error")
-    if (inBox && row.box) answersAgain(member.code, row.box.key, row.replyTo)
     if (way.held || inBox) throw err
     const key = composerKey(member.code, row.where, row.inThread)
     let isLine = false
     const back = await returnUnsent(owner, id, why, () => {
       if (block) return void (way.blockBack && giveBackBlock(block.id, member.code))
-      isLine = (row.replyTo !== undefined || row.replyId !== undefined) && !(boxIsFree(key) && answersAgain(member.code, key, row.replyTo))
+      isLine = isReply(row) && !(boxIsFree(key) && answersAgain(member.code, key, row.replyTo))
       announce(way.refused(isLine ? t("live.channel.not.sent", { why }) : backWords(why, giveBack(key, row.text, images, stashText), images.length)), "error")
     })
-    if (isLine) changeUnsent(owner, (list) => withRow(list, { ...row, id: newSendId(), failed: why, byHand: true }))
+    if (isLine) {
+      const line: Pending = { ...row, id: newSendId(), failed: why, byHand: true }
+      delete line.box
+      changeUnsent(owner, (list) => withRow(list, line))
+    }
     if (back !== "returned" || isLine) throw new Error(why, { cause: err })
     throw err
   }

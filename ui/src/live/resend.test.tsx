@@ -920,7 +920,7 @@ describe("one message, one record (#3603)", () => {
     test("one that didn't go leaves no row and is never sent by itself; sent again unchanged it keeps its id", async () => {
       const { ch, saved } = await full()
       await ch.live(offline)
-      await ch.say("ship it", { box: { key: box }, replyTo: 7 })
+      await ch.say("ship it", { box: { key: box } })
       await saved()
       await ch.pass(60_000)
       expect(ch.tried).toHaveLength(1)
@@ -984,6 +984,20 @@ describe("one message, one record (#3603)", () => {
       await saved()
       expect(drafts.get(box)).toBe("ship it")
       expect(said.mock.calls.map(([words]) => words)).toEqual([t("live.unsent.not.kept"), t("live.unsent.unsure.in.box")])
+    })
+
+    test("an answer never goes into the box without what it answers: it stays a line, also when it is refused later", async () => {
+      const { ch, saved } = await full()
+      const refused = Promise.withResolvers<number>()
+      await ch.live(() => refused.promise)
+      await ch.say("ship it", { box: { key: box }, replyTo: 7 })
+      await saved()
+      expect(drafts.get(box) ?? "").toBe("")
+      drafts.set(box, "typed meanwhile")
+      await act(async () => refused.reject(Object.assign(new Error("too long"), { _tag: "Rejected" })))
+      await saved()
+      expect(drafts.get(box)).toBe("typed meanwhile")
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it", replyTo: 7, failed: "too long", byHand: true }])
     })
 
     test("a refusal leaves it in the box once, nothing in the stash", async () => {
