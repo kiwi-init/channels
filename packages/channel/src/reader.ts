@@ -1,4 +1,4 @@
-import { firstSeatOf } from "./store.ts";
+import { firstSeatOf, seatsOf } from "./store.ts";
 
 declare const reader: unique symbol;
 export type Reader = string & { readonly [reader]: true };
@@ -7,6 +7,8 @@ const KEPT = ["mc.places-seen.", "mc.places-sent.", "mc.rooms-from.", "kiwi:asid
 const adopted = new Set<Reader>();
 
 const named = (room: string, pk: string): Reader => `${room}:${pk}` as Reader;
+export const roomOf = (reader: Reader): string => reader.slice(0, reader.indexOf(":"));
+export const readersIn = (room: string): Reader[] => seatsOf(room).map((pk) => named(room, pk));
 const ownsOldMarks = (room: string, pk: string): boolean => (firstSeatOf(room) ?? pk) === pk;
 
 function adopt(room: string, to: Reader): void {

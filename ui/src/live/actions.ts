@@ -138,8 +138,9 @@ function wholeRead(code: string, head = 0): { pk: string; run: () => void } | nu
   return {
     pk: seat.pk,
     run: () => {
-      markSeenIn(readerOf(seat.room, seat.pk), { [READ_FLOOR]: upTo })
-      if ((loadMember(code)?.identity.pk ?? seat.pk) === seat.pk) markSeenTo(seat.room, upTo)
+      const reader = readerOf(seat.room, seat.pk)
+      markSeenIn(reader, { [READ_FLOOR]: upTo })
+      markSeenTo(reader, upTo)
     },
   }
 }

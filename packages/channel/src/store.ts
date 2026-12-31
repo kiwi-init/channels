@@ -112,8 +112,11 @@ export const isAside = (code: string): boolean => !!secrets().aside?.some((c) =>
 
 export const seatsIn = (code: string): string[] => [...entries().filter((x) => x.access), ...(secrets().aside ?? [])].flatMap((c) => (c.code === code ? [c.pk] : []));
 
-export const firstSeatOf = (room: string): string | undefined =>
-  [...entries(), ...(secrets().aside ?? [])].filter((c) => c.access?.roomId === room).toSorted((a, b) => (a.at ?? 0) - (b.at ?? 0) || (a.pk < b.pk ? -1 : 1))[0]?.pk;
+const membersOf = (room: string): ChannelView[] => [...entries(), ...(secrets().aside ?? [])].filter((c) => c.access?.roomId === room);
+
+export const seatsOf = (room: string): string[] => membersOf(room).map((c) => c.pk);
+
+export const firstSeatOf = (room: string): string | undefined => membersOf(room).toSorted((a, b) => (a.at ?? 0) - (b.at ?? 0) || (a.pk < b.pk ? -1 : 1))[0]?.pk;
 
 export async function setAside(code: string): Promise<boolean> {
   const done = await ops().setAside(code);
