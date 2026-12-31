@@ -13,7 +13,7 @@ import { unreadIn } from "~/chat/conversation"
 import { makeActions } from "~/live/actions"
 import { asideIn, writtenAside } from "~/live/aside"
 import { OpenMember } from "~/live/channel"
-import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
+import { isGeneral, lastIn, marksOf, vouchedFor } from "~/live/seen-place"
 import { openedChannel } from "~/live/store"
 import type { Where } from "~/model"
 
@@ -324,6 +324,41 @@ test.each(["open", "menu"])("what an agent wrote as orchestrator and nobody saw 
   expect([ch.one()?.unread, owl()?.unread]).toEqual([0, 0])
 })
 
+const event = (seq: number, ev: Wire["ev"]): Wire => ({ ...said(seq, "jow"), kind: "event", body: "", ev }) as Wire
+const owlChat: Where = { kind: "dm", with: "owl" }
+const owl = () => openedChannel("kiwi")?.directs.find((d) => d.with === "owl")
+const handed = [event(20, { op: "lead.standby", name: "win", on: true }), event(21, { op: "lead.duty", to: "win", from: 0 }), said(30, "owl")]
+const roleGone = event(40, { op: "role.set", member: "owl", role: null })
+
+test.each(["open", "menu"])("an agent's chat read (%s) where only the end is loaded tells other devices nothing, so an older unread post of the former orchestrator stays unread", async (way) => {
+  const room = `split-end-only-${way}`
+  markSeenIn(room, { main: 5 })
+  const ch = await opened(room, { messages: handed, lead: "win" })
+  expect(owl()?.unread).toBe(1)
+  if (way === "open") await ch.show(owlChat)
+  else await act(async () => makeActions().markRead("kiwi", owlChat))
+  expect(owl()).toMatchObject({ unread: 0, asideSeen: 30 })
+  expect(seenIn(room)["aside:owl"]).toBeUndefined()
+  await ch.now({ messages: [...handed, roleGone, said(50, "owl")], lead: "win" }, null)
+  expect(owl()).toMatchObject({ unread: 1, asideSeen: 30 })
+  await ch.now({ messages: [said(10, "owl"), ...handed, roleGone, said(50, "owl")], lead: "win" }, null)
+  expect(owl()?.unread).toBe(3)
+  await ch.show(owlChat)
+  expect(owl()?.unread).toBe(0)
+})
+
+test("once the orchestrator's chat was read too, what is read in an agent's chat is told to the other devices", async () => {
+  const room = "split-end-told"
+  markSeenIn(room, { main: 5 })
+  const messages = [...handed, said(35)]
+  const ch = await opened(room, { messages, lead: "win" })
+  await ch.show(owlChat)
+  expect(seenIn(room)["aside:owl"]).toBeUndefined()
+  await ch.show(general)
+  await ch.show(owlChat)
+  expect(seenIn(room)).toMatchObject({ main: 35, "aside:owl": 30 })
+})
+
 describe("however the lead changes, a post nobody saw stays unread and never moves into the orchestrator's chat", () => {
   type Step = { from: string; ev?: Wire["ev"]; gone?: string; dm?: true }
   const post = (from: string): Step => ({ from })
@@ -361,11 +396,12 @@ describe("however the lead changes, a post nobody saw stays unread and never mov
         if (!upTo) return
         const apart = state.lead ? { messages, seen: seenIn(room), writer: writtenAside(state, messages) } : undefined
         const marks = marksOf(state, where, "jow", upTo, apart)
-        markSeenIn(room, marks)
+        markSeenIn(room, vouchedFor(marks, seenIn(room), messages).told)
         const posts = messages.filter((m) => m.kind !== "event" && !m.dm)
-        const olderThanShown = (m: { seq: number; from: string }) => posts.some((x) => x.from === m.from && x.seq >= m.seq && asideOf(x) === (where.kind === "dm" ? where.with : undefined))
+        const there = where.kind === "dm" ? where.with : undefined
+        const shownThere = (m: { seq: number; aside?: string }) => posts.some((x) => asideOf(x) === there && (x.seq === m.seq || (m.aside === there && x.seq > m.seq)))
         for (const m of openedChannel("kiwi")?.messages ?? []) {
-          if (m.where.kind === "room" && (olderThanShown(m) || (isGeneral(where) && !m.aside && m.seq <= upTo))) seen.add(m.seq)
+          if (m.where.kind === "room" && (shownThere(m) || (isGeneral(where) && !m.aside && m.seq <= upTo))) seen.add(m.seq)
         }
       }
       const log: Wire[] = [said(10, "jow")]

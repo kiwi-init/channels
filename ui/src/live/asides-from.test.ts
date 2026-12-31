@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
-import { asidesFrom, readTogether, splitAsides, togetherAt } from "~/live/asides-from"
+import { asidesFrom, partsHere, readTogether, shownHere, splitAsides, togetherAt } from "~/live/asides-from"
 
 const before = globalThis.localStorage
 let disk: Map<string, string>
@@ -15,6 +15,37 @@ beforeEach(() => {
 })
 
 afterEach(() => Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: before }))
+
+describe("the part of an agent's chat this device has shown without knowing what came before", () => {
+  test("parts that touch become one, and a later part with a gap takes the place of the earlier one", () => {
+    const room = newRoom()
+    shownHere(room, "win", 20, 30)
+    shownHere(room, "win", 25, 40)
+    expect(partsHere(room)).toEqual({ win: { from: 20, upTo: 40 } })
+    shownHere(room, "win", 60, 70)
+    shownHere(room, "owl", 60, 65)
+    expect(partsHere(room)).toEqual({ win: { from: 60, upTo: 70 }, owl: { from: 60, upTo: 65 } })
+    expect(JSON.parse(disk.get(`kiwi:asides-here:${room}`) ?? "")).toEqual(partsHere(room))
+  })
+
+  test("nothing shown keeps nothing, and showing the same again changes nothing", () => {
+    const room = newRoom()
+    shownHere(room, "win", 20, 19)
+    expect(partsHere(room)).toEqual({})
+    shownHere(room, "win", 20, 30)
+    const before = partsHere(room)
+    shownHere(room, "win", 22, 30)
+    expect(partsHere(room)).toBe(before)
+  })
+
+  test("it is read back from the disk, without anything that isn't a part", () => {
+    const [room, broken] = [newRoom(), newRoom()]
+    disk.set(`kiwi:asides-here:${room}`, JSON.stringify({ win: { from: 20, upTo: 30 }, owl: { from: "1", upTo: 2 }, fox: 7, elk: null }))
+    disk.set(`kiwi:asides-here:${broken}`, "{")
+    expect(partsHere(room)).toEqual({ win: { from: 20, upTo: 30 } })
+    expect(partsHere(broken)).toEqual({})
+  })
+})
 
 describe("from where another agent's posts count as unread in its own chat", () => {
   test("it is what was read when the chats were first split, and reading on doesn't move it", () => {
