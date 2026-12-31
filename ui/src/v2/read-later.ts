@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { flushWrites } from "@kiwi/channel/write-behind.ts"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 
 const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void }>()
@@ -51,4 +52,8 @@ const subscribe = (l: () => void): (() => void) => {
 
 export const useReading = (): ReadonlySet<string> => useSyncExternalStore(subscribe, readingNow, readingNow)
 
-if (typeof window !== "undefined") window.addEventListener("pagehide", flushReads)
+if (typeof window !== "undefined")
+  window.addEventListener("pagehide", () => {
+    flushReads()
+    flushWrites()
+  })
