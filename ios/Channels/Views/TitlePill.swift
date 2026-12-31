@@ -31,6 +31,7 @@ struct TitlePill: View {
                 overview = false
                 go(next)
             }
+            .covering()
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
