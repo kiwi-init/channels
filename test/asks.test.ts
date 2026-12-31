@@ -68,7 +68,7 @@ describe("tasks are filed under the ask they serve", () => {
   test("by the person's message, a reply in its chain, its task's thread, or the task it comes from", () => {
     const s = fold(log, roster, T0 + 60_000);
     expect(asks(s)).toEqual({ 3: 1, 4: 2, 6: 1, 8: 1, 9: 2, 11: 2, 12: null, 13: 13, 14: null });
-    expect(s.askHeads.get(1)).toEqual({ id: 1, by: "jow", words: "UI ideas so we can keep up", at: T0, room: "general" });
+    expect(s.askHeads.get(1)).toEqual({ id: 1, by: "jow", pk: ids.jow!.pk, words: "UI ideas so we can keep up", at: T0, room: "general" });
     expect(s.askHeads.has(10)).toBe(false);
     expect(s.askHeads.get(13)).toMatchObject({ by: "jow", words: "jow's own task" });
     expect(s.tasks.get(3)?.state).toBe("done");

@@ -453,7 +453,10 @@ describe("round 2: the lead's own progress counts, and only an agent's queue giv
     expect(c.state().rejected.get(forPerson.seq)).toBe(`T${planned} isn't in an agent's queue: jon is a person, or has left`);
     const forAgent = await c.queued("owl", queued, "win", queued, 1);
     expect(c.state().rejected.has(forAgent.seq)).toBe(false);
-    expect(fold(c.log, gone, c.now()).rejected.get(forAgent.seq)).toBe(`T${queued} isn't in an agent's queue: win is a person, or has left`);
+    expect(fold(c.log, gone, c.now()).rejected.has(forAgent.seq)).toBe(false);
+    await c.ev("win", { op: "member.gone", member: "win", pk: ids.win!.pk });
+    const afterLeaving = await c.queued("owl", queued, "win", queued, 1);
+    expect(c.state().rejected.get(afterLeaving.seq)).toBe(`T${queued} isn't in an agent's queue: win is a person, or has left`);
   });
 });
 
