@@ -1114,17 +1114,19 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(drafts.get(box)).toBe("ship it")
   })
 
-  test("words typed while the line is being taken out stay, and so does the line with its files", async () => {
+  test("words typed while the line is being written down stay, and so does the line with its files", async () => {
+    let gate = Promise.resolve()
+    const shelf: RecordShelf = { all: async () => [], put: () => gate, drop: async () => {}, tidy: async () => {}, clear: async () => {} }
+    await restoreUnsent(shelf, storage)
     const ch = await failedLine()
-    const slow = Promise.withResolvers<boolean>()
-    spies.push(spyOn(attached, "isFree").mockImplementation(() => slow.promise))
-    const back = ch.toDraft()
+    const written = Promise.withResolvers<void>()
+    gate = written.promise
+    await ch.toDraft()
+    expect([drafts.get(box) ?? "", unsentIn(me).length]).toEqual(["", 1])
     drafts.set(box, "typed meanwhile")
-    slow.resolve(true)
-    await back
-    await ch.pass(0)
+    await act(async () => written.resolve())
     expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
-    expect([drafts.get(box), attached.has(box)]).toEqual(["typed meanwhile", false])
+    expect([drafts.get(box), attached.has(box), linesNow(box), taken]).toEqual(["typed meanwhile", false, [], []])
   })
 
   test("the line goes only once words and files are saved", async () => {
