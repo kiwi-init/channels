@@ -205,10 +205,11 @@ try {
   await page.locator(".msg:not(.is-pending)", { hasText: BEFORE }).waitFor({ timeout: 15000 });
   await kiwi(["-c", OLD, "--as", AGENT, "leave"]);
   await page.locator(".v2-start-card").waitFor({ timeout: 15000 });
+  const box = await composer(page).elementHandle();
   await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
-  await page.locator(".compose textarea").fill(AFTER);
-  await page.keyboard.press("Enter");
+  await say(page, AFTER);
   await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });
+  if (!(await box?.evaluate((el) => el.isConnected))) throw new Error("the chat was drawn anew after the card came, and what was typed until then is lost");
   step(at);
 
   at = "Start orchestrator opens its form over the chat, Close goes back to the card, and once that is put away the Agents menu still has it";

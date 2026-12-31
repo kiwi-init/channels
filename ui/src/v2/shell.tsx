@@ -59,7 +59,7 @@ import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
 import { BASE_TITLE, titleName } from "~/kit/window-title"
-import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
+import { type CoordinatorSeat, askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { CrashedBar, CrashedSheet, CrashedSide, SheetGuard } from "~/v2/guards"
@@ -911,8 +911,16 @@ function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder
   )
 }
 
-export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
+function useSeat(channel: Channel): CoordinatorSeat {
   const seat = coordinatorSeat(channel)
+  const [vacant, setVacant] = useState<string | null>(null)
+  const next = seat.kind === "empty" ? channel.code : seat.kind === "filled" ? null : vacant
+  if (next !== vacant) setVacant(next)
+  return seat.kind === "opening" && vacant === channel.code ? { kind: "empty" } : seat
+}
+
+export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
+  const seat = useSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   const seen = direct ? channel.directs.find((d) => d.with === direct.with)?.seen : undefined
