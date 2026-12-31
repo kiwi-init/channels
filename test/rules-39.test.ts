@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { baseFromWire, toWire } from "@kiwi/core/base-wire.ts";
 import type { Message, SpecVerdict } from "@kiwi/core/protocol.ts";
-import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
+import { doneWhen, fold, tickDoneWhen, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import saved from "../rust/kiwi-core/vectors/rules_39.json";
 
@@ -17,6 +17,7 @@ interface Case {
   open?: number[];
   asked?: number[];
   verdict?: SpecVerdict | null;
+  boxes?: [string, boolean][];
 }
 const { now, cases } = saved as unknown as { now: number; cases: Case[] };
 const START = now - 100_000;
@@ -45,6 +46,7 @@ const checked = (c: Case, s: ChannelState) => {
   if (c.open) expect(s.openAsks.map((m) => m.seq)).toEqual(c.open);
   if (c.asked) expect(s.checkpointAsks.map((a) => a.seq)).toEqual(c.asked);
   if (c.verdict !== undefined) expect(s.specs.get(1)?.result?.verdict ?? null).toBe(c.verdict);
+  if (c.boxes) expect(doneWhen(s.specs.get(1)?.text ?? "").map((b): [string, boolean] => [b.text, b.done])).toEqual(c.boxes);
 };
 
 describe("a post, a handover and a decision are judged by who was what when they were sent (#3798)", () => {
@@ -78,4 +80,8 @@ describe("a decision about a spec counts for the words it was made about (#3751)
     );
     expect([refusedIn(s), s.specs.get(1)?.result?.verdict]).toEqual([[], "accepted"]);
   });
+});
+
+test("a tick keeps the line end of its line", () => {
+  expect(tickDoneWhen("- [ ] green\r\n- [ ] dry\r\n", "green", true)).toEqual({ text: "- [x] green\r\n- [ ] dry\r\n" });
 });

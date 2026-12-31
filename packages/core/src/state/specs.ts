@@ -171,7 +171,7 @@ export function specTitle(spec: Pick<Spec, "text" | "ask">): string {
   return specTitleOf(spec.text) ?? `#${spec.ask}`;
 }
 
-const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
+const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)(\r?)$/;
 
 export const unticked = (text: string): string =>
   text
@@ -282,6 +282,6 @@ export function tickDoneWhen(text: string, words: string, done = true): { text: 
   if (!hits.length) return { why: `no box in the spec says “${words.trim()}”` };
   if (hits.length > 1) return { why: `${hits.length} boxes say “${words.trim()}”: use more of the line` };
   const at = hits[0]!;
-  lines[at] = lines[at]!.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[${done ? "x" : " "}] ${rest}`);
+  lines[at] = lines[at]!.replace(BOX_RE, (_, lead: string, _mark: string, rest: string, end: string) => `${lead}[${done ? "x" : " "}] ${rest}${end}`);
   return { text: lines.join("\n") };
 }

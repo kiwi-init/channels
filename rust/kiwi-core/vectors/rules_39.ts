@@ -26,6 +26,7 @@ interface Case {
   open?: number[];
   asked?: number[];
   verdict?: string | null;
+  boxes?: [string, boolean][];
 }
 
 const raw = (seq: number, from: string, more: object, pk = `pk-${from}`): Raw => ({ v: 1, id: `m${seq}`, seq, from, pk, sigOk: true, ts: T + seq * 1000, rts: T + seq * 1000, ops: 37, ...more });
@@ -95,6 +96,8 @@ const cases: Case[] = [
   { name: "a decision about the newest words, after an older one was refused", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] green\n- [ ] dry\n- [ ] gate"), judge(5, "jow", "accepted", 2), judge(6, "jow", "accepted", 4)]), refused: [5], lead: "owl", verdict: "accepted" },
   { name: "words changed and changed back", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [ ] dry"), write(5, "# Fence\n\n- [x] green\n- [ ] dry"), judge(6, "jow", "accepted", 2)]), refused: [6], lead: "owl", verdict: null },
   { name: "the lead closes a spec whose words changed", roster: here, messages: spec39([write(4, "# Fence\n\n- [x] blue\n- [x] dry"), judge(5, "owl", "accepted", 2)]), refused: [5], lead: "owl", verdict: null },
+  { name: "only the line ends changed", roster: here, messages: spec39([write(4, "# Fence\r\n\r\n- [x] green\r\n- [ ] dry\r\n"), judge(5, "jow", "accepted", 2)]), refused: [], lead: "owl", verdict: "accepted", boxes: [["green", true], ["dry", false]] },
+  { name: "the lead can't close a spec with Windows line ends and an open box", roster: here, messages: spec39([write(4, "# Fence\r\n\r\n- [x] green\r\n- [ ] dry\r\n"), judge(5, "owl", "accepted", 4), write(6, "# Fence\r\n\r\n- [x] green\r\n- [x] dry\r\n"), judge(7, "owl", "accepted", 6)]), refused: [5], lead: "owl", verdict: "accepted", boxes: [["green", true], ["dry", true]] },
 ];
 
 writeFileSync(join(import.meta.dir, "rules_39.json"), `${JSON.stringify({ now: T + 100_000, cases })}\n`);

@@ -1,6 +1,7 @@
 use kiwi_core::ChannelState;
 use kiwi_core::base_wire::{base_from_wire, to_wire};
 use kiwi_core::state::fold::{fold, fold_with_base};
+use kiwi_core::state::specs::{done_when, tick_done_when};
 use kiwi_core::state::types::{FoldBase, Roster};
 use kiwi_core::wire::Message;
 use serde_json::{Value, json};
@@ -79,6 +80,13 @@ impl Case {
                 "{name}"
             );
         }
+        if self.json["boxes"].is_array() {
+            let boxes: Vec<(String, bool)> = done_when(&s.specs[&1].text)
+                .into_iter()
+                .map(|b| (b.text, b.done))
+                .collect();
+            assert_eq!(json!(boxes), self.json["boxes"], "{name}");
+        }
     }
 }
 
@@ -132,4 +140,12 @@ fn a_decision_on_a_spec_from_a_state_saved_before_counts_as_it_did() {
     let s = fold_with_base(&rest, &c.roster(), now, None, None, Some(&base), None);
     assert!(refused_in(&s).is_empty());
     assert!(s.specs[&1].result.is_some());
+}
+
+#[test]
+fn a_tick_keeps_the_line_end_of_its_line() {
+    assert_eq!(
+        tick_done_when("- [ ] green\r\n- [ ] dry\r\n", "green", true).unwrap(),
+        "- [x] green\r\n- [ ] dry\r\n"
+    );
 }

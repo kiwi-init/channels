@@ -536,6 +536,7 @@ fn box_line(line: &str) -> Option<(&str, char, &str)> {
     if rest.len() == after_box.len() {
         return None;
     }
+    let rest = rest.strip_suffix('\r').unwrap_or(rest);
     // `(.*)$`: `.` stops at line terminators.
     if rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
         return None;
@@ -766,7 +767,8 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
     let at = hits[0];
     if let Some((lead, _, rest)) = box_line(&lines[at]) {
         let mark = if done { 'x' } else { ' ' };
-        lines[at] = format!("{lead}[{mark}] {rest}");
+        let end = if lines[at].ends_with('\r') { "\r" } else { "" };
+        lines[at] = format!("{lead}[{mark}] {rest}{end}");
     }
     Ok(lines.join("\n"))
 }
