@@ -51,8 +51,9 @@ export function lineOf(c: Source, a: Ask): { what: string; text: string; act: Ho
       const ask = String(a.ask)
       const text = clip(spec ? wordsPlain(spec.title, c.nicknames) : t("live.home.spec", { ask }))
       if (a.why === "result") return { what: t("live.home.spec.done", { ask }), text, act: { kind: "open" } }
-      if (a.why === "changed") return { what: t("live.home.spec.changed", { ask }), text, act: spec ? { kind: "approve-spec", ask: a.ask, v: spec.v } : { kind: "open" } }
-      return { what: t("live.home.spec.approve", { ask }), text, act: spec ? { kind: "approve-spec", ask: a.ask, v: spec.v } : { kind: "open" } }
+      if (a.why === "changed")
+        return { what: t("live.home.spec.changed", { ask }), text, act: spec ? { kind: "approve-spec", spec: { ask: spec.ask, born: spec.born, text: spec.text } } : { kind: "open" } }
+      return { what: t("live.home.spec.approve", { ask }), text, act: spec ? { kind: "approve-spec", spec: { ask: spec.ask, born: spec.born, text: spec.text } } : { kind: "open" } }
     }
   }
 }

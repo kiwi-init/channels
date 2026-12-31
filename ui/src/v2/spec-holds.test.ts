@@ -7,6 +7,7 @@ import { onAnnounce } from "~/kit/toasts"
 import { applyMarks, carryBoxes, sameWords, type BoxMark } from "~/specs/boxes"
 import { flushHeld, heldNow, undoHeld } from "~/v2/held"
 import {
+  approving,
   consumeNewSpec,
   holdSpecAction,
   holdSpecBatch,
@@ -293,6 +294,23 @@ describe("spec holds and quick actions", () => {
     expect(seen).toEqual([added])
     expect(c.now.text).toBe(`${mine}\n- [x] Third`)
     expect(c.judged).toEqual(["accepted"])
+  })
+
+  test("an approval counts for the saved text the page shows, and doesn't go out if that didn't arrive", async () => {
+    for (const arrived of [true, false]) {
+      const c = channel()
+      const approved: string[] = []
+      const approveSpec = async (_code: string, read: SpecRead) => {
+        approved.push(wordsRaw(read.text))
+        return landed
+      }
+      c.save(mine)
+      holdSpecAction({ kind: "approve", code: "kiwi", ...at(150), label: "Approved" }, approving({ approveSpec }, "kiwi", spec()))
+      c.now.online = arrived
+      await settle()
+      expect(approved).toEqual(arrived ? [mine] : [])
+      resetSpecHoldsForTest()
+    }
   })
 
   test("a new spec for the same request shows nothing that is held for the one before it", () => {

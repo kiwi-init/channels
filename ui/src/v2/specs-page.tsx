@@ -20,7 +20,20 @@ import { SPEC_TEMPLATE, stageLine } from "~/specs/read"
 import { boardDecisions, boardNeeds, boardTasks, boardTitle } from "~/v2/board"
 import { BoardDecisions, BoardDone, BoardNeeds, BoardOpen } from "~/v2/board-lists"
 import { specGroupsOf } from "~/v2/parts"
-import { holdSpecAction, holdSpecBatch, judging, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
+import {
+  approving,
+  holdSpecAction,
+  holdSpecBatch,
+  judging,
+  specQuickKind,
+  undoSpecAction,
+  undoSpecBatch,
+  useNewSpecRequest,
+  useSpecHold,
+  useSpecHolds,
+  useSpecPulse,
+  type SpecHoldKind,
+} from "~/v2/spec-holds"
 
 const HELD_WORDS: Record<SpecHoldKind, () => string> = {
   approve: () => t("v2.specs.held.approve"),
@@ -49,7 +62,7 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
   const runQuick = () => {
     if (!quick) return
     if (quick === "approve") {
-      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
+      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, approving(actions, channel.code, spec))
     } else {
       holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }
@@ -115,7 +128,7 @@ function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
         return kind === "approve"
           ? {
               meta: { kind: "approve" as const, code: channel.code, ask: s.ask, born: s.born, label: t("v2.specs.held.approve") },
-              commit: () => actions.approveSpec(channel.code, s.ask, s.v),
+              commit: approving(actions, channel.code, s),
             }
           : {
               meta: { kind: "accept" as const, code: channel.code, ask: s.ask, born: s.born, label: t("v2.specs.held.accept") },

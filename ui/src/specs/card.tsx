@@ -17,7 +17,7 @@ import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
 import { boxesOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
-import { holdSpecAction, judging, undoSpecAction, useSpecHold } from "~/v2/spec-holds"
+import { approving, holdSpecAction, judging, undoSpecAction, useSpecHold } from "~/v2/spec-holds"
 
 export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
   const tasks = channel ? tasksOf(channel, spec).filter((task) => !task.cancelled) : []
@@ -78,9 +78,9 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
   const by = ask.why === "result" ? (workersOf(channel, spec)[0] ?? tasksOf(channel, spec).at(-1)?.owner ?? spec.edited.by) : spec.edited.by
   const boxes = boxesOf(spec)
   const approve = () => {
-    const run = () => actions.approveSpec(channel.code, spec.ask, spec.v)
+    const run = approving(actions, channel.code, spec)
     if (tactile) holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, run)
-    else run()
+    else void run()
   }
   const accept = () => {
     const run = judging(actions, channel.code, spec, "accepted")

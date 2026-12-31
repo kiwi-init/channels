@@ -29,6 +29,7 @@ import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useDisplayed } from "~/tasks/displayed"
 import { useSettled, type Live } from "~/tasks/settled"
 import { heldKey, holdInPalette, undoHeld, useHeld, type Held } from "~/v2/held"
+import { approving } from "~/v2/spec-holds"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
 
@@ -78,7 +79,7 @@ function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[
     case "approve-task":
       return [{ label: t("v2.palette.approve"), primary: true, run: (press) => void press((on) => a.approveTask(code, act.task, true, on)) }]
     case "approve-spec":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => void approving(a, code, act.spec)() }]
     case "open":
       return []
   }

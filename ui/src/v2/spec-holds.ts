@@ -162,19 +162,24 @@ const readNow = (code: string, spec: SpecRead): SpecRead => ({
   text: wrote(applyMarks(savedText(code, spec) ?? wordsRaw(spec.text), boxesMap.get(specBoxesId(code, spec)) ?? [])),
 })
 
-export function judging(actions: Pick<Actions, "judgeSpec">, code: string, spec: SpecRead, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string): (decision?: number) => Promise<void> {
+function deciding(code: string, spec: SpecRead, send: (read: SpecRead) => Promise<SpecSent>, note?: string): (decision?: number) => Promise<void> {
   const read = readNow(code, spec)
   const save = savesMap.get(specSaveId(code, spec))
   const key = specHoldId(code, spec)
   return async (decision = decided(key)) => {
     const landed = await inTurn(key, async () => {
-      if (!save || !lost.has(save)) return actions.judgeSpec(code, read, verdict, note)
+      if (!save || !lost.has(save)) return send(read)
       announce(t("specs.held.edit.lost"), "error")
       return { kind: "unsent" }
     })
     if (!landed && note !== undefined) returnNote(key, decision, note)
   }
 }
+
+export const judging = (actions: Pick<Actions, "judgeSpec">, code: string, spec: SpecRead, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string) =>
+  deciding(code, spec, (read) => actions.judgeSpec(code, read, verdict, note), note)
+
+export const approving = (actions: Pick<Actions, "approveSpec">, code: string, spec: SpecRead) => deciding(code, spec, (read) => actions.approveSpec(code, read))
 
 export function holdSpecDelete(code: string, { ask, born }: Which, label: string, remove: () => void, stillHere: () => boolean, leave: () => void): void {
   holdSpecAction({ kind: "delete", code, ask, born, label }, () => {
