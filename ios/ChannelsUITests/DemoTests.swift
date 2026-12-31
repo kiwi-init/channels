@@ -111,6 +111,32 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testAFirstLineToAPersonAndTheConversationInTheList() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        let app = try twoPeople(["-noRoom", "YES", "-firstLine", "YES", "-cardLog", log.path])
+        XCTAssertTrue(box(app).waitForExistence(timeout: 15), "a conversation with a person has a box")
+        XCTAssertEqual(box(app).placeholderValue, "Message Ana")
+        XCTAssertEqual(everyoneReads(app).count, 0, "a line to a person isn't open, so nothing is said")
+        add(shot(app, "two people box"))
+        box(app).tap()
+        box(app).typeText("Tuesday is fine")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Tuesday is fine"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ana'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the conversation is in the list")
+        add(shot(app, "two people list"))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["The release notes are ready."].waitForExistence(timeout: 5), "and opens from there")
+
+        let line = try XCTUnwrap(try sends(log).first)
+        XCTAssertEqual(line["place"] as? String, "dm:ana~jow")
+        let to = (line["line"] as? [String: Any])?["to"] as? [String: Any]
+        XCTAssertEqual(to?["pk"] as? String, "ana-key", "the line says who it is for, which is checked right before it goes out")
+        XCTAssertEqual(to?["person"] as? Bool, true)
+    }
+
+    @MainActor
     func testARefusedLineIsKeptAndEveryTryIsTheSameLine() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let refused = ["-noRoom", "YES", "-firstLineRefused", "YES", "-cardLog", log.path]
@@ -169,7 +195,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(later.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason is still there after the app was closed")
         try holdsTheAnswer(later)
         later.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(later).waitForNonExistence(timeout: 5), "the second try goes out")
+        XCTAssertTrue(question(later).waitForNonExistence(timeout: 5), "the second try goes out")
         later.terminate()
         let tries = try sends(log)
         XCTAssertEqual(tries.map { $0["op"] as? String }, ["answer", "answer"], "the picture goes inside the answer")
@@ -196,7 +222,7 @@ final class DemoTests: XCTestCase {
         try holdsTheAnswer(later)
         typeAtTheEnd(later, " or later")
         later.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(later).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(question(later).waitForNonExistence(timeout: 5))
         later.terminate()
         let tries = try sends(log)
         XCTAssertEqual(tries.map { $0["text"] as? String }, ["Tuesday", "Tuesday or later"])
@@ -212,9 +238,7 @@ final class DemoTests: XCTestCase {
         let later = try whileAway("hangs", ["-openAgain", "YES", "-arrivesWith", sign.path])
         try holdsTheAnswer(later)
         try Data().write(to: sign)
-        XCTAssertTrue(box(later).waitForNonExistence(timeout: 20), "it arrived, so its question is let go")
-        later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
-        XCTAssertTrue(box(later).waitForExistence(timeout: 5))
+        XCTAssertTrue(question(later).waitForNonExistence(timeout: 20), "it arrived, so its question is let go")
         XCTAssertEqual(box(later).value as? String, "my own line", "the ordinary draft is as it was")
         later.terminate()
         try nothingIsKept()
@@ -242,7 +266,7 @@ final class DemoTests: XCTestCase {
         let thrown = try whileAway("hangs", ["-openAgain", "YES"])
         try holdsTheAnswer(thrown)
         thrown.buttons["Cancel"].firstMatch.tap()
-        XCTAssertTrue(box(thrown).waitForNonExistence(timeout: 5), "thrown away")
+        XCTAssertTrue(question(thrown).waitForNonExistence(timeout: 5), "thrown away")
         thrown.terminate()
         try nothingIsKept()
 
@@ -281,6 +305,11 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    private func question(_ app: XCUIApplication) -> XCUIElement {
+        app.staticTexts["Ana: Which day do we ship?"].firstMatch
+    }
+
+    @MainActor
     private func typeAtTheEnd(_ app: XCUIApplication, _ text: String) {
         box(app).tap()
         box(app).coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
@@ -289,7 +318,7 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func holdsTheAnswer(_ app: XCUIApplication) throws {
-        XCTAssertTrue(app.staticTexts["Ana: Which day do we ship?"].waitForExistence(timeout: 15), "the box shows the question")
+        XCTAssertTrue(question(app).waitForExistence(timeout: 15), "the box shows the question")
         XCTAssertEqual(box(app).value as? String, "Tuesday", "the words are back")
         XCTAssertEqual(app.images.matching(identifier: "attached").count, 1, "the picture is back once")
         XCTAssertFalse(app.staticTexts["Not Delivered"].exists, "and stands nowhere else")
@@ -298,7 +327,8 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func nothingIsKept() throws {
         let last = try whileAway("refused", ["-openAgain", "YES"])
-        XCTAssertFalse(box(last).waitForExistence(timeout: 3), "nothing is kept any more")
+        XCTAssertFalse(question(last).waitForExistence(timeout: 3), "nothing is kept any more")
+        XCTAssertNotEqual(box(last).value as? String, "Tuesday")
         XCTAssertFalse(last.staticTexts["Not Delivered"].exists)
         last.terminate()
     }

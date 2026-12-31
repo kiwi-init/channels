@@ -155,7 +155,7 @@ struct ConversationScreen: View {
     }
 
     private func talks(_ room: RoomView) -> Bool {
-        spot.general || spot.place == room.sideKey || room.placeView(spot.place)?.kind == "room"
+        spot.general || spot.place == room.sideKey || room.listed.contains { $0.key == spot.place }
     }
 
     private func answer(_ ask: AskView) {
