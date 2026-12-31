@@ -70,7 +70,7 @@ const SCENES: Scene[] = [
   {
     name: "Channel settings",
     shot: "channel-settings",
-    root: ".cset .ctl-page",
+    root: ".v2-sheet .ctl-page",
     control: '[role="switch"]',
     first: "Mute channel",
     again: "Mute channel",
@@ -134,6 +134,7 @@ try {
     await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
     await page.addInitScript(HOLD);
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene.shot}&v2=1`);
+    await page.getByRole("button", { name: "General", exact: true }).click();
     await page.waitForFunction(
       ({ root, control, name }) => [...document.querySelectorAll(root)].some((r) => [...r.querySelectorAll(control)].some((e) => (e.getAttribute("aria-label") ?? e.textContent?.trim()) === name)),
       { root: scene.root, control: scene.control, name: scene.first },

@@ -1621,11 +1621,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, name: name.trim().replace(/^#/, "") } : r)) }))
         return true
       },
-      setIcon: (code, file) => {
-        const icon = file ? URL.createObjectURL(file) : undefined
-        edit(code, (c) => ({ ...c, icon }))
-        setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, icon } : t)) }))
-      },
       exportHistory: async (code, kind) => announce(`Saved ${code} ${kind === "log" ? "log.jsonl" : "transcript.md"} to Downloads`),
       startCoordinator: async (code, pick) => {
         const log = "~/.kiwi/agents/logs/calm-heron.log"

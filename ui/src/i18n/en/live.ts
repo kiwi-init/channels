@@ -66,7 +66,6 @@ export default {
   "live.actions.landing.not.changed": "How tasks land not changed",
   "live.actions.quiet.not.changed": "Quiet time not changed",
   "live.actions.room.not.renamed": "Room not renamed",
-  "live.actions.icon.not.changed": "Icon not changed",
   "live.actions.note.not.cleared": "Note not cleared",
   "live.actions.cleared": "Cleared {key}",
   "live.actions.agent.not.stopped": "Agent not stopped",

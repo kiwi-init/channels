@@ -1,43 +1,3 @@
-.room-form {
-  display: grid;
-  gap: 12px;
-}
-
-.room-form > .modal-foot {
-  margin-top: 8px;
-}
-
-.room-hint {
-  margin-top: -4px;
-  color: var(--ink-3);
-  font: var(--t-meta) / 1.5 var(--ui);
-}
-
-.room-hint.is-error {
-  color: var(--alert);
-}
-
-.room-name {
-  position: relative;
-  display: flex;
-}
-
-.room-name .input {
-  flex: 1;
-  min-width: 0;
-  padding-left: 24px;
-}
-
-.room-hash {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  color: var(--ink-3);
-  font: var(--t-ui) var(--mono);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
 .room-who {
   width: 100%;
 }
@@ -97,14 +57,4 @@
 .room-member-role {
   color: var(--ink-3);
   font: var(--t-meta) var(--ui);
-}
-
-.room-in {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.room-in .btn {
-  margin-left: auto;
 }

@@ -23,7 +23,6 @@ import { useNoMatch } from "~/start/no-match"
 
 const FirstRun = later(() => import("~/start/first-run").then((m) => m.FirstRun))
 const EnrollDialog = later(() => import("~/settings/enroll").then((m) => m.EnrollDialog))
-const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRoomDialog))
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
 const V2Shell = later(() => import("~/v2/shell").then((m) => m.V2Shell))
 const Blueprint = later(() => import("~/kit/blueprint").then((m) => m.Blueprint))
@@ -120,11 +119,6 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
         <Suspense fallback={null}>
           <V2Shell broken={broken} />
         </Suspense>
-        {nav.dialog === "new-room" && app.channel && (
-          <Suspense fallback={null}>
-            <NewRoomDialog channel={app.channel} />
-          </Suspense>
-        )}
         {nav.dialog === "bring-back" && (
           <Suspense fallback={null}>
             <BringBackDialog />

@@ -968,7 +968,6 @@ export interface Actions {
   addRoom(code: string, name: string, members?: string[]): Promise<string>
   renameRoom(code: string, id: string, name: string): Promise<boolean>
   setRoomMembers(code: string, id: string, members: string[]): Promise<boolean>
-  setIcon(code: string, file: File | null): void
   renameChannel(code: string, title: string): void
   clearFact(code: string, key: string): Promise<boolean>
   setFact(code: string, key: string, value: string): Promise<boolean>

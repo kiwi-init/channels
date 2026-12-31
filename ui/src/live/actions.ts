@@ -307,11 +307,6 @@ export function makeActions(): Actions {
     setResetWaived: (code, name, waived) => attempt(t("live.actions.not.changed"), async () => (await manage()).setResetWaived(code, name, waived)),
     setLanding: (code, then) => attempt(t("live.actions.landing.not.changed"), async () => (await manage()).setLanding(code, then)),
     renameRoom: (code, id, typed) => worked(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
-    setIcon: (code, file) =>
-      attempt(t("live.actions.icon.not.changed"), async () => {
-        const run = owner(code)
-        await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
-      }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
     startCoordinator: async (code, pick) => {
       const id = crypto.randomUUID()
