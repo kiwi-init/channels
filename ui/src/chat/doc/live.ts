@@ -443,27 +443,43 @@ export interface LiveDocTimes {
   linger: number
 }
 
-export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc) => boolean, needs: "ready" | "whole" = "ready"): Promise<boolean> {
+export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "never"; arrival: Arrived }
+
+export const NOT_YET = Symbol("not-yet")
+
+export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc, arrival: Arrived) => boolean | typeof NOT_YET): Promise<LiveDocEnd> {
   return new Promise((done) => {
     let failed = false
     let settled = false
+    let running = false
     let late: ReturnType<typeof setTimeout> | null = null
     let off: (() => void) | null = null
     const live = new LiveDoc(open, th, () => void (failed = true))
-    const finish = (changed: boolean): void => {
+    const finish = (end: LiveDocEnd): void => {
       if (settled) return
       settled = true
       if (late) clearTimeout(late)
       off?.()
-      setTimeout(() => live.destroy(), changed ? times.linger : 0)
-      done(changed)
+      live.doc.off("update", look)
+      setTimeout(() => live.destroy(), end.kind === "ran" && end.changed ? times.linger : 0)
+      done(end)
     }
-    const ready = (): void => {
-      if (failed || needs === "ready" || live.arrival === "whole") finish(!failed && run(live.doc))
+    const never = (): void => finish({ kind: "never", arrival: live.arrival })
+    const look = (): void => {
+      if (settled || running || !live.isReady) return
+      if (failed) return never()
+      running = true
+      try {
+        const changed = run(live.doc, live.arrival)
+        if (changed !== NOT_YET) finish({ kind: "ran", changed })
+      } finally {
+        running = false
+      }
     }
-    if (live.isReady) ready()
+    look()
     if (settled) return
-    late = setTimeout(() => finish(false), times.wait)
-    off = live.whenReady(ready)
+    late = setTimeout(never, times.wait)
+    off = live.whenReady(look)
+    live.doc.on("update", look)
   })
 }

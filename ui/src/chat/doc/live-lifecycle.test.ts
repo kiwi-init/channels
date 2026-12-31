@@ -39,6 +39,7 @@ function opener(how: { syncReady?: boolean; throws?: boolean } = {}): Opener {
 interface Caller {
   name: string
   mutation: "removeBlock" | "restoreThread"
+  opensAgain: boolean
   start: (o: Opener) => Promise<boolean>
 }
 
@@ -46,11 +47,13 @@ const callers: Caller[] = [
   {
     name: "changeBlock",
     mutation: "removeBlock",
-    start: (o) => changeBlock((_thread, _th, on) => o.open(on), new Map([["main", "th1"]]), { th: "th1", id: "b1" }, null),
+    opensAgain: true,
+    start: async (o) => (await changeBlock((_thread, _th, on) => o.open(on), new Map([["main", "th1"]]), { th: "th1", id: "b1" }, null)).kind === "done",
   },
   {
     name: "restoreOf",
     mutation: "restoreThread",
+    opensAgain: false,
     start: (o) => restoreOf({ docVersionState: async () => "AAAA", doc: (_thread: string, _at: string | null, on: (e: DocEvent) => void) => o.open(on) } as unknown as ChannelLink, "main", "th1", 3),
   },
 ]
@@ -143,14 +146,14 @@ for (const caller of callers)
       expect(destroys).toBe(1)
     })
 
-    test("a change that changes nothing settles false and destroys at 0 ms", async () => {
+    test("a change that changes nothing settles and destroys at 0 ms", async () => {
       mutationResult = false
       const o = opener()
       const t = track(caller.start(o))
       await flush()
       o.emit({ _tag: "Ready" })
       await flush()
-      expect(t.state).toBe(false)
+      expect(t.state).toBe(caller.name === "changeBlock")
       expect([mutations, offs, destroys]).toEqual([1, 1, 0])
       jest.advanceTimersByTime(0)
       expect(destroys).toBe(1)
@@ -228,23 +231,23 @@ for (const caller of callers)
       expect([mutations, offs, destroys]).toEqual([1, 1, 1])
     })
 
-    test("a change that throws during construction rejects, and nothing is destroyed", async () => {
+    test("a change that throws during construction ends without a yes, and nothing is destroyed", async () => {
       mutationResult = "throw"
       const t = track(caller.start(opener({ syncReady: true })))
       await flush()
       jest.advanceTimersByTime(60_000)
       await flush()
-      expect(t.state).toBe("rejected")
+      expect(t.state).toBe(caller.opensAgain ? false : "rejected")
       expect([mutations, offs, destroys]).toEqual([1, 0, 0])
     })
 
-    test("an open that throws rejects without changing or destroying anything", async () => {
+    test("an open that throws ends without a yes, changing and destroying nothing", async () => {
       const o = opener({ throws: true })
       const t = track(caller.start(o))
       await flush()
       jest.advanceTimersByTime(60_000)
       await flush()
-      expect(t.state).toBe("rejected")
+      expect(t.state).toBe(caller.opensAgain ? false : "rejected")
       expect([o.opens, mutations, offs, destroys]).toEqual([1, 0, 0, 0])
     })
   })

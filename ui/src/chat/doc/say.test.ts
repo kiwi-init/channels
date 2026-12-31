@@ -317,7 +317,7 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const [block] = blocksOf(host)
     const changed = await changeBlock((_thread, th, on) => open(th, on), new Map([["main", "th1"]]), { th: "th1", id: block!.id }, "ship it tomorrow", { wait: 1_000, linger: 0 })
     await wait(5)
-    expect(changed).toBe(true)
+    expect(changed).toEqual({ kind: "done" })
     for (const doc of [host, a.doc]) expect(blocksOf(doc).map((b) => [b.id, b.text])).toEqual([[block!.id, "ship it tomorrow"]])
     expect(posts).toEqual(["ship it today"])
     a.destroy()

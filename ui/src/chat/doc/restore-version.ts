@@ -5,7 +5,7 @@ import type { DocVersion } from "~/model"
 import { appCan } from "~/live/app-can"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
-import { withLiveDoc } from "~/chat/doc/live"
+import { NOT_YET, withLiveDoc } from "~/chat/doc/live"
 
 type OpenThreadDoc = (th: string, on: (e: DocEvent) => void) => PipeIn
 
@@ -22,12 +22,12 @@ export async function restoreOf(link: ChannelLink, thread: string, th: string, u
   return state ? restoreVersion((at, on) => link.doc(thread, at, on), th, fromB64url(state)) : false
 }
 
-function restoreVersion(open: OpenThreadDoc, th: string, version: Uint8Array): Promise<boolean> {
-  return withLiveDoc(
+async function restoreVersion(open: OpenThreadDoc, th: string, version: Uint8Array): Promise<boolean> {
+  const end = await withLiveDoc(
     (at, on) => open(at ?? th, on),
     th,
     { wait: WAIT_MS, linger: LINGER_MS },
-    (doc) => restoreThread(doc, version),
-    "whole"
+    (doc, arrival) => (arrival === "whole" ? restoreThread(doc, version) : NOT_YET)
   )
+  return end.kind === "ran" && end.changed
 }

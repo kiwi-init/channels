@@ -13,7 +13,7 @@ import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
 import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
-import { changeBlock } from "~/chat/doc/change-block"
+import { changeBlock, type BlockChange } from "~/chat/doc/change-block"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { t } from "~/i18n/i18n"
@@ -226,6 +226,12 @@ function keepsLine({ state, savedPlaces }: Run, m: Message, walked: string | und
   return thread !== undefined && room !== undefined && docTakesRoom(state, thread, room)
 }
 
+async function tellLate(text: string, trying: Promise<BlockChange>): Promise<void> {
+  const end = await trying
+  if (end.kind === "done" || end.kind === "no-doc") return
+  announce(text, "error", end.kind === "late" ? { label: t("live.rare.doc.again"), run: () => void tellLate(text, end.again()) } : undefined)
+}
+
 export async function change(code: string, seq: number, text: string | null): Promise<void> {
   const run = need(code)
   const original = run.messages.find((m) => m.seq === seq)
@@ -235,7 +241,12 @@ export async function change(code: string, seq: number, text: string | null): Pr
   const { room, agrees } = await whereIs(run, seq)
   if (text !== null && !agrees) throw new Error(t("live.rare.place.unknown"))
   await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
-  if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null || !keepsLine(run, original, room) ? null : text.trim())
+  if (!original.block) return
+  const words = text === null || !keepsLine(run, original, room) ? null : text.trim()
+  await tellLate(
+    t(text === null ? "live.rare.doc.not.deleted" : "live.rare.doc.not.edited"),
+    changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, words)
+  )
 }
 
 export async function answerStep(code: string, id: string, reply: StepReply): Promise<number> {
