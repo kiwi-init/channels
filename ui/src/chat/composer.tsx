@@ -10,7 +10,7 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
-import { justChosen, numberNow, preview, resolved, savedReply, useReplying } from "~/chat/reply"
+import { authorShown, justChosen, numberNow, preview, resolved, savedReply, useReplying } from "~/chat/reply"
 import { attached, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
@@ -55,11 +55,16 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
-  const target = useMemo(() => replyTo && resolved(channel.messages, numberNow(channel.code, replyTo, actions.numberOf), where), [channel.code, channel.messages, replyTo, where, actions.numberOf])
+  const reached = useMemo(() => {
+    if (!replyTo) return null
+    const number = numberNow(channel.code, replyTo, actions.numberOf)
+    return { number, at: resolved(channel.messages, number, where) }
+  }, [channel.code, channel.messages, replyTo, where, actions.numberOf])
+  const target = reached?.at
   const answering = target?.state === "here" ? target.m : undefined
   const excerpt = target?.state === "deleted" || target?.state === "elsewhere" ? null : (quoting?.excerpt ?? null)
-  const author = answering?.from ?? (target?.state === "elsewhere" ? undefined : replyTo?.from)
-  const answersWhom = replyTo && (author === undefined ? `#${replyTo.seq}` : nickname(channel, author))
+  const author = replyTo && target ? authorShown(target, replyTo) : undefined
+  const answersWhom = reached && (author === undefined ? `#${reached.number}` : nickname(channel, author))
   const key = composerKey(channel.code, where, inThread)
   const posts = !channel.people.find((p) => p.you)?.readOnly
   const [text, setText] = useState(() => drafts.get(key) ?? "")

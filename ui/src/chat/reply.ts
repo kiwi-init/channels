@@ -43,6 +43,11 @@ export function savedReply(key: string): Quoting | null {
 
 export const numberNow = (code: string, { seq, from, local }: Target, numberOf: Actions["numberOf"]): number => (local && from !== undefined ? (numberOf?.(code, { id: local.id, from }) ?? seq) : seq)
 
+export function authorShown(at: Resolved, to: Target): string | undefined {
+  if (at.state === "here") return at.m.from
+  return at.state === "unloaded" ? to.from : undefined
+}
+
 const met = new WeakSet<object>()
 
 export function justChosen(chosen: object | null): boolean {

@@ -12,8 +12,8 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { attached, chooseReply, composerKey, drafts, edited, replyBack, replyIn, takeReturned } from "~/chat/drafts"
-import { numberNow, replyTo, resolved, savedReply } from "~/chat/reply"
+import { attached, chooseReply, composerKey, drafts, edited, giveBackAs, replyBack, replyIn, takeReturned } from "~/chat/drafts"
+import { authorShown, numberNow, replyTo, resolved, savedReply } from "~/chat/reply"
 import { returnedOnDisk } from "~/chat/returned"
 import { forgetStashes, linesNow, stashText } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
@@ -1280,6 +1280,41 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(shown()).toMatchObject({ state: "here", m: { seq: 12, from: "atlas" } })
     await ch.say("ship it", { box: { key: box }, replyTo: chosen.to.seq })
     expect(wired).toMatchObject([{ re: [12], cid: id }])
+  })
+
+  test("changed to another author's message with the same id, it is saved as that one and goes out as a message of its own", async () => {
+    const { ch, id, wired } = await backUnlanded()
+    chooseReply(box, savedReply(box))
+    chooseReply(box, replyTo({ seq: leadTurns.localSeq({ id: "m9", from: "jow" }), from: "jow", local: { id: "m9", copy: { state: "waiting" } } }))
+    const row = returnedOnDisk()[0]?.[1]
+    if (!row) throw new Error("nothing is saved")
+    chooseReply(box, null)
+    giveBackAs(row, box, "ship it", [])
+    const after = savedReply(box)
+    if (after?.kind !== "message") throw new Error("no reply came back")
+    expect(after.to).toMatchObject({ from: "jow", local: { id: "m9" } })
+    chooseReply(box, after)
+    await ch.arrived({ ...landing, seq: 11, from: "jow", pk: "pk-jow" })
+    await ch.say("ship it", { box: { key: box }, replyTo: after.to.seq })
+    expect(wired).toMatchObject([{ re: [11] }])
+    expect(wired[0]?.cid).not.toBe(id)
+  })
+
+  test("once it has landed elsewhere or is deleted, the bar has no name for it, only the number it landed under", async () => {
+    const { ch } = await backUnlanded()
+    const chosen = savedReply(box)
+    if (chosen?.kind !== "message") throw new Error("no reply came back")
+    const now = (where: Where, isDeleted = false) => {
+      const number = numberNow("kiwi", chosen.to, makeActions().numberOf)
+      const messages = openedChannel("kiwi")!.messages.map((m) => (isDeleted ? { ...m, deleted: true as const } : m))
+      const at = resolved(messages, number, where)
+      return [at.state, number, authorShown(at, chosen.to)]
+    }
+    expect(now(general)).toEqual(["unloaded", chosen.to.seq, "atlas"])
+    await ch.arrived(landing)
+    expect(now(general)).toEqual(["here", 12, "atlas"])
+    expect(now({ kind: "room", room: "hut" })).toEqual(["elsewhere", 12, undefined])
+    expect(now(general, true)).toEqual(["deleted", 12, undefined])
   })
 
   test("taken away in the box, that reply is no longer sent or saved", async () => {
