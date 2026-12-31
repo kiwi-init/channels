@@ -37,6 +37,10 @@ struct ConversationScreen: View {
         }
     }
 
+    private var asked: Binding<AskView?> {
+        Binding(get: { question }, set: { question = $0 })
+    }
+
     private var held: Held {
         let seq = answering?.seq
         return Held(seq: seq, id: model.answers[spot.id]?.first { seq != nil && $0.ask?.seq == seq }?.id)
@@ -100,7 +104,7 @@ struct ConversationScreen: View {
                 }
                 .bar(.bottom) {
                     if !zoom.zoomed && (talks(room) || answering != nil || sendingBack != nil) {
-                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: Binding { question } set: { question = $0 }, typing: $typing)
+                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: asked, typing: $typing)
                             .modifier(ZoomAway(zoom: zoom))
                     }
                 }
