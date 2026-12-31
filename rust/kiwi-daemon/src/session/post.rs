@@ -16,7 +16,7 @@ use kiwi_core::room_rules::{is_person, person_of, root_of};
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::people::answers_decisions;
-use kiwi_core::state::places::{Outgoing, not_direct};
+use kiwi_core::state::places::{Answered, Outgoing, not_direct, open_direct};
 use kiwi_core::state::types::{Member, Place};
 use kiwi_core::wire::{GENERAL_ROOM, Message};
 
@@ -145,6 +145,7 @@ pub struct Placed {
     pub seq: i64,
     pub under: Option<(i64, String)>,
     pub general: bool,
+    pub read_by: Option<&'static str>,
 }
 
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
@@ -547,6 +548,17 @@ impl Session {
         } = self.replying(store, seq, kind, extra).await?;
         let me = self.me().to_string();
         let general = goes_to_general(None, false, None, Some(&parent));
+        let read_by = open_direct(
+            &state,
+            &AskLookup::over(&state, &self.saved_places()),
+            &me,
+            Some(Answered {
+                place: &parent.place,
+                room: parent.room.as_deref(),
+                re: &[seq],
+            }),
+            None,
+        );
         let at = (into_doc && kind == "msg")
             .then(|| doc_place_of(&state, None, false, None, Some(&parent)))
             .flatten();
@@ -594,6 +606,7 @@ impl Session {
                 seq: s,
                 under: None,
 general,
+read_by,
             }),
             Err(SendError::Refused(Refusal::Relay(e))) if e.tag == "Taken" => {
                 let holds: i64 = e
@@ -645,6 +658,7 @@ general,
                         seq: s,
                         under: None,
 general,
+read_by,
                     });
                 };
                 if let Some(mine) = messages.iter().find(|m| {
@@ -662,6 +676,7 @@ general,
                     seq: s,
                     under: Some((first.seq, first.from.clone())),
 general,
+read_by,
                 })
             }
             Err(e) => Err(e),

@@ -20,7 +20,7 @@ use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::places::{
-    Outgoing, ThreadAsk, choose_thread, not_direct, replied_at, went_to,
+    Answered, Outgoing, ThreadAsk, choose_thread, not_direct, open_direct, replied_at, went_to,
 };
 use kiwi_core::state::rooms::unless_outside;
 use kiwi_core::state::types::Place;
@@ -777,6 +777,14 @@ fn text_or_file(c: &CmdParams, at: usize) -> Result<String, Failure> {
     Ok(raw.strip_suffix('\n').unwrap_or(&raw).to_string())
 }
 
+fn done_beside(text: String, data: Value, stderr: Option<&str>) -> Out {
+    let mut out = done(text, data)?;
+    if let Some(line) = stderr {
+        out["stderr"] = json!(line);
+    }
+    Ok(out)
+}
+
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("human").and_then(Value::as_bool) == Some(true) {
         return ask_human(shared, c).await;
@@ -959,12 +967,29 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
     let mut notes: Vec<String> = vec![];
     let mut answers = None;
+    let read_by;
     let doc = {
         let view = s
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
         let (task, dm, room) = (opts.task, opts.dm, opts.room.as_deref());
+        let older = s.saved_places();
+        read_by = open_direct(
+            &view.state,
+            &AskLookup::over(&view.state, &older),
+            s.me(),
+            parent.as_ref().map(|at| Answered {
+                place: &at.place,
+                room: at.room.as_deref(),
+                re: opts.re.as_deref().unwrap_or(&[]),
+            }),
+            opts.to
+                .as_ref()
+                .and_then(|to| to.first())
+                .filter(|_| dm)
+                .map(String::as_str),
+        );
         // messages.ts notes: a long line in #general is told so.
         let general = goes_to_general(task, dm, room, parent.as_ref());
         if general {
@@ -1010,7 +1035,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let lines: Vec<String> = std::iter::once(format!("{said} #{seq}{went}{into_doc}"))
             .chain(notes)
             .collect();
-        return done(lines.join("\n"), json!({ "seq": seq }));
+        return done_beside(lines.join("\n"), json!({ "seq": seq }), read_by);
     };
     // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
     let replies = s
@@ -1025,7 +1050,12 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if replies.is_empty() {
         return Ok(json!({
             "text": "",
-            "stderr": format!("channels: no answer to #{seq} within {wait_text}; replies will still arrive when you listen"),
+            "stderr": read_by
+                .into_iter()
+                .map(str::to_owned)
+                .chain([format!("channels: no answer to #{seq} within {wait_text}; replies will still arrive when you listen")])
+                .collect::<Vec<_>>()
+                .join("\n"),
             "exit": 2,
         }));
     }
@@ -1035,7 +1065,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
         .collect();
     let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
-    done(lines.join("\n"), data)
+    done_beside(lines.join("\n"), data, read_by)
 }
 
 /// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
@@ -1723,7 +1753,7 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             text.push_str(&format!("\n{n}"));
         }
     }
-    done(text, json!({ "seq": placed.seq }))
+    done_beside(text, json!({ "seq": placed.seq }), placed.read_by)
 }
 
 fn to_sql(c: &Cell) -> rusqlite::types::Value {

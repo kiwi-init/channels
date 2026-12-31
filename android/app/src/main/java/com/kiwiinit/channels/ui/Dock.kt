@@ -91,6 +91,7 @@ import com.kiwiinit.channels.model.JPEG_FLOOR
 import com.kiwiinit.channels.model.MAX_IMAGE_BYTES
 import com.kiwiinit.channels.model.WEBP_FLOOR
 import com.kiwiinit.channels.model.capped
+import com.kiwiinit.channels.model.dmWith
 import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
@@ -198,6 +199,7 @@ fun Dock(
     val deciding = answering != null || sendingBack != null
     val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
+    val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()
@@ -291,6 +293,9 @@ fun Dock(
             Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, cancel = clearAnswer)
         } else if (replyTo != null) {
             Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
+        }
+        if (person?.isPerson == true) {
+            Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink2, modifier = Modifier.padding(horizontal = 8.dp))
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (sendingBack == null) {
