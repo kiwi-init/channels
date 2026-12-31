@@ -52,7 +52,6 @@ const words = {
   "v2.agents.effort": "Effort for {role}",
   "v2.agents.unlisted": "{value} (not listed)",
   "v2.agents.model.free": "Model id, as its harness names it",
-  "v2.rewire.area.other": "other folders",
   "v2.agents.model.word": "One word: letters, digits and . _ : / @ + -, like gpt-5",
   "v2.new.why.missing": "That folder doesn't exist on this computer.",
   "v2.new.why.denied": "Channels can't write in that folder. Pick one you own.",
