@@ -16,6 +16,7 @@ export interface SessionSpec {
   approvalTool?: string;
   env?: Record<string, string | undefined>;
   waitingSince?: number;
+  busyLimitMs?: number;
 }
 
 export interface TurnUsage {

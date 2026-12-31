@@ -70,17 +70,13 @@ async function open(rpc: RpcPeer, spec: SessionSpec, caps: Json): Promise<{ sess
   return { sessionId, opened, ...(note ? { note } : {}) };
 }
 
-interface OwnTurn {
-  retryMs: number;
-  limitMs: number;
-}
-
 const REFUSED = "another turn is already in progress";
 export const BUSY_TOO_LONG = "it is busy with a turn of its own and takes no message";
 
-const OWN_TURN: OwnTurn = { retryMs: 10_000, limitMs: 30 * 60_000 };
+const BUSY_RETRY_MS = 10_000;
+const BUSY_LIMIT_MS = 30 * 60_000;
 
-export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner = bunSpawner, ownTurn: OwnTurn = OWN_TURN): AgentSession {
+export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner = bunSpawner, retryMs = BUSY_RETRY_MS): AgentSession {
   const proc = spawn(acpArgv(provider, spec.bin), spec.cwd, { ...process.env, ...spec.env });
   let sessionId: string | undefined;
   let replaying = !!spec.resume;
@@ -109,14 +105,14 @@ export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner
         const refused = provider === "kimi" && err instanceof Error && err.message.includes(REFUSED);
         since = refused ? (since ?? Date.now()) : undefined;
         if (since === undefined) throw err;
-        if (Date.now() - since >= ownTurn.limitMs) {
+        if (Date.now() - since >= (spec.busyLimitMs ?? BUSY_LIMIT_MS)) {
           since = undefined;
           throw new Error(BUSY_TOO_LONG, { cause: err });
         }
       }
       waitingSince = since;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, ownTurn.retryMs);
+        const timer = setTimeout(resolve, retryMs);
         tryAgain = () => (clearTimeout(timer), resolve());
       });
       if (gone) throw new Error("session/prompt: the agent exited");

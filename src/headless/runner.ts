@@ -193,8 +193,16 @@ interface Live {
   tools: number;
   limit?: string;
   busyTooLong?: boolean;
+  worked?: boolean;
   harness: string;
 }
+
+const BUSY_EXITS = 3;
+
+const busyText = (me: string, exits = 0): string =>
+  exits
+    ? `**${me} can't work right now.** The reason: it was busy with work it started itself, took no message and ended, ${exits} times in a row. Kiwi keeps starting it again. Its log: \`${logOf(me)}\``
+    : `**${me} can't work right now.** The reason: busy for a long time with work it started itself, and it takes no messages meanwhile. Kiwi tries it a few more times.`;
 
 const LIMIT_RE = /\b(quota|usage limit|rate limit|limit reached|out of credits|insufficient credits|credit balance|upgrade your (plan|subscription))\b/i;
 const LIMIT_MAX = 300;
@@ -289,7 +297,8 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
         live.busy = false;
         live.failed = !e.ok;
         live.limit = live.tools ? undefined : limitOf(live.said);
-        live.busyTooLong = e.error === BUSY_TOO_LONG;
+        live.busyTooLong = seat.provider === "kimi" && e.error === BUSY_TOO_LONG;
+        live.worked ||= e.ok;
         turnEnded(live, e.ok, seat, e.usage);
         report(live, "idle");
       }
@@ -350,11 +359,13 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
     const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
     const rosterMs = knob("KIWI_ROSTER_MS", ROSTER_MS);
     const pollMs = knob("KIWI_POLL_MS", POLL_MS);
+    const busyLimitMs = knob("KIWI_BUSY_LIMIT_MS", 0);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
     let stalls = { key: null as string | null, count: 0 };
     let limitTold: string | null = null;
     let busyTold = false;
+    let busyExits = 0;
     let waitingSince: number | undefined;
     if (resume) yield* say(`resuming session ${resume}`);
     const done = () => stop.asked || !!stop.afterTurn;
@@ -407,6 +418,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
         ...(waitingSince ? { waitingSince } : {}),
+        ...(busyLimitMs ? { busyLimitMs } : {}),
       });
       const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [], tools: 0, harness: canonicalHarness(seat.provider) ?? seat.provider };
       report(live, "working");
@@ -460,13 +472,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
           }
           seen = step.value;
           yield* recordTurns(s, live);
-          if (live.busyTooLong && !busyTold)
-            yield* tell(
-              s,
-              seat,
-              seen.state.lead,
-              `**${seat.me} can't work right now.** The reason: busy for a long time with work it started itself, and it takes no messages meanwhile. Kiwi tries it a few more times.`,
-            );
+          if (live.busyTooLong && !busyTold) yield* tell(s, seat, seen.state.lead, busyText(seat.me));
           busyTold = !!live.busyTooLong;
           if (seen.forMe !== heard) yield* say(`${seen.forMe} unread for ${seat.me}`);
           heard = seen.forMe;
@@ -530,6 +536,11 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
       yield* Effect.ensuring(pollLoop, stopAgent.pipe(Effect.andThen(Effect.ignoreCause(recordTurns(s, live).pipe(Effect.timeout(FLUSH_MS))))));
       if (done()) break;
       waitingSince = agent.waitingSince?.();
+      busyExits = waitingSince === undefined ? 0 : live.worked ? 1 : busyExits + 1;
+      if (!busyTold && (live.busyTooLong || busyExits >= BUSY_EXITS)) {
+        busyTold = true;
+        yield* tell(s, seat, seen.state.lead, busyText(seat.me, live.busyTooLong ? 0 : busyExits));
+      }
       const dead = !live.session && resume !== undefined && !stalled;
       if (live.session) resume = live.session;
       if (stalled) {

@@ -280,7 +280,7 @@ describe("kiwi runs agy, opencode, kimi, grok, cursor and mimo over the Agent Cl
 
   test("a refused message is tried again when the agent never says its turn is over (#3498)", async () => {
     const s = refusing(2);
-    const session = startAcp("kimi", spec("kimi"), () => s.proc, { retryMs: 5, limitMs: 60_000 });
+    const session = startAcp("kimi", spec("kimi"), () => s.proc, 5);
     await until(session.events, ended);
     session.send("look at #12");
     expect((await until(session.events, ended)).at(-1)).toEqual({ type: "turn-end", ok: true });
@@ -289,13 +289,13 @@ describe("kiwi runs agy, opencode, kimi, grok, cursor and mimo over the Agent Cl
   });
 
   test("a message refused for too long, or for any other reason, is a failed turn (#3498)", async () => {
-    for (const [provider, message, limitMs, tries, error] of [
+    for (const [provider, message, busyLimitMs, tries, error] of [
       ["kimi", REFUSAL, 0, 2, BUSY_TOO_LONG],
       ["kimi", "not signed in", 60_000, 2, "session/prompt: not signed in"],
       ["grok", REFUSAL, 60_000, 2, `session/prompt: ${REFUSAL}`],
     ] as const) {
       const s = refusing(1, message);
-      const session = startAcp(provider, spec(provider), () => s.proc, { retryMs: 5, limitMs });
+      const session = startAcp(provider, spec(provider, { busyLimitMs }), () => s.proc, 5);
       await until(session.events, ended);
       session.send("look at #12");
       expect(await until(session.events, ended)).toEqual([{ type: "turn-end", ok: false, error }]);
@@ -306,10 +306,9 @@ describe("kiwi runs agy, opencode, kimi, grok, cursor and mimo over the Agent Cl
 
   test("an exit while a message waits is a failed turn, and the next process keeps the clock (#3498)", async () => {
     let since: number | undefined;
-    const busy = { retryMs: 5, limitMs: 60_000 };
     for (let run = 0; run < 2; run++) {
       const s = refusing(9);
-      const session = startAcp("kimi", spec("kimi", since ? { waitingSince: since } : {}), () => s.proc, busy);
+      const session = startAcp("kimi", spec("kimi", since ? { waitingSince: since } : {}), () => s.proc, 5);
       if (run === 0) await until(session.events, ended);
       session.send("look at #12");
       if (run === 1) await until(session.events, ended);
@@ -331,7 +330,7 @@ describe("kiwi runs agy, opencode, kimi, grok, cursor and mimo over the Agent Cl
       say({ jsonrpc: "2.0", id: row.id, error: { code: -32600, message: REFUSAL } });
       return true;
     });
-    const late = startAcp("kimi", spec("kimi", { waitingSince: Date.now() - 60_000 }), () => s.proc, busy);
+    const late = startAcp("kimi", spec("kimi", { waitingSince: Date.now() - 2_000, busyLimitMs: 1_000 }), () => s.proc, 5);
     expect((await until(late.events, ended)).at(-1)).toEqual({ type: "turn-end", ok: false, error: BUSY_TOO_LONG });
     expect(promptsOf(s)).toHaveLength(1);
     await late.stop();

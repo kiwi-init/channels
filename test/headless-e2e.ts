@@ -16,7 +16,8 @@ interface StubControl {
   autoListen?: boolean;
   replyPrefix?: string;
   failResume?: boolean;
-  failTurn?: boolean | string;
+  failTurn?: boolean;
+  refuse?: "stays" | "exits";
   hangTurn?: boolean;
   ignoreEof?: boolean;
   model?: string;
@@ -100,7 +101,7 @@ function killQuiet(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-function writeStubClaude(binPath: string, logPath: string, pidPath: string, controlPath: string): void {
+function writeStub(binPath: string, logPath: string, pidPath: string, controlPath: string): void {
   const script = `#!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
 const logPath = ${JSON.stringify(logPath)};
@@ -114,6 +115,9 @@ const readControl = () => {
   }
 };
 const note = (row) => appendFileSync(logPath, JSON.stringify(row) + "\\n");
+const acp = process.argv.includes("acp");
+const say = (row) => process.stdout.write(JSON.stringify(row) + "\\n");
+const tell = (update) => say({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update } });
 const isResume = process.argv.includes("--resume");
 const sid = isResume ? process.argv[process.argv.indexOf("--resume") + 1] : "sess-" + process.pid + "-" + Date.now();
 appendFileSync(pidPath, JSON.stringify({ pid: process.pid, as: process.env.KIWI_AS ?? "" }) + "\\n");
@@ -133,7 +137,7 @@ if (boot.failResume && isResume) {
   process.stderr.write("No conversation found with session ID: " + sid + "\\n");
   process.exit(1);
 }
-process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: boot.model ?? "claude-opus-4-6" }) + "\\n");
+if (!acp) process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: boot.model ?? "claude-opus-4-6" }) + "\\n");
 const decoder = new TextDecoder();
 let buf = "";
 for await (const chunk of Bun.stdin.stream()) {
@@ -150,14 +154,25 @@ for await (const chunk of Bun.stdin.stream()) {
     } catch {
       parsed = null;
     }
-    const content = parsed?.message?.content ?? line;
+    if (acp && parsed?.method !== "session/prompt") {
+      if (parsed?.id !== undefined) say({ jsonrpc: "2.0", id: parsed.id, result: parsed.method === "session/new" ? { sessionId: sid } : {} });
+      continue;
+    }
+    const content = acp ? parsed.params.prompt[0].text : (parsed?.message?.content ?? line);
     note({ ev: "input", pid: process.pid, as: process.env.KIWI_AS, sid, content });
     const ctl = readControl();
     if (ctl.hangTurn) {
       await new Promise(() => {});
     }
+    if (acp && ctl.refuse) {
+      say({ jsonrpc: "2.0", id: parsed.id, error: { code: -32600, message: "Invalid request: another turn is already in progress" } });
+      await Bun.sleep(100);
+      if (ctl.refuse === "exits") process.exit(1);
+      tell({ sessionUpdate: "usage_update", used: 1, size: 2 });
+      continue;
+    }
     if (ctl.failTurn) {
-      process.stdout.write(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: [typeof ctl.failTurn === "string" ? ctl.failTurn : "stub turn failure"] }) + "\\n");
+      process.stdout.write(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: ["stub turn failure"] }) + "\\n");
       continue;
     }
     if (ctl.autoListen !== false && typeof content === "string" && content.includes("listen --now")) {
@@ -172,6 +187,11 @@ for await (const chunk of Bun.stdin.stream()) {
         const sent = Bun.spawnSync(replyArgs, { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
         note({ ev: "replied", pid: process.pid, as: process.env.KIWI_AS, sid, code: sent.exitCode, out: sent.stdout.toString(), err: sent.stderr.toString() });
       }
+    }
+    if (acp) {
+      tell({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: ctl.say ?? "ok" } });
+      say({ jsonrpc: "2.0", id: parsed.id, result: { stopReason: "end_turn" } });
+      continue;
     }
     process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: ctl.say ?? "ok" }] } }) + "\\n");
     process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\\n");
@@ -198,7 +218,9 @@ function allBindings(cfg: Config): SeatRecord[] {
   return Object.values(cfg.bindings ?? {}).flatMap((v) => (Array.isArray(v) ? v : [v]));
 }
 
-export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubControl; claudeConfigDir?: string; env?: Record<string, string> } = {}): Promise<HeadlessE2e> {
+export async function createHeadlessE2e(
+  opts: { harness?: "claude" | "kimi"; delegate?: boolean; stub?: StubControl; claudeConfigDir?: string; env?: Record<string, string> } = {},
+): Promise<HeadlessE2e> {
   const root = mkdtempSync(join(tmpdir(), "kiwi-headless-e2e-"));
   const home = join(root, "home");
   const dataDir = join(root, "relay-data");
@@ -213,7 +235,8 @@ export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubC
 
   let control: StubControl = { autoListen: true, model: "claude-opus-4-6", ...opts.stub };
   writeFileSync(controlPath, JSON.stringify(control));
-  writeStubClaude(join(stubDir, "claude"), logPath, pidPath, controlPath);
+  const harness = opts.harness ?? "claude";
+  writeStub(join(stubDir, harness), logPath, pidPath, controlPath);
 
   let server: ReturnType<typeof startRelay> | null = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, devNoRateLimits: true });
   const port = Number(server.url.port);
@@ -402,7 +425,7 @@ export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubC
       "--invite",
       invite,
       "--harness",
-      "claude",
+      harness,
       "--nick",
       nick,
       "--relay",
