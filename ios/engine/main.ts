@@ -16,6 +16,7 @@ import { createEnrollee, type Enrollee } from "../../desktop/src/devices.ts";
 import { Keyring } from "../../desktop/src/keyring.ts";
 import { channelAccess } from "../../desktop/src/seats.ts";
 import { personMachines, type Asker, type PairedComputer } from "../../desktop/src/remote.ts";
+import { timedFetch } from "../../desktop/src/within.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
 import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
@@ -349,7 +350,7 @@ function checkBooks(on: boolean): void {
 
 async function readBooks(ring: Keyring, relay: string, key: Identity, person: string): Promise<BookAnswer | null> {
   try {
-    return await bookClient(relay, key, person).read();
+    return await bookClient(relay, key, person, timedFetch).read();
   } catch (err) {
     if (err instanceof BookRefused && err.links) await taken(ring, err.links, "relay");
     throw err;

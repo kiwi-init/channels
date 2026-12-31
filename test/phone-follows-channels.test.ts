@@ -313,6 +313,40 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     expect(await phoneOnly(removed)).toBe(true);
   });
 
+  test("a request for the list that never ends is given up, and the next round brings the new channel", async () => {
+    const user = "endless";
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const laptop = await laterDesk(desk, user);
+    const second = await make(laptop, user, "second");
+    await laptop.host.poll();
+    const real = globalThis.fetch;
+    const limit = AbortSignal.timeout;
+    const reached = Promise.withResolvers<void>();
+    let asks = 0;
+    const endless = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (!new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/book") || (init?.method ?? "GET") !== "GET" || ++asks > 1) return real(input, init);
+      reached.resolve();
+      return new Promise<Response>((_, fail) => init?.signal?.addEventListener("abort", () => fail(init.signal?.reason)));
+    };
+    globalThis.fetch = Object.assign(endless, { preconnect: real.preconnect });
+    AbortSignal.timeout = (ms) => limit.call(AbortSignal, ms === 15_000 ? 1_000 : ms);
+    try {
+      await phone({ op: "nudge" });
+      await reached.promise;
+      await phone({ op: "nudge" });
+      expect(asks).toBe(1);
+      expect(lacks(second)()).toBe(true);
+      expect(await phoneOnly(has(second), laptop)).toBe(true);
+    } finally {
+      globalThis.fetch = real;
+      AbortSignal.timeout = limit;
+    }
+    expect(pushes.some((p) => p.type === "log" && p.line === "channel book: no answer within 15 seconds")).toBe(true);
+  });
+
   const forked = async (user: string) => {
     const desk = await personDesk(user);
     const first = await make(desk, user, "first");
