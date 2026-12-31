@@ -10,12 +10,12 @@ const isSeq = (x: unknown): x is number => typeof x === "number" && Number.isSaf
 
 const seqsOf = (x: unknown): number[] | null => (Array.isArray(x) && x.every(isSeq) ? x : null);
 
-export function lateFrom(x: unknown): Late {
-  if (!x || typeof x !== "object") return NONE_LATE;
+export function lateFrom(x: unknown): Late | null {
+  if (!x || typeof x !== "object") return null;
   const after = "after" in x && isSeq(x.after) ? x.after : null;
   const locked = "locked" in x ? seqsOf(x.locked) : null;
   const opened = "opened" in x ? seqsOf(x.opened) : null;
-  return after !== null && locked && opened ? { after, locked, opened } : NONE_LATE;
+  return after !== null && locked && opened ? { after, locked, opened } : null;
 }
 
 export function lock(late: Late, seqs: Iterable<number>): Late {

@@ -5,15 +5,24 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,15 +106,68 @@ class LateTest {
         assertEquals(listOf(LEAD_CHAT), asked)
     }
 
-    @Test
-    fun anOpenConversationReadsALateLine() {
-        val model = start()
+    private fun show(model: AppModel, spot: Spot) {
         compose.setContent {
             ChannelsTheme {
-                Surface(Modifier.fillMaxSize()) { ConversationScreen(model, design, back = {}) }
+                Surface(Modifier.fillMaxSize()) { ConversationScreen(model, spot, back = {}) }
             }
         }
         compose.waitForIdle()
+    }
+
+    private fun handedBack(model: AppModel): JsonElement = model.starting(buildJsonObject {}).getValue("late")
+
+    @Test
+    fun whatWaitsIsHandedBackAtTheNextStart() {
+        val record = buildJsonObject {
+            put("after", 4)
+            putJsonArray("locked") { add(7) }
+            putJsonArray("opened") { add(5) }
+        }
+        val model = start()
+        assertEquals(JsonObject(emptyMap()), handedBack(model))
+        model.keepLate(DEV, record)
+        assertEquals(JsonObject(mapOf(DEV to record)), handedBack(model))
+        assertEquals(JsonObject(mapOf(DEV to record)), handedBack(start()))
+
+        model.gone(DEV)
+        assertEquals("it goes with the channel", JsonObject(emptyMap()), handedBack(start()))
+
+        model.keepLate("site", record)
+        model.unlink()
+        model.keepLate("site", record)
+        assertEquals("it goes when the phone is unlinked", JsonObject(emptyMap()), handedBack(model))
+        assertEquals(JsonObject(emptyMap()), handedBack(start()))
+    }
+
+    @Test
+    fun nothingIsReadBehindTheUpdatesSheet() {
+        val model = start()
+        val general = Spot(DEV)
+        show(model, general)
+        assertEquals(8, model.seen[DEV])
+
+        compose.onNode(hasContentDescription("Updates") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        opens(model, general)
+        val room = model.rooms.getValue(DEV)
+        model.rooms[DEV] = room.copy(places = room.places.map { if (it.key == "main") it.copy(lastSeq = 9) else it })
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), asked)
+        assertEquals(8, model.seen[DEV])
+        assertTrue(model.unread(general))
+
+        compose.onNode(hasContentDescription("Close") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("main"), asked)
+        assertEquals(9, model.seen[DEV])
+        assertFalse(model.unread(general))
+    }
+
+    @Test
+    fun anOpenConversationReadsALateLine() {
+        val model = start()
+        show(model, design)
         assertEquals(41, model.placeSeen[design.id])
         assertEquals(emptyList<String>(), asked)
 

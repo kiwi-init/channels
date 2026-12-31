@@ -123,7 +123,7 @@ function stopAll(): void {
   keyring = null;
 }
 
-function start(next: Saved, kept: Record<string, unknown> = {}): number {
+function start(next: Saved, kept: Record<string, unknown> = {}, late: Record<string, unknown> = {}): number {
   stopAll();
   post({ type: "twoLists", on: false });
   saved = next;
@@ -154,7 +154,7 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
     budget,
   });
   keyring = ring;
-  for (const seat of next.seats) openRoom(ring, seat, seat.code ? kept[seat.code] : null);
+  for (const seat of next.seats) openRoom(ring, seat, seat.code ? kept[seat.code] : null, seat.code ? late[seat.code] : null);
   void warm(ring, kept);
   watchJoins();
   if (next.device) followBookSoon();
@@ -172,7 +172,7 @@ function personPk(): string | null {
 
 const viewOf = (sealed: unknown): unknown => (sealed && typeof sealed === "object" && "view" in sealed ? sealed.view : sealed);
 
-function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null): void {
+function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null, late: unknown = null): void {
   if (!seat.code || !seat.access || rooms.has(seat.code)) return;
   const code = seat.code;
   const room = new Room(ring, seat, {
@@ -183,11 +183,14 @@ function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null
     },
     person: personPk,
     log: (line) => post({ type: "log", line }),
+    late: (late) => {
+      if (rooms.get(code) === room) post({ type: "late", code, late });
+    },
     devices: (links) => heardList(ring, links),
     needs: needsOf,
   });
   rooms.set(code, room);
-  void room.start(kept);
+  void room.start(kept, late);
 }
 
 function drop(code: string): void {
@@ -758,7 +761,7 @@ async function enrollFinish(): Promise<Saved> {
 async function handle(ask: Ask): Promise<unknown> {
   switch (ask.op) {
     case "start":
-      return start(ask.saved, ask.kept ?? {});
+      return start(ask.saved, ask.kept ?? {}, ask.late ?? {});
     case "signOut": {
       const was = saved;
       start({ relay: ask.relay, person: null, seats: [] });

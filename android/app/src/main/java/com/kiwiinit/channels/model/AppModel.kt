@@ -184,6 +184,8 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     val seen = mutableStateMapOf<String, Int>().apply { putAll(counts("seen")) }
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
+    private val late = records().toMutableMap()
+    var viewing by mutableStateOf(false)
     val drafts = mutableStateMapOf<String, Draft>()
     val answers = mutableStateMapOf<String, List<Pending>>()
     val picks = mutableStateListOf<Pick>()
@@ -279,16 +281,38 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         relay = (obj["relay"] as? JsonPrimitive)?.contentOrNull ?: ""
         held(obj)
         try {
-            ask(
-                buildJsonObject {
-                    put("op", "start")
-                    put("saved", obj)
-                },
-            )
+            ask(starting(obj))
             phase = Phase.Ready
             tellFront()
         } catch (e: EngineException) {
             phase = Phase.Broken(e.message ?: words(R.string.engine_didnt_start))
+        }
+    }
+
+    fun starting(saved: JsonObject): JsonObject =
+        buildJsonObject {
+            put("op", "start")
+            put("saved", saved)
+            put("late", JsonObject(late.toMap()))
+        }
+
+    fun keepLate(code: String, record: JsonElement) {
+        if (phase == Phase.Unlinked) return
+        late[code] = record
+        saveLate()
+    }
+
+    private fun saveLate() {
+        prefs.edit { putString("late", JsonObject(late).toString()) }
+    }
+
+    private fun records(): Map<String, JsonElement> {
+        val text = prefs.getString("late", null) ?: return emptyMap()
+        return try {
+            wire.parseToJsonElement(text).jsonObject
+        } catch (e: IllegalArgumentException) {
+            // Without a record the engine starts a new one, as on a phone that loads its channels for the first time.
+            emptyMap()
         }
     }
 
@@ -325,10 +349,8 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 settle(room.code)
                 if (room.connection == Connection.Live) pullOnce(room.code)
             }
-            is Push.Gone -> {
-                rooms.remove(push.code)
-                picks.removeAll { it.spot.code == push.code }
-            }
+            is Push.Gone -> gone(push.code)
+            is Push.Late -> keepLate(push.code, push.late)
             is Push.Left -> left(push.code)
             is Push.Log, is Push.Fetch -> Unit
             is Push.TwoLists -> twoLists = push.on
@@ -337,6 +359,12 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 linking = Linking.Failed(words(R.string.removed_by, push.by))
             }
         }
+    }
+
+    fun gone(code: String) {
+        rooms.remove(code)
+        picks.removeAll { it.spot.code == code }
+        if (late.remove(code) != null) saveLate()
     }
 
     fun left(code: String) {
@@ -884,6 +912,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         seen.clear()
         placeSeen.clear()
         heldUnread.clear()
+        late.clear()
         wroteMarks.clear()
         pulledMarks.clear()
         person = ""

@@ -143,6 +143,9 @@ struct ConversationScreen: View {
                 .onChange(of: room.placeView(spot.place)?.late) { _, late in
                     if late == true { seen() }
                 }
+                .onChange(of: model.covers.count == 0) { _, clear in
+                    if clear { seen() }
+                }
             } else {
                 Centered(title: "This channel is gone", detail: spoken("Its owner closed it, or this phone was removed from it."))
             }
@@ -261,7 +264,7 @@ struct ConversationScreen: View {
     }
 
     private func seen() {
-        guard visible, scene == .active, !lock.hides else { return }
+        guard visible, scene == .active, !lock.hides, model.covers.count == 0 else { return }
         model.markRead(spot)
     }
 }

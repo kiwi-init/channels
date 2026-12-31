@@ -5,7 +5,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
-import { drop, lateFrom, lock, NONE_LATE, open, read, settle } from "../ios/engine/late.ts";
+import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "../ios/engine/late.ts";
 import { Room, type Held } from "../ios/engine/room.ts";
 import type { RoomView } from "../ios/engine/wire.ts";
 
@@ -30,6 +30,8 @@ function phoneOn(relay: Relay) {
   const views: RoomView[] = [];
   let on: (ev: unknown) => void = () => {};
   const follows: number[] = [];
+  let record: Late | null = null;
+  let told = 0;
   const keyring = {
     call: async (_code: string, op: string): Promise<unknown> => {
       if (op === "head") return relay.head;
@@ -38,7 +40,7 @@ function phoneOn(relay: Relay) {
       return null;
     },
     openRows: async (_code: string, rows: CachedRow[]) => rows.map((r) => readable.get(r.seq) ?? { seq: r.seq, unread: true, later: true }),
-    openKept: async (_code: string, sealed: unknown) => JSON.parse(String(sealed)),
+    openKept: async (_code: string, sealed: unknown) => (sealed === DAMAGED ? null : JSON.parse(String(sealed))),
     keep: async (_code: string, state: unknown) => JSON.stringify(state),
     follow: (_code: string, since: number, next: (ev: unknown) => void): (() => void) => {
       follows.push(since);
@@ -48,9 +50,19 @@ function phoneOn(relay: Relay) {
     presence: async () => null,
   } as unknown as Keyring;
   const seat = { code: "code", label: "me", idName: "me", name: "general", pk: "pk", access: { ownerPk: "pk" } } as unknown as ChannelIdentityView;
-  const start = async (kept?: unknown) => {
-    const room = new Room(keyring, seat, { emit: (view) => void views.push(view), lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
-    await room.start(kept);
+  const start = async (kept?: unknown, late?: unknown) => {
+    const room = new Room(keyring, seat, {
+      emit: (view) => void views.push(view),
+      lost: () => {},
+      person: () => null,
+      log: () => {},
+      devices: () => {},
+      late: (now) => {
+        told++;
+        record = JSON.parse(JSON.stringify(now));
+      },
+    });
+    await room.start(kept, late);
     on({ _tag: "Open" });
     return room;
   };
@@ -66,6 +78,11 @@ function phoneOn(relay: Relay) {
     hears,
     locks: (...seqs: number[]) => seqs.forEach((seq) => on({ _tag: "Unread", seq, row: rowOf(seq), later: true })),
     unlocks: (...log: Message[]) => log.forEach((m) => readable.set(m.seq, m)),
+    record: async () => {
+      await wait(90);
+      return record;
+    },
+    told: () => told,
     synced: () => on({ _tag: "Synced", head: relay.head }),
     late: async () => {
       await wait(90);
@@ -74,7 +91,8 @@ function phoneOn(relay: Relay) {
   };
 }
 
-const KNOWN = {};
+const DAMAGED = "damaged";
+const KNOWN = NONE_LATE;
 
 const kept = async (room: Room): Promise<Held> => {
   const held = await room.held();
@@ -135,42 +153,109 @@ describe("a message that opens late is unread on the phone until its place is re
     room.stop();
   });
 
-  test("it is kept over a restart, and once read it stays read", async () => {
+  test("the record outlives a start without kept history, and once read it stays read", async () => {
     const p = phoneOn({ head: 3 });
-    const room = await p.start(KNOWN);
+    const room = await p.start(null, KNOWN);
     p.hears(said(1, "ana"));
     p.locks(2);
     p.hears(said(3, "ana"));
-    const locked = await kept(room);
+    const locked = await p.record();
     p.hears(said(2, "ana"));
-    expect(await p.late()).toEqual(["main"]);
-    const opened = await kept(room);
+    const opened = await p.record();
     room.read("main");
-    const done = await kept(room);
+    const done = await p.record();
+    room.stop();
+    expect([locked, opened, done]).toEqual([
+      { after: 0, locked: [2], opened: [] },
+      { after: 0, locked: [], opened: [2] },
+      { after: 0, locked: [], opened: [] },
+    ]);
+
+    const orders: [string, unknown, string[]][] = [
+      ["the key came while the app was closed", locked, ["main"]],
+      ["the key came before", opened, ["main"]],
+      ["it was read", done, []],
+    ];
+    for (const [order, late, places] of orders) {
+      const again = await p.start(null, late);
+      p.hears(said(1, "ana"), said(2, "ana"), said(3, "ana"));
+      expect([order, await p.late()]).toEqual([order, places]);
+      again.stop();
+    }
+
+    const q = phoneOn({ head: 3 });
+    const waits = await q.start(null, locked);
+    q.hears(said(1, "ana"));
+    q.locks(2);
+    q.hears(said(3, "ana"));
+    expect(await q.late()).toEqual([]);
+    q.hears(said(2, "ana"));
+    expect(await q.late()).toEqual(["main"]);
+    waits.stop();
+  });
+
+  test("beside kept history the record decides, also when that history is older or doesn't open", async () => {
+    const p = phoneOn({ head: 3 });
+    const room = await p.start(null, KNOWN);
+    p.hears(said(1, "ana"));
+    p.locks(2);
+    p.hears(said(3, "ana"));
+    const held = await kept(room);
+    p.hears(said(2, "ana"));
+    const opened = await p.record();
+    room.read("main");
+    const done = await p.record();
     room.stop();
 
-    const during = await p.start(locked);
-    expect(await p.late()).toEqual(["main"]);
-    during.stop();
-    const again = await p.start(opened);
-    expect(await p.late()).toEqual(["main"]);
-    again.stop();
-    const after = await p.start(done);
+    const after = await p.start(held, done);
     expect(await p.late()).toEqual([]);
     after.stop();
+    const damaged = await p.start({ ...held, resume: DAMAGED }, opened);
+    p.hears(said(1, "ana"), said(2, "ana"), said(3, "ana"));
+    expect(await p.late()).toEqual(["main"]);
+    damaged.stop();
+  });
+
+  test("without a record, history that doesn't open is a first load", async () => {
+    const p = phoneOn({ head: 3 });
+    const room = await p.start({ resume: DAMAGED, rows: [] });
+    p.hears(said(1, "ana"));
+    p.locks(2);
+    p.hears(said(3, "ana"), said(2, "ana"));
+    expect(await p.late()).toEqual([]);
+    expect(await p.record()).toEqual({ after: 3, locked: [], opened: [] });
+    room.stop();
+  });
+
+  test("the record is given out once per change, and not before the channel's number is known", async () => {
+    const relay = { head: 3 };
+    const p = phoneOn(relay);
+    const room = await p.start();
+    expect(await p.record()).toEqual({ after: 3, locked: [], opened: [] });
+    p.hears(said(1, "ana"), said(2, "ana"), said(3, "ana"));
+    await p.record();
+    expect(p.told()).toBe(1);
+    p.locks(4, 5, 6);
+    expect((await p.record())?.locked).toEqual([4, 5, 6]);
+    expect(p.told()).toBe(2);
+    const last = await p.record();
+    room.stop();
+    const again = await p.start(null, last);
+    await p.record();
+    expect(p.told()).toBe(2);
+    again.stop();
   });
 
   test("history kept by an older version counts what it was waiting for", async () => {
     const p = phoneOn({ head: 3 });
-    const room = await p.start(KNOWN);
+    const room = await p.start(null, KNOWN);
     p.hears(said(1, "ana"));
     p.locks(2);
     p.hears(said(3, "ana"));
     const held = await kept(room);
     room.stop();
-    const older = { ...JSON.parse(String(held.resume)), late: undefined };
     p.unlocks(said(2, "ana"));
-    const next = await p.start({ ...held, resume: JSON.stringify(older) });
+    const next = await p.start(held);
     expect(await p.late()).toEqual(["main"]);
     next.stop();
   });
@@ -178,14 +263,15 @@ describe("a message that opens late is unread on the phone until its place is re
   test("it is remembered when the channel is loaded anew", async () => {
     const relay = { head: 3 };
     const p = phoneOn(relay);
-    const room = await p.start(KNOWN);
+    const room = await p.start(null, KNOWN);
     p.hears(said(1, "ana"));
     p.hears(said(2, "ana"));
     p.locks(3);
     const held = await kept(room);
+    const locked = await p.record();
     room.stop();
     relay.head = 402;
-    const next = await p.start({ ...held, resume: JSON.stringify({ ...JSON.parse(String(held.resume)), last: 1 }), rows: [rowOf(1)] });
+    const next = await p.start({ ...held, resume: JSON.stringify({ ...JSON.parse(String(held.resume)), last: 1 }), rows: [rowOf(1)] }, locked);
     expect(p.follows.at(-1)).toBe(2);
     p.hears(said(3, "ana"));
     expect(await p.late()).toEqual(["main"]);
@@ -240,7 +326,7 @@ describe("a message that opens late is unread on the phone until its place is re
 describe("what the phone remembers of locked messages", () => {
   test("anything unreadable is as if nothing was kept", () => {
     const bad = [null, 3, "x", {}, { after: -1, locked: [], opened: [] }, { after: 0, locked: [1.5], opened: [] }, { after: 0, locked: [], opened: "2" }];
-    expect(bad.map(lateFrom)).toEqual(bad.map(() => NONE_LATE));
+    expect(bad.map(lateFrom)).toEqual(bad.map(() => null));
     const good = { after: 1, locked: [4], opened: [2] };
     expect(lateFrom(JSON.parse(JSON.stringify(good)))).toEqual(good);
   });

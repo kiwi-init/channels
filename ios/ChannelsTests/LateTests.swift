@@ -6,6 +6,7 @@ import XCTest
 
 @MainActor
 final class LateTests: XCTestCase {
+    private static let other = "late-tests"
     private let place = "dm:ana~jow"
     private var asked: [String] = []
     private var seen: Any?
@@ -21,6 +22,8 @@ final class LateTests: XCTestCase {
     override func tearDown() async throws {
         UserDefaults.standard.set(seen, forKey: "seen")
         UserDefaults.standard.set(placeSeen, forKey: "placeSeen")
+        UserDefaults.standard.removeObject(forKey: "standOpen")
+        Kept.drop(Self.other)
     }
 
     func testALateLineIsUnreadBelowYourOwnNewestLine() async throws {
@@ -62,19 +65,53 @@ final class LateTests: XCTestCase {
         try await until("the engine was told once") { self.asked == [self.place] }
     }
 
+    func testWhatWaitsIsHandedBackAtTheNextStartWithoutKeptHistory() throws {
+        let record = Data(#"{"after":4,"locked":[7],"opened":[5]}"#.utf8)
+        let seats: [String: Any] = ["seats": [["code": Self.other]]]
+        let model = AppModel()
+        model.take(.late(Self.other, record))
+
+        let next = AppModel().starting(seats)
+        XCTAssertEqual((next["kept"] as? [String: Any])?.count, 0)
+        let late = try XCTUnwrap((next["late"] as? [String: Any])?[Self.other] as? [String: Any])
+        XCTAssertEqual(late["after"] as? Int, 4)
+        XCTAssertEqual(late["locked"] as? [Int], [7])
+        XCTAssertEqual(late["opened"] as? [Int], [5])
+
+        model.take(.gone(Self.other))
+        XCTAssertEqual((AppModel().starting(seats)["late"] as? [String: Any])?.count, 0, "it goes with the channel")
+        model.phase = .unlinked
+        model.take(.late(Self.other, record))
+        XCTAssertEqual((AppModel().starting(seats)["late"] as? [String: Any])?.count, 0, "nothing is kept once this iPhone is unlinked")
+    }
+
+    func testNothingIsReadBehindWhereThingsStand() async throws {
+        let model = try start(mine: false)
+        let spot = spot(model)
+        XCTAssertNotNil(model.rooms[spot.code]?.stand)
+        model.demo = true
+        UserDefaults.standard.set(true, forKey: "standOpen")
+        let window = try show(model)
+        defer { window.isHidden = true }
+        try await until("the page lies over the conversation") { model.covers.count == 1 && model.placeSeen[spot.id] == 903 }
+
+        opens(model)
+        grows(model, to: 904)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(asked, [])
+        XCTAssertEqual(model.placeSeen[spot.id], 903)
+        XCTAssertTrue(model.unread(spot))
+
+        model.covers.count = 0
+        try await until("it was read once the page was gone") { self.asked == [self.place] }
+        XCTAssertEqual(model.placeSeen[spot.id], 904)
+        XCTAssertFalse(model.unread(spot))
+    }
+
     func testAnOpenConversationReadsALateLine() async throws {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw XCTSkip("no screen") }
         let model = try start(mine: true)
         let spot = spot(model)
-        let lock = Lock()
-        lock.locked = false
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(
-            rootView: NavigationStack { ConversationScreen(start: spot) }
-                .environment(model)
-                .environment(lock)
-                .environment(\.scenePhase, .active))
-        window.makeKeyAndVisible()
+        let window = try show(model)
         defer { window.isHidden = true }
         try await until("the conversation is open") { model.placeSeen[spot.id] == 903 }
         XCTAssertEqual(asked, [])
@@ -86,16 +123,25 @@ final class LateTests: XCTestCase {
         try await until("the next one too") { self.asked.count == 2 }
     }
 
+    private func show(_ model: AppModel) throws -> UIWindow {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw XCTSkip("no screen") }
+        let lock = Lock()
+        lock.locked = false
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ConversationScreen(start: spot(model)) }
+                .environment(model)
+                .environment(lock)
+                .environment(\.scenePhase, .active))
+        window.makeKeyAndVisible()
+        return window
+    }
+
     private func start(mine: Bool) throws -> AppModel {
         let model = AppModel()
         var room = try Demo.room()
-        let last = MessageView(
-            seq: 903, from: mine ? room.me : "ana", at: 903_000, kind: "msg", body: "Tuesday", event: false, mine: mine, quote: nil, choices: [], chosen: nil, waiting: false,
-            images: 0, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday")
-        room.places.append(
-            PlaceView(
-                key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: 903, last: last, membersOnly: false,
-                to: Aim(pk: "ana-key", person: true)))
+        let last = line(903, from: mine ? room.me : "ana", mine: mine)
+        room.places.append(ana(room, 903, last))
         model.rooms = [room.code: room]
         model.feeds["\(room.code)|\(place)"] = Feed(messages: [last], whole: true)
         model.seen = [:]
@@ -105,6 +151,23 @@ final class LateTests: XCTestCase {
             return Data("null".utf8)
         }
         return model
+    }
+
+    private func line(_ seq: Int, from: String, mine: Bool) -> MessageView {
+        MessageView(
+            seq: seq, from: from, at: Double(seq) * 1000, kind: "msg", body: "Tuesday", event: false, mine: mine, quote: nil, choices: [], chosen: nil, waiting: false,
+            images: 0, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday")
+    }
+
+    private func ana(_ room: RoomView, _ lastSeq: Int, _ last: MessageView, late: Bool = false) -> PlaceView {
+        PlaceView(
+            key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: lastSeq, last: last, late: late, membersOnly: false,
+            to: Aim(pk: "ana-key", person: true))
+    }
+
+    private func grows(_ model: AppModel, to seq: Int) {
+        guard let room = model.rooms[spot(model).code], let at = room.places.firstIndex(where: { $0.key == place }) else { return XCTFail("no such place") }
+        model.rooms[room.code]?.places[at] = ana(room, seq, line(seq, from: "ana", mine: false), late: room.places[at].late == true)
     }
 
     private func spot(_ model: AppModel) -> Spot {

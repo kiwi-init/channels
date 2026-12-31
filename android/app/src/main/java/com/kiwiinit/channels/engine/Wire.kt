@@ -326,6 +326,10 @@ sealed interface Push {
     data class Removed(val by: String) : Push
 
     @Serializable
+    @SerialName("late")
+    data class Late(val code: String, val late: JsonElement) : Push
+
+    @Serializable
     @SerialName("twoLists")
     data class TwoLists(val on: Boolean) : Push
 
