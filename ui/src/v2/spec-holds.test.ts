@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 
 import type { Spec, SpecRead, SpecSent } from "~/model"
+import "~/i18n/en/specs"
 import { UNDO_HOLD_MS } from "~/kit/hold"
+import { onAnnounce } from "~/kit/toasts"
 import { applyMarks, carryBoxes, sameWords, type BoxMark } from "~/specs/boxes"
 import { flushHeld, heldNow, undoHeld } from "~/v2/held"
 import {
@@ -195,6 +197,62 @@ describe("spec holds and quick actions", () => {
     expect(takeReturnedEdit("kiwi", spec())?.text).toBe(mine)
     expect(takeReturnedEdit("kiwi", spec())?.text).toBe(theirs)
     expect(takeReturnedEdit("kiwi", spec())).toBeNull()
+  })
+
+  test("a second edit made on somebody else's text gives the first one back, which is still held", async () => {
+    const c = channel()
+    c.save(mine)
+    c.now.text = theirs
+    c.save(`${theirs}\n- [ ] Third`, theirs)
+    await settle()
+    expect(c.now.text).toBe(`${theirs}\n- [ ] Third`)
+    expect(takeReturnedEdit("kiwi", spec())).toEqual({ v: 1, base: wordsRaw(spec().text), text: mine })
+    expect(takeReturnedEdit("kiwi", spec())).toBeNull()
+  })
+
+  test("an edit made on one that is on its way goes over that one, and nothing comes back", async () => {
+    const c = channel()
+    let arrive: () => void = () => {}
+    c.now.saving = new Promise((done) => (arrive = done))
+    c.save(mine)
+    await settle()
+    c.save(`${mine}\n- [ ] Third`, mine)
+    await settle()
+    arrive()
+    await turns()
+    expect(c.now.text).toBe(`${mine}\n- [ ] Third`)
+    expect(takeReturnedEdit("kiwi", spec())).toBeNull()
+  })
+
+  test("while it isn't known whether an edit arrived, a tick and a decision wait for that too", async () => {
+    const said: string[] = []
+    const quiet = onAnnounce((text) => said.push(text))
+    for (const arrived of [true, false]) {
+      said.length = 0
+      let tell: (arrived: boolean) => void = () => {}
+      const known = new Promise<boolean>((done) => (tell = done))
+      const added = `${mine}\n- [ ] Third`
+      const c = channel()
+      holdSpecSave("kiwi", spec(), added, wordsRaw(spec().text), "Saved", async () => ({ kind: "unsure", known }))
+      await settle()
+      const ticked: string[] = []
+      toggleSpecBox("kiwi", spec({ text: wrote(added) }), 2, true, "Done when", async (marks) => {
+        ticked.push(applyMarks(c.now.text, marks))
+        return landed
+      })
+      c.press("dropped")
+      await settle()
+      expect(ticked).toEqual([])
+      expect(c.judged).toEqual([])
+      expect(said).toEqual(Array(2).fill("The change before this one is still on its way. This one goes out after it."))
+      if (arrived) c.now.text = added
+      tell(arrived)
+      await turns()
+      expect(ticked).toEqual([arrived ? `${mine}\n- [x] Third` : c.now.text])
+      expect(c.judged).toEqual(arrived ? ["dropped"] : [])
+      resetSpecHoldsForTest()
+    }
+    quiet()
   })
 
   test("an edit of an edit that is still held goes over the text the channel has", async () => {

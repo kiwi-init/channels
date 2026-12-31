@@ -122,6 +122,7 @@ export default {
   "specs.result.back.placeholder": "何が足りない、または間違っていますか？エージェントはあなたのメモからやり直します。",
   "specs.result.back.label": "差し戻す理由",
   "specs.result.back.too.long": "{count} 文字あります。メモは最大 {max} 文字です",
+  "specs.held.waits": "前の変更がまだ届いていません。この変更はそのあとに送られます。",
   "specs.result.cancel": "キャンセル",
   "specs.result.send.it.back": "差し戻す",
   "specs.result.done.when": "完了条件",

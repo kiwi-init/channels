@@ -7,11 +7,11 @@ import type { Channel, Person, Spec } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { SpecNeedCard } from "~/specs/card"
 import { SpecPage } from "~/specs/page"
-import { heldNow, undoHeld } from "~/v2/held"
-import { holdSpecAction, holdSpecBatch, resetSpecHoldsForTest, toggleSpecBox } from "~/v2/spec-holds"
+import { flushHeld, heldNow, undoHeld } from "~/v2/held"
+import { holdSpecAction, holdSpecBatch, holdSpecSave, resetSpecHoldsForTest, toggleSpecBox } from "~/v2/spec-holds"
 import { SpecsSection } from "~/v2/specs"
 import { SpecsPage } from "~/v2/specs-page"
-import { wrote } from "~/words"
+import { wordsRaw, wrote } from "~/words"
 
 const NOW = 1_800_000_000_000
 const person = (name: string, kind: Person["kind"]): Person => ({ name, kind, owner: false, you: false, presence: "online", lastSeen: NOW, joined: NOW, messages: 0 })
@@ -127,6 +127,26 @@ describe("v2 tactile SpecPage", () => {
     expect(ticked).toContain("2/2")
     expect(ticked).toContain("v2-boxes-undo")
     expect(ticked).toContain("is-all-done")
+  })
+
+  test("shows a saved text while it is held and while it is on its way, until it is known that it didn't arrive", async () => {
+    const draft = makeSpec(150)
+    const channel = channelOf([draft])
+    const shows = () => {
+      const html = wrap(channel, <SpecPage channel={channel} spec={draft} tactile />)
+      return { mine: html.includes("My reason."), theirs: html.includes("Because it helps."), undo: html.includes("v2-spec-save-hold") }
+    }
+    const text = wordsRaw(draft.text)
+    let tell: (arrived: boolean) => void = () => {}
+    const known = new Promise<boolean>((done) => (tell = done))
+    holdSpecSave("kiwi", draft, text.replace("Because it helps.", "My reason."), text, "Saved", async () => ({ kind: "unsure", known }))
+    expect(shows()).toEqual({ mine: true, theirs: false, undo: true })
+    flushHeld()
+    await Bun.sleep(1)
+    expect(shows()).toEqual({ mine: true, theirs: false, undo: false })
+    tell(false)
+    await Bun.sleep(1)
+    expect(shows()).toEqual({ mine: false, theirs: true, undo: false })
   })
 
   test("renders inline diff inside the gate for changed specs and HoldBar while held", () => {

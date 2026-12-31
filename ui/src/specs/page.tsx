@@ -199,7 +199,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
 
       {!removing && <Decide channel={channel} spec={spec} onChanges={() => setMore("text")} tactile={tactile} hold={gateHolds ? hold : null} />}
 
-      {saved && (
+      {saved?.held && (
         <div className="v2-spec-save-hold">
           <HoldBar label={t("v2.specs.held.saved")} ms={saved.held.ms} onUndo={() => undoSpecSave(channel.code, spec)} />
         </div>

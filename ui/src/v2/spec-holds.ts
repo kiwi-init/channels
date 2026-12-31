@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 
+import { t } from "~/i18n/i18n"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
+import { announce } from "~/kit/toasts"
 import type { Actions, Spec, SpecRead, SpecSent } from "~/model"
 import { applyMarks, boxesIn, carryBoxes, markedBox, markOf, sameWords, type BoxMark } from "~/specs/boxes"
 import { needsYou } from "~/specs/read"
@@ -35,8 +37,9 @@ const holdIdOf = (meta: SpecHoldMeta): string => (meta.kind === "cancel" || meta
 
 const decisions = new Map<string, SpecHoldMeta>()
 const boxesMap = new Map<string, readonly BoxMark[]>()
-const savesMap = new Map<string, { base: string; text: string }>()
-const sending = new Map<string, Promise<SpecSent>>()
+const savesMap = new Map<string, ReturnedEdit>()
+const sending = new Map<string, Promise<boolean>>()
+const unsure = new Set<string>()
 const lastDecision = new Map<string, number>()
 const backNotes = new Map<string, { decision: number; note: string }>()
 const edits = new Map<string, ReturnedEdit[]>()
@@ -82,6 +85,11 @@ function tellReturned(): void {
   for (const l of returnListeners) l()
 }
 
+const onReturned = (l: () => void): (() => void) => {
+  returnListeners.add(l)
+  return () => void returnListeners.delete(l)
+}
+
 function decided(key: string): number {
   const decision = nextDecision++
   lastDecision.set(key, decision)
@@ -121,13 +129,23 @@ export function holdSpecAction(meta: SpecDecision, commit: (decision: number) =>
   )
 }
 
+function returnEdit(id: string, edit: ReturnedEdit): void {
+  edits.set(id, [...(edits.get(id) ?? []), edit])
+  tellReturned()
+}
+
 function inTurn(key: string, send: () => Promise<SpecSent>): Promise<boolean> {
-  const sent = (sending.get(key) ?? Promise.resolve()).then(send)
-  sending.set(key, sent)
-  return sent.then((s) => {
-    if (sending.get(key) === sent) sending.delete(key)
-    return s.kind === "unsure" ? s.known : s.kind === "landed"
+  if (unsure.has(key)) announce(t("specs.held.waits"))
+  const landed = (sending.get(key) ?? Promise.resolve()).then(send).then((sent) => {
+    if (sent.kind !== "unsure") return sent.kind === "landed"
+    unsure.add(key)
+    return sent.known.finally(() => unsure.delete(key))
   })
+  sending.set(key, landed)
+  void landed.then(() => {
+    if (sending.get(key) === landed) sending.delete(key)
+  })
+  return landed
 }
 
 function savedText(code: string, spec: SpecRead): string | null {
@@ -199,10 +217,7 @@ export function useReturned<T>(from: (code: string, spec: Which) => T | null, co
       if (back !== null) give(back)
     }
     take()
-    returnListeners.add(take)
-    return () => {
-      returnListeners.delete(take)
-    }
+    return onReturned(take)
   }, [from, code, ask, born, shows, give])
 }
 
@@ -287,20 +302,22 @@ export function useSpecBoxesHold(code: string, spec: Which): { held: Held; marks
 export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, text: string, from: string, label: string, send: (read: SpecRead, text: string) => Promise<SpecSent>): void {
   const id = specSaveId(code, spec)
   const waiting = savesMap.get(id)
-  const base = waiting && sameWords(waiting.text, from) ? waiting.base : from
+  const held = !!waiting && heldNow().some((h) => h.id === id)
+  const goesOn = held && sameWords(waiting.text, from)
+  if (held && !goesOn) returnEdit(id, waiting)
+  const edit: ReturnedEdit = { v: spec.v, base: goesOn ? waiting.base : from, text }
   settleHeld(specBoxesId(code, spec))
-  savesMap.set(id, { base, text })
+  savesMap.set(id, edit)
   haptic("generic")
   hold(
     id,
     label,
     () => {
-      savesMap.delete(id)
       haptic("levelChange")
-      void inTurn(specHoldId(code, spec), () => send({ ask: spec.ask, born: spec.born, text: wrote(base) }, text)).then((landed) => {
-        if (landed) return
-        edits.set(id, [...(edits.get(id) ?? []), { v: spec.v, base, text }])
-        tellReturned()
+      void inTurn(specHoldId(code, spec), () => send({ ask: spec.ask, born: spec.born, text: wrote(edit.base) }, text)).then((landed) => {
+        if (savesMap.get(id) === edit) savesMap.delete(id)
+        if (landed) tellReturned()
+        else returnEdit(id, edit)
       })
     },
     UNDO_HOLD_MS,
@@ -316,10 +333,11 @@ export function undoSpecSave(code: string, spec: Which): boolean {
   return !!undone
 }
 
-export function useSpecSaveHold(code: string, spec: SpecRead): { held: Held; text: string | null } | null {
-  const all = useHeld()
-  const held = all.find((h) => h.id === specSaveId(code, spec))
-  return held ? { held, text: savedText(code, spec) } : null
+export function useSpecSaveHold(code: string, spec: SpecRead): { held: Held | undefined; text: string | null } | null {
+  const id = specSaveId(code, spec)
+  const held = useHeld().find((h) => h.id === id)
+  const now = () => savesMap.get(id)
+  return useSyncExternalStore(onReturned, now, now) ? { held, text: savedText(code, spec) } : null
 }
 
 export function useSpecPulse(value: string): boolean {
@@ -342,6 +360,7 @@ export function resetSpecHoldsForTest(): void {
   boxesMap.clear()
   savesMap.clear()
   sending.clear()
+  unsure.clear()
   lastDecision.clear()
   backNotes.clear()
   edits.clear()

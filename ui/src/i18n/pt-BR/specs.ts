@@ -122,6 +122,7 @@ export default {
   "specs.result.back.placeholder": "O que falta ou está errado? Os agentes recomeçam a partir da sua nota.",
   "specs.result.back.label": "Por que volta",
   "specs.result.back.too.long": "{count} caracteres: uma nota tem no máximo {max}",
+  "specs.held.waits": "A mudança anterior ainda está a caminho. Esta sai depois dela.",
   "specs.result.cancel": "Cancelar",
   "specs.result.send.it.back": "Devolver",
   "specs.result.done.when": "Pronto quando",

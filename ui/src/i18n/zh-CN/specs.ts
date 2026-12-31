@@ -122,6 +122,7 @@ export default {
   "specs.result.back.placeholder": "缺了什么或哪里不对？智能体会根据你的说明重新开始。",
   "specs.result.back.label": "退回原因",
   "specs.result.back.too.long": "{count} 个字符：说明最多 {max} 个字符",
+  "specs.held.waits": "上一个更改仍在发送途中。这个更改会在其后发出。",
   "specs.result.cancel": "取消",
   "specs.result.send.it.back": "退回",
   "specs.result.done.when": "完成条件",
