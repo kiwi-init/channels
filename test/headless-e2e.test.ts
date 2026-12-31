@@ -34,6 +34,7 @@ describe("v2 headless lifecycle e2e harness", () => {
 
     const askSeq = await env.owner.ownerCh.send("Please plan the release", { kind: "msg" });
     await env.until(() => env!.events("clever-fox").some((e) => e.ev === "replied" && e.code === 0), "coordinator reply");
+    expect(env.events("clever-fox").some((e) => e.ev === "listened" && e.out?.includes("Please plan the release"))).toBe(true);
 
     const { messages } = await env.owner.ownerCh.history(0);
     const reply = messages.find((m) => m.from === "clever-fox" && m.body.includes(`ack #${askSeq}`));
