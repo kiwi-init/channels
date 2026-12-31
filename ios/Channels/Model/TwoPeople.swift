@@ -50,19 +50,21 @@
             model.unsent = Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 model.hold(model.unsent.claim("jow") ?? [:])
-                if away == "arrived", let sent = model.answers[spot.id]?.first?.answer, let feed = model.feeds[spot.id], let last = feed.messages.last {
+                if let sign = UserDefaults.standard.string(forKey: "arrivesWith"), let sent = model.answers[spot.id]?.first?.answer,
+                    let feed = model.feeds[spot.id], let last = feed.messages.last
+                {
                     let mine = MessageView(
                         seq: last.seq + 1, from: "jow", at: last.at, kind: "msg", body: "Tuesday", event: false, mine: true, quote: nil, choices: [], chosen: nil,
                         waiting: false, images: 1, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday", line: sent.id.uuidString)
                     model.keep(Draft(text: "my own line"), spot.code, spot.place)
                     Task {
-                        try await Task.sleep(for: .seconds(10))
+                        while !FileManager.default.fileExists(atPath: sign) { try await Task.sleep(for: .milliseconds(200)) }
                         model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
                         model.settle(spot.code)
                     }
                 }
                 engine.standIn = { request in
-                    MovingReview.note(request)
+                    if request["op"] as? String == "answer" { MovingReview.note(request) }
                     return Data("905".utf8)
                 }
                 return

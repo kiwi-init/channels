@@ -194,13 +194,12 @@ final class DemoTests: XCTestCase {
         let unclear = later.staticTexts["The app was closed before it was clear whether this answer arrived."]
         XCTAssertTrue(unclear.waitForExistence(timeout: 15), "the box says what isn't known")
         try holdsTheAnswer(later)
-        box(later).tap()
-        box(later).typeText(" or later")
+        typeAtTheEnd(later, " or later")
         later.buttons["Send"].firstMatch.tap()
         XCTAssertTrue(box(later).waitForNonExistence(timeout: 5))
         later.terminate()
         let tries = try sends(log)
-        XCTAssertEqual(tries.count, 2)
+        XCTAssertEqual(tries.map { $0["text"] as? String }, ["Tuesday", "Tuesday or later"])
         let ids = Set(tries.compactMap { ($0["line"] as? [String: Any])?["id"] as? String })
         XCTAssertEqual(ids.count, 2, "other words are another answer, so they can't be taken for the first")
         try nothingIsKept()
@@ -209,8 +208,10 @@ final class DemoTests: XCTestCase {
     @MainActor
     func testAnAnswerThatTurnsUpInTheChannelLeavesTheBox() throws {
         try answerAndLeave("hangs").terminate()
-        let later = try whileAway("arrived", ["-openAgain", "YES"])
+        let sign = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-arrivesWith", sign.path])
         try holdsTheAnswer(later)
+        try Data().write(to: sign)
         XCTAssertTrue(box(later).waitForNonExistence(timeout: 20), "it arrived, so its question is let go")
         later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
         XCTAssertTrue(box(later).waitForExistence(timeout: 5))
@@ -222,10 +223,12 @@ final class DemoTests: XCTestCase {
     @MainActor
     func testAnotherQuestionStaysOpenWhenAnAnswerTurnsUp() throws {
         try answerAndLeave("hangs").terminate()
-        let later = try whileAway("arrived", ["-openAgain", "YES"])
+        let sign = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-arrivesWith", sign.path])
         later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
         let waiting = later.buttons["answerNotSent"].firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 5), "the uncertain answer waits beside the other question")
+        try Data().write(to: sign)
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 20), "it arrived")
         XCTAssertTrue(later.staticTexts["Ana: Who writes the post?"].exists, "the other question stays open")
         XCTAssertEqual(box(later).value as? String, "my own line", "with what was written")
@@ -248,8 +251,7 @@ final class DemoTests: XCTestCase {
         try holdsTheAnswer(cleared)
         cleared.buttons["Remove"].firstMatch.tap()
         XCTAssertTrue(cleared.images["attached"].waitForNonExistence(timeout: 5), "the picture is taken out")
-        box(cleared).tap()
-        box(cleared).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
+        typeAtTheEnd(cleared, String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
         XCTAssertNotEqual(box(cleared).value as? String, "Tuesday")
         cleared.terminate()
         try nothingIsKept()
@@ -276,6 +278,13 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func box(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+    }
+
+    @MainActor
+    private func typeAtTheEnd(_ app: XCUIApplication, _ text: String) {
+        box(app).tap()
+        box(app).coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        box(app).typeText(text)
     }
 
     @MainActor
