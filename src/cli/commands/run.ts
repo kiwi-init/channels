@@ -4,7 +4,7 @@ import * as Exit from "effect/Exit";
 import { writeSync } from "node:fs";
 import { delimiter } from "node:path";
 import { reason } from "@kiwi/core/client.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { endedKey, STOPPED } from "@kiwi/core/finished.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { openSession } from "../../agent.ts";

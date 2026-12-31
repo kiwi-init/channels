@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { Channel } from "@kiwi/core/client.ts";
-import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode } from "@kiwi/core/join-code.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 import { REQUEST_GONE } from "../../../desktop/src/seats.ts";

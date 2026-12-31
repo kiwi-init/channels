@@ -1,3 +1,4 @@
+import "~/i18n/en/github-later"
 import "~/i18n/en/shell-later"
 import { useEffect, useId, useRef, useState } from "react"
 

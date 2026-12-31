@@ -1,4 +1,4 @@
-import { fromB64url } from "./crypto.ts";
+import { fromB64url } from "./bytes.ts";
 
 export async function personFingerprint(pk: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", fromB64url(pk)));

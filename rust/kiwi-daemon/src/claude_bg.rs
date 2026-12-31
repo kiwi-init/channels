@@ -5,7 +5,7 @@
 use crate::codex_queue::{World, off_thread, ran_why};
 use crate::harness_path::HarnessPath;
 use crate::hooks::procs::{Env, Procs};
-use crate::wake_pane::{Typed, Untyped, untyped};
+use crate::wake_pane::{Next, Typed, Untyped, untyped};
 use kiwi_harness::Quiet;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -208,7 +208,7 @@ const RUNNING: &str = "its background session is running again, so its own hooks
 fn resumable(env: &Env, session: &str) -> Result<(String, PathBuf), Untyped> {
     let no = |why: &str, retry: bool| Untyped {
         why: why.into(),
-        retry,
+        next: if retry { Next::Again } else { Next::GiveUp },
     };
     let exe = claude(env).ok_or_else(|| no("claude not found on PATH", false))?;
     let list = fresh(&exe).ok_or_else(|| no(UNLISTED, true))?;
@@ -250,7 +250,7 @@ pub(crate) async fn resume<W: World>(w: &W, env: Env, session: &str, prompt: &st
         .unwrap_or_else(|| {
             Err(Untyped {
                 why: UNLISTED.into(),
-                retry: true,
+                next: Next::Again,
             })
         })?;
     let argv = [exe.as_str(), "--resume", session, "--bg", prompt].map(str::to_owned);
@@ -383,7 +383,7 @@ mod tests {
         let env = fake_claude(dir.path(), &json!([row("a", None)]));
         let refused = || {
             let e = resumable(&env, "a").err().unwrap();
-            (e.why, e.retry)
+            (e.why, e.next == Next::Again)
         };
         let (exe, cwd) = resumable(&env, "a").ok().unwrap();
         assert_eq!(

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateIdentity } from "../../../packages/core/src/identity.ts";
-import { permissionReply } from "../../../packages/core/src/permission.ts";
+import { permissionReply } from "../../../packages/core/src/permission-answers.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { fold } from "../../../packages/core/src/state.ts";
 import { startRelay } from "../../../src/relay/bun.ts";

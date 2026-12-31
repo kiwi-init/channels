@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/shell-view"
 import "~/styles/v2-rail-icons.css"
 
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react"

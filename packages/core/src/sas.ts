@@ -16,7 +16,7 @@
 // a relay can still do is ask the owner to sign many commits of its own; owner
 // devices cap how many they sign without a person's click (see SigningBudget).
 
-import { b64url } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import { signText, type Identity } from "./identity.ts";
 
 const enc = new TextEncoder();

@@ -1,5 +1,5 @@
 import { clean } from "./cert-text.ts";
-import { b64url } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import { canonical, sign, signText, verify, verifyText, type Identity } from "./identity.ts";
 import { type Held, type Links, addersPast, heldIn, sharedLength, standingsIn } from "./device-standings.ts";
 

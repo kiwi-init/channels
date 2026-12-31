@@ -1,4 +1,5 @@
-import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
+import type { ChannelAccess } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import type { ChannelIdentityView, ChannelView, PublicAccess } from "./bridge.ts";
 
 const str = (v: unknown): v is string => typeof v === "string";

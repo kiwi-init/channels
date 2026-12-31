@@ -2,7 +2,8 @@
 // and a hole or a seq past the relay head is thrown out instead of shown.
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { b64url, seal } from "@kiwi/core/crypto.ts";
+import { seal } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { generateIdentity, sign } from "@kiwi/core/identity.ts";
 import { PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
 import { openKept, openRow, openRows, packKept, packRow, packEnvelope, reopenRows } from "@kiwi/core/cache-row.ts";

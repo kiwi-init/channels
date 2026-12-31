@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx, Dot, STATUS_WORDS } from "~/kit/bits"

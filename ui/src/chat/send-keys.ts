@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { t } from "~/i18n/i18n"
 
 export type SendKey = {

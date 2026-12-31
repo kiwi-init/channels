@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { useMemo } from "react"
 
 import type { Command } from "~/chat/commands"

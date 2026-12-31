@@ -14,6 +14,7 @@ struct UpdatesButton: View {
         .accessibilityIdentifier("updates")
         .sheet(isPresented: $open) {
             UpdatesSheet(room: room)
+                .covering()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }

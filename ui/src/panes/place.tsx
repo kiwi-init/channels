@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { createContext, use, useMemo, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 
 import type { Channel } from "~/model"

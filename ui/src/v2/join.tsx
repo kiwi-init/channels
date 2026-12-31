@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import "~/i18n/en/shell-later"
 import { useEffect, useRef, useState } from "react"
 

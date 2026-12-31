@@ -1,5 +1,6 @@
 import { whole } from "./whole-text.ts";
-import { b64url, openBytes, sealBytes, type ChannelAccess } from "./crypto.ts";
+import { openBytes, sealBytes, type ChannelAccess } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import { canonical, sign, verify, type Identity } from "./identity.ts";
 import { BASE_WIRE_VERSION, fromWire, readableWire, toWire, wellFormedWire } from "./base-wire.ts";
 import { MAX_SNAPSHOT_LENGTH, outgrown } from "./protocol.ts";

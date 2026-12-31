@@ -1,3 +1,4 @@
+import "~/i18n/en/spawn"
 import type { AgentStart, AgentStopped } from "@kiwi/core/agent-start.ts"
 import type { RemoteFolders, RemoteHere, RemoteRefusal } from "@kiwi/core/remote-start.ts"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"

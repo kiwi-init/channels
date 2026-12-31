@@ -1,4 +1,5 @@
-import { fromB64url, open, openFrom } from "./crypto.ts";
+import { open, openFrom } from "./crypto.ts";
+import { fromB64url } from "./bytes.ts";
 import { MAX_ROOM_MEMBERS, type RoomLetter, type RoomMember, type RoomMeta, type RoomNow, type RoomSeal } from "./room-rules.ts";
 import type { Message } from "./protocol.ts";
 import type { FoldBase, SecretRoom } from "./state/types.ts";

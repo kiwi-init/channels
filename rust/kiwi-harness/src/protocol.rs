@@ -9,6 +9,7 @@ use crate::kind::HarnessKind;
 use crate::spec::{AgentEvent, Capabilities, Said};
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
+use std::time::Instant;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub enum Answered {
@@ -63,6 +64,10 @@ pub trait Harness: Send {
     fn line(&mut self, line: &str, out: &mut Out);
     /// The harness's stdout closed: fail what was waiting on it.
     fn closed(&mut self, _out: &mut Out) {}
+    fn waiting_since(&self) -> Option<Instant> {
+        None
+    }
+    fn waits_since(&mut self, _since: Option<Instant>) {}
     /// The harness's own session id, once it has said it.
     fn session_id(&self) -> Option<&str>;
     /// Called on every supervisor tick, for adapters that watch rather than read (a tmux pane).

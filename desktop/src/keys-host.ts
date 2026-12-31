@@ -1,6 +1,6 @@
 import { claimDevice } from "@kiwi/core/devices.ts";
 import { deniedIn } from "@kiwi/core/device-standings.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import type { JoinClaims } from "@kiwi/core/membership.ts";
 import { tokenForRelay } from "./github-flow.ts";
 import { acceptSeat, putAside, settleSeat, takeBack, withAccess, withClosing } from "./guard.ts";

@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import type { Also } from "~/chat/conversation"
 import type { Places } from "~/chat/search-box"
 import { t } from "~/i18n/i18n"

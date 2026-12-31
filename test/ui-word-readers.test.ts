@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { isProduction, keysIn, readersIn, unread, type Source } from "../scripts/ui-word-readers.ts";
+import { isProduction, keysIn, lateWords, readersIn, unread, withoutTheirWords, type Source } from "../scripts/ui-word-readers.ts";
 
 const KEYS = ["live.map.event", "tasks.lanes.empty", "tasks.lanes.label", "tasks.label", "tasks.unused", "events.task.claim", "events.task.first", "chat.only.in.a.test"];
 
@@ -110,5 +110,39 @@ describe("a UI word key is read only when production code looks it up (#2499)", 
 
   test("a catalog's keys are its string-keyed properties, plural forms included", () => {
     expect(keysIn("x.ts", 'export default { "a.b": "x", "c.d": { one: "1", other: "n" } }')).toEqual(["a.b", "c.d"]);
+  });
+});
+
+describe("a file that shows a word loads the file the word lives in (#3753)", () => {
+  const late = lateWords([
+    { file: "ui/src/i18n/en/chat.ts", code: 'export default { "chat.at.the.start": "x" }' },
+    { file: "ui/src/i18n/en/usage.ts", code: 'const words = { "usage.ok": "OK", "usage.not.now": "Not now" }; addWords(words); export default words' },
+  ]);
+  const bare = (code: string): string[] => withoutTheirWords(late, [{ file: "ui/src/a.tsx", code }]);
+
+  test("a word looked up without the import is named with the import it needs, once per word file", () => {
+    expect(bare('const a = t("usage.ok"); const b = t("usage.not.now")')).toEqual(['ui/src/a.tsx shows "usage.ok": import "~/i18n/en/usage"']);
+  });
+
+  test("a word handed on as data, or built from a prefix, needs it too", () => {
+    expect(bare('const row = { label: "usage.not.now" }')).toHaveLength(1);
+    expect(bare("const a = t(`usage.${part}`)")).toHaveLength(1);
+  });
+
+  test("a prefix handed to another part as a prop needs it, whatever that part does with it", () => {
+    expect(bare("const a = <Row label={`usage.not.${when}`} />")).toEqual(['ui/src/a.tsx shows "usage.not.now": import "~/i18n/en/usage"']);
+    expect(bare('const a = <Row label={"usage.not." + when} />')).toHaveLength(1);
+  });
+
+  test("only an import that runs counts, and a type that names a key shows nothing", () => {
+    expect(bare('const said = `import "~/i18n/en/usage"`; const a = t("usage.ok")')).toHaveLength(1);
+    expect(bare('import type words from "~/i18n/en/usage"; const a = t("usage.ok")')).toHaveLength(1);
+    expect(bare('type Shown = "usage.ok" | "usage.not.now"')).toEqual([]);
+  });
+
+  test("with the import, and for words of the start, nothing is said", () => {
+    expect(bare('import "~/i18n/en/usage"; const a = t("usage.ok")')).toEqual([]);
+    expect(bare('const a = t("chat.at.the.start")')).toEqual([]);
+    expect(bare("const a = t(key)")).toEqual([]);
   });
 });

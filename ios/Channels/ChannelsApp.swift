@@ -71,7 +71,7 @@ struct RootView: View {
             case .ready:
                 Shell()
                     .sheet(isPresented: relinking) {
-                        LinkView().presentationDragIndicator(.visible)
+                        LinkView().covering().presentationDragIndicator(.visible)
                     }
             case .broken(let why):
                 Centered(title: "Channels can't start", detail: why)

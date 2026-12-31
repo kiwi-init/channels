@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { useSidebarHidden } from "@kiwi/app/sidebar-hidden.ts"

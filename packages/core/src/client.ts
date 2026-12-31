@@ -12,7 +12,8 @@ import type { Frozen } from "./state/types.ts";
 
 import type { Persona, Personality } from "./personality.ts";
 import type { InviteFor } from "./invite.ts";
-import { b64url, fromBase64, newRoomId, toBase64, type ChannelAccess } from "./crypto.ts";
+import { fromBase64, newRoomId, toBase64, type ChannelAccess } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import type { Identity } from "./identity.ts";
 import type { JoinClaims, JoinRequest, Member, MemberInfo, PersonPowers } from "./membership.ts";
 import { isPerson, personOf, sentTo, withSeats, type RoomMember } from "./room-rules.ts";

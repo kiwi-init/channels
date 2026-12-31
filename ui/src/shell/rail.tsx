@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent } from "react"
 import { createPortal } from "react-dom"
 

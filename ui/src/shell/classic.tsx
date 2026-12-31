@@ -1,3 +1,5 @@
+import "~/i18n/en/shell-view"
+import "~/i18n/en/kit-view"
 import { memo, Suspense, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"

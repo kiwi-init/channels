@@ -101,6 +101,26 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
+export function landedIn(code: string, seq: number): Run | null {
+  const run = openedRun(code)
+  return run && (run.messages.at(-1)?.seq ?? 0) >= seq ? run : null
+}
+
+export function whenLanded(code: string, seq: number): Promise<Run> {
+  return new Promise((resolve) => {
+    const check = () => {
+      const run = landedIn(code, seq)
+      if (!run) return
+      listeners.delete(check)
+      homeListeners.delete(check)
+      resolve(run)
+    }
+    listeners.add(check)
+    homeListeners.add(check)
+    check()
+  })
+}
+
 export function whenLandedOrClosed(code: string, seq: number, ms: number): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
@@ -112,7 +132,7 @@ export function whenLandedOrClosed(code: string, seq: number, ms: number): Promi
     const check = () => {
       const run = openedRun(code)
       if (!run) queueMicrotask(() => openedRun(code) || done())
-      else if ((run.messages.at(-1)?.seq ?? 0) >= seq) done()
+      else if (landedIn(code, seq)) done()
     }
     const timer = setTimeout(done, ms)
     listeners.add(check)

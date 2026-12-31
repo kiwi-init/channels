@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { t } from "~/i18n/i18n"
 
 export function DraftMoved({ how, now, onDrop }: { how: "changed" | "gone"; now: string | undefined; onDrop: () => void }) {

@@ -1,3 +1,4 @@
+import "~/i18n/en/live-view"
 import { t } from "~/i18n/i18n"
 
 export function hostOf(url: string): string | null {

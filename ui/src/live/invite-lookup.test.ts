@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
 import { inviteInfo, NoAnswer } from "@kiwi/channel/join.ts"
-import { encodeJoinCode, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts"
+import { newRoomId } from "@kiwi/core/crypto.ts"
+import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts"
 import { generateIdentity } from "@kiwi/core/identity.ts"
 import { inviteOwner } from "~/live/invites"
 import { lookUpInvite } from "~/live/join-rare"

@@ -171,6 +171,7 @@ pub enum AgentEvent {
         usage: Option<TurnUsage>,
     },
     Compacted,
+    OwnTurn,
     Background {
         running: Vec<String>,
     },
@@ -249,6 +250,7 @@ impl AgentEvent {
                 format!("turn failed: {}", error.as_deref().unwrap_or("unknown"))
             }
             AgentEvent::Compacted => "context compacted".into(),
+            AgentEvent::OwnTurn => "that was a turn of its own".into(),
             AgentEvent::Background { running } if running.is_empty() => {
                 "nothing runs in the background".into()
             }

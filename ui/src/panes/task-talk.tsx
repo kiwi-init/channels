@@ -1,3 +1,4 @@
+import "~/i18n/en/needs"
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Composer } from "~/chat/composer"

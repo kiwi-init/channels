@@ -1,5 +1,6 @@
 import type { Channel } from "@kiwi/core/client.ts";
-import { b64url, fromB64url, newChannelKey, newRoomId, seal, sealTo } from "@kiwi/core/crypto.ts";
+import { newChannelKey, newRoomId, seal, sealTo } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { sign, type Identity } from "@kiwi/core/identity.ts";
 import { PROTOCOL_VERSION, type Event } from "@kiwi/core/protocol.ts";
 import type { RoomMeta, RoomSeal } from "@kiwi/core/room-rules.ts";

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode } from "@kiwi/core/join-code.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { checkPerson } from "@kiwi/core/person.ts";
 

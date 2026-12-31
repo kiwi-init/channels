@@ -793,6 +793,16 @@ impl Scene {
         panic!("asked {} times, not {times}", self.asks().len());
     }
 
+    async fn until_turn_over(&self, nth: usize) {
+        for _ in 0..600 {
+            if self.turns() >= nth && !self.runners.busy("ch/wren") {
+                return;
+            }
+            pause(25).await;
+        }
+        panic!("{} turns, turn {nth} isn't over", self.turns());
+    }
+
     fn mend(&self) {
         std::fs::remove_file(self.work.path().join("bad")).unwrap();
     }
@@ -832,7 +842,7 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
     let mention = json!({ "kind": "msg", "body": "@wren I signed it in" });
     s.ch.send(&ash, mention).await;
     s.wake();
-    pause(200).await;
+    s.until_turn_over(4).await;
     assert_eq!(s.turns(), 4, "a person's message tries it at once");
     s.wake();
     pause(200).await;
@@ -842,6 +852,7 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
     s.wake();
     s.ch.tell_wren(&ash, "is it back?").await;
     s.wake();
+    s.until_turn_over(5).await;
     pause(900).await;
     assert_eq!(s.turns(), 5, "two quick messages try it once more");
 
@@ -900,7 +911,7 @@ async fn a_persons_message_the_first_turn_already_had_gives_no_early_try() {
 
     s.ch.tell_wren(&ash, "I raised the limit").await;
     s.wake();
-    pause(500).await;
+    s.until_turn_over(2).await;
     assert_eq!(s.turns(), 2, "a new one from a person tries it");
     s.stop();
 }
@@ -1508,6 +1519,98 @@ async fn a_blocked_agent_whose_restarts_hang_until_it_is_stuck_can_still_be_woke
     assert_eq!(s.limit(), None);
     assert_eq!(s.watcher.letters().await.len(), 2);
     s.stop();
+}
+
+const KIMI: &str = r#"#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"method":"initialize"'*) echo "{$id,\"result\":{}}" ;;
+    *'"method":"session/new"'*) echo "{$id,\"result\":{\"sessionId\":\"a-1\"}}" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      if [ -e DIR/bad ]; then
+        echo "{$id,\"error\":{\"code\":-32600,\"message\":\"Invalid request: another turn is already in progress\"}}"
+        if [ -e DIR/dies ]; then sleep 0.1; exit 3; fi
+      else
+        echo x >> DIR/turns
+        echo "{$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+      fi ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn a_message_kimi_refuses_while_busy_is_given_again_after_a_restart_of_kiwi() {
+    let mut s = Scene::start_with("", 60_000, quick_ends()).await;
+    s.runs("kimi", KIMI);
+    s.wake();
+    s.until_asked(1).await;
+    pause(300).await;
+    assert!(s.runners.busy("ch/wren"), "the message waits");
+    assert_eq!((s.asks().len(), s.limit()), (1, None));
+    assert!(s.watcher.letters().await.is_empty());
+    assert_eq!(s.runners.wanted("ch", "wren").await.unwrap().unread, 1);
+
+    let runners = Runners::default();
+    let _ = runners.shared.set(Arc::downgrade(&s.daemon.shared));
+    let home = s.home.path().to_path_buf();
+    let store = s.daemon.shared.store.clone();
+    s.sup = Supervised::start_with(home, store, runners.clone(), 60_000, quick_ends());
+    s.runners = runners;
+    s.mend();
+    s.wake();
+    s.until_asked(2).await;
+    for _ in 0..200 {
+        if s.turns() == 1 && !s.runners.busy("ch/wren") {
+            break;
+        }
+        pause(25).await;
+    }
+    assert_eq!(s.turns(), 1);
+    assert!(s.watcher.letters().await.is_empty());
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_kimi_that_refuses_and_exits_again_and_again_is_told_to_the_lead() {
+    let mut s = Scene::start_with("", 60_000, quick()).await;
+    s.runs("kimi", KIMI);
+    s.mark("dies");
+    s.wake();
+    let blocked = s.watcher.until("can't work right now").await;
+    assert!(
+        blocked.body.contains("3 turns in a row failed"),
+        "{}",
+        blocked.body
+    );
+    s.mend();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 1);
+    s.stop();
+}
+
+fn quick_ends() -> kiwi_harness::Knobs {
+    kiwi_harness::Knobs {
+        grace: Duration::from_millis(200),
+        ..kiwi_harness::Knobs::default()
+    }
+}
+
+#[test]
+fn a_turn_of_its_own_that_never_ends_is_told_at_once_and_in_plain_words() {
+    let mut l = Live::default();
+    let busy = kiwi_harness::acp::BUSY_TOO_LONG;
+    let news = l.judge("wren", false, Some(busy)).unwrap();
+    assert_eq!(
+        news.text("wren", &["T2".into()]),
+        "**wren can't work right now.** The reason: busy for a long time with work it started itself, and it takes no messages meanwhile. Waiting for it: T2. Kiwi keeps trying it, less and less often, and says when it works again."
+    );
+    assert_eq!(l.judge("wren", false, Some(busy)), None, "told once");
+    assert!(matches!(
+        l.judge("wren", true, None),
+        Some(News::Works { .. })
+    ));
 }
 
 const SERVES: &str = r#"#!/bin/sh

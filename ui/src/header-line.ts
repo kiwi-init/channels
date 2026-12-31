@@ -1,3 +1,4 @@
+import "~/i18n/en/live-view"
 import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
 import type { Channel, Person } from "~/model"

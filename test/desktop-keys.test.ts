@@ -11,7 +11,9 @@ import { acceptSeat, mergePublicChannels, migrateEntries, movedRelay, publicChan
 import { fromWire, toWire } from "../desktop/src/wire.ts";
 import { remoteOps } from "@kiwi/channel/channel-remote.ts";
 import { Channel, ChannelGone } from "@kiwi/core/client.ts";
-import { b64url, decodeJoinCode, encodeJoinCode, fromB64url, newRoomId } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, encodeJoinCode } from "@kiwi/core/join-code.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts";

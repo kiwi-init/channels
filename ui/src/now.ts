@@ -1,3 +1,4 @@
+import "~/i18n/en/live-view"
 import { liveOf } from "~/doing"
 import { agents, startOfDay } from "~/header-line"
 import { t } from "~/i18n/i18n"

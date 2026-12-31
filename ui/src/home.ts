@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/live-view"
 import "~/i18n/en/live-later"
 import { crewOf, type Crew } from "~/crew"
 import { liveOf, restOf } from "~/doing"
