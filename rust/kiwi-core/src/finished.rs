@@ -27,9 +27,18 @@ pub fn is_ended(state: &ChannelState, name: &str) -> bool {
 pub struct End {
     pub seq: i64,
     pub at: i64,
+    pub joined: i64,
+}
+
+impl End {
+    pub fn is_sure(&self) -> bool {
+        self.joined < self.at - CLOCKS_DIFFER_MS
+    }
 }
 
 pub type Ends = BTreeMap<String, End>;
+
+pub const CLOCKS_DIFFER_MS: i64 = 5 * 60_000;
 
 pub fn all_ended(state: &ChannelState) -> Ends {
     let facts = state.facts.iter();
@@ -37,7 +46,9 @@ pub fn all_ended(state: &ChannelState) -> Ends {
         .filter_map(|(key, fact)| {
             let name = key.strip_prefix("ended.")?;
             let at = ended_at(state, name)?;
-            Some((name.to_owned(), End { seq: fact.seq, at }))
+            let joined = state.members.get(name).map_or(0, |m| m.joined);
+            let seq = fact.seq;
+            Some((name.to_owned(), End { seq, at, joined }))
         })
         .collect()
 }

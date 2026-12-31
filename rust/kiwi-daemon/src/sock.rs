@@ -288,7 +288,7 @@ async fn handle(
             text(p, "as"),
             p.get("seq").and_then(Value::as_u64),
         ) {
-            (Some(c), Some(a), Some(seq)) => match shared.agent(c, a) {
+            (Some(c), Some(a), Some(seq)) => match shared.seat_for(c, a) {
                 Some(h) => {
                     let mut s = h.state.lock().unwrap();
                     s.mark = s.mark.max(seq);
@@ -299,7 +299,7 @@ async fn handle(
             _ => Err(r#"mark needs {"channel", "as", "seq"}"#.to_string()),
         },
         "activity" => match (text(p, "channel"), text(p, "as"), p.get("activity")) {
-            (Some(c), Some(a), Some(act)) if act.is_object() => match shared.agent(c, a) {
+            (Some(c), Some(a), Some(act)) if act.is_object() => match shared.seat_for(c, a) {
                 Some(h) => {
                     h.state.lock().unwrap().activity = Some(act.clone());
                     Ok(Map::new())
@@ -691,7 +691,8 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
             None,
         ));
     };
-    let Some(h) = shared.agent(channel, agent) else {
+    let hold = shared.door.hold(channel, agent);
+    let Some(h) = shared.seat_for(channel, agent) else {
         return Some(fail(
             id,
             format!("this daemon hosts no agent \"{agent}\" in \"{channel}\""),
@@ -710,7 +711,9 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
         }
     }
     let out = out.clone();
+    let (me, channel, agent) = (Arc::downgrade(shared), channel.to_owned(), agent.to_owned());
     tokio::spawn(async move {
+        let _hold = hold;
         loop {
             let m = tokio::select! {
                 m = feed.recv() => m,
@@ -730,7 +733,19 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     out.send(json!({ "id": id, "status": format!("skipped {n} messages: read them with kiwi msg") }));
                 }
-                Err(_) => return,
+                Err(_) => {
+                    let Some(h) = me.upgrade().and_then(|s| s.seat_for(&channel, &agent)) else {
+                        out.send(json!({ "id": id, "status": format!("{agent} has no seat in {channel} on this computer any more, so nothing more comes here") }));
+                        return;
+                    };
+                    feed = h.feed.subscribe();
+                    for m in h.after(cursor) {
+                        cursor = cursor.max(m["seq"].as_u64().unwrap_or(0));
+                        if !out.send(json!({ "id": id, "message": *m })) {
+                            return;
+                        }
+                    }
+                }
             }
         }
     });

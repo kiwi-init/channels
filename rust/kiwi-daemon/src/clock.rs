@@ -13,6 +13,7 @@ const BEAT: Duration = Duration::from_secs(5);
 const SWEEP: Duration = Duration::from_secs(600);
 /// How often joined channels are checked for new agent keys.
 const SEATS: Duration = Duration::from_secs(30);
+const DUE_AGAIN_MS: i64 = 5_000;
 /// How often the seats that run are noted in running.json, for `up` after a restart.
 const RUNNING: Duration = Duration::from_secs(60);
 
@@ -52,13 +53,14 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
                 return;
             }
         }
-        if t >= seats_at {
+        if shared.seats_are_due() || t >= seats_at {
             seats_at = t + SEATS;
             if let Some(seat) = shared.tend_seats() {
                 let shared = shared.clone();
                 tokio::spawn(async move {
                     let mut s = seat.lock().await;
                     let _ = s.state_to_read(&shared.store, now_ms()).await;
+                    shared.learn_ended(&s);
                 });
             }
             crate::cmds::run::retry_uncleared(&shared);
@@ -106,8 +108,16 @@ fn fire_due(shared: &Shared, now: i64) -> Option<i64> {
             next = Some(next.map_or(r.next_at, |n| n.min(r.next_at)));
             continue;
         }
-        if let Some(a) = shared.agent(&r.channel, &r.agent) {
-            a.tell(Ctl::Due(r.text.clone()));
+        match shared.seat_for(&r.channel, &r.agent) {
+            Some(a) => {
+                a.tell(Ctl::Due(r.text.clone()));
+            }
+            None if shared.rests(&r.channel, &r.agent) => {
+                let again = now + DUE_AGAIN_MS;
+                next = Some(next.map_or(again, |n| n.min(again)));
+                continue;
+            }
+            None => {}
         }
         match r.every_ms.filter(|e| *e > 0) {
             Some(every) => {

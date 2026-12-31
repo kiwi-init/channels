@@ -257,6 +257,7 @@ pub struct AgentHandle {
     pub older: broadcast::Sender<()>,
     /// Ticks each time a member is heard.
     pub presence: broadcast::Sender<()>,
+    pub(crate) gone: Arc<tokio::sync::Notify>,
     /// Turns true when the agent's task ends.
     pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
@@ -367,6 +368,7 @@ fn begin(
         heard: Default::default(),
         older,
         presence,
+        gone: Arc::default(),
         done,
         ctl: ctl_tx,
         wire: Arc::new(crate::live::Wire::new(
@@ -492,6 +494,7 @@ async fn run(
                     let _ = h.docs.send(json!({ "t": "open" }));
                     joined_wake(&h, &harness, &mut pending).await;
                     if let Some(seat) = &seat {
+                        dialer.requested(seat);
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
                     if std::mem::take(&mut look_back) {
@@ -564,6 +567,7 @@ async fn run(
                     // The link gave up (seat removed or room closed): keep the agent, offline.
                     h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
+                    h.gone.notify_one();
                     linked = false;
                     rekey = Rekey::new();
                     if last_close.is_some_and(crate::relay::final_close) {

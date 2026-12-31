@@ -38,6 +38,8 @@ struct Room {
     beacons: Vec<Value>,
     sockets: usize,
     no_mux: bool,
+    away: bool,
+    joined: BTreeMap<String, i64>,
 }
 
 pub(crate) struct FakeRelay {
@@ -77,6 +79,9 @@ impl FakeRelay {
     }
 
     async fn serve(self: Arc<FakeRelay>, mut s: TcpStream) {
+        if self.room.lock().unwrap().away {
+            return;
+        }
         let mut buf = vec![0u8; 8192];
         let mut n = 0;
         while !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
@@ -144,18 +149,19 @@ impl FakeRelay {
     }
 
     fn members(&self) -> Vec<Value> {
-        let key = self.room.lock().unwrap().keys[&0].clone();
+        let room = self.room.lock().unwrap();
+        let key = &room.keys[&0];
         let all = std::iter::once(&self.owner).chain(&self.seats);
         all.map(|who| {
             let is_owner = who.pk == self.owner.pk;
             let kind = if is_owner { "human" } else { "agent" };
-            let mut record = json!({"room": ROOM, "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": kind, "at": 1});
+            let mut record = json!({"room": ROOM, "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": kind, "at": room.joined.get(&who.name).unwrap_or(&1)});
             if is_owner {
                 record["owner"] = json!(true);
             }
             let signed = Value::Object(self.owner.sign(record.as_object().unwrap()).unwrap());
             let ad = kiwi_core::member_record::record_ad(ROOM);
-            let sealed = kiwi_proto::crypto::seal_with(&key, &signed.to_string(), &ad).unwrap();
+            let sealed = kiwi_proto::crypto::seal_with(key, &signed.to_string(), &ad).unwrap();
             json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
         })
         .collect()
@@ -168,6 +174,14 @@ impl FakeRelay {
     pub(crate) fn remove(&self, name: &str) {
         self.room.lock().unwrap().removed.insert(name.to_string());
         let _ = self.kicked.send(name.to_string());
+    }
+
+    pub(crate) fn set_away(&self, away: bool) {
+        self.room.lock().unwrap().away = away;
+    }
+
+    pub(crate) fn joined_at(&self, name: &str, at: i64) {
+        self.room.lock().unwrap().joined.insert(name.into(), at);
     }
 
     pub(crate) fn say_request(&self) {
@@ -403,9 +417,13 @@ impl FakeRelay {
     }
 
     pub(crate) fn say(&self, seq: u64, epoch: u64, key: &str, m: Value) {
+        self.say_at(9, seq, epoch, key, m);
+    }
+
+    pub(crate) fn say_at(&self, ts: i64, seq: u64, epoch: u64, key: &str, m: Value) {
         let sealed = seal(key, ROOM, &m, false).unwrap();
         let f =
-            json!({"t": "msg", "seq": seq, "ts": 9, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
+            json!({"t": "msg", "seq": seq, "ts": ts, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
                 .to_string();
         self.room.lock().unwrap().log.push((seq, f.clone()));
         let _ = self.frames.send(f);

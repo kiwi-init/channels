@@ -329,7 +329,11 @@ pub(crate) async fn unread(
 }
 
 pub(crate) fn is_back(record: &Value, ended: i64) -> bool {
-    back_since(record, ended, &System)
+    back_since(
+        record,
+        ended - kiwi_core::finished::CLOCKS_DIFFER_MS,
+        &System,
+    )
 }
 
 fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {

@@ -28,8 +28,9 @@ pub async fn who(
     // A seat this daemon doesn't host has no socket of its own to hear beacons on: answer
     // with no beacons heard and no self entry, the way listen.ts does when it has no daemon
     // seat to add (instead of failing the whole status).
-    let own = shared.agent(channel, agent);
-    let h = own.clone().or_else(|| shared.open_seat_in(channel));
+    let h = shared
+        .agent(channel, agent)
+        .or_else(|| shared.open_seat_in(channel));
     let session = shared.session(channel, agent).ok_or_else(|| Failure {
         error: format!("no key for {agent} in {channel} on this computer"),
         fix: None,
@@ -71,9 +72,7 @@ pub async fn who(
             found.insert(from.to_string(), kept(p));
         }
     }
-    if let Some(own) = own {
-        found.insert(agent.to_string(), mine(&own));
-    }
+    found.insert(h.spec.agent.clone(), mine(&h));
     Ok(found)
 }
 

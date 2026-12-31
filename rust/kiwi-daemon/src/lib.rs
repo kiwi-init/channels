@@ -21,7 +21,7 @@ pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
 mod ended_seats;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod ended_tests;
 mod harness_model;
 pub mod harness_path;
@@ -55,6 +55,7 @@ mod remote_ask;
 mod remote_lead;
 pub mod runner_live;
 pub mod said;
+mod seat_door;
 mod seat_turns;
 pub mod seat_wake;
 pub mod session;
@@ -159,7 +160,9 @@ pub struct Shared {
     pub(crate) joining: seat_turns::Joining,
     pub(crate) device_marks: device_lists::Marks,
     pub(crate) ended: ended_seats::EndedSeats,
+    pub(crate) door: seat_door::Door,
     seats_asked: Mutex<std::collections::HashSet<String>>,
+    seats_due: std::sync::atomic::AtomicBool,
     pub(crate) said: said::State,
     pub(crate) remote_gate: tokio::sync::Mutex<()>,
     remote_link: std::sync::atomic::AtomicBool,
@@ -233,25 +236,54 @@ impl Shared {
         )
     }
 
+    pub(crate) fn learn_ended(&self, s: &session::state::Session) {
+        if let (room, Some(reading)) = s.ended() {
+            self.ended.learn(&self.store, room, reading);
+        }
+    }
+
+    pub(crate) fn tend_soon(&self) {
+        self.seats_due
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.clock.notify_one();
+    }
+
+    pub(crate) fn seats_are_due(&self) -> bool {
+        self.seats_due
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn tend_once_gone(&self, h: &AgentHandle) {
+        let (me, gone, mut done) = (self.me.clone(), h.gone.clone(), h.done.clone());
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = gone.notified() => {}
+                _ = done.changed() => return,
+            }
+            if let Some(shared) = me.upgrade() {
+                shared.tend_soon();
+            }
+        });
+    }
+
     pub(crate) fn rest_sessions(&self) {
         let seats: Vec<SeatSession> = self.sessions.lock().unwrap().values().cloned().collect();
-        let mut ended: BTreeMap<String, (i64, kiwi_core::finished::Ends)> = BTreeMap::new();
+        let mut ended: BTreeMap<String, session::state::Reading> = BTreeMap::new();
         for seat in &seats {
             if let Ok(s) = seat.try_lock() {
-                let (room, newest) = s.ended();
-                let known = ended.entry(room.to_owned()).or_default();
-                if newest.0 > known.0 {
-                    *known = newest.clone();
+                self.learn_ended(&s);
+                let (room, Some(newest)) = s.ended() else {
+                    continue;
+                };
+                if ended.get(room).is_none_or(|r| r.head <= newest.head) {
+                    ended.insert(room.to_string(), newest.clone());
                 }
             }
-        }
-        for (room, (head, ends)) in ended.iter().filter(|(_, (head, _))| *head > 0) {
-            self.ended.learn(&self.store, room, *head, ends);
         }
         for seat in seats {
             if let Ok(mut s) = seat.try_lock() {
                 let over = ended.get(s.ended().0);
-                let over = over.is_some_and(|(_, all)| all.contains_key(s.me()));
+                let over = over.is_some_and(|r| r.ends.contains_key(s.me()));
                 s.rest(&self.store, over);
             }
         }
@@ -332,6 +364,7 @@ impl Shared {
             old.tell(agent::Ctl::Replaced);
         }
         self.follow_docs(row, &h);
+        self.tend_once_gone(&h);
         tokio::spawn(device_lists::run(
             self.me.clone(),
             row.channel.clone(),
@@ -451,8 +484,9 @@ impl Shared {
     }
 
     pub(crate) fn seat_for(&self, channel: &str, agent: &str) -> Option<AgentHandle> {
+        self.door.ask(channel, agent);
         self.agent(channel, agent).or_else(|| {
-            self.rests(channel, agent).then(|| self.sync_seats())?;
+            (!self.stopping() && self.rests(channel, agent)).then(|| self.sync_seats())?;
             self.agent(channel, agent)
         })
     }
@@ -467,9 +501,13 @@ impl Shared {
     }
 
     fn close_ended_seats(&self, places: &[Place]) {
+        let others_hear = |p: &Place| {
+            let mut others = places.iter().filter(|o| o.room == p.room && !o.rests);
+            others.any(|o| o.link() == Some("open"))
+        };
         let ended = places
             .iter()
-            .filter(|p| p.rests && p.has_seat() && p.is_let_in());
+            .filter(|p| p.rests && p.has_seat() && p.is_let_in() && others_hear(p));
         let mut closed = 0;
         for place in ended.take(CLOSED_AT_ONCE) {
             let key = (place.alias.clone(), place.name.clone());
@@ -484,11 +522,17 @@ impl Shared {
     }
 
     fn unread_room(&self, places: &[Place]) -> Option<SeatSession> {
+        let shared_room = |p: &&Place| places.iter().filter(|o| o.room == p.room).count() > 1;
+        let unread: Vec<&Place> = places
+            .iter()
+            .filter(|p| p.is_let_in() && !self.ended.is_known(&self.store, &p.room))
+            .filter(shared_room)
+            .collect();
         let mut asked = self.seats_asked.lock().unwrap();
-        let place = places.iter().find(|p| {
-            let others = places.iter().filter(|o| o.room == p.room).count();
-            others > 1 && !self.ended.is_known(&self.store, &p.room) && !asked.contains(&p.room)
-        })?;
+        if unread.iter().all(|p| asked.contains(&p.room)) {
+            asked.clear();
+        }
+        let place = unread.into_iter().find(|p| !asked.contains(&p.room))?;
         asked.insert(place.room.clone());
         self.session(&place.alias, &place.name)
     }
@@ -627,9 +671,13 @@ impl Place {
         self.hosted.as_ref().is_some_and(|h| h.spec.seat.is_some())
     }
 
+    fn link(&self) -> Option<&'static str> {
+        let h = self.hosted.as_ref()?;
+        h.state.lock().map(|s| s.link).ok()
+    }
+
     fn is_let_in(&self) -> bool {
-        let link = |h: &AgentHandle| h.state.lock().map(|s| s.link).unwrap_or_default();
-        self.hosted.as_ref().map(link) != Some("gone")
+        self.link() != Some("gone")
     }
 }
 
@@ -657,7 +705,8 @@ impl Awake {
         let rows = shared.store.agents().unwrap_or_default();
         let rows = rows.into_iter().filter(|r| r.harness != "none");
         let rows = rows.map(|r| (r.channel, r.agent));
-        Awake(held.chain(planned).chain(rows).collect())
+        let wanted = shared.door.wanted().into_iter();
+        Awake(held.chain(planned).chain(rows).chain(wanted).collect())
     }
 
     fn has(&self, alias: &str, name: &str) -> bool {
@@ -774,7 +823,9 @@ impl Daemon {
             joining: seat_turns::Joining::default(),
             device_marks: device_lists::Marks::default(),
             ended: ended_seats::EndedSeats::default(),
+            door: seat_door::Door::default(),
             seats_asked: Mutex::default(),
+            seats_due: std::sync::atomic::AtomicBool::default(),
             said: said::State::default(),
             remote_gate: tokio::sync::Mutex::default(),
             remote_link: std::sync::atomic::AtomicBool::default(),
