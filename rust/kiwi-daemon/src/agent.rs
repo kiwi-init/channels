@@ -155,6 +155,9 @@ pub trait Harness: Send + Sync + 'static {
     fn joined_reach(&self, _channel: &str, _agent: &str, _working: bool) -> JoinedReach {
         JoinedReach::default()
     }
+    fn take_late(&self, _channel: &str, _agent: &str) -> bool {
+        false
+    }
     fn joined_activity(&self, _channel: &str, _agent: &str) -> JoinedActivity {
         JoinedActivity::default()
     }
@@ -849,19 +852,19 @@ async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, pending: &mut 
     if h.spec.harness != "none" {
         return;
     }
-    let (harness, channel, agent) = (
-        harness.clone(),
-        h.spec.channel.clone(),
-        h.spec.agent.clone(),
-    );
+    let (looking, spec) = (harness.clone(), h.spec.clone());
     let working = h.state.lock().is_ok_and(|s| {
         let state = s.activity.as_ref().and_then(|a| a.get("state"));
         state == Some(&json!("working"))
     });
-    let read = crate::codex_queue::in_turn(move || harness.joined_reach(&channel, &agent, working));
-    if let Some(r) = read.await
-        && let Ok(mut s) = h.state.lock()
-    {
+    let look = move || looking.joined_reach(&spec.channel, &spec.agent, working);
+    let Some(r) = crate::codex_queue::in_turn(look).await else {
+        return;
+    };
+    if r.late && harness.take_late(&h.spec.channel, &h.spec.agent) {
+        pending.messages(tokio::time::Instant::now() + WAKE_DELAY);
+    }
+    if let Ok(mut s) = h.state.lock() {
         let via = r.via.map(kiwi_core::wake::WakeVia::as_str);
         if s.wake != via {
             s.wake = via;
@@ -869,9 +872,6 @@ async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, pending: &mut 
         }
         s.session_runs = r.session_runs;
         s.reach = Some(reach_of(&h.spec.harness, s.listening, r.session_runs));
-        if r.late {
-            pending.messages(tokio::time::Instant::now() + WAKE_DELAY);
-        }
     }
 }
 
@@ -1052,10 +1052,72 @@ mod tests {
         }
         fn joined_reach(&self, _channel: &str, _agent: &str, _working: bool) -> JoinedReach {
             JoinedReach {
-                late: self.1.swap(false, Ordering::Relaxed),
+                late: self.1.load(Ordering::Relaxed),
                 ..Default::default()
             }
         }
+        fn take_late(&self, _channel: &str, _agent: &str) -> bool {
+            self.1.swap(false, Ordering::Relaxed)
+        }
+    }
+
+    struct SlowOnce {
+        way: LateWay,
+        looks: std::sync::atomic::AtomicUsize,
+        freed: std::sync::atomic::AtomicBool,
+    }
+    impl Harness for SlowOnce {
+        fn wake(&self, ask: WakeAsk) -> Result<(), String> {
+            self.way.wake(ask)
+        }
+        fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> JoinedReach {
+            if self.looks.fetch_add(1, Ordering::SeqCst) == 0 {
+                let until = std::time::Instant::now() + Duration::from_secs(30);
+                while !self.freed.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            self.way.joined_reach(channel, agent, working)
+        }
+        fn take_late(&self, channel: &str, agent: &str) -> bool {
+            self.way.take_late(channel, agent)
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_look_that_ends_too_late_leaves_the_wake_for_the_next_one() {
+        let slow = Arc::new(SlowOnce {
+            way: LateWay(Rec(Mutex::new(vec![])), true.into()),
+            looks: 0.into(),
+            freed: false.into(),
+        });
+        let h = start(
+            seat_of("none"),
+            &RelayHub::default(),
+            Arc::new(Nil),
+            slow.clone(),
+        );
+        let looks = || slow.looks.load(Ordering::SeqCst);
+        let wakes = || slow.way.0.0.lock().unwrap().len();
+        h.tell(Ctl::Announce);
+        while looks() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(crate::codex_queue::OFF_THREAD_WAIT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        slow.freed.store(true, Ordering::SeqCst);
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
+        assert_eq!((looks(), wakes()), (1, 0));
+        assert!(slow.way.1.load(Ordering::Relaxed));
+
+        h.tell(Ctl::Announce);
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(200)).await;
+        assert_eq!((looks(), wakes()), (2, 1));
+        h.tell(Ctl::Announce);
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(200)).await;
+        assert_eq!((looks(), wakes()), (3, 1));
+        h.tell(Ctl::Stop);
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
