@@ -7,7 +7,7 @@ import { startRelay } from "../src/relay/bun.ts";
 import { changeTo } from "@kiwi/core/changes.ts";
 import { formatMessage } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Kind, Message } from "@kiwi/core/protocol.ts";
 import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold, rosterOf, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { packAuthors, unpackAuthors } from "@kiwi/core/state/authors.ts";

@@ -15,6 +15,7 @@ import { forgetChannelGiveBack, giveBackBlock, onForgetChannelDocs } from "~/cha
 import { forgetChannelMade, madeFor, madeHere, thisWindow, type MadeLines } from "~/chat/doc/made"
 import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
+import { withExcerpt } from "~/chat/quote"
 import { t } from "~/i18n/i18n"
 import { noteTyping, tracingTyping } from "~/kit/typing-hook"
 import type { BlockFiles, Held, Lent, Upload } from "~/model"
@@ -274,14 +275,18 @@ export class LiveDoc implements Shared {
     }
   }
 
+  get takes(): boolean {
+    return !!this.poster && !this.gaveUp && !this.dead && writerFloor(this.doc) <= DOC_LEVEL
+  }
+
   say(
     text: string,
     reply: { re: number; quote?: string } | null,
     back: (text: string) => void,
-    media?: Promise<readonly BlockMedia[]>,
-    more: { uploads?: readonly Upload[]; box?: Lent } = {}
+    media?: () => Promise<readonly BlockMedia[]>,
+    more: { uploads?: readonly Upload[]; box?: Lent; target?: (held: string | undefined) => Promise<number | undefined> } = {}
   ): boolean {
-    if (!this.poster || this.gaveUp || this.dead || writerFloor(this.doc) > DOC_LEVEL) return false
+    if (!this.poster || !this.takes) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
     markPosted(this.doc, id)
     const answered = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : undefined
@@ -296,20 +301,20 @@ export class LiveDoc implements Shared {
       return true
     }
     const done = startUpload(id)
-    media
+    const { target } = more
+    const aimed = async () => (reply && target ? await target(held?.id) : reply?.re)
+    aimed()
+      .then(async (re) => ({ re, m: await media() }))
       .then(
-        (m) => {
+        ({ re, m }) => {
           if (this.dead) return
           attachToBlock(this.doc, id, m)
+          const said =
+            blocksOf(this.doc)
+              .find((b) => b.id === id)
+              ?.text.trim() ?? text
           this.post(
-            {
-              id,
-              text:
-                blocksOf(this.doc)
-                  .find((b) => b.id === id)
-                  ?.text.trim() ?? text,
-              ...answered,
-            },
+            { id, ...(re === undefined && reply?.quote ? { text: withExcerpt(reply.quote, said) } : { text: said }), ...(answered && re !== undefined ? { ...answered, re } : {}) },
             failed,
             moreOf(held, more.box)
           )

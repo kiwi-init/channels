@@ -79,6 +79,7 @@ export interface ChannelHandle {
   roster: Member[];
   rosterIn: boolean;
   state: ChannelState;
+  savedPlaces: FoldBase["olderPlaces"];
   online: Map<string, Online>;
   asleep: readonly string[];
   answered: boolean;
@@ -177,6 +178,7 @@ export class ChannelStore {
   private readonly rosterDue: ReadonlySignal<boolean>;
   private readonly rosterFresh = signal(false);
   private readonly replayed = signal(false);
+  private readonly allSent = signal(false);
   private readonly online = signal<ReadonlyMap<string, Online>>(new Map());
   private readonly answered = signal(false);
   private readonly marks: Signal<Marks>;
@@ -286,7 +288,7 @@ export class ChannelStore {
     });
     this.arrived = computed(() => {
       const start = this.start.value;
-      return this.caughtUp.value || (!!start?.whole && Math.max(0, ...this.unread.value) >= start.head);
+      return this.caughtUp.value || (!!start?.whole && (this.allSent.value || Math.max(0, ...this.unread.value) >= start.head));
     });
     this.partial = computed(() => {
       const start = this.start.value;
@@ -328,6 +330,7 @@ export class ChannelStore {
       roster: this.roster.value,
       rosterIn: this.rosterIn.value,
       state: this.state.value,
+      savedPlaces: this.base.value?.olderPlaces,
       online: live.value,
       asleep: asleep.value,
       answered: this.connection.value === "live" && this.answered.value,
@@ -628,6 +631,7 @@ export class ChannelStore {
     let answeredAt = 0;
     let openedAt = 0;
     let synced = false;
+    let heardAll = false;
     let connected = 0;
     let rosterRetry: ReturnType<typeof setTimeout> | undefined;
     const readRosterFor = async (connection: number): Promise<void> => {
@@ -735,6 +739,11 @@ export class ChannelStore {
       this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
       unopened = [];
     };
+    const landed = () =>
+      batch(() => {
+        if (synced) this.replayed.value = true;
+        if (heardAll) this.allSent.value = true;
+      });
     const enqueue = (message: Message, row: CachedRow | null) => {
       pending.push({ message, row });
       flush ??= setTimeout(() => {
@@ -748,7 +757,7 @@ export class ChannelStore {
           );
           landUnopened();
         });
-        if (synced) this.replayed.value = true;
+        landed();
         lent.emit({ _tag: "Head", seq: Math.max(...batched.map((b) => b.message.seq)) });
         if (batched.some((b) => b.message.kind === "event" && b.message.ev?.op === "card")) noteAgentWorked();
         void rememberRows(
@@ -830,7 +839,8 @@ export class ChannelStore {
           return answerWhenSynced();
         case "Synced":
           synced = true;
-          if (!pending.length) this.replayed.value = true;
+          heardAll = true;
+          if (!pending.length) landed();
           return answerWhenSynced();
         case "Head":
         case "Status":
@@ -925,13 +935,15 @@ export class ChannelStore {
     )
       .then((opened) => {
         if (closed) return;
-        if (opened.fresh)
-          batch(() => {
+        batch(() => {
+          if (opened.fresh) {
             this.messages.value = [];
-            this.unread.value = [];
             this.base.value = null;
-          });
-        this.start.value = { head: opened.head, whole: opened.whole };
+          }
+          this.unread.value = this.unread.peek().filter((seq) => seq <= opened.since);
+          this.allSent.value = false;
+          this.start.value = { head: opened.head, whole: opened.whole };
+        });
         stopLive = ch.follow(opened.since, onEvent);
       })
       .catch((err: unknown) => {

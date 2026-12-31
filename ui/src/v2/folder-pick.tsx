@@ -89,6 +89,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
         <span>{label}</span>
         <input
           ref={focus as Ref<HTMLInputElement>}
+          className="v2-new-mono"
           autoComplete="off"
           spellCheck={false}
           placeholder={t("v2.new.folder.placeholder")}

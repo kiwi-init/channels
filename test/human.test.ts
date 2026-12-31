@@ -131,7 +131,7 @@ describe("agents join with computer claims, people with person claims", () => {
 
 describe("names", () => {
   test("people get the name they asked under, and the owner can't admit a name twice", async () => {
-    const { handleFor } = await import("@kiwi/core/membership.ts");
+    const { handleFor } = await import("@kiwi/core/names.ts");
     expect(handleFor("Jonatas Filho")).toBe("jonatas-filho");
     expect(handleFor("Jonatas Walker")).toBe("jonatas-walker");
     expect(handleFor("  José  da Silva ")).toBe("jose-da-silva");

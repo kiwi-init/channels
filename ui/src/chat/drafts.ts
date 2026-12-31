@@ -9,7 +9,7 @@ import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
 import { dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
-import { type Lent, type Message, type SendExtras, type Upload, type Where } from "~/model"
+import type { Lent, Message, SendExtras, Upload, Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
 export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`

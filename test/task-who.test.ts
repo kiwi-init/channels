@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { AgentLive, AgentSession } from "../src/agent.ts";
 import { describeEvent, formatTask } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { type Event, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { pickFor, taskCandidates, type Candidate } from "@kiwi/core/routing.ts";
 import { formatCandidates, reasonText } from "@kiwi/core/routing-text.ts";

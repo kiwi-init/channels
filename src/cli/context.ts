@@ -11,7 +11,7 @@ import { heardFrom } from "../hooks/delivered.ts";
 import { tookText } from "../hooks/taken.ts";
 import { heldAway, heldText, seatHeldAway } from "../hold.ts";
 import { BadName } from "@kiwi/core/refusals.ts";
-import { NAME_RE } from "@kiwi/core/membership.ts";
+import { NAME_RE } from "@kiwi/core/names.ts";
 import { args, opt } from "./args.ts";
 
 export class Quit extends Data.TaggedError("Quit")<{ readonly message: string; readonly code: number }> {}

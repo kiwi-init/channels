@@ -30,10 +30,11 @@ import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
-import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
+import { sendAnswer } from "~/live/answer"
+import { isGeneral, lastIn, markRead, marksOf } from "~/live/seen-place"
 import { clearGone, closeOpened, leavingOnPurpose, openedRun, runWhenOpened, staying, type Run } from "~/live/store"
 import { owedLater } from "~/live/unsent"
-import { answerOnce, forgetAnswers } from "~/live/answering"
+import { answerOnce, forgetAnswers, overruleOnce } from "~/live/answering"
 import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
@@ -145,6 +146,11 @@ export function makeActions(): Actions {
       return true
     },
     holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts),
+    landsAt: async (code, where, re, held) => {
+      const run = need(code)
+      return run.landsAt ? run.landsAt(where, re, held) : re
+    },
+    answersIn: async (code, where, seq) => (await tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).staysIn(need(code), seq, where).then(() => true))) ?? false,
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -169,7 +175,7 @@ export function makeActions(): Actions {
       if (!last) return
       const split = keepsApart() && !!run.state.lead
       const apart = split ? { messages: run.messages, seen: seenIn(run.roomId), writer: writtenAside(run.state, run.messages) } : undefined
-      markSeenIn(run.roomId, marksOf(run.state, where, run.me, last, apart))
+      markRead(run.roomId, run.ch.pk, marksOf(run.state, where, run.me, last, apart), run.messages)
       if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
@@ -217,17 +223,19 @@ export function makeActions(): Actions {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
-          return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
+          return sendAnswer(run, m, text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
         })
       )) ?? false,
     overrule: (code, id, text) =>
-      attempt(t("live.actions.not.sent"), async () => {
-        const run = need(code)
-        const m = run.messages.find((x) => x.seq === Number(id))
-        if (!m) throw new Error(t("live.actions.question.gone"))
-        const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
-        await run.send(text, { to: handed ? [m.from, handed.from] : [m.from], re: [m.seq], kind: "msg" })
-      }),
+      attempt(t("live.actions.not.sent"), () =>
+        overruleOnce(code, id, async () => {
+          const run = need(code)
+          const m = run.messages.find((x) => x.seq === Number(id))
+          if (!m) throw new Error(t("live.actions.question.gone"))
+          const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
+          return sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
+        })
+      ),
     answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
     answerJoin: (code, id, yes, choice) =>
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),

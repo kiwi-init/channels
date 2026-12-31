@@ -18,7 +18,7 @@ import {
   type Trust,
 } from "../protocol.ts";
 import { DELETED } from "../as-kept.ts";
-import { inlineText } from "../membership.ts";
+import { inlineText } from "../names.ts";
 import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
 import { allowedOnHold, answersAsk, answersLeadAsk, answersLeadOwned, escalationTargets, isLeadRole, isPerson, LEAD, MAIN_LEAD_ONLY, ON_HOLD, sameAuthor } from "./people.ts";
@@ -27,8 +27,8 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { dmPlace, MAIN, packPlaces, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
-import { rootOf, sentTo } from "../room-rules.ts";
+import { lookupIn, MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
+import { rootOf, SHUT, shutTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
@@ -489,7 +489,6 @@ export function cursor(
   const roomOf = shown<number, string>(from?.roomOf);
   let unpacked: Map<number, Whereabouts> | undefined;
   const older = (): Map<number, Whereabouts> => (unpacked ??= unpackPlaces(from?.olderPlaces));
-  const roomAt = (seq: number): string | undefined => roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
@@ -517,9 +516,8 @@ export function cursor(
   }
   for (const [id, r] of known) if (!rooms.has(id)) rooms.set(id, namedByNumber(r));
   const nameTaken = (name: string, except?: string) => [...rooms.values()].some((r) => r.id !== except && !r.members && r.spec === undefined && r.name.toLowerCase() === name.toLowerCase());
-  const talkOf = (seq: number): number | undefined => (specs.has(seq) ? seq : [...specs.values()].find((s) => s.comments?.some((c) => c.seq === seq))?.ask);
-  const placeAt = (seq: number): Place | undefined => placeOf.get(seq) ?? older().get(seq)?.place ?? (talkOf(seq) === undefined ? undefined : MAIN);
-  const topOf = (seq: number): number => threadOf.get(seq) ?? older().get(seq)?.root ?? (placeOf.has(seq) || older().has(seq) ? undefined : talkOf(seq)) ?? seq;
+  const placeOf = shown<number, Place>(from?.placeOf);
+  const { placeAt, roomAt, topOf } = lookupIn<Place>({ placeOf, roomOf, threadOf, specs }, older);
   const filed = { askHeads, threadOf: { get: topOf }, placeOf: { get: placeAt }, tasks, specs };
   const openSpecRoom = (ask: number, by: string, at: number) => {
     const spec = specs.get(ask);
@@ -528,14 +526,6 @@ export function cursor(
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
   };
-  const specRoomOf = (m: Message, parent: number | undefined): string | undefined => {
-    const parentPlace = parent !== undefined ? placeAt(parent) : undefined;
-    const task = parentPlace?.kind === "task" ? parentPlace.task : parent === undefined && m.task !== undefined ? m.task : undefined;
-    const talk = parent === undefined || parentPlace?.kind !== "main" ? undefined : talkOf(parent);
-    const ask = task !== undefined ? tasks.get(task)?.ask : talk;
-    return ask === undefined ? undefined : specs.get(ask)?.room;
-  };
-  const placeOf = shown<number, Place>(from?.placeOf);
   const lineLeft: [number, number][] = [];
   const lastEnds = (ends: [number, number][]): Map<number, number> => {
     const last = new Map<number, number>();
@@ -804,23 +794,11 @@ export function cursor(
       }
       if (m.kind !== "event") {
         const parent = earlierParent(m);
-        const inherited = parent !== undefined ? roomAt(parent) : undefined;
-        const fromSpec = inherited !== undefined && rooms.get(inherited)?.spec !== undefined ? inherited : undefined;
-        const said = (fromSpec ? GENERAL_ROOM : inherited) ?? m.room ?? GENERAL_ROOM;
-        const room = fromSpec ?? (said === GENERAL_ROOM ? (specRoomOf(m, parent) ?? said) : said);
-        if (!rooms.has(said)) {
+        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomAt } }, m);
+        const shut = shutTo({ rooms, members }, said, m.from);
+        if (shut !== null) {
           trust.set(m.seq, "refused");
-          rejected.set(m.seq, `no room ${said}`);
-          return;
-        }
-        if (!sentTo(rooms.get(said), m.from, members) && said !== GENERAL_ROOM) {
-          trust.set(m.seq, "refused");
-          rejected.set(m.seq, "only its members post in a members-only room");
-          return;
-        }
-        if (rooms.get(said)?.self) {
-          trust.set(m.seq, "refused");
-          rejected.set(m.seq, "a person's own room carries no messages");
+          rejected.set(m.seq, shut === "unknown" ? `no room ${said}` : SHUT[shut]);
           return;
         }
         if (ctx.mainLeadOnly && said === GENERAL_ROOM && !isPerson(member) && !m.esc && !m.permission && m.from !== leadNow()) {
@@ -868,10 +846,7 @@ export function cursor(
           for (const old of [...passedAsks.keys()].slice(0, Math.max(0, passedAsks.size - PASSED_ASKS_KEPT))) passedAsks.delete(old);
           for (const t of questionAnswered(tasks, r, first, { seq: m.seq, by: m.from, at, closed: closedNote })) if (t.state !== "landing") tickTask(t, m.seq, at);
         }
-        const parentPlace = parent !== undefined ? placeAt(parent) : undefined;
-        const to = m.to?.length === 1 ? m.to[0]! : undefined;
-        const pair = m.dm && to && members.has(to) ? ([rootOf(m.from, members), rootOf(to, members)] as const) : null;
-        const place = parentPlace ?? (m.task !== undefined && tasks.has(m.task) ? { kind: "task" as const, task: m.task } : pair && pair[0] !== pair[1] ? dmPlace(pair[0], pair[1]) : MAIN);
+        const place = placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, m);
         placeOf.set(m.seq, place);
         if (editable(m)) chatBy.set(m.seq, m.from);
         if (m.kind === "done" && m.task !== undefined && tasks.get(m.task)?.state !== "done") rejected.set(m.seq, `${taskId(m.task)} isn't done here`);
@@ -994,8 +969,8 @@ export function cursor(
         }
         return;
       }
+      placeOf.set(m.seq, placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, m));
       if (ev.op === "ask.close") {
-        placeOf.set(m.seq, placeAt(ev.ask) ?? MAIN);
         const asker = askers.get(ev.ask);
         if (asker === undefined || !(ev.ask < m.seq)) reject(`#${ev.ask} isn't a question or a step waiting on someone`);
         else if (asker !== m.from && !isPerson(member)) reject("only who asked, or a person, closes an ask");
@@ -1016,7 +991,6 @@ export function cursor(
         return;
       }
       if (ev.op === "ask.name") {
-        placeOf.set(m.seq, MAIN);
         const head = askHeads.get(ev.ask);
         const goal = ev.name === null ? null : inlineText(ev.name, MAX_GOAL_NAME);
         if (!head) reject(`#${ev.ask} isn't a person's message that tasks are filed under`);
@@ -1027,7 +1001,6 @@ export function cursor(
         return;
       }
       if (ev.op === "lead.standby") {
-        placeOf.set(m.seq, MAIN);
         const target = members.get(ev.name);
         if (!member.owner && !trusted(m.pk ?? "", member)) reject("only the owner or a person the owner trusts approves a standby lead");
         else if (!ev.on) {
@@ -1038,7 +1011,6 @@ export function cursor(
         return;
       }
       if (ev.op === "lead.duty") {
-        placeOf.set(m.seq, MAIN);
         const current = liveDuty()?.since ?? 0;
         const onDuty = leadNow();
         const home = homeLead();
@@ -1060,7 +1032,6 @@ export function cursor(
         return;
       }
       if (ev.op === "specs.only.set") {
-        placeOf.set(m.seq, MAIN);
         if (!member.owner) reject("only the owner says whether tasks come only from approved specs");
         else specsOnly = ev.on ? (specsOnly ?? m.seq) : null;
         return;
@@ -1076,7 +1047,6 @@ export function cursor(
         }
       }
       if (ev.op === "spec.set" || ev.op === "spec.ready" || ev.op === "spec.unready" || ev.op === "spec.approve" || ev.op === "spec.result" || ev.op === "spec.delete") {
-        placeOf.set(m.seq, MAIN);
         const before = ev.op === "spec.set" ? specs.get(ev.ask)?.text : undefined;
         const why = foldSpec(specs, askHeads, members, m, ev, at, leads(member));
         const boxes = !why && ev.op === "spec.set" && before !== undefined ? newlyTicked(before, ev.text) : 0;
@@ -1088,15 +1058,6 @@ export function cursor(
         else closeOnItsOwn(ev.ask, m, at);
         return;
       }
-      placeOf.set(
-        m.seq,
-        ev.op === "task.add"
-          ? { kind: "task", task: m.seq }
-          : (ev.op === "task.update" || ev.op === "task.claim" || ev.op === "task.first" || ev.op === "task.landed" || ev.op === "task.nudge" || ev.op === "task.wake") && tasks.has(ev.task)
-            ? { kind: "task", task: ev.task }
-            : MAIN,
-      );
-
       const taskAsk = ev.op === "task.update" || ev.op === "task.delete" ? tasks.get(ev.task)?.ask : undefined;
       const before = "task" in ev && ev.op !== "lease.take" ? tasks.get(ev.task) : undefined;
       const ownedBy = before?.owner;

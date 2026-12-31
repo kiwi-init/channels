@@ -1,6 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { ago, deliveredMessage, markedText, who } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
 import { rootOf } from "./room-rules.ts";

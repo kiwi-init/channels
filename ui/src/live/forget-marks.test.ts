@@ -18,7 +18,7 @@ Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi:
 const { markSeen, needsNow } = await import("@kiwi/channel/news.ts")
 const { flushWrites } = await import("@kiwi/channel/write-behind.ts")
 const { markSeenIn, roomsFrom, seenIn } = await import("@kiwi/app/threads.ts")
-const { asidesFrom, readTogether, splitAsides, togetherAt } = await import("~/live/asides-from")
+const { asidesFrom, partsHere, readTogether, shownHere, splitAsides, togetherAt } = await import("~/live/asides-from")
 const { forgetChannel } = await import("@kiwi/channel/store.ts")
 await import("~/live/unsent")
 const { finishExits } = await import("~/live/unsent-exit")
@@ -37,6 +37,7 @@ test("who joins a channel after somebody left it on this device starts with no c
     roomsFrom(room)
     splitAsides(room)
     readTogether(room, 9)
+    shownHere(room, "pk-maya", "win", 7, 9)
   }
   flushWrites()
   markSeenIn(ROOM, { main: 12 })
@@ -45,11 +46,11 @@ test("who joins a channel after somebody left it on this device starts with no c
   })
   await finishExits()
   flushWrites()
-  const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room)]
-  expect(left(ROOM)).toEqual([0, undefined, undefined, 0])
+  const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room), partsHere(room, "pk-maya")]
+  expect(left(ROOM)).toEqual([0, undefined, undefined, 0, {}])
   const kept = [...disk].filter(([key, value]) => `${key}${value}`.includes(ROOM))
   const exits = kept.filter(([key]) => key.startsWith("kiwi:unsent:out:")).map(([, value]) => JSON.parse(value))
   expect(exits).toEqual([{ id: expect.any(String), at: expect.any(Number), who: `${ROOM}\npk-maya` }])
   expect(kept).toHaveLength(exits.length)
-  expect(left(OTHER)).toEqual([2, 9, expect.any(Number), 9])
+  expect(left(OTHER)).toEqual([2, 9, expect.any(Number), 9, { win: { from: 7, upTo: 9 } }])
 })

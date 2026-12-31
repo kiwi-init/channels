@@ -1,6 +1,7 @@
 import "~/i18n/en/live-later"
 import { handBackText, heldBy } from "@kiwi/core/handback.ts"
-import { NAME_RE, nameKey, type JoinRequest, type Member as RosterMember } from "@kiwi/core/membership.ts"
+import type { JoinRequest, Member as RosterMember } from "@kiwi/core/membership.ts"
+import { NAME_RE, nameKey } from "@kiwi/core/names.ts"
 import { personaOf, personaScopes, type Persona } from "@kiwi/core/personality.ts"
 import { pinned } from "@kiwi/core/pin.ts"
 import { describeScopes, SCOPES, wireScopes, type Scope } from "@kiwi/core/scopes.ts"

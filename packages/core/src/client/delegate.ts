@@ -5,21 +5,8 @@ import { delegateStatement, delegationLive, readDelegation, type Delegation } fr
 import { freeHandle, seededPick } from "../handles.ts";
 import { signText, verify, verifyText, type Identity } from "../identity.ts";
 import { checkInvite } from "../invite.ts";
-import {
-  inlineText,
-  makeRecord,
-  NAME_RE,
-  nameKey,
-  readRecord,
-  readRuns,
-  RESERVED_NAMES,
-  sealRecord,
-  verifiedComputer,
-  verifiedDevice,
-  type JoinClaims,
-  type Member,
-  type MemberInfo,
-} from "../membership.ts";
+import { makeRecord, readRecord, readRuns, sealRecord, verifiedComputer, verifiedDevice, type JoinClaims, type Member, type MemberInfo } from "../membership.ts";
+import { inlineText, NAME_RE, nameKey, RESERVED_NAMES } from "../names.ts";
 import { commitTo, ownerNonceStatement } from "../sas.ts";
 import { delegatedRecord, type MemberRow } from "./info.ts";
 import { requestInfo, unwrapKeys, wrapAllFor } from "./keys.ts";

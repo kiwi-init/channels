@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { detectModel, detectRuns } from "../src/card.ts";
 import { newChannelKey } from "@kiwi/core/crypto.ts";
 import { generateIdentity, sign } from "@kiwi/core/identity.ts";
-import { makeRecord, openRecord, readRecord, readRuns, runsLine, sealRecord } from "@kiwi/core/membership.ts";
+import { makeRecord, openRecord, readRecord, readRuns, sealRecord } from "@kiwi/core/membership.ts";
+import { runsLine } from "@kiwi/core/names.ts";
 
 const made: string[] = [];
 const scratch = (tag: string) => {

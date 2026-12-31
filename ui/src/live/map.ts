@@ -1,7 +1,7 @@
 import type { Frozen } from "@kiwi/core/state.ts"
 import { freeHandle, seededPick } from "@kiwi/core/handles.ts"
 import type { JoinRequest, Member as RosterMember } from "@kiwi/core/membership.ts"
-import { nameKey, runsLine } from "@kiwi/core/membership.ts"
+import { nameKey, runsLine } from "@kiwi/core/names.ts"
 import type { Card, DocBlockRef, Event } from "@kiwi/core/protocol.ts"
 import { answersAsHuman, permissionAnswer } from "@kiwi/core/permission.ts"
 import { describeEvent, proofLabel } from "@kiwi/core/format.ts"
@@ -14,6 +14,8 @@ import { moverOf, type Mover } from "@kiwi/core/mover.ts"
 import { currentStep, stepMove, type LandingStep } from "@kiwi/core/steps.ts"
 import { runSight } from "@kiwi/core/state/landing-steps.ts"
 import { sharedWith } from "@kiwi/core/state/reset.ts"
+import { surelyIn } from "@kiwi/core/state/places.ts"
+import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
@@ -39,6 +41,7 @@ import {
   askWords,
   mayNameGoal,
   outsideRepos,
+  ownPlace,
   placeKey,
   prChecks,
   prKey,
@@ -105,6 +108,7 @@ import type {
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
 import { asideIn, type AsideOf } from "~/live/aside"
+import type { Parts } from "~/live/asides-from"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { asideKey, seenAt } from "@kiwi/app/threads.ts"
@@ -303,10 +307,20 @@ export function formerOf(state: ChannelState, me: string): Person[] {
 
 const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
 
-export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
+export function asideReadIn(messages: readonly Wire[], writer: AsideOf, seen: Seen, asidesFrom: number, together: number, here: Parts = {}): (m: Wire) => number | undefined {
+  const known = new Map<string, number>()
+  const readOf = (agent: string): number => {
+    const read = asideSeenAt(seen, agent, asidesFrom, together)
+    const part = here[agent]
+    if (!part || part.upTo <= read) return read
+    return messages.some((m) => m.seq > read && m.seq < part.from && writer(m) === agent) ? read : part.upTo
+  }
   return (m) => {
     const agent = writer(m)
-    return agent === undefined ? undefined : asideSeenAt(seen, agent, asidesFrom, together)
+    if (agent === undefined) return undefined
+    const read = known.get(agent) ?? readOf(agent)
+    known.set(agent, read)
+    return read
   }
 }
 
@@ -349,7 +363,7 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, here: Parts = {}): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
@@ -373,10 +387,11 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
+  const readAt = asideOf && asideReadIn(messages, asideOf, seen, asidesFrom, together, here)
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
-    if (!other) continue
-    const read = asideSeenAt(seen, other, asidesFrom, together)
+    const read = readAt?.(m)
+    if (!other || read === undefined) continue
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
     asides.set(other, read)
@@ -583,11 +598,17 @@ export interface Pictures {
 
 function whereOf(state: ChannelState, m: Wire, seat: string): Where {
   const me = rootOf(seat, state.members)
-  const place = state.placeOf.get(m.seq) ?? MAIN
+  const place = state.placeOf.get(m.seq) ?? ownPlace(state, m)
   if (place.kind === "task") return { kind: "task", task: place.task }
   if (place.kind === "dm") return place.with.includes(me) ? { kind: "dm", with: place.with[0] === me ? place.with[1] : place.with[0] } : { kind: "theirs", between: place.with }
   const other = dmRoomWith(state, seat, m)
   return other ? { kind: "dm", with: other } : { kind: "room", room: shownRoomOf(state, m) }
+}
+
+function isApart(state: ChannelState, saved: unknown, m: Wire, where: Where): boolean {
+  if (where.kind !== "task") return false
+  const room = surelyIn(state, saved, m)
+  return room === undefined || !openToAll(state, room)
 }
 
 interface Thread {
@@ -662,7 +683,8 @@ export function messagesOf(
   askOf: ReadonlyMap<number, string>,
   pictures: Pictures,
   pending: readonly Pending[],
-  cache: RowCache = rowCache()
+  cache: RowCache = rowCache(),
+  saved?: unknown
 ): Message[] {
   const bySeq = new Map<number, Wire>()
   for (const m of messages) bySeq.set(m.seq, m)
@@ -746,6 +768,7 @@ export function messagesOf(
       where,
       ...(m.to?.length ? { to: m.to } : {}),
       ...(seen.rooms.get(roomOfMessage(seen, m))?.dm ? { membersOnly: true as const } : {}),
+      ...(isApart(seen, saved, m, where) ? { apart: true as const } : {}),
       ...(gone ? { deleted: true as const } : changed ? { edited: changed.at } : {}),
       ...(!gone && editable(m) && sameAuthor(seen.members.get(m.from), seen.members.get(me)) ? { canChange: true as const } : {}),
       ...(said ? { said } : {}),
@@ -767,19 +790,22 @@ export function messagesOf(
   }
   for (const p of pending) {
     if (p.seq !== undefined && bySeq.has(p.seq)) continue
+    const answered = p.replyTo ?? p.inThread
+    const parent = answered === undefined ? undefined : bySeq.get(answered)
+    const apart = p.where.kind === "task" && (parent ? isApart(state, saved, parent, p.where) : answered !== undefined || p.replyId !== undefined)
     out.push({
       seq: -p.key,
       from: me,
       at: p.at,
       text: wrote(p.text),
       where: p.where,
+      ...(apart ? { apart: true as const } : {}),
       ...(p.failed !== undefined
         ? {
             failed: p.failed,
             ...(p.waits ? { waits: p.waits } : {}),
             ...(p.unsure ? { unsure: true as const } : {}),
             ...(p.lostImages ? { lostImages: p.byHand ? ("choice" as const) : ("unwritten" as const) } : {}),
-            ...(p.images?.some((i) => !isRasterMime(i.mime)) ? { onlyBack: true as const } : {}),
           }
         : { pending: true, ...(p.byHand ? { preparing: true as const } : {}), ...(p.awaits && !p.resend && p.seq === undefined ? { awaits: true as const } : {}) }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),

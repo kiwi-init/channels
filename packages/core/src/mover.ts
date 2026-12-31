@@ -1,5 +1,5 @@
 import type { Frozen } from "./state/types.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { isPerson } from "./state/people.ts";
 import { landerOf, openRound } from "./state/tasks.ts";
 import { needsReset, noReviewer } from "./state/reset.ts";

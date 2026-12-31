@@ -51,8 +51,10 @@ import {
   type Spec,
   type Task,
   leadHoldsFor,
+  askOfMessage,
+  tooOldToFileUnder,
 } from "@kiwi/core/state.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { parseIssueRef, taskDigest, taskOfIssue } from "@kiwi/core/work.ts";
 import { handBackText, heldBy, reviewedBy } from "@kiwi/core/handback.ts";
 import { branchAreas } from "../areas.ts";
@@ -103,8 +105,14 @@ export class SessionTasks extends SessionMessaging {
       if (long) return yield* new Rejected(long);
       if (opts.detail && opts.detail.length > TASK_BODY_MAX_LENGTH)
         return yield* new Rejected(`the body is ${opts.detail.length} characters, the most a task's body takes is ${TASK_BODY_MAX_LENGTH}: link the rest (a doc, an issue) instead`);
-      const { state } = yield* this.state();
-      if (opts.re !== undefined && (!state.placeOf.has(opts.re) || ignored(state.trust.get(opts.re)))) return yield* new Rejected(notShown(opts.re));
+      const { messages, state } = yield* this.state();
+      if (opts.re !== undefined) {
+        if (ignored(state.trust.get(opts.re))) return yield* new Rejected(notShown(opts.re));
+        if (!state.placeOf.has(opts.re) && askOfMessage(this.filed(state), opts.re) === undefined) {
+          const old = yield* this.message(opts.re, messages, state);
+          return yield* new Rejected(old && old.kind !== "event" ? tooOldToFileUnder(opts.re) : notShown(opts.re));
+        }
+      }
       if (opts.from !== undefined && !state.tasks.has(opts.from)) return yield* new Rejected(`no task ${taskId(opts.from)} to come from`);
       const owner = opts.owner && (yield* this.resolveTo([opts.owner], state))?.[0];
       const lead = owner && owner !== this.me ? leadHoldsFor(state, this.me) : null;
