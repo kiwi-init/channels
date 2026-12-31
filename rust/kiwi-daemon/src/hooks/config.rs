@@ -31,13 +31,19 @@ pub fn load(home: &Path) -> Result<Config, String> {
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            let mut c = Map::new();
-            c.insert("channels".into(), Value::Object(Map::new()));
-            return Ok(c);
+            return Ok(none());
         }
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    match serde_json::from_str::<Value>(&text) {
+    parse(&path, &text)
+}
+
+pub(crate) fn none() -> Config {
+    Map::from_iter([("channels".to_owned(), Value::Object(Map::new()))])
+}
+
+pub(crate) fn parse(path: &Path, text: &str) -> Result<Config, String> {
+    match serde_json::from_str::<Value>(text) {
         Ok(Value::Object(m)) => Ok(m),
         Ok(_) => Err(format!("{} isn't a JSON object", path.display())),
         Err(e) => Err(format!(

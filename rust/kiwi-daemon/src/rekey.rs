@@ -16,6 +16,20 @@ pub enum Want {
     Newest,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lacks {
+    Key(u64),
+    Settings(u64),
+}
+
+impl Lacks {
+    fn epoch(self) -> u64 {
+        match self {
+            Lacks::Key(e) | Lacks::Settings(e) => e,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoKeys {
     Gone(Gone),
@@ -103,17 +117,31 @@ impl<'a> Rekey<'a> {
         self.gap && self.held.is_empty()
     }
 
-    pub fn ready(&mut self, f: Value, lacks: Option<u64>) -> Option<Value> {
+    fn waits_for(&self, lacks: Option<Lacks>) -> Option<Lacks> {
+        lacks.filter(|l| match l {
+            Lacks::Key(e) => !self.lacking.contains(e),
+            Lacks::Settings(_) => true,
+        })
+    }
+
+    pub fn not_now(&mut self, f: Value) {
+        let epoch = f.get("e").and_then(Value::as_u64);
+        self.want(Want::Epoch(epoch.unwrap_or(0)));
+        self.held.push_front(f);
+        self.covered = 0;
+    }
+
+    pub fn ready(&mut self, f: Value, lacks: Option<Lacks>) -> Option<Value> {
         self.gap |= self.held.len() >= crate::agent::INBOX_KEEP;
         if self.gap {
             return None;
         }
-        let missing = lacks.filter(|e| !self.lacking.contains(e));
+        let missing = self.waits_for(lacks);
         if self.held.is_empty() && missing.is_none() {
             return Some(f);
         }
-        if let Some(e) = missing {
-            self.want(Want::Epoch(e));
+        if let Some(l) = missing {
+            self.want(Want::Epoch(l.epoch()));
         }
         self.held.push_back(f);
         None
@@ -157,16 +185,40 @@ impl<'a> Rekey<'a> {
         first
     }
 
-    pub fn next_held(&mut self, lacks: impl Fn(&Value) -> Option<u64>) -> Option<Value> {
-        let missing = lacks(self.held.front()?).filter(|e| !self.lacking.contains(e));
-        if let Some(e) = missing {
-            if self.covered == 0 {
-                self.want(Want::Epoch(e));
+    pub fn next_held(&mut self, lacks: impl Fn(&Value) -> Option<Lacks>) -> Option<Value> {
+        match self.waits_for(lacks(self.held.front()?)) {
+            None => {}
+            Some(Lacks::Key(e)) if self.covered > 0 => {
+                self.lacking.insert(e);
+            }
+            Some(l) => {
+                self.want(Want::Epoch(l.epoch()));
                 return None;
             }
-            self.lacking.insert(e);
         }
         self.covered = self.covered.saturating_sub(1);
         self.held.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_message_that_cannot_be_opened_now_stays_the_first_in_line() {
+        let mut rekey = Rekey::new();
+        let unsure = Some(Lacks::Settings(0));
+        assert_eq!(rekey.ready(json!({ "seq": 4 }), unsure), None);
+        assert_eq!(rekey.ready(json!({ "seq": 5 }), None), None);
+        rekey.covered = 2;
+        assert_eq!(rekey.next_held(|_| unsure), None);
+        let first = rekey.next_held(|_| None).unwrap();
+        assert_eq!(first["seq"], 4);
+        rekey.not_now(first);
+        assert_eq!(rekey.next_held(|_| None).unwrap()["seq"], 4);
+        assert_eq!(rekey.next_held(|_| None).unwrap()["seq"], 5);
+        assert_eq!(rekey.next_held(|_| None), None);
     }
 }

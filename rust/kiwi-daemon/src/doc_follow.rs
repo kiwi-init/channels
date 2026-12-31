@@ -327,14 +327,18 @@ impl Follower {
     }
 
     /// `refresh`: follow the docs the channel says this seat should, and stop following
-    /// the rest. Returns false when the seat's session can't be read.
+    /// the rest. Returns false when the settings or the seat's session can't be read.
     pub async fn refresh(&mut self) -> bool {
         if !(self.wanted)() {
             self.close_all();
             return true;
         }
-        let cfg = crate::hooks::config::load(&self.home).unwrap_or_default();
-        if !crate::hooks::reach::wake_on(&cfg, &self.alias, &self.agent) {
+        let on = crate::settings::read(&self.home)
+            .map(|now| crate::hooks::reach::wake_on(&now.cfg, &self.alias, &self.agent));
+        let Some(on) = on else {
+            return false;
+        };
+        if !on {
             self.close_all();
             return true;
         }

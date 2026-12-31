@@ -3,14 +3,15 @@
 //! the channel key for their epoch (`config.json` `channels.*.keys`), exactly as the
 //! TypeScript client does.
 
-use crate::rekey::{NoKeys, Want};
-use crate::relay::{Dial, Dialer, SeatKey, WS_PROTOCOL};
+use crate::rekey::{Lacks, NoKeys, Want};
+use crate::relay::{Dial, Dialer, SeatKey, Unheard, WS_PROTOCOL};
+use crate::settings::Settings;
 use kiwi_proto::Identity;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub struct ProtoKeys {
     pub home: PathBuf,
@@ -49,7 +50,7 @@ impl Stamp {
         }
     }
 
-    fn settled_by(&self, read_at: SystemTime) -> bool {
+    pub(crate) fn settled_by(&self, read_at: SystemTime) -> bool {
         self.modified
             .and_then(|t| read_at.duration_since(t).ok())
             .is_some_and(|age| age >= SETTLED)
@@ -64,11 +65,104 @@ struct Kept<T> {
 
 type Files<T> = Mutex<HashMap<PathBuf, Kept<T>>>;
 
-type Rooms = HashMap<String, Arc<Map<String, Value>>>;
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Sealed {
+    key: String,
+    room: String,
+    iv: String,
+    ct: String,
+    envelope: Option<String>,
+}
 
-fn configs() -> &'static Files<Arc<Rooms>> {
-    static FILES: OnceLock<Files<Arc<Rooms>>> = OnceLock::new();
-    FILES.get_or_init(Default::default)
+impl Sealed {
+    fn of(frame: &Value, room: &str, key: &str) -> Option<Sealed> {
+        let said = |k: &str| frame.get(k).and_then(Value::as_str).map(str::to_owned);
+        Some(Sealed {
+            key: key.to_owned(),
+            room: room.to_owned(),
+            iv: said("iv")?,
+            ct: said("ct")?,
+            envelope: None,
+        })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Opened {
+    known: HashMap<Arc<Sealed>, Arc<Value>>,
+    order: VecDeque<(Instant, Arc<Sealed>)>,
+    bytes: usize,
+    closed: bool,
+}
+
+const SHARED_KEPT: usize = 1_024;
+const SHARED_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const SHARED_FOR: Duration = Duration::from_secs(10);
+
+impl Opened {
+    fn drop_oldest(&mut self) {
+        if let Some((_, oldest)) = self.order.pop_front() {
+            self.known.remove(&oldest);
+            self.bytes -= oldest.ct.len();
+        }
+    }
+
+    pub(crate) fn close(&mut self) {
+        *self = Opened {
+            closed: true,
+            ..Opened::default()
+        };
+    }
+
+    pub(crate) fn sweep(&mut self, now: Instant) -> Option<Duration> {
+        loop {
+            let (since, _) = self.order.front()?;
+            let left = SHARED_FOR.saturating_sub(now.duration_since(*since));
+            if !left.is_zero() {
+                return Some(left);
+            }
+            self.drop_oldest();
+        }
+    }
+
+    fn find(&mut self, sealed: &Sealed, now: Instant) -> Option<Arc<Value>> {
+        self.sweep(now);
+        self.known.get(sealed).cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keep_for_test(&mut self, ct: &str, opened: &Arc<Value>, now: Instant) {
+        let frame = serde_json::json!({ "iv": "", "ct": ct });
+        self.keep(Sealed::of(&frame, "r", "k").unwrap(), opened, now);
+    }
+
+    fn keep(&mut self, sealed: Sealed, opened: &Arc<Value>, now: Instant) {
+        let more = sealed.ct.len();
+        if self.closed || more > SHARED_BYTES || self.known.contains_key(&sealed) {
+            return;
+        }
+        self.sweep(now);
+        while self.order.len() >= SHARED_KEPT || self.bytes + more > SHARED_BYTES {
+            self.drop_oldest();
+        }
+        let sealed = Arc::new(sealed);
+        self.bytes += more;
+        self.order.push_back((now, sealed.clone()));
+        self.known.insert(sealed, opened.clone());
+    }
+}
+
+fn once(
+    settings: &Settings,
+    sealed: Sealed,
+    open: impl FnOnce() -> Option<Value>,
+) -> Option<Arc<Value>> {
+    if let Some(opened) = settings.opened().find(&sealed, Instant::now()) {
+        return Some(opened);
+    }
+    let opened = Arc::new(open()?);
+    settings.opened().keep(sealed, &opened, Instant::now());
+    Some(opened)
 }
 
 fn identities() -> &'static Files<Identity> {
@@ -120,19 +214,6 @@ fn kept_read<T: Clone>(
     value
 }
 
-fn rooms_of(text: &str) -> Option<Arc<Rooms>> {
-    let cfg: Value = serde_json::from_str(text).ok()?;
-    let mut rooms = Rooms::new();
-    for c in cfg.get("channels")?.as_object()?.values() {
-        if let (Some(room), Some(ch)) = (c.get("roomId").and_then(Value::as_str), c.as_object()) {
-            rooms
-                .entry(room.to_string())
-                .or_insert_with(|| Arc::new(ch.clone()));
-        }
-    }
-    Some(Arc::new(rooms))
-}
-
 /// `safe` in src/config/paths.ts: anything but `[a-z0-9_.-]` becomes `~<hex>~`.
 pub fn safe(s: &str) -> String {
     s.chars()
@@ -168,14 +249,49 @@ impl ProtoKeys {
 
     /// The room's channel from config.json.
     fn channel(&self, room: &str) -> Option<Arc<Map<String, Value>>> {
-        kept(configs(), &self.home.join("config.json"), rooms_of)?
-            .get(room)
-            .cloned()
+        self.settings()?.room(room).cloned()
+    }
+
+    fn settings(&self) -> Option<Arc<Settings>> {
+        crate::settings::read(&self.home)
     }
 }
 
 fn epoch_of(ch: &Map<String, Value>) -> u64 {
     ch.get("epoch").and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn key_in<'a>(settings: &'a Settings, room: &str, epoch: Option<u64>) -> Option<&'a str> {
+    let ch = settings.room(room)?;
+    let epoch = epoch.unwrap_or_else(|| epoch_of(ch));
+    ch.get("keys")?.get(epoch.to_string())?.as_str()
+}
+
+fn epoch_said(frame: &Value) -> Option<u64> {
+    frame.get("e").and_then(Value::as_u64)
+}
+
+const ENVELOPE: [&str; 4] = ["seq", "ts", "e", "occ"];
+
+fn open_msg(key: &str, room: &str, frame: &Value) -> Option<Value> {
+    let (iv, ct) = (frame.get("iv")?.as_str()?, frame.get("ct")?.as_str()?);
+    let mut m = match kiwi_proto::crypto::open(key, room, iv, ct)? {
+        Value::Object(m) => m,
+        other => Map::from_iter([("payload".to_string(), other)]),
+    };
+    for k in ENVELOPE {
+        if let Some(v) = frame.get(k) {
+            m.insert(k.into(), v.clone());
+        }
+    }
+    Some(Value::Object(m))
+}
+
+fn open_notice(key: &str, room: &str, frame: &Value) -> Option<(Value, bool)> {
+    let (iv, ct) = (frame.get("iv")?.as_str()?, frame.get("ct")?.as_str()?);
+    let p = kiwi_proto::crypto::open_sent(key, room, iv, ct)?.without("e");
+    let ok = p.value.is_object() && p.verify();
+    p.value.is_object().then_some((p.value, ok))
 }
 
 fn holds(ch: &Map<String, Value>, epoch: u64) -> bool {
@@ -229,45 +345,41 @@ impl Dialer for ProtoKeys {
 
     /// `{seq, ts, e, ...payload}`, or None for an envelope this seat can't open.
     fn open(&self, seat: &SeatKey, frame: &Value) -> Option<Value> {
-        let ch = self.channel(&seat.room)?;
-        let epoch = frame
-            .get("e")
-            .and_then(Value::as_u64)
-            .or_else(|| ch.get("epoch").and_then(Value::as_u64))
-            .unwrap_or(0);
-        let key = ch.get("keys")?.get(epoch.to_string())?.as_str()?;
-        let payload = kiwi_proto::crypto::open(
-            key,
-            &seat.room,
-            frame.get("iv")?.as_str()?,
-            frame.get("ct")?.as_str()?,
-        )?;
-        let mut m: Map<String, Value> = match payload {
-            Value::Object(m) => m,
-            other => Map::from_iter([("payload".to_string(), other)]),
+        let settings = self.settings()?;
+        let key = key_in(&settings, &seat.room, epoch_said(frame))?;
+        open_msg(key, &seat.room, frame)
+    }
+
+    fn hear_msg(&self, seat: &SeatKey, frame: &Value) -> Result<Arc<Value>, Unheard> {
+        let settings = self.settings().ok_or(Unheard::NotNow)?;
+        let heard = || {
+            let key = key_in(&settings, &seat.room, epoch_said(frame))?;
+            let envelope: Vec<(&str, &Value)> = ENVELOPE
+                .iter()
+                .filter_map(|k| Some((*k, frame.get(k)?)))
+                .collect();
+            let sealed = Sealed {
+                envelope: Some(serde_json::to_string(&envelope).ok()?),
+                ..Sealed::of(frame, &seat.room, key)?
+            };
+            once(&settings, sealed, || open_msg(key, &seat.room, frame))
         };
-        for k in ["seq", "ts", "e", "occ"] {
-            if let Some(v) = frame.get(k) {
-                m.insert(k.into(), v.clone());
-            }
-        }
-        Some(Value::Object(m))
+        heard().ok_or(Unheard::Never)
     }
 
     /// live.ts presenceIn: opened with the key of the channel's current epoch.
     fn open_eph(&self, seat: &SeatKey, frame: &Value) -> Option<(Value, bool)> {
-        let ch = self.channel(&seat.room)?;
-        let epoch = ch.get("epoch").and_then(Value::as_u64).unwrap_or(0);
-        let key = ch.get("keys")?.get(epoch.to_string())?.as_str()?;
-        let p = kiwi_proto::crypto::open_sent(
-            key,
-            &seat.room,
-            frame.get("iv")?.as_str()?,
-            frame.get("ct")?.as_str()?,
-        )?;
-        let p = p.without("e");
-        let ok = p.value.is_object() && p.verify();
-        p.value.is_object().then_some((p.value, ok))
+        let settings = self.settings()?;
+        open_notice(key_in(&settings, &seat.room, None)?, &seat.room, frame)
+    }
+
+    fn hear_eph(&self, seat: &SeatKey, frame: &Value) -> Option<Arc<Value>> {
+        let settings = self.settings()?;
+        let key = key_in(&settings, &seat.room, None)?;
+        once(&settings, Sealed::of(frame, &seat.room, key)?, || {
+            let (opened, sig_ok) = open_notice(key, &seat.room, frame)?;
+            kiwi_core::presence::heard(&opened, sig_ok)
+        })
     }
 
     /// live.ts presenceOn: `{v, type: "presence", from, ops, ts, ...fields}` signed, then
@@ -297,13 +409,14 @@ impl Dialer for ProtoKeys {
         Some(serde_json::json!({ "t": "eph", "iv": sealed.iv, "ct": sealed.ct }).to_string())
     }
 
-    fn lacks_key(&self, seat: &SeatKey, frame: &Value) -> Option<u64> {
-        let ch = self.channel(&seat.room);
-        let epoch = frame
-            .get("e")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| ch.as_deref().map_or(0, epoch_of));
-        (!ch.is_some_and(|ch| holds(&ch, epoch))).then_some(epoch)
+    fn lacks_key(&self, seat: &SeatKey, frame: &Value) -> Option<Lacks> {
+        let said = epoch_said(frame);
+        let Some(settings) = self.settings() else {
+            return Some(Lacks::Settings(said.unwrap_or(0)));
+        };
+        let ch = settings.room(&seat.room);
+        let epoch = said.unwrap_or_else(|| ch.map_or(0, |ch| epoch_of(ch)));
+        (!ch.is_some_and(|ch| holds(ch, epoch))).then_some(Lacks::Key(epoch))
     }
 
     fn refresh_keys(
@@ -510,6 +623,277 @@ mod tests {
             .find_map(|l| l.strip_prefix("rchar:"))
             .and_then(|v| v.trim().parse().ok())
             .unwrap()
+    }
+
+    #[test]
+    fn seats_of_one_channel_share_a_notice_and_another_key_or_room_does_not() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let k1 = kiwi_proto::crypto::new_channel_key();
+        let (s, other) = (seated(&k0, 0), seated(&k1, 0));
+        let keys = |home: &Path| ProtoKeys {
+            home: home.to_owned(),
+        };
+        let mine = keys(&s.home);
+        let frame = eph(&k0, &s.room);
+        let first = mine.hear_eph(&s.seat, &frame).unwrap();
+        assert_eq!(first["from"], "kit");
+        assert_eq!(first["sigOk"], false);
+        let mut neighbour = s.seat.clone();
+        neighbour.agent = "kit".into();
+        let second = mine.hear_eph(&neighbour, &frame).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        let again = mine.hear_eph(&s.seat, &eph(&k0, &s.room)).unwrap();
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert!(keys(&other.home).hear_eph(&other.seat, &frame).is_none());
+    }
+
+    #[test]
+    fn what_one_room_shares_is_not_heard_in_another_room_with_the_same_key() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let mut elsewhere = s.seat.clone();
+        elsewhere.room = "cd".repeat(16);
+        let both = json!({ "channels": {
+            "main": { "roomId": s.room, "epoch": 0, "keys": { "0": k0 } },
+            "side": { "roomId": elsewhere.room, "epoch": 0, "keys": { "0": k0 } },
+        } });
+        std::fs::write(s.home.join("config.json"), both.to_string()).unwrap();
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let theirs = eph(&k0, &elsewhere.room);
+        assert!(keys.hear_eph(&elsewhere, &theirs).is_some());
+        let frame = eph(&k0, &s.room);
+        assert!(keys.hear_eph(&s.seat, &frame).is_some());
+        assert!(keys.hear_eph(&elsewhere, &frame).is_none());
+        let message = msg(&k0, &s.room);
+        assert!(keys.hear_msg(&s.seat, &message).is_ok());
+        assert_eq!(keys.hear_msg(&elsewhere, &message), Err(Unheard::Never));
+    }
+
+    fn msg(key: &str, room: &str) -> Value {
+        let s = kiwi_proto::crypto::seal(key, room, &json!({ "text": "hello" }), false).unwrap();
+        json!({ "t": "msg", "seq": 7, "ts": 5, "iv": s.iv, "ct": s.ct })
+    }
+
+    #[test]
+    fn the_key_that_changes_between_two_reads_opens_only_for_who_has_it() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let k1 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let with = |key: &str| config(&s.room, 0, json!({ "0": key }), 0);
+        let turns = vec![with(&k0), with(&k1), with(&k0)];
+        crate::settings::texts_in_turn(&s.home, turns.clone());
+        let notice = eph(&k1, &s.room);
+        assert!(keys.hear_eph(&s.seat, &notice).is_none());
+        assert!(keys.hear_eph(&s.seat, &notice).is_some());
+        assert!(keys.hear_eph(&s.seat, &notice).is_none());
+        crate::settings::texts_in_turn(&s.home, turns);
+        let message = msg(&k1, &s.room);
+        assert!(keys.hear_msg(&s.seat, &message).is_err());
+        assert!(keys.hear_msg(&s.seat, &message).is_ok());
+        assert!(keys.hear_msg(&s.seat, &message).is_err());
+    }
+
+    #[test]
+    fn a_missing_field_and_an_empty_one_are_not_the_same_message() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let said = json!({ "text": "hello", "occ": "said" });
+        let sealed = kiwi_proto::crypto::seal(&k0, &s.room, &said, false).unwrap();
+        let without =
+            json!({ "t": "msg", "seq": 7, "ts": 5, "e": 0, "iv": sealed.iv, "ct": sealed.ct });
+        let mut empty = without.clone();
+        empty["occ"] = Value::Null;
+        for frame in [&without, &empty, &without] {
+            let heard = keys.hear_msg(&s.seat, frame).unwrap();
+            assert_eq!(*heard, keys.open(&s.seat, frame).unwrap());
+        }
+        assert_eq!(keys.hear_msg(&s.seat, &without).unwrap()["occ"], "said");
+        assert_eq!(keys.hear_msg(&s.seat, &empty).unwrap()["occ"], Value::Null);
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_now_open_nothing_and_say_so() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let left = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        crate::settings::fails_after(&s.home, left.clone());
+        let fail = || left.store(1, std::sync::atomic::Ordering::SeqCst);
+        let (notice, message) = (eph(&k0, &s.room), msg(&k0, &s.room));
+        assert!(keys.hear_eph(&s.seat, &notice).is_some());
+        assert!(keys.hear_msg(&s.seat, &message).is_ok());
+        fail();
+        assert!(keys.hear_eph(&s.seat, &notice).is_none());
+        fail();
+        assert_eq!(keys.hear_msg(&s.seat, &message), Err(Unheard::NotNow));
+        fail();
+        assert!(keys.seal_eph(&s.seat, &Map::new()).is_none());
+        fail();
+        let lacks = keys.lacks_key(&s.seat, &message);
+        assert_eq!(lacks, Some(Lacks::Settings(0)));
+        assert_eq!(keys.lacks_key(&s.seat, &message), None);
+        assert!(keys.hear_msg(&s.seat, &message).is_ok());
+    }
+
+    #[test]
+    fn an_opening_under_way_while_the_settings_change_is_not_kept() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let old = crate::settings::read(&s.home).unwrap();
+        let sealed = Sealed::of(&json!({ "iv": "i", "ct": "c" }), &s.room, &k0).unwrap();
+        let heard = once(&old, sealed.clone(), || {
+            let left = json!({ "channels": {} }).to_string();
+            std::fs::write(s.home.join("config.json"), left).unwrap();
+            assert!(crate::settings::read(&s.home)?.room(&s.room).is_none());
+            Some(json!("secret"))
+        })
+        .unwrap();
+        assert_eq!(Arc::strong_count(&heard), 1);
+        assert!(old.opened().find(&sealed, Instant::now()).is_none());
+    }
+
+    #[test]
+    fn a_label_names_the_key_that_opened_it() {
+        let frame = json!({ "iv": "i", "ct": "c" });
+        let label = |key: &str| Sealed::of(&frame, "r", key).unwrap();
+        let (mut shared, now) = (Opened::default(), Instant::now());
+        shared.keep(label("new"), &Arc::new(json!("secret")), now);
+        assert!(shared.find(&label("old"), now).is_none());
+        assert!(shared.find(&label("new"), now).is_some());
+        assert!(shared.find(&label("new"), now + SHARED_FOR).is_none());
+        assert_eq!((shared.known.len(), shared.bytes), (0, 0));
+    }
+
+    #[test]
+    fn a_seat_that_could_not_open_a_notice_does_not_get_the_shared_one() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let (reader, stranger) = (seated(&k0, 0), seated(&k0, 0));
+        let on = |home: &Path| ProtoKeys {
+            home: home.to_owned(),
+        };
+        let frame = eph(&k0, &reader.room);
+        let without = [
+            json!({}),
+            json!({ "0": kiwi_proto::crypto::new_channel_key() }),
+            json!({ "1": k0 }),
+        ];
+        for keys in without {
+            let settings = config(&stranger.room, 0, keys, 0);
+            std::fs::write(stranger.home.join("config.json"), settings).unwrap();
+            assert!(on(&reader.home).hear_eph(&reader.seat, &frame).is_some());
+            let theirs = on(&stranger.home);
+            assert!(theirs.open_eph(&stranger.seat, &frame).is_none());
+            assert!(theirs.hear_eph(&stranger.seat, &frame).is_none());
+        }
+        let settings = config(&stranger.room, 0, json!({ "0": k0 }), 0);
+        std::fs::write(stranger.home.join("config.json"), settings).unwrap();
+        assert!(
+            on(&stranger.home)
+                .hear_eph(&stranger.seat, &frame)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_shared_notice_is_not_heard_with_a_key_that_is_no_longer_the_channels() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let k1 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 0);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let frame = eph(&k0, &s.room);
+        assert!(keys.hear_eph(&s.seat, &frame).is_some());
+        let at = s.home.join("config.json");
+        let mut cfg: Value = serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+        for ch in cfg["channels"].as_object_mut().unwrap().values_mut() {
+            ch["epoch"] = json!(1);
+            ch["keys"]["1"] = json!(k1);
+        }
+        std::fs::write(&at, cfg.to_string()).unwrap();
+        assert!(keys.hear_eph(&s.seat, &frame).is_none());
+        assert!(keys.hear_eph(&s.seat, &eph(&k1, &s.room)).is_some());
+    }
+
+    #[test]
+    fn only_so_much_is_shared_and_not_for_long() {
+        let mut shared = Opened::default();
+        let opened = Arc::new(json!({}));
+        let sealed = |n: usize, ct: String| Sealed {
+            key: "k".into(),
+            room: "r".into(),
+            iv: n.to_string(),
+            ct,
+            envelope: None,
+        };
+        let now = Instant::now();
+        for n in 0..=SHARED_KEPT {
+            shared.keep(sealed(n, "c".into()), &opened, now);
+            shared.keep(sealed(n, "c".into()), &opened, now);
+        }
+        assert_eq!(shared.known.len(), SHARED_KEPT);
+        assert_eq!(shared.order.len(), SHARED_KEPT);
+        assert_eq!(shared.bytes, SHARED_KEPT);
+        assert!(!shared.known.contains_key(&sealed(0, "c".into())));
+        assert!(shared.known.contains_key(&sealed(1, "c".into())));
+        let huge = sealed(9_999, "c".repeat(SHARED_BYTES + 1));
+        shared.keep(huge.clone(), &opened, now);
+        assert!(!shared.known.contains_key(&huge));
+        assert_eq!(shared.known.len(), SHARED_KEPT);
+        shared.keep(sealed(8_888, "c".repeat(SHARED_BYTES)), &opened, now);
+        assert_eq!((shared.known.len(), shared.bytes), (1, SHARED_BYTES));
+        let later = now + SHARED_FOR;
+        shared.keep(sealed(2_000, "c".into()), &opened, later);
+        assert_eq!((shared.known.len(), shared.bytes), (1, 1));
+        assert_eq!(shared.order.len(), 1);
+        shared.keep(sealed(3_000, "c".into()), &opened, later);
+        assert_eq!(shared.known.len(), 2);
+        shared.keep(sealed(4_000, "c".into()), &opened, later + SHARED_FOR);
+        assert_eq!((shared.known.len(), shared.bytes), (1, 1));
+    }
+
+    #[test]
+    fn seats_of_one_channel_share_a_message_and_a_seat_without_its_key_gets_none() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let k1 = kiwi_proto::crypto::new_channel_key();
+        let (s, other) = (seated(&k0, 0), seated(&k1, 0));
+        let on = |home: &Path| ProtoKeys {
+            home: home.to_owned(),
+        };
+        let mine = on(&s.home);
+        let sealed =
+            kiwi_proto::crypto::seal(&k0, &s.room, &json!({ "text": "hello" }), false).unwrap();
+        let frame =
+            json!({ "t": "msg", "seq": 7, "ts": 5, "e": 0, "iv": sealed.iv, "ct": sealed.ct });
+        let first = mine.hear_msg(&s.seat, &frame).unwrap();
+        assert_eq!(*first, mine.open(&s.seat, &frame).unwrap());
+        assert_eq!(
+            (&first["text"], &first["seq"]),
+            (&json!("hello"), &json!(7))
+        );
+        let mut neighbour = s.seat.clone();
+        neighbour.agent = "kit".into();
+        assert!(Arc::ptr_eq(
+            &first,
+            &mine.hear_msg(&neighbour, &frame).unwrap()
+        ));
+        let mut moved = frame.clone();
+        moved["seq"] = json!(8);
+        assert_eq!(mine.hear_msg(&s.seat, &moved).unwrap()["seq"], 8);
+        assert!(on(&other.home).hear_msg(&other.seat, &frame).is_err());
+        let settings = config(&other.room, 0, json!({}), 0);
+        std::fs::write(other.home.join("config.json"), settings).unwrap();
+        assert!(on(&other.home).hear_msg(&other.seat, &frame).is_err());
     }
 
     #[cfg(target_os = "linux")]

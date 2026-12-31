@@ -1029,6 +1029,25 @@ pub(crate) async fn off_thread<T: Send + 'static>(
         .ok()
 }
 
+pub(crate) const LOOKS_AT_ONCE: usize = 8;
+pub(crate) static LOOKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(LOOKS_AT_ONCE);
+
+pub(crate) async fn in_turn<T: Send + 'static>(
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    in_turn_of(&LOOKS, look).await
+}
+
+pub(crate) async fn in_turn_of<T: Send + 'static>(
+    looks: &tokio::sync::Semaphore,
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let turn = looks.acquire().await;
+    let seen = off_thread(look).await;
+    drop(turn);
+    seen
+}
+
 pub(crate) async fn on_blocking_pool<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
@@ -1110,8 +1129,7 @@ pub(crate) async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) ->
 }
 
 fn record_in(home: &Path, alias: &str, agent: &str) -> Option<Value> {
-    let cfg = crate::hooks::config::load(home).ok()?;
-    crate::seat_wake::record_for(&cfg, alias, agent)
+    crate::settings::read(home)?.record(alias, agent).cloned()
 }
 
 fn held_away_in(
@@ -1120,9 +1138,13 @@ fn held_away_in(
     alias: &str,
     agent: &str,
 ) -> Option<bool> {
-    let cfg = crate::hooks::config::load(home).ok()?;
+    let settings = crate::settings::read(home)?;
     Some(crate::hooks::seats::held_away_now(
-        home, env, &cfg, alias, agent,
+        home,
+        env,
+        &settings.cfg,
+        alias,
+        agent,
     ))
 }
 
