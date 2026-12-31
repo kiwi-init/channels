@@ -241,7 +241,7 @@ final class AppModel {
             phase = .ready
             Task { await tellFront() }
             PushDelegate.onToken = { [weak self] token in Task { await self?.registerPush(token) } }
-            PushDelegate.onTap = { [weak self] tag in self?.openPush(tag) }
+            PushDelegate.onTap = { [weak self] tag, seq in self?.openPush(tag, seq) }
             Task { await PushTags.ask() }
         } catch {
             phase = .broken(error.localizedDescription)
@@ -375,9 +375,21 @@ final class AppModel {
         }
     }
 
-    private func openPush(_ tag: String) {
+    private func openPush(_ tag: String, _ seq: Int?) {
         guard let code = push.byTag[tag] else { return }
-        jump(.place(Spot(code: code)))
+        let general = Route.place(Spot(code: code))
+        jump(general)
+        guard let seq else { return }
+        let before = drafts["\(code)|main"]?.text
+        Task {
+            do {
+                let place = try await engine.ask(["op": "placeOf", "code": code, "seq": seq], as: String?.self)
+                guard let place, place != "main", tab == .chats, path == [general], drafts["\(code)|main"]?.text == before else { return }
+                jump(.place(Spot(code: code, place: place)))
+            } catch {
+                Trouble.note("push: couldn't find the conversation", error)
+            }
+        }
     }
 
     private func liveSoon() {

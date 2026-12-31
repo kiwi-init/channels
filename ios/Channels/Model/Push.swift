@@ -17,14 +17,14 @@ struct PushDrop: Codable, Sendable {
 
 final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static var onToken: ((String) -> Void)?
-    @MainActor static var onTap: ((String) -> Void)? {
+    @MainActor static var onTap: ((String, Int?) -> Void)? {
         didSet {
-            guard let onTap, let tag = waiting else { return }
+            guard let onTap, let (tag, seq) = waiting else { return }
             waiting = nil
-            onTap(tag)
+            onTap(tag, seq)
         }
     }
-    @MainActor private static var waiting: String?
+    @MainActor private static var waiting: (tag: String, seq: Int?)?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -41,15 +41,16 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let tag = response.notification.request.content.userInfo["k"] as? String else { return }
-        await PushDelegate.tapped(tag)
+        let info = response.notification.request.content.userInfo
+        guard let tag = info["k"] as? String else { return }
+        await PushDelegate.tapped(tag, info["s"] as? Int)
     }
 
-    @MainActor private static func tapped(_ tag: String) {
+    @MainActor private static func tapped(_ tag: String, _ seq: Int?) {
         if let onTap {
-            onTap(tag)
+            onTap(tag, seq)
         } else {
-            waiting = tag
+            waiting = (tag, seq)
         }
     }
 }

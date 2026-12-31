@@ -20,7 +20,7 @@ import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
-import { Room, SentError } from "./room.ts";
+import { LaterError, Room, SentError } from "./room.ts";
 import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
@@ -801,6 +801,8 @@ async function handle(ask: Ask): Promise<unknown> {
     case "open":
       room(ask.code).open(ask.place);
       return null;
+    case "placeOf":
+      return room(ask.code).placeOf(ask.seq);
     case "marks":
       return room(ask.code).marks(ask.marks, ask.write);
     case "nudge":
@@ -827,7 +829,7 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    const more = e instanceof ChangedError ? { changed: e.changed } : e instanceof SentError ? { unsure: e.unsure } : {};
+    const more = e instanceof ChangedError ? { changed: e.changed } : e instanceof SentError ? { unsure: e.unsure } : e instanceof LaterError ? { later: e.who } : {};
     reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError, ...more };
   }
   return JSON.stringify(reply);

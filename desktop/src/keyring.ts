@@ -589,7 +589,7 @@ export class Keyring implements ChannelOps {
       case "Unread": {
         const key = ch.access.keys[String(ch.access.epoch)];
         const row: CachedRow | null = key ? await packEnvelope(key, ch.roomId, ch.access.epoch, ev.envelope).catch(() => null) : null;
-        return { _tag: "Unread", seq: ev.envelope.seq, row };
+        return { _tag: "Unread", seq: ev.envelope.seq, row, ...(ch.unopened.has(ev.envelope.seq) ? { later: true as const } : {}) };
       }
       case "Presence":
         return { _tag: "Presence", presence: ev.presence };

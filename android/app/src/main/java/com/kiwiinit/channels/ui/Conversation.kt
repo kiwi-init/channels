@@ -144,6 +144,8 @@ sealed interface Line {
 
     data class Time(override val id: String, val at: Long) : Line
 
+    data class Readers(override val id: String, val twoOnly: Boolean) : Line
+
     data class Bubble(override val id: String, val message: MessageView, val first: Boolean, val last: Boolean) : Line
 
     data class Ask(override val id: String, val ask: AskView) : Line
@@ -180,6 +182,10 @@ sealed interface Line {
                 lastAt = m
                 if (newDay || gap > 15 * 60_000) {
                     out += Time("t${m.seq}", m.millis)
+                    prev = null
+                }
+                if (m.membersOnly != (before?.membersOnly ?: false)) {
+                    out += Readers("w${m.seq}", m.membersOnly)
                     prev = null
                 }
                 val first = prev == null || prev.from != m.from || m.quote != null
@@ -280,6 +286,7 @@ fun Conversation(
             Box(Modifier.animateItem()) {
                 when (line) {
                     is Line.Time -> TimeLine(line.at)
+                    is Line.Readers -> ReadersLine(room, line.twoOnly)
                     is Line.Ask -> AskLine(model, room, line.ask) { answer(line.ask) }
                     is Line.Review -> ReviewLine(model, room, line.review) { sendBack(line.review) }
                     is Line.Sending -> PendingBubble(model, line.item, spot)
@@ -342,6 +349,18 @@ private fun TimeLine(at: Long) {
         color = Tone.current.ink3,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+private fun ReadersLine(room: RoomView, twoOnly: Boolean) {
+    val other = room.placeView(room.place)?.let { room.other(it) } ?: room.dmWith(room.place)
+    Text(
+        if (twoOnly && other != null) stringResource(R.string.from_here_two_only, room.display(other)) else stringResource(R.string.everyone_reads),
+        style = MaterialTheme.typography.labelMedium,
+        color = Tone.current.ink3,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 14.dp, bottom = 6.dp),
     )
 }
 
@@ -671,6 +690,9 @@ fun PollCard(model: AppModel, room: RoomView, poll: Poll, other: () -> Unit) {
             modifier = Modifier.padding(bottom = 4.dp),
         )
         Markdown(poll.body, Inks(tone.onThem, MaterialTheme.colorScheme.primary, tone.wash2, false), Modifier.padding(bottom = 10.dp))
+        if (open && room.asks.any { it.seq == poll.seq && it.readByAll }) {
+            Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = Modifier.padding(bottom = 10.dp))
+        }
         HorizontalDivider(color = tone.line)
         for (choice in poll.choices) {
             val chosen = picked == choice
@@ -904,6 +926,7 @@ private fun PendingBubble(model: AppModel, item: Pending, spot: Spot) {
             }
             if (item.failed) {
                 Text(stringResource(R.string.not_delivered), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = tone.alert, modifier = Modifier.padding(top = 3.dp))
+                item.why?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tone.ink3, textAlign = TextAlign.End) }
             }
         }
     }

@@ -90,6 +90,7 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
     let plain: String
     var step: StepView? = nil
     var stepAnswer: StepAnswer? = nil
+    var membersOnly: Bool? = nil
 
     var id: Int { seq }
     var myReaction: String? { reactions.first { $0.mine }?.emoji }
@@ -128,6 +129,7 @@ struct AskView: Codable, Sendable, Hashable, Identifiable {
     let place: String?
     let shown: String
     let plain: String
+    var readByAll: Bool? = nil
 
     var id: Int { seq }
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
@@ -279,6 +281,7 @@ struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     let last: MessageView?
     var count: Int? = nil
     var done: Bool? = nil
+    var membersOnly: Bool? = nil
 
     var id: String { key }
 }

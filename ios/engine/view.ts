@@ -3,13 +3,14 @@ import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { GENERAL_ROOM, ignored, isQuiet, ROBOT_FACES, type ChannelIcon, type Color, type Message } from "@kiwi/core/protocol.ts";
 import { isPerson, personOf, rootOf, sentTo, type Seat } from "@kiwi/core/room-rules.ts";
 import { answersAsk, answersDecisions, decidersOf, dmPlace, MAIN, openRound, placeFromKey, placeKey, taskId, type ChannelState } from "@kiwi/core/state.ts";
-import { roomOfMessage } from "@kiwi/core/state/rooms.ts";
-import type { FoldMember, Room } from "@kiwi/core/state/types.ts";
+import { messageSentTo, roomOfMessage } from "@kiwi/core/state/rooms.ts";
+import type { FoldMember, Place, Room } from "@kiwi/core/state/types.ts";
 
 import { askLabel, asksFor, chosenOf, heldAsks } from "@kiwi/app/asks.ts";
 import { agentColors, avatarIndex } from "@kiwi/app/avatar-pick.ts";
 import { chipsFor } from "@kiwi/app/reactions.ts";
 import type { Online } from "@kiwi/channel/online.ts";
+import { aimAt, besideTheirRoom, dmRoomFor, dmRoomWith } from "@kiwi/app/dm.ts";
 import { knownHarness, monoHarness } from "@kiwi/app/harness.ts";
 import { named, namedMarkdown } from "@kiwi/app/mentions.ts";
 import { lastPreview } from "@kiwi/app/preview.ts";
@@ -113,15 +114,31 @@ export function roomOfKey(state: Frozen<Seen>, me: string, key: string): Frozen<
   return id ? (roomsFor(state, me).find((r) => r.id === id) ?? null) : null;
 }
 
-function spotOf(state: Pick<ChannelState, "placeOf" | "roomOf">, m: Pick<Message, "seq" | "room">): string {
+export function spotOf(state: ChannelState, me: string, m: Pick<Message, "seq" | "room">): string {
   const place = state.placeOf.get(m.seq) ?? MAIN;
   if (place.kind !== "main") return placeKey(place);
+  const other = messageSentTo(state, m, me) ? dmRoomWith(state, me, m) : undefined;
+  if (other !== undefined) return placeKey(dmPlace(rootOf(me, state.members), other));
   const room = roomOfMessage(state, m);
   return room === GENERAL_ROOM ? "main" : roomKey(room);
 }
 
-function shownIn(m: Message, state: ChannelState, key: string): boolean {
-  return spotOf(state, m) === key && !isQuiet(m) && !ignored(state.trust.get(m.seq));
+interface DirectWith {
+  name: string;
+  room: string | undefined;
+}
+
+export function personIn(state: ChannelState, me: string, place: Frozen<Place>): DirectWith | null {
+  if (place.kind !== "dm") return null;
+  const root = rootOf(me, state.members);
+  if (!place.with.includes(root)) return null;
+  const name = place.with[0] === root ? place.with[1] : place.with[0];
+  const aim = aimAt(state, name);
+  return aim?.person ? { name, room: dmRoomFor(state, me, aim.pk) } : null;
+}
+
+function shownIn(m: Message, state: ChannelState, me: string, key: string): boolean {
+  return spotOf(state, me, m) === key && !isQuiet(m) && !ignored(state.trust.get(m.seq));
 }
 
 export function leadChatKey(state: Pick<ChannelState, "lead" | "members">, me: string): string | null {
@@ -177,8 +194,8 @@ export function roomView(r: RoomInput): RoomView {
   const lead = state.lead && !myself(state.lead) ? state.lead : null;
   const stands = standsIn(r.messages, lead, myself);
   const hidden = hiddenBy(stands);
-  const visible = r.messages.filter((m) => shownIn(m, state, here) && !hidden(m));
-  const general = here === "main" ? visible : r.messages.filter((m) => shownIn(m, state, "main") && !hidden(m));
+  const visible = r.messages.filter((m) => shownIn(m, state, me, here) && !hidden(m));
+  const general = here === "main" ? visible : r.messages.filter((m) => shownIn(m, state, me, "main") && !hidden(m));
   const shown = visible.slice(-SHOWN);
   const nicknames = new Map([...state.members.values()].map((m) => [m.name, m.display || m.name]));
   const said = (text: string) => namedMarkdown(text, nicknames);
@@ -208,28 +225,31 @@ export function roomView(r: RoomInput): RoomView {
       images: m.imgs?.length ?? 0,
       task: place?.kind === "task" ? place.task : (m.task ?? null),
       reactions: chipsFor(state, m.seq, me, (name) => state.members.get(name)?.display ?? name),
+      membersOnly: state.rooms.get(roomOfMessage(state, m))?.dm === true,
     };
   };
 
   const messages = shown.map((m, i) => messageView(m, i > 0 ? shown[i - 1] : visible[visible.length - shown.length - 1]));
   const sideKey = leadChatKey(state, me);
-  const sideAll = sideKey ? r.messages.filter((m) => shownIn(m, state, sideKey) && !hidden(m)) : [];
+  const sideAll = sideKey ? r.messages.filter((m) => shownIn(m, state, me, sideKey) && !hidden(m)) : [];
   const sideShown = sideAll.slice(-SHOWN);
   const side = sideShown.map((m, i) => messageView(m, i > 0 ? sideShown[i - 1] : sideAll[sideAll.length - sideShown.length - 1]));
   const lastChat = general.findLast((m) => m.kind !== "event");
   const lastIn = new Map<string, Message>();
   const countIn = new Map<string, number>();
+  const apart = new Map<string, number>();
   for (const m of r.messages) {
     if (m.kind === "event" || isQuiet(m) || ignored(state.trust.get(m.seq)) || hidden(m)) continue;
-    const key = spotOf(state, m);
+    const key = spotOf(state, me, m);
     lastIn.set(key, m);
     countIn.set(key, (countIn.get(key) ?? 0) + 1);
+    if (state.placeOf.get(m.seq)?.kind === "main" && key.startsWith("dm:")) apart.set(key, (apart.get(key) ?? 0) + 1);
   }
   const nameOf = (name: string) => state.members.get(name)?.display ?? name;
-  const keyOf = (m: Message) => spotOf(state, m);
+  const keyOf = (m: Message) => spotOf(state, me, m);
   const roomKeys = roomKeysFor(state, me);
   const latest = lastPreview(
-    r.messages.filter((m) => keyOf(m) !== sideKey && !hidden(m)),
+    r.messages.filter((m) => keyOf(m) !== sideKey && !hidden(m) && messageSentTo(state, m, me)),
     (seq) => state.trust.get(seq),
   );
   const latestIn = latest ? keyOf(latest) : "main";
@@ -249,6 +269,7 @@ export function roomView(r: RoomInput): RoomView {
       last: last ? messageView(last, undefined) : null,
       count: countIn.get(key) ?? 0,
       done: false,
+      membersOnly: room.members !== undefined,
     };
   };
   const placeView = (key: string): PlaceView | null => {
@@ -273,10 +294,11 @@ export function roomView(r: RoomInput): RoomView {
       with: p.kind === "dm" ? [...p.with] : [],
       withMe,
       task: p.kind === "task" ? p.task : null,
-      lastSeq: summary?.last ?? last?.seq ?? 0,
+      lastSeq: Math.max(summary?.last ?? 0, last?.seq ?? 0),
       last: last ? messageView(last, undefined) : null,
-      count: summary?.count ?? countIn.get(key) ?? 0,
+      count: summary ? summary.count + (apart.get(key) ?? 0) : (countIn.get(key) ?? 0),
       done: p.kind === "task" && (!!summary?.done || state.tasks.get(p.task)?.state === "done"),
+      membersOnly: personIn(state, me, p)?.room !== undefined,
     };
   };
   const others = [...state.places.keys(), ...lastIn.keys()].filter((k) => k !== "main" && k !== sideKey);
@@ -314,7 +336,8 @@ export function roomView(r: RoomInput): RoomView {
       label: askLabel(m, me),
       choices: m.choices ?? [],
       task: place?.kind === "task" ? place.task : null,
-      place: spotOf(state, m),
+      place: spotOf(state, me, m),
+      readByAll: besideTheirRoom(state, me, m.from, m),
     };
   });
 

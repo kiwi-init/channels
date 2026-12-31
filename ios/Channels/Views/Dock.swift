@@ -80,7 +80,8 @@ struct Dock: View {
 
     private var here: PlaceView? { room.placeView(spot.place) }
     private var readByAll: Bool {
-        guard let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
+        if answering?.readByAll == true { return true }
+        guard here?.membersOnly != true, let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
         return room.member(other)?.isPerson == true
     }
     private var sendingBack: ReviewView? { model.sendingBack[spot].map { model.about($0, in: spot.code) } }

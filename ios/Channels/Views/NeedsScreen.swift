@@ -225,6 +225,9 @@ private struct AskDetail: View {
         Form {
             Section {
                 Text(LocalizedStringKey(ask.shown)).type(.body).foregroundStyle(Tone.ink)
+                if ask.readByAll == true {
+                    Text("Everyone in the channel can read this").type(.meta).foregroundStyle(Tone.ink3)
+                }
             } header: {
                 Text(NeedText.asked(ask, room))
             }
