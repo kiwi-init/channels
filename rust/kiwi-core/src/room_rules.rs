@@ -7,7 +7,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::serde_util::OMap;
 use crate::state::types::{ChannelState, Member, MemberKind, Room, SecretRoom};
-use crate::wire::Message;
+use crate::wire::{GENERAL_ROOM, Message};
 pub use crate::wire::{RoomMember, RoomMeta, RoomSeal};
 
 pub const MAX_ROOM_MEMBERS: usize = 200;
@@ -252,6 +252,38 @@ pub fn sent_to<S: Seat>(room: Option<&Room>, name: &str, members: &OMap<String, 
 
 pub fn sent_here(state: &ChannelState, room: &str, name: &str) -> bool {
     sent_to(state.rooms.get(room), name, &state.members)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shut {
+    Unknown,
+    Members,
+    Own,
+}
+
+impl Shut {
+    pub fn why(self, room: &str) -> String {
+        match self {
+            Shut::Unknown => format!("no room {room}"),
+            Shut::Members => "only its members post in a members-only room".to_owned(),
+            Shut::Own => "a person's own room carries no messages".to_owned(),
+        }
+    }
+}
+
+pub fn shut_to<S: Seat>(
+    rooms: &OMap<String, Room>,
+    id: &str,
+    name: &str,
+    members: &OMap<String, S>,
+) -> Option<Shut> {
+    let Some(room) = rooms.get(id) else {
+        return Some(Shut::Unknown);
+    };
+    if id != GENERAL_ROOM && !sent_to(Some(room), name, members) {
+        return Some(Shut::Members);
+    }
+    room.self_.then_some(Shut::Own)
 }
 
 pub fn in_room(members_of_room: &[RoomMember], name: &str, pk: Option<&str>) -> bool {

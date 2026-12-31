@@ -6,6 +6,7 @@
 
 use super::send::SendError;
 use super::state::Session;
+use super::where_is::Whereabouts;
 use crate::relay::WS_PROTOCOL;
 use crate::store::Store;
 use futures_util::{SinkExt, StreamExt};
@@ -45,6 +46,36 @@ fn place_key(p: &Place) -> String {
     }
 }
 
+fn is_general(room: Option<&str>) -> bool {
+    room.map(|r| r.trim().trim_start_matches('#'))
+        .is_none_or(|r| r.is_empty() || r.eq_ignore_ascii_case(GENERAL_ROOM))
+}
+
+fn landing(
+    task: Option<i64>,
+    dm: bool,
+    room: Option<&str>,
+    parent: Option<&Whereabouts>,
+) -> (Place, bool) {
+    let place = match (parent, task) {
+        (Some(p), _) => p.place.clone(),
+        (None, Some(task)) => Place::Task { task },
+        (None, None) => Place::Main,
+    };
+    let room = parent.and_then(|p| p.lands.as_deref()).or(room);
+    let general = !dm && place == Place::Main && is_general(room);
+    (place, general)
+}
+
+pub fn goes_to_general(
+    task: Option<i64>,
+    dm: bool,
+    room: Option<&str>,
+    parent: Option<&Whereabouts>,
+) -> bool {
+    landing(task, dm, room, parent).1
+}
+
 /// docs.ts docPlaceOf: the doc a message to this destination also goes into, if its
 /// thread has one. Direct messages and rooms other than `#general` have none.
 pub fn doc_place_of(
@@ -52,47 +83,19 @@ pub fn doc_place_of(
     task: Option<i64>,
     dm: bool,
     room: Option<&str>,
-    re: Option<i64>,
+    parent: Option<&Whereabouts>,
 ) -> Option<DocPlace> {
-    if dm {
+    let (place, general) = landing(task, dm, room, parent);
+    if dm || !(general || matches!(place, Place::Task { .. })) {
         return None;
     }
-    let place = match re {
-        None => match task {
-            None => Place::Main,
-            Some(t) => Place::Task { task: t },
-        },
-        Some(seq) => {
-            if !state.place_of.contains_key(&seq) && !state.room_of.contains_key(&seq) {
-                return None;
-            }
-            let p = state.place_of.get(&seq).cloned().unwrap_or(Place::Main);
-            if matches!(p, Place::Dm { .. }) {
-                return None;
-            }
-            let room_of = state
-                .room_of
-                .get(&seq)
-                .map(String::as_str)
-                .unwrap_or(GENERAL_ROOM);
-            if matches!(p, Place::Main) && room_of != GENERAL_ROOM {
-                return None;
-            }
-            p
-        }
+    let open = |room: Option<&str>| {
+        is_general(room)
+            || room
+                .and_then(|r| find_room(state, r.trim().trim_start_matches('#')))
+                .is_some_and(|known| open_to_all(state, &known.id))
     };
-    let asked = match room.map(|r| r.trim().trim_start_matches('#')) {
-        None | Some("") => GENERAL_ROOM,
-        Some(r) if r.eq_ignore_ascii_case("general") => GENERAL_ROOM,
-        Some(r) => find_room(state, r).map_or(r, |known| known.id.as_str()),
-    };
-    if matches!(place, Place::Main) && asked != GENERAL_ROOM {
-        return None;
-    }
-    let parent = re
-        .and_then(|seq| state.room_of.get(&seq))
-        .map_or(GENERAL_ROOM, String::as_str);
-    if !open_to_all(state, asked) || !open_to_all(state, parent) {
+    if !open(room) || !open(parent.and_then(|p| p.lands.as_deref())) {
         return None;
     }
     let key = place_key(&place);
@@ -443,16 +446,9 @@ impl Session {
                 "a direct message never goes into a shared doc: nothing was sent",
             ));
         }
-        let view = self.state(store, crate::store::now_ms()).await?;
-        let state = view.state;
+        self.may_post_in(store, at, opts.clone()).await?;
+        let state = self.state(store, crate::store::now_ms()).await?.state;
         let me = self.me().to_string();
-        let to =
-            super::post::resolve_to(&state, opts.to.as_deref()).map_err(SendError::Rejected)?;
-        if let Some(why) =
-            kiwi_core::send::may_i(&state, &me, "msg", None, to.as_deref().unwrap_or(&[]))
-        {
-            return Err(rejected(why));
-        }
         let body = if opts.re.as_ref().is_some_and(|r| !r.is_empty()) {
             text.to_string()
         } else {
@@ -520,44 +516,51 @@ mod tests {
     }
 
     #[test]
-    fn a_task_doc_takes_only_what_everyone_is_sent() {
+    fn a_reply_has_a_doc_only_where_its_message_is_and_everyone_is_sent_it() {
         let mut s = ChannelState::default();
         s.docs.insert("main".into(), "th1".into());
         s.docs.insert("task:3".into(), "th3".into());
+        let doc = |s: &ChannelState, place: Place, lands: Option<&str>, named: Option<&str>| {
+            let parent = Whereabouts {
+                room: None,
+                lands: lands.map(str::to_owned),
+                place,
+                start: 12,
+                kept: true,
+                agrees: true,
+            };
+            doc_place_of(s, None, false, named, Some(&parent)).map(|d| d.key)
+        };
+        let main = || Place::Main;
+        let task = || Place::Task { task: 3 };
+        let with = ["jow".to_owned(), "lead".to_owned()];
         for room in [
-            json!({"id": "design", "name": "design", "createdBy": "jow", "at": 0}),
+            json!({"id": "r1", "name": "design", "createdBy": "jow", "at": 0}),
             json!({"id": "hut00001", "name": "hut", "createdBy": "jow", "at": 0,
                 "members": [{"name": "jow", "pk": "pk-jow"}]}),
         ] {
             let room: kiwi_core::state::types::Room = serde_json::from_value(room).unwrap();
             s.rooms.insert(room.id.clone(), room);
         }
-        s.place_of.insert(12, Place::Main);
-        for (seq, room) in [(20, None), (23, Some("hut00001")), (24, Some("design"))] {
-            s.place_of.insert(seq, Place::Task { task: 3 });
-            if let Some(room) = room {
-                s.room_of.insert(seq, room.to_owned());
-            }
-        }
-        let key = |task, room, re| doc_place_of(&s, task, false, room, re).map(|at| at.key);
-        for (task, room, re, doc) in [
-            (None, None, Some(12), Some("main")),
-            (None, None, Some(20), Some("task:3")),
-            (None, None, Some(24), Some("task:3")),
-            (Some(3), Some("#general"), None, Some("task:3")),
-            (Some(3), Some("design"), None, Some("task:3")),
-            (None, None, Some(23), None),
-            (Some(3), Some("hut"), None, None),
-            (Some(3), Some("#Hut"), None, None),
-            (None, Some("hut00001"), Some(20), None),
-            (Some(3), Some("nowhere"), None, None),
-            (None, None, Some(11), None),
+        assert_eq!(
+            doc(&s, main(), Some("general"), None).as_deref(),
+            Some("main")
+        );
+        assert_eq!(doc(&s, main(), None, None).as_deref(), Some("main"));
+        assert_eq!(doc(&s, main(), Some("r1"), None), None);
+        assert_eq!(doc(&s, main(), None, Some("r1")), None);
+        assert_eq!(doc(&s, Place::Dm { with }, Some("general"), None), None);
+        for (lands, named, open) in [
+            (None, None, true),
+            (Some("r1"), None, true),
+            (None, Some("#general"), true),
+            (None, Some("design"), true),
+            (Some("hut00001"), None, false),
+            (None, Some("#Hut"), false),
+            (None, Some("nowhere"), false),
         ] {
-            assert_eq!(
-                key(task, room, re).as_deref(),
-                doc,
-                "{task:?} {room:?} {re:?}"
-            );
+            let at = doc(&s, task(), lands, named);
+            assert_eq!(at.is_some(), open, "{lands:?} {named:?}");
         }
     }
 

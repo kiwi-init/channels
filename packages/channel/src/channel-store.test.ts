@@ -120,6 +120,9 @@ function relay(
   return { link, lend, follows, lent, live, say, setRoster, changedAt, called, kept, beacons };
 }
 
+const doc = (...texts: string[]) => ({ "room:general": texts.map((text, i) => ({ id: `b${i + 1}`, author: "atlas", at: i + 1, text })) });
+const said = (lines: ReturnType<typeof doc>) => lines["room:general"];
+
 const leftOpen = new Set<() => void>();
 
 const opening = (store: ChannelStore): (() => void) => {
@@ -648,6 +651,45 @@ describe("the sealed keep", () => {
     close();
   }, 10_000);
 
+  test("the lines of an open document are saved without waking the page, also while the connection is away", async () => {
+    const r = relay(0);
+    const { store, close } = await opened(r);
+    const handle = store.handle.value;
+    let woken = 0;
+    const stop = store.subscribe(() => woken++);
+    store.keepDocLines("room:general", said(doc("one")));
+    store.keepDocLines("room:general", said(doc("one", "two")));
+    expect([woken, store.handle.value === handle]).toEqual([0, true]);
+    r.say({ _tag: "Down" });
+    await until(() => store.handle.value.connection === "reconnecting");
+    woken = 0;
+    store.keepDocLines("room:general", said(doc("one", "two", "three")));
+    expect(woken).toBe(0);
+    await sleep(3_300);
+    expect(r.kept.map((k) => (k.state as { docLines: object }).docLines)).toEqual([doc("one", "two", "three")]);
+    stop();
+    close();
+  }, 10_000);
+
+  test("while a document isn't whole the saved lines are only added to: nothing is replaced or removed", async () => {
+    const r = relay(0);
+    const { store, close } = await opened(r);
+    const saved = said(doc("one", "two"));
+    store.keepDocLines("room:general", saved);
+    store.keepDocLines(
+      "room:general",
+      [
+        { ...saved[0]!, text: "half" },
+        { id: "late", author: "atlas", at: saved[1]!.at + 1, text: "three" },
+      ],
+      "add",
+    );
+    store.keepDocLines("room:general", [], "add");
+    await sleep(3_300);
+    expect(r.kept.flatMap((k) => (k.state as { docLines: Record<string, { text: string }[]> }).docLines["room:general"]!.map((l) => l.text))).toEqual([...saved.map((l) => l.text), "three"]);
+    close();
+  }, 10_000);
+
   test("closing before the delay seals nothing", async () => {
     const r = relay(0);
     const { close } = await opened(r);
@@ -933,6 +975,27 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
       for (let seq = 2; seq <= 6; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
       await until(() => store.handle.value.caughtUp);
       expect(store.handle.value.state.openAsks.length).toBe(1);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a channel opened again shows the saved lines of its document until the document is there", async () => {
+    useHistoryDb({ ...archive(5, 6), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const online = Promise.withResolvers<number>();
+      const r = relay(6, {
+        kept: toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: doc("one", "two") }),
+        open: (rows) => rows.map((x) => msg(x.seq)),
+        answers: { head: () => online.promise },
+      });
+      const store = new ChannelStore(member, undefined, { link: r.link, lend: r.lend });
+      const close = opening(store);
+      await until(() => store.handle.value.ready);
+      expect(store.handle.value.docLines).toEqual(doc("one", "two"));
+      store.keepDocLines("room:general", said(doc("one", "two", "three")));
+      expect(store.handle.value.docLines).toEqual(doc("one", "two"));
       close();
     } finally {
       useHistoryDb(null);

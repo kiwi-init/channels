@@ -5,19 +5,19 @@ import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { decodeJoinCode } from "@kiwi/core/join-code.ts";
-import { agentCli, handLead, inviteCode, letIn, ownName } from "./drive-app.ts";
-import { newChannel, writeBlock } from "./perf-ui.ts";
+import { agentCli, agentEnv, composer, handLead, inviteCode, letIn, newChannel, ownName, say, SEND } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
+import { runCall } from "./smoke-calls.ts";
 
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
 const AGENT = "bot";
 const OLD = "smoke-v2-old";
-const BEFORE = "written in the classic look";
-const FROM_AGENT = "an agent before it led";
+const BEFORE = "asked while there was an orchestrator";
 const OTHER = "helper";
-const FROM_OTHER = "another agent answering it";
+const NEXT = "next";
+const FROM_OTHER = "written to you by another agent";
 const AFTER = "still answering here";
 const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
@@ -195,22 +195,17 @@ try {
   await page.locator(".v2-specs", { hasText: SAID }).waitFor({ timeout: 15000 });
   step(at);
 
-  at = "a channel made in the classic look, with agents' messages and no orchestrator, opens on its chat";
-  await page.goto(`${BASE}?v2=0`);
-  await newChannel(page, OLD);
-  await writeBlock(page, BEFORE);
-  await page.goto(`${BASE}?v2=1`);
-  await page.locator(".v2").waitFor({ timeout: 15000 });
-  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  at = "a channel whose orchestrator has left opens on its chat";
+  await newChannel(page, OLD, data);
   await letIn(page, kiwi, OLD, AGENT);
+  await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
+  await handLead(page, AGENT);
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await letIn(page, kiwi, OLD, OTHER);
-  await kiwi(["-c", OLD, "--as", AGENT, "send", FROM_AGENT]);
-  await kiwi(["-c", OLD, "--as", OTHER, "send", FROM_OTHER]);
-  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
-  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 15000 });
+  await say(page, BEFORE);
+  await page.locator(".msg:not(.is-pending)", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  await kiwi(["-c", OLD, "--as", AGENT, "leave"]);
+  await page.locator(".v2-start-card").waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
   await page.locator(".compose textarea").fill(AFTER);
   await page.keyboard.press("Enter");
   await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });
@@ -219,17 +214,17 @@ try {
   at = "Start orchestrator opens its form over the chat, Close goes back to the card, and once that is put away the Agents menu still has it";
   await page.getByRole("button", { name: "Start orchestrator" }).click();
   await page.getByRole("heading", { name: "Start this channel's orchestrator" }).waitFor({ timeout: 5000 });
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 5000 });
   await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
   await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
   await page.getByRole("button", { name: "Put away" }).click();
   await page.reload();
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
   if (await page.getByRole("button", { name: "Start orchestrator" }).count()) throw new Error("the card came back after it was put away");
   await rail.getByRole("button", { name: "Add an agent" }).click();
   await rail.getByRole("button", { name: "Start orchestrator" }).click();
   await page.locator(".v2-start-form").waitFor({ timeout: 5000 });
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 5000 });
   await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Put away" }).click();
   step(at);
@@ -256,11 +251,15 @@ try {
   if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
   step(at);
 
-  at = "once a channel has an orchestrator, what it said before stays in its chat and another agent's messages are in that agent's chat";
-  await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
-  await handLead(page, AGENT);
+  at = "once a channel has an orchestrator again, what was said before stays in the chat and another agent's messages are in that agent's chat";
+  await letIn(page, kiwi, OLD, OTHER);
+  await letIn(page, kiwi, OLD, NEXT);
+  await kiwi(["-c", OLD, "--as", OTHER, "send", "--to", `@${owner}`, FROM_OTHER]);
+  await kiwi(["-c", OLD, "--as", NEXT, "send", "--to", `@${owner}`, "ready to lead"]);
+  await handLead(page, NEXT);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
   await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 5000 });
   if (await page.locator(".msg", { hasText: FROM_OTHER }).count()) throw new Error("another agent's message is still in the orchestrator's chat");
   await page
     .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
@@ -268,7 +267,85 @@ try {
     .click();
   await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
   await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 5000 });
-  if (await page.locator(".msg", { hasText: FROM_AGENT }).count()) throw new Error("the orchestrator's message is in another agent's chat");
+  if (await page.locator(".msg", { hasText: BEFORE }).count()) throw new Error("a message to the orchestrator is in another agent's chat");
+  step(at);
+
+  at = "a reply waits for its place in a locked box, and one that has none stays there, out of the channel and its shared doc";
+  await runCall({
+    cmd: "bun",
+    args: [
+      "-e",
+      `import { AgentSession } from "./src/agent.ts";
+import { loadConfig } from "./src/config.ts";
+const s = await AgentSession.open("${OLD}", loadConfig().channels["${OLD}"], "${NEXT}");
+await s.ch.send("answers something unknown", { re: [0] });
+process.exit(0);`,
+    ],
+    cwd: join(import.meta.dir, ".."),
+    env: agentEnv(data),
+    limitMs: 30_000,
+    name: "a message whose parent can't be opened",
+  });
+  await page.reload();
+  const chatOf = (name: string) => rail.locator(".v2-agent-open", { hasText: name }).click();
+  await chatOf(NEXT);
+  await rail.getByRole("button", { name: /^Earlier conversations/ }).click();
+  const lost = page.locator(".v2-main .msg", { hasText: "answers something unknown" }).first();
+  await lost.waitFor({ timeout: 15000 });
+  await page.locator(".v2-main .thread-doc").first().waitFor({ state: "attached", timeout: 15000 });
+  await page.evaluate(() => {
+    document.body.dataset.wroteInDoc = "0";
+    new MutationObserver(() => {
+      if (document.querySelector(".v2-main .thread-doc")?.textContent?.includes("nowhere to put this")) document.body.dataset.wroteInDoc = "1";
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  await lost.locator(".msg-body").hover();
+  await lost.getByRole("button", { name: "Reply", exact: true }).click();
+  await page.locator(".v2-main .compose-reply").waitFor();
+  await page.locator('.v2-main .composer input[type="file"]').setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("a note") });
+  await page.locator(".v2-main .compose-file").waitFor({ timeout: 15000 });
+  await composer(page).fill("nowhere to put this");
+  const locked = page.locator('.v2-main .composer[aria-busy="true"]');
+  const allThere = async (when: string) => {
+    await page.locator('.v2-main .composer[aria-busy="false"]').waitFor({ timeout: 15000 });
+    await page.locator(".v2-main .compose-reply").waitFor();
+    await page.locator(".v2-main .compose-file").waitFor();
+    const words = await composer(page).inputValue();
+    if (words !== "nowhere to put this") throw new Error(`${when}, the box holds "${words}"`);
+  };
+  let letGo = () => {};
+  const held = new Promise<void>((done) => (letGo = done));
+  await page.route("**/*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.locator(".v2-main .composer .send").click();
+  await locked.waitFor();
+  await page.keyboard.type("more");
+  await page.keyboard.press("Escape");
+  await allThere("after Escape");
+  if (!(await composer(page).evaluate((el) => el === document.activeElement))) throw new Error("the box lost the keyboard while a reply sent with a click waited");
+  await composer(page).press(SEND);
+  await locked.waitFor();
+  await page
+    .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
+    .first()
+    .click();
+  await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
+  await chatOf(NEXT);
+  await allThere("back from another chat");
+  letGo();
+  await composer(page).press(SEND);
+  await page.getByText("Channels can't tell where that message is, so nothing was sent").first().waitFor({ timeout: 15000 });
+  await allThere("after the refusal");
+  if ((await page.evaluate(() => document.body.dataset.wroteInDoc)) !== "0") throw new Error("the refused reply was written into the shared doc");
+  await page.locator(".v2-main .compose-reply-x").click();
+  await page.locator(".v2-main .compose-file-x").click();
+  await composer(page).fill("after the refused one");
+  await composer(page).press(SEND);
+  await page.locator(".v2-main .msg:not(.is-pending)", { hasText: "after the refused one" }).waitFor({ timeout: 15000 });
+  const heard = await kiwi(["-c", OLD, "--as", NEXT, "log", "-n", "20"]);
+  if (!heard.includes("after the refused one") || heard.includes("nowhere to put this")) throw new Error(`the agent heard: ${heard}`);
   step(at);
 
   at = "Home lists the channel";

@@ -67,3 +67,8 @@ export function asKept(x: unknown): Kept | null {
 }
 
 export const keptBaseUpTo = (kept: Kept | null, head: number): FoldBase | null => (kept?.base && kept.base.n <= head ? kept.base : null);
+
+export function addedDocLines(was: readonly DocLine[] = [], lines: readonly DocLine[]): readonly DocLine[] {
+  const had = new Set(was.map((l) => l.id));
+  return [...was, ...lines.filter((l) => !had.has(l.id))].sort((a, b) => a.at - b.at);
+}

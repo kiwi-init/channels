@@ -41,7 +41,7 @@ describe("sizes that must follow Settings > Appearance > Text size", () => {
     const tokens = await Bun.file("ui/src/styles/tokens.css").text();
     expect(tokens).toMatch(/:root \{\n {2}font-size: calc\(var\(--text-scale, 1\) \* 100%\);/);
     const steps = [...tokens.matchAll(/^\s*(--t-[a-z]+):\s*([^;]+);/gm)];
-    expect(steps.length).toBe(6);
+    expect(steps.map(([, name]) => name)).toEqual(["--t-stamp", "--t-meta", "--t-ui", "--t-body", "--t-title", "--t-display", "--t-index"]);
     for (const [, name, value] of steps) expect(`${name}: ${value}`).toMatch(/: \d*\.?\d+rem$/);
   });
 

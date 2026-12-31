@@ -202,8 +202,18 @@ describe("LiveDoc.post rejection rollback and LiveDoc.say post-destroy guard", (
     ;(on as ((e: DocEvent) => void) | null)?.({ _tag: "Open", th: "th1" })
     const resolveUpload = Promise.withResolvers<readonly BlockMedia[]>()
     const rejectUpload = Promise.withResolvers<readonly BlockMedia[]>()
-    live.say("first", null, (t) => back.push(t), resolveUpload.promise)
-    live.say("second", null, (t) => back.push(t), rejectUpload.promise)
+    live.say(
+      "first",
+      null,
+      (t) => back.push(t),
+      () => resolveUpload.promise
+    )
+    live.say(
+      "second",
+      null,
+      (t) => back.push(t),
+      () => rejectUpload.promise
+    )
 
     let updatesAfterDestroy = 0
     live.destroy()

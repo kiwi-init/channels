@@ -104,6 +104,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
   useCatchUp(channel)
+  const jumped = find.jump?.m
+  if (jumped && (nav.tab !== "chat" || !sameWhere(chatOf(channel, jumped), nav.where))) find.setJump(null)
   const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
@@ -325,6 +327,7 @@ function useFind(code: string | null, nav: Nav): Find {
   }
   const [focusAsk, setFocusAsk] = useState(0)
   const [found, setFound] = useState<{ here: string; jump: Jump | null }>({ here, jump: null })
+  if (found.here !== here) setFound({ here, jump: null })
   const [stretch, setStretch] = useState<{ place: string; older: Older } | null>(null)
   if (stretch && stretch.place !== place) setStretch(null)
   const open = useCallback((query = "") => {
@@ -353,7 +356,7 @@ function useFind(code: string | null, nav: Nav): Find {
     searching: searching && !!code,
     focusAsk,
     seed,
-    jump: found.here === here ? found.jump : null,
+    jump: found.jump,
     older: stretch?.place === place ? stretch.older : null,
     open,
     close: () => setSearching(false),
@@ -493,9 +496,23 @@ function useRoom(): { wide: boolean; px: number } {
   return { wide, px: root }
 }
 
-function BarButton({ icon, label, active, controls, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; controls?: string; onClick: () => void }) {
+function BarButton({
+  icon,
+  className,
+  label,
+  active,
+  controls,
+  onClick,
+}: {
+  icon: Parameters<typeof Icon>[0]["name"]
+  className?: string
+  label: string
+  active?: boolean
+  controls?: string
+  onClick: () => void
+}) {
   return (
-    <button type="button" className={cx("v2-bar-btn", active && "is-active")} aria-label={label} title={label} aria-pressed={active} aria-controls={controls} onClick={onClick}>
+    <button type="button" className={cx("v2-bar-btn", className, active && "is-active")} aria-label={label} title={label} aria-pressed={active} aria-controls={controls} onClick={onClick}>
       <Icon name={icon} size={16} />
     </button>
   )
@@ -633,7 +650,7 @@ function TopBar({
             <span className="num">{t("v2.channel.needs", { count: needsYou })}</span>
           </button>
         )}
-        {!sideOpen && <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
+        {!sideOpen && <BarButton icon="search" className="is-search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
         {channel && <BarButton icon="gear" label={t("v2.channel.settings")} active={nav.modal?.kind === "channel"} onClick={() => go({ to: "modal", modal: { kind: "channel" } })} />}
         {channel && live && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
       </div>

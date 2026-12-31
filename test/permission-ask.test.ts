@@ -81,7 +81,7 @@ function relay(onClose: Effect.Effect<void> = Effect.void, onRead: (readsSinceAn
           ...(ask.id ? { id: ask.id } : {}),
           ...(ask.permission ? { permission: ask.permission } : {}),
         });
-        return { seq: m.seq, to, also: [], lead: null };
+        return { seq: m.seq, to, also: [], lead: null, tell: null };
       }),
     reply: (seq, _body, _kind, _imgs, extra = {}) => Effect.sync(() => (replies.push({ re: seq, settled: extra.settled }), log.length)),
     ch: { fx: { head: () => Effect.succeed(log.length), live: () => Stream.fromQueue(frames).pipe(Stream.ensuring(onClose)) } },

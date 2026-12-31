@@ -55,7 +55,7 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   const next = { ...was };
   for (const [k, v] of Object.entries(updates)) next[k] = Math.max(next[k] ?? 0, v);
   const all = Object.entries(next);
-  for (const entries of [all.filter(([k]) => !ofAsides(k)), all.filter(([k]) => ofAsides(k))])
+  for (const entries of [all.filter(([k]) => !ofAsides(k) && !ofShown(k)), all.filter(([k]) => ofAsides(k)), all.filter(([k]) => ofShown(k))])
     if (entries.length > SEEN_KEEP)
       for (const [k] of entries
         .filter(([k]) => k !== READ_FLOOR)
@@ -71,6 +71,23 @@ export const READ_FLOOR = "floor";
 export const asideKey = (agent: string): string => `aside:${agent}`;
 const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
 export const asideOfKey = (key: string): string | undefined => (ofAsides(key) ? key.slice(asideKey("").length) : undefined);
+
+export interface ShownPart {
+  from: number;
+  upTo: number;
+}
+
+const PART_LENGTHS = 2 ** 22;
+export const shownKey = (agent: string): string => `shown:${agent}`;
+const ofShown = (key: string): boolean => key.startsWith(shownKey(""));
+export const shownMark = ({ from, upTo }: ShownPart): number => upTo * PART_LENGTHS + Math.min(upTo - from, PART_LENGTHS - 1);
+
+export function shownPart(seen: Readonly<Record<string, number>>, agent: string): ShownPart | undefined {
+  const mark = seen[shownKey(agent)];
+  if (!mark) return undefined;
+  const upTo = Math.floor(mark / PART_LENGTHS);
+  return { from: upTo - (mark % PART_LENGTHS), upTo };
+}
 
 export const seenAt = (seen: Readonly<Record<string, number>>, key: string, unseen = 0): number => Math.max(seen[key] ?? unseen, seen[READ_FLOOR] ?? 0);
 

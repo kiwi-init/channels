@@ -1,18 +1,20 @@
 import type { StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import { isRasterMime } from "@kiwi/core/protocol.ts"
 
 import { giveBackBlock } from "~/chat/doc/give-back"
 import { arrived, backWords, boxIsFree, composerKey, giveBack, giveBackAs, isBack } from "~/chat/drafts"
+import { givenReplies, replyTo as replyingTo } from "~/chat/reply"
 import { stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { aimAt, type dmsOnce } from "~/live/dm"
 import type { Pending } from "~/live/map"
 import { BackInBox, DmNotYet, refusal } from "~/live/refused"
-import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn } from "~/live/unsent"
+import { changeUnsent, moveToBox, newSendId, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn, withRow } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, type Owner } from "~/live/unsent-shelf"
-import type { Run } from "~/live/store"
+import { openedChannel, type Run } from "~/live/store"
 import type { SendExtras } from "~/model"
 
 const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
@@ -30,7 +32,7 @@ const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
   }
 }
 
-export interface DmFrom extends Pick<Run, "ch" | "me" | "roster" | "send" | "state"> {
+export interface DmFrom extends Pick<Run, "ch" | "me" | "messages" | "roster" | "savedPlaces" | "send" | "state"> {
   settled: boolean
   dmOnce: ReturnType<typeof dmsOnce>
 }
@@ -52,18 +54,39 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
   const isToAgent = !!row.aim && !row.aim.person && now?.person === false && now.pk === row.aim.pk
   const isTaken = !!now && now.pk !== row.aim?.pk
   const saved = isTaken ? undefined : row.dmRoom
+  const re = opts.replyTo ?? opts.inThread
+  const stays = async () => {
+    if (re === undefined && plain.room === undefined && plain.re === undefined) return
+    const { opensTo, staysIn } = await import("~/live/where-is")
+    if (re !== undefined && re > 0) await staysIn(from, re, where, other === null ? plain : undefined)
+    else if (other === null) opensTo(from, plain)
+  }
+  await (saved === undefined ? stays() : toRoom(from, saved, stays))
   const made = other === null || isToAgent || saved !== undefined ? undefined : await (await import("~/live/dm-room")).roomMadeFor(from, other, row)
   const room = saved ?? made?.room ?? null
-  if (room === null) {
+  const whole = async (sending: SendOptions): Promise<SendOptions> => {
     stillGoes()
-    return from.send(text, plain)
+    const uploads = opts.images ?? []
+    if (uploads.every((u) => isRasterMime(u.mime))) return sending
+    const stored = await (await import("~/live/stored-files")).withFiles(from.ch, sending, uploads)
+    stillGoes()
+    return stored
+  }
+  const insideOnly = async (into: string, sending: SendOptions): Promise<[string, SendOptions]> => {
+    if (re === undefined || re < 0) return [text, sending]
+    return (await import("~/live/where-is")).answering(from, into, re, text, sending)
+  }
+  if (room === null) {
+    const [words, goes] = plain.room !== undefined && from.state.rooms.get(plain.room)?.members ? await insideOnly(plain.room, plain) : ([text, plain] as const)
+    return from.send(words, await whole(goes))
   }
   if (row.dmRoom !== room) {
     changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, ...(made ? { aim: made.aim } : {}), dmRoom: room } : p)))
     await onRecord(owner, id)
   }
-  stillGoes()
-  return toRoom(from, room, () => from.send(text, inRoom(room, id, opts)))
+  const [words, goes] = await insideOnly(room, inRoom(room, id, opts))
+  const sending = await whole(goes)
+  return toRoom(from, room, () => from.send(words, sending))
 }
 
 const told = new Set<string>()
@@ -74,17 +97,20 @@ async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
   announce(t("live.unsent.only.here"), "error")
 }
 
+const isReply = ({ replyTo, replyId }: Pending): boolean => replyTo !== undefined || replyId !== undefined
+
 export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
-  const { id, box, replyTo, replyId, replyFrom } = row
+  const { id, box } = row
   if (await onRecord(owner, id)) return
-  if (!box || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
-  giveBackAs(
-    { id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }), ...(replyFrom === undefined ? {} : { replyFrom }) },
-    box.key,
-    row.text,
-    row.images ?? []
-  )
+  if (!box || isReply(row) || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
+  giveBackAs({ id }, box.key, row.text, row.images ?? [])
   announce(t("live.unsent.not.kept"), "error")
+}
+
+function answersAgain(code: string, key: string, seq: number | undefined): boolean {
+  const to = openedChannel(code)?.messages.find((m) => m.seq === seq)
+  if (to) givenReplies.set(key, replyingTo(to))
+  return !!to
 }
 
 export function staysInBox(owner: Owner, { id, box }: Pending): boolean {
@@ -134,11 +160,19 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
     }
     if (block || inBox) announce(way.refused(t("live.channel.not.sent", { why })), "error")
     if (way.held || inBox) throw err
+    const key = composerKey(member.code, row.where, row.inThread)
+    let isLine = false
     const back = await returnUnsent(owner, id, why, () => {
-      if (!block) announce(way.refused(backWords(why, giveBack(composerKey(member.code, row.where, row.inThread), row.text, images, stashText), images.length)), "error")
-      else if (way.blockBack) giveBackBlock(block.id, member.code)
+      if (block) return void (way.blockBack && giveBackBlock(block.id, member.code))
+      isLine = isReply(row) && !(boxIsFree(key) && answersAgain(member.code, key, row.replyTo))
+      announce(way.refused(isLine ? t("live.channel.not.sent", { why }) : backWords(why, giveBack(key, row.text, images, stashText), images.length)), "error")
     })
-    if (back !== "returned") throw new Error(why, { cause: err })
+    if (isLine) {
+      const line: Pending = { ...row, id: newSendId(), failed: why, byHand: true }
+      delete line.box
+      changeUnsent(owner, (list) => withRow(list, line))
+    }
+    if (back !== "returned" || isLine) throw new Error(why, { cause: err })
     throw err
   }
 }

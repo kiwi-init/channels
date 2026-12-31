@@ -1,5 +1,5 @@
 import "~/i18n/en/chat-box"
-import { lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { lazy, type KeyboardEvent, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { IMAGE_TYPES, useAttach } from "~/chat/attach"
 import { matchCommands, parseCommand } from "~/chat/commands"
@@ -9,11 +9,12 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
-import { justChosen, preview, useReplying } from "~/chat/reply"
+import { givenReplies, justChosen, preview, useReplying } from "~/chat/reply"
 import { attached, composerKey, drafts, giveBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
+import { useLookup } from "~/kit/lookup"
 import { tr } from "~/i18n/rich"
 import { cx } from "~/kit/bits"
 import { onTouch } from "~/kit/touch"
@@ -61,6 +62,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const area = useRef<HTMLTextAreaElement>(null)
   const s = useSuggest({ channel, id: key, text, area, onText: (value, at) => update(value, at) })
   const moved = s.moved
+  const answered = replyTo?.seq ?? inThread
+  const { busy, look, cancel } = useLookup<true>(`${key}:${answered}`)
   const box = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -85,6 +88,18 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setFilesNow(attached.get(key) ?? [])
     if (got) area.current?.focus()
   }, [back, key, moved])
+  const takeReply = useEffectEvent(() => {
+    const given = givenReplies.get(key)
+    if (!given) return
+    givenReplies.delete(key)
+    replying?.set(given)
+  })
+  useEffect(() => takeReply(), [back, key])
+  const keepReply = useEffectEvent(() => void (quoting && givenReplies.set(key, quoting)))
+  useEffect(() => {
+    if (!busy) return void givenReplies.delete(key)
+    keepReply()
+  }, [busy, key])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
@@ -163,6 +178,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const list = listId(s) ?? (listed.length > 0 ? `${key}-commands` : undefined)
 
   function update(value: string, at = value.length) {
+    if (busy) return
     takeReturned(key)
     setText(value)
     s.moved(at)
@@ -187,10 +203,12 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     zone: form,
     toast,
     anyFile: !!doc,
+    locked: busy,
   })
   const queued = useRef<string | null>(null)
   const at = useContext(EditHere)
   const send = (value = text) => {
+    if (busy) return
     if (running && value === text) {
       running.command.run(running.args)
       setCue(null)
@@ -211,21 +229,32 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const say = goesStraight(channel.direct, where, files) ? null : sayerFor(channel.code, doc, replyTo)
-    const opts = {
-      ...(inThread !== undefined ? { inThread } : {}),
-      ...(replyTo ? { replyTo: replyTo.seq } : {}),
-      ...(files.length ? { images: files } : {}),
-      box: attached.lend(key),
+    const sayer = () => (goesStraight(channel.direct, where, files) ? null : sayerFor(channel.code, doc, replyTo))
+    const had = sayer()
+    const back = (t: string, f: readonly Upload[]) => {
+      if (giveBack(key, t, f, stashText) === "stash") setCue({ key, back: false, left: 0, lost: f.length })
+      else if (quoting) givenReplies.set(key, quoting)
     }
-    const back = (t: string, f: readonly Upload[]) => giveBack(key, t, f, stashText) === "stash" && setCue({ key, back: false, left: 0, lost: f.length })
-    if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files, opts.box)) actions.send(channel.code, where, sent, opts)
-    s.forget()
-    replying?.set(null)
-    setFilesNow([])
-    setCue(null)
-    update("")
-    forgetUndo(area.current)
+    const go = () => {
+      const say = sayer()
+      if (had && !say) return toast(t("chat.composer.doc.closed"), "error")
+      const opts = {
+        ...(inThread !== undefined ? { inThread } : {}),
+        ...(replyTo ? { replyTo: replyTo.seq } : {}),
+        ...(files.length ? { images: files } : {}),
+        box: attached.lend(key),
+      }
+      if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files, opts.box)) actions.send(channel.code, where, sent, opts)
+      s.forget()
+      replying?.set(null)
+      setFilesNow([])
+      setCue(null)
+      update("")
+      forgetUndo(area.current)
+    }
+    if (answered === undefined || answered <= 0) return go()
+    area.current?.focus()
+    look(async () => (await actions.answersIn(channel.code, where, answered)) || null, go)
   }
   const sendQueued = useEffectEvent(() => {
     const value = queued.current
@@ -235,16 +264,23 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   useEffect(() => {
     if (!reading) sendQueued()
   }, [reading])
-  const ready = !!text.trim() || files.length > 0
+  const ready = !busy && (!!text.trim() || files.length > 0)
 
+  const stopOnEscape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return
+    e.preventDefault()
+    e.stopPropagation()
+    cancel()
+  }
   const putAway = () => {
-    if (!text.trim()) return
+    if (busy || !text.trim()) return
     if (!stash.add(text)) return toast(t("chat.composer.not.stashed"), "error")
     update("")
     forgetUndo(area.current)
     setCue({ key, back: false, left: stash.list.length + 1 })
   }
   const bringBack = (id: string) => {
+    if (busy) return
     const got = stash.find(id)
     if (!got) return
     if (text.trim() && !stash.swap(text)) return toast(t("chat.composer.not.stashed"), "error")
@@ -285,6 +321,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       )}
       <form
         ref={form}
+        aria-busy={busy}
         className={cx("composer", quoting && "is-replying", dropping && "is-dropping")}
         onSubmit={(e) => {
           e.preventDefault()
@@ -329,7 +366,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
         {(dropping || files.length > 0) && (
           <Suspense fallback={null}>
             {dropping && <DropHint anyFile={!!doc} />}
-            <AttachedFiles files={files} anyFile={!!doc} onRemove={(i) => setFiles((now) => now.filter((_, j) => j !== i))} />
+            <AttachedFiles files={files} locked={busy} anyFile={!!doc} onRemove={(i) => setFiles((now) => now.filter((_, j) => j !== i))} />
           </Suspense>
         )}
         {quoting && (
@@ -341,7 +378,14 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
                 : tr(excerpt ? "chat.composer.quoting" : "chat.composer.replying.to", { name: <b>{nickname(channel, quoting.to.from)}</b> })}{" "}
               <span className={excerpt ? "compose-reply-excerpt" : "dim"}>{excerpt ? `“${quoteLine.slice(0, 160)}${quoteLine.length > 160 ? "…" : ""}”` : quoteLine.slice(0, 160)}</span>
             </span>
-            <button type="button" className="compose-reply-x" aria-label={t("chat.composer.cancel.reply")} title={t("chat.composer.cancel.reply.esc")} onClick={() => replying?.set(null)}>
+            <button
+              type="button"
+              className="compose-reply-x"
+              disabled={busy}
+              aria-label={t("chat.composer.cancel.reply")}
+              title={t("chat.composer.cancel.reply.esc")}
+              onClick={() => replying?.set(null)}
+            >
               <Icon name="close" size={13} />
             </button>
           </div>
@@ -354,6 +398,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
             aria-label={t("chat.composer.add.image.gif")}
             title={t("chat.composer.add.image.gif")}
             aria-haspopup="menu"
+            disabled={busy}
             data-gif-toggle
             onClick={addMenu}
           >
@@ -378,6 +423,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
             data-undo={key}
             rows={1}
             value={text}
+            readOnly={busy}
             aria-label={t("chat.composer.message")}
             aria-autocomplete="list"
             aria-controls={list}
@@ -397,6 +443,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
                 else if (stash.list[0]) bringBack(stash.list[0].id)
                 return
               }
+              if (busy) return stopOnEscape(e)
               if (e.key === "ArrowUp" && !options && !text && !files.length && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
                 const last = lastOwn(channel.messages, where, inThread)
                 if (last) {

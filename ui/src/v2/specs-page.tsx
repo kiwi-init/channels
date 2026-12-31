@@ -20,7 +20,21 @@ import { SPEC_TEMPLATE, stageLine } from "~/specs/read"
 import { boardDecisions, boardNeeds, boardTasks, boardTitle } from "~/v2/board"
 import { BoardDecisions, BoardDone, BoardNeeds, BoardOpen } from "~/v2/board-lists"
 import { specGroupsOf } from "~/v2/parts"
-import { holdSpecAction, holdSpecBatch, judging, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
+import {
+  approving,
+  holdSpecAction,
+  holdSpecBatch,
+  judging,
+  specQuickKind,
+  undoSpecAction,
+  undoSpecBatch,
+  useNewSpecRequest,
+  useSpecHold,
+  useSpecHolds,
+  useSpecSaving,
+  useSpecPulse,
+  type SpecHoldKind,
+} from "~/v2/spec-holds"
 
 const HELD_WORDS: Record<SpecHoldKind, () => string> = {
   approve: () => t("v2.specs.held.approve"),
@@ -42,14 +56,15 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
   const go = useGo()
   const line = stageLine(channel, spec)
   const active = useSpecHold(channel.code, spec)
-  const quick = !active ? specQuickKind(spec) : null
+  const saving = useSpecSaving()
+  const quick = !active && !saving(channel.code, spec) ? specQuickKind(spec) : null
   const shown = previewSpec(spec, active?.meta.kind ?? null)
   const pop = useSpecPulse(active?.meta.kind ?? spec.stage)
   const removing = active?.meta.kind === "cancel" || active?.meta.kind === "delete"
   const runQuick = () => {
     if (!quick) return
     if (quick === "approve") {
-      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
+      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, approving(actions, channel.code, spec))
     } else {
       holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }
@@ -104,7 +119,8 @@ function batchLabel(specs: readonly Spec[]): string {
 function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
   const actions = useActions()
   const holds = useSpecHolds(channel.code)
-  const pending = specs.filter((s) => !holds.has(s.born) && specQuickKind(s) !== null)
+  const saving = useSpecSaving()
+  const pending = specs.filter((s) => !holds.has(s.born) && !saving(channel.code, s) && specQuickKind(s) !== null)
   const batches = specs.flatMap((s) => holds.get(s.born)?.meta.batch ?? [])
   const batch = batches.length ? Math.max(...batches) : null
   const inBatch = batch === null ? 0 : batches.filter((b) => b === batch).length
@@ -115,7 +131,7 @@ function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
         return kind === "approve"
           ? {
               meta: { kind: "approve" as const, code: channel.code, ask: s.ask, born: s.born, label: t("v2.specs.held.approve") },
-              commit: () => actions.approveSpec(channel.code, s.ask, s.v),
+              commit: approving(actions, channel.code, s),
             }
           : {
               meta: { kind: "accept" as const, code: channel.code, ask: s.ask, born: s.born, label: t("v2.specs.held.accept") },
