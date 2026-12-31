@@ -3,8 +3,6 @@ import { startOfDay } from "~/header-line"
 import { t } from "~/i18n/i18n"
 import type { Channel, Task } from "~/model"
 
-const WORKING_SHOWN = 5
-const DONE_SHOWN = 3
 const live = (channel: Pick<Channel, "tasks">): Task[] => channel.tasks.filter((t) => !t.archived && !t.cancelled)
 
 export function stageWords(task: Task): { text: string; red: boolean } {
@@ -31,28 +29,9 @@ export function stageWords(task: Task): { text: string; red: boolean } {
   }
 }
 
-const isWorking = (t: Task): boolean => t.status === "doing" || t.status === "review" || t.status === "waiting" || (t.status === "todo" && t.pr?.state === "open")
-
 const doneAt = (t: Task): number => t.pr?.mergedAt ?? t.updatedAt
 
-export interface Now {
-  next: string | null
-  working: Task[]
-  more: number
-  done: Task[]
-  doneCount: number
-}
-
-export function nowOf(channel: Pick<Channel, "tasks" | "next">, now = Date.now()): Now {
-  const tasks = live(channel)
-  const working = tasks.filter(isWorking).sort((a, b) => b.updatedAt - a.updatedAt)
+export function doneToday(channel: Pick<Channel, "tasks">, now = Date.now()): number {
   const since = startOfDay(now)
-  const done = tasks.filter((t) => t.status === "done" && doneAt(t) >= since).sort((a, b) => doneAt(b) - doneAt(a))
-  return {
-    next: channel.next ?? null,
-    working: working.slice(0, WORKING_SHOWN),
-    more: Math.max(0, working.length - WORKING_SHOWN),
-    done: done.slice(0, DONE_SHOWN),
-    doneCount: done.length,
-  }
+  return live(channel).filter((t) => t.status === "done" && doneAt(t) >= since).length
 }

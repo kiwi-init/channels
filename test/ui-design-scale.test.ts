@@ -55,7 +55,6 @@ describe("ui styles keep to the design scale", () => {
 describe("the top bar's controls float", () => {
   const tokens = readFileSync(join(STYLES, "tokens.css"), "utf8");
   const shell = readFileSync(join(STYLES, "shell.css"), "utf8");
-  const settings = readFileSync(join(STYLES, "settings.css"), "utf8");
   const chat = readFileSync(join(STYLES, "chat.css"), "utf8");
   const rule = (css: string, selector: string): string => {
     const at = css.indexOf(`\n${selector} {`);
@@ -73,17 +72,11 @@ describe("the top bar's controls float", () => {
     }
   });
 
-  test("the chrome is flat: Settings' back button and a panel's close carry no float", () => {
-    const controls: [string, string][] = [
-      [settings, ".set-back"],
-      [shell, ".panel-head > .icon-btn"],
-    ];
-    for (const [css, selector] of controls) {
-      const body = rule(css, selector);
-      expect(body).not.toBe("");
-      expect(body).not.toContain("var(--float)");
-      expect(body).not.toContain("var(--shadow-float)");
-    }
+  test("the chrome is flat: a panel's close carries no float", () => {
+    const body = rule(shell, ".panel-head > .icon-btn");
+    expect(body).not.toBe("");
+    expect(body).not.toContain("var(--float)");
+    expect(body).not.toContain("var(--shadow-float)");
   });
 
   test("the composer floats frosted: bg-3 at 68% over an 18px blur, with the float's shadow", () => {

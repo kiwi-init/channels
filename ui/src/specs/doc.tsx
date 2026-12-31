@@ -8,7 +8,6 @@ import { type Words, wordsPlain, wordsRaw, wrote } from "~/words"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import type { Channel, Spec } from "~/model"
-import { useAct } from "~/nav"
 import { nickname } from "~/names"
 import { carryBoxes, sameWords } from "~/specs/boxes"
 import { lineDiff, withoutBoxes } from "~/specs/read"
@@ -45,7 +44,7 @@ export function SpecDoc({
   spec: Spec
   editing: boolean
   onEditing: (on: boolean) => void
-  onSave?: ((text: string, from: string) => boolean) | undefined
+  onSave: (text: string, from: string) => boolean
   returned?: ReturnedEdit | undefined
 }) {
   const names = useNames(channel)
@@ -117,10 +116,9 @@ function Editor({
   channel: Channel
   spec: Spec
   onDone: () => void
-  onSave?: ((text: string, from: string) => boolean) | undefined
+  onSave: (text: string, from: string) => boolean
   returned?: ReturnedEdit | undefined
 }) {
-  const { actions } = useAct()
   const now = wordsRaw(spec.text)
   const [opened] = useState(now)
   const [text, setText] = useState(returned ? (carryBoxes(returned.base, now, returned.text) ?? returned.text) : now)
@@ -129,8 +127,7 @@ function Editor({
   const save = () => {
     if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) {
       const from = sameWords(opened, now) ? opened : now
-      if (onSave && !onSave(text, from)) return
-      if (!onSave) void actions.writeSpec(channel.code, { ask: spec.ask, born: spec.born, text: wrote(from) }, text)
+      if (!onSave(text, from)) return
     }
     onDone()
   }

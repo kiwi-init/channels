@@ -118,7 +118,7 @@ describe("a spec whose edit is held or on its way is decided on its page only", 
         board: count(<SpecsPage channel={channel} />),
         side: count(<SpecsSection channel={channel} />),
         card: count(<SpecNeedCard channel={channel} ask={ask} tactile />),
-        page: count(<SpecPage channel={channel} spec={specs[0]!} tactile />),
+        page: count(<SpecPage channel={channel} spec={specs[0]!} />),
       }
     }
     const all = { board: 3, side: 3, card: 1, page: 1 }
@@ -140,7 +140,7 @@ describe("a spec whose edit is held or on its way is decided on its page only", 
   })
 })
 
-describe("v2 tactile SpecPage", () => {
+describe("v2 SpecPage", () => {
   test("renders visible Edit button, full-row checklist with live counter and progress bar, and batched Undo", () => {
     const working = makeSpec(160, {
       stage: "working",
@@ -149,14 +149,14 @@ describe("v2 tactile SpecPage", () => {
     })
     const channel = channelOf([working])
 
-    const idle = wrap(channel, <SpecPage channel={channel} spec={working} tactile />)
+    const idle = wrap(channel, <SpecPage channel={channel} spec={working} />)
     expect(idle).toContain("v2-spec-edit-btn")
     expect(idle).toContain('class="v2-box-row"')
     expect(idle).toContain("1/2")
     expect(idle).toContain("v2-boxes-bar")
 
     toggleSpecBox("kiwi", working, 1, true, "Done when", async () => ({ kind: "landed" }))
-    const ticked = wrap(channel, <SpecPage channel={channel} spec={working} tactile />)
+    const ticked = wrap(channel, <SpecPage channel={channel} spec={working} />)
     expect(ticked).toContain("2/2")
     expect(ticked).toContain("v2-boxes-undo")
     expect(ticked).toContain("is-all-done")
@@ -166,7 +166,7 @@ describe("v2 tactile SpecPage", () => {
     const draft = makeSpec(150)
     const channel = channelOf([draft])
     const shows = () => {
-      const html = wrap(channel, <SpecPage channel={channel} spec={draft} tactile />)
+      const html = wrap(channel, <SpecPage channel={channel} spec={draft} />)
       return { mine: html.includes("My reason."), theirs: html.includes("Because it helps."), undo: html.includes("v2-spec-save-hold") }
     }
     const text = wordsRaw(draft.text)
@@ -191,12 +191,12 @@ describe("v2 tactile SpecPage", () => {
     })
     const channel = channelOf([changed])
 
-    const html = wrap(channel, <SpecPage channel={channel} spec={changed} tactile />)
+    const html = wrap(channel, <SpecPage channel={channel} spec={changed} />)
     expect(html).toContain("v2-spec-gate-diff")
     expect(html).toContain("Hide the changes")
 
     holdSpecAction({ kind: "approve", code: "kiwi", ask: 160, born: 161, label: "Approved" }, () => {})
-    const held = wrap(channel, <SpecPage channel={channel} spec={changed} tactile />)
+    const held = wrap(channel, <SpecPage channel={channel} spec={changed} />)
     expect(held).toContain("v2-spec-hold")
     expect(held).toContain("Approved")
     expect(held).toContain("Undo")
@@ -205,11 +205,11 @@ describe("v2 tactile SpecPage", () => {
   test("a held cancel or delete hides the gate, so Approve cannot ride on it", () => {
     const draft = makeSpec(150, { stage: "draft" })
     const channel = channelOf([draft])
-    expect(wrap(channel, <SpecPage channel={channel} spec={draft} tactile />)).toContain(">Approve</button>")
+    expect(wrap(channel, <SpecPage channel={channel} spec={draft} />)).toContain(">Approve</button>")
 
     for (const kind of ["cancel", "delete"] as const) {
       holdSpecAction({ kind, code: "kiwi", ask: 150, born: 151, label: kind }, () => {})
-      const held = wrap(channel, <SpecPage channel={channel} spec={draft} tactile />)
+      const held = wrap(channel, <SpecPage channel={channel} spec={draft} />)
       expect(held).not.toContain(">Approve</button>")
       expect(held).not.toContain("spec-gate")
       expect(held).toContain("v2-spec-top-hold")

@@ -904,7 +904,7 @@ A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`
 - **Popovers and menus** are filled with the ground, arrow included. No glass.
 
 **Motion.**
-- `--quick` and `--turn` ease out in 0.14s; fades take 0.2s (`--fade`).
+- `--quick` and `--turn` ease out in 0.14s; fades take 0.2s.
 - `--glide` is the spring (response 0.34, damping 0.82) as `linear()`, and
   `--settle` the spring (0.30, 0.86).
 - On a hot Mac (thermal state serious or critical, `data-power="low"`), a

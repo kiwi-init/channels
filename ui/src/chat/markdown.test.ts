@@ -296,6 +296,15 @@ describe("a UTC time in prose shows its local time (#2367)", () => {
   })
 })
 
+describe("a link to a page the app no longer has", () => {
+  test("an old message with one shows its words, not a link", async () => {
+    const html = await rendered("see [the plan](kiwi-page:spec:12) and [@ana](kiwi-mention:ana)")
+    expect(html).toContain("the plan")
+    expect(html).not.toContain("kiwi-page")
+    expect(html.match(/<a\b/g)?.length).toBe(1)
+  })
+})
+
 describe("a hand-written kiwi-utc link survives validation (#2367)", () => {
   test("a malformed instant loses its href and renders as plain text", async () => {
     const html = await rendered("[bad](kiwi-utc:garbage) and [ok](kiwi-utc:2030-01-16T01:15:00Z)")
