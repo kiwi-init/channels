@@ -91,6 +91,7 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
     var step: StepView? = nil
     var stepAnswer: StepAnswer? = nil
     var membersOnly: Bool? = nil
+    var line: String? = nil
 
     var id: Int { seq }
     var myReaction: String? { reactions.first { $0.mine }?.emoji }

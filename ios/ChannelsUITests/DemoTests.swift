@@ -111,19 +111,41 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testARefusedFirstLineSaysWhyAndCanBeTriedAgain() throws {
-        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES"])
+    func testARefusedLineIsKeptAndEveryTryIsTheSameLine() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        let refused = ["-noRoom", "YES", "-firstLineRefused", "YES", "-cardLog", log.path]
+        let app = try twoPeople(refused)
         let why = app.staticTexts["Ana's app is too old for direct messages like this and has to be updated first, so nothing was sent."]
         XCTAssertTrue(why.waitForExistence(timeout: 15), "the reason stands at the line")
         XCTAssertTrue(app.staticTexts["Not Delivered"].exists)
         add(shot(app, "two people refused"))
+        app.terminate()
 
-        app.buttons["Not delivered"].firstMatch.tap()
-        let again = app.buttons["Try Again"].firstMatch
+        let later = try twoPeople(refused + ["-openAgain", "YES"])
+        XCTAssertTrue(later.staticTexts["Tuesday is fine"].waitForExistence(timeout: 15), "the line is still there after the app was closed")
+        XCTAssertTrue(later.images["unsentPhoto"].firstMatch.exists, "with its picture")
+        XCTAssertEqual(try sends(log).count, 1, "nothing goes out by itself")
+        add(shot(later, "line kept"))
+        later.buttons["Not delivered"].firstMatch.tap()
+        let again = later.buttons["Try Again"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 5), "the line can be tried again")
         again.tap()
-        XCTAssertTrue(why.waitForNonExistence(timeout: 5), "the second try goes out")
-        XCTAssertTrue(app.staticTexts["Tuesday is fine"].exists, "the line is still there")
+        XCTAssertTrue(later.staticTexts["Not Delivered"].waitForNonExistence(timeout: 5), "the second try goes out")
+        let tries = try sends(log)
+        XCTAssertEqual(tries.map { $0["body"] as? String }, ["Tuesday is fine", "Tuesday is fine"])
+        XCTAssertEqual(tries.map { ($0["imgs"] as? [Any])?.count }, [1, 1], "both tries carry the picture")
+        let ids = tries.map { ($0["line"] as? [String: Any])?["id"] as? String }
+        XCTAssertNotNil(ids[0])
+        XCTAssertEqual(ids[0], ids[1], "both tries are the same line")
+        later.terminate()
+
+        let last = try twoPeople(refused + ["-openAgain", "YES"])
+        XCTAssertTrue(last.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15))
+        XCTAssertFalse(last.staticTexts["Tuesday is fine"].exists, "a line that went out isn't kept")
+    }
+
+    private func sends(_ log: URL) throws -> [[String: Any]] {
+        try String(contentsOf: log, encoding: .utf8).split(separator: "\n").compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     }
 
     @MainActor

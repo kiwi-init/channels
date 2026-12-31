@@ -3,10 +3,12 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-struct Attached: Identifiable {
+struct Attached: Identifiable, Equatable {
     let id = UUID()
     let image: UIImage
     let data: Data
+
+    static func == (a: Attached, b: Attached) -> Bool { a.id == b.id }
 }
 
 enum Shrink {
@@ -363,9 +365,10 @@ struct Dock: View {
     private func send() {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
-        if attached.isEmpty && answering == nil && sendingBack == nil {
-            model.post(spot, text, re: replyTo?.seq)
+        if answering == nil && sendingBack == nil {
+            model.post(spot, text, re: replyTo?.seq, attached: attached)
             clear(sent: text, spot)
+            attached = []
             replyTo = nil
             error = nil
             answered = nil
@@ -377,6 +380,7 @@ struct Dock: View {
             sendBack(sendingBack, sight.lift(sendingBack.card("dock", room).press))
             return
         }
+        guard let ask = asked else { return }
         sending = true
         error = nil
         answered = nil
@@ -385,25 +389,19 @@ struct Dock: View {
         let typed = draft
         let photos = attached
         let quoting = replyTo
-        let ask = asked
         let saidOpen = readByAll
-        let pictures = photos.enumerated().map { i, a in Outgoing(name: "photo-\(i + 1).jpg", mime: "image/jpeg", data: a.data.base64EncodedString()) }
         clear(sent: text, from)
         attached = []
         replyTo = nil
         Task {
-            var unsent = typed
             do {
-                if let ask {
-                    try await model.answer(from.code, seq: ask.seq, text: text, saidOpen: saidOpen)
-                    if answering?.seq == ask.seq { answering = nil }
-                    unsent = ""
-                }
-                if !pictures.isEmpty { try await model.send(from, unsent.isEmpty ? "" : text, re: quoting?.seq, pictures: pictures) }
+                try await model.answer(from.code, seq: ask.seq, text: text, saidOpen: saidOpen)
+                if answering?.seq == ask.seq { answering = nil }
+                if !photos.isEmpty { model.post(from, "", re: quoting?.seq, attached: photos) }
             } catch {
                 Trouble.note("send from the composer", error)
                 self.error = error.localizedDescription
-                putBack(Draft(text: unsent, attached: photos), quoting, from)
+                putBack(Draft(text: typed, attached: photos), quoting, from)
             }
             sending = false
         }

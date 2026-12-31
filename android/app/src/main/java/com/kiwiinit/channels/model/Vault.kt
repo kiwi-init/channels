@@ -16,8 +16,24 @@ import javax.crypto.spec.GCMParameterSpec
 
 class VaultException(why: String, cause: Throwable) : Exception(why, cause)
 
-class Vault(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "linked.bin"))
+fun seal(key: SecretKey, data: ByteArray): ByteArray {
+    val cipher = Cipher.getInstance(MODE)
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    return cipher.iv + cipher.doFinal(data)
+}
+
+fun unseal(key: SecretKey, sealed: ByteArray): ByteArray {
+    val cipher = Cipher.getInstance(MODE)
+    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG, sealed, 0, IV))
+    return cipher.doFinal(sealed, IV, sealed.size - IV)
+}
+
+private const val MODE = "AES/GCM/NoPadding"
+private const val IV = 12
+private const val TAG = 128
+
+class Vault(context: Context, name: String = "linked", private val alias: String = "channels.linked") {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "$name.bin"))
     private val backup = File(file.baseFile.path + ".bak")
 
     fun exists(): Boolean = file.baseFile.exists() || backup.exists()
@@ -27,9 +43,7 @@ class Vault(context: Context) {
         return try {
             val sealed = file.readFully()
             if (sealed.size <= IV) return null
-            val cipher = Cipher.getInstance(MODE)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG, sealed, 0, IV))
-            cipher.doFinal(sealed, IV, sealed.size - IV)
+            unseal(key(), sealed)
         } catch (e: GeneralSecurityException) {
             // A key the keystore lost (a restore to another phone, a wiped lock screen) can't open it: this phone links again.
             null
@@ -50,10 +64,7 @@ class Vault(context: Context) {
             throw VaultException("the disk refused it (${e.message ?: "no reason given"})", e)
         }
         try {
-            val cipher = Cipher.getInstance(MODE)
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            out.write(cipher.iv)
-            out.write(cipher.doFinal(data))
+            out.write(seal(key(), data))
             file.finishWrite(out)
         } catch (e: GeneralSecurityException) {
             // The keystore refused: the old file stays whole and the caller says so.
@@ -73,7 +84,7 @@ class Vault(context: Context) {
     fun wipe() {
         file.delete()
         try {
-            store().deleteEntry(ALIAS)
+            store().deleteEntry(alias)
         } catch (e: GeneralSecurityException) {
             // The file is gone already; a key left behind opens nothing.
         } catch (e: IOException) {
@@ -86,10 +97,10 @@ class Vault(context: Context) {
     private fun store(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
     private fun key(): SecretKey {
-        (store().getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (store().getKey(alias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -100,9 +111,5 @@ class Vault(context: Context) {
 
     private companion object {
         const val KEYSTORE = "AndroidKeyStore"
-        const val ALIAS = "channels.linked"
-        const val MODE = "AES/GCM/NoPadding"
-        const val IV = 12
-        const val TAG = 128
     }
 }

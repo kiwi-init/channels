@@ -206,6 +206,7 @@ export function roomView(r: RoomInput): RoomView {
     const place = state.placeOf.get(m.seq);
     return {
       seq: m.seq,
+      line: m.from === me ? m.id : null,
       from: m.from,
       at: m.rts ?? m.ts,
       kind: m.kind,

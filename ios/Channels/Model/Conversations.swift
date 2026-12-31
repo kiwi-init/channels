@@ -38,6 +38,7 @@ struct Pending: Identifiable, Equatable {
     let body: String
     let re: Int?
     let at: Date
+    var attached: [Attached] = []
     var seq: Int?
     var failed = false
     var why: String?
@@ -231,8 +232,9 @@ extension AppModel {
         return room.place == spot.place ? room : room.showing(spot.place, feeds[spot.id])
     }
 
-    func post(_ spot: Spot, _ body: String, re: Int?) {
-        let item = Pending(id: UUID(), body: body, re: re, at: .now)
+    func post(_ spot: Spot, _ body: String, re: Int?, attached: [Attached] = []) {
+        let item = Pending(id: UUID(), body: body, re: re, at: .now, attached: attached)
+        if !demo || demoSends { unsent.save(item, spot) }
         pending[spot.id, default: []].append(item)
         deliver(item, spot)
     }
@@ -245,6 +247,7 @@ extension AppModel {
     }
 
     func drop(_ item: Pending, _ spot: Spot) {
+        unsent.drop(item.id)
         pending[spot.id]?.removeAll { $0.id == item.id }
     }
 
@@ -255,7 +258,9 @@ extension AppModel {
         }
         Task {
             do {
-                guard let seq = try await send(spot, item.body, re: item.re) else {
+                let sent = try await send(spot, item)
+                unsent.drop(item.id)
+                guard let seq = sent else {
                     pending[spot.id]?.removeAll { $0.id == item.id }
                     return
                 }
@@ -264,10 +269,10 @@ extension AppModel {
                 settle(spot.code)
             } catch {
                 Trouble.note("send", error)
-                if let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) {
-                    pending[spot.id]?[at].failed = true
-                    if case EngineError.later = error { pending[spot.id]?[at].why = error.localizedDescription }
-                }
+                guard let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
+                pending[spot.id]?[at].failed = true
+                if case EngineError.later = error { pending[spot.id]?[at].why = error.localizedDescription }
+                if !item.attached.isEmpty { pending[spot.id]?[at].why = error.localizedDescription }
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }
@@ -277,8 +282,15 @@ extension AppModel {
         guard let room = rooms[code] else { return }
         for (id, list) in pending where id.hasPrefix("\(code)|") && !list.isEmpty {
             let key = String(id.dropFirst(code.count + 1))
-            let have = Set((key == room.sideKey ? room.side ?? [] : feeds[id]?.messages ?? []).map(\.seq))
-            let kept = list.filter { item in item.seq.map { !have.contains($0) } ?? true }
+            let shown = key == room.sideKey ? room.side ?? [] : feeds[id]?.messages ?? []
+            let have = Set(shown.map(\.seq))
+            let lines = Dictionary(shown.compactMap { m in m.line.map { ($0, m.seq) } }, uniquingKeysWith: { first, _ in first })
+            let kept = list.filter { item in
+                guard let seq = lines[item.id.uuidString] else { return item.seq.map { !have.contains($0) } ?? true }
+                unsent.drop(item.id)
+                sentAs[code, default: [:]][seq] = item.id
+                return false
+            }
             if kept.count != list.count { pending[id] = kept }
         }
     }

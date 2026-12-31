@@ -3,12 +3,6 @@ import Observation
 import SwiftUI
 import UIKit
 
-struct Outgoing: Sendable {
-    let name: String
-    let mime: String
-    let data: String
-}
-
 enum Phase: Equatable {
     case starting
     case unlinked
@@ -94,6 +88,8 @@ final class AppModel {
     var sentAs: [String: [Int: UUID]] = [:]
 
     @ObservationIgnored let engine = Engine()
+    @ObservationIgnored var unsent = Unsent()
+    @ObservationIgnored private var unsentRead = false
     @ObservationIgnored private var booted = false
     @ObservationIgnored private var shut = false
     @ObservationIgnored private var keeping: Data?
@@ -206,6 +202,10 @@ final class AppModel {
             phase = .broken(spoken("Channels can't read its sign-in: \(why.localizedDescription). Unlock this iPhone and it carries on."))
         case .found(let saved):
             shut = false
+            if !unsentRead {
+                unsentRead = true
+                pending = unsent.all()
+            }
             store(saved)
             await start(saved)
         }
@@ -486,11 +486,13 @@ final class AppModel {
     }
 
     @discardableResult
-    func send(_ spot: Spot, _ body: String, re: Int?, pictures: [Outgoing] = []) async throws -> Int? {
+    func send(_ spot: Spot, _ item: Pending) async throws -> Int? {
+        let pictures = item.attached.enumerated().map { i, a in ["name": "photo-\(i + 1).jpg", "mime": "image/jpeg", "data": a.data.base64EncodedString()] }
         var ask: [String: Any] = [
-            "op": "send", "code": spot.code, "place": spot.place, "body": body, "imgs": pictures.map { ["name": $0.name, "mime": $0.mime, "data": $0.data] },
+            "op": "send", "code": spot.code, "place": spot.place, "body": item.body, "imgs": pictures,
+            "line": ["id": item.id.uuidString, "at": (item.at.timeIntervalSince1970 * 1000).rounded()] as [String: Any],
         ]
-        ask["re"] = re ?? NSNull()
+        ask["re"] = item.re ?? NSNull()
         let data = try await engine.ask(ask)
         do {
             return try JSONDecoder().decode(Int.self, from: data)
@@ -751,6 +753,7 @@ final class AppModel {
         }
         Vault.wipe()
         Kept.wipe()
+        unsent.wipe()
         push.forget()
         live.stop()
         LiveOpen.wipe()

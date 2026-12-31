@@ -39,7 +39,7 @@ export type Ask =
   | { op: "enrollCheck" }
   | { op: "enrollFinish" }
   | { op: "enrollCancel" }
-  | { op: "send"; code: string; body: string; re: number | null; imgs: Picture[]; place?: string }
+  | { op: "send"; code: string; body: string; re: number | null; imgs: Picture[]; place?: string; line?: Line }
   | { op: "image"; code: string; seq: number; index: number }
   | { op: "answer"; code: string; seq: number; text: string; saidOpen: boolean }
   | { op: "answerStep"; code: string; seq: number; reply: StepReply }
@@ -112,8 +112,14 @@ interface QuoteView {
   words: string;
 }
 
+export interface Line {
+  id: string;
+  at: number;
+}
+
 export interface MessageView {
   seq: number;
+  line: string | null;
   from: string;
   at: number;
   kind: string;

@@ -27,7 +27,7 @@ import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
-import type { CardView, Connection, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
+import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
 const KEEP = 1_500;
@@ -39,6 +39,7 @@ const UNPROVEN_VERSION = 1;
 const CONFIRM_MS = 10_000;
 const PLACE_MS = 8_000;
 const PLACE_LOOK_MS = 100;
+const RELAY_KNOWS_MS = 50 * 60_000;
 
 const merged = (prev: readonly Message[], more: readonly Message[]): Message[] => {
   const seen = new Set(prev.map((p) => p.seq));
@@ -333,7 +334,13 @@ export class Room {
     this.flush();
   }
 
-  async send(body: string, re: number | null, imgs: readonly Picture[], at: string | null): Promise<number> {
+  async send(body: string, re: number | null, imgs: readonly Picture[], at: string | null, line?: Line): Promise<number> {
+    if (line) {
+      const landed = this.messages.find((m) => m.id === line.id && m.from === this.me);
+      if (landed) return landed.seq;
+      if (Date.now() - line.at > RELAY_KNOWS_MS && !this.complete()) throw new Error("this channel is still loading");
+    }
+    const same = line ? { id: line.id, cid: line.id } : {};
     const names = this.roster.filter((m) => m.active && !m.unverified).map((m) => m.name);
     const named = [...body.matchAll(/(^|\s)@([A-Za-z0-9_.-]+)/g)].map((x) => x[2]!).filter((n) => names.includes(n) && n !== this.me);
     const replyTo = re === null ? undefined : this.messages.find((m) => m.seq === re);
@@ -343,14 +350,14 @@ export class Room {
       if (!room) throw new Error("that room isn't open to you here any more");
       const to = named.length ? named : replyTo && replyTo.from !== this.me ? [replyTo.from] : undefined;
       const { words, ...link } = this.state && room.members ? this.inside(this.state, room.id, body, re) : { words: body, ...(re !== null ? { re: [re] } : {}) };
-      return this.sendWoken(words, { kind: "msg", room: room.id, ...(to ? { to } : {}), ...link, ...(imgs.length ? { imgs: [...imgs] } : {}) });
+      return this.sendWoken(words, { kind: "msg", room: room.id, ...(to ? { to } : {}), ...link, ...(imgs.length ? { imgs: [...imgs] } : {}), ...same });
     }
     const where = placeFromKey(key) ?? MAIN;
     if (where.kind === "dm") {
       if (!this.state) throw new Error("this channel is still loading");
       const root = rootOf(this.me, this.state.members);
       if (!where.with.includes(root)) throw new Error("this conversation is between two others: you can read along");
-      return this.direct(where.with[0] === root ? where.with[1] : where.with[0], body, re, imgs);
+      return this.direct(where.with[0] === root ? where.with[1] : where.with[0], body, re, imgs, same);
     }
     const to = named.length ? named : replyTo && replyTo.from !== this.me ? [replyTo.from] : undefined;
     return this.sendWoken(body, {
@@ -359,17 +366,18 @@ export class Room {
       ...(where.kind === "task" ? { task: where.task } : {}),
       ...(re !== null ? { re: [re] } : {}),
       ...(imgs.length ? { imgs: [...imgs] } : {}),
+      ...same,
     });
   }
 
-  private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[]): Promise<number> {
-    const pictures = imgs.length ? { imgs: [...imgs] } : {};
+  private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[], same: Pick<SendOptions, "id" | "cid"> = {}): Promise<number> {
+    const more = { ...(imgs.length ? { imgs: [...imgs] } : {}), ...same };
     if (this.roomShown(name) === undefined) await this.gather(name);
     this.flush();
     const room = this.roomShown(name) ?? (await this.madeFor(name));
-    if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...pictures });
+    if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...more });
     const { words, ...link } = this.inside(this.state, room, body, re);
-    return this.sendWoken(words, { kind: "msg", room, ...link, ...pictures });
+    return this.sendWoken(words, { kind: "msg", room, ...link, ...more });
   }
 
   private notYet(name: string, waits: keyof typeof WAITS = "soon", why?: string): LaterError {

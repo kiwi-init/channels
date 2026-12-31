@@ -411,7 +411,7 @@ class ReviewTest {
     }
 
     private fun open(spot: Spot, error: EngineException? = null) {
-        val model = sample(RuntimeEnvironment.getApplication(), if (error == null) null else ({ _ -> throw error }))
+        val model = sample(RuntimeEnvironment.getApplication(), calls = if (error == null) null else ({ _ -> throw error }))
         show { ConversationScreen(model, spot, back = {}) }
     }
 

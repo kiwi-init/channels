@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -95,7 +94,6 @@ import com.kiwiinit.channels.model.dmWith
 import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
-import com.kiwiinit.channels.model.Outgoing
 import com.kiwiinit.channels.model.Reason
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
@@ -227,9 +225,10 @@ fun Dock(
     fun send() {
         val text = typed.text.trim()
         if (!canSend) return
-        if (attached.isEmpty() && answering == null && sendingBack == null) {
-            model.post(spot, text, replyTo?.seq)
+        if (answering == null && sendingBack == null) {
+            model.post(spot, text, replyTo?.seq, attached)
             value = TextFieldValue("")
+            attached = emptyList()
             clearReply()
             error = null
             view.buzz(Buzz.Tap)
@@ -244,7 +243,7 @@ fun Dock(
         val saidOpen = readByAll
         val review = sendingBack
         val re = replyTo?.seq
-        val pictures = attached.mapIndexed { i, a -> Outgoing("photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}", a.mime, Base64.encodeToString(a.data, Base64.NO_WRAP)) }
+        val photos = attached
         scope.launch {
             try {
                 if (review != null) {
@@ -252,14 +251,11 @@ fun Dock(
                     sending = false
                     return@launch
                 }
-                var body = text
                 if (ask != null) {
                     model.answer(from.code, ask.seq, text, saidOpen)
                     clearAnswer()
-                    body = ""
+                    if (photos.isNotEmpty()) model.post(from, "", re, photos)
                 }
-                if (body.isEmpty() && current == from && value.text.trim() == text) value = TextFieldValue("")
-                if (pictures.isNotEmpty()) model.send(from, body, re, pictures)
                 if (current == from) {
                     if (value.text.trim() == text) value = TextFieldValue("")
                     attached = emptyList()

@@ -261,6 +261,41 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     }
   });
 
+  test("every try of a line has the same send id, and a line that arrived isn't sent again", async () => {
+    const { room, sent, views, hears, tells } = await phone({ head: 2 });
+    const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now() };
+    hears(older, made);
+    tells({ _tag: "Synced", head: 2 });
+    await wait(100);
+    for (let press = 0; press < 2; press++) await room.send("yes", null, [], "dm:ana~me", line);
+    await room.send("hi all", null, [], "main", line);
+    expect(sent.map(([, o]) => [o.id, o.cid])).toEqual([
+      [line.id, line.id],
+      [line.id, line.id],
+      [line.id, line.id],
+    ]);
+    hears(said(3, "me", "yes", { id: line.id, room: "dm000001" }), said(4, "ana", "good", { id: "their-own", room: "dm000001" }));
+    expect(await room.send("yes", null, [], "dm:ana~me", line)).toBe(3);
+    expect(sent.length).toBe(3);
+    room.open("dm:ana~me");
+    expect(views.at(-1)!.messages.map((m) => m.line)).toEqual([null, line.id, null]);
+    room.stop();
+  });
+
+  test("an old line waits until the channel is loaded, because the relay may have forgotten its send id", async () => {
+    const { room, sent, hears, tells } = await phone({ head: 2 });
+    const line = { id: "0b7e4f3a-6a55-4c0f-9a53-6f6f0a2f7c11", at: Date.now() - 2 * 3_600_000 };
+    hears(older);
+    await wait(100);
+    await expect(room.send("hi all", null, [], "main", line)).rejects.toThrow("still loading");
+    expect(sent).toEqual([]);
+    hears(said(2, "me", "hi all", { id: line.id }));
+    tells({ _tag: "Synced", head: 2 });
+    expect(await room.send("hi all", null, [], "main", line)).toBe(2);
+    expect(sent).toEqual([]);
+    room.stop();
+  });
+
   test("two rooms made at the same moment are one conversation: lines of both are shown, new ones go into the older room", async () => {
     const { room, asked, sent, views, hears, tells } = await phone({ head: 5 });
     const twin = said(3, "me", "", { kind: "event", ev: { op: "room.create", id: "dm000002", name: "", members, dm: true } });

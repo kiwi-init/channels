@@ -1,5 +1,6 @@
 #if DEBUG
-    import Foundation
+    import CryptoKit
+    import UIKit
 
     @MainActor
     enum TwoPeople {
@@ -41,12 +42,24 @@
             var tries = 0
             engine.standIn = { request in
                 guard request["op"] as? String == "send" else { throw EngineError.refused(Demo.refusal) }
+                MovingReview.note(request)
                 tries += 1
                 if tries == 1 { throw EngineError.later(LaterView(waits: "old", who: "Ana")) }
                 return Data("905".utf8)
             }
             model.demoSends = true
-            model.post(spot, "Tuesday is fine", re: nil)
+            model.unsent = Unsent(name: "unsent-sample") { SymmetricKey(data: Data(repeating: 7, count: 32)) }
+            if UserDefaults.standard.bool(forKey: "openAgain") {
+                tries = 1
+                model.pending = model.unsent.all()
+                return
+            }
+            model.unsent.wipe()
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { at in
+                UIColor.systemTeal.setFill()
+                at.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            }
+            model.post(spot, "Tuesday is fine", re: nil, attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())])
         }
     }
 #endif

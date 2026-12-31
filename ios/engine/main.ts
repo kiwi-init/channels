@@ -772,7 +772,7 @@ async function handle(ask: Ask): Promise<unknown> {
       await enrollCancel();
       return null;
     case "send":
-      return room(ask.code).send(ask.body, ask.re, ask.imgs ?? [], ask.place ?? null);
+      return room(ask.code).send(ask.body, ask.re, ask.imgs ?? [], ask.place ?? null, ask.line);
     case "image":
       return room(ask.code).image(ask.seq, ask.index);
     case "answer":

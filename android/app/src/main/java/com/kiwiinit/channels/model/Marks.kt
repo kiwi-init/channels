@@ -25,13 +25,28 @@ fun raisedMarks(code: String, keys: List<String>, merged: Map<String, Int>, seen
     return Raised(main, side)
 }
 
+private fun shownIn(id: String, key: String, sideKey: String?, side: List<MessageView>?, feeds: Map<String, Feed>): List<MessageView> =
+    if (key == sideKey) side.orEmpty() else feeds[id]?.messages.orEmpty()
+
+fun landedLines(code: String, sideKey: String?, side: List<MessageView>?, pending: Map<String, List<Pending>>, feeds: Map<String, Feed>): Map<Int, String> {
+    val out = mutableMapOf<Int, String>()
+    for ((id, list) in pending) {
+        if (!id.startsWith("$code|") || list.isEmpty()) continue
+        val waiting = list.map { it.id }.toSet()
+        for (m in shownIn(id, id.removePrefix("$code|"), sideKey, side, feeds)) if (m.line != null && m.line in waiting) out[m.seq] = m.line
+    }
+    return out
+}
+
 fun settledPending(code: String, sideKey: String?, side: List<MessageView>?, pending: Map<String, List<Pending>>, feeds: Map<String, Feed>): Map<String, List<Pending>> {
     val out = mutableMapOf<String, List<Pending>>()
     for ((id, list) in pending) {
         if (!id.startsWith("$code|") || list.isEmpty()) continue
         val key = id.removePrefix("$code|")
-        val have = (if (key == sideKey) side.orEmpty() else feeds[id]?.messages.orEmpty()).map { it.seq }.toSet()
-        val kept = list.filter { item -> item.seq?.let { it !in have } ?: true }
+        val shown = shownIn(id, key, sideKey, side, feeds)
+        val have = shown.map { it.seq }.toSet()
+        val lines = shown.mapNotNull { it.line }.toSet()
+        val kept = list.filter { item -> item.id !in lines && (item.seq?.let { it !in have } ?: true) }
         if (kept.size != list.size) out[id] = kept
     }
     return out

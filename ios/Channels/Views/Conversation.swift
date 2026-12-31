@@ -345,15 +345,30 @@ struct PendingBubble: View {
                 .accessibilityLabel("Not delivered")
             }
             VStack(alignment: .trailing, spacing: 3) {
-                Markdown(text: item.body, ink: Tone.onInk, link: Tone.onInk, code: Tone.onInk.opacity(0.18), underline: true)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Tone.bubbleMine)
-                            Tail().fill(Tone.bubbleMine)
+                if !item.attached.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(item.attached) { photo in
+                            Image(uiImage: photo.image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .accessibilityLabel("Photo")
+                                .accessibilityIdentifier("unsentPhoto")
                         }
                     }
+                }
+                if !item.body.isEmpty {
+                    Markdown(text: item.body, ink: Tone.onInk, link: Tone.onInk, code: Tone.onInk.opacity(0.18), underline: true)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Tone.bubbleMine)
+                                Tail().fill(Tone.bubbleMine)
+                            }
+                        }
+                }
                 if item.failed {
                     Text("Not Delivered").type(.stamp, .semibold).foregroundStyle(Tone.alert)
                     if let why = item.why {

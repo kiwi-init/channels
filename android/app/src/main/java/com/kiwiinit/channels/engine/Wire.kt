@@ -102,6 +102,7 @@ data class MessageView(
     val step: StepView? = null,
     val stepAnswer: StepAnswer? = null,
     val membersOnly: Boolean = false,
+    val line: String? = null,
 ) {
     val myReaction: String? get() = reactions.firstOrNull { it.mine }?.emoji
     val millis: Long get() = at.toLong()
