@@ -72,13 +72,11 @@ describe("ui-english flags a short lowercase phrase", () => {
     expect(found("const a = <code>kiwi doctor</code>")).toBe(0);
   });
 
-  test("the thumbnail worker and the typing trace are not shown, the rest of chat and kit is", () => {
+  test("the thumbnail worker is not shown, the rest of chat and kit is", () => {
     expect(skipped("chat/thumbs.ts")).toBe(true);
     expect(skipped("chat/thumb-shrink.ts")).toBe(true);
-    expect(skipped("kit/typing-record.ts")).toBe(true);
-    expect(skipped("kit/typing-trace.ts")).toBe(true);
     expect(skipped("chat/thumb-button.tsx")).toBe(false);
-    expect(skipped("kit/typing-hook.ts")).toBe(false);
+    expect(skipped("kit/menu-open.tsx")).toBe(false);
     expect(found('throw new Error("the canvas gave no png")')).toBe(1);
   });
 });

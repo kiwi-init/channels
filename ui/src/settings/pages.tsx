@@ -9,7 +9,6 @@ import { Suspense, useEffect, useState, type ReactNode } from "react"
 
 import { LANG_NAMES, LANGS, setLanguage, t, useLanguage, type LangPref } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { setDebugOptions, useDebugOptions } from "~/kit/debug"
 import { Details, failedToast, failure, type Failure } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
@@ -24,7 +23,7 @@ import { Themes } from "~/settings/themes"
 import { useLook } from "~/kit/look"
 import { uiVersion } from "~/settings/ui-version"
 import { updateFound } from "~/settings/update-check"
-import { UsageBar } from "~/usage/meter"
+import { UsageBar } from "~/usage/bar"
 import { askWhatsNew, setFeature, useOn } from "~/whatsnew/features"
 import { NOTES } from "~/whatsnew/list"
 import { TypesafeKeyField } from "~/whatsnew/typesafe-key"
@@ -395,7 +394,6 @@ function tracks(b: Partial<KiwiBridge> | null = bridge()): Tracks | null {
 function aboutPage(
   account: Account,
   a: Acts,
-  debug: boolean,
   relayFailed: Failure | null,
   check: Parameters<typeof versionRow>[2],
   on: readonly string[],
@@ -429,17 +427,6 @@ function aboutPage(
           "*"
         )
       : "",
-    toggle(
-      debug,
-      a.act(t("settings.sections.debug"), () => {
-        const was = debug
-        haptic("alignment")
-        setDebugOptions(!was)
-        changeUndoable(t("settings.sections.debug"), () => setDebugOptions(was))
-      }),
-      say("settings.sections.debug.hint"),
-      "*"
-    ),
     ...featureRows(a, on),
     fine(say("settings.sections.licenses")),
   ])
@@ -447,7 +434,6 @@ function aboutPage(
 
 export function AboutPage() {
   const { app } = useApp()
-  const debug = useDebugOptions()
   const on = useOn()
   const [result, setResult] = useState<UpdateCheck | null>(null)
   const [busy, setBusy] = useState(false)
@@ -481,7 +467,7 @@ export function AboutPage() {
       .finally(() => setBusy(false))
   }
   const a = acts()
-  const md = aboutPage(account, a, debug, relayFailed, { busy, result, run, install: actions.installUpdate }, on, { now: track, ask: setSwitching })
+  const md = aboutPage(account, a, relayFailed, { busy, result, run, install: actions.installUpdate }, on, { now: track, ask: setSwitching })
   return (
     <>
       <Sheet
