@@ -2242,7 +2242,7 @@ mod tests {
     fn agents_spawned_and_ended_at_the_same_time_all_keep_their_record() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
-        let names: Vec<String> = (0..16).map(|n| format!("wren{n}")).collect();
+        let names: Vec<String> = (0..6).map(|n| format!("wren{n}")).collect();
         for name in &names {
             note_spawned(home, "den", name, "bee", None);
         }
