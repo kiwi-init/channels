@@ -47,9 +47,6 @@ export const DEMO_PREFS: Prefs = {
   reduceMotion: false,
   reduceTransparency: false,
   muted: ["interlinked", "kiwi/releases"],
-  darkTheme: "channels-dark",
-  lightTheme: "channels-light",
-  customThemes: [],
 }
 
 export const DEMO_TILES: ChannelTile[] = [

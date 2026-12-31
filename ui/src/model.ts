@@ -824,31 +824,6 @@ export interface Device {
 
 export type Theme = "system" | "dark" | "light"
 
-export type Appearance = "dark" | "light"
-
-export interface ThemeBase {
-  background: string
-  text: string
-  accent: string
-  success?: string
-  warning?: string
-  danger?: string
-  info?: string
-  red?: string
-  yellow?: string
-  green?: string
-  cyan?: string
-  blue?: string
-  magenta?: string
-}
-
-export interface CustomTheme {
-  id: string
-  name: string
-  appearance: Appearance
-  base: ThemeBase
-}
-
 export interface Prefs {
   theme: Theme
   textSize: number
@@ -856,9 +831,6 @@ export interface Prefs {
   reduceMotion: boolean
   reduceTransparency: boolean
   muted: string[]
-  darkTheme: string
-  lightTheme: string
-  customThemes: CustomTheme[]
 }
 
 export interface Sign {
@@ -1042,8 +1014,6 @@ export interface Actions {
   enrollKeep(): void
   enrollCancel(): void
   closeChannel(code: string): Promise<Ended>
-  saveTheme(theme: CustomTheme): void
-  deleteTheme(id: string): void
   savePersonalities(list: Personality[]): void
   deletePersonality(id: string): void
   setHooks(harness: HookHarness, on: boolean): Promise<void>

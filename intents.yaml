@@ -680,14 +680,13 @@ intents:
   - id: pick-theme
     name: Pick Theme And Text Size
     status: active
-    sentence: A person picks a light, dark or OLED theme, accent and text size.
+    sentence: A person picks light, dark or the system's mode, a font and a text size.
     actor: user
     triggers:
       - Settings, Appearance
     code:
       - packages/app/src/theme.ts
-      - ui/src/settings/themes.tsx
-      - ui/src/styles/themes.css
+      - ui/src/settings/pages.tsx
       - ui/src/theme/
     confidence: high
     reviewed:

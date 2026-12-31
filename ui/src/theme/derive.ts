@@ -1,5 +1,6 @@
-import type { Appearance } from "../model"
 import { CHANNELS_DARK, CHANNELS_LIGHT } from "./channels"
+
+type Appearance = "dark" | "light"
 
 export const TOKENS = [
   "bg",
@@ -80,8 +81,6 @@ const LEVELS = {
   dark: { line: 0.06, line2: 0.09, line3: 0.13, wash: 0.045, wash2: 0.08, accent: 0.14, decide: 0.12, alert: 0.12 },
   light: { line: 0.06, line2: 0.09, line3: 0.13, wash: 0.035, wash2: 0.06, accent: 0.08, decide: 0.1, alert: 0.08 },
 } as const
-
-export const isHex = (c: string): boolean => /^#[0-9a-f]{6}$/i.test(c.trim())
 
 function rgb(c: string): Rgb {
   const s = c.trim()
