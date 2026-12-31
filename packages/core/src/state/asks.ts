@@ -18,10 +18,11 @@ export type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Wherea
 
 type Filing = Pick<ChannelStateDraft, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
-export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number, room: string | undefined): AskHead {
+export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string, at: number, room: string | undefined): AskHead {
   return {
     id: m.seq,
     by: m.from,
+    pk,
     words: String(m.body ?? "")
       .trim()
       .slice(0, ASK_WORDS_MAX),

@@ -148,23 +148,19 @@ const JUDGES: &str = "only the person who asked, the owner or a person who answe
 pub fn fold_spec(
     specs: &mut OMap<i64, Spec>,
     ask_heads: &OMap<i64, AskHead>,
-    members: &OMap<String, Member>,
     seq: i64,
     from: &str,
     ev: &SpecEvent,
     at: i64,
+    judge: bool,
     lead: bool,
 ) -> Option<String> {
     let ask = ev.ask();
-    let head = match ask_heads.get(&ask) {
-        Some(h) if ask < seq => h,
-        _ => {
-            return Some(format!(
-                "#{ask} isn't a person's message that a spec is written for"
-            ));
-        }
-    };
-    let judge = judges_spec(members, &head.by, from);
+    if ask >= seq || !ask_heads.contains_key(&ask) {
+        return Some(format!(
+            "#{ask} isn't a person's message that a spec is written for"
+        ));
+    }
     if let SpecEvent::Delete { .. } = ev {
         if !specs.contains_key(&ask) {
             return Some(format!("#{ask} has no spec to delete"));

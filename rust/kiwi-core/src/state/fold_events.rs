@@ -1129,12 +1129,13 @@ impl Cursor {
                 } else {
                     let (power, on) = power_change(ev.0);
                     self.powers
-                        .entry(key)
+                        .entry(key.clone())
                         .or_default()
                         .insert(power_name(power).to_owned(), on);
                     let t = self.members.get_mut(&who).unwrap();
                     let flag = if on { Some(true) } else { None };
                     match power {
+                        _ if t.pk != key => {}
                         Power::AddsAgents => t.adds_agents = flag,
                         Power::AnswersDecisions => t.answers_decisions = flag,
                         Power::ManagesAgents => t.manages_agents = flag,
@@ -1571,9 +1572,7 @@ impl Cursor {
                         expires: ttl.filter(|t| *t != 0).map(|t| at + t),
                     },
                 );
-                if key == lead_checkpoint_key(&m.from)
-                    && self.lead_now().as_deref() == Some(m.from.as_str())
-                {
+                if key == lead_checkpoint_key(&m.from) && self.is_lead_now(&self.members[&m.from]) {
                     self.checkpoint = Some(LeadCheckpoint {
                         text: value,
                         by: m.from.clone(),

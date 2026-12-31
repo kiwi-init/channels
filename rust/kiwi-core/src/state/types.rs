@@ -869,6 +869,8 @@ pub struct PastAssignment {
 pub struct AskHead {
     pub id: i64,
     pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk: Option<String>,
     pub words: String,
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

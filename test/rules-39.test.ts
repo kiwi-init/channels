@@ -15,9 +15,11 @@ interface Case {
   left?: Record<string, number>;
   joined?: Record<string, number>;
   personaBefore?: Record<string, { seq: number; persona: Roster[number]["persona"] | null }>;
+  decidedBefore?: Record<string, { seq: number; on: boolean }>;
   approved?: string;
   open?: number[];
   asked?: number[];
+  checks?: [seq: number, choice: string | null, by: string | null][];
   verdict?: SpecVerdict | null;
   boxes?: [string, boolean][];
   stands?: [seq: number, room: string, place: string, root: number][];
@@ -32,7 +34,13 @@ const rosterAt = (c: Case, seq: number): Roster =>
     .map((r) => {
       const left = c.left?.[r.pk];
       const before = c.personaBefore?.[r.pk];
-      return { ...r, active: left === undefined ? r.active : left > seq, ...(before && before.seq > seq ? { persona: before.persona ?? undefined } : {}) };
+      const decided = c.decidedBefore?.[r.pk];
+      return {
+        ...r,
+        active: left === undefined ? r.active : left > seq,
+        ...(before && before.seq > seq ? { persona: before.persona ?? undefined } : {}),
+        ...(decided && decided.seq > seq ? { answersDecisions: decided.on } : {}),
+      };
     });
 
 const refusedIn = (s: ChannelState) => [...s.rejected.keys()].sort((a, b) => a - b);
@@ -49,6 +57,7 @@ const checked = (c: Case, s: ChannelState) => {
   if (c.approved) expect(s.specs.get(1)?.approved?.by).toBe(c.approved);
   if (c.open) expect(s.openAsks.map((m) => m.seq)).toEqual(c.open);
   if (c.asked) expect(s.checkpointAsks.map((a) => a.seq)).toEqual(c.asked);
+  if (c.checks) expect([...s.checks.values()].map((x) => [x.seq, x.answer?.choice ?? null, x.answer?.by ?? null])).toEqual(c.checks);
   if (c.verdict !== undefined) expect(s.specs.get(1)?.result?.verdict ?? null).toBe(c.verdict);
   if (c.stands) expect(c.stands.map(([seq]) => [seq, s.roomOf.get(seq), s.placeOf.get(seq)?.kind, s.threadOf.get(seq)])).toEqual(c.stands);
   if (c.boxes) expect(doneWhen(s.specs.get(1)?.text ?? "").map((b): [string, boolean] => [b.text, b.done])).toEqual(c.boxes);

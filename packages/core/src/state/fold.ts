@@ -391,12 +391,13 @@ export function cursor(
   }
   const recordOf = new Map(roster.map((r) => [r.pk, r]));
   const held = (pk: string, power: Power): boolean => powers.get(pk)?.[power] ?? !!recordOf.get(pk)?.[power];
-  for (const member of members.values()) {
-    if (member.kind !== "human" || member.owner) continue;
+  const empower = (member: FoldMember, pk: string): void => {
+    if (member.kind !== "human" || member.owner) return;
     for (const power of POWERS)
-      if (held(member.pk, power)) member[power] = true;
+      if (held(pk, power)) member[power] = true;
       else delete member[power];
-  }
+  };
+  for (const member of members.values()) empower(member, member.pk);
   let duty: Duty | null = from?.duty ?? null;
   let checkpoint: LeadCheckpoint | null = from?.checkpoint ?? null;
   const dutyLeft = new Map<string, number>(from?.offDuty?.left);
@@ -477,7 +478,12 @@ export function cursor(
   }
   let hw = from?.hw ?? 0;
   const placesBefore = from?.placesBefore ?? [];
-  const answered = new Map<number, Set<string>>(from?.answered.map(([seq, by]) => [seq, new Set(by)]));
+  const askAt = new Map<number, Message>(from?.asks.map((a) => [a.seq, a]));
+  const counts = (ask: number, name: string): boolean => {
+    const asked = askAt.get(ask);
+    return !!asked && answersAsk(members, asked, name);
+  };
+  const answered = new Map<number, Set<string>>(from?.answered.map(([seq, by]) => [seq, new Set(from.leadKeys ? by : by.filter((name) => counts(seq, name)))]));
   const closedAsks = new Set<number>();
   const baseAsks = new Set(from?.asks.map((a) => a.seq));
   const askers = new Map([...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])));
@@ -558,7 +564,7 @@ export function cursor(
     trusted,
     leads,
     onDuty: () => duty !== null,
-    leadOnDuty: () => leadNow(),
+    isLeadNow: (member) => isLeadNow(member),
     checkpointed: (cp: LeadCheckpoint) => void (checkpoint = cp),
     dutyNote,
     closed: closedNote,
@@ -624,8 +630,7 @@ export function cursor(
       );
     const recorded = leadAsks.get(m.seq) ?? leadOwned.get(m.seq);
     if (recorded) return !recorded.answer;
-    const by = answered.get(m.seq);
-    return !by || ![...by].some((n) => answersAsk(who, m, n));
+    return !answered.get(m.seq)?.size;
   };
   const stillOpen = (m: Message): boolean => openAmong(members, m);
   const clockViewOf = (at: Pick<ClockView, "tasks" | "leases"> & { members: Map<string, FoldMember> }): ClockView => ({
@@ -650,12 +655,25 @@ export function cursor(
   const endDuty = (): void => {
     if (duty?.pk !== undefined && gone.has(duty.pk)) duty = null;
   };
-  if (duty && duty.pk === undefined) duty = { ...duty, pk: seatHere(duty.lead)?.pk };
+  if (duty && duty.pk === undefined) {
+    const holder = seatHere(duty.lead);
+    duty = holder || !seatsOf.has(duty.lead) ? { ...duty, pk: holder?.pk } : null;
+  }
   endDuty();
   const shownDuty = (): Duty | null => (duty?.pk !== undefined && recordOf.get(duty.pk)?.active ? duty : null);
   const leadSeats = seats.filter((r) => signed.has(r.name));
   const homeLead = (): string | null => leadSeats.find((r) => signedLeads(r) && seatHere(r.name) === r)?.name ?? (lead && !signed.has(lead) && seatHere(lead) ? lead : null);
   const leadNow = (): string | null => duty?.lead ?? homeLead();
+  const isLeadNow = (member: FoldMember): boolean => member.name === leadNow() && (duty ? leads(member) : !signed.has(member.name) || homeLeads(member));
+  const personAt = (pk: string): string | undefined => recordOf.get(pk)?.sponsor?.user;
+  const asked = (head: AskHead, member: FoldMember): boolean => {
+    if (head.pk === undefined) return sameAuthor(members.get(head.by), member);
+    return head.pk === stepKey || (personAt(head.pk) !== undefined && personAt(head.pk) === personAt(stepKey));
+  };
+  const judges = (ask: number, member: FoldMember): boolean => {
+    const head = askHeads.get(ask);
+    return !!head && isPerson(recordOf.get(stepKey) ?? member) && (member.owner || !!member.answersDecisions || asked(head, member));
+  };
   const shownLead = (home: string | null): string | null => shownDuty()?.lead ?? home;
   const dutySeq = (): number => duty?.since ?? 0;
   const ownerHere = (): string | undefined => [...members.values()].find((x) => x.owner && x.active)?.name;
@@ -696,6 +714,7 @@ export function cursor(
   const step = (m: Message): void => {
     if (m.seq <= after) return;
     stepped.push(m);
+    if (m.kind === "ask" || m.kind === "blocking") askAt.set(m.seq, m);
     if (Array.isArray(m.re)) for (const r of m.re) if (typeof r === "number" && r > m.seq) forward.add(r);
     passFloors(m.seq);
     passRoleFloors(m.seq);
@@ -725,6 +744,7 @@ export function cursor(
         return;
       }
       (member.ops ??= {})[m.pk!] = m.ops ?? 0;
+      empower(member, m.pk!);
       const first = sent.get(m.id) ?? (old.size ? old.get(idHash(m.id)) : undefined);
       if (first !== undefined && first !== m.seq) {
         trust.set(m.seq, "refused");
@@ -888,7 +908,7 @@ export function cursor(
           leadAsks.set(m.seq, { sentTo: onDuty, from: m.from, plain: !m.handoff && !m.step });
         else if (
           onDuty &&
-          m.from === onDuty &&
+          isLeadNow(member) &&
           !m.permission &&
           !m.check &&
           m.to?.length &&
@@ -914,7 +934,7 @@ export function cursor(
           said: inlineText(String(m.body ?? ""), DUTY_SAID_MAX),
           ...(lostRoom(m.seq) || lostRoom(r) ? {} : { room: roomOf.get(m.seq) ?? GENERAL_ROOM }),
         });
-        if (settles && handed && !handed.answer && answersLeadAsk(members, handed, leadNow(), m.from)) {
+        if (settles && handed && !handed.answer && answersLeadAsk(members, handed, isLeadNow(member) ? m.from : null, m.from)) {
           leadAsks.set(r, { ...handed, answer: { by: m.from, seq: m.seq } });
           dutyNote(said());
         }
@@ -925,7 +945,7 @@ export function cursor(
         }
         let set = answered.get(r);
         if (!set) answered.set(r, (set = new Set()));
-        if (!typedOnly(m, r)) set.add(m.from);
+        if (!typedOnly(m, r) && counts(r, m.from)) set.add(m.from);
         for (const id of holdsOf.get(r) ?? []) tickTask(tasks.get(id), m.seq, at);
         if (m.perm) {
           let replies = permReplies.get(r);
@@ -944,7 +964,7 @@ export function cursor(
         const root = parent === undefined ? m.seq : topOf(parent);
         threadOf.set(m.seq, root);
         noteSpecComment(specs, parent, root, m);
-        if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, at, roomOf.get(m.seq)));
+        if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, stepKey, at, roomOf.get(m.seq)));
         let people = threadPeople.get(root);
         if (!people) threadPeople.set(root, (people = new Set()));
         people.add(m.from);
@@ -1035,13 +1055,14 @@ export function cursor(
         const current = dutySeq();
         const onDuty = duty?.lead ?? home;
         const next = seatHere(ev.to);
+        const hands = isLeadNow(member);
         if (ev.from !== current) reject(`the lead on duty changed since you looked: hand over from the current assignment (${current ? `#${current}` : "the channel's own lead"})`);
-        else if (m.from !== onDuty && !member.owner && !trusted(m.pk ?? "", member)) reject("only the lead on duty, the owner or a person the owner trusts hands the lead over");
+        else if (!hands && !member.owner && !trusted(m.pk ?? "", member)) reject("only the lead on duty, the owner or a person the owner trusts hands the lead over");
         else if (ev.to !== home && !standbys.has(ev.to)) reject(`${ev.to} isn't an approved standby lead`);
         else if (!next) reject(`${ev.to} isn't here`);
         else if (ev.to === onDuty) reject(`${ev.to} is already the lead on duty`);
         else {
-          const handing = m.from === onDuty && (m.ops ?? 0) >= HANDOVER_CHECKPOINT_OPS;
+          const handing = hands && (m.ops ?? 0) >= HANDOVER_CHECKPOINT_OPS;
           const owed = handing ? handoverCheckpointRefusal(ev.checkpoint, tasks.values(), [...(from?.asks ?? []), ...stepped].filter(stillOpen)) : null;
           if (owed) reject(owed);
           else {
@@ -1069,7 +1090,7 @@ export function cursor(
       }
       if (ev.op === "spec.set" || ev.op === "spec.ready" || ev.op === "spec.unready" || ev.op === "spec.approve" || ev.op === "spec.result" || ev.op === "spec.delete") {
         const before = ev.op === "spec.set" ? specs.get(ev.ask)?.text : undefined;
-        const why = foldSpec(specs, askHeads, members, m, ev, at, leads(member));
+        const why = foldSpec(specs, askHeads, m, ev, at, judges(ev.ask, member), leads(member));
         const boxes = !why && ev.op === "spec.set" && before !== undefined ? newlyTicked(before, ev.text) : 0;
         if (boxes) dutyNote({ kind: "ticked", ask: ev.ask, boxes, seq: m.seq });
         if (why) reject(why);
@@ -1330,6 +1351,7 @@ export function cursor(
       const scopes = v.scopesByKey.get(member.pk) ?? [];
       member.scopes = v.own ? scopes : [...scopes];
       member.active = listed.get(member.name) === true && (member.owner || !gone.has(member.pk));
+      empower(member, member.pk);
     }
     const theLead = leadOf(v.members, leadSeats, v.lead, signed, gone);
     for (const m of v.members.values()) {

@@ -237,6 +237,7 @@ interface TaskWait {
 export interface AskHead {
   id: number;
   by: string;
+  pk?: string;
   words: string;
   at: number;
   room?: string;

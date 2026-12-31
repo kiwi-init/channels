@@ -50,19 +50,10 @@ export function judgesSpec(members: Frozen<ReadonlyMap<string, Member>>, head: P
 
 const JUDGES = "only the person who asked, the owner or a person who answers decisions approves a spec or judges what it delivered";
 
-export function foldSpec(
-  specs: Map<number, Spec>,
-  askHeads: ReadonlyMap<number, AskHead>,
-  members: ReadonlyMap<string, Member>,
-  m: Pick<Message, "seq" | "from">,
-  ev: SpecEvent,
-  at: number,
-  lead = false,
-): string | null {
+export function foldSpec(specs: Map<number, Spec>, askHeads: ReadonlyMap<number, AskHead>, m: Pick<Message, "seq" | "from">, ev: SpecEvent, at: number, judge: boolean, lead: boolean): string | null {
   const head = askHeads.get(ev.ask);
   if (!head || !(ev.ask < m.seq)) return `#${ev.ask} isn't a person's message that a spec is written for`;
   const spec = specs.get(ev.ask);
-  const judge = judgesSpec(members, head, m.from);
   if (ev.op === "spec.delete") {
     if (!spec) return `#${ev.ask} has no spec to delete`;
     if (!lead && !judge) return "only the lead, or a person who approves the spec, deletes it";

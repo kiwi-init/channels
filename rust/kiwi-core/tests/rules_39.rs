@@ -48,6 +48,10 @@ impl Case {
             if before["seq"].as_i64().is_some_and(|s| s > seq) {
                 r["persona"] = before["persona"].clone();
             }
+            let decided = &self.json["decidedBefore"][&pk];
+            if decided["seq"].as_i64().is_some_and(|s| s > seq) {
+                r["answersDecisions"] = decided["on"].clone();
+            }
         }
         serde_json::from_value(Value::Array(seats)).unwrap()
     }
@@ -78,6 +82,17 @@ impl Case {
         if self.json["asked"].is_array() {
             let asked: Vec<i64> = s.checkpoint_asks.iter().map(|a| a.seq).collect();
             assert_eq!(json!(asked), self.json["asked"], "{name}");
+        }
+        if self.json["checks"].is_array() {
+            let checks: Vec<Value> = s
+                .checks
+                .values()
+                .map(|c| {
+                    let a = c.answer.as_ref();
+                    json!([c.seq, a.map(|a| &a.choice), a.map(|a| &a.by)])
+                })
+                .collect();
+            assert_eq!(json!(checks), self.json["checks"], "{name}");
         }
         if self.json.get("verdict").is_some() {
             let result = s.specs[&1].result.as_ref();

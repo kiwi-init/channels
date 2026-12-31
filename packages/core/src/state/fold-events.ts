@@ -109,7 +109,7 @@ export interface FoldCtx {
   powers: Map<string, Partial<Record<Power, boolean>>>;
   leads: (member: FoldMember) => boolean;
   onDuty: () => boolean;
-  leadOnDuty: () => string | null;
+  isLeadNow: (member: FoldMember) => boolean;
   checkpointed: (cp: LeadCheckpoint) => void;
   dutyNote: (note: DutyNote) => void;
   closed: StepMark["closed"];
@@ -626,7 +626,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else {
         const { power, on } = powerChange(ev);
         c.powers.set(ev.pk, { ...c.powers.get(ev.pk), [power]: on });
-        members.set(ev.member, on ? { ...target, [power]: true } : omit(target, power));
+        if (target.pk === ev.pk) members.set(ev.member, on ? { ...target, [power]: true } : omit(target, power));
       }
       break;
     }
@@ -1064,7 +1064,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       }
       const ttl = ev.ttl === undefined ? undefined : Math.min(Math.max(Number(ev.ttl) || 0, 60), 30 * 24 * 3600) * 1000;
       facts.set(ev.key, { key: ev.key, value: ev.value, by: m.from, ts: at, seq: m.seq, ...(ttl ? { expires: at + ttl } : {}) });
-      if (ev.key === leadCheckpointKey(m.from) && c.leadOnDuty() === m.from) c.checkpointed({ text: ev.value, by: m.from, seq: m.seq, at });
+      if (ev.key === leadCheckpointKey(m.from) && c.isLeadNow(member)) c.checkpointed({ text: ev.value, by: m.from, seq: m.seq, at });
       break;
     }
 
