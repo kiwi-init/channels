@@ -1,7 +1,7 @@
 import type { ChannelState, Frozen, Task } from "./state/types.ts";
 import type { Message } from "./protocol.ts";
 import { clockOf } from "./clock.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { moverOf, moverText, type Mover } from "./mover.ts";
 import { statusOf, statusWord } from "./status.ts";
 import { taskId } from "./state/tasks.ts";

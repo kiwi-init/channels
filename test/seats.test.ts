@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProcessTree } from "../src/ancestry.ts";
 import { loadConfig, updateConfig, wipeChannel } from "../src/config.ts";
-import { freeAgentName } from "@kiwi/core/membership.ts";
+import { freeAgentName } from "@kiwi/core/names.ts";
 import { keyOf, newSeatToken, SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
 import { processStart } from "../src/pid.ts";
 import { unservedText } from "../src/hooks/taken.ts";

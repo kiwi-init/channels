@@ -1,5 +1,5 @@
 import type { Frozen } from "./types.ts";
-import { inlineText } from "../membership.ts";
+import { inlineText } from "../names.ts";
 import { GENERAL_ROOM, MAX_ROOM_NAME, type Message } from "../protocol.ts";
 import { sentHere } from "../room-rules.ts";
 import { specTitleOf } from "./specs.ts";

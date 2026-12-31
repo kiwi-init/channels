@@ -1,7 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { bareAt, memberNamed, readsAsHandle, type ChannelState } from "@kiwi/core/state.ts";
 
 const WORD = /(?<![\p{L}\p{N}\p{M}_/.@-])[\p{L}\p{N}_.-]+/gu;

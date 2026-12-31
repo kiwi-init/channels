@@ -4,15 +4,15 @@
 // and AES-GCM ciphertext. Everything meaningful (sender, recipients, body,
 // coordination events, signatures) lives inside the encrypted payload.
 
-import { type CheckArtifact, type CheckAsk } from "./checks.ts";
-import { type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
-import { type DeviceLink } from "./devices.ts";
-import { type SnapshotFacts } from "./task-snapshot.ts";
-import { type TaskPlace } from "./task-place.ts";
-import { type Persona } from "./personality.ts";
-import { type PermissionReply, type PermissionSettled, type PermissionShown } from "./permission.ts";
-import { type RoomMember, type RoomMeta } from "./room-rules.ts";
-import { type CheckpointDaily } from "./checkpoint-schedule.ts";
+import type { CheckArtifact, CheckAsk } from "./checks.ts";
+import type { StepEdit, StepLanded, StepSpec } from "./steps.ts";
+import type { DeviceLink } from "./devices.ts";
+import type { SnapshotFacts } from "./task-snapshot.ts";
+import type { TaskPlace } from "./task-place.ts";
+import type { Persona } from "./personality.ts";
+import type { PermissionReply, PermissionSettled, PermissionShown } from "./permission.ts";
+import type { RoomMember, RoomMeta } from "./room-rules.ts";
+import type { CheckpointDaily } from "./checkpoint-schedule.ts";
 
 export const POWERS = ["addsAgents", "answersDecisions", "managesAgents"] as const;
 export type Power = (typeof POWERS)[number];

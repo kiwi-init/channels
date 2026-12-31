@@ -5,7 +5,7 @@ import type { Frozen } from "./state/types.ts";
 // coordinator-only mode (an agent's chat with another agent) stays out of every part of it.
 
 import { cleanBody, describeEvent, proofLabel, reviewBody, roundTag } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { ignored, type IssueRef, type Message } from "./protocol.ts";
 import type { OldTaskState, TaskState } from "./protocol.ts";
 import { currentState, holdsWork, isPerson, issueOf, prKey, taskId, type ChannelState, type GithubPr, type Task } from "./state.ts";

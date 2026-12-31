@@ -7,7 +7,7 @@ import { openRows, packEnvelope, packRow, type CachedRow } from "@kiwi/core/cach
 import { seal, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { type Message } from "@kiwi/core/protocol.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { asSent } from "@kiwi/core/protocol-checks.ts";
 import { fold, rosterOf } from "@kiwi/core/state.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";

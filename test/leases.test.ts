@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { AgentLive, AgentSession, wants } from "../src/agent.ts";
 import { formatStatus, leaseLine, statusJson } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { type Event, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold, LEASE_WAIT_MS, nextExpiry, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { startRelay } from "../src/relay/bun.ts";

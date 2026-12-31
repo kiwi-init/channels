@@ -1,6 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { currentStep, stepText } from "./steps.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import type { Task } from "./state/types.ts";
 import { prChecks, prKey, rulesOf, type ChannelState, type GithubPr, type GithubState } from "./state.ts";
 
