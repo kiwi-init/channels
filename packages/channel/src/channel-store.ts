@@ -174,6 +174,7 @@ export class ChannelStore {
   private readonly back = signal<Message[]>([]);
   private readonly shown: ReadonlySignal<Message[]>;
   private readonly unread: Signal<number[]>;
+  private readonly failed: Set<number>;
   private readonly roster: Signal<Member[]>;
   private readonly rosterIn = signal(false);
   private readonly rosterDue: ReadonlySignal<boolean>;
@@ -253,6 +254,7 @@ export class ChannelStore {
       return back.length ? [...back, ...messages] : messages;
     });
     this.unread = signal(was?.unread ?? []);
+    this.failed = new Set(was?.failed);
     this.roster = signal(was?.roster ?? []);
     this.marks = signal(was?.marks ?? new Map());
     this.requests = signal(was?.requests ?? []);
@@ -563,6 +565,7 @@ export class ChannelStore {
         messages,
         reach: this.reach.value,
         unread: this.unread.value,
+        failed: [...this.failed],
         roster,
         requests: this.requests.value,
         marks: this.marks.value,
@@ -813,9 +816,11 @@ export class ChannelStore {
           beat ??= setInterval(here, APP_BEACON_MS);
           return;
         case "Message":
+          this.failed.delete(ev.message.seq);
           return enqueue(ev.message, ev.row);
         case "Unread":
           unopened.push(ev.seq);
+          if (ev.failed) this.failed.add(ev.seq);
           if (!pending.length) landUnopened();
           if (ev.row)
             void rememberRow(ch.roomId, ch.pk, ev.row).then(
@@ -871,7 +876,11 @@ export class ChannelStore {
       rotate: () => (ch.isOwner ? ch.rotateIfDue().catch((err: unknown) => (this.onGone(err), false)) : Promise.resolve(false)),
       cache: () =>
         reopenCached(ch.roomId, ch.pk, ch.reopenRows, REACH)
-          .then((opened) => (markOnce("kiwi:cache-open"), opened))
+          .then((cache) => {
+            markOnce("kiwi:cache-open");
+            for (const m of cache.opened) if ("unread" in m && m.failed) this.failed.add(m.seq);
+            return cache;
+          })
           .catch(() => null),
       plan: (opened, head) => planCached(ch.roomId, ch.pk, opened, head, REACH).catch(() => null),
       snapshot: () => ch.snapshot(),
@@ -981,11 +990,12 @@ export class ChannelStore {
   private trim(): void {
     if (!this.start.peek()) return;
     const messages = this.messages.peek();
-    const next = trimmed(messages, this.rosterForFold.peek(), Date.now(), this.roomsFloor.peek(), this.guardFloor.peek(), this.base.peek(), this.keep);
+    const next = trimmed(messages, this.rosterForFold.peek(), Date.now(), this.roomsFloor.peek(), this.guardFloor.peek(), this.base.peek(), this.keep, undefined, this.failed);
     if (!next) return;
     const lean = leanNow();
     if (!lean) return void leanLoaded().then(() => this.trim());
     const out = messages.filter((m) => m.seq <= next.n);
+    for (const seq of this.failed) if (seq <= next.n) this.failed.delete(seq);
     batch(() => {
       this.base.value = next;
       this.messages.value = messages.filter((m) => m.seq > next.n);

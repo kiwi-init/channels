@@ -110,26 +110,32 @@ test("a kept message whose reading fails stays unread and is read at a later loa
   const { envelopes } = await room(["bad"]);
   const row = await packEnvelope(KEY, ROOM, 0, envelopes[0]!);
   failing(always);
-  expect(await openRows([row], ROOM, { "0": KEY })).toEqual([{ seq: 1, unread: true }]);
-  expect(await reopenRows([row], ROOM, { "0": KEY }, 0)).toEqual({ opened: [{ seq: 1, unread: true }], rows: [] });
+  expect(await openRows([row], ROOM, { "0": KEY })).toEqual([{ seq: 1, unread: true, failed: true }]);
+  expect(await reopenRows([row], ROOM, { "0": KEY }, 0)).toEqual({ opened: [{ seq: 1, unread: true, failed: true }], rows: [] });
   spy?.mockRestore();
   expect(await openRows([row], ROOM, { "0": KEY })).toMatchObject([{ seq: 1, body: "bad\ufffd" }]);
 });
 
-test("a message sent on this connection whose reading fails is fetched once and arrives as unread", async () => {
+async function sending(onBad: (relay: { stop: () => void; start: () => void }) => void) {
   const dataDir = mkdtempSync(join(tmpdir(), "kiwi-failed-read-"));
-  const server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
+  let server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
+  const { origin, port } = server.url;
+  const relay = { stop: () => server.stop(true), start: () => void (server = startRelay({ port: Number(port), hostname: "127.0.0.1", dataDir })) };
   try {
     const me = await generateIdentity("human");
-    const { access } = await Channel.create(server.url.origin, me, { name: "human" });
-    const ch = new Channel(access, server.url.origin, me);
+    const { access } = await Channel.create(origin, me, { name: "human" });
+    const ch = new Channel(access, origin, me);
     const settle = ch.fx.settle;
-    const fetched: number[] = [];
-    const envelopes = ch.fx.envelopes;
-    ch.fx.settle = (m) => (m.body === "bad" ? Effect.die(new Error("could not settle")) : settle(m));
-    ch.fx.envelopes = (since, limit) => {
-      fetched.push(since);
-      return envelopes(since, limit);
+    let fetched = 0;
+    let tries = 0;
+    ch.fx.settle = (m) => {
+      if (m.body !== "bad") return settle(m);
+      if (!tries++) onBad(relay);
+      return Effect.die(new Error("could not settle"));
+    };
+    ch.fx.envelopes = () => {
+      fetched++;
+      return Effect.die(new Error("no connection"));
     };
     const seen: Live[] = [];
     const listening = eachLive(
@@ -139,20 +145,37 @@ test("a message sent on this connection whose reading fails is fetched once and 
     );
     const fiber = Effect.runFork(Effect.provideService(listening, Relay, fetchRelay));
     const until = async (done: () => boolean) => {
-      const end = Date.now() + 10_000;
+      const end = Date.now() + 15_000;
       while (!done() && Date.now() < end) await Bun.sleep(10);
     };
     await until(() => seen.some((e) => e._tag === "Ready"));
     const bad = await ch.send("bad");
+    await until(() => shown(seen).includes(`${bad} unread`));
+    await until(() => tries >= 3);
     const after = await ch.send("after");
     await until(() => shown(seen).includes(`${after} after`));
     await runAgent(Fiber.interrupt(fiber));
-    expect(shown(seen).slice(-2)).toEqual([`${bad} unread`, `${after} after`]);
-    expect(fetched).toEqual([bad - 1]);
     const unread = seen.find((e) => e._tag === "Unread");
-    expect(unread?._tag === "Unread" && unread.envelope.ct.length > 0).toBe(true);
+    return { access, bad, after, seen, fetched, envelope: unread?._tag === "Unread" ? unread.envelope : null };
   } finally {
-    server.stop(true);
+    relay.stop();
     rmSync(dataDir, { recursive: true, force: true });
   }
+}
+
+test("a message sent on this connection whose reading fails arrives as unread with what was sent, and nothing is asked of the relay", async () => {
+  const { access, bad, after, seen, fetched, envelope } = await sending(() => {});
+  expect(shown(seen).slice(-2)).toEqual([`${bad} unread`, `${after} after`]);
+  expect(fetched).toBe(0);
+  const row = await packEnvelope(access.keys["0"]!, access.roomId, 0, envelope!);
+  expect(await openRows([row], access.roomId, access.keys)).toMatchObject([{ seq: bad, body: "bad", sigOk: true }]);
+});
+
+test("a message sent on this connection arrives once when the connection drops while it is tried again", async () => {
+  const { bad, after, seen } = await sending((relay) => {
+    relay.stop();
+    setTimeout(relay.start, 100);
+  });
+  expect(shown(seen).slice(-2)).toEqual([`${bad} unread`, `${after} after`]);
+  expect(shown(seen).filter((line) => line.startsWith(`${bad} `))).toHaveLength(1);
 });

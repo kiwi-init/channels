@@ -170,6 +170,7 @@ export class Room {
   private covered = false;
   private synced = false;
   private readonly later = new Map<number, CachedRow | null>();
+  private readonly failed = new Set<number>();
   private readonly rows = new Map<number, CachedRow>();
   private sealed: { last: number; since: number; base: FoldBase | null; held: Held } | null = null;
   private title: string;
@@ -259,6 +260,7 @@ export class Room {
     this.messages = [];
     this.rows.clear();
     this.later.clear();
+    this.failed.clear();
     this.base = null;
     this.since = Math.max(0, head - WINDOW);
     this.last = this.since;
@@ -285,8 +287,13 @@ export class Room {
     this.rows.clear();
     for (const row of held.rows as CachedRow[]) this.rows.set(row.seq, row);
     this.later.clear();
-    for (const m of opened) if (m && "unread" in m && m.later) this.later.set(m.seq, this.rows.get(m.seq) ?? null);
-    const read = new Set(this.messages.map((m) => m.seq));
+    this.failed.clear();
+    for (const m of opened) {
+      if (!m || !("unread" in m)) continue;
+      if (m.failed) this.failed.add(m.seq);
+      else if (m.later) this.later.set(m.seq, this.rows.get(m.seq) ?? null);
+    }
+    const read = new Set([...this.messages.map((m) => m.seq), ...this.failed]);
     for (const seq of at.waits) if (!read.has(seq)) this.later.set(seq, this.rows.get(seq) ?? null);
     this.covered = at.covered;
     this.base = at.base;
@@ -301,10 +308,12 @@ export class Room {
     const { last, since, base } = this;
     if (this.sealed && this.sealed.last === last && this.sealed.since === since && this.sealed.base === base) return this.sealed.held;
     const over = this.messages.length > WINDOW;
-    const cut = over ? trimmed(this.messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base, WINDOW, 0) : base;
-    if (over && !cut) return null;
+    const failed = [...this.failed].filter((seq) => seq > (base?.n ?? 0));
+    const next = over ? trimmed(this.messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base, WINDOW, 0, failed) : null;
+    if (over && !next && !failed.length) return null;
+    const cut = next ?? base;
     const from = over ? (cut?.n ?? 0) : -1;
-    if (this.messages.some((m) => m.seq > from && !this.rows.has(m.seq))) return null;
+    if ([...this.messages.map((m) => m.seq), ...failed].some((seq) => seq > from && !this.rows.has(seq))) return null;
     const rows = [...this.rows.values()].filter((r) => r.seq > from && r.seq <= last).sort((a, b) => a.seq - b.seq);
     const resume = await this.keyring.keep(this.code, {
       v: RESUME_VERSION,
@@ -502,7 +511,13 @@ export class Room {
     const rows = [...this.later.values()].filter((r) => r !== null && r.seq > from);
     const opened = await this.keyring.openRows(this.code, rows).catch((): null[] => []);
     const now = opened.flatMap((m) => (m && !("unread" in m) ? [m] : []));
-    if (!now.length || this.closed) return;
+    if (this.closed) return;
+    for (const m of opened) {
+      if (!m || !("unread" in m) || !m.failed) continue;
+      this.later.delete(m.seq);
+      this.failed.add(m.seq);
+    }
+    if (!now.length) return;
     for (const m of now) this.later.delete(m.seq);
     this.messages = merged(this.messages, now);
     this.flush();
@@ -786,6 +801,7 @@ export class Room {
         if (ev.message.sigOk && ev.message.kind === "event" && ev.message.ev?.op === "devices") {
           for (const links of [ev.message.ev.links, ...(ev.message.ev.branches ?? [])]) this.hooks.devices(links);
         }
+        this.failed.delete(ev.message.seq);
         this.messages = merged(this.messages, [ev.message]);
         if (this.later.size) void this.openLater();
         this.took(ev.message.seq, ev.row);
@@ -793,7 +809,8 @@ export class Room {
         break;
       case "Unread":
         this.took(ev.seq, ev.row);
-        if (ev.later && ev.seq > (this.base?.n ?? 0)) this.later.set(ev.seq, ev.row);
+        if (ev.failed) this.failed.add(ev.seq);
+        else if (ev.later && ev.seq > (this.base?.n ?? 0)) this.later.set(ev.seq, ev.row);
         return;
       case "Synced":
         this.synced = true;
@@ -852,12 +869,12 @@ export class Room {
     const now = Date.now();
     const admitted = this.roster.filter((m) => !m.unverified);
     const roster = foldRoster(admitted);
-    const next = trimmed(this.messages, roster, now, this.rooms, this.guard, this.base, KEEP);
+    const next = trimmed(this.messages, roster, now, this.rooms, this.guard, this.base, KEEP, undefined, this.failed);
     if (next) {
       this.base = next;
       this.messages = this.messages.filter((m) => m.seq > next.n);
     }
-    const floor = this.messages.at(-WINDOW - 1)?.seq;
+    const floor = this.messages.at(-(this.failed.size ? 2 * WINDOW : WINDOW) - 1)?.seq;
     if (floor !== undefined) for (const seq of this.rows.keys()) if (seq <= floor) this.rows.delete(seq);
     this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
     this.settle(this.state);

@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from "bun:test";
 
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
-import { fold, type Roster } from "@kiwi/core/state.ts";
+import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 
 import { trimmed } from "./trim.ts";
 
@@ -15,6 +15,8 @@ async function post(from: string, body: string, ev?: Event): Promise<void> {
   const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: ev ? ("event" as const) : ("msg" as const), body, ...(ev ? { ev } : {}), ts: seq });
   log.push({ ...p, seq, rts: seq, sigOk: await verify(p) } as Message);
 }
+
+const without = (all: readonly Message[], gone: readonly number[]): Message[] => all.filter((m) => !gone.includes(m.seq));
 
 beforeAll(async () => {
   for (const n of ["jon", "bot"]) ids[n] = await generateIdentity(n);
@@ -48,4 +50,15 @@ test("a window keeps a quarter of itself as slack before it folds, and no slack 
   expect(trimmed(log.slice(0, 500), roster, 10_000, null, null, null, 400)).toBeNull();
   expect(trimmed(log.slice(0, 501), roster, 10_000, null, null, null, 400)?.n).toBe(101);
   expect(trimmed(log.slice(0, 60), roster, 10_000, null, null, null, 50, 0)?.n).toBe(10);
+});
+
+test("a message that failed to read stops the base before it, until twice the length has come after it", () => {
+  const trim = (length: number, failed: number[], base: FoldBase | null = null) => trimmed(without(log.slice(base?.n ?? 0, length), failed), roster, 10_000, null, null, base, 400, undefined, failed);
+  const first = trim(701, [200]);
+  expect(first?.n).toBe(199);
+  expect(trim(1_000, [200], first)).toBeNull();
+  expect(trim(1_001, [200], first)?.n).toBe(601);
+  expect(trim(1_002, [200, 500], first)?.n).toBe(499);
+  expect(trim(701, [1])).toBeNull();
+  expect(trim(701, [650])?.n).toBe(300);
 });

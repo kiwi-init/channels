@@ -546,20 +546,19 @@ export class ChannelLive {
               : null;
         }
         case "own": {
-          if (f.seq <= at.seq) return null;
-          at.seq = f.seq;
+          const { envelope } = f;
+          if (envelope.seq <= at.seq) return null;
           const got = yield* this.patiently(
             at,
             Effect.gen({ self: this }, function* () {
-              const own = ownMessage(f.payload, f.seq, f.ts);
+              const own = ownMessage(f.payload, envelope.seq, envelope.ts);
               const open = own && (yield* this.ch.fx.unseal(own));
               return open && (yield* this.ch.fx.settle(open));
             }),
           );
-          if (Exit.isSuccess(got)) return got.value && ({ _tag: "Message", message: got.value } satisfies Live);
-          const error = Cause.squash(got.cause);
-          const envelope = (yield* Effect.orDie(this.ch.fx.envelopes(f.seq - 1, 1))).messages.find((e) => e.seq === f.seq);
-          return envelope ? ({ _tag: "Unread", envelope, error } satisfies Live) : yield* Effect.die(error);
+          at.seq = envelope.seq;
+          if (Exit.isFailure(got)) return { _tag: "Unread", envelope, error: Cause.squash(got.cause) } satisfies Live;
+          return got.value && ({ _tag: "Message", message: got.value } satisfies Live);
         }
         case "eph":
           return presence ? yield* this.presenceIn(f, at.beacons) : null;
