@@ -7,7 +7,7 @@ use crate::personality::asks_people;
 use crate::room_rules::sent_here;
 use crate::serde_util::OMap;
 use crate::state::people::{answers_ask, is_person};
-use crate::state::places::{Whereabouts, place_key};
+use crate::state::places::{RoomThen, Whereabouts, place_key};
 use crate::state::specs::{commented_spec, talk_of};
 use crate::state::types::{AskHead, ChannelState, Place, Spec, Task};
 use crate::wire::{GENERAL_ROOM, Message, Step, ignored, is_decision_kind, well_formed_area};
@@ -89,6 +89,12 @@ impl<'a> AskLookup<'a> {
             return seq;
         }
         talk_of(self.specs, seq).unwrap_or(seq)
+    }
+
+    pub fn is_lost(&self, seq: i64) -> bool {
+        self.older
+            .and_then(|o| o.get(&seq))
+            .is_some_and(|then| then.room == RoomThen::Unknown)
     }
 
     pub fn holds(&self, seq: i64) -> bool {

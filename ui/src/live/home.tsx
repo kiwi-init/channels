@@ -6,6 +6,7 @@ import { loadMember, type StoredMember } from "@kiwi/channel/store.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { useSecrets } from "@kiwi/secrets/secrets.ts"
+import { withReply } from "~/chat/returned"
 import { homeOf } from "~/home"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
@@ -19,10 +20,11 @@ import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
 import { withReach } from "~/live/reach"
 import { publishHome, type Run } from "~/live/store"
-import { changeUnsent, newSendId, nextUnsentKey, openUnsent, returnUnsent, rowOf, unsentIn, withRow } from "~/live/unsent"
+import { changeUnsent, newSendId, nextUnsentKey, openUnsent, rowOf, unsentIn, withRow } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf } from "~/live/unsent-shelf"
 import { aimed } from "~/live/lead-turns"
+import { discardLine } from "~/live/back-to-box"
 import { Landing, sendReply, type LiveView } from "~/live/landing"
 import { overRelay, sendRow, type DmFrom } from "~/live/over-relay"
 import { useWakes } from "~/live/wakes"
@@ -113,14 +115,14 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const body = text.trim()
       const id = extras.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
-      const opts = withDmRoom(aimed(inDoc(dmFrom, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
+      const opts = withDmRoom(aimed(inDoc(dmFrom, where, withReply(extras, extras.held === undefined ? undefined : had)), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
       const row = rowOf(where, body, id, had?.key ?? nextUnsentKey(), opts)
       if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }
       return overRelay(member, row, {
         held: extras.held !== undefined,
         byItself: false,
-        blockBack: false,
+        line: { back: "writer" },
         send: (stillGoes) => {
           const { replyId, replyFrom } = opts
           if (replyId === undefined || replyFrom === undefined) return sendRow(dmFrom, owner, row, opts, plain, stillGoes)
@@ -139,13 +141,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
-  const discard = useCallback(
-    async (key: number): Promise<void> => {
-      const p = unsentIn(owner).find((x) => x.key === key)
-      if (p && (await returnUnsent(owner, p.id, p.failed ?? t("chat.message.not.sent"))) === "kept") throw new Error(t("live.unsent.not.removed"))
-    },
-    [owner]
-  )
+  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, { files: ch, state }), [member, ch, state])
 
   const takeBack = useCallback(async (): Promise<void> => {
     throw new Error(t("live.home.open.to.retry"))

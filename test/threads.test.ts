@@ -42,6 +42,12 @@ async function ok(home: string, ...args: string[]): Promise<string> {
   return out;
 }
 
+async function said(home: string, ...args: string[]): Promise<{ out: string; err: string; code: number }> {
+  const p = spawn(home, args);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { out, err, code };
+}
+
 async function fails(home: string, ...args: string[]): Promise<string> {
   const p = spawn(home, args);
   const err = await new Response(p.stderr).text();
@@ -135,6 +141,57 @@ describe("agents in threads", () => {
     expect(await ok(dev, "send", "--to", "@dev2", `${second} needs the new runner`)).toContain(`in ${second}'s thread, for dev2`);
     await ok(dev, "task", "start", second);
     expect(await ok(dev, "send", "both under way")).toContain(`you're doing ${task} and ${second}, so say which with --to T7`);
+  });
+
+  test("a direct message to a person says beside the answer that everyone in the channel can read it", async () => {
+    const owner = scratch("owner5");
+    const dev = scratch("dev8");
+    const dev2 = scratch("dev9");
+    const code = /join code: (\S+)/.exec(await ok(owner, "create", "th5", "--as", "lead"))![1]!;
+    await join_(owner, dev, code, "dev");
+    await join_(owner, dev2, code, "dev2");
+    const notice = "Everyone in the channel can read this.";
+    const times = (text: string) => text.split(notice).length - 1;
+    const seqOf = (out: string) => /#(\d+)/.exec(out)![1]!;
+    const own = seqOf(await ok(dev, "send", "--dm", "human", "a word with you"));
+    const theirs = seqOf(await ok(owner, "--as", "human", "send", "--dm", "dev", "one with you"));
+    for (const way of [
+      ["send", "--dm", "human", "there?"],
+      ["send", "--to", "@human", "there?"],
+      ["send", "--re", theirs, "yes"],
+      ["reply", theirs, "yes"],
+      ["reply", own, "and more"],
+      ["send", "--re", own, "--to", "human", "and more"],
+    ]) {
+      const { out, err, code } = await said(dev, ...way);
+      expect({ way, code, inOut: times(out), inErr: times(err) }).toEqual({ way, code: 0, inOut: 0, inErr: 1 });
+    }
+    const alone = await said(dev, "send", "--dm", "human", "--wait", "1s", "there?");
+    expect({ code: alone.code, inOut: times(alone.out), inErr: times(alone.err), late: alone.err.split("no answer to").length - 1 }).toEqual({ code: 2, inOut: 0, inErr: 1, late: 1 });
+
+    const waiting = said(dev, "send", "--dm", "human", "--wait", "30s", "--json", "still there?");
+    let asked: string | undefined;
+    for (let i = 0; i < 200 && !asked; i++) {
+      asked = /#(\d+)[^\n]*still there\?/.exec(await ok(owner, "--as", "human", "log", "-n", "5"))?.[1];
+      await Bun.sleep(50);
+    }
+    await ok(owner, "--as", "human", "reply", asked!, "yes, here");
+    const answered = await waiting;
+    expect({ code: answered.code, inErr: times(answered.err) }).toEqual({ code: 0, inErr: 1 });
+    expect([JSON.parse(answered.out)].flat()).toMatchObject([{ body: "yes, here" }]);
+
+    const general = seqOf(await ok(owner, "--as", "human", "send", "hello all"));
+    const between = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));
+    for (const way of [
+      ["send", "--main", "back to work"],
+      ["reply", general, "hello"],
+      ["send", "--re", general, "--to", "human", "hello you"],
+      ["send", "--dm", "dev2", "between us again"],
+      ["reply", between, "and again"],
+    ]) {
+      const { out, err, code } = await said(dev, ...way);
+      expect({ way, code, times: times(out + err) }).toEqual({ way, code: 0, times: 0 });
+    }
   });
 
   test("--dm NAME goes to the direct thread with that member, or nothing is sent (#3480)", async () => {

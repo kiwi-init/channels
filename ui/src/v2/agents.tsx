@@ -2,8 +2,6 @@ import "~/i18n/en/v2"
 import "~/i18n/en/shell-view"
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
-import { NO_AREA, type Score } from "@kiwi/core/outcomes.ts"
 import { prefFor, ROLE_NAMES, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
@@ -330,29 +328,4 @@ function SpawnTray({
       </button>
     </div>
   )
-}
-
-const pct = (n: number): number => Math.round(n * 100)
-
-const SCORE_MIN = 3
-
-export function scoreLine(scores: readonly Score[], harness: string): string {
-  return scores
-    .filter((s) => s.harness === harness && s.firstPass !== null && s.reviewed >= SCORE_MIN)
-    .sort((a, b) => b.reviewed - a.reviewed)
-    .slice(0, 3)
-    .map((s) => `${s.area === NO_AREA ? t("v2.rewire.area.other") : s.area} ${pct(s.firstPass ?? 0)}%`)
-    .join(" · ")
-}
-
-export function gateOf(needs: readonly string[], agents: readonly Pick<Person, "name" | "has">[]): { fit: string[]; missing: string[] } {
-  const fit = agents.filter((a) => fits({ tools: a.has ?? [] }, needs).ok).map((a) => a.name)
-  return { fit, missing: fit.length ? [] : missingAcross(needs, agents) }
-}
-
-function missingAcross(needs: readonly string[], agents: readonly Pick<Person, "has">[]): string[] {
-  return agents.reduce<string[]>((best, a) => {
-    const { missing } = fits({ tools: a.has ?? [] }, needs)
-    return missing.length < best.length ? missing : best
-  }, cleanNeeds(needs))
 }

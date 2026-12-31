@@ -12,6 +12,7 @@ const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slic
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const LINES = ["the first line, alpha", "the second line, beta", "the third line, gamma"];
 const LOST = "a line written with the relay away";
+const SAVED_MS = 4_000;
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-doc-hidden-"));
 mkdirSync(join(data, "relay"));
@@ -32,6 +33,7 @@ const check = (what: string, why: string | null): void => {
 const rows = (page: Page, text: string) => page.locator(".v2-main article.msg", { hasText: text });
 
 interface Blocks {
+  docs: number;
   hidden: number;
   hiddenWithChildren: number;
   shown: { text: string; children: number }[];
@@ -42,6 +44,7 @@ const blocksOf = (page: Page): Promise<Blocks> =>
     const all = [...document.querySelectorAll<HTMLElement>(".v2-main .thread-doc section.blk")];
     const hidden = all.filter((b) => b.classList.contains("is-hidden"));
     return {
+      docs: document.querySelectorAll(".v2-main .thread-doc").length,
       hidden: hidden.length,
       hiddenWithChildren: hidden.filter((b) => b.childElementCount > 0 && !b.classList.contains("is-empty")).length,
       shown: all.filter((b) => !b.classList.contains("is-hidden")).map((b) => ({ text: b.textContent ?? "", children: b.childElementCount })),
@@ -95,29 +98,41 @@ try {
   down = true;
   relay.kill();
   await new Promise((done) => relay.once("exit", done));
+  await rows(page, LINES[0]!).first().hover();
+  await rows(page, LINES[0]!).first().locator('button[aria-label="Reply"]').dispatchEvent("click");
   await say(page, LOST);
   const failed = rows(page, LOST).locator(".msg-failed");
   await failed.first().waitFor({ timeout: 90_000 });
   const whileFailed = await blocksOf(page);
-  check(
-    "the failed line is in the feed, so the doc leaves no block for it either",
-    whileFailed.hidden + whileFailed.shown.length === 0 ? null : `${whileFailed.hidden} hidden, ${whileFailed.shown.length} shown`,
-  );
+  check("the failed line is in the feed, so the doc leaves no block for it either", whileFailed.docs === 1 && whileFailed.hidden + whileFailed.shown.length === 0 ? null : JSON.stringify(whileFailed));
+  const replies = page.locator(".v2-main .compose-reply", { hasText: LINES[0]! });
+  check("the reply bar is gone once the line was sent", (await replies.count()) === 0 ? null : "it is still there");
   await failed.first().getByRole("button", { name: "Back to draft" }).click();
   await rows(page, LOST).first().waitFor({ state: "detached", timeout: 15000 });
   await page.waitForTimeout(1000);
   const back = await blocksOf(page);
-  const inDoc = back.shown.find((b) => b.text.includes(LOST));
-  const inBox = (await composer(page).inputValue()).includes(LOST);
-  console.log(`  the text came back ${inDoc ? `as a block in the doc with ${inDoc.children} parts` : inBox ? "into the composer" : "nowhere"}`);
-  check("Back to draft gives the text back, where it can be sent again", inDoc || inBox ? null : `shown blocks: ${JSON.stringify(back.shown.map((b) => b.text.slice(0, 40)))}`);
-  check("a block that shows again is a full block, not a bare one", !inDoc || inDoc.children > 0 ? null : "it has no parts");
-  const others = await blocksOf(page);
-  check(
-    "the lines sent before are still hidden and bare",
-    others.hidden >= LINES.length && others.hiddenWithChildren === 0 ? null : `${others.hidden} hidden, ${others.hiddenWithChildren} with elements`,
-  );
+  const inBox = await composer(page).inputValue();
+  check("Back to draft puts the text into the message box", inBox === LOST ? null : `the box holds ${JSON.stringify(inBox)}`);
+  check("the message box still answers the message the line answered", (await replies.count()) === 1 ? null : "it shows no reply");
+  check("the doc keeps no block, hidden or shown", back.docs === 1 && back.hidden + back.shown.length === 0 ? null : JSON.stringify(back));
   for (const line of LINES) check(`"${line}" still shows once in the feed`, (await rows(page, line).count()) === 1 ? null : `${await rows(page, line).count()} rows`);
+  await page.waitForTimeout(SAVED_MS);
+  await page.reload();
+  await composer(page).waitFor({ timeout: 30000 });
+  await replies.waitFor({ timeout: 15000 }).catch(() => {
+    // The check below says that it isn't there.
+  });
+  const kept = await composer(page).inputValue();
+  check("after a restart the words are still in the message box", kept === LOST ? null : `the box holds ${JSON.stringify(kept)}`);
+  const again = await rows(page, LOST).allInnerTexts();
+  check("after a restart the line is nowhere else", again.length === 0 ? null : `the feed shows ${JSON.stringify(again)}`);
+  check("after a restart it still answers the same message", (await replies.count()) === 1 ? null : "it shows no reply");
+  await page.locator(".v2-main .compose-reply button").first().click();
+  await replies.waitFor({ state: "detached", timeout: 5000 });
+  await page.reload();
+  await composer(page).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  check("a cancelled reply stays cancelled after a restart", (await replies.count()) === 0 && (await composer(page).inputValue()) === LOST ? null : "it is back, or the words are gone");
   check("the page never threw", threw.length ? threw.join("; ") : null);
 } finally {
   await browser.close();

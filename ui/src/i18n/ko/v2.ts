@@ -51,7 +51,6 @@ export default {
   "v2.agents.effort": "{role}의 추론 수준",
   "v2.agents.unlisted": "{value} (목록에 없음)",
   "v2.agents.model.free": "하네스가 부르는 모델 ID",
-  "v2.rewire.area.other": "기타 폴더",
   "v2.agents.model.word": "한 단어로 입력하세요(영문, 숫자, . _ : / @ + -, 예: gpt-5)",
   "v2.new.why.missing": "이 컴퓨터에 그 폴더가 없습니다.",
   "v2.new.why.denied": "Channels가 그 폴더에 쓸 수 없습니다. 내 폴더를 고르세요.",

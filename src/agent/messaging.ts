@@ -54,6 +54,7 @@ import {
   MAIN_LEAD_ONLY,
   mainChatReplyRefusal,
   ON_HOLD,
+  openDirect,
   ownerOf,
   placeIn,
   placeKey,
@@ -141,6 +142,7 @@ interface Sent {
 interface Placed extends Sent {
   to: string[] | undefined;
   general: boolean;
+  readBy: string | null;
 }
 
 export class SessionMessaging extends SessionListen {
@@ -440,7 +442,7 @@ export class SessionMessaging extends SessionListen {
         ),
       );
       const sent = yield* placed.pipe(Effect.tapError(() => (at && block ? this.unwrite(at, block.id) : Effect.void)));
-      const done: Placed = { ...sent, to: replying.to, general: goesToGeneral({ parent }) };
+      const done: Placed = { ...sent, to: replying.to, general: goesToGeneral({ parent }), readBy: openDirect(this.filed(state), this.me, { parent: { ...parent, re: [seq] } }) };
       return done;
     },
     oneLook,

@@ -51,7 +51,6 @@ export default {
   "v2.agents.effort": "Esforço para {role}",
   "v2.agents.unlisted": "{value} (fora da lista)",
   "v2.agents.model.free": "ID do modelo, como o harness o chama",
-  "v2.rewire.area.other": "outras pastas",
   "v2.agents.model.word": "Uma palavra: letras, dígitos e . _ : / @ + -, como gpt-5",
   "v2.new.why.missing": "Essa pasta não existe neste computador.",
   "v2.new.why.denied": "O Channels não consegue escrever nessa pasta. Escolha uma sua.",

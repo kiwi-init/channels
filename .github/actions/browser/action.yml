@@ -14,7 +14,8 @@ runs:
         echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
         echo "engines=chromium-headless-shell${{ inputs.webkit == 'true' && ' webkit' || '' }}" >> "$GITHUB_OUTPUT"
         echo "suffix=${{ inputs.webkit == 'true' && '-webkit' || '' }}" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - id: debs
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/browser-debs
         key: browser-debs-${{ runner.arch }}-${{ steps.image.outputs.key }}-${{ hashFiles('bun.lock') }}${{ steps.image.outputs.suffix }}
@@ -24,19 +25,29 @@ runs:
         debs="$RUNNER_TEMP/browser-debs"
         conf=/etc/apt/apt.conf.d/90browser-debs
         mkdir -p "$debs/partial"
-        echo "Dir::Cache::Archives \"$debs/\";" | sudo tee "$conf" > /dev/null
-        bunx playwright-core install-deps ${{ steps.image.outputs.engines }}
+        printf 'Dir::Cache::Archives "%s/";\nDPkg::Lock::Timeout "30";\n' "$debs" | sudo tee "$conf" > /dev/null
+        sudo env "PATH=$PATH" bash "$GITHUB_ACTION_PATH/tries.sh" 120 "The browser's system packages" bash "$GITHUB_ACTION_PATH/packages.sh" ${{ steps.image.outputs.engines }}
         sudo apt-get autoclean -qq
         sudo rm -rf "$conf" "$debs/partial" "$debs/lock"
         sudo chown -R "$(id -u):$(id -g)" "$debs"
+    - if: steps.debs.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/browser-debs
+        key: ${{ steps.debs.outputs.cache-primary-key }}
     - id: shell
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.os }}-${{ hashFiles('bun.lock') }}${{ steps.image.outputs.suffix }}
     - if: steps.shell.outputs.cache-hit != 'true'
       shell: bash
-      run: bunx playwright-core install --only-shell chromium
+      run: bash "$GITHUB_ACTION_PATH/tries.sh" 60 "Playwright's Chromium" bunx playwright-core install --only-shell chromium
     - if: steps.shell.outputs.cache-hit != 'true' && inputs.webkit == 'true'
       shell: bash
-      run: bunx playwright-core install webkit
+      run: bash "$GITHUB_ACTION_PATH/tries.sh" 60 "Playwright's WebKit" bunx playwright-core install webkit
+    - if: steps.shell.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.shell.outputs.cache-primary-key }}

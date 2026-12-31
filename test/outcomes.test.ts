@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Event, Kind, Message } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
-import { outcomesOf, scoresOf, scoresText } from "@kiwi/core/outcomes.ts";
+import { outcomesLine, outcomesOf, scoresOf, scoresText, type Score } from "@kiwi/core/outcomes.ts";
 import { usageOf } from "../src/headless/claude.ts";
 
 const ids: Record<string, Identity> = {};
@@ -106,5 +106,25 @@ describe("task outcomes for routing scores (T106)", () => {
     expect(usageOf(row)).toEqual({ cost: 0.0025, tokens: 27_087 });
     expect(usageOf({ type: "result", usage: { input_tokens: 10, output_tokens: 5 } })).toEqual({ tokens: 15 });
     expect(usageOf({ type: "result" })).toBeUndefined();
+  });
+});
+
+const score = (harness: string, area: string, firstPass: number | null, reviewed: number): Score => ({
+  harness,
+  area,
+  tasks: reviewed,
+  reviewed,
+  firstPass,
+  rounds: 1,
+  ms: 60_000,
+  cost: null,
+  tokens: null,
+});
+
+describe("kiwi task who gives outcomes as a reason", () => {
+  test("the task's areas list each harness's first-review rate, best first", () => {
+    const scores = [score("claude", "src/relay", 0.61, 18), score("codex", "src/relay", 0.82, 11), score("codex", "docs", 1, 2)];
+    expect(outcomesLine(scores, ["src/relay", "docs"])).toBe("by outcomes in src/relay: codex passes first review 82% (11 reviewed), claude passes first review 61% (18 reviewed)");
+    expect(outcomesLine(scores, ["docs"])).toBe("");
   });
 });

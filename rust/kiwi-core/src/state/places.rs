@@ -684,6 +684,41 @@ pub fn in_general(state: &ChannelState, seq: i64) -> bool {
         && state.room_of.get(&seq).map_or(GENERAL_ROOM, String::as_str) == GENERAL_ROOM
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Answered<'a> {
+    pub place: &'a Place,
+    pub room: Option<&'a str>,
+    pub re: &'a [i64],
+}
+
+pub fn open_direct(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    parent: Option<Answered>,
+    to: Option<&str>,
+) -> Option<&'static str> {
+    let mine = root_of(me, &state.members);
+    let place = match parent {
+        Some(at) => {
+            let elsewhere = match at.room {
+                Some(room) => room != GENERAL_ROOM,
+                None => at.re.iter().any(|re| look.is_lost(*re)),
+            };
+            (!elsewhere).then(|| at.place.clone())?
+        }
+        None => dm_place(&mine, &root_of(to?, &state.members)),
+    };
+    let Place::Dm { with } = place else {
+        return None;
+    };
+    with.iter()
+        .filter(|name| **name != mine)
+        .filter_map(|name| state.members.get(name))
+        .any(super::people::is_person)
+        .then_some("Everyone in the channel can read this.")
+}
+
 pub fn long_for_general(state: &ChannelState, me: &str, body: &str) -> Option<String> {
     if state
         .members

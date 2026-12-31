@@ -3,6 +3,7 @@ import { mentionsOf } from "../changes.ts";
 import { GENERAL_ROOM, ignored, type Message, type Trust } from "../protocol.ts";
 import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { rootOf } from "../room-rules.ts";
+import { isPerson } from "./people.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Spec, Task } from "./types.ts";
 
@@ -102,7 +103,8 @@ export function lookupIn<P extends Frozen<Place>>(recent: Recent<P>, older: () =
   const roomAt = (seq: number): string | undefined => recent.roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
   const topOf = (seq: number): number => recent.threadOf.get(seq) ?? older().get(seq)?.root ?? (holds(seq) ? undefined : talkOf(seq)) ?? seq;
   const holds = (seq: number): boolean => recent.placeOf.has(seq) || older().has(seq);
-  return { placeAt, roomAt, topOf, holds };
+  const isLost = (seq: number): boolean => older().get(seq)?.room === null;
+  return { placeAt, roomAt, topOf, holds, isLost };
 }
 
 export type Filed = Pick<ChannelState, "askHeads" | "members" | "rooms" | "specs" | "tasks" | "trust"> & {
@@ -111,6 +113,7 @@ export type Filed = Pick<ChannelState, "askHeads" | "members" | "rooms" | "specs
   threadOf: At<number>;
   isRecent: (seq: number) => boolean;
   holds: (seq: number) => boolean;
+  isLost: (seq: number) => boolean;
 };
 
 let opened: { saved: unknown; at: ReadonlyMap<number, Whereabouts> } | undefined;
@@ -121,11 +124,9 @@ const openedPlaces = (saved: unknown) => (): ReadonlyMap<number, Whereabouts> =>
 };
 
 export function surelyIn(state: Recent<Frozen<Place>> & { tasks: { has(id: number): boolean } }, saved: unknown, m: Pick<Message, "seq" | "kind" | "re" | "ev" | "room">): string | undefined {
-  const older = openedPlaces(saved);
-  const { roomAt, topOf, holds } = lookupIn(state, older);
+  const { roomAt, topOf, holds, isLost } = lookupIn(state, openedPlaces(saved));
   const room = roomAt(m.seq) ?? m.room;
   if (room !== undefined && room !== GENERAL_ROOM) return room;
-  const isLost = (seq: number): boolean => older().get(seq)?.room === null;
   if (isLost(m.seq)) return undefined;
   const parent = placeParent(m);
   if (parent === undefined || state.tasks.has(parent)) return GENERAL_ROOM;
@@ -136,9 +137,9 @@ export function surelyIn(state: Recent<Frozen<Place>> & { tasks: { has(id: numbe
 }
 
 export function filedIn(state: ChannelState, saved: unknown): Filed {
-  const { placeAt, roomAt, topOf, holds } = lookupIn(state, openedPlaces(saved));
+  const { placeAt, roomAt, topOf, holds, isLost } = lookupIn(state, openedPlaces(saved));
   const { askHeads, members, rooms, specs, tasks, trust } = state;
-  return { askHeads, members, rooms, specs, tasks, trust, placeOf: { get: placeAt }, roomOf: { get: roomAt }, threadOf: { get: topOf }, isRecent: (seq) => state.placeOf.has(seq), holds };
+  return { askHeads, members, rooms, specs, tasks, trust, placeOf: { get: placeAt }, roomOf: { get: roomAt }, threadOf: { get: topOf }, isRecent: (seq) => state.placeOf.has(seq), holds, isLost };
 }
 
 export const packPlaces = (at: ReadonlyMap<number, Whereabouts>): Authors => packAuthors(new Map([...at].map(([seq, where]) => [seq, keyOf(where)])));
@@ -328,6 +329,25 @@ const GENERAL_CHARS = 600;
 
 export function inGeneral(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number): boolean {
   return placeKey(state.placeOf.get(seq) ?? MAIN) === placeKey(MAIN) && (state.roomOf.get(seq) ?? GENERAL_ROOM) === GENERAL_ROOM;
+}
+
+interface Answered {
+  place: Frozen<Place>;
+  room?: string | undefined;
+  re: readonly number[];
+}
+
+export function openDirect(state: Pick<Filed, "members" | "isLost">, me: string, sent: { parent?: Answered | undefined; to?: string | undefined }): string | null {
+  const mine = rootOf(me, state.members);
+  const { parent, to } = sent;
+  const place = parent?.place ?? (to === undefined ? undefined : dmPlace(mine, rootOf(to, state.members)));
+  const elsewhere = parent !== undefined && (parent.room === undefined ? parent.re.some(state.isLost) : parent.room !== GENERAL_ROOM);
+  if (place?.kind !== "dm" || elsewhere) return null;
+  const toPerson = place.with.some((name) => {
+    const m = name === mine ? undefined : state.members.get(name);
+    return !!m && isPerson(m);
+  });
+  return toPerson ? "Everyone in the channel can read this." : null;
 }
 
 export function longForGeneral(state: Pick<ChannelState, "tasks" | "members">, me: string, body: string): string | null {

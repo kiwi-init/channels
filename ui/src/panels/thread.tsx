@@ -6,6 +6,7 @@ import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, ReadOnly, useNames, useTaskIds } from "~/chat/conversation"
 import { useStick } from "~/chat/stick"
 import { EditHere } from "~/chat/editing"
+import { useDrawnWhole } from "~/chat/drawn-whole"
 import { MessageRow } from "~/chat/message"
 import { threadReply } from "~/chat/quote"
 import { threadRoot } from "~/chat/thread-root"
@@ -90,6 +91,7 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
     }
     toBottom(false)
   }, [seq, focus, content, scroller, toBottom, unstick, waiting, keepKey, toRow])
+  useDrawnWhole(scroller, content, !waiting && !!root)
   useLayoutEffect(() => {
     const box = scroller.current
     const list = content.current

@@ -260,7 +260,7 @@ struct Intro: View {
         let member = room.member(person)
         let now: String? = member?.working == true ? (member?.doing.first.map { spoken("Working on \(taskLabel($0))") } ?? spoken("Working")) : nil
         let role = person == room.lead ? spoken("Lead of \(room.title)") : spoken("In \(room.title)")
-        return [role, now ?? (empty ? spoken("Everyone in the channel can read this") : nil)].compactMap { $0 }
+        return [role, now ?? (empty && member?.isPerson != true ? spoken("Everyone in the channel can read this") : nil)].compactMap { $0 }
     }
 }
 

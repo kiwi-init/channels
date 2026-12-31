@@ -13,7 +13,8 @@ import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts"
 import { messageSentTo } from "@kiwi/core/state/rooms.ts"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
-import { onGiveBack } from "~/chat/doc/give-back"
+import { onTakeOut } from "~/chat/doc/give-back"
+import { composerKey, drafts, replyBack, takeReturned } from "~/chat/drafts"
 import { Unsent } from "~/chat/unsent-line"
 import { OpenMember } from "~/live/channel"
 import { HomeMembers } from "~/live/home"
@@ -465,8 +466,9 @@ describe("an answer in a room for two stays in that room", () => {
   })
 
   test("a line sent again after Back to draft", async () => {
-    const drafts: string[] = []
-    const off = onGiveBack((id) => void drafts.push(id), "kiwi")
+    const box = composerKey("kiwi", toAna)
+    const taken: string[] = []
+    const off = onTakeOut((id) => void taken.push(id), "kiwi")
     const block = { th: "dm:ana", id: "b1" }
     await open("the open channel", at(log, { send: () => Promise.reject(new Error("offline")) }))
     await post(toAna, { replyTo: 1, block })
@@ -499,10 +501,11 @@ describe("an answer in a room for two stays in that room", () => {
     })
     await act(async () => pressed.unmount())
     off()
-    expect(drafts).toEqual(["b1"])
+    expect([taken, drafts.get(box), replyBack(box)]).toEqual([["b1"], "the plan", 1])
     expect(unsentIn(me)).toEqual([])
+    const back = takeReturned(box)
     await open("the open channel", at(log))
-    expect(await post(toAna, { replyTo: 1, block })).toBe(9)
+    expect(await post(toAna, { replyTo: back?.replyTo, id: back?.id, box: { key: box } })).toBe(9)
     inside(log)
   })
 
