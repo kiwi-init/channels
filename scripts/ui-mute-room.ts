@@ -40,6 +40,7 @@ try {
   expect((await listed.count()) === 0, "muting it on the Rooms page marks the card and takes its news out of the side panel");
   await card.getByRole("button", { name: "Unmute #launch-plan" }).click();
   await mark.waitFor({ state: "detached" });
+  await card.getByRole("button", { name: "Mute #launch-plan", exact: true }).waitFor();
   await page.waitForTimeout(150);
   expect((await listed.count()) === 1, "and unmuting brings both back");
 } finally {

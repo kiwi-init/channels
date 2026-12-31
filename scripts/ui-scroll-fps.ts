@@ -133,7 +133,7 @@ async function scroll(page: Page, phases: { dy: number; frames: number; rest?: n
   return page.evaluate(
     async ({ steps, jumpy, busy }) => {
       const w = window as unknown as { __long: number[] };
-      const feed = document.querySelector<HTMLElement>(".main .feed");
+      const feed = document.querySelector<HTMLElement>(".v2-main .feed");
       const list = feed?.querySelector(".feed-list");
       if (!feed || !list) throw new Error("no feed on screen");
       w.__long.length = 0;
@@ -278,12 +278,12 @@ async function scroll(page: Page, phases: { dy: number; frames: number; rest?: n
 }
 
 async function toLatest(page: Page): Promise<void> {
-  const jump = page.locator(".main .feed-jump");
+  const jump = page.locator(".v2-main .feed-jump");
   if (await jump.count()) await jump.first().click();
   await page.waitForFunction(
     () => {
-      const feed = document.querySelector<HTMLElement>(".main .feed");
-      if (!feed || document.querySelector(".main .feed-jump")) return false;
+      const feed = document.querySelector<HTMLElement>(".v2-main .feed");
+      if (!feed || document.querySelector(".v2-main .feed-jump")) return false;
       feed.scrollTo({ top: 1e9 });
       return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 2;
     },
@@ -332,11 +332,14 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SCALE, colorScheme: theme === "light" ? "light" : "dark" });
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e), { observers: false });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&theme=${theme}`);
-  await page.waitForFunction(() => document.querySelectorAll(".main .feed article").length > 0 && !document.querySelector(".main .feed .md-plain"), undefined, { timeout: 120_000, polling: "raf" });
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1&theme=${theme}`);
+  await page.waitForFunction(() => document.querySelectorAll(".v2-main .feed article").length > 0 && !document.querySelector(".v2-main .feed .md-plain"), undefined, {
+    timeout: 120_000,
+    polling: "raf",
+  });
   report.readyMs = Math.round(await page.evaluate(() => performance.now()));
-  report.rows = await page.evaluate(() => document.querySelectorAll(".main .feed [data-seq]").length);
-  report.nodes = await page.evaluate(() => document.querySelectorAll(".main .feed *").length);
+  report.rows = await page.evaluate(() => document.querySelectorAll(".v2-main .feed [data-seq]").length);
+  report.nodes = await page.evaluate(() => document.querySelectorAll(".v2-main .feed *").length);
   if (css) await page.addStyleTag({ path: resolve(css) });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(check ? 300 : 1500);
@@ -419,14 +422,14 @@ try {
   if (!check) {
     const sends: Frames[] = [];
     const sendsUp: Frames[] = [];
-    await page.locator(".main .composer textarea").first().click();
+    await page.locator(".v2-main .composer textarea").first().click();
     for (let i = 0; i < Math.max(TIMED, 1); i++) {
-      await page.evaluate(() => document.querySelector(".main .feed")?.scrollTo({ top: 1e9 }));
+      await page.evaluate(() => document.querySelector(".v2-main .feed")?.scrollTo({ top: 1e9 }));
       await page.waitForTimeout(200);
       await page.keyboard.type(`perf send ${i}`);
       sends.push(await watch(page, 1200, () => page.keyboard.press("ControlOrMeta+Enter")));
       await page.keyboard.type(`perf send up ${i}`);
-      await page.evaluate(() => document.querySelector(".main .feed")?.scrollBy({ top: -3000 }));
+      await page.evaluate(() => document.querySelector(".v2-main .feed")?.scrollBy({ top: -3000 }));
       await page.waitForTimeout(200);
       sendsUp.push(await watch(page, 1200, () => page.keyboard.press("ControlOrMeta+Enter")));
     }

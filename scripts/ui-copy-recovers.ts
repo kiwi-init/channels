@@ -30,7 +30,7 @@ async function open(shot: string, clipboard: "working" | "as-the-shot-says"): Pr
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   page.on("pageerror", (e) => fails.push(`${shot}: page threw: ${e.message}`));
   if (clipboard === "working") await page.addInitScript(WORKING_CLIPBOARD);
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
   await page.locator(".invite-box .icon-btn:not(:disabled)").first().waitFor();
   return page;
 }
