@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
-import { PING, type Message, type ServerFrame } from "../protocol.ts";
+import { PING, type Envelope, type Message, type ServerFrame } from "../protocol.ts";
 import { wellFormed } from "../protocol-checks.ts";
 import { RelayError, Unreachable, type ChannelGone, type Dropped } from "./errors.ts";
 import { received } from "./history.ts";
@@ -10,7 +10,7 @@ import type { OpenKind, PresenceFields } from "./live.ts";
 export type Incoming =
   | ServerFrame
   | { t: "pong" }
-  | { t: "own"; seq: number; ts: number; payload: unknown }
+  | { t: "own"; envelope: Envelope; payload: unknown }
   | { t: "open"; presence: (p: PresenceFields) => Effect.Effect<void>; mark: (seq: number) => boolean; probe: (ms: number) => Promise<Probe | null>; kind: OpenKind }
   | { t: "more"; ask: (since: number) => void };
 
@@ -25,7 +25,7 @@ export interface Wire {
 const ACK_WAIT_MS = 30_000;
 
 export function wireOn(ws: WebSocket, q: Inbox): Wire {
-  const waiting = new Map<string, { payload: object; settle: (r: Effect.Effect<number | null, Unreachable | RelayError>) => void }>();
+  const waiting = new Map<string, { sealed: Pick<Envelope, "e" | "iv" | "ct">; payload: object; settle: (r: Effect.Effect<number | null, Unreachable | RelayError>) => void }>();
   const unsure = (why: string) => Effect.fail(new Unreachable({ cause: new Error(`${why} before the relay confirmed the message; it may still have been sent`) }));
   return {
     send: (sealed, e, payload, cid, wake) =>
@@ -45,7 +45,7 @@ export function wireOn(ws: WebSocket, q: Inbox): Wire {
           clearTimeout(timer);
           resume(r);
         };
-        waiting.set(id, { payload, settle });
+        waiting.set(id, { sealed: { e, iv: sealed.iv, ct: sealed.ct }, payload, settle });
         return Effect.sync(() => {
           pending = false;
           clearTimeout(timer);
@@ -60,7 +60,7 @@ export function wireOn(ws: WebSocket, q: Inbox): Wire {
         w.settle(f.tag === "TooMany" ? Effect.fail(new RelayError(429, f.error, f.tag, f.retryAfter)) : Effect.succeed(null));
         return true;
       }
-      if (Number.isSafeInteger(f.seq) && Number.isFinite(f.ts)) Queue.offerUnsafe(q, { t: "own", seq: f.seq, ts: f.ts!, payload: w.payload });
+      if (Number.isSafeInteger(f.seq) && Number.isFinite(f.ts)) Queue.offerUnsafe(q, { t: "own", envelope: { seq: f.seq, ts: f.ts!, ...w.sealed }, payload: w.payload });
       w.settle(Effect.succeed(f.seq));
       return true;
     },

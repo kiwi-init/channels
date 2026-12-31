@@ -26,6 +26,7 @@ export interface Warm {
   messages: Message[];
   reach: Message[];
   unread: number[];
+  failed: number[];
   roster: Member[];
   requests: JoinRequest[];
   marks: Marks;

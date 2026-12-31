@@ -27,6 +27,7 @@ export interface Unread {
   seq: number;
   unread: true;
   later?: true;
+  failed?: true;
 }
 
 export async function packEnvelope(key: string, roomId: string, epoch: number, env: Envelope, sigOk?: boolean): Promise<CachedRow> {
@@ -68,7 +69,7 @@ async function openChecked(row: CachedRow, roomId: string, keys: Record<string, 
     if (!key) continue;
     const opened = (await open(key, roomId, row.iv, row.ct)) as { seq?: unknown; msg?: unknown; raw?: unknown; sealed?: unknown; ok?: unknown; rocc?: unknown } | null;
     if (!opened || opened.seq !== row.seq) continue;
-    if (wellFormedRaw(opened.raw)) return reopen(row.seq, opened.raw, opened.ok, roomId, keys);
+    if (wellFormedRaw(opened.raw)) return reopen(row.seq, opened.raw, opened.ok, roomId, keys).catch((): Opened => ({ m: { seq: row.seq, unread: true, failed: true } }));
     if (!opened.msg || typeof opened.msg !== "object") continue;
     const msg = { ...(opened.msg as Record<string, unknown>) };
     const room = sealedIn(opened.sealed) ? opened.sealed : sealedIn(msg.sealed) ? msg.sealed : null;
