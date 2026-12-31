@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { outcomesOf, scoresOf } from "@kiwi/core/outcomes.ts"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, isRasterMime, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
@@ -342,7 +341,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const mergedAt = useMemo(() => [...state.github.prs.values()].flatMap((p) => (p.state === "merged" ? [p.at] : [])), [state.github.prs])
 
   const checkpoints = useStable(useMemo(() => checkpointRoundOf(state), [state]))
-  const scores = useStable(useMemo(() => scoresOf(outcomesOf(state, shownWire)), [state, shownWire]))
   const trusted = !isOwner && fullyTrusted(state.members.get(me))
   const pendingStart = usePendingStart(code, state.lead, isOwner && rosterIn)
   const startingSince = isOwner ? pendingStart : undefined
@@ -379,7 +377,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(state.reviewReset ? { reviewReset: true as const } : {}),
       ...(state.tapToAnswer ? { tapToAnswer: true as const } : {}),
       ...(state.mainLeadOnly ? { mainLeadOnly: true as const } : {}),
-      ...(scores.length ? { scores } : {}),
       ...(state.checkpointDaily ? { checkpointDaily: state.checkpointDaily } : {}),
       ...(checkpoints ? { checkpoints } : {}),
       ...(state.landing && state.landing !== "none" ? { landing: state.landing } : {}),
@@ -440,7 +437,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       state.reviewReset,
       state.tapToAnswer,
       state.mainLeadOnly,
-      scores,
       state.checkpointDaily,
       checkpoints,
       state.landing,

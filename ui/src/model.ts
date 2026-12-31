@@ -2,7 +2,6 @@ import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { BoxMark } from "./specs/boxes.ts"
-import type { Score } from "@kiwi/core/outcomes.ts"
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit, KitState } from "@kiwi/core/kits.ts"
@@ -724,7 +723,6 @@ export interface Channel {
   reviewReset?: true
   tapToAnswer?: true
   mainLeadOnly?: true
-  scores?: readonly Score[]
   checkpointDaily?: Frozen<CheckpointDaily>
   checkpoints?: CheckpointRound
   landing?: string

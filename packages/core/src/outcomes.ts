@@ -2,7 +2,7 @@ import type { Message } from "./protocol.ts";
 import type { ChannelState, Frozen, Task } from "./state.ts";
 import { turnsOf } from "./turns.ts";
 
-export const NO_AREA = "other";
+const NO_AREA = "other";
 
 const CARD_HARNESS: Readonly<Record<string, string>> = { "claude-code": "claude", "kimi-code": "kimi", mimocode: "mimo", "grok-bot": "grokbot", antigravity: "agy", "minimax-code": "mcode" };
 

@@ -1,6 +1,8 @@
 import "~/i18n/en/live-later"
 import { bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
+import { linkOf } from "@kiwi/channel/channel-ops.ts"
+import { allMembers } from "@kiwi/channel/store.ts"
 import { t } from "~/i18n/i18n"
 import { Plain } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
@@ -97,7 +99,6 @@ export async function enrollCancel(): Promise<void> {
 export async function launchedFrom(ids: readonly string[]): Promise<LaunchedAgent[]> {
   const person = secrets().person?.pk
   if (!person) return []
-  const [{ allMembers }, { linkOf }] = await Promise.all([import("@kiwi/channel/store.ts"), import("@kiwi/channel/channel-ops.ts")])
   const rosters = await Promise.all(
     allMembers().map(async (m) => {
       const roster = await linkOf(m)

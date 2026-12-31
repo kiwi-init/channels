@@ -51,7 +51,6 @@ export default {
   "v2.agents.effort": "{role} の思考レベル",
   "v2.agents.unlisted": "{value}（一覧にない）",
   "v2.agents.model.free": "ハーネスでのモデル ID",
-  "v2.rewire.area.other": "その他のフォルダー",
   "v2.agents.model.word": "1 語で入力してください（英数字と . _ : / @ + -、例: gpt-5）",
   "v2.new.why.missing": "そのフォルダーはこのコンピューターにありません。",
   "v2.new.why.denied": "Channels はそのフォルダーに書き込めません。自分のフォルダーを選んでください。",

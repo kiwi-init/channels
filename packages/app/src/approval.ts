@@ -9,6 +9,8 @@ import { linkOf, watches } from "@kiwi/channel/channel-ops.ts";
 import { ownComputers, tendDelegates } from "./delegations";
 import { tendLists } from "./device-lists";
 import type { ListSet } from "@kiwi/core/devices.ts";
+import { cleanPersonalities } from "@kiwi/core/personalities.ts";
+import { PRESETS } from "@kiwi/core/presets.ts";
 import { bridge, secrets } from "@kiwi/secrets/secrets.ts";
 
 async function ownLists(): Promise<ListSet> {
@@ -27,7 +29,6 @@ async function tend(code: string, person: string | undefined): Promise<void> {
   const { lists } = await tendLists(code, await ownLists(), ch);
   if (!person) return;
   await tendDelegates(code, person, ownComputers(person, secrets().computers, lists.get(person)), ch).catch(() => null);
-  const [{ PRESETS }, { cleanPersonalities }] = await Promise.all([import("@kiwi/core/presets.ts"), import("@kiwi/core/personalities.ts")]);
   const personalities = [...PRESETS, ...cleanPersonalities(secrets().personalities)];
   const api = {
     autoApprove: (p: string) => ch.autoApprove(p, personalities, null, lists),

@@ -51,7 +51,6 @@ export default {
   "v2.agents.effort": "{role} 的推理强度",
   "v2.agents.unlisted": "{value}（不在列表中）",
   "v2.agents.model.free": "模型 ID，按其 harness 的叫法",
-  "v2.rewire.area.other": "其他文件夹",
   "v2.agents.model.word": "一个词：字母、数字和 . _ : / @ + -，例如 gpt-5",
   "v2.new.why.missing": "这台电脑上没有那个文件夹。",
   "v2.new.why.denied": "Channels 无法写入那个文件夹。请选一个你自己的文件夹。",
