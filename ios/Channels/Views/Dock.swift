@@ -62,6 +62,12 @@ enum Shrink {
     }
 }
 
+private struct Picking {
+    let spot: Spot
+    let seq: Int?
+    let row: UUID?
+}
+
 struct Dock: View {
     let room: RoomView
     let spot: Spot
@@ -75,6 +81,8 @@ struct Dock: View {
     @State private var answered: String?
     @State private var picked: [PhotosPickerItem] = []
     @State private var choosing = false
+    @State private var picking: Picking?
+    @State private var opened: Spot?
     @State private var attached: [Attached] = []
     @State private var sent: (text: String, at: Date, rest: String)?
     @State private var sight = Sight()
@@ -95,23 +103,24 @@ struct Dock: View {
     }
     private var refused: Pending? { given.flatMap { $0.failed ? $0 : nil } }
     private var waiting: Pending? { model.refused(spot).first { $0.id != given?.id } }
-    private var busy: Bool { sending || given?.failed == false }
+    private var locked: Bool { given?.failed == false }
+    private var busy: Bool { sending || locked }
     private var words: String {
-        get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? refused?.body ?? draft }
+        get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? given?.body ?? draft }
         nonmutating set {
             if let sendingBack {
                 model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code)
-            } else if let refused {
-                model.rewrite(refused, spot) { $0.body = newValue }
+            } else if let given {
+                model.rewrite(given, spot) { $0.body = newValue }
             } else {
                 draft = newValue
             }
         }
     }
     private var photos: [Attached] {
-        get { refused?.attached ?? attached }
+        get { given?.attached ?? attached }
         nonmutating set {
-            if let refused { model.rewrite(refused, spot) { $0.attached = newValue } } else { attached = newValue }
+            if let given { model.rewrite(given, spot) { $0.attached = newValue } } else { attached = newValue }
         }
     }
     private var typed: Binding<String> {
@@ -128,7 +137,7 @@ struct Dock: View {
     private var canSend: Bool { !busy && !loading && room.connection == .live && (hasText || (!deciding && !photos.isEmpty)) }
 
     private var mention: String? {
-        guard let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
+        guard !locked, let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
         return String(token.dropFirst()).lowercased()
     }
 
@@ -179,6 +188,7 @@ struct Dock: View {
         .onAppear { restore(spot) }
         .covering(choosing)
         .onDisappear {
+            opened = nil
             model.keep(Draft(text: draft, attached: attached), spot.code, spot.place)
             model.saveRefused(spot)
         }
@@ -202,17 +212,19 @@ struct Dock: View {
             if !back.isEmpty && sent.text.contains(back) { draft = sent.rest }
         }
         .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
+            guard !items.isEmpty, let picking else { return }
             model.stay()
             picked = []
-            Task { await load(items) }
+            Task { await load(items.map { item in { try await item.loadTransferable(type: Data.self) } }, picking) }
         }
     }
 
     private var plus: some View {
         Button {
             model.stay()
-            choosing = true
+            let from = Picking(spot: spot, seq: answering?.seq, row: given?.id)
+            picking = from
+            if let gallery = model.gallery { Task { await load([gallery], from) } } else { choosing = true }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 19, weight: .medium))
@@ -221,6 +233,7 @@ struct Dock: View {
                 .glassCircle()
         }
         .buttonStyle(.plain)
+        .disabled(locked)
         .accessibilityLabel("Add photos")
     }
 
@@ -233,6 +246,7 @@ struct Dock: View {
                     .foregroundStyle(Tone.ink)
                     .lineLimit(1...6)
                     .focused(typing)
+                    .disabled(locked)
                     .accessibilityIdentifier("composer")
                     .padding(.leading, 15)
                     .padding(.vertical, 11)
@@ -307,19 +321,21 @@ struct Dock: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .accessibilityIdentifier("attached")
                         .overlay(alignment: .topTrailing) {
-                            Button {
-                                photos.removeAll { $0.id == a.id }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 18))
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .black.opacity(0.55))
-                                    .padding(3)
-                                    .frame(width: 44, height: 44, alignment: .topTrailing)
-                                    .contentShape(Rectangle())
+                            if !locked {
+                                Button {
+                                    photos.removeAll { $0.id == a.id }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18))
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.55))
+                                        .padding(3)
+                                        .frame(width: 44, height: 44, alignment: .topTrailing)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Remove")
                         }
                 }
             }
@@ -364,6 +380,7 @@ struct Dock: View {
         let kept = model.draft(key.code, key.place)
         draft = kept.text
         attached = kept.attached
+        opened = key
     }
 
     private func another(_ ask: AskView) -> some View {
@@ -391,21 +408,27 @@ struct Dock: View {
         Haptic.tap()
     }
 
-    private func load(_ items: [PhotosPickerItem]) async {
+    private func land(_ photo: Attached, _ from: Picking) {
+        if let seq = from.seq, model.add(photo, seq: seq, row: from.row, from.spot) { return }
+        guard opened == from.spot, from.seq == nil || (from.row == nil && from.seq == answering?.seq) else { return }
+        attached.append(photo)
+    }
+
+    private func load(_ pictures: [@MainActor () async throws -> Data?], _ from: Picking) async {
         var lost = 0
-        for item in items {
+        for picture in pictures {
             do {
-                guard let data = try await item.loadTransferable(type: Data.self), let jpeg = await Shrink.attach(data), let image = UIImage(data: jpeg) else {
+                guard let data = try await picture(), let jpeg = await Shrink.attach(data), let image = UIImage(data: jpeg) else {
                     lost += 1
                     continue
                 }
-                photos.append(Attached(image: image, data: jpeg))
+                land(Attached(image: image, data: jpeg), from)
             } catch {
                 Trouble.note("photo picker", error)
                 lost += 1
             }
         }
-        if lost > 0 { error = lost == 1 ? spoken("a photo couldn't be added") : spoken("\(lost) photos couldn't be added") }
+        if lost > 0, opened == from.spot { error = lost == 1 ? spoken("a photo couldn't be added") : spoken("\(lost) photos couldn't be added") }
     }
 
     private func clear(sent text: String, _ key: Spot) {

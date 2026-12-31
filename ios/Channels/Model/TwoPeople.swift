@@ -50,21 +50,30 @@
             model.unsent = Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 model.hold(model.unsent.claim("jow") ?? [:])
-                if let sign = UserDefaults.standard.string(forKey: "arrivesWith"), let sent = model.answers[spot.id]?.first?.answer,
-                    let feed = model.feeds[spot.id], let last = feed.messages.last
-                {
-                    let mine = MessageView(
-                        seq: last.seq + 1, from: "jow", at: last.at, kind: "msg", body: "Tuesday", event: false, mine: true, quote: nil, choices: [], chosen: nil,
-                        waiting: false, images: 1, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday", line: sent.id.uuidString)
+                if let sign = UserDefaults.standard.string(forKey: "arrivesWith"), let sent = model.answers[spot.id]?.first?.answer {
                     model.keep(Draft(text: "my own line"), spot.code, spot.place)
                     Task {
-                        while !FileManager.default.fileExists(atPath: sign) { try await Task.sleep(for: .milliseconds(200)) }
-                        model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
+                        _ = try await said(sign)
+                        turnsUp(model, spot, sent.id.uuidString)
                         model.settle(spot.code)
                     }
                 }
+                if let sign = UserDefaults.standard.string(forKey: "photoWith") {
+                    model.keep(Draft(text: "my own line"), spot.code, spot.place)
+                    model.gallery = {
+                        _ = try await said(sign)
+                        return UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
+                            .jpegData(compressionQuality: 0.8)
+                    }
+                }
+                let sign = UserDefaults.standard.string(forKey: "retryWith")
                 engine.standIn = { request in
-                    if request["op"] as? String == "answer" { MovingReview.note(request) }
+                    guard request["op"] as? String == "answer" else { return Data("905".utf8) }
+                    MovingReview.note(request)
+                    guard let sign else { return Data("905".utf8) }
+                    let end = try await said(sign)
+                    if end == "lands", let id = (request["line"] as? [String: Any])?["id"] as? String { turnsUp(model, spot, id) }
+                    if end != "goes" { throw EngineError.refused("still no connection") }
                     return Data("905".utf8)
                 }
                 return
@@ -83,6 +92,19 @@
                 try await Task.sleep(for: .seconds(2))
                 throw EngineError.refused("no connection")
             }
+        }
+
+        private static func said(_ sign: String) async throws -> String {
+            while !FileManager.default.fileExists(atPath: sign) { try await Task.sleep(for: .milliseconds(200)) }
+            return try String(contentsOfFile: sign, encoding: .utf8)
+        }
+
+        private static func turnsUp(_ model: AppModel, _ spot: Spot, _ id: String) {
+            guard let feed = model.feeds[spot.id], let last = feed.messages.last else { return }
+            let mine = MessageView(
+                seq: last.seq + 1, from: "jow", at: last.at, kind: "msg", body: "Tuesday", event: false, mine: true, quote: nil, choices: [], chosen: nil,
+                waiting: false, images: 1, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday", line: id)
+            model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
         }
 
         private static func refuse(_ model: AppModel, _ engine: Engine, _ room: RoomView, _ place: String) {

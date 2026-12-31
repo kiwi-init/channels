@@ -101,6 +101,8 @@ final class AppModel {
     @ObservationIgnored private var leaving: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var liveing: Task<Void, Never>?
     @ObservationIgnored private var pushing: Task<Void, Never>?
+    @ObservationIgnored var resting: Task<Void, Never>?
+    @ObservationIgnored var gallery: (@MainActor () async throws -> Data?)?
 
     var channels: [RoomView] {
         rooms.values.filter { $0.gone == nil }.sorted { (($0.latest ?? $0.last)?.at ?? 0) > (($1.latest ?? $1.last)?.at ?? 0) }

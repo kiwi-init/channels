@@ -58,6 +58,7 @@ struct Pending: Identifiable, Equatable {
     var failed = false
     var why: String?
     var answer: Answering?
+    var late: [Attached] = []
 
     var given: Draft { Draft(text: body, attached: attached) }
     var blank: Bool { given.isEmpty }
@@ -202,8 +203,11 @@ extension AppModel {
                     spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen, item: item)
             } catch {
                 Trouble.note("send from the composer", error)
-                guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
-                var back = item
+                guard unsent.owner == account else { return }
+                settle(spot.code)
+                guard let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }), var back = answers[spot.id]?[at] else { return }
+                back.attached += back.late
+                back.late = []
                 back.failed = true
                 back.why = error.localizedDescription
                 answers[spot.id]?[at] = back
@@ -224,7 +228,26 @@ extension AppModel {
         var now = before
         change(&now)
         answers[spot.id]?[at] = now
-        if now.blank { unsent.drop(now.id, spot.code) } else if before.blank { store(now, spot) }
+        if now.blank {
+            unsent.drop(now.id, spot.code)
+        } else if before.blank || now.attached != before.attached {
+            store(now, spot)
+        } else {
+            resting?.cancel()
+            resting = Task {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch {
+                    // Newer words are on their way and save themselves.
+                    return
+                }
+                saveRefused(spot)
+            }
+        }
+    }
+
+    func add(_ photo: Attached, seq: Int, row: UUID?, _ spot: Spot) -> Bool {
+        guard let at = answers[spot.id]?.firstIndex(where: { $0.ask?.seq == seq && (row == nil || $0.id == row) }), let item = answers[spot.id]?[at] else { return false }
+        if item.failed { rewrite(item, spot) { $0.attached.append(photo) } } else { answers[spot.id]?[at].late.append(photo) }
+        return true
     }
 
     func saveRefused(_ spot: Spot) {
@@ -396,7 +419,7 @@ extension AppModel {
         var shown = Set((room.side ?? []).compactMap(\.line))
         for (id, feed) in feeds where id.hasPrefix("\(code)|") { shown.formUnion(feed.messages.compactMap(\.line)) }
         for (id, list) in waiting {
-            for item in list where item.failed {
+            for item in list {
                 guard let answer = item.answer, shown.contains(answer.id.uuidString), answer.mark == Answering.mark(item.given) else { continue }
                 throwAway(item, Spot(code: code, place: String(id.dropFirst(code.count + 1))))
             }
