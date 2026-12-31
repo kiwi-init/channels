@@ -1,5 +1,5 @@
 import type { Frozen } from "./state/types.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { stageOf } from "./stage.ts";
 import { taskId, type ChannelState, type Task } from "./state.ts";
 

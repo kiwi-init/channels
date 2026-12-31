@@ -1,20 +1,8 @@
 import { AUTH_SKEW_MS, verifyRequest } from "@kiwi/core/auth.ts";
 import { b64url } from "@kiwi/core/crypto.ts";
 import type { FreshNotice } from "@kiwi/core/account.ts";
-import {
-  addBranch,
-  approvingDevice,
-  continuesList,
-  currentDevice,
-  heldIn,
-  honouredList,
-  readDeviceList,
-  speaksForPerson,
-  standingsIn,
-  type Device,
-  type DeviceLink,
-  type DeviceList,
-} from "@kiwi/core/devices.ts";
+import { addBranch, approvingDevice, continuesList, currentDevice, honouredList, readDeviceList, speaksForPerson, type Device, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { heldIn, standingsIn } from "@kiwi/core/device-standings.ts";
 import { accountScope, ENROLL_TTL_MS, readEnrollAnswer, readEnrollAsk, revealMatches, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical } from "@kiwi/core/identity.ts";
 import type { ListClaim } from "./book.ts";

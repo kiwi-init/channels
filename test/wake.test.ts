@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Config } from "../src/config.ts";
+import type { Config } from "../src/config.ts";
 import { seatRecordFor } from "../src/daemon.ts";
 import { howMessagesReachYou } from "../src/hooks.ts";
 import { listenMode, wokenBy } from "../src/hooks/reach.ts";

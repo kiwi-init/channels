@@ -69,7 +69,7 @@ export const SENSITIVE: readonly [RegExp, string][] = [
   [/^\.github\//, "CI"],
   [/^(package\.json|bun\.lock|(ui|desktop|packages\/[^/]+)\/package\.json)$/, "dependencies"],
   [/^packages\/secrets\//, "keys, identity and permissions"],
-  [/^packages\/core\/src\/(crypto|identity|person|devices|enroll|auth|sas|fingerprint|membership|delegation|permission|scopes|account)\.ts$/, "keys, identity and permissions"],
+  [/^packages\/core\/src\/(crypto|identity|person|devices|enroll|auth|sas|fingerprint|membership|names|device-standings|delegation|permission|scopes|account)\.ts$/, "keys, identity and permissions"],
   [/^packages\/core\/src\/(protocol|protocol-checks|base-wire|versions)\.ts$/, "the wire protocol"],
   [/^src\/(relay\/|daemon)/, "the relay and daemon"],
   [

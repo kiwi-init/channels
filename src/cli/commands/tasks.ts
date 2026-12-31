@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import { oneLook, openSession } from "../../agent.ts";
 import { contextLineOn, Keystore, loadConfig } from "../../config.ts";
 import { runPin, wellFormedRunId } from "@kiwi/core/checks.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { linkedLine, requestLines, taskWords } from "@kiwi/core/request.ts";
 import { formatTask, formatTasks, issueLinkText, looksLikeLine, taskStateWord } from "@kiwi/core/format.ts";
 import { reviewCheckOf, type TaskState } from "@kiwi/core/protocol.ts";

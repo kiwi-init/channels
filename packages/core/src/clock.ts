@@ -1,5 +1,5 @@
 import { thawed, type Frozen } from "./state/types.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { channelOwner, moverOf } from "./mover.ts";
 import type { Event, NudgeStep, WakeSeen } from "./protocol.ts";
 import { actOf, memberKey, nudge, partyOfKey, queuedKey, QUEUE_MS, rolled, UNREAD_MS, wakeSeen, wokeFor } from "./state/clocks.ts";

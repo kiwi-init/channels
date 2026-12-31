@@ -4,7 +4,7 @@ import { askToEnroll, enrollDigits, enrollMailbox, ENROLL_TTL_MS, readEnrollGran
 import { pollToken, startDevice } from "@kiwi/core/github-device.ts";
 import { home } from "./config.ts";
 import { loadPairedMachine, PairError, type PairedMachine } from "./daemon/pair.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import { newMachine, saveMachine, type EnrolledDevice } from "./machine.ts";
 

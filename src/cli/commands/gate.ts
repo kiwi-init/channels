@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { gateHead, gateNote } from "@kiwi/core/flow.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { parseDuration } from "@kiwi/core/format.ts";
 import { parseTaskId, taskId } from "@kiwi/core/state.ts";
 import { spanText } from "@kiwi/core/steps.ts";

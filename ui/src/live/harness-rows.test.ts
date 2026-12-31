@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type HarnessRow } from "@kiwi/core/harnesses.ts"
+import type { HarnessRow } from "@kiwi/core/harnesses.ts"
 import { SPAWN_HARNESSES } from "@kiwi/core/spawn-harnesses.ts"
 import { askAgainIn, harnessAsk, harnessChoices, KIT_AGAIN_MS, LISTED, waitsForKit } from "~/live/harness-rows"
 import { harnessOf } from "~/live/map"

@@ -1,5 +1,6 @@
 import type { Computer, Tended } from "@kiwi/core/client/delegations.ts";
-import { deniedIn, type DeviceList } from "@kiwi/core/devices.ts";
+import type { DeviceList } from "@kiwi/core/devices.ts";
+import { deniedIn } from "@kiwi/core/device-standings.ts";
 
 const HOUR_MS = 3_600_000;
 

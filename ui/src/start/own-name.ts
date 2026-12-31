@@ -1,5 +1,5 @@
 import { freeHandle } from "@kiwi/core/handles.ts"
-import { handleFor, nameKey, RESERVED_NAMES } from "@kiwi/core/membership.ts"
+import { handleFor, nameKey, RESERVED_NAMES } from "@kiwi/core/names.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 
 const ASK_MS = 2_000

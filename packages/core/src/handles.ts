@@ -1,4 +1,5 @@
-import { freeAgentName, nameKey, RESERVED_NAMES, type Member } from "./membership.ts";
+import type { Member } from "./membership.ts";
+import { freeAgentName, nameKey, RESERVED_NAMES } from "./names.ts";
 
 const ANIMALS = [
   "otter",

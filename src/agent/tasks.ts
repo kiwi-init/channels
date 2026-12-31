@@ -54,7 +54,7 @@ import {
   askOfMessage,
   tooOldToFileUnder,
 } from "@kiwi/core/state.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { parseIssueRef, taskDigest, taskOfIssue } from "@kiwi/core/work.ts";
 import { handBackText, heldBy, reviewedBy } from "@kiwi/core/handback.ts";
 import { branchAreas } from "../areas.ts";

@@ -1,4 +1,5 @@
-import { deniedIn, type DeviceList } from "@kiwi/core/devices.ts";
+import type { DeviceList } from "@kiwi/core/devices.ts";
+import { deniedIn } from "@kiwi/core/device-standings.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 
 let known: ReadonlyMap<string, DeviceList> = new Map();

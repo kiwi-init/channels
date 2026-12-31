@@ -4,7 +4,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import { makeRecord, openRecord, readRecord, sealRecord } from "@kiwi/core/membership.ts";
 import { personaOf, personaScopes } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
-import { type Event, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { wireScopes } from "@kiwi/core/scopes.ts";
 import { fold, toRoster, type FoldBase, type Roster } from "@kiwi/core/state.ts";

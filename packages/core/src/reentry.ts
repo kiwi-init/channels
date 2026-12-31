@@ -1,6 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { ago, markedText, taskStateWord } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { CHECKPOINT_MAX_LENGTH, type Message } from "./protocol.ts";
 import { startWords } from "./request.ts";
 import { commentsLine, commentsWaiting, quotedTitle } from "./spec-lines.ts";

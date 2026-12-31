@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type GithubNote } from "@kiwi/core/protocol.ts";
+import type { GithubNote } from "@kiwi/core/protocol.ts";
 import { cleanGithubNote } from "@kiwi/core/protocol-checks.ts";
 import { prKey } from "@kiwi/core/state.ts";
 import { applyGithub, prChecks, runStart, type GithubState } from "@kiwi/core/state/github.ts";
