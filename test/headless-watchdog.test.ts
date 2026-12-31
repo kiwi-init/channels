@@ -88,6 +88,50 @@ describe("T119: a headless coordinator never goes silent", () => {
     expect(inputs(env, coord.handle)).toBe(sent);
   });
 
+  const parity = !!process.env["KIWI_PARITY_BIN"];
+  const notices = async (from: string) => (await env!.owner.ownerCh.history(0)).messages.filter((m) => m.from === from && m.body.includes("can't work"));
+  const notice = (from: string) => env!.until(async () => (await notices(from))[0], "the notice", 60_000);
+  const busyKimi = async (more: Record<string, string>) => {
+    env = await createHeadlessE2e({ harness: "kimi", stub: { autoListen: true, replyPrefix: "free" }, env: { KIWI_RENUDGE_MS: "1000", ...more } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+    await Bun.sleep(500);
+    return coord.handle;
+  };
+  const answers = async (from: string, seq: number) => {
+    env!.setStub({ refuse: undefined });
+    await env!.until(async () => (await env!.owner.ownerCh.history(0)).messages.some((m) => m.from === from && m.body.includes(`free #${seq}`)), "answer once it is free", 60_000);
+  };
+
+  test.skipIf(parity)("a Kimi that takes no message for a long time is reported once, with why, and tried again (#3498)", async () => {
+    const kimi = await busyKimi({ KIWI_BUSY_LIMIT_MS: "50" });
+    env!.setStub({ refuse: "stays" });
+    const seq = await env!.owner.ownerCh.send("are you there?", { kind: "msg" });
+    expect((await notice(kimi)).body).toContain("busy for a long time with work it started itself, and it takes no messages meanwhile");
+    const sent = inputs(env!, kimi);
+    await env!.until(() => inputs(env!, kimi) > sent + 1, "another try");
+    expect(await notices(kimi)).toHaveLength(1);
+    await answers(kimi, seq);
+  });
+
+  test.skipIf(parity)("the lead hears of a long wait also when that Kimi is already gone (#3498)", async () => {
+    const kimi = await busyKimi({ KIWI_BUSY_LIMIT_MS: "50" });
+    env!.setStub({ refuse: "exits" });
+    const seq = await env!.owner.ownerCh.send("are you there?", { kind: "msg" });
+    expect((await notice(kimi)).body).toContain("busy for a long time with work it started itself");
+    await answers(kimi, seq);
+    expect(await notices(kimi)).toHaveLength(1);
+  });
+
+  test.skipIf(parity)("a Kimi that refuses and exits three times in a row is reported (#3498)", async () => {
+    const kimi = await busyKimi({});
+    env!.setStub({ refuse: "exits" });
+    const seq = await env!.owner.ownerCh.send("are you there?", { kind: "msg" });
+    expect((await notice(kimi)).body).toContain("3 times in a row");
+    await answers(kimi, seq);
+    expect(await notices(kimi)).toHaveLength(1);
+  });
+
   test("a harness out of quota is reported once, with what it said, and not nudged again (T686)", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_RENUDGE_MS: "1000" } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
