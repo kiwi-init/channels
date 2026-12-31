@@ -1915,14 +1915,16 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    seat.lock()
+        .await
+        .newest_members(&shared.store)
+        .await
+        .map_err(|e| fail(e.text()))?;
     let online = crate::presence::online(shared, &alias, &agent).await?;
     let now = now_ms();
     let (view, (unread, more), room, me) = {
         let mut s = seat.lock().await;
         s.look_again();
-        // channel.ts status reads the roster again each time (a 304 when nothing changed);
-        // an unreachable relay keeps the roster the seat already has.
-        let _ = s.members(&shared.store, true).await;
         let view = s
             .state_to_read(&shared.store, now)
             .await
