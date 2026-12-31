@@ -6,9 +6,9 @@ import { olderRules, type ChannelIcon, type Message, type StepReply } from "@kiw
 import { stepReplyText } from "@kiwi/app/step-reply.ts";
 import { permissionReply } from "@kiwi/core/permission-answers.ts";
 import { wakeList } from "@kiwi/core/phone-wake.ts";
-import { rootOf } from "@kiwi/core/room-rules.ts";
+import { isPerson, rootOf } from "@kiwi/core/room-rules.ts";
 import { messageSentTo, openToAll, roomOfMessage } from "@kiwi/core/state/rooms.ts";
-import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor, type Place } from "@kiwi/core/state.ts";
+import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor } from "@kiwi/core/state.ts";
 
 import type { ChannelIdentityView, FollowEvent, WireError } from "../../desktop/src/bridge.ts";
 import type { Keyring } from "../../desktop/src/keyring.ts";
@@ -24,7 +24,7 @@ import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
-import { isRoomKey, leadChatKey, personIn, roomKeysFor, roomOfKey, roomView, spotOf, standLabel } from "./view.ts";
+import { isRoomKey, leadChatKey, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
 import type { CardView, Connection, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
@@ -32,7 +32,8 @@ const KEEP = 1_500;
 const EMIT_MS = 60;
 const RETRY_FIRST_MS = 500;
 const RETRY_MOST_MS = 30_000;
-const RESUME_VERSION = 1;
+const RESUME_VERSION = 2;
+const UNPROVEN_VERSION = 1;
 const CONFIRM_MS = 10_000;
 const PLACE_MS = 8_000;
 const PLACE_LOOK_MS = 100;
@@ -82,6 +83,8 @@ interface Resume {
   last: number;
   base: FoldBase | null;
   covered: boolean;
+  waits: number[];
+  proven: boolean;
 }
 
 export interface Held {
@@ -93,11 +96,14 @@ function resumeOf(x: unknown): Resume | null {
   if (!x || typeof x !== "object") return null;
   const r = x as Record<string, unknown>;
   const { since, last } = r;
-  if (r.v !== RESUME_VERSION || !readableWire(r.bv) || !seqOk(since) || !seqOk(last) || since > last) return null;
-  const covered = since === 0 || r.partly !== true;
-  if (r.base === null) return { since, last, base: null, covered: since === 0 };
+  const proven = r.v === RESUME_VERSION;
+  if ((!proven && r.v !== UNPROVEN_VERSION) || !readableWire(r.bv) || !seqOk(since) || !seqOk(last) || since > last) return null;
+  const waits: unknown = proven ? r.waits : [];
+  if (!Array.isArray(waits) || !waits.every(seqOk)) return null;
+  const covered = proven && (since === 0 || (r.whole === true && r.base !== null));
+  if (r.base === null) return { since, last, base: null, covered, waits, proven };
   const base = baseFromWire(r.base);
-  return base && !olderRules(base) && base.n <= last ? { since, last, base, covered } : null;
+  return base && !olderRules(base) && base.n <= last ? { since, last, base, covered, waits, proven } : null;
 }
 
 function heldOf(x: unknown): { resume: unknown; rows: unknown[] } | null {
@@ -133,6 +139,9 @@ export class Room {
   private head = 0;
   private since = 0;
   private last = 0;
+  private upto = 0;
+  private listed = false;
+  private listing = 0;
   private kept: unknown = null;
   private resumed = false;
   private covered = false;
@@ -230,6 +239,8 @@ export class Room {
     this.base = null;
     this.since = Math.max(0, head - WINDOW);
     this.last = this.since;
+    this.upto = this.since;
+    this.synced = false;
     if (this.since > 0) this.base = usableBase(await this.keyring.call(this.code, "snapshot").catch(() => null), this.since);
     this.covered = this.since === 0 || this.base !== null;
   }
@@ -252,12 +263,15 @@ export class Room {
     for (const row of held.rows as CachedRow[]) this.rows.set(row.seq, row);
     this.later.clear();
     for (const m of opened) if (m && "unread" in m && m.later) this.later.set(m.seq, this.rows.get(m.seq) ?? null);
+    const read = new Set(this.messages.map((m) => m.seq));
+    for (const seq of at.waits) if (!read.has(seq)) this.later.set(seq, this.rows.get(seq) ?? null);
     this.covered = at.covered;
     this.base = at.base;
     this.since = at.since;
     this.last = at.last;
+    this.upto = at.last;
     this.head = Math.max(this.head, at.last);
-    this.resumed = true;
+    this.resumed = at.proven;
   }
 
   async held(): Promise<Held | null> {
@@ -269,7 +283,15 @@ export class Room {
     const from = over ? (cut?.n ?? 0) : -1;
     if (this.messages.some((m) => m.seq > from && !this.rows.has(m.seq))) return null;
     const rows = [...this.rows.values()].filter((r) => r.seq > from && r.seq <= last).sort((a, b) => a.seq - b.seq);
-    const resume = await this.keyring.keep(this.code, { v: RESUME_VERSION, bv: BASE_WIRE_VERSION, since, last, base: cut ? toWire(cut) : null, ...(this.covered ? {} : { partly: true }) });
+    const resume = await this.keyring.keep(this.code, {
+      v: RESUME_VERSION,
+      bv: BASE_WIRE_VERSION,
+      since,
+      last,
+      base: cut ? toWire(cut) : null,
+      waits: [...this.later.keys()],
+      ...(this.covered ? { whole: true } : {}),
+    });
     if (!resume) return null;
     const held = { resume, rows };
     this.sealed = { last, since, base, held };
@@ -308,13 +330,7 @@ export class Room {
       if (!this.state) throw new Error("this channel is still loading");
       const root = rootOf(this.me, this.state.members);
       if (!where.with.includes(root)) throw new Error("this conversation is between two others: you can read along");
-      const alone = await this.roomWith(where);
-      if (alone !== null) {
-        const { words, ...link } = this.inside(this.state, alone, body, re);
-        return this.sendWoken(words, { kind: "msg", room: alone, ...link, ...(imgs.length ? { imgs: [...imgs] } : {}) });
-      }
-      const other = where.with[0] === root ? where.with[1] : where.with[0];
-      return this.sendWoken(body, { kind: "msg", to: [other], dm: true, ...(re !== null ? { re: [re] } : {}), ...(imgs.length ? { imgs: [...imgs] } : {}) });
+      return this.direct(where.with[0] === root ? where.with[1] : where.with[0], body, re, imgs);
     }
     const to = named.length ? named : replyTo && replyTo.from !== this.me ? [replyTo.from] : undefined;
     return this.sendWoken(body, {
@@ -326,19 +342,60 @@ export class Room {
     });
   }
 
-  private async roomWith(where: Place): Promise<string | null> {
-    const person = () => (this.state ? personIn(this.state, this.me, where) : null);
-    const before = person();
-    if (!before) return null;
-    if (before.room !== undefined) return before.room;
+  private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[]): Promise<number> {
+    const pictures = imgs.length ? { imgs: [...imgs] } : {};
+    const room = await this.roomWith(name);
+    if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...pictures });
+    const { words, ...link } = this.inside(this.state, room, body, re);
+    return this.sendWoken(words, { kind: "msg", room, ...link, ...pictures });
+  }
+
+  private notYet(name: string): LaterError {
+    return new LaterError(this.state?.members.get(name)?.display ?? name);
+  }
+
+  private roomShown(name: string): string | undefined {
+    return this.state ? roomWithPerson(this.state, this.me, name) : undefined;
+  }
+
+  private async roomWith(name: string): Promise<string | undefined> {
+    const shown = this.roomShown(name);
+    if (shown !== undefined) return shown;
+    if (!this.listed) await this.refreshRoster();
+    const seats = this.roster.filter((m) => m.name === name && !m.unverified);
+    if (!this.listed || !seats.length) throw this.notYet(name);
+    if (!seats.some(isPerson)) return undefined;
     if (this.later.size) await this.openLater();
+    if (this.lost()) {
+      await this.again();
+      throw this.notYet(name);
+    }
     if (!this.covered) await this.cover();
     this.flush();
-    const now = person();
-    if (now?.room !== undefined) return now.room;
-    if (this.connection === "live" && this.synced && this.covered && !this.later.size) return null;
-    const name = this.state?.members.get(before.name)?.display ?? before.name;
-    throw new LaterError(name);
+    const room = this.roomShown(name);
+    if (room === undefined && !this.complete()) throw this.notYet(name);
+    return room;
+  }
+
+  private complete(): boolean {
+    return this.connection === "live" && this.synced && this.covered && !this.later.size && Math.max(this.last, this.upto) >= this.head;
+  }
+
+  private lost(): boolean {
+    return [...this.later].some(([seq, row]) => row === null || seq <= (this.base?.n ?? 0));
+  }
+
+  private async again(): Promise<void> {
+    if (this.connection !== "live" || !this.synced) return;
+    this.synced = false;
+    const head = await this.keyring.call(this.code, "head").catch(() => null);
+    if (this.closed) return;
+    this.stopLive?.();
+    if (head !== null) {
+      this.head = head;
+      await this.fresh(head);
+    }
+    if (!this.closed) this.stopLive = this.keyring.follow(this.code, this.last, (ev) => this.on(ev));
   }
 
   private inside(state: ChannelState, room: string, body: string, re: number | null): { words: string; re?: number[] } {
@@ -355,11 +412,13 @@ export class Room {
     if (!base || this.closed) return;
     this.base = base;
     this.covered = true;
+    for (const seq of this.later.keys()) if (seq <= base.n) this.later.delete(seq);
     this.messages = this.messages.filter((m) => m.seq > base.n);
   }
 
   private async openLater(): Promise<void> {
-    const rows = [...this.later.values()].filter((r) => r !== null);
+    const from = this.base?.n ?? 0;
+    const rows = [...this.later.values()].filter((r) => r !== null && r.seq > from);
     const opened = await this.keyring.openRows(this.code, rows).catch((): null[] => []);
     const now = opened.flatMap((m) => (m && !("unread" in m) ? [m] : []));
     if (!now.length || this.closed) return;
@@ -390,7 +449,7 @@ export class Room {
     const mine = (name: string) => name === this.me || rootOf(name, state.members) === root;
     const last = this.messages.findLast((m) => mine(m.from) && askedFor(m, lead) === label);
     if (last && Date.now() - (last.rts ?? last.ts) < STAND_AGAIN_MS) return last.seq;
-    return this.sendWoken(standAsk(label), { kind: "msg", to: [lead], dm: true });
+    return this.direct(lead, standAsk(label), null, []);
   }
 
   async marks(local: Readonly<Record<string, number>>, write: boolean): Promise<Record<string, number>> {
@@ -431,7 +490,13 @@ export class Room {
     return this.sendWoken(stepReplyText(reply), { to: [ask.from], re: [ask.seq], kind: "msg", side: true, stepReply: reply });
   }
 
-  private sendWoken(body: string, opts: SendOptions): Promise<number> {
+  private async sendWoken(body: string, opts: SendOptions): Promise<number> {
+    const name = opts.room === undefined && (opts.dm || opts.pick || opts.side) ? opts.to?.[0] : undefined;
+    if (name !== undefined) {
+      const shown = this.roomShown(name);
+      const room = await this.roomWith(name);
+      if (room !== shown || (opts.dm && room !== undefined)) throw this.notYet(name);
+    }
     const state = this.state;
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);
   }
@@ -547,8 +612,13 @@ export class Room {
   }
 
   private async refreshRoster(): Promise<void> {
+    const mine = ++this.listing;
+    this.listed = false;
     try {
-      this.roster = await this.keyring.call(this.code, "members");
+      const roster = await this.keyring.call(this.code, "members");
+      if (mine !== this.listing) return;
+      this.roster = roster;
+      this.listed = true;
       this.schedule();
     } catch (e) {
       this.fail(e);
@@ -608,6 +678,7 @@ export class Room {
     switch (ev._tag) {
       case "Open":
         this.connection = "live";
+        this.synced = false;
         this.error = null;
         if (ev.kind !== "page") void this.refreshRoster();
         void this.refreshRequests();
@@ -629,10 +700,11 @@ export class Room {
         break;
       case "Unread":
         this.took(ev.seq, ev.row);
-        if (ev.later) this.later.set(ev.seq, ev.row);
+        if (ev.later && ev.seq > (this.base?.n ?? 0)) this.later.set(ev.seq, ev.row);
         return;
       case "Synced":
         this.synced = true;
+        this.upto = Math.max(this.upto, ev.head);
         return;
       case "Head":
         this.head = Math.max(this.head, ev.seq);

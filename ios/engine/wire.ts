@@ -54,6 +54,7 @@ export type Ask =
   | { op: "askReport"; code: string; place: string }
   | { op: "open"; code: string; place: string }
   | { op: "placeOf"; code: string; seq: number }
+  | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
   | { op: "nudge" }
   | { op: "front"; on: boolean }

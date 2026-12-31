@@ -123,18 +123,16 @@ export function spotOf(state: ChannelState, me: string, m: Pick<Message, "seq" |
   return room === GENERAL_ROOM ? "main" : roomKey(room);
 }
 
-interface DirectWith {
-  name: string;
-  room: string | undefined;
+export function roomWithPerson(state: ChannelState, me: string, name: string): string | undefined {
+  const aim = aimAt(state, name);
+  return aim?.person ? dmRoomFor(state, me, aim.pk) : undefined;
 }
 
-export function personIn(state: ChannelState, me: string, place: Frozen<Place>): DirectWith | null {
-  if (place.kind !== "dm") return null;
+function membersOnly(state: ChannelState, me: string, place: Frozen<Place>): boolean {
+  if (place.kind !== "dm") return false;
   const root = rootOf(me, state.members);
-  if (!place.with.includes(root)) return null;
-  const name = place.with[0] === root ? place.with[1] : place.with[0];
-  const aim = aimAt(state, name);
-  return aim?.person ? { name, room: dmRoomFor(state, me, aim.pk) } : null;
+  if (!place.with.includes(root)) return false;
+  return roomWithPerson(state, me, place.with[0] === root ? place.with[1] : place.with[0]) !== undefined;
 }
 
 function shownIn(m: Message, state: ChannelState, me: string, key: string): boolean {
@@ -298,7 +296,7 @@ export function roomView(r: RoomInput): RoomView {
       last: last ? messageView(last, undefined) : null,
       count: summary ? summary.count + (apart.get(key) ?? 0) : (countIn.get(key) ?? 0),
       done: p.kind === "task" && (!!summary?.done || state.tasks.get(p.task)?.state === "done"),
-      membersOnly: personIn(state, me, p)?.room !== undefined,
+      membersOnly: membersOnly(state, me, p),
     };
   };
   const others = [...state.places.keys(), ...lastIn.keys()].filter((k) => k !== "main" && k !== sideKey);

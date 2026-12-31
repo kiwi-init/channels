@@ -188,7 +188,7 @@ export type FollowEvent =
   | { _tag: "Roster" }
   | { _tag: "Request" }
   | { _tag: "Checkpoint"; occurrence: string; due: number }
-  | { _tag: "Synced" }
+  | { _tag: "Synced"; head: number }
   | { _tag: "Status"; line: string }
   | { _tag: "Down" }
   | { _tag: "Failed"; error: WireError };

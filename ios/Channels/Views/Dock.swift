@@ -91,6 +91,14 @@ struct Dock: View {
             if let sendingBack { model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code) } else { draft = newValue }
         }
     }
+    private var typed: Binding<String> {
+        Binding {
+            words
+        } set: { now in
+            if now != words { model.stay() }
+            words = now
+        }
+    }
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
     private var canSend: Bool { !sending && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
@@ -156,6 +164,7 @@ struct Dock: View {
         }
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
+            model.stay()
             picked = []
             Task { await load(items) }
         }
@@ -163,6 +172,7 @@ struct Dock: View {
 
     private var plus: some View {
         Button {
+            model.stay()
             choosing = true
         } label: {
             Image(systemName: "plus")
@@ -179,7 +189,7 @@ struct Dock: View {
         VStack(alignment: .leading, spacing: 0) {
             if !attached.isEmpty && sendingBack == nil { tray }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(placeholder, text: Binding(get: { words }, set: { words = $0 }), axis: .vertical)
+                TextField(placeholder, text: typed, axis: .vertical)
                     .type(.body)
                     .foregroundStyle(Tone.ink)
                     .lineLimit(1...6)
@@ -317,6 +327,7 @@ struct Dock: View {
     }
 
     private func complete(_ name: String) {
+        model.stay()
         var parts = words.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         if !parts.isEmpty { parts.removeLast() }
         parts.append("@\(name) ")

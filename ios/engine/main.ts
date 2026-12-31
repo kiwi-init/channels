@@ -20,6 +20,7 @@ import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
+import { Moves } from "./moves.ts";
 import { LaterError, Room, SentError } from "./room.ts";
 import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
@@ -50,6 +51,7 @@ const post = (p: Push): void => sink(p);
 let saved: Saved | null = null;
 let keyring: Keyring | null = null;
 const rooms = new Map<string, Room>();
+const moves = new Moves();
 let computers = new Map<string, PairedComputer>();
 let computersKnown = false;
 let computersTimer: ReturnType<typeof setInterval> | null = null;
@@ -802,7 +804,10 @@ async function handle(ask: Ask): Promise<unknown> {
       room(ask.code).open(ask.place);
       return null;
     case "placeOf":
-      return room(ask.code).placeOf(ask.seq);
+      return moves.find(() => room(ask.code).placeOf(ask.seq));
+    case "stay":
+      moves.stay();
+      return null;
     case "marks":
       return room(ask.code).marks(ask.marks, ask.write);
     case "nudge":

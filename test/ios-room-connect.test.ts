@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 
 import { openKept, openRows, packEnvelope, packKept, type CachedRow } from "@kiwi/core/cache-row.ts";
 import { received } from "@kiwi/core/client/history.ts";
+import { BASE_WIRE_VERSION } from "@kiwi/core/base-wire.ts";
 import { newChannelKey, seal } from "@kiwi/core/crypto.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
@@ -10,6 +11,7 @@ import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/
 
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
+import { Moves } from "../ios/engine/moves.ts";
 import { Room, type Held } from "../ios/engine/room.ts";
 import type { RoomView } from "../ios/engine/wire.ts";
 
@@ -143,19 +145,32 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
   const inside = said(3, "ana", "just for you", { room: "dm000001" });
   const row: CachedRow = { seq: 2, e: 0, iv: "", ct: "" };
 
-  async function phone(o: { head?: number; snapshot?: () => unknown; opens?: () => unknown[] } = {}) {
+  interface Phoned {
+    head?: number;
+    roster?: () => unknown[];
+    snapshot?: () => unknown;
+    opens?: (rows: CachedRow[]) => unknown[];
+    openKept?: () => Promise<unknown>;
+    keep?: (code: string, state: unknown) => Promise<unknown>;
+  }
+
+  async function phone(o: Phoned = {}, kept?: unknown) {
+    const follows: number[] = [];
     const sent: [string, Record<string, unknown>][] = [];
     let on: (ev: unknown) => void = () => {};
     const keyring = {
       call: async (_code: string, op: string, ...args: unknown[]): Promise<unknown> => {
         if (op === "head") return o.head ?? 3;
-        if (op === "members") return seats;
+        if (op === "members") return o.roster?.() ?? seats;
         if (op === "snapshot") return o.snapshot?.() ?? null;
         if (op === "send") return sent.push([args[0] as string, args[1] as Record<string, unknown>]);
         return null;
       },
-      openRows: async () => o.opens?.() ?? [],
-      follow: (_code: string, _since: number, next: (ev: unknown) => void): (() => void) => {
+      openRows: async (_code: string, rows: CachedRow[]) => o.opens?.(rows) ?? [],
+      openKept: o.openKept,
+      keep: o.keep,
+      follow: (_code: string, since: number, next: (ev: unknown) => void): (() => void) => {
+        follows.push(since);
         on = next;
         return () => {};
       },
@@ -163,10 +178,11 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     } as unknown as Keyring;
     const seat = { code: "code", label: "me", idName: "me", name: "general", pk: "pk", access: { ownerPk: "pk" } } as unknown as ChannelIdentityView;
     const room = new Room(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
-    await room.start();
+    await room.start(kept);
     on({ _tag: "Open" });
     return {
       room,
+      follows,
       sent,
       hears: (...log: Message[]) => log.forEach((message) => on({ _tag: "Message", message, row: null })),
       tells: (ev: unknown) => on(ev),
@@ -179,7 +195,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     const { room, sent, hears, tells } = await phone();
     await wait(100);
     hears(older, made);
-    tells({ _tag: "Synced" });
+    tells({ _tag: "Synced", head: 3 });
     await toAna(room);
     expect(sent).toEqual([["yes", { kind: "msg", room: "dm000001", wake: [] }]]);
     room.stop();
@@ -201,7 +217,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
   test("with no room, a line stays open to the channel; to an agent always", async () => {
     const { room, sent, hears, tells } = await phone();
     hears(older);
-    tells({ _tag: "Synced" });
+    tells({ _tag: "Synced", head: 3 });
     await wait(100);
     await toAna(room);
     await room.send("yes", null, [], "dm:bot~me");
@@ -217,7 +233,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     hears(older);
     await wait(100);
     await expect(toAna(room)).rejects.toThrow(UNSURE);
-    tells({ _tag: "Synced" });
+    tells({ _tag: "Synced", head: 3 });
     tells({ _tag: "Down" });
     tells({ _tag: "Open" });
     await expect(toAna(room)).rejects.toThrow(UNSURE);
@@ -230,7 +246,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     const { room, sent, hears, tells } = await phone({ opens: () => opened });
     hears(older);
     tells({ _tag: "Unread", seq: 2, row, later: true });
-    tells({ _tag: "Synced" });
+    tells({ _tag: "Synced", head: 3 });
     await wait(100);
     await expect(toAna(room)).rejects.toThrow(UNSURE);
     expect(sent).toEqual([]);
@@ -244,7 +260,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     const { room, sent, hears, tells } = await phone();
     hears(older);
     tells({ _tag: "Unread", seq: 2, row });
-    tells({ _tag: "Synced" });
+    tells({ _tag: "Synced", head: 3 });
     await wait(100);
     await toAna(room);
     expect(sent).toHaveLength(1);
@@ -255,7 +271,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     let saved: FoldBase | null = null;
     const { room, sent, hears, tells } = await phone({ head: 500, snapshot: () => saved });
     hears(said(500, "bot", "lunch?"));
-    tells({ _tag: "Synced" });
+    tells({ _tag: "Synced", head: 3 });
     await wait(100);
     await expect(toAna(room)).rejects.toThrow(UNSURE);
     fold([older, made, said(99, "bot", "hello")], seats as Roster, 0, null, null, null, (b) => (saved = b));
@@ -264,6 +280,147 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     await toAna(room);
     expect(sent.map(([, o]) => o.room)).toEqual(["dm000001"]);
     room.stop();
+  });
+
+  test("somebody the members' list doesn't name yet is not taken for an agent", async () => {
+    let listed: unknown[] = seats.filter((s) => s.name !== "ana");
+    const { room, sent, hears, tells } = await phone({ roster: () => listed });
+    hears(older);
+    tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    await expect(toAna(room)).rejects.toThrow(UNSURE);
+    listed = seats;
+    hears(made);
+    tells({ _tag: "Roster" });
+    await toAna(room);
+    expect(sent.map(([, o]) => o.room)).toEqual(["dm000001"]);
+    room.stop();
+  });
+
+  test("while the members can't be read, nothing goes out open, to anybody", async () => {
+    let fails = false;
+    const { room, sent, hears, tells } = await phone({
+      roster: () => {
+        if (fails) throw new Error("no answer");
+        return seats;
+      },
+    });
+    hears(older);
+    tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    fails = true;
+    tells({ _tag: "Roster" });
+    await expect(toAna(room)).rejects.toThrow(UNSURE);
+    await expect(room.send("yes", null, [], "dm:bot~me")).rejects.toThrow("nothing was sent");
+    expect(sent).toEqual([]);
+    fails = false;
+    await room.send("yes", null, [], "dm:bot~me");
+    expect(sent.map(([, o]) => o.to)).toEqual([["bot"]]);
+    room.stop();
+  });
+
+  test("a number the phone has heard of but not received holds the line", async () => {
+    const { room, sent, hears, tells } = await phone({ head: 1 });
+    hears(older);
+    tells({ _tag: "Synced", head: 1 });
+    tells({ _tag: "Head", seq: 2 });
+    await wait(100);
+    await expect(toAna(room)).rejects.toThrow(UNSURE);
+    expect(sent).toEqual([]);
+    hears(made);
+    await toAna(room);
+    expect(sent.map(([, o]) => o.room)).toEqual(["dm000001"]);
+    room.stop();
+  });
+
+  test("a line whose key hasn't come is remembered over a restart, also when it couldn't be kept", async () => {
+    for (const kept of [row, null]) {
+      const saved: unknown[] = [];
+      const keep = async (_code: string, state: unknown) => (saved.push(state), { e: 0, iv: "", ct: "" });
+      const first = await phone({ keep });
+      first.tells({ _tag: "Message", message: older, row: { ...row, seq: 1 } });
+      first.tells({ _tag: "Unread", seq: 2, row: kept, later: true });
+      first.tells({ _tag: "Synced", head: 3 });
+      await wait(100);
+      const held = await first.room.held();
+      first.room.stop();
+      expect(saved).toMatchObject([{ v: 2, waits: [2], whole: true }]);
+
+      const opens = (rows: CachedRow[]) => rows.map((r) => (r.seq === 1 ? older : { seq: r.seq, unread: true }));
+      const { room, sent, follows, hears, tells } = await phone({ opens, openKept: async () => saved[0] }, held);
+      tells({ _tag: "Synced", head: 3 });
+      await wait(100);
+      await expect(toAna(room)).rejects.toThrow(UNSURE);
+      expect(follows).toEqual(kept ? [2] : [2, 0]);
+      expect(sent).toEqual([]);
+      if (!kept) {
+        hears(older, made);
+        tells({ _tag: "Synced", head: 3 });
+        await toAna(room);
+        expect(sent.map(([, o]) => o.room)).toEqual(["dm000001"]);
+      }
+      room.stop();
+    }
+  });
+
+  test("what the relay's saved state covers doesn't count as missing after the reload", async () => {
+    let saved: FoldBase | null = null;
+    fold([older, made, said(499, "bot", "hello")], seats as Roster, 0, null, null, null, (b) => (saved = b));
+    const { room, sent, tells } = await phone({ head: 500, snapshot: () => saved });
+    tells({ _tag: "Unread", seq: 500, row: null, later: true });
+    tells({ _tag: "Synced", head: 500 });
+    await wait(100);
+    await toAna(room);
+    expect(sent.map(([, o]) => o.room)).toEqual(["dm000001"]);
+    room.stop();
+
+    saved = null;
+    fold([older, said(499, "bot", "hello")], seats as Roster, 0, null, null, null, (b) => (saved = b));
+    const none = await phone({ head: 500, snapshot: () => saved });
+    none.tells({ _tag: "Unread", seq: 500, row: null, later: true });
+    none.tells({ _tag: "Synced", head: 500 });
+    await wait(100);
+    await expect(toAna(none.room)).rejects.toThrow(UNSURE);
+    expect(none.follows).toEqual([100, 100]);
+    none.tells({ _tag: "Unread", seq: 450, row, later: true });
+    none.hears(said(500, "bot", "lunch?"));
+    none.tells({ _tag: "Synced", head: 500 });
+    await toAna(none.room);
+    expect(none.sent.map(([, o]) => o.dm)).toEqual([true]);
+    none.room.stop();
+  });
+
+  test("what an earlier version kept proves nothing: it loads once from the start", async () => {
+    const old = { v: 1, bv: BASE_WIRE_VERSION, since: 0, last: 3, base: null };
+    const { room, follows } = await phone({ opens: () => [older], openKept: async () => old }, { resume: { e: 0, iv: "", ct: "" }, rows: [{ ...row, seq: 1 }] });
+    expect(follows).toEqual([0]);
+    room.stop();
+  });
+
+  test("an answer to a person's open question waits as well, and never moves unseen", async () => {
+    const { room, sent, hears, tells } = await phone();
+    hears(older);
+    await wait(100);
+    await expect(room.answer(1, "yes")).rejects.toThrow(UNSURE);
+    hears(made);
+    tells({ _tag: "Synced", head: 3 });
+    await expect(room.answer(1, "yes")).rejects.toThrow(UNSURE);
+    expect(sent).toEqual([]);
+    await room.answer(1, "yes");
+    expect(sent.map(([, o]) => [o.to, o.re, o.pick])).toEqual([[["ana"], [1], true]]);
+    room.stop();
+  });
+
+  test("typing, a picture or a newer tap ends the move a notification had begun, for good", async () => {
+    const moves = new Moves();
+    const slow = (place: string) => () => wait(20).then(() => place);
+    expect(await moves.find(slow("dm:ana~me"))).toBe("dm:ana~me");
+    const typed = moves.find(slow("dm:ana~me"));
+    moves.stay();
+    expect(await typed).toBeNull();
+    const [first, second] = [moves.find(() => wait(40).then(() => "dm:ana~me")), moves.find(slow("dm:bot~me"))];
+    expect(await second).toBe("dm:bot~me");
+    expect(await first).toBeNull();
   });
 
   test("a notification finds the conversation its message is in, once the message is there", async () => {

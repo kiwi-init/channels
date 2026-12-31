@@ -598,7 +598,7 @@ export class Keyring implements ChannelOps {
       case "Checkpoint":
         return { _tag: "Checkpoint", occurrence: ev.occurrence, due: ev.due };
       case "Ready":
-        return ev.more ? null : { _tag: "Synced" };
+        return ev.more ? null : { _tag: "Synced", head: ev.head };
       case "Info":
       case "Roster":
       case "Request":
