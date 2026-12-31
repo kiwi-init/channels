@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { firstLoad } from "./first-load.ts";
 
-const BUDGET_BYTES = 775_000;
+const BUDGET_BYTES = 760_000;
 const CHECKS_WORDS = "its event is malformed";
 const FILE_LIMIT_BYTES = 20 * 1024 * 1024;
 
