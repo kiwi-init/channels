@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-linux, and dispatch-only jobs: desktop-mac, cli-macos, shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-linux, and dispatch-only jobs: desktop-mac, cli-macos, shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack, update-keeps-mac); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       update_from:
@@ -25,7 +25,7 @@ on:
         required: false
         default: ""
       release:
-        description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux"
+        description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux; update-keeps / mac updates the released app to it"
         required: false
         default: ""
 
@@ -56,7 +56,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           all="static test-unit test-flows build doc fuzz desktop-linux"
-          optional="desktop-mac cli-macos shots desktop-distros ios android desktop-windows desktop-el-pack"
+          optional="desktop-mac cli-macos shots desktop-distros ios android desktop-windows desktop-el-pack update-keeps-mac"
           case "$EVENT" in
             pull_request) pick="static test-unit" ;;
             workflow_dispatch)
@@ -251,77 +251,10 @@ jobs:
           EOF
       - name: ui checks, part a (feed stillness, scroll, width, layout, navigation and modals)
         if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: |
-          bun scripts/ci-parallel.ts -j 2 <<'EOF'
-          bun scripts/ui-still.ts --dist ui/dist
-          bun scripts/ui-scroll-fps.ts --check --dist ui/dist
-          bun scripts/ui-feed-width.ts --dist ui/dist
-          bun scripts/ui-doc-select-race.ts
-          bun scripts/ui-scroll-up.ts --dist ui/dist
-          bun scripts/ui-history-arrows.ts --dist ui/dist
-          bun scripts/ui-settings-remove.ts --dist ui/dist
-          bun scripts/ui-spec-names.ts --dist ui/dist
-          bun scripts/ui-utc-times.ts --dist ui/dist
-          bun scripts/ui-task-quote.ts --dist ui/dist
-          bun scripts/ui-stash-click.ts --dist ui/dist
-          bun scripts/ui-esc-and-name.ts --dist ui/dist
-          bun scripts/ui-composer-rooms.ts --dist ui/dist
-          bun scripts/ui-composer-focus.ts --dist ui/dist
-          bun scripts/ui-lazy-icons.ts --dist ui/dist
-          bun scripts/ui-mute-room.ts --dist ui/dist
-          bun scripts/ui-v2-keys.ts --dist ui/dist
-          bun scripts/ui-copy-recovers.ts --dist ui/dist
-          bun scripts/ui-modal.ts --dist ui/dist
-          bun scripts/ui-v2-find-key.ts --dist ui/dist
-          bun scripts/ui-v2-routing.ts --dist ui/dist
-          bun scripts/ui-back-picker.ts --dist ui/dist --browser chromium
-          bun scripts/ui-dismiss.ts --dist ui/dist --browser chromium
-          bun scripts/ui-sheet-parse.ts --dist ui/dist --browser chromium
-          bun scripts/ui-room-members.ts --chromium
-          bun scripts/ui-departed-dms.ts --dist ui/dist --browser chromium
-          bun scripts/ui-departed-reviewer.ts --dist ui/dist --browser chromium
-          bun scripts/ui-decide-shown.ts --dist ui/dist
-          bun scripts/ui-v2-memory-focus.ts --dist ui/dist
-          bun scripts/ui-v2-typed-words.ts --dist ui/dist
-          bun scripts/ui-v2-escape.ts --dist ui/dist
-          bun scripts/ui-axe.ts --v2 --dist ui/dist --skip label-content-name-mismatch,region
-          EOF
+        run: bun scripts/ui-checks.ts --part ui-a
       - name: ui checks, part b (layout rules, handles, bubbles, jumps, undo and archive)
         if: ${{ !cancelled() && matrix.part == 'ui-b' }}
-        run: |
-          bun scripts/ci-parallel.ts -j 2 <<'EOF'
-          bun scripts/ui-layout.ts --dist ui/dist
-          bun scripts/ui-handles.ts --dist ui/dist
-          bun scripts/ui-markdown-nodes.ts --browser chromium
-          bun scripts/ui-markdown-nodes.ts --browser webkit
-          bun scripts/ui-own-bubble.ts --dist ui/dist --browser chromium
-          bun scripts/ui-own-bubble.ts --dist ui/dist --browser webkit
-          bun scripts/ui-feed-latest.ts --dist ui/dist --browser chromium
-          bun scripts/ui-feed-latest.ts --dist ui/dist --browser webkit
-          bun scripts/ui-feed-wheel-up.ts --dist ui/dist --browser chromium
-          bun scripts/ui-feed-wheel-up.ts --dist ui/dist --browser webkit
-          bun scripts/ui-feed-late-font.ts --dist ui/dist --browser chromium
-          bun scripts/ui-feed-late-font.ts --dist ui/dist --browser webkit
-          bun scripts/ui-restore-place.ts --dist ui/dist
-          bun scripts/ui-older-search.ts --dist ui/dist
-          bun scripts/ui-message-link.ts --dist ui/dist
-          bun scripts/ui-history-archive.ts
-          bun scripts/ui-room-replies.ts --dist ui/dist --webkit
-          bun scripts/ui-cold-whole.ts --dist ui/dist --browser webkit
-          bun scripts/ui-task-settings.ts --dist ui/dist --browser webkit
-          bun scripts/ui-people-you.ts --dist ui/dist
-          bun scripts/ui-edit-delete.ts --dist ui/dist
-          bun scripts/ui-drag-regions.ts --dist ui/dist
-          bun scripts/ui-v2-grip.ts --dist ui/dist
-          bun scripts/ui-undo.ts --dist ui/dist --browser chromium
-          bun scripts/ui-person-click.ts --dist ui/dist --browser chromium
-          bun scripts/ui-own-tools.ts --dist ui/dist --browser chromium
-          bun scripts/ui-signs.ts --dist ui/dist --browser chromium
-          bun scripts/ui-side-still.ts --dist ui/dist --browser chromium
-          bun scripts/ui-kept-specs.ts --dist ui/dist --browser chromium
-          bun scripts/ui-face-moods.ts --dist ui/dist --browser chromium
-          bun scripts/ui-theirs-heading.ts --dist ui/dist --browser chromium
-          EOF
+        run: bun scripts/ui-checks.ts --part ui-b
 
   doc:
     name: build / doc, ${{ matrix.part }}
@@ -346,37 +279,10 @@ jobs:
         run: bun scripts/ui-harness.ts
       - name: doc send checks
         if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: |
-          bun scripts/ci-parallel.ts -j 2 <<'EOF'
-          bun scripts/ui-send-once.ts
-          bun scripts/ui-doc-hidden.ts
-          bun scripts/ui-doc-hidden.ts --webkit
-          bun scripts/ui-composer-doc.ts
-          bun scripts/ui-composer-doc.ts --webkit
-          bun scripts/ui-doc-replay.ts --chromium --second-window --rounds=2
-          bun scripts/ui-send-scroll.ts
-          bun scripts/ui-doc-image-order.ts
-          bun scripts/ui-doc-steady.ts
-          bun scripts/ui-doc-steady.ts --webkit
-          EOF
+        run: bun scripts/ui-checks.ts --part doc-send
       - name: doc edit and view checks
         if: ${{ !cancelled() && matrix.part == 'edit' && inputs.doc_still_loops == '' }}
-        run: |
-          bun scripts/ci-parallel.ts -j 2 <<'EOF'
-          bun scripts/ui-doc-follow.ts
-          bun scripts/ui-edit-old.ts
-          bun scripts/ui-msg-edit.ts
-          bun scripts/ui-msg-edit.ts --webkit
-          bun scripts/ui-feed-late-image.ts
-          bun scripts/ui-feed-late-image.ts --webkit
-          bun scripts/ui-feed-unread.ts
-          bun scripts/ui-feed-unread.ts --webkit
-          bun scripts/ui-image-thumbs.ts
-          bun scripts/ui-image-thumbs.ts --webkit
-          bun scripts/ui-doc-still.ts --dist ui/dist
-          bun scripts/ui-rail-needs.ts
-          bun scripts/ui-meadow.ts
-          EOF
+        run: bun scripts/ui-checks.ts --part doc-edit
       - name: ui a busy thread doc never scrolls on its own, under the composer or while you read, in WebKit (loops)
         if: ${{ !cancelled() && matrix.part == 'edit' && inputs.doc_still_loops != '' }}
         env:
@@ -415,16 +321,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/doc-fuzz"
-          bun scripts/ci-parallel.ts -j 3 <<EOF
-          bun scripts/ui-doc-fuzz.ts --chromium --seed=1 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/chromium-seed-1.txt"
-          bun scripts/ui-doc-fuzz.ts --chromium --seed=7 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/chromium-seed-7.txt"
-          bun scripts/ui-doc-fuzz.ts --chromium --seed=8 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/chromium-seed-8.txt"
-          bun scripts/ui-doc-fuzz.ts --webkit --seed=1 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/webkit-seed-1.txt"
-          bun scripts/ui-doc-fuzz.ts --webkit --seed=7 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/webkit-seed-7.txt"
-          bun scripts/ui-doc-fuzz.ts --webkit --seed=8 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/webkit-seed-8.txt"
-          bun scripts/ui-doc-owner.ts
-          bun scripts/ui-doc-owner.ts --webkit
-          EOF
+          bun scripts/ui-checks.ts --part fuzz
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -457,7 +354,7 @@ jobs:
             if [ "${{ matrix.engine }}" = chromium ]; then
               bun scripts/shoot-app.ts --dist ui/dist --v2 --theme dark --shard "$shard" "$RUNNER_TEMP/shots" &
             else
-              bun scripts/shoot-app.ts --dist ui/dist --browser webkit --theme light --shard "$shard" "$RUNNER_TEMP/shots-webkit" &
+              bun scripts/shoot-app.ts --dist ui/dist --v2 --browser webkit --theme light --shard "$shard" "$RUNNER_TEMP/shots-webkit" &
             fi
             pids="$pids $!"
           done
@@ -942,8 +839,8 @@ jobs:
     name: ios / build
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['ios']
-    runs-on: macos-latest
-    timeout-minutes: 40
+    runs-on: macos-26
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -955,7 +852,7 @@ jobs:
         run: bunx tsrs --noEmit -p ios/engine/tsconfig.json && bunx tsrs --noEmit -p ios/scripts/tsconfig.json && bun scripts/ci-tests.ts phone
       - name: swift lint
         if: ${{ !cancelled() }}
-        run: xcrun swift-format lint -r --strict --configuration ios/.swift-format ios/Channels ios/ChannelsUITests ios/ChannelsLive ios/Shared ios/scripts/live-open
+        run: xcrun swift-format lint -r --strict --configuration ios/.swift-format ios/Channels ios/ChannelsTests ios/ChannelsUITests ios/ChannelsLive ios/Shared ios/scripts/live-open
       - name: app build
         if: ${{ !cancelled() }}
         run: xcodebuild -project ios/Channels.xcodeproj -scheme Channels -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO build
@@ -970,7 +867,7 @@ jobs:
         run: |
           sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-[0-9]")) | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a | tonumber), (.b | tonumber)]) as $v | .value[] | select(.name | startswith("iPhone")) | {v: $v, udid}] | sort_by(.v) | last | .udid')
           xcrun simctl list devices available | awk -v s="$sim" '/^-- iOS/ { r = $0 } index($0, s) { print r, $0; exit }'
-          xcodebuild -project ios/Channels.xcodeproj -scheme Channels -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/ios-sim" -resultBundlePath "$RUNNER_TEMP/languages.xcresult" -only-testing:ChannelsUITests/LanguageTests -only-testing:ChannelsUITests/UpdatesTests -only-testing:ChannelsUITests/TitleTests -only-testing:ChannelsUITests/DemoTests -only-testing:ChannelsUITests/LiveShotTests CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project ios/Channels.xcodeproj -scheme Channels -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/ios-sim" -resultBundlePath "$RUNNER_TEMP/languages.xcresult" -only-testing:ChannelsTests -only-testing:ChannelsUITests/LanguageTests -only-testing:ChannelsUITests/UpdatesTests -only-testing:ChannelsUITests/TitleTests -only-testing:ChannelsUITests/DemoTests -only-testing:ChannelsUITests/LiveShotTests CODE_SIGNING_ALLOWED=NO test
       - name: language shots
         if: ${{ !cancelled() }}
         run: |
@@ -1062,9 +959,53 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
+  update-keeps-mac:
+    name: update-keeps / mac
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['update-keeps-mac']
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - id: versions
+        name: The released app and the published version it updates to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::release must name the published version to update to, like 2026.12.14-rc.3"; exit 1; }
+          stable=$(sed -n 's/^  RELEASED_STABLE: //p' .github/workflows/release-build.yml)
+          [ -n "$stable" ] || { echo "::error::release-build.yml has no RELEASED_STABLE"; exit 1; }
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+          gh release download "$stable" --pattern '*-mac-arm64.zip' --dir old
+          gh release download "v$RELEASE" --pattern "Channels-$RELEASE-mac-arm64.zip" --pattern SHA256SUMS --dir new
+          (cd new && grep " Channels-$RELEASE-mac-arm64.zip\$" SHA256SUMS | shasum -a 256 -c -)
+          bun -e 'const f = "desktop/package.json"; const p = await Bun.file(f).json(); await Bun.write(f, JSON.stringify({ ...p, version: process.env.RELEASE }, null, 2))'
+      - name: The released app's source, for its own install step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.versions.outputs.stable }}
+          path: released
+          persist-credentials: false
+      - name: Neither app updates itself from GitHub during the test
+        run: echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts
+      - name: Updating the released app loses no account, channel, setting or draft
+        run: bun desktop/scripts/update-keeps.ts old/*-mac-arm64.zip new/*-mac-arm64.zip released shots
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-keeps-mac
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+
   ci-ok:
     name: ci-ok
-    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows, desktop-el-pack]
+    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows, desktop-el-pack, update-keeps-mac]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

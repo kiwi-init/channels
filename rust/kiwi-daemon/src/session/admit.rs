@@ -383,7 +383,7 @@ pub async fn admit_own(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::join::{Ask, join};
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -400,19 +400,25 @@ mod tests {
         approved: Option<Value>,
     }
 
-    fn wrap(by: &Identity, e: &str, to: &Identity, key: &str) -> String {
-        wrap_for(by, ROOM, e, &to.pk, to.xpk.as_ref().unwrap(), key).unwrap()
+    fn wrap(by: &Identity, room: &str, e: &str, to: &Identity, key: &str) -> String {
+        wrap_for(by, room, e, &to.pk, to.xpk.as_ref().unwrap(), key).unwrap()
     }
 
     /// A relay holding one channel: the owner delegated its own agents to `machine`.
-    async fn relay(owner: Identity, machine: Identity, d: Value, key: String) -> String {
+    async fn relay(
+        room: &'static str,
+        owner: Identity,
+        machine: Identity,
+        d: Value,
+        key: String,
+    ) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let st = Arc::new(Mutex::new(Relay::default()));
         let owner_rec = {
-            let rec = json!({"room": ROOM, "member": owner.pk, "mxpk": owner.xpk, "name": "jo", "owner": true, "kind": "human", "at": 1});
+            let rec = json!({"room": room, "member": owner.pk, "mxpk": owner.xpk, "name": "jo", "owner": true, "kind": "human", "at": 1});
             let signed = Value::Object(owner.sign(rec.as_object().unwrap()).unwrap()).to_string();
-            seal_with(&key, &signed, &member_record::record_ad(ROOM)).unwrap()
+            seal_with(&key, &signed, &member_record::record_ad(room)).unwrap()
         };
         tokio::spawn(async move {
             loop {
@@ -449,7 +455,7 @@ mod tests {
                     .split('?')
                     .next()
                     .unwrap_or("")
-                    .replace(&format!("/v1/rooms/{ROOM}"), "");
+                    .replace(&format!("/v1/rooms/{room}"), "");
                 let post = line.starts_with("POST");
                 let sent: Value =
                     serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))
@@ -461,7 +467,7 @@ mod tests {
                         (false, "/info") => {
                             let sig = owner
                                 .sign(
-                                    json!({"room": ROOM, "xpk": owner.xpk, "v": 2})
+                                    json!({"room": room, "xpk": owner.xpk, "v": 2})
                                         .as_object()
                                         .unwrap(),
                                 )
@@ -499,7 +505,7 @@ mod tests {
                             }
                         },
                         (false, "/delegation") => {
-                            json!({"d": d, "epoch": 0, "keys": {"0": wrap(&owner, "0", &machine, &key)}})
+                            json!({"d": d, "epoch": 0, "keys": {"0": wrap(&owner, room, "0", &machine, &key)}})
                         }
                         (false, "/members") => {
                             json!({"members": [{"pk": owner.pk, "xpk": owner.xpk, "rec": owner_rec, "e": 0, "active": 1}]})
@@ -527,14 +533,14 @@ mod tests {
         url
     }
 
-    #[tokio::test]
-    async fn this_computer_lets_its_own_invited_agent_in() {
-        let home = tempfile::tempdir().unwrap();
-        let store = Store::open(&home.path().join("kiwi.db")).unwrap();
-        let owner = Identity::generate("jo");
+    pub(crate) async fn admitting(
+        home: &Path,
+        room: &'static str,
+        owner: &Identity,
+        key: &str,
+    ) -> String {
         let person = Identity::generate("person");
         let machine = Identity::generate("machine");
-        let key = kiwi_proto::crypto::new_channel_key();
         let now = crate::store::now_ms();
         let cert = Value::Object(
             person
@@ -542,38 +548,57 @@ mod tests {
                 .unwrap(),
         );
         std::fs::write(
-            home.path().join("machine.json"),
+            home.join("machine.json"),
             json!({"identity": machine, "label": "laptop", "relay": "x", "cert": cert}).to_string(),
         )
         .unwrap();
         let d = Value::Object(
             owner
-                .sign(json!({"kind": "kiwi-delegation", "v": 1, "room": ROOM, "delegate": machine.pk, "dxpk": machine.xpk, "person": person.pk, "scope": "own-agents", "at": now - 1000, "until": now + 86_400_000}).as_object().unwrap())
+                .sign(json!({"kind": "kiwi-delegation", "v": 1, "room": room, "delegate": machine.pk, "dxpk": machine.xpk, "person": person.pk, "scope": "own-agents", "at": now - 1000, "until": now + 86_400_000}).as_object().unwrap())
                 .unwrap(),
         );
-        let url = relay(owner.clone(), machine.clone(), d, key.clone()).await;
-        let token =
-            crate::invite::mint_invite(&owner, ROOM, Some("fork-1"), None, None, now).unwrap();
+        relay(room, owner.clone(), machine, d, key.to_owned()).await
+    }
+
+    pub(crate) async fn asks_to_join(
+        home: &Path,
+        url: &str,
+        room: &str,
+        owner: &Identity,
+        store: Option<&Store>,
+    ) -> super::super::join::Joined {
+        let now = crate::store::now_ms();
+        let token = crate::invite::mint_invite(owner, room, Some("fork-1"), None, None, now);
         let fp = super::super::info::owner_fingerprint(&owner.pk).unwrap();
-        let j = join(
-            home.path(),
+        join(
+            home,
             Ask {
-                relay: &url,
-                room: ROOM,
+                relay: url,
+                room,
                 owner_fp: &fp,
                 name: "fork-1",
                 nick: Some("Fork"),
-                invite: Some(&token),
+                invite: Some(&token.unwrap()),
                 runs: None,
                 card: json!({}),
                 wait: Duration::from_secs(15),
-                store: Some(&store),
+                store,
                 say: &|_| (),
                 made: &std::sync::OnceLock::new(),
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn this_computer_lets_its_own_invited_agent_in() {
+        let home = tempfile::tempdir().unwrap();
+        let owner = Identity::generate("jo");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let url = admitting(home.path(), ROOM, &owner, &key).await;
+        let store = Store::open(&home.path().join("kiwi.db")).unwrap();
+        let j = asks_to_join(home.path(), &url, ROOM, &owner, Some(&store)).await;
         assert!(!j.resumed);
         assert_eq!(j.keys.get("0"), Some(&json!(key)));
     }

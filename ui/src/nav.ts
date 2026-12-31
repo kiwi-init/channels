@@ -9,15 +9,13 @@ import { keepPlace, keptPlace, spotAt, spotKey, whereKey, type Spot, type Tab } 
 
 export type SpecPart = "spec" | "inside" | "result"
 
-type GithubView = "prs" | "issues"
+type Panel = { kind: "task"; task: number } | { kind: "pr"; repo: string; number: number } | { kind: "issue"; repo: string; number: number } | { kind: "thread"; seq: number; focus?: number }
 
-export type Panel = { kind: "task"; task: number } | { kind: "pr"; repo: string; number: number } | { kind: "issue"; repo: string; number: number } | { kind: "thread"; seq: number; focus?: number }
-
-export type ChannelTab = "overview" | "general" | "routing" | "memory" | "schedules" | "rooms" | "tasks" | "github" | "notes"
+export type ChannelTab = "overview" | "general" | "routing" | "memory" | "schedules" | "rooms" | "tasks" | "github"
 
 type ModalView = { kind: "person"; name: string } | { kind: "channel"; tab?: ChannelTab; end?: true } | { kind: "invite" } | { kind: "add-agent" } | { kind: "versions"; thread: string; name: string }
 
-type Dialog = "new-channel" | "new-room" | "join" | "palette" | "bring-back" | null
+type Dialog = "new-channel" | "join" | "bring-back" | null
 
 export type Section = "account" | "appearance" | "computers" | "agents" | "about"
 
@@ -34,7 +32,6 @@ export interface Nav {
   section: Section
   invite?: string
   invited: number
-  github?: GithubView
   spec?: number
   part?: SpecPart
   back: readonly Place[]
@@ -48,8 +45,8 @@ type Listed = readonly Pick<ChannelTile, "code">[]
 export type Go =
   | { to: "channel"; code: string; jump?: true }
   | { to: "where"; where: Where; jump?: true; replace?: true; person?: string }
+  | { to: "left"; channel: string; where: Where }
   | { to: "tab"; tab: Tab }
-  | { to: "github"; view: GithubView }
   | { to: "spec"; ask: number | null; part?: SpecPart }
   | { to: "panel"; panel: Panel | null }
   | { to: "task"; task: number }
@@ -97,6 +94,7 @@ function samePlace(a: Place, b: Place): boolean {
 
 export function navigate(nav: Nav, go: Go): Nav {
   if (go.to === "history") return nav.modal ? { ...nav, modal: null } : travel(go.among ? withoutGone(nav, go.among) : nav, go.step)
+  if (go.to === "left") return withoutPlace(nav, go.channel, go.where)
   const next = step(nav, go)
   const was = placeOf(nav)
   const restore = next.restore === undefined ? next : { ...next, restore: undefined }
@@ -163,6 +161,12 @@ export function withoutGone(nav: Nav, listed: Listed): Nav {
   return back === nav.back && ahead === nav.ahead ? nav : { ...nav, back, ahead }
 }
 
+function withoutPlace(nav: Nav, channel: string, where: Where): Nav {
+  const stays = (p: Place): boolean => p.at !== "channel" || p.channel !== channel || !sameWhere(p.where, where)
+  const there = nav.channel === channel && sameWhere(nav.where, where)
+  return { ...nav, ...(there ? { where: GENERAL } : {}), back: nav.back.filter(stays), ahead: nav.ahead.filter(stays) }
+}
+
 function travel(nav: Nav, way: "back" | "forward"): Nav {
   const from = way === "back" ? nav.back : nav.ahead
   const to = from.at(-1)
@@ -173,7 +177,7 @@ function travel(nav: Nav, way: "back" | "forward"): Nav {
   return way === "back" ? { ...moved, back: rest, ahead: [...nav.ahead, here] } : { ...moved, ahead: rest, back: [...nav.back, here] }
 }
 
-function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
+function step(nav: Nav, go: Exclude<Go, { to: "history" } | { to: "left" }>): Nav {
   switch (go.to) {
     case "channel": {
       const where = go.code === nav.channel ? nav.where : keptPlace(go.code)?.where
@@ -185,8 +189,6 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
       return { ...nav, page: "channel", where: go.where, tab: "chat", panel: nav.panel?.kind === "thread" ? null : nav.panel, modal: go.replace ? nav.modal : null }
     case "tab":
       return { ...nav, page: "channel", tab: go.tab }
-    case "github":
-      return { ...nav, page: "channel", tab: "github", github: go.view }
     case "spec":
       return go.ask === null
         ? { ...nav, page: "channel", tab: "specs", spec: undefined, part: undefined }
@@ -249,7 +251,6 @@ const whole = (ctx: Ctx | null): Ctx => {
 }
 
 export const NavContext = createContext<Nav | undefined>(undefined)
-export const TilesContext = createContext<ChannelTile[] | undefined>(undefined)
 export const PrefsContext = createContext<Prefs | undefined>(undefined)
 export const AccountContext = createContext<Account | null | undefined>(undefined)
 export const NamesContext = createContext<ReadonlyMap<string, string> | null | undefined>(undefined)
@@ -257,10 +258,6 @@ export const OpenContext = createContext<Channel | null | undefined>(undefined)
 
 export function useNav(): Nav {
   return use(NavContext) ?? whole(use(AppContext)).nav
-}
-
-export function useTiles(): ChannelTile[] {
-  return use(TilesContext) ?? whole(use(AppContext)).app.channels
 }
 
 export function useAppPrefs(): Prefs {

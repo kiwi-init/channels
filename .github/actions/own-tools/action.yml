@@ -31,7 +31,7 @@ runs:
         path: |
           dist/tmux
           dist/${{ steps.key.outputs.vt }}
-        key: own-tools-${{ inputs.tmux == 'true' && 'tmux' || 'vt' }}-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ steps.key.outputs.image }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'src/vt/shim.c', 'packages/core/src/node/own-tools.ts') }}
+        key: own-tools-${{ inputs.tmux == 'true' && 'tmux' || 'vt' }}-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ inputs.tmux == 'true' && steps.key.outputs.image || 'any' }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'src/vt/shim.c', 'packages/core/src/node/own-tools.ts') }}
     - name: the tmux the app bundles, linked only to the system's own libraries
       if: inputs.tmux == 'true' && steps.cache.outputs.cache-hit != 'true'
       shell: bash

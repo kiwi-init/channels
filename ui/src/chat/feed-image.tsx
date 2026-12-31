@@ -1,6 +1,7 @@
 import "~/i18n/en/chat-view"
 import { Suspense } from "react"
 
+import { pictureBox } from "~/chat/picture-box"
 import { t } from "~/i18n/i18n"
 import { later } from "~/kit/later"
 import type { Image } from "~/model"
@@ -12,7 +13,7 @@ export function ShownImage({ image, open }: { image: Image; open: (url: string, 
   return (
     <Suspense
       fallback={
-        <span className="msg-image-spot" title={image.alt} role="status">
+        <span {...pictureBox(image)} title={image.alt} role="status">
           {t("chat.feed.image.loading")}
         </span>
       }

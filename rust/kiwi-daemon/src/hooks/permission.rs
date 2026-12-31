@@ -326,7 +326,8 @@ impl HeldSession {
         let marker = dir.join(format!("{safe}.pid.newer"));
         let since = crate::store::now_ms();
         let overtaken = || {
-            let _ = std::fs::write(&marker, crate::store::now_ms().to_string());
+            let _ =
+                crate::paths::write_note(&marker, crate::store::now_ms().to_string().as_bytes());
             None
         };
         for _ in 0..2 {
@@ -550,8 +551,9 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
         }
     };
     let mut watch = CallWatch::new(&ask.transcript, ask.call.clone());
+    let _hold = shared.door.hold(&ask.alias, &ask.agent);
     let mut feed = shared
-        .agent(&ask.alias, &ask.agent)
+        .seat_for(&ask.alias, &ask.agent)
         .map(|h| h.feed.subscribe());
     let mut last_look = Instant::now();
     let settled = loop {

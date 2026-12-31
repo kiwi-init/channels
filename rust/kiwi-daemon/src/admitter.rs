@@ -10,6 +10,7 @@ use crate::Shared;
 use crate::session::admit::admit_own;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -26,19 +27,22 @@ struct Watch {
     owner: String,
     since: i64,
     until: i64,
+    asks: u64,
 }
 
-static WATCHES: LazyLock<Mutex<BTreeMap<String, Watch>>> =
-    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+type Watches = BTreeMap<(PathBuf, String), Watch>;
+
+static WATCHES: LazyLock<Mutex<Watches>> = LazyLock::new(Mutex::default);
 
 /// Watch `room` on `relay` for `owner` for `grace_ms` from now (admit.ts watch).
-pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
+pub fn watch(home: &Path, relay: &str, room: &str, owner: &str, grace_ms: i64) {
     let now = crate::store::now_ms();
-    let key = format!("{relay} {room}");
+    let key = (home.to_owned(), format!("{relay} {room}"));
     let mut w = WATCHES.lock().unwrap();
     match w.get_mut(&key) {
         Some(x) if x.owner == owner => {
             x.since = now;
+            x.asks += 1;
             x.until = x.until.max(now + grace_ms);
         }
         _ => {
@@ -50,10 +54,18 @@ pub fn watch(relay: &str, room: &str, owner: &str, grace_ms: i64) {
                     owner: owner.to_string(),
                     since: now,
                     until: now + grace_ms,
+                    asks: 1,
                 },
             );
         }
     }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn times_asked(home: &Path) -> u64 {
+    let watches = WATCHES.lock().unwrap();
+    let mine = watches.iter().filter(|((of, _), _)| of == home);
+    mine.map(|(_, w)| w.asks).sum()
 }
 
 /// The room an `admit` verb names (readAdmitRoom): an http(s) relay, a 32-hex room and a
@@ -76,8 +88,8 @@ pub fn room_of(p: &Value) -> Option<(String, String, String)> {
 }
 
 /// Watch the channel whose room is `room` on `relay`, for its owner from config.
-pub fn watch_room(relay: &str, room: &str, grace_ms: i64) {
-    let Some(settings) = crate::settings::read(&crate::paths::kiwi_home()) else {
+pub fn watch_room(home: &std::path::Path, relay: &str, room: &str, grace_ms: i64) {
+    let Some(settings) = crate::settings::read(home) else {
         return;
     };
     let owner = settings
@@ -91,7 +103,7 @@ pub fn watch_room(relay: &str, room: &str, grace_ms: i64) {
         })
         .and_then(|ch| ch.get("ownerPk").and_then(Value::as_str));
     if let Some(owner) = owner {
-        watch(relay, room, owner, grace_ms);
+        watch(home, relay, room, owner, grace_ms);
     }
 }
 
@@ -107,7 +119,7 @@ pub fn spawn(shared: Arc<Shared>) {
                 let room = ch.get("roomId").and_then(Value::as_str);
                 let owner = ch.get("ownerPk").and_then(Value::as_str);
                 if let (Some(room), Some(owner)) = (room, owner) {
-                    watch(relay, room, owner, 0);
+                    watch(&shared.home, relay, room, owner, 0);
                 }
             }
         }
@@ -121,18 +133,22 @@ pub fn spawn(shared: Arc<Shared>) {
 }
 
 async fn tick(shared: &Arc<Shared>) {
-    let rooms: Vec<(String, String, String, String)> = WATCHES
+    let rooms: Vec<_> = WATCHES
         .lock()
         .unwrap()
         .iter()
-        .map(|(k, w)| (k.clone(), w.relay.clone(), w.room.clone(), w.owner.clone()))
+        .filter(|((home, _), _)| *home == shared.home)
+        .map(|(k, w)| {
+            let (relay, room, owner) = (w.relay.clone(), w.room.clone(), w.owner.clone());
+            (k.clone(), relay, room, owner, w.asks)
+        })
         .collect();
     if rooms.is_empty() {
         return;
     }
     // Only a machine with a key can admit (admit.ts: no machine drops the watch).
     let machine = crate::invite::machine_identity(&shared.home).filter(|m| m.xsk.is_some());
-    for (key, relay, room, owner) in rooms {
+    for (key, relay, room, owner, served) in rooms {
         let Some(id) = &machine else {
             WATCHES.lock().unwrap().remove(&key);
             continue;
@@ -153,7 +169,7 @@ async fn tick(shared: &Arc<Shared>) {
             if waiting > 0 && now - x.since < LONGEST_MS {
                 x.until = x.until.max(now + 2 * EVERY.as_millis() as i64);
             }
-            if now >= x.until {
+            if now >= x.until && x.asks == served {
                 w.remove(&key);
             }
         }

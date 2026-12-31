@@ -61,7 +61,7 @@ const render = (shown: Spec = spec, what: "progress" | "boxes" = "progress"): st
   renderToStaticMarkup(
     <AppContext.Provider value={{ app: { channel }, go: () => {} } as unknown as Ctx}>
       <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
-        {what === "boxes" ? <Boxes channel={channel} spec={shown} /> : <Progress channel={channel} spec={shown} />}
+        {what === "boxes" ? <Boxes channel={channel} spec={shown} label="Done when" /> : <Progress channel={channel} spec={shown} />}
       </ActContext.Provider>
     </AppContext.Provider>
   )
@@ -91,11 +91,11 @@ describe("a spec's result names agents by nickname (#1763)", () => {
 
 describe("a spec's done-when boxes", () => {
   test("each box is named by its own line, so a screen reader says what ticking it proves", () => {
-    const html = render({ ...spec, text: wrote("# Export the board\n\n## Done when\n- [x] a button\n- [ ] a spreadsheet opens") }, "boxes")
-    const labels = [...html.matchAll(/role="checkbox" aria-checked="(true|false)" aria-labelledby="([^"]+)"/g)].map((m) => [m[1], m[2]])
-    expect(labels).toHaveLength(2)
-    const words = labels.map(([, id]) => new RegExp(`<span id="${id}">(.*?)</span></li>`).exec(html)?.[1]?.replace(/<[^>]+>/g, ""))
-    expect(labels.map(([on]) => on)).toEqual(["true", "false"])
-    expect(words).toEqual(["a button", "a spreadsheet opens"])
+    const html = render({ ...spec, approved: { by: "jow", at: NOW, v: 1, text: spec.text }, text: wrote("# Export the board\n\n## Done when\n- [x] a button\n- [ ] a spreadsheet opens") }, "boxes")
+    const boxes = [...html.matchAll(/<button[^>]*role="checkbox" aria-checked="(true|false)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[1], m[2]?.replace(/<[^>]+>/g, "")])
+    expect(boxes).toEqual([
+      ["true", "a button"],
+      ["false", "a spreadsheet opens"],
+    ])
   })
 })

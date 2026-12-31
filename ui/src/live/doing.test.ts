@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts"
-import { cleanActivity, type Event, type Message } from "@kiwi/core/protocol.ts"
+import { cleanActivity } from "@kiwi/core/activity.ts"
+import type { Event, Message } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import type { Online } from "@kiwi/channel/online.ts"
 import { liveOf, restOf, unsureOf, workingIn } from "~/doing"

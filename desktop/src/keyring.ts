@@ -56,7 +56,7 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 
 const OLDER_PAGE = 500;
 const DOC_SYNC_MS = 4_000;
-const OLD_WRITER = "A newer Channels writes in this thread. Switch to the new look or restart Channels to keep typing";
+const OLD_WRITER = "A newer Channels writes in this thread. Restart Channels to keep typing";
 import { channelAccess, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
 
 export interface KeyHost {
@@ -589,7 +589,8 @@ export class Keyring implements ChannelOps {
       case "Unread": {
         const key = ch.access.keys[String(ch.access.epoch)];
         const row: CachedRow | null = key ? await packEnvelope(key, ch.roomId, ch.access.epoch, ev.envelope).catch(() => null) : null;
-        return { _tag: "Unread", seq: ev.envelope.seq, row, ...(ch.unopened.has(ev.envelope.seq) ? { later: true as const } : {}) };
+        const why = ev.error !== undefined ? { failed: true as const } : ch.unopened.has(ev.envelope.seq) ? { later: true as const } : {};
+        return { _tag: "Unread", seq: ev.envelope.seq, row, ...why };
       }
       case "Presence":
         return { _tag: "Presence", presence: ev.presence };

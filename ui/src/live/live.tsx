@@ -237,7 +237,7 @@ export function LiveDuties({ open, view, go }: { open: string | null; view: View
     return (
       <>
         {homes}
-        <OpenMember key={member.code} member={member} view={view} />
+        <OpenMember key={`${member.code}:${member.identity.pk}`} member={member} view={view} />
       </>
     )
   if (pending)

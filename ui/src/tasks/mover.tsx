@@ -64,9 +64,3 @@ export function quietWords(channel: Channel, task: Task, now: number): string | 
 }
 
 export const useTaskNow = (): number => useNow(TASK_TICK_MS)
-
-export const seesQuiet = (channel: Channel): boolean => channel.youOwn || channel.lead === channel.you
-
-export function quietTasks(channel: Channel, now: number): Task[] {
-  return channel.tasks.filter((task) => !task.archived && quietFor(task, now) !== null).sort((a, b) => (a.quiet?.since ?? 0) - (b.quiet?.since ?? 0))
-}

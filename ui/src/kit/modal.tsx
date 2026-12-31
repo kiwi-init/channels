@@ -4,8 +4,6 @@ import { useEffect, useRef, type ReactNode } from "react"
 import { t } from "~/i18n/i18n"
 import { cx, IconButton } from "~/kit/bits"
 
-type ModalSize = "narrow" | "wide"
-
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 const typedIn = (el: EventTarget | null): boolean =>
@@ -21,7 +19,6 @@ export function Modal({
   title,
   sub,
   lead,
-  tabs,
   foot,
   size,
   className,
@@ -34,9 +31,8 @@ export function Modal({
   title: ReactNode
   sub?: ReactNode
   lead?: ReactNode
-  tabs?: ReactNode
   foot?: ReactNode
-  size?: ModalSize
+  size?: "narrow"
   className?: string
   children?: ReactNode
 }) {
@@ -61,7 +57,7 @@ export function Modal({
       role="dialog"
       aria-modal="true"
       tabIndex={-1}
-      className={cx("modal", size && `is-${size}`, !!tabs && "has-tabs", !children && "is-bare")}
+      className={cx("modal", size && `is-${size}`, !children && "is-bare")}
       aria-label={label}
       onClose={(e) => {
         if (e.target === e.currentTarget && wanted.current) onClose()
@@ -96,7 +92,6 @@ export function Modal({
               {sub && <p>{sub}</p>}
             </div>
             <IconButton icon="close" label={t("kit.modal.close")} onClick={onClose} />
-            {tabs && <div className="modal-tabs">{tabs}</div>}
           </header>
           {children && <div className={cx("modal-body", className)}>{children}</div>}
           {foot && <footer className="modal-foot">{foot}</footer>}

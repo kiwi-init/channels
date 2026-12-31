@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { isEnded } from "@kiwi/core/finished.ts";
 import { fold, rosterOf } from "@kiwi/core/state.ts";
 import { turnsOf } from "@kiwi/core/turns.ts";
 import { createHeadlessE2e, type HeadlessE2e } from "./headless-e2e.ts";
@@ -40,13 +41,13 @@ describe("T100: each headless turn records its session and commit in the room's 
     expect(listed[0]).toMatchObject({ seat: coord.handle, session: ev.session, commit: ev.commit ?? null, harness: "claude" });
   });
 
-  test("a runner that starts an ended agent again clears its end", async () => {
+  test("an agent that is started again no longer counts as ended", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true } });
     await env.owner.ownerCh.send("", { kind: "event", ev: { op: "fact.set", key: "ended.clever-fox", value: "its work is done" } });
-    const facts = async () => fold((await env!.owner.ownerCh.history(0)).messages, rosterOf(await env!.owner.ownerCh.members()), Date.now()).facts;
-    expect((await facts()).has("ended.clever-fox")).toBe(true);
+    const ended = async () => isEnded(fold((await env!.owner.ownerCh.history(0)).messages, rosterOf(await env!.owner.ownerCh.members()), Date.now()), "clever-fox");
+    expect(await ended()).toBe(true);
     await env.spawnCoordinator({ handle: "clever-fox" });
-    await env.until(async () => !(await facts()).has("ended.clever-fox"), "the runner cleared the end");
+    await env.until(async () => !(await ended()), "its end no longer counts");
   });
 
   test("a turn that ends just before the runner is stopped is still recorded (T686)", async () => {

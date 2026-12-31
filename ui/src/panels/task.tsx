@@ -56,7 +56,7 @@ function since(at: number): string {
   return age === "recent" ? t("panels.task.ago", { time: ago(at) }) : ago(at)
 }
 
-export const holds = (a: Ask, id: number): a is PermissionAsk | QuestionAsk =>
+const holds = (a: Ask, id: number): a is PermissionAsk | QuestionAsk =>
   a.kind === "permission" ? a.task === id && !a.answer : a.kind === "question" ? (a.task === id || a.holds.includes(id)) && !a.answer && !a.closed : false
 
 const openImage = viewImage
@@ -157,7 +157,7 @@ function Who({ channel, name, markLeft = false }: { channel: Channel; name: stri
   )
 }
 
-export function stepState(step: TaskStep, now: number): string | null {
+function stepState(step: TaskStep, now: number): string | null {
   if (step.state === "done") return t("panels.task.step.done")
   if (step.state === "skipped") return t("panels.task.step.skipped")
   if (step.state !== "current") return null
@@ -323,7 +323,7 @@ const aboutOf = (p: Person): string =>
     .filter(Boolean)
     .join(" · ")
 
-export function Assign({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
+function Assign({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
   const [why, setWhy] = useState("")
@@ -374,7 +374,7 @@ export function Assign({ channel, task, open, onClose }: { channel: Channel; tas
   )
 }
 
-export function PickReviewer({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
+function PickReviewer({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
   const people = channel.people.filter((p) => !p.left && !p.readOnly && p.name !== task.owner).sort(agentsFirst)
@@ -546,7 +546,7 @@ function TaskMenu({ channel, task, live }: { channel: Channel; task: Task; live:
   )
 }
 
-export function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
+function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const [title, setTitle] = useState(wordsRaw(task.title))
   const [detail, setDetail] = useState(task.detail ? wordsRaw(task.detail) : "")
@@ -631,7 +631,7 @@ function State({ channel, task, live, may }: { channel: Channel; task: Task; liv
   )
 }
 
-export function Cancel({ channel, task, live, open, onClose }: { channel: Channel; task: Task; live: Live; open: boolean; onClose: () => void }) {
+function Cancel({ channel, task, live, open, onClose }: { channel: Channel; task: Task; live: Live; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
   const [why, setWhy] = useReason(reasonKey(channel.code, task.id, "cancel"))

@@ -112,6 +112,7 @@ import { asideIn, type AsideOf } from "~/live/aside"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { asideKey, seenAt, shownPart } from "@kiwi/app/threads.ts"
+import { byMark, type IsNew } from "~/live/late"
 
 type Seen = Readonly<Record<string, number>>
 
@@ -318,7 +319,16 @@ export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, tog
   }
 }
 
-export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf, asideRead?: (m: Wire) => number | undefined): Room[] {
+export function roomsOf(
+  state: ChannelState,
+  messages: readonly Wire[],
+  me: string,
+  seen: Seen,
+  from: number,
+  asideOf?: AsideOf,
+  asideRead?: (m: Wire) => number | undefined,
+  isNew: IsNew = byMark
+): Room[] {
   const fresh: number[] = []
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
@@ -328,7 +338,7 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
     if (room?.dm || room?.self || asideOf?.(m)) continue
-    if (m.seq <= (asideRead?.(m) ?? seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from))) continue
+    if (!isNew(m.seq, asideRead?.(m) ?? seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from))) continue
     if (asideRead && id === GENERAL_ROOM) fresh.push(m.seq)
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
@@ -346,18 +356,28 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
   }))
 }
 
-export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number): ReadonlyMap<number, number> {
+export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, isNew: IsNew = byMark): ReadonlyMap<number, number> {
   const out = new Map<number, number>()
   for (const m of messages) {
     const place = state.placeOf.get(m.seq)
     if (place?.kind !== "task" || m.kind === "event" || ignored(state.trust.get(m.seq)) || state.deleted.has(m.seq) || !mentionsYou(m, me)) continue
-    if (m.seq <= seenAt(seen, placeKey(place), from)) continue
+    if (!isNew(m.seq, seenAt(seen, placeKey(place), from))) continue
     out.set(place.task, (out.get(place.task) ?? 0) + 1)
   }
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, here?: ReadonlySet<number>): Direct[] {
+export function directsOf(
+  state: ChannelState,
+  messages: readonly Wire[],
+  seat: string,
+  seen: Seen,
+  asideOf?: AsideOf,
+  asidesFrom = 0,
+  together = 0,
+  here?: ReadonlySet<number>,
+  isNew: IsNew = byMark
+): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
@@ -371,7 +391,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     const other = place.with[0] === me ? place.with[1] : place.with[0]
     at.set(other, m.ts)
     marks.set(other, seenAt(seen, placeKey(place)))
-    if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, placeKey(place))) unread.set(other, (unread.get(other) ?? 0) + 1)
+    if (rootOf(m.from, state.members) !== me && m.kind !== "event" && isNew(m.seq, seenAt(seen, placeKey(place)))) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const m of messages) {
     const other = dmRoomWith(state, seat, m)
@@ -380,7 +400,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, key))
     membersOnly.add(other)
-    if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
+    if (rootOf(m.from, state.members) !== me && m.kind !== "event" && isNew(m.seq, seenAt(seen, key))) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   const readAt = asideOf && asideReadIn(asideOf, seen, asidesFrom, together, here)
   for (const m of asideOf ? messages : []) {
@@ -390,7 +410,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
     if (!asideNews.has(other)) asides.set(other, Math.max(asides.get(other) ?? 0, read))
-    if (m.seq <= read) continue
+    if (!isNew(m.seq, read)) continue
     asideNews.add(other)
     unread.set(other, (unread.get(other) ?? 0) + 1)
   }
@@ -590,7 +610,7 @@ export interface Pending {
 }
 
 export interface Pictures {
-  get(seq: number, i: number, alt: string): Image | ImageSpot
+  get(seq: number, i: number, alt: string, id?: string): Image | ImageSpot
 }
 
 function whereOf(state: ChannelState, m: Wire, seat: string): Where {
@@ -756,7 +776,7 @@ export function messagesOf(
     const reactions = reactionsOf(seen, m.seq)
     const prs = prLinks(text).map((link) => prOf(seen, link))
     const said = phraseOf(m, me, (name) => (name === me ? "you" : nameIn(seen, name)), new Set((m.re ?? []).flatMap((seq) => bySeq.get(seq)?.from ?? [])))
-    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name)] : []))
+    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name, img.ref?.id)] : []))
     return {
       seq: m.seq,
       from: m.from,

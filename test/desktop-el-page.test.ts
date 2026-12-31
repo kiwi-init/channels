@@ -10,7 +10,7 @@ const ROOT = path.resolve("/srv/ui");
 describe("the Electron page lives at one app:// URL, with its query and hash (T59)", () => {
   test("the page is index.html on app://channels, whatever its query or hash", () => {
     expect(isPageUrl(PAGE_URL)).toBe(true);
-    expect(isPageUrl(`${PAGE_URL}?v2`)).toBe(true);
+    expect(isPageUrl(`${PAGE_URL}?wm=tiling`)).toBe(true);
     expect(isPageUrl(`${PAGE_URL}?v2#/room/1`)).toBe(true);
     expect(isPageUrl(`${PAGE_URL}#settings`)).toBe(true);
   });
@@ -30,22 +30,21 @@ describe("the Electron page lives at one app:// URL, with its query and hash (T5
       expect(isPageUrl(url)).toBe(false);
   });
 
-  test("v2 is asked for in the page's query", () => {
+  test("the page's address can carry a query", () => {
     expect(pageUrl()).toBe(PAGE_URL);
-    expect(pageUrl("v2")).toBe(`${PAGE_URL}?v2`);
-    expect(pageUrl("?v2")).toBe(`${PAGE_URL}?v2`);
-    expect(isPageUrl(pageUrl("v2"))).toBe(true);
+    expect(pageUrl("wm=tiling")).toBe(`${PAGE_URL}?wm=tiling`);
+    expect(pageUrl("?wm=tiling")).toBe(`${PAGE_URL}?wm=tiling`);
+    expect(isPageUrl(pageUrl("wm=tiling"))).toBe(true);
   });
 
-  test("the query carries v2 and, on Linux, the window manager the frameless window sits in (#3317)", () => {
-    expect(pageSearch(true, "floating")).toBe("v2=1&wm=floating");
-    expect(pageSearch(false, "tiling")).toBe("v2=0&wm=tiling");
-    expect(pageSearch(true, null)).toBe("v2=1");
-    expect(isPageUrl(pageUrl(pageSearch(true, "floating")))).toBe(true);
+  test("on Linux the query carries the window manager the frameless window sits in (#3317)", () => {
+    expect(pageSearch("floating")).toBe("wm=floating");
+    expect(pageSearch(null)).toBe("");
+    expect(isPageUrl(pageUrl(pageSearch("floating")))).toBe(true);
   });
 
   test("navigating anywhere but the page goes outside", () => {
-    expect(navigation(`${PAGE_URL}?v2`)).toEqual({ kind: "page" });
+    expect(navigation(`${PAGE_URL}?wm=tiling`)).toEqual({ kind: "page" });
     expect(navigation("https://example.com/")).toEqual({ kind: "outside", url: "https://example.com/" });
     expect(navigation("app://channels/assets/x.js")).toEqual({ kind: "outside", url: "app://channels/assets/x.js" });
   });
@@ -55,7 +54,7 @@ describe("app:// serves ui/dist and nothing outside it (T59)", () => {
   test("the page itself, at / or index.html", () => {
     expect(served(ROOT, PAGE_URL)).toEqual({ kind: "page" });
     expect(served(ROOT, "app://channels/")).toEqual({ kind: "page" });
-    expect(served(ROOT, `${PAGE_URL}?v2`)).toEqual({ kind: "page" });
+    expect(served(ROOT, `${PAGE_URL}?wm=tiling`)).toEqual({ kind: "page" });
   });
 
   test("assets under the root, with their type", () => {
@@ -102,7 +101,7 @@ describe("the page gets no permission but a sanitized clipboard write (T59)", ()
 
 describe("Electron's bridge answers only the page's top frame (T59)", () => {
   test("a top frame on the page", () => {
-    expect(fromOurPage({ url: `${PAGE_URL}?v2`, parent: null }, isPageUrl)).toBe(true);
+    expect(fromOurPage({ url: `${PAGE_URL}?wm=tiling`, parent: null }, isPageUrl)).toBe(true);
   });
 
   test("a sub-frame, another URL, or no frame", () => {

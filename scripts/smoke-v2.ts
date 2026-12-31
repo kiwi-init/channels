@@ -30,6 +30,13 @@ const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
 let at = "start";
 let relayDown = false;
+const until = async (isSo: () => Promise<boolean>) => {
+  for (let i = 0; i < 100; i++) {
+    if (await isSo()) return;
+    await Bun.sleep(100);
+  }
+  throw new Error("still not so after 10 seconds");
+};
 const step = (line: string) => console.log(`ok  ${line}`);
 
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }).catch((e: unknown) => {
@@ -46,8 +53,8 @@ page.on("console", (m) => {
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 try {
-  at = "first run opens the v2 look, with nothing yet";
-  await page.goto(`${BASE}?v2=1`);
+  at = "first run opens the app, with nothing yet";
+  await page.goto(BASE);
   await page.locator(".v2").waitFor({ timeout: 15000 });
   const owner = await ownName(page);
   const sidebar = page.getByRole("navigation", { name: "Channels" });
@@ -183,6 +190,65 @@ try {
   if (await page.getByText("Not in the channel yet").count()) throw new Error("a message that reached the channel says it hasn't");
   step(at);
 
+  at = "whoever had the old look on opens the new one: the same channel, muted as before, and both drafts of the orchestrator's two old chats";
+  const MAIN_DRAFT = "begun in the main chat";
+  const DIRECT_DRAFT = "begun in the direct chat";
+  const PICTURE = { name: "old.png", mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
+  const OLD_KEYS = ["kiwi:v2", "kiwi:v2:off", "mc.panes"];
+  const chat = composer(page);
+  await chat.fill(MAIN_DRAFT);
+  const draftKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("kiwi:draft:")));
+  await until(async () => (await draftKeys()).length === 1);
+  await page.evaluate(
+    async ([main, agent, words, picture]) => {
+      const direct = main.replace(/\{.*\}/, JSON.stringify({ kind: "dm", with: agent }));
+      const [code] = main.slice("kiwi:draft:".length).split(":");
+      localStorage.setItem(direct, JSON.stringify({ text: words, at: Date.now() }));
+      localStorage.setItem("kiwi:v2:off", "1");
+      localStorage.setItem("ui.prefs", JSON.stringify({ muted: [code], folders: [{ id: "f", name: "work", codes: [code], open: true }], tabOrder: [code] }));
+      localStorage.setItem("mc.panes", JSON.stringify({ [code ?? ""]: { root: { kind: "leaf", id: "main", nav: null }, focus: "main" } }));
+      const db = await new Promise<IDBDatabase>((done, fail) => {
+        const open = indexedDB.open("kiwi-drafts", 3);
+        open.onsuccess = () => done(open.result);
+        open.onerror = () => fail(open.error);
+      });
+      const tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").put({ files: [picture], at: Date.now() }, direct.slice("kiwi:draft:".length));
+      await new Promise((done) => (tx.oncomplete = done));
+      db.close();
+    },
+    [(await draftKeys())[0] ?? "", AGENT, DIRECT_DRAFT, PICTURE] as const,
+  );
+  const boxHolds = (words: string) => until(async () => (await chat.inputValue()) === words);
+  for (const start of ["the first start", "the second start"]) {
+    at = `${start} after the old look: the same channel, muted as before, and both drafts`;
+    await page.goto(`${BASE}?v2=0`);
+    await page.locator(".v2-bar-title", { hasText: NAME }).waitFor({ timeout: 15000 });
+    await boxHolds(MAIN_DRAFT);
+    await page.locator(".stash-chip", { hasText: "1" }).waitFor({ timeout: 5000 });
+    await until(async () => (await draftKeys()).length === 2);
+    const left = await page.evaluate((keys) => [...keys.filter((k) => localStorage.getItem(k) !== null), ...Object.keys(JSON.parse(localStorage.getItem("ui.prefs") ?? "{}"))], OLD_KEYS);
+    if (["folders", "tabOrder", ...OLD_KEYS].some((k) => left.includes(k)) || !left.includes("muted")) throw new Error(`saved after the update: ${left.join(", ")}`);
+    if ((await page.evaluate(() => (JSON.parse(localStorage.getItem("ui.prefs") ?? "{}") as { muted: string[] }).muted.length)) !== 1) throw new Error("the channel isn't muted any more");
+  }
+  const oldRow = page.locator(".stash-row", { hasText: `${DIRECT_DRAFT} · ${PICTURE.name}` });
+  await page.locator(".stash-chip").click();
+  await oldRow.filter({ hasText: `From your chat with ${AGENT}` }).click();
+  await page.getByText("Send or clear what's in the box first").first().waitFor({ timeout: 5000 });
+  await boxHolds(MAIN_DRAFT);
+  await chat.fill("");
+  await chat.press("Control+Shift+S");
+  await oldRow.or(page.locator(".stash-chip")).first().waitFor();
+  if (!(await oldRow.count())) await page.locator(".stash-chip").click();
+  await oldRow.click();
+  await boxHolds(DIRECT_DRAFT);
+  await page.locator(`.compose-file img[alt="${PICTURE.name}"]`).waitFor({ timeout: 5000 });
+  await page.locator(".stash-chip").waitFor({ state: "detached", timeout: 5000 });
+  await until(async () => (await draftKeys()).length === 1);
+  await page.locator(".compose-file button").click();
+  await chat.fill("");
+  step("both drafts of the orchestrator's two old chats are there after the old look, twice over, with their file, and the old settings are gone");
+
   at = "a spec written on the Board comes back through the relay, has Approve and no comment box, and stays after a reload";
   await rail.getByRole("button", { name: "Board" }).click();
   await page.locator(".v2-specs-new").click();
@@ -274,6 +340,21 @@ try {
   await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
   await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 5000 });
   if (await page.locator(".msg", { hasText: BEFORE }).count()) throw new Error("a message to the orchestrator is in another agent's chat");
+  step(at);
+
+  at = "the Agents menu asks every agent for a checkpoint, and says who was asked, also after a reload";
+  const asked = async () => {
+    await rail.getByRole("button", { name: "Add an agent" }).click();
+    return rail.locator(".v2-checkpoints li");
+  };
+  if (await (await asked()).count()) throw new Error("the menu shows a round of checkpoints before anybody asked for one");
+  await rail.getByRole("button", { name: "Ask every agent for a checkpoint" }).click();
+  await rail.locator(".v2-checkpoints li", { hasText: "Asked at" }).waitFor({ timeout: 15000 });
+  await page.reload();
+  const round = await asked();
+  await round.filter({ hasText: "Asked at" }).waitFor({ timeout: 15000 });
+  await round.filter({ hasText: NEXT }).waitFor({ timeout: 5000 });
+  await rail.getByRole("button", { name: "Add an agent" }).click();
   step(at);
 
   at = "a reply waits for its place in a locked box, and one that has none stays there, out of the channel and its shared doc";

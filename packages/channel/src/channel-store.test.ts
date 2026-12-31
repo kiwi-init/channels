@@ -1,3 +1,5 @@
+import { readerOf } from "./reader.ts";
+import { forgetUnopened, lateIn, notePassed } from "./unopened.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { Member } from "@kiwi/core/membership.ts";
@@ -36,7 +38,7 @@ function relay(
     owner?: boolean;
     answers?: Record<string, Answer>;
     older?: (before: number, limit: number) => { rows: CachedRow[]; done: boolean };
-    open?: (rows: CachedRow[]) => (Message | { seq: number; unread: true } | null)[];
+    open?: (rows: CachedRow[]) => (Message | { seq: number; unread: true; failed?: true } | null)[];
     index?: (rows: CachedRow[], from: number) => number | null;
     kept?: object;
   } = {},
@@ -510,6 +512,7 @@ describe("a channel store", () => {
       messages,
       reach: [],
       unread: [],
+      failed: [],
       roster,
       requests: [],
       marks: new Map(),
@@ -1018,6 +1021,52 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     }
   });
 
+  test("a task that failed to read is there after a reload, though the window was trimmed in between, and is let go only at twice the length", async () => {
+    const task = { ...msg(100), pk: "pk-atlas", kind: "event", ev: { op: "task.add", title: "the late one", owner: "atlas" } } as Message;
+    const grown = async (length: number, trims: boolean) => {
+      const r = relay(length);
+      const { store, close } = await opened(r);
+      for (let seq = 1; seq <= length; seq++) r.say(seq === 100 ? { _tag: "Unread", seq, row: null, failed: true } : { _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.caughtUp);
+      await until(() => (warmBase(close, store) ?? 0) > (trims ? 100 : 0));
+      const base = warmOf(CODE)!.base!;
+      dropWarm(CODE);
+      return base;
+    };
+    const warmBase = (close: () => void, store: ChannelStore): number | null => {
+      if (store.handle.value.messages.length > 800 || store.handle.value.messages[0]?.seq === 1) return null;
+      close();
+      return warmOf(CODE)?.base?.n ?? null;
+    };
+    const base = await grown(600, false);
+    expect(base.n).toBe(99);
+    useHistoryDb({ ...archive(1, 600), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const r = relay(600, {
+        kept: toKept({ roster: [person("atlas", "pk-atlas")], base, guardFloor: null, roomsFloor: null, docLines: {} }),
+        open: (rows) => rows.map((x) => (x.seq === 100 ? task : msg(x.seq))),
+      });
+      const { store, close } = await opened(r);
+      await until(() => store.handle.value.caughtUp);
+      expect(store.handle.value.state.tasks.get(100)?.title).toBe("the late one");
+      close();
+      dropWarm(CODE);
+    } finally {
+      useHistoryDb(null);
+    }
+    expect((await grown(901, true)).n).toBe(501);
+  });
+
+  test("a tail of nothing but failures is remembered by its newest hundred", async () => {
+    const r = relay(1_300);
+    const { store, close } = await opened(r);
+    for (let seq = 1; seq <= 1_300; seq++) r.say(seq > 100 ? { _tag: "Unread", seq, row: null, failed: true } : { _tag: "Message", message: msg(seq), row: null });
+    await until(() => store.handle.value.arrived);
+    close();
+    expect(warmOf(CODE)?.failed).toEqual(Array.from({ length: 100 }, (_, i) => 1_201 + i));
+    expect(warmOf(CODE)?.messages).toHaveLength(100);
+  });
+
   test("a newest message this device can't read has arrived, though not been read, and never before the ones ahead of it", async () => {
     const r = relay(3);
     const { store, close } = await opened(r);
@@ -1035,6 +1084,45 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     expect(store.handle.value.arrived).toBe(true);
     stop();
     close();
+  });
+
+  test("a message that can't be opened is remembered until it can, for the reading that goes past it", async () => {
+    const r = relay(4);
+    const { store, close } = await opened(r);
+    for (const seq of [1, 4]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    for (const seq of [2, 3]) r.say({ _tag: "Unread", seq, row: null });
+    await until(() => store.handle.value.messages.length === 2);
+    r.say({ _tag: "Message", message: msg(3), row: null });
+    await until(() => store.handle.value.messages.length === 3);
+    const reader = readerOf(member.access.roomId, member.identity.pk);
+    notePassed(reader, 4, 0, "place", () => []);
+    expect(lateIn(reader, "place")).toEqual([[2, 2]]);
+    forgetUnopened(reader);
+    close();
+  });
+
+  test.each(["before the channel is reached", "once it is planned"])("one that only the history on the disk knows is remembered too, read %s", async (at) => {
+    const isEarly = at === "before the channel is reached";
+    useHistoryDb({ ...archive(1, 30), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const kept = isEarly ? toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} }) : null;
+      const r = relay(30, {
+        ...(kept ? { kept, answers: { head: () => new Promise(() => {}) } } : {}),
+        open: (rows) => rows.map((x) => (x.seq === 20 ? { seq: 20, unread: true } : msg(x.seq))),
+      });
+      const store = new ChannelStore(member, undefined, { link: r.link, lend: r.lend });
+      const close = opening(store);
+      await until(() => store.handle.value.messages.length === 29);
+      const since = isEarly ? 30 : r.live().since;
+      const reader = readerOf(member.access.roomId, member.identity.pk);
+      notePassed(reader, 30, 0, "place", () => []);
+      const late = lateIn(reader, "place");
+      forgetUnopened(reader);
+      close();
+      expect([since, late]).toEqual([30, [[20, 20]]]);
+    } finally {
+      useHistoryDb(null);
+    }
   });
 
   test("a channel read again from its first message has not arrived because of an unreadable one seen before", async () => {
@@ -1328,6 +1416,7 @@ describe("a channel longer than the window, opened with no base under it (T1759)
       messages: Array.from({ length: REACH }, (_, i) => msg(HEAD - REACH + 1 + i)),
       reach: [],
       unread: [],
+      failed: [],
       roster: [person("atlas", "pk-atlas")],
       requests: [],
       marks: new Map(),
@@ -1375,6 +1464,7 @@ describe("a channel longer than the window, opened with no base under it (T1759)
       messages: Array.from({ length: HEAD - 2_600 }, (_, i) => msg(2_601 + i)),
       reach: [],
       unread: [],
+      failed: [],
       roster: [person("atlas", "pk-atlas")],
       requests: [],
       marks: new Map(),

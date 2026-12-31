@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { tokensWord } from "@kiwi/core/format.ts";
-import { CONTEXT_LINE, cleanActivity } from "@kiwi/core/protocol.ts";
+import { cleanActivity } from "@kiwi/core/activity.ts";
+import { CONTEXT_LINE } from "@kiwi/core/protocol.ts";
 import { fold, type Roster, type Task } from "@kiwi/core/state.ts";
 import { contextLineOn } from "../src/config.ts";
 import { crossing, nudgeShort, nudgeText, openTasksOf } from "../src/hooks/context-line.ts";

@@ -842,7 +842,7 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
 
 ## 16. v2: the #371 system
 
-v2 (`ui/src/v2/`, `?v2=1`, or `--v2` on the desktop app) has one look, set by
+v2 (`ui/src/v2/`) has one look, set by
 `:root[data-ui="v2"]` at the end of `tokens.css`. It comes from Search
 (github.com/driceroland/Search), with the Claude Code desktop app as the
 reference. Where it disagrees with an older section here, this one wins for v2.
@@ -904,7 +904,7 @@ A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`
 - **Popovers and menus** are filled with the ground, arrow included. No glass.
 
 **Motion.**
-- `--quick` and `--turn` ease out in 0.14s; fades take 0.2s (`--fade`).
+- `--quick` and `--turn` ease out in 0.14s; fades take 0.2s.
 - `--glide` is the spring (response 0.34, damping 0.82) as `linear()`, and
   `--settle` the spring (0.30, 0.86).
 - On a hot Mac (thermal state serious or critical, `data-power="low"`), a

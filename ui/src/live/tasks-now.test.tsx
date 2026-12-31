@@ -6,7 +6,7 @@ import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { useTasksNow } from "~/live/tasks-now"
 import type { Channel, Task } from "~/model"
-import { moverWords, quietTasks } from "~/tasks/mover"
+import { moverWords, quietFor } from "~/tasks/mover"
 
 const HEAD = "1".repeat(40)
 const MIN = 60_000
@@ -67,7 +67,7 @@ async function mounted(wires: Wire[], me: string, start: number) {
   }
   return {
     task,
-    quiet: (now: number) => quietTasks(channel(shown), now).map((t) => t.id),
+    quiet: (now: number) => quietFor(task(), now) !== null,
     words: (now: number) => moverWords(channel(shown), task(), now),
     renders: () => renders,
     at: async (now: number) => {
@@ -91,18 +91,18 @@ const run = (seq: number, id: number, title: string, more: Record<string, unknow
   event(seq, "jow", { op: "github", items: [{ event: "workflow_run", repo: "o/r", at: seq * 1000, run: id, title, started: seq * 1000, ...more }] } as Event)
 
 describe("the tasks on screen follow the clock with no new message (#3930 §1 to §3)", () => {
-  test("a wait ends and then N passes: the task gets its mover back and enters the quiet list", async () => {
+  test("a wait ends and then N passes: the task gets its mover back and is called quiet", async () => {
     const wires = [...approved(), event(5, "jow", { op: "task.steps", task: TASK, edit: { kind: "wait", id: "s1", reason: "soak", ms: 60 * MIN } })]
     const view = await mounted(wires, "jow", 5000 + 10 * MIN)
     expect(view.task().mover?.kind).toBe("hold")
     expect(view.task().quiet).toBeUndefined()
-    expect(view.quiet(5000 + 10 * MIN)).toEqual([])
+    expect(view.quiet(5000 + 10 * MIN)).toBe(false)
     const later = 5000 + 90 * MIN
     await view.at(later)
     expect(view.task().mover).toEqual({ kind: "member", name: "win", move: "land" })
     expect(view.words(later)).toBe("win to land it")
     expect(view.task().quiet).toMatchObject({ with: "win", since: 5000 + 60 * MIN })
-    expect(view.quiet(later)).toEqual([TASK])
+    expect(view.quiet(later)).toBe(true)
     await view.close()
   })
 

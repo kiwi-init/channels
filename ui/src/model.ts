@@ -408,11 +408,12 @@ export interface Image {
   id?: string
 }
 
-export interface ImageSpot {
-  spot: string
-  alt: string
-  state: "waiting" | "failed" | "gone"
+export interface PictureSize {
+  width: number
+  height: number
 }
+
+export type ImageSpot = { spot: string; alt: string } & ({ state: "waiting"; size?: PictureSize } | { state: "failed" | "gone" })
 
 export interface Reaction {
   emoji: string
@@ -707,7 +708,6 @@ export interface Channel {
   starting?: number
   goal?: string
   facts?: Fact[]
-  next?: string
   mergedAt?: number[]
   hold?: { note?: string; by: string; at: number }
   compact?: Frozen<Compacted>
@@ -859,8 +859,6 @@ export interface Prefs {
   darkTheme: string
   lightTheme: string
   customThemes: CustomTheme[]
-  folders: Folder[]
-  tabOrder: string[]
 }
 
 export interface Sign {
@@ -907,13 +905,6 @@ export interface SendExtras {
   byItself?: true
 }
 
-export interface Folder {
-  id: string
-  name: string
-  codes: string[]
-  open: boolean
-}
-
 export interface Actions {
   keepDocLines(code: string, thread: string, lines: readonly DocLine[], how: "replace" | "add"): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
@@ -924,6 +915,7 @@ export interface Actions {
   takeBack(code: string, id: string): void
   markRead(code: string, where: Where): void
   markChannelRead(code: string, head?: number): void
+  channelReadLater(code: string, head?: number): () => void
   followThread(code: string, root: number, on: boolean): void
   openDoc(code: string, thread: string, th: string | null, on: (e: DocEvent) => void): PipeIn
   findDoc(code: string, thread: string): Promise<string | null>
@@ -936,7 +928,7 @@ export interface Actions {
   putDocFile(code: string, upload: Upload): Promise<DocFile>
   docImage(code: string, img: DocImage): Promise<string | null>
   docFile(code: string, f: DocFile): Promise<string | null>
-  leaveRoom(code: string, room: string): void
+  leaveRoom(code: string, room: string, name: string): Promise<boolean>
   react(code: string, seq: number, emoji: string): void
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void
@@ -977,7 +969,6 @@ export interface Actions {
   addRoom(code: string, name: string, members?: string[]): Promise<string>
   renameRoom(code: string, id: string, name: string): Promise<boolean>
   setRoomMembers(code: string, id: string, members: string[]): Promise<boolean>
-  setIcon(code: string, file: File | null): void
   renameChannel(code: string, title: string): void
   clearFact(code: string, key: string): Promise<boolean>
   setFact(code: string, key: string, value: string): Promise<boolean>

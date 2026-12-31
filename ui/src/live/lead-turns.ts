@@ -5,7 +5,6 @@ import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 import { boxOf } from "~/chat/box-key"
 import { nextUnsentKey } from "~/live/unsent"
 import type { LocalCopy, Message, Person, SendExtras, Upload, Where } from "~/model"
-import { v2Wanted } from "~/v2/flag"
 import { wrote } from "~/words"
 
 const REACH_MS = 15_000
@@ -234,7 +233,7 @@ function leadBridge(): LeadBridge | null {
 }
 
 export function useLeadLine(room: string, agent: string | undefined, agentPk: string | undefined, on?: string): LeadLine {
-  const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() && v2Wanted() ? { room, agent, agentPk, ...(on ? { on } : {}) } : null), [room, agent, agentPk, on])
+  const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() ? { room, agent, agentPk, ...(on ? { on } : {}) } : null), [room, agent, agentPk, on])
   const [read, setRead] = useState<{ ask: TurnAsk; reach: TurnReach | null; turns: readonly LeadTurn[] } | null>(null)
   const [detour, setDetour] = useState<{ ask: TurnAsk; code: TurnCode | null; why: string } | null>(null)
   const look = useRef<() => void>(() => {})

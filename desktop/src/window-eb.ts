@@ -25,11 +25,10 @@ import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
 import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
 import { minWindowWidth } from "./window-size.ts";
-import { trackOf, v2Mark } from "./update-track.ts";
 
 const SHOW_WITHIN_MS = 8_000;
 
-const marks = (): string => lookMarks() + v2Mark(trackOf(store.track, ebHost.app.version()), process.argv);
+const marks = (): string => lookMarks();
 
 const rgb = (hex: string): number => Number.parseInt(hex.slice(1), 16);
 

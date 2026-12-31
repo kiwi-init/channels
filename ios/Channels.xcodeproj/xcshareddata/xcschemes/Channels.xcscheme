@@ -38,6 +38,16 @@
                ReferencedContainer = "container:Channels.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "A11CE0000000000000000001"
+               BuildableName = "ChannelsTests.xctest"
+               BlueprintName = "ChannelsTests"
+               ReferencedContainer = "container:Channels.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

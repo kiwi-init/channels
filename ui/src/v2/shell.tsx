@@ -35,7 +35,7 @@ import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
-import { WindowControls } from "~/shell/rail"
+import { WindowControls } from "~/shell/window-controls"
 import { isSideKey } from "~/shell/side"
 import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
@@ -50,7 +50,7 @@ import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
-import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
+import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/palette-call"
 import { LeadChip } from "~/v2/lead-chip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
 import { useFirstAsk } from "~/v2/first-ask"
@@ -672,7 +672,7 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
   const agents = shownAgents(channel)
   const canStart = useAppCan("kiwi.startAgent")
   const spawnHere = !!channel.youOwn && canStart && (!!bridge() || import.meta.env.DEV)
-  const menuHere = spawnHere || wantsLead(channel)
+  const menuHere = spawnHere || wantsLead(channel) || channel.people.some((p) => p.kind === "agent" && !p.left)
   const [tray, setTray] = useState(false)
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
@@ -978,7 +978,7 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
           <SpecsPage channel={channel} />
         ) : view.kind === "spec" ? (
           spec ? (
-            <SpecPage key={`${channel.code}:${spec.born}`} channel={channel} spec={spec} tactile />
+            <SpecPage key={`${channel.code}:${spec.born}`} channel={channel} spec={spec} />
           ) : (
             <SpecsPage channel={channel} />
           )

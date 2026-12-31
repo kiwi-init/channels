@@ -5,5 +5,4 @@ export default {
   "shell.keys.ctrl": "Ctrl",
   "shell.keys.enter": "Enter",
   "shell.keys.shift": "Shift",
-  "shell.folders.default": "Folder",
 } as const satisfies Record<string, Msg>

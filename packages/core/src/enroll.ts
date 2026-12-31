@@ -1,7 +1,7 @@
 import { cutText } from "./whole-text.ts";
 import { b64url, fromB64url } from "./bytes.ts";
 import { readDeviceList, type DeviceLink } from "./devices.ts";
-import type { Identity } from "./identity.ts";
+import { canonical, type Identity } from "./identity.ts";
 import { openMailbox, type Mailbox } from "./mailbox.ts";
 import { readMachineCert, type MachineCert } from "./person.ts";
 
@@ -82,6 +82,11 @@ export function readEnrollAsk(x: unknown): EnrollAsk | null {
   if (typeof a.label !== "string" || a.label.length > LABEL_MAX || typeof a.os !== "string" || a.os.length > OS_MAX) return null;
   if (!KINDS.includes(a.as as EnrollKind) || !Number.isSafeInteger(a.at)) return null;
   return { device: a.device, dxpk: a.dxpk, label: a.label, os: a.os, as: a.as as EnrollKind, at: a.at as number, commit: a.commit };
+}
+
+export function sameAsk(a: EnrollAsk, b: unknown): boolean {
+  const read = readEnrollAsk(b);
+  return !!read && canonical(a) === canonical(read);
 }
 
 export function readEnrollAnswer(x: unknown): EnrollAnswer | null {

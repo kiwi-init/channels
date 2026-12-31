@@ -57,7 +57,7 @@ describe("back and forward walk the places you were (T978)", () => {
   })
 
   test("tabs are places, and nothing happens at either end", () => {
-    const nav = run(startNav("a"), { to: "tab", tab: "agents" })
+    const nav = run(startNav("a"), { to: "tab", tab: "github" })
     expect(nav.back.map((p) => p.at === "channel" && p.tab)).toEqual(["chat"])
     const start = startNav("a")
     expect(navigate(start, { to: "history", step: "back" })).toBe(start)
@@ -145,7 +145,7 @@ describe("every place you can go to is a step back (T1848)", () => {
   })
 
   test("a panel, a modal and a dialog are not places", () => {
-    const nav = run(startNav("a"), { to: "panel", panel: { kind: "task", task: 7 } }, { to: "modal", modal: { kind: "invite" } }, { to: "modal", modal: null }, { to: "dialog", dialog: "palette" })
+    const nav = run(startNav("a"), { to: "panel", panel: { kind: "task", task: 7 } }, { to: "modal", modal: { kind: "invite" } }, { to: "modal", modal: null }, { to: "dialog", dialog: "join" })
     expect(nav.back).toEqual([])
   })
 })
@@ -355,17 +355,37 @@ describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => 
     expect([nav.page, nav.section, nav.modal, nav.dialog, nav.invite]).toEqual(["settings", "agents", null, null, undefined])
   })
 
-  test("opening bring-back or palette from settings keeps settings open and returns to it on close", () => {
-    for (const dialog of ["bring-back", "palette"] as const) {
-      const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog })
-      expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", dialog, null])
-      const closed = navigate(opened, { to: "dialog", dialog: null })
-      expect([closed.page, closed.section, closed.dialog]).toEqual(["settings", "agents", null])
-    }
+  test("opening bring-back from settings keeps settings open and returns to it on close", () => {
+    const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog: "bring-back" })
+    expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", "bring-back", null])
+    const closed = navigate(opened, { to: "dialog", dialog: null })
+    expect([closed.page, closed.section, closed.dialog]).toEqual(["settings", "agents", null])
   })
 
   test("closing a dialog or modal does not disturb the rest of navigation", () => {
     const onSettings = run(startNav("a"), { to: "settings" }, { to: "dialog", dialog: null }, { to: "modal", modal: null })
     expect(onSettings.page).toBe("settings")
+  })
+})
+
+describe("a room you leave", () => {
+  test("lands you in the orchestrator's chat with the window over it still open, and back and forward skip the room", () => {
+    const nav = run(
+      startNav("a"),
+      { to: "where", where: room("design") },
+      { to: "where", where: room("plan") },
+      { to: "modal", modal: { kind: "channel", tab: "rooms" } },
+      { to: "left", channel: "a", where: room("plan") }
+    )
+    expect([nav.where, nav.modal]).toEqual([general, { kind: "channel", tab: "rooms" }])
+    const moved = run(startNav("a"), { to: "where", where: room("plan") }, { to: "where", where: room("design") }, { to: "left", channel: "a", where: room("plan") })
+    expect(moved.back.map((p) => p.where)).toEqual([general])
+  })
+
+  test("moves nobody who is somewhere else by then", () => {
+    const elsewhere = run(startNav("a"), { to: "where", where: room("plan") }, { to: "where", where: room("design") })
+    expect(at(navigate(elsewhere, { to: "left", channel: "a", where: room("plan") }))).toEqual(at(elsewhere))
+    const other = run(startNav("b"), { to: "where", where: room("plan") })
+    expect(at(navigate(other, { to: "left", channel: "a", where: room("plan") }))).toEqual(at(other))
   })
 })

@@ -13,7 +13,9 @@ import { sayerFor } from "~/chat/doc/sayer"
 import { authorShown, justChosen, numberNow, preview, resolved, savedReply, useReplying } from "~/chat/reply"
 import { attached, boxWaits, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
-import { linesNow, STASH_SHOT, stashText, useStash } from "~/chat/stash"
+import { dropLine, STASH_SHOT, stashText } from "~/chat/stash"
+import { DRAFT_ROW, type Row, rowsOf, useRows } from "~/chat/stash-rows"
+import { leadDirect, LEAD_CHAT } from "~/v2/one-place"
 import { t } from "~/i18n/i18n"
 import { useLookup } from "~/kit/lookup"
 import { tr } from "~/i18n/rich"
@@ -22,7 +24,7 @@ import { onTouch } from "~/kit/touch"
 import { Icon } from "~/kit/icons"
 import { openMenu } from "~/kit/menu-open"
 import type { Channel, Upload, Where } from "~/model"
-import { claimFocus, useActions, useToast } from "~/nav"
+import { claimFocus, sameWhere, useActions, useToast } from "~/nav"
 import { nickname } from "~/names"
 import { withNames } from "~/chat/linked"
 import { listId, useSuggest } from "~/chat/suggest"
@@ -112,7 +114,10 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     const words = text ? undefined : drafts.get(key)
     if (words) setText(words)
   }
-  const stash = useStash(key)
+  const direct = inThread === undefined && sameWhere(where, LEAD_CHAT) ? leadDirect(channel) : null
+  const older = direct && composerKey(channel.code, direct)
+  const stash = useRows(key, older)
+  const newest = stash.list.find((row) => row.from === key)
   const [cueOf, setCue] = useState<Cue | null>(() => (STASH_SHOT === "stash" ? { key, back: false, left: stash.list.length } : null))
   const cue = cueOf?.key === key ? cueOf : null
   const [listOf, setListOf] = useState<string | null>(() => (STASH_SHOT === "stash-open" ? key : null))
@@ -289,21 +294,31 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     forgetUndo(area.current)
     setCue({ key, back: false, left: stash.list.length + 1 })
   }
-  const bringBack = async (id: string) => {
+  const bringBack = async (row: Row) => {
     if (busy) return
     const { takeLine, whyNot } = await import("~/chat/take-line")
-    const went = await takeLine(key, key, id)
+    const went = await takeLine(key, row.from, row.id)
     const why = whyNot(went)
     if (why) return toast(why, "error")
     if (went !== "taken") return
     setListOf(null)
-    setCue({ key, back: true, left: linesNow(key).length })
+    setCue({ key, back: true, left: rowsOf(key, older).length })
     requestAnimationFrame(() => {
       const el = area.current
       if (!el) return
       el.focus()
       el.setSelectionRange(el.value.length, el.value.length)
     })
+  }
+
+  const closeList = () => {
+    setListOf(null)
+    area.current?.focus()
+  }
+  const dropRow = async (row: Row) => {
+    if (row.id === DRAFT_ROW) await (await import("~/chat/take-line")).dropDraft(row)
+    else dropLine(row.from, row.id)
+    if (!rowsOf(key, older).length) closeList()
   }
 
   const quoteLine = useMemo(() => {
@@ -353,22 +368,14 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
           >
             {listOpen && (
               <Suspense fallback={null}>
-                <StashList
-                  list={stash.list}
-                  onTake={(id) => void bringBack(id)}
-                  onDrop={stash.drop}
-                  onClose={() => {
-                    setListOf(null)
-                    area.current?.focus()
-                  }}
-                />
+                <StashList list={stash.list} box={key} other={direct && nickname(channel, direct.with)} onTake={(row) => void bringBack(row)} onDrop={(row) => void dropRow(row)} onClose={closeList} />
               </Suspense>
             )}
             <button
               type="button"
               className={cx("stash-chip", listOpen && "is-open")}
               aria-expanded={listOpen}
-              title={t("chat.composer.stashed.title", { keys: keysHint("S", true) })}
+              title={newest && t("chat.composer.stashed.title", { keys: keysHint("S", true) })}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setListOf(listOpen ? null : key)}
             >
@@ -454,7 +461,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
               if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
                 e.preventDefault()
                 if (!e.shiftKey) putAway()
-                else if (stash.list[0]) void bringBack(stash.list[0].id)
+                else if (newest) void bringBack(newest)
                 return
               }
               if (busy) return stopOnEscape(e)
@@ -463,7 +470,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
                 if (last) {
                   e.preventDefault()
                   startEditing(channel.code, last.seq, at)
-                  if (!e.currentTarget.closest(".main, .panel")?.querySelector(`[data-seq="${last.seq}"]`)) openMessage(channel.code, last.seq)
+                  if (!e.currentTarget.closest(".panel, main")?.querySelector(`[data-seq="${last.seq}"]`)) openMessage(channel.code, last.seq)
                   return
                 }
               }

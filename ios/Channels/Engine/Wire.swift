@@ -359,7 +359,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let me: String
     var root: String? = nil
     let isOwner: Bool
-    let connection: Connection
+    var connection: Connection
     let gone: String?
     let error: String?
     let head: Int

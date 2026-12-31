@@ -61,8 +61,6 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "fork"] => crate::cmds::spawn::fork(shared, c).await,
         ["agent", "end"] => end(shared, c).await,
         ["schedule"] => crate::cmds::work::schedule(shared, c).await,
-        ["schedule", "add"] => schedule_add(shared, c),
-        ["schedule", "drop"] => schedule_drop(shared, c),
         // A computer in a channel takes the channel's leases (kiwi lock); one in none keeps
         // the daemon's own local locks.
         ["lock"] | ["lock", "take"] if in_channels(shared) => {
@@ -561,76 +559,6 @@ async fn end_hosted(
             }))
         }
     }
-}
-
-pub(crate) fn schedules(shared: &Shared) -> Out {
-    let rows = shared.store.schedules().map_err(|e| fail(e.to_string()))?;
-    let text = if rows.is_empty() {
-        "no schedules".into()
-    } else {
-        rows.iter()
-            .map(|r| {
-                format!(
-                    "#{}  {} in {}  {}  next {}",
-                    r.id, r.agent, r.channel, r.text, r.next_at
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    done(text, json!(rows))
-}
-
-/// `kiwi schedule add <text> --agent A --channel C (--every SECONDS | --in SECONDS | --at EPOCH_MS)`.
-/// Calendar rules (cron, DST) come from kiwi-core; the daemon keeps the clock.
-fn schedule_add(shared: &Shared, c: &CmdParams) -> Out {
-    let text = pos(c, 0)
-        .or(arg(c, "text"))
-        .ok_or_else(|| fail("say what to do: kiwi schedule add \"<text>\" --agent <name>"))?;
-    let agent = arg(c, "agent").ok_or_else(|| fail("say which agent: --agent <name>"))?;
-    let channel =
-        arg(c, "channel").ok_or_else(|| fail("say which channel: --channel <channel>"))?;
-    let num = |k: &str| {
-        c.args.get(k).and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-        })
-    };
-    let now = now_ms();
-    let every = num("every").map(|s| s * 1000).filter(|ms| *ms >= 1000);
-    let next = num("at")
-        .or_else(|| num("in").map(|s| now + s * 1000))
-        .or(every.map(|e| now + e));
-    let next =
-        next.ok_or_else(|| fail("say when: --every <seconds>, --in <seconds> or --at <epoch ms>"))?;
-    let id = shared
-        .store
-        .add_schedule(channel, agent, text, every, next)
-        .map_err(|e| fail(e.to_string()))?;
-    shared.clock.notify_one();
-    done(
-        format!("schedule #{id}: {text}"),
-        json!({ "id": id, "next_at": next, "every_ms": every }),
-    )
-}
-
-fn schedule_drop(shared: &Shared, c: &CmdParams) -> Out {
-    let id = pos(c, 0)
-        .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok())
-        .ok_or_else(|| fail("name the schedule: kiwi schedule drop <id>"))?;
-    if !shared
-        .store
-        .drop_schedule(id)
-        .map_err(|e| fail(e.to_string()))?
-    {
-        return Err(Failure {
-            error: format!("no schedule #{id}"),
-            fix: Some("kiwi schedule".into()),
-            exit: None,
-        });
-    }
-    shared.clock.notify_one();
-    done(format!("dropped schedule #{id}"), json!({ "dropped": id }))
 }
 
 fn locks(shared: &Shared) -> Out {

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { asCommands, PARTS as LISTS } from "./ui-checks.ts";
 
 type Step = { name?: string; if?: string; run?: string };
 
@@ -116,6 +117,7 @@ const FULLPLAN = JSON.stringify({
   android: false,
   "desktop-windows": false,
   "desktop-el-pack": false,
+  "update-keeps-mac": false,
 });
 const DOCPLAN = JSON.stringify({
   static: false,
@@ -133,6 +135,7 @@ const DOCPLAN = JSON.stringify({
   android: false,
   "desktop-windows": false,
   "desktop-el-pack": false,
+  "update-keeps-mac": false,
 });
 
 let v = verdict(
@@ -154,6 +157,7 @@ let v = verdict(
     android: "skipped",
     "desktop-windows": "skipped",
     "desktop-el-pack": "skipped",
+    "update-keeps-mac": "skipped",
   }),
 );
 check(`full green passes (${v.out})`, v.code === 0);
@@ -206,10 +210,10 @@ for (const step of docJob?.steps ?? []) {
   const m = step.if?.match(/matrix\.part == '([a-z]+)'/);
   const part = m?.[1];
   if (!part || !step.run || step.if?.includes("doc_still_loops != ''")) continue;
-  const cmds = step.run
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith("bun scripts/ui-"));
+  const cmds = step.run.split("\n").flatMap((line) => {
+    const list = Object.entries(LISTS).find(([name]) => line.trim() === `bun scripts/ui-checks.ts --part ${name}`);
+    return list ? asCommands(list[1]).split("\n") : [];
+  });
   partLines.set(part, [...(partLines.get(part) ?? []), ...cmds]);
 }
 for (const cmd of DOC_SCRIPTS) {

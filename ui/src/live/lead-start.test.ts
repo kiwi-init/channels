@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
-import { leadPass, ownerKey, pendingSince, startingLead } from "~/live/lead-start"
+import { leadPass, ownerKey, startingLead } from "~/live/lead-pass"
+import { pendingSince } from "~/live/lead-start"
 
 const LEAD_PIN = { id: "lead", name: "Lead", hash: "0".repeat(32) }
 const live = (nonce: string, by = "OWNER", persona: object | undefined = LEAD_PIN) => ({ kind: "live", invite: { by, nonce, expiresAt: 1, room: "x", ...(persona ? { persona } : {}) } })

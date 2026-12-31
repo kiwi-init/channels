@@ -138,8 +138,8 @@ async fn an_agent_an_older_kiwi_saved_is_not_woken_by_its_own_turns_after_a_rest
         .await;
 
     let before = r.asked.wren().len();
-    r.wren.tell(Ctl::Due("stand up".into()));
-    until("the schedule woke it", || r.asked.wren().len() > before).await;
+    r.wren.tell(Ctl::Brief("stand up".to_owned().into()));
+    until("the brief woke it", || r.asked.wren().len() > before).await;
     assert_eq!(r.asked.wren().pop().unwrap().why, "stand up");
     r.daemon.shared.stop();
 }

@@ -704,7 +704,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "não deu para adicionar %lld fotos"
+            "value" : "Não deu para adicionar %lld fotos"
           }
         },
         "zh-Hans" : {
@@ -857,6 +857,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有人想加入"
+          }
+        }
+      }
+    },
+    "A photo couldn't be added" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真 1 枚を追加できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진 한 장을 추가하지 못했습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não deu para adicionar uma foto"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一张照片无法添加"
           }
         }
       }
@@ -2907,6 +2935,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实时活动"
+          }
+        }
+      }
+    },
+    "Loading photo" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真を読み込み中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진 불러오는 중"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carregando foto"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在加载照片"
           }
         }
       }
@@ -7029,34 +7085,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的密钥（%@）"
-          }
-        }
-      }
-    },
-    "a photo couldn't be added" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "写真 1 枚を追加できませんでした"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사진 한 장을 추가하지 못했습니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "não deu para adicionar uma foto"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有一张照片无法添加"
           }
         }
       }

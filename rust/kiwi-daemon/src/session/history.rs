@@ -6,6 +6,7 @@
 use super::keys;
 use super::relay_api::{self, Call, Refusal};
 use kiwi_proto::Identity;
+use kiwi_proto::halves::{self, Sent};
 use serde_json::{Map, Value};
 
 /// A seat's way into its channel: config.json's `channels.<alias>` and the seat's key.
@@ -123,7 +124,7 @@ fn safe_int(v: Option<&Value>) -> Option<i64> {
 }
 
 /// history.ts decrypt, up to the payload: the envelope opened and its signature checked.
-/// `Err(true)` is a payload that opened but isn't an object (malformed); `Err(false)` didn't open.
+/// `Err(true)` is a payload that opened but isn't an object or is nested too deeply (malformed); `Err(false)` didn't open.
 pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
     let seq = safe_int(env.get("seq")).filter(|s| *s >= 1).ok_or(false)?;
     let ts = env
@@ -137,7 +138,8 @@ pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
         env.get("iv").and_then(Value::as_str).ok_or(false)?,
         env.get("ct").and_then(Value::as_str).ok_or(false)?,
     );
-    let p = kiwi_proto::crypto::open_sent(key, &a.room, iv, ct).ok_or(false)?;
+    let text = kiwi_proto::crypto::open_text(key, &a.room, iv, ct).ok_or(false)?;
+    let p = Sent::parse(&text).ok_or_else(|| halves::too_deep(&text))?;
     if !p.value.is_object() {
         return Err(true);
     }
@@ -383,6 +385,35 @@ mod tests {
         other.room = "ROOM".into();
         assert_eq!(open_envelope(&other, &envelope(&a, 3, "hi")), Err(false));
         assert_eq!(open_envelope(&a, &json!({"seq": 0, "ts": 1})), Err(false));
+    }
+
+    #[tokio::test]
+    async fn a_message_nested_too_deeply_is_malformed_and_the_read_goes_on() {
+        let mut a = access();
+        let deep = format!(
+            r#"{{"v":1,"later":{}{}}}"#,
+            "[".repeat(200),
+            "]".repeat(200)
+        );
+        let s = kiwi_proto::crypto::seal_bytes(a.key(0).unwrap(), deep.as_bytes(), &a.room);
+        let s = s.unwrap();
+        let bad = json!({"seq": 2, "ts": 1002, "iv": s.iv, "ct": s.ct});
+        let envelopes = [envelope(&a, 1, "one"), bad, envelope(&a, 3, "three")];
+        let (mut since, mut page) = (
+            0,
+            Page {
+                head: 3,
+                first: Some(1),
+                ..Page::default()
+            },
+        );
+        take(&mut a, &envelopes, &mut since, &mut page, 0).await;
+        assert_eq!(page.malformed, vec![2]);
+        assert_eq!(
+            page.opened.iter().map(|o| o.seq).collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert!(page.whole());
     }
 
     #[tokio::test]

@@ -549,6 +549,83 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     }
   });
 
+  test("a line whose key came but whose reading fails no longer holds a direct message, also after a restart", async () => {
+    const saved: unknown[] = [];
+    const keep = async (_code: string, state: unknown) => (saved.push(state), { e: 0, iv: "", ct: "" });
+    const waits = { seq: 2, unread: true, later: true };
+    const fails = { seq: 2, unread: true, failed: true };
+    let two: object = waits;
+    const opens = (rows: CachedRow[]) => rows.map((r) => (r.seq === 1 ? older : two));
+    const first = await phone({ keep, opens });
+    first.tells({ _tag: "Message", message: older, row: { ...row, seq: 1 } });
+    first.tells({ _tag: "Unread", seq: 2, row, later: true });
+    first.tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    const before = await first.room.held();
+    await expect(toAna(first.room)).rejects.toThrow(UNSURE);
+    two = fails;
+    await toAna(first.room);
+    expect(first.sent).toHaveLength(1);
+    first.room.stop();
+
+    const { room, sent, follows, tells } = await phone({ opens, openKept: async () => saved[0] }, before);
+    tells({ _tag: "Synced", head: 3 });
+    await wait(100);
+    await toAna(room);
+    expect([follows, sent.length]).toEqual([[2], 1]);
+    room.stop();
+  });
+
+  test("what the phone keeps stops before a line that failed to read, until twice the length has come", async () => {
+    for (const [last, n, from] of [
+      [600, 99, 100],
+      [1_000, 600, 601],
+    ] as const) {
+      const saved: { base: { n: number } | null }[] = [];
+      const keep = async (_code: string, state: unknown) => (saved.push(state as { base: { n: number } | null }), { e: 0, iv: "", ct: "" });
+      const { room, tells } = await phone({ head: last, keep });
+      for (let seq = 1; seq <= last; seq++)
+        tells(seq === 100 ? { _tag: "Unread", seq, row: { ...row, seq }, failed: true } : { _tag: "Message", message: said(seq, "bot", `line ${seq}`), row: { ...row, seq } });
+      tells({ _tag: "Synced", head: last });
+      await wait(100);
+      const held = await room.held();
+      expect([saved.at(-1)?.base?.n, held?.rows[0]?.seq, held?.rows.length]).toEqual([n, from, last - n]);
+      room.stop();
+    }
+  });
+
+  test("a long tail of lines that fail to read stays small on the phone, no readable line is lost over a restart, and the window is the usual one again afterwards", async () => {
+    const saved: { base: { n: number } | null }[] = [];
+    const keep = async (_code: string, state: unknown) => (saved.push(state as { base: { n: number } | null }), { e: 0, iv: "", ct: "" });
+    const heldIn = (room: Room) => room as unknown as { rows: Map<number, CachedRow>; failed: Set<number>; messages: Message[] };
+    const reads = (seq: number) => seq <= 300 || seq > 1_500;
+    const coming = (seq: number) => ({ row: { ...row, seq }, ...(reads(seq) ? { _tag: "Message", message: said(seq, "bot", `line ${seq}`) } : { _tag: "Unread", seq, failed: true }) });
+    const come = async (tells: (ev: never) => void, from: number, to: number) => {
+      for (let seq = from; seq <= to; seq++) tells(coming(seq) as never);
+      await wait(100);
+    };
+
+    const first = await phone({ head: 300, keep });
+    await come(first.tells as (ev: never) => void, 1, 1_500);
+    expect([heldIn(first.room).failed.size, heldIn(first.room).rows.size]).toEqual([100, 400]);
+    const held = await first.room.held();
+    first.room.stop();
+
+    const opens = (rows: CachedRow[]) => rows.map((r) => (reads(r.seq) ? said(r.seq, "bot", `line ${r.seq}`) : { seq: r.seq, unread: true, failed: true }));
+    const { room, follows, tells } = await phone({ head: 1_500, keep, opens, openKept: async () => saved.at(-1) }, held);
+    expect(follows).toEqual([1_500]);
+    expect(heldIn(room).messages.map((m) => m.seq)).toEqual(Array.from({ length: 300 }, (_, i) => i + 1));
+    expect(heldIn(room).failed.size).toBe(100);
+
+    await come(tells as (ev: never) => void, 1_501, 2_400);
+    expect((await room.held())?.rows).toHaveLength(400);
+    expect(saved.at(-1)?.base?.n).toBe(2_000);
+
+    await come(tells as (ev: never) => void, 2_401, 4_600);
+    expect([heldIn(room).failed.size, heldIn(room).rows.size, heldIn(room).messages.length]).toEqual([0, 400, 1_500]);
+    room.stop();
+  });
+
   test("what the relay's saved state covers doesn't count as missing after the reload", async () => {
     let saved: FoldBase | null = null;
     fold([older, made, said(499, "bot", "hello")], seats as Roster, 0, null, null, null, (b) => (saved = b));

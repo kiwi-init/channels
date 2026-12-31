@@ -953,7 +953,10 @@ describe("Antigravity CLI keeps its own listener running outside tmux, and binds
 
     const tmuxHome = scratch("agy-tmux");
     const tmux = join(bin, "tmux");
-    writeFileSync(tmux, ["#!/bin/sh", 'case "$7" in', `  %12) echo ${process.pid} ;;`, "  *) exit 1 ;;", "esac", ""].join("\n"), { mode: 0o755 });
+    const said = Object.entries({ pane_pid: process.pid, start_time: 1_700_000_000, pane_id: "%12", session_name: "work", window_index: 0, pane_index: 1 }).map(
+      ([name, value]) => `-e 's/#{${name}}/${value}/g'`,
+    );
+    writeFileSync(tmux, ["#!/bin/sh", '[ "$7" = %12 ] || exit 1', `printf '%s\\n' "$8" | sed ${said.join(" ")}`, ""].join("\n"), { mode: 0o755 });
     const T = {
       KIWI_TMUX: tmux,
       ANTIGRAVITY_AGENT: "1",
@@ -969,8 +972,10 @@ describe("Antigravity CLI keeps its own listener running outside tmux, and binds
     expect(tmuxJoined.code).toBe(0);
     expect(tmuxJoined.out).toContain("typing into its tmux pane");
     expect(tmuxJoined.out).toContain("Don't keep a listener running.");
-    const saved = JSON.parse(readFileSync(join(tmuxHome, "config.json"), "utf8")) as { bindings: Record<string, { tmux?: { socket: string; pane: string } }> };
-    expect(Object.values(saved.bindings)[0]?.tmux).toEqual({ socket: "/tmp/tmux-501/default", pane: "%12" });
+    const saved = JSON.parse(readFileSync(join(tmuxHome, "config.json"), "utf8")) as {
+      bindings: Record<string, { tmux?: { socket: string; pane: string; where: { server: string; address: string } } }>;
+    };
+    expect(Object.values(saved.bindings)[0]?.tmux).toEqual({ socket: "/tmp/tmux-501/default", pane: "%12", where: { server: "1700000000", address: "work:0.1" } });
     expect(await ok(tmuxHome, ["wake"], T, tmuxHome, via)).toContain("wakes via typing into its tmux pane");
   });
 });

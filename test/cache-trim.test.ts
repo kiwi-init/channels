@@ -17,7 +17,7 @@ import { kiwiCmd } from "./owner.ts";
 setDefaultTimeout(240_000);
 
 const SENDERS = 14;
-const PER_SENDER = 114;
+const PER_SENDER = 128;
 const home = mkdtempSync(join(tmpdir(), "kiwi-cache-trim-"));
 const dataDir = mkdtempSync(join(tmpdir(), "kiwi-cache-trim-relay-"));
 const prevHome = process.env.KIWI_HOME;

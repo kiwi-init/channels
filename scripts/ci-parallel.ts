@@ -22,6 +22,7 @@ const results: Result[] = [];
 let next = 0;
 
 async function runOne(cmd: string): Promise<Result> {
+  console.log(`started ${cmd}`);
   const t0 = performance.now();
   const proc = Bun.spawn(["bash", "-eo", "pipefail", "-c", cmd], { stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);

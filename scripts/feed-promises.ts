@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { asCommands, PARTS } from "./ui-checks.ts";
 
 export interface FeedPromise {
   section: string;
@@ -93,7 +94,7 @@ if (import.meta.main) {
     console.log(checksOf(promises).join("\n"));
     process.exit(0);
   }
-  const found = [...problems, ...broken(promises, { read, ci: read(".github/workflows/ci.yml") ?? "" })];
+  const found = [...problems, ...broken(promises, { read, ci: [read(".github/workflows/ci.yml") ?? "", ...Object.values(PARTS).map(asCommands)].join("\n") })];
   const annotate = process.env.GITHUB_ACTIONS === "true";
   for (const what of found) {
     console.log(`FEED.md: ${what}`);

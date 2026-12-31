@@ -1,7 +1,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::watch;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 pub(super) const WAITS: Duration = Duration::from_secs(5);
 
@@ -29,6 +29,7 @@ struct Now {
 pub(super) struct Turns {
     now: Mutex<Now>,
     loads: tokio::sync::Mutex<()>,
+    pub(super) trims: tokio::sync::Mutex<()>,
 }
 
 pub(super) struct Turn {
@@ -42,6 +43,13 @@ pub(super) enum Place {
     Late { saved: bool },
 }
 
+impl Now {
+    fn runs(&self) -> Option<watch::Receiver<Step>> {
+        let running = self.running.as_ref();
+        running.filter(|step| step.has_changed().is_ok()).cloned()
+    }
+}
+
 impl Turns {
     fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
@@ -49,9 +57,8 @@ impl Turns {
 
     fn join(&self) -> Result<watch::Receiver<Step>, Place> {
         let mut now = self.now();
-        let running = now.running.as_ref();
-        if let Some(step) = running.filter(|step| step.has_changed().is_ok()) {
-            return Ok(step.clone());
+        if let Some(step) = now.runs() {
+            return Ok(step);
         }
         let (tells, step) = watch::channel(Step::Runs);
         now.running = Some(step);
@@ -63,35 +70,53 @@ impl Turns {
 
     pub(super) async fn place(&self, until: Instant) -> Place {
         loop {
-            let mut step = match self.join() {
+            let step = match self.join() {
                 Ok(step) => step,
                 Err(first) => return first,
             };
-            let ended = timeout_at(until, step.wait_for(|s| *s != Step::Runs)).await;
-            let ended = ended.map(|step| step.map(|s| *s));
-            match ended {
-                Ok(Ok(Step::Saved)) => {
-                    let gone = async { while step.changed().await.is_ok() {} };
-                    let _ = timeout_at(until, gone).await;
-                    return Place::Saved;
-                }
-                Ok(Ok(Step::Failed)) => return Place::Failed,
-                Ok(Ok(Step::Runs) | Err(_)) => {}
-                Err(_) => {
-                    return Place::Late {
-                        saved: self.now().saved,
-                    };
-                }
+            if let Some(place) = self.waited(step, until).await {
+                return place;
+            }
+        }
+    }
+
+    async fn waited(&self, mut step: watch::Receiver<Step>, until: Instant) -> Option<Place> {
+        let ended = timeout_at(until, step.wait_for(|s| *s != Step::Runs)).await;
+        let ended = ended.map(|step| step.map(|s| *s));
+        match ended {
+            Ok(Ok(Step::Saved)) => {
+                let gone = async { while step.changed().await.is_ok() {} };
+                let _ = timeout(WAITS, gone).await;
+                Some(Place::Saved)
+            }
+            Ok(Ok(Step::Failed)) => Some(Place::Failed),
+            Ok(Ok(Step::Runs) | Err(_)) => None,
+            Err(_) => Some(Place::Late {
+                saved: self.now().saved,
+            }),
+        }
+    }
+
+    pub(super) async fn first_load<T>(
+        &self,
+        until: Instant,
+        load: impl FnOnce() -> T,
+    ) -> (T, Option<Place>) {
+        loop {
+            let one = timeout_at(until, self.loads.lock()).await;
+            let Some(step) = self.now().runs() else {
+                return (load_then_pause(load, one).await, None);
+            };
+            drop(one);
+            if let Some(place) = self.waited(step, until).await {
+                return (self.one_by_one(until, load).await, Some(place));
             }
         }
     }
 
     pub(super) async fn one_by_one<T>(&self, until: Instant, load: impl FnOnce() -> T) -> T {
         let one = timeout_at(until, self.loads.lock()).await;
-        let loaded = load();
-        tokio::task::yield_now().await;
-        drop(one);
-        loaded
+        load_then_pause(load, one).await
     }
 
     pub(super) fn end(&self, turn: Option<Turn>, end: End) -> Option<Turn> {
@@ -116,6 +141,13 @@ impl Turns {
         }
         None
     }
+}
+
+async fn load_then_pause<T, G>(load: impl FnOnce() -> T, one: G) -> T {
+    let loaded = load();
+    tokio::task::yield_now().await;
+    drop(one);
+    loaded
 }
 
 #[cfg(test)]
@@ -218,12 +250,46 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn after_the_save_the_trim_is_waited_for_within_the_same_limit() {
+    async fn a_first_load_waits_for_the_running_download_and_happens_once() {
+        for (end, told) in [
+            (Some(End::Saved), Some("saved")),
+            (Some(End::Failed), Some("failed")),
+            (Some(End::OnlyMine), None),
+            (None, Some("late")),
+        ] {
+            let turns = Turns::default();
+            let mut turn = Some(first(&turns).await);
+            let loaded = std::cell::Cell::new(0);
+            let began = Instant::now();
+            let load = || loaded.set(loaded.get() + 1);
+            let mut waits = Box::pin(turns.first_load(began + WAITS, load));
+            let polled =
+                std::future::poll_fn(|cx| Poll::Ready(waits.as_mut().poll(cx).is_pending()));
+            assert!(polled.await);
+            assert_eq!(loaded.get(), 0, "{told:?}");
+            if let Some(end) = end {
+                drop(turns.end(turn.take(), end));
+            }
+            let ((), place) = waits.await;
+            assert_eq!(place.as_ref().map(name), told);
+            assert_eq!(loaded.get(), 1, "{told:?}");
+            let waited = if end.is_some() { Duration::ZERO } else { WAITS };
+            assert_eq!(began.elapsed(), waited, "{told:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_the_save_the_trim_has_a_limit_of_its_own() {
         let turns = Turns::default();
         let turn = first(&turns).await;
+        let mut waits = Box::pin(turns.place(Instant::now() + WAITS));
+        let almost = WAITS - Duration::from_secs(1);
+        assert!(timeout(almost, waits.as_mut()).await.is_err());
         let turn = turns.end(Some(turn), End::Saved);
-        let (place, took) = while_waiting(&turns, || {}).await;
-        assert_eq!((name(&place), took), ("saved", WAITS));
+        let saved = Instant::now();
+        assert!(timeout(almost, waits.as_mut()).await.is_err());
+        assert_eq!(name(&waits.await), "saved");
+        assert_eq!(saved.elapsed(), WAITS);
         drop(turn);
     }
 }

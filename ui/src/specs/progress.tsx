@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import "~/i18n/en/specs"
 import "~/styles/tasks.css"
-import { useId, useState, type CSSProperties } from "react"
+import { useState, type CSSProperties } from "react"
 
 import { PrChip } from "~/chat/cards"
 import { DiffBar } from "~/github/parts"
@@ -14,7 +14,7 @@ import type { Channel, Spec, Task } from "~/model"
 import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { Inline } from "~/specs/inline"
-import { applyMarks, boxesIn, markOf, type BoxMark } from "~/specs/boxes"
+import { applyMarks, boxesIn, type BoxMark } from "~/specs/boxes"
 import { alarmsOf, tasksOf, type Alarm } from "~/specs/read"
 import { toggleSpecBox, undoSpecBoxes, useSpecBoxesHold, useSpecPulse } from "~/v2/spec-holds"
 import { wordsPlain, wordsRaw } from "~/words"
@@ -31,11 +31,10 @@ const whyCancelled = (task: Task, nicknames: ReadonlyMap<string, string>): strin
   return note ? t("specs.result.cancelled.note", { note: wordsPlain(note.text, nicknames) }) : t("specs.result.cancelled")
 }
 
-export function Boxes({ channel, spec, label, tactile, locked }: { channel: Channel; spec: Spec; label?: string; tactile?: boolean; locked?: boolean }) {
+export function Boxes({ channel, spec, label, locked }: { channel: Channel; spec: Spec; label: string; locked?: boolean }) {
   const { actions } = useAct()
   const held = useSpecBoxesHold(channel.code, spec)
-  const boxIds = useId()
-  const all = boxesIn(applyMarks(wordsRaw(spec.text), tactile && held ? held.marks : []))
+  const all = boxesIn(applyMarks(wordsRaw(spec.text), held ? held.marks : []))
   const boxes = all.filter((b) => b.listed)
   const ticked = boxes.filter((b) => b.done).length
   const allDone = boxes.length > 0 && ticked === boxes.length
@@ -43,104 +42,64 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
   const canTick = !spec.result && !!spec.approved && !locked
   const tick = (at: number, on: boolean) => {
     const send = (marks: readonly BoxMark[]) => actions.tickSpec(channel.code, spec, marks)
-    if (tactile) toggleSpecBox(channel.code, spec, at, on, t("specs.mirror.done.when"), send)
-    else void send([markOf(all, at, on)])
-  }
-  if (tactile) {
-    return (
-      <div className={cx("v2-boxes", allDone && "is-all-done")}>
-        <div className="v2-boxes-head">
-          <h2 className="progress-h">
-            <span className="progress-h-name">{label ?? t("specs.result.done.when")}</span>
-            {boxes.length > 0 && (
-              <span className={cx("v2-boxes-count num", allDone && "is-done", celebrate && allDone && "is-pop")}>
-                {ticked}/{boxes.length}
-              </span>
-            )}
-          </h2>
-          {held && (
-            <button type="button" className="v2-boxes-undo" onClick={() => undoSpecBoxes(channel.code, spec)}>
-              <span className="v2-spec-fill" style={{ animationDuration: `${held.held.ms}ms` } as CSSProperties} aria-hidden="true" />
-              <span className="v2-boxes-undo-label">{t("v2.agents.undo")}</span>
-            </button>
-          )}
-        </div>
-        {boxes.length > 0 && (
-          <div className="v2-boxes-bar" aria-hidden="true">
-            <span className={cx("v2-boxes-fill", allDone && "is-done")} style={{ transform: `scaleX(${ticked / boxes.length})` }} />
-          </div>
-        )}
-        {boxes.length ? (
-          <ul className="spec-boxes is-tactile">
-            {boxes.map((b) => (
-              <li key={b.at} className={cx(b.done && "is-done")}>
-                {canTick ? (
-                  <button
-                    type="button"
-                    className="v2-box-row"
-                    role="checkbox"
-                    aria-checked={b.done}
-                    title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
-                    onClick={() => tick(b.at, !b.done)}
-                  >
-                    <span className="spec-box" aria-hidden="true" />
-                    <span className="v2-box-text">
-                      <Inline text={b.label} />
-                    </span>
-                  </button>
-                ) : (
-                  <div className="v2-box-row is-static">
-                    <span className="spec-box" aria-hidden="true" />
-                    <span className="v2-box-text">
-                      <Inline text={b.label} />
-                    </span>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="inside-none">{t("specs.result.no.boxes")}</p>
-        )}
-      </div>
-    )
+    toggleSpecBox(channel.code, spec, at, on, t("specs.mirror.done.when"), send)
   }
   return (
-    <>
-      <h2 className="progress-h">
-        <span className="progress-h-name">{label ?? t("specs.result.done.when")}</span>
-        {boxes.length > 0 && (
-          <span className="num">
-            {ticked}/{boxes.length}
-          </span>
+    <div className={cx("v2-boxes", allDone && "is-all-done")}>
+      <div className="v2-boxes-head">
+        <h2 className="progress-h">
+          <span className="progress-h-name">{label}</span>
+          {boxes.length > 0 && (
+            <span className={cx("v2-boxes-count num", allDone && "is-done", celebrate && allDone && "is-pop")}>
+              {ticked}/{boxes.length}
+            </span>
+          )}
+        </h2>
+        {held && (
+          <button type="button" className="v2-boxes-undo" onClick={() => undoSpecBoxes(channel.code, spec)}>
+            <span className="v2-spec-fill" style={{ animationDuration: `${held.held.ms}ms` } as CSSProperties} aria-hidden="true" />
+            <span className="v2-boxes-undo-label">{t("v2.agents.undo")}</span>
+          </button>
         )}
-      </h2>
+      </div>
+      {boxes.length > 0 && (
+        <div className="v2-boxes-bar" aria-hidden="true">
+          <span className={cx("v2-boxes-fill", allDone && "is-done")} style={{ transform: `scaleX(${ticked / boxes.length})` }} />
+        </div>
+      )}
       {boxes.length ? (
-        <ul className="spec-boxes">
+        <ul className="spec-boxes is-tactile">
           {boxes.map((b) => (
             <li key={b.at} className={cx(b.done && "is-done")}>
-              <button
-                type="button"
-                className="spec-box-btn"
-                role="checkbox"
-                aria-checked={b.done}
-                aria-labelledby={`${boxIds}-${b.at}`}
-                disabled={!!spec.result || !spec.approved}
-                title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
-                onClick={() => tick(b.at, !b.done)}
-              >
-                <span className="spec-box" aria-hidden="true" />
-              </button>
-              <span id={`${boxIds}-${b.at}`}>
-                <Inline text={b.label} />
-              </span>
+              {canTick ? (
+                <button
+                  type="button"
+                  className="v2-box-row"
+                  role="checkbox"
+                  aria-checked={b.done}
+                  title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
+                  onClick={() => tick(b.at, !b.done)}
+                >
+                  <span className="spec-box" aria-hidden="true" />
+                  <span className="v2-box-text">
+                    <Inline text={b.label} />
+                  </span>
+                </button>
+              ) : (
+                <div className="v2-box-row is-static">
+                  <span className="spec-box" aria-hidden="true" />
+                  <span className="v2-box-text">
+                    <Inline text={b.label} />
+                  </span>
+                </div>
+              )}
             </li>
           ))}
         </ul>
       ) : (
         <p className="inside-none">{t("specs.result.no.boxes")}</p>
       )}
-    </>
+    </div>
   )
 }
 

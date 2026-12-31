@@ -42,7 +42,7 @@ describe("v2 selects only what people want to copy", () => {
     const controls = ruleFor("none", '[role="slider"]')
     const fields = ruleFor("text", "textarea")
     const content = ruleFor("text", ".msg-text")
-    for (const part of ["button", '[role="button"]', '[role="slider"]', '[role="separator"]', '[role="option"]', ".is-grab"]) expect([part, controls?.selector.includes(part)]).toEqual([part, true])
+    for (const part of ["button", '[role="button"]', '[role="slider"]', '[role="separator"]', '[role="option"]']) expect([part, controls?.selector.includes(part)]).toEqual([part, true])
     expect(controls?.selector).toMatch(/\) \*$/)
     expect(fields?.selector).toContain("[contenteditable]")
     expect(fields?.selector).toContain("input:not(")

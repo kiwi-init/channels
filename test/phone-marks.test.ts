@@ -11,16 +11,17 @@ const roster = [member("jow", { owner: true, sponsor }), member("jow-2", { spons
 interface Synced {
   local: Record<string, number>;
   write: boolean;
+  as: string | undefined;
 }
 
 async function phone(note: Record<string, number> | null) {
   const synced: Synced[] = [];
   const keyring = {
-    call: async (_code: string, op: string, local?: Record<string, number>, opts?: { write?: boolean }): Promise<unknown> => {
+    call: async (_code: string, op: string, local?: Record<string, number>, opts?: { write?: boolean; as?: string }): Promise<unknown> => {
       if (op === "head") return 0;
       if (op === "members") return roster;
       if (op === "syncMarks" && local) {
-        synced.push({ local, write: opts?.write ?? true });
+        synced.push({ local, write: opts?.write ?? true, as: opts?.as });
         return note;
       }
       return null;
@@ -39,7 +40,7 @@ describe("a phone's read marks go through its person's note (T1372)", () => {
     const { room, synced } = await phone({ main: 40, "dm:jow~lead": 12, "task:7": 30, "room:design": 9 });
     const got = await room.marks({ main: 31, "dm:jow~lead": 12, "task:7": 5, junk: -1 }, true);
     room.stop();
-    expect(synced).toEqual([{ local: { main: 31, "dm:jow~lead": 12 }, write: true }]);
+    expect(synced).toEqual([{ local: { main: 31, "dm:jow~lead": 12 }, write: true, as: "jow-2-pk" }]);
     expect(got).toEqual({ main: 40, "dm:jow~lead": 12 });
   });
 
@@ -47,7 +48,7 @@ describe("a phone's read marks go through its person's note (T1372)", () => {
     const { room, synced } = await phone({ main: 40, "dm:ana~jow": 12, "dm:ana~lead": 30 });
     const got = await room.marks({ main: 31, "dm:ana~jow": 8, "dm:ana~lead": 5, "dm:jow~jow-2": 3 }, true);
     room.stop();
-    expect(synced).toEqual([{ local: { main: 31, "dm:ana~jow": 8 }, write: true }]);
+    expect(synced).toEqual([{ local: { main: 31, "dm:ana~jow": 8 }, write: true, as: "jow-2-pk" }]);
     expect(got).toEqual({ main: 40, "dm:ana~jow": 12 });
   });
 
@@ -55,7 +56,7 @@ describe("a phone's read marks go through its person's note (T1372)", () => {
     const { room, synced } = await phone({ main: 40, "dm:jow~lead": 12, floor: 57 });
     const got = await room.marks({ main: 31 }, true);
     room.stop();
-    expect(synced).toEqual([{ local: { main: 31 }, write: true }]);
+    expect(synced).toEqual([{ local: { main: 31 }, write: true, as: "jow-2-pk" }]);
     expect(got).toEqual({ main: 40, "dm:jow~lead": 12 });
   });
 

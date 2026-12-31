@@ -306,6 +306,7 @@ intents:
       - Tasks panel in the app
     code:
       - packages/channel/src/task-actions.ts
+      - packages/channel/src/task-sends.ts
       - packages/core/src/state/tasks.ts
       - src/cli/commands/tasks.ts
       - ui/src/panels/task.tsx

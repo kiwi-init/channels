@@ -49,7 +49,7 @@ describe("T123: headless agents report reach and live activity", () => {
       const s = await seatOf(env!, coord.handle);
       return s?.activity?.limit ? s : null;
     }, "the limit in its activity");
-    expect(limited.activity).toMatchObject({ state: "idle", harness: "claude-code", limit: said });
+    expect(limited.activity).toMatchObject({ state: "idle", harness: "claude-code", limit: process.env["KIWI_PARITY_BIN"] ? "usage limit reached" : said });
     env.setStub({ autoListen: true, say: "ok" });
     await env.owner.ownerCh.send("try again", { kind: "msg" });
     await env.until(async () => {

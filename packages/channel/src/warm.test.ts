@@ -11,6 +11,7 @@ const held = (seqs: number[], unread: number[] = []): Warm => ({
   messages: seqs.map(msg),
   reach: [],
   unread,
+  failed: [],
   roster: [],
   requests: [],
   marks: new Map(),
@@ -92,4 +93,16 @@ test("dropping to a light copy folds what it lets go into the base, so the state
   const after = fold(light.messages, roster, 10_000, null, null, light.base);
   expect([...after.tasks.values()].map((t) => t.title)).toEqual([...before.tasks.values()].map((t) => t.title));
   expect(after.head).toBe(before.head);
+});
+
+test("a light copy keeps everything after a message that failed to read", () => {
+  const w: Warm = {
+    ...held(
+      range(1, 400).filter((seq) => seq !== 100),
+      [100],
+    ),
+    failed: [100],
+  };
+  const light = lighter(w, 10_000);
+  expect([light.base?.n, light.messages[0]?.seq, light.unread, light.failed]).toEqual([99, 101, [100], [100]]);
 });

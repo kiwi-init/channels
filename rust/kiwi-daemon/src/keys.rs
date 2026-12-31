@@ -323,6 +323,10 @@ impl Dialer for ProtoKeys {
         })
     }
 
+    fn requested(&self, seat: &SeatKey) {
+        crate::admitter::watch_room(&self.home, &seat.relay, &seat.room, 0);
+    }
+
     fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String> {
         let id = self
             .identity(&seat.room, &seat.agent)

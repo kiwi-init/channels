@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-struct Rec(Mutex<Vec<WakeAsk>>);
+pub(crate) struct Rec(pub(crate) Mutex<Vec<WakeAsk>>);
 impl Harness for Rec {
     fn wake(&self, ask: WakeAsk) -> Result<(), String> {
         self.0.lock().unwrap().push(ask);
@@ -16,7 +16,7 @@ impl Harness for Rec {
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     r: BufReader<tokio::net::unix::OwnedReadHalf>,
     w: tokio::net::unix::OwnedWriteHalf,
     token: String,
@@ -24,7 +24,7 @@ struct Client {
 }
 
 impl Client {
-    async fn new(home: &Path) -> Client {
+    pub(crate) async fn new(home: &Path) -> Client {
         let s = UnixStream::connect(paths::daemon_sock(home)).await.unwrap();
         let token = std::fs::read_to_string(paths::daemon_token(home)).unwrap();
         let (r, w) = s.into_split();
@@ -35,7 +35,7 @@ impl Client {
             id: 0,
         }
     }
-    async fn send(&mut self, verb: &str, mut params: Value) -> u64 {
+    pub(crate) async fn send(&mut self, verb: &str, mut params: Value) -> u64 {
         self.id += 1;
         params["id"] = self.id.into();
         params["verb"] = verb.into();
@@ -48,7 +48,7 @@ impl Client {
             .unwrap();
         self.id
     }
-    async fn line(&mut self) -> Value {
+    pub(crate) async fn line(&mut self) -> Value {
         let mut l = String::new();
         tokio::time::timeout(Duration::from_secs(10), self.r.read_line(&mut l))
             .await
@@ -56,11 +56,16 @@ impl Client {
             .unwrap();
         serde_json::from_str(&l).unwrap()
     }
-    async fn call(&mut self, verb: &str, params: Value) -> Value {
+    pub(crate) async fn next(&mut self) -> Option<Value> {
+        let mut l = String::new();
+        let read = self.r.read_line(&mut l).await.unwrap_or(0);
+        (read > 0).then(|| serde_json::from_str(&l).unwrap())
+    }
+    pub(crate) async fn call(&mut self, verb: &str, params: Value) -> Value {
         self.send(verb, params).await;
         self.line().await
     }
-    async fn cmd(&mut self, path: &[&str], args: Value, cwd: &Path) -> Value {
+    pub(crate) async fn cmd(&mut self, path: &[&str], args: Value, cwd: &Path) -> Value {
         self.call(
             "cmd",
             json!({ "path": path, "args": args, "cwd": cwd, "env": {}, "json": true }),
@@ -99,7 +104,7 @@ fn repo() -> tempfile::TempDir {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn socket_verbs_agents_schedules_leases() {
+async fn socket_verbs_agents_briefs_leases() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
     std::fs::write(h.join("config.json"), r#"{"channels":{}}"#).unwrap();
@@ -281,15 +286,7 @@ async fn socket_verbs_agents_schedules_leases() {
         1
     );
 
-    // A schedule due now wakes the agent through the harness.
-    let s = c
-        .cmd(
-            &["schedule", "add"],
-            json!({ "_": ["standup"], "agent": "wren", "channel": "main", "in": 0 }),
-            r.path(),
-        )
-        .await;
-    assert_eq!(s["ok"], true, "{s}");
+    a.tell(agent::Ctl::Brief("standup".to_owned().into()));
     for _ in 0..50 {
         if !rec.0.lock().unwrap().is_empty() {
             break;
@@ -300,10 +297,6 @@ async fn socket_verbs_agents_schedules_leases() {
     assert_eq!(
         (w[0].why.as_str(), w[0].unread, w[0].brief.as_deref()),
         ("standup", 3, Some("you review"))
-    );
-    assert!(
-        shared.store.schedules().unwrap().is_empty(),
-        "one-off dropped"
     );
 
     // Leases.
@@ -351,16 +344,13 @@ async fn ending_an_agent_without_a_reason_forgets_its_role_or_says_that_it_could
     let h = home.path();
     let work = tempfile::tempdir().unwrap();
     let d = Daemon::start(h, Plugins::default()).await.unwrap();
-    let in_the_way = h.join(format!("agents/spawned.tmp{}", std::process::id()));
     for fails in [false, true] {
         let row = json!({ "channel": "main", "agent": "wren", "dir": work.path(), "harness": "none", "at": 1 });
         let row = serde_json::from_value(row).unwrap();
         d.shared.store.put_agent(&row).unwrap();
         d.shared.host(&row);
         note_spawned(h, "main", "wren", "bee", Some("security"));
-        if fails {
-            std::fs::create_dir(&in_the_way).unwrap();
-        }
+        let _blocked = fails.then(|| paths::block(&h.join("agents/spawned.json")));
         let ask = kiwi_ipc::CmdParams {
             path: vec!["agent".into(), "end".into()],
             args: json!({ "_": ["wren"] }).as_object().cloned().unwrap(),
@@ -462,7 +452,7 @@ fn seat_reach(d: &Daemon) -> Option<&'static str> {
         .and_then(|h| h.state.lock().unwrap().reach)
 }
 
-async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
+pub(crate) async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
     for _ in 0..500 {
         if seat_reach(d) == Some(want) {
             return;
@@ -472,7 +462,7 @@ async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
     panic!("the seat's reach never became {want}: {:?}", seat_reach(d));
 }
 
-async fn seated_daemon(h: &Path) -> Daemon {
+pub(crate) async fn seated_daemon(h: &Path) -> Daemon {
     std::fs::write(
         h.join("config.json"),
         json!({ "channels": { "main": { "roomId": "ROOM", "relay": "http://127.0.0.1:9", "keys": {} } } }).to_string(),
@@ -484,11 +474,11 @@ async fn seated_daemon(h: &Path) -> Daemon {
     d
 }
 
-fn sleeper() -> std::process::Child {
+pub(crate) fn sleeper() -> std::process::Child {
     Command::new("sleep").arg("60").spawn().unwrap()
 }
 
-fn end(mut child: std::process::Child) {
+pub(crate) fn end(mut child: std::process::Child) {
     child.kill().unwrap();
     child.wait().unwrap();
 }
@@ -993,6 +983,34 @@ fn has_key(h: &Path, channel: &str, name: &str) -> bool {
         .join(format!("room-{channel}"))
         .join(format!("{name}.json"))
         .exists()
+}
+
+#[test]
+fn a_first_status_reads_the_member_list_once_also_when_the_relay_fails() {
+    on_the_daemons_stack(async || {
+        let fails: Reply = |_| {
+            Some(
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            )
+        };
+        for (replies, ok) in [((|_| Some(OK)) as Reply, true), (fails, false)] {
+            let relay = relay_that(replies).await;
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let _d = in_channels(h, &[("away", &relay.url(), &["ann"])]).await;
+            let mut c = Client::new(h).await;
+            c.send(
+                "cmd",
+                json!({ "path": [], "args": { "channel": "away", "as": "ann" }, "cwd": h, "env": {}, "json": true }),
+            )
+            .await;
+            let said = c.line().await;
+            assert_eq!(said["ok"], ok, "{said}");
+            let asked = relay.seat_calls();
+            let lists = asked.iter().filter(|head| head.contains("/members"));
+            assert_eq!(lists.count(), 1, "{asked:?}");
+        }
+    });
 }
 
 #[test]

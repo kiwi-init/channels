@@ -48,7 +48,7 @@ struct Answering: Codable, Equatable {
 }
 
 struct Pending: Identifiable, Equatable {
-    let id: UUID
+    var id: UUID
     var body: String
     let re: Int?
     let at: Date
@@ -192,6 +192,7 @@ extension AppModel {
     func hold(_ kept: [String: [Pending]]) {
         pending = kept.mapValues { $0.filter { $0.ask == nil } }
         answers = kept.mapValues { $0.filter { $0.ask != nil } }
+        picks = []
     }
 
     func answer(_ spot: Spot, _ ask: AskView, given: Draft, saidOpen: Bool) {
@@ -211,8 +212,9 @@ extension AppModel {
                     spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen, item: item)
             } catch {
                 Trouble.note("send from the composer", error)
-                guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
-                var back = item
+                guard unsent.owner == account else { return }
+                settle(spot.code)
+                guard let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }), var back = answers[spot.id]?[at] else { return }
                 back.failed = true
                 back.why = error.localizedDescription
                 answers[spot.id]?[at] = back
@@ -232,8 +234,26 @@ extension AppModel {
         let before = answers[spot.id]?[at] ?? item
         var now = before
         change(&now)
+        let cleared = now.blank && !before.blank
+        if cleared { now.id = UUID() }
         answers[spot.id]?[at] = now
-        if now.blank { unsent.drop(now.id, spot.code) } else if before.blank { store(now, spot) }
+        if cleared {
+            unsent.drop(before.id, spot.code)
+            endPicks(spot, before.id)
+        } else if now.blank {
+            return
+        } else if before.blank || now.attached != before.attached {
+            store(now, spot)
+        } else {
+            resting?.cancel()
+            resting = Task {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch {
+                    // Newer words are on their way and save themselves.
+                    return
+                }
+                saveRefused(spot)
+            }
+        }
     }
 
     func saveRefused(_ spot: Spot) {
@@ -241,6 +261,7 @@ extension AppModel {
     }
 
     func throwAway(_ item: Pending, _ spot: Spot) {
+        endPicks(spot, item.id)
         unsent.drop(item.id, spot.code)
         answers[spot.id]?.removeAll { $0.id == item.id }
     }
@@ -397,6 +418,9 @@ extension AppModel {
             if kept.count != list.count { pending[id] = kept }
         }
         dropLandedAnswers(code, room)
+        guard room.connection == .live else { return }
+        let open = Set(room.asks.map(\.seq))
+        endPicks(code) { !open.contains($0) }
     }
 
     private func dropLandedAnswers(_ code: String, _ room: RoomView) {
@@ -405,7 +429,7 @@ extension AppModel {
         var shown = Set((room.side ?? []).compactMap(\.line))
         for (id, feed) in feeds where id.hasPrefix("\(code)|") { shown.formUnion(feed.messages.compactMap(\.line)) }
         for (id, list) in waiting {
-            for item in list where item.failed {
+            for item in list {
                 guard let answer = item.answer, shown.contains(answer.id.uuidString), answer.mark == Answering.mark(item.given) else { continue }
                 throwAway(item, Spot(code: code, place: String(id.dropFirst(code.count + 1))))
             }
