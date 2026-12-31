@@ -264,18 +264,20 @@ test("one connection is enough to keep the channel, even when every later one fa
         s.on("error", () => s.destroy());
         s.on("data", (d) => {
           asked += d.toString("latin1");
-          if (!process.env["KIWI_PARITY_BIN"] && asked.includes("/info")) once.close();
+          if (process.env["KIWI_PARITY_BIN"]) return void s.end("not HTTP\r\n\r\n");
+          if (asked.includes("/info")) once.close();
           s.end("HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:9/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
         });
         s.on("close", () => {
           if (!asked) once.close();
         });
       });
+      const closed = new Promise<void>((done) => once.once("close", done));
       await new Promise<void>((done) => once.listen(0, "127.0.0.1", done));
       const relay = `http://127.0.0.1:${(once.address() as AddressInfo).port}`;
       writeFileSync(join(home, "config.json"), JSON.stringify({ channels: { away: { ...away, relay } } }));
       const r = await run(relay, home, "-c", "away", "--as", "bob", "leave", ...here);
-      expect(once.listening).toBe(false);
+      await closed;
       expect(r.code).toBe(1);
       expect(r.err).toContain(`the relay at ${relay} is there`);
       expect(r.err).not.toContain(HINT);
