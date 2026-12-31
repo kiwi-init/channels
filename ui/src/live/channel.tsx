@@ -106,7 +106,7 @@ import { takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
 import { aimAt, dmRoomFor, dmsOnce } from "~/live/dm"
-import { discardLine, lineToBox } from "~/live/line-back"
+import { discardLine, lineToBox, useBackToBox } from "~/live/back-to-box"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
@@ -235,6 +235,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
   const holds = useCallback((id: string) => unsentIn(owner).some((p) => p.id === id), [owner])
   useEffect(() => void openUnsent(member), [member])
+  useBackToBox(pending)
   const [inTurn] = useState(sendsInTurn)
   const [dmOnce] = useState(dmsOnce)
   const shown = useShown()

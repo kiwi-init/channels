@@ -378,12 +378,6 @@ export function giveBackAs(message: Returned, key: string, text: string, images:
   noteBack(key)
 }
 
-export async function lineGivenBack(message: Returned, key: string, text: string, images: readonly Upload[]): Promise<boolean> {
-  const line = { ...message, same: sameness(text, images, message.replyTo ?? message.replyId) }
-  giveBackAs(line, key, text, images)
-  return keepReturned(key, line) && drafts.isSaved(key) && (!images.length || (await attached.isSaved(key)))
-}
-
 export function onlyDirect(key: string, id: string): void {
   const message = returned.get(key)
   if (message && message.id === id) returned.set(key, { ...message, direct: true })

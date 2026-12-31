@@ -1,18 +1,20 @@
+import "~/i18n/en/chat-message"
+import "~/i18n/en/live-later"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
-import type { ChannelState } from "@kiwi/core/state.ts"
+import { personOf } from "@kiwi/core/room-rules.ts"
+import { isPerson, type ChannelState } from "@kiwi/core/state.ts"
 import type { StoredMember } from "@kiwi/channel/store.ts"
 
 import { takeOutBlock } from "~/chat/doc/give-back"
-import { arrived, composerKey, isBoxEmpty, lineGivenBack, whileBack } from "~/chat/drafts"
-import { meantBy } from "~/chat/returned"
+import { arrived, attached, composerKey, drafts, giveBackAs, isBoxEmpty, whileBack, type Returned } from "~/chat/drafts"
+import { keepReturned, meantBy, sameness } from "~/chat/returned"
 import { t } from "~/i18n/i18n"
 import { announce, copyText } from "~/kit/toasts"
 import { appCan } from "~/live/app-can"
-import { stillNamed } from "~/live/dm"
 import type { Pending } from "~/live/map"
 import { returnUnsent, unsentIn } from "~/live/unsent"
 import { ownerOf } from "~/live/unsent-shelf"
-import type { Upload } from "~/model"
+import type { DmAim, Upload } from "~/model"
 
 type FilesFrom = Pick<ChannelLink, "image" | "fileData">
 
@@ -32,6 +34,20 @@ async function filesOf(from: FilesFrom, { images = [], media }: Pending): Promis
   ])
   const files = all.filter(isRead)
   return { files, missing: files.length < all.length }
+}
+
+export function stillNamed(state: Pick<ChannelState, "members">, name: string, { pk, person }: DmAim): boolean {
+  const now = state.members.get(name)
+  if (!now) return false
+  const seats = [...state.members.values()]
+  const meant = seats.find((x) => x.pk === pk)
+  return now.pk === pk || (person && isPerson(now) && !!meant && personOf(now, seats) === personOf(meant, seats))
+}
+
+async function lineGivenBack(message: Returned, key: string, text: string, images: readonly Upload[]): Promise<boolean> {
+  const line = { ...message, same: sameness(text, images, message.replyTo ?? message.replyId) }
+  giveBackAs(line, key, text, images)
+  return keepReturned(key, line) && drafts.isSaved(key) && (!images.length || (await attached.isSaved(key)))
 }
 
 export async function lineToBox(member: StoredMember, id: string, from: BackFrom, why: string): Promise<boolean> {

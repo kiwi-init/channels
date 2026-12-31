@@ -24,7 +24,7 @@ import { changeUnsent, newSendId, nextUnsentKey, openUnsent, rowOf, unsentIn, wi
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf } from "~/live/unsent-shelf"
 import { aimed } from "~/live/lead-turns"
-import { discardLine } from "~/live/line-back"
+import { discardLine } from "~/live/back-to-box"
 import { Landing, sendReply, type LiveView } from "~/live/landing"
 import { overRelay, sendRow, type DmFrom } from "~/live/over-relay"
 import { useWakes } from "~/live/wakes"

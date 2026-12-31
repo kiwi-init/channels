@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { ChannelState } from "@kiwi/core/state.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
-import { dmInRoom, dmRoomOf, dmsOnce, stillNamed } from "~/live/dm"
+import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
+import { stillNamed } from "~/live/line-back"
 import type { Person } from "~/model"
 
 type Seat = { name: string; pk: string; kind: "human" | "agent"; active: boolean; owner: boolean; sponsor?: { user: string; name: string; handle: string } }
