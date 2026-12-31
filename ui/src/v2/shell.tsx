@@ -1,7 +1,12 @@
+import "~/i18n/en/shell-view"
+import "~/i18n/en/chat-view"
+import "~/i18n/en/kit-view"
+import "~/i18n/en/chat-later"
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 
 import { Conversation, shows, type Also } from "~/chat/conversation"
 import type { Draft } from "~/chat/composer"
@@ -14,6 +19,7 @@ import { columnAt, columnKey, dragColumn, fitColumn, keepColumn, shownWidth, sto
 import { RailIcons } from "~/v2/rail-icons"
 import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
+import { sayLost } from "~/kit/held"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
@@ -23,6 +29,7 @@ import { ago, useNow } from "~/kit/time"
 import type { Channel, Message, Person, Task, Where } from "~/model"
 import { openAsks } from "~/needs/open"
 import { type Nav, sameWhere, useActions, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
+import { whereKey } from "~/places"
 import { nickname, seatRoot, Shown, shown } from "~/names"
 import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
@@ -33,9 +40,11 @@ import { isSideKey } from "~/shell/side"
 import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
+import { AsideList, UnmadeList } from "~/v2/aside-list"
 import { useAppCan } from "~/live/app-can"
 import { AgentSession } from "~/v2/agent-rows"
-import { agentAlso, agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
+import { agentAlso, agentAt, chatOf, placesIn } from "~/v2/lead-place"
+import { leadDirect } from "~/v2/one-place"
 import type { Said } from "~/v2/session-rows"
 import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
@@ -49,11 +58,16 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
+import { BASE_TITLE, titleName } from "~/kit/window-title"
 import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
-import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
+import { CrashedBar, CrashedSheet, CrashedSide, SheetGuard } from "~/v2/guards"
+import { HistoryArrows } from "~/v2/history"
+import { SideToggle } from "~/v2/side-toggle"
+import { Sidebar, useSide } from "~/v2/sidebar"
 
+import { useCatchUp } from "~/v2/unsaved-sections"
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
 const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage))
 const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
@@ -73,7 +87,6 @@ const AgentGap = later(() => import("~/v2/agent-gap").then((m) => m.AgentGap))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
-const BASE_TITLE = "Channels"
 const AGES_TICK_MS = 30_000
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
@@ -82,7 +95,7 @@ const PANEL_MIN = 360
 export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
   const go = useGo()
-  const find = useFind(app.channel?.code ?? null, nav.visit)
+  const find = useFind(app.channel?.code ?? null, nav)
   const { wide, px } = useRoom()
   const [asked, setAsked] = useState<{ wide: boolean; open: boolean } | null>(null)
   const railOpen = asked?.wide === wide ? asked.open : wide
@@ -90,7 +103,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [kept, setKept] = useState(storedColumn)
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
+  useCatchUp(channel)
+  const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isLeadChat(nav.where)
@@ -122,6 +136,10 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     keepColumn(next)
   }
   const floating = document.documentElement.dataset["wm"] === "floating"
+  const controls = floating ? <WindowControls control={app.actions.windowControl} /> : null
+  const spot = `${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`
+  const closeDialog = () => go({ to: "dialog", dialog: null })
+  const closeModal = () => go({ to: "modal", modal: null })
   const side = useSide(wide)
   const closeSide = useCallback(() => side.set(false), [side])
   const channelModal = nav.modal?.kind === "channel" ? nav.modal : null
@@ -134,28 +152,46 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const nicks = useNicknames()
   useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
   useMenuKeys(side)
+  const remove = app.actions.deleteMessage
+  useEffect(() => {
+    deleteWithUndo(remove)
+    return () => deleteWithUndo(null)
+  }, [remove])
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
-        {side.open && <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />}
+        {side.open && (
+          <Boundary
+            resetKey={spot}
+            frame={(crashed) => (
+              <CrashedSide over={!wide} close={closeSide}>
+                {crashed}
+              </CrashedSide>
+            )}
+          >
+            <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />
+          </Boundary>
+        )}
         <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
-          <TopBar
-            sideOpen={side.open}
-            openSide={() => side.set(true)}
-            find={live ? find : null}
-            channel={channel ?? null}
-            live={live}
-            crumb={crumb}
-            task={thread}
-            railOpen={rail}
-            agentsShown={rail && !panel && !icons}
-            toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
-            needsOpen={needsOpen}
-            toggleNeeds={toggleNeeds}
-            end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
-          />
+          <Boundary resetKey={spot} frame={(_, retry, again) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} again={again} end={controls} />}>
+            <TopBar
+              sideOpen={side.open}
+              openSide={() => side.set(true)}
+              find={live ? find : null}
+              channel={channel ?? null}
+              live={live}
+              crumb={crumb}
+              task={thread}
+              railOpen={rail}
+              agentsShown={rail && !panel && !icons}
+              toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+              needsOpen={needsOpen}
+              toggleNeeds={toggleNeeds}
+              end={controls}
+            />
+          </Boundary>
           <div className={cx("v2-workspace", rail && "has-rail")}>
-            <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
+            <Boundary resetKey={spot} onCrash={sayLost}>
               {broken ? (
                 <Plate>
                   <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
@@ -181,7 +217,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                 ) : app.gone ? (
                   <Plate>
                     <Suspense fallback={null}>
-                      <Gone gone={app.gone} />
+                      <Gone gone={app.gone} aside />
                     </Suspense>
                   </Plate>
                 ) : (
@@ -203,11 +239,11 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     ) : view ? (
                       <PageView channel={channel} view={view} />
                     ) : thread ? (
-                      <ThreadView channel={channel} task={thread} jump={find.jump} />
+                      <ThreadView channel={channel} task={thread} jump={activeJump} />
                     ) : place ? (
-                      <PlaceView channel={channel} jump={find.jump} />
+                      <PlaceView channel={channel} jump={activeJump} />
                     ) : (
-                      <LeadView channel={channel} jump={find.jump} />
+                      <LeadView channel={channel} jump={activeJump} />
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
@@ -226,7 +262,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                   ) : rail && icons ? (
                     <RailIcons id={RAIL_ID} channel={channel} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   ) : (
-                    rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                    rail && <RightPanel key={channel.code} channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   )}
                 </>
               )}
@@ -234,30 +270,30 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </div>
         </div>
         {nav.page === "settings" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={() => go({ to: "back" })}>
             <SettingsSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         {nav.dialog === "new-channel" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={closeDialog}>
             <NewProjectSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         {nav.dialog === "join" && (
-          <Suspense fallback={null}>
+          <SheetGuard key={nav.invited} close={closeDialog}>
             <JoinSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
         {channel && channelModal && (
-          <Suspense fallback={null}>
-            <ChannelSheet key={channel.code} channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={() => go({ to: "modal", modal: null })} />
-          </Suspense>
+          <SheetGuard key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])} close={closeModal}>
+            <ChannelSheet channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={closeModal} />
+          </SheetGuard>
         )}
-        {channel && !channelModal && (
-          <Suspense fallback={null}>
-            <ModalView channel={channel} />
-          </Suspense>
+        {channel && nav.modal && !channelModal && (
+          <SheetGuard key={JSON.stringify(nav.modal)} close={closeModal}>
+            <ModalView channel={channel} frame={(crashed) => <CrashedSheet close={closeModal}>{crashed}</CrashedSheet>} />
+          </SheetGuard>
         )}
       </div>
     </LookContext>
@@ -276,12 +312,21 @@ interface Find {
   setOlder: (older: Older | null) => void
 }
 
-function useFind(code: string | null, visit: number): Find {
-  const here = `${code ?? ""}:${visit}`
+function useFind(code: string | null, nav: Nav): Find {
+  const here = `${code ?? ""}:${nav.visit}`
+  const place = [here, whereKey(nav.where), nav.tab, nav.spec].join(" ")
   const [searching, setSearching] = useState(false)
-  const [focusAsk, setFocusAsk] = useState(0)
   const [seed, setSeed] = useState("")
-  const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
+  const [at, setAt] = useState(code)
+  if (at !== code) {
+    setAt(code)
+    setSearching(false)
+    setSeed("")
+  }
+  const [focusAsk, setFocusAsk] = useState(0)
+  const [found, setFound] = useState<{ here: string; jump: Jump | null }>({ here, jump: null })
+  const [stretch, setStretch] = useState<{ place: string; older: Older } | null>(null)
+  if (stretch && stretch.place !== place) setStretch(null)
   const open = useCallback((query = "") => {
     setSeed(query)
     setSearching(true)
@@ -304,17 +349,19 @@ function useFind(code: string | null, visit: number): Find {
       window.removeEventListener("keydown", onKey)
     }
   }, [code, open])
-  const mine = found.here === here ? found : { here, jump: null, older: null }
   return {
     searching: searching && !!code,
     focusAsk,
     seed,
-    jump: mine.jump,
-    older: mine.older,
+    jump: found.here === here ? found.jump : null,
+    older: stretch?.place === place ? stretch.older : null,
     open,
     close: () => setSearching(false),
-    setJump: (jump) => setFound({ here, jump, older: jump ? null : mine.older }),
-    setOlder: (older) => setFound({ here, jump: mine.jump, older }),
+    setJump: (jump) => {
+      setFound({ here, jump })
+      if (jump) setStretch(null)
+    },
+    setOlder: (older) => setStretch(older && { place, older }),
   }
 }
 
@@ -339,9 +386,18 @@ function ColumnGrip({
   onKeep: (size: ColumnSize) => void
   onFold?: (() => void) | undefined
 }) {
-  const [held, setHeld] = useState<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const drag = useRef<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const [held, setHeld] = useState<{ icons: boolean } | null>(null)
   const show = (body: HTMLElement | null, to: ColumnSize) => body?.style.setProperty("--rail-w", `${shownWidth(to, limits)}px`)
   const drawn = (to: ColumnSize): ColumnSize => (onFold && to.icons ? { icons: false, width: limits.min } : to)
+  const cancel = () => {
+    const g = drag.current
+    if (!g) return
+    drag.current = null
+    show(g.body, g.from)
+    onLive(null)
+    setHeld(null)
+  }
   useEffect(() => () => onLive(null), [onLive])
   const narrowest = onFold ? limits.min : limits.icons
   return (
@@ -357,37 +413,39 @@ function ColumnGrip({
       aria-valuetext={size.icons ? t("v2.icons.only") : undefined}
       tabIndex={0}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
         holdStill(e)
-        setHeld({ x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
+        drag.current = { x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") }
+        setHeld({ icons: size.icons })
       }}
       onPointerMove={(e) => {
-        if (!held) return
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
-        if (to.icons !== held.icons) {
+        const g = drag.current
+        if (!g) return
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
+        if (to.icons !== g.icons) {
           haptic("alignment")
-          setHeld({ ...held, icons: to.icons })
+          g.icons = to.icons
+          setHeld({ icons: to.icons })
           if (!onFold) onLive(to)
         }
-        show(held.body, drawn(to))
+        show(g.body, drawn(to))
       }}
       onPointerUp={(e) => {
-        if (!held) return
+        const g = drag.current
+        if (!g) return
+        drag.current = null
         setHeld(null)
         onLive(null)
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
         if (onFold && to.icons) {
-          show(held.body, held.from)
+          show(g.body, g.from)
           return onFold()
         }
-        show(held.body, to)
-        if (to !== held.from) onKeep(to)
+        show(g.body, to)
+        if (to !== g.from) onKeep(to)
       }}
-      onPointerCancel={() => {
-        if (!held) return
-        show(held.body, held.from)
-        onLive(null)
-        setHeld(null)
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onDoubleClick={() => onKeep({ icons: false, width: size.icons ? size.width : limits.start })}
       onKeyDown={(e) => {
         const next = onFold ? gripKey(e.key, size.width, limits) : columnKey(e.key, size, limits)
@@ -423,12 +481,13 @@ function useRoom(): { wide: boolean; px: number } {
       px = rootPx()
       check()
     })
+    const resized = () => flushSync(check)
     sized.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] })
-    window.addEventListener("resize", check)
+    window.addEventListener("resize", resized)
     check()
     return () => {
       sized.disconnect()
-      window.removeEventListener("resize", check)
+      window.removeEventListener("resize", resized)
     }
   }, [])
   return { wide, px: root }
@@ -444,18 +503,18 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
 
 function useWindowTitle(title: string) {
   useEffect(() => {
-    document.title = title
+    titleName(title)
   }, [title])
-  useEffect(() => () => void (document.title = BASE_TITLE), [])
+  useEffect(() => () => titleName(BASE_TITLE), [])
 }
 
 function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
   const { app } = useApp()
-  const go = useGo()
+  const open = useOpenToType()
   const toggle = useEffectEvent(() => side.set(!side.open))
   const pick = useEffectEvent((n: number) => {
     const card = projectCards(app.channels, app.home, app.channel)[n - 1]
-    if (card) go({ to: "channel", code: card.code })
+    if (card) open(card.code)
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -529,6 +588,7 @@ function TopBar({
     <header className="v2-bar">
       <div className="v2-bar-lead">
         {!sideOpen && <SideToggle open={false} onToggle={openSide} />}
+        {!sideOpen && <HistoryArrows />}
         {channel &&
           (crumb ? (
             <button type="button" className="v2-bar-title is-parent" title={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)}>
@@ -553,7 +613,16 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} places={placesIn(channel)} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox
+                key={JSON.stringify([channel.code, find.seed])}
+                channel={channel}
+                seed={find.seed}
+                focusAsk={find.focusAsk}
+                onJump={find.setJump}
+                places={placesIn(channel)}
+                onOlder={find.setOlder}
+                onClose={find.close}
+              />
             </Suspense>
           </div>
         )}
@@ -676,6 +745,7 @@ function Steps({ task }: { task: Task }) {
 function Home() {
   const { app } = useApp()
   const go = useGo()
+  const open = useOpenToType()
   const cards = projectCards(app.channels, app.home, app.channel)
   const asked = askedTiles(app.channels)
   const listed = cards.length + asked.length
@@ -710,7 +780,7 @@ function Home() {
             <ol className="v2-index-list" onKeyDown={walkRows(".v2-index-row")}>
               {cards.map((card) => (
                 <li key={card.code}>
-                  <button type="button" className="v2-index-row" onClick={() => go({ to: "channel", code: card.code })}>
+                  <button type="button" className="v2-index-row" onClick={() => open(card.code)}>
                     <span className="v2-index-name">{card.title}</span>
                     <span className="v2-index-who">{card.coordinator ? t("v2.channel.coordinator", { name: card.coordinator }) : t("v2.channel.no.coordinator")}</span>
                     <span className="v2-index-state num">
@@ -742,6 +812,8 @@ function Home() {
             </div>
           </>
         )}
+        <UnmadeList unmade={app.unmade ?? []} />
+        <AsideList aside={app.aside ?? []} />
       </div>
     </main>
   )
@@ -801,19 +873,28 @@ function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder
   return (
     <Canvas>
       <AgentSession key={`${channel.code}:${person.name}`} channel={channel} person={person} name={shown(person)} said={said}>
-        <Conversation channel={channel} jump={jump} keep={keep} also={also} quiet flat gap={AgentGap} deck={deck} placeholder={placeholder} />
+        <Conversation
+          channel={channel}
+          jump={jump}
+          keep={keep}
+          also={also}
+          quiet
+          flat
+          gap={AgentGap}
+          deck={(draft) => (
+            <>
+              {deck?.(draft)}
+              <p className="v2-readers">{t("chat.feed.notes.dm.everyone", { name: nickname(channel, person.name) })}</p>
+            </>
+          )}
+          placeholder={placeholder}
+        />
       </AgentSession>
     </Canvas>
   )
 }
 
 export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
-  const { app } = useApp()
-  const remove = app.actions.deleteMessage
-  useEffect(() => {
-    deleteWithUndo(remove)
-    return () => deleteWithUndo(null)
-  }, [remove])
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
@@ -872,7 +953,7 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
           <SpecsPage channel={channel} />
         ) : view.kind === "spec" ? (
           spec ? (
-            <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} tactile />
+            <SpecPage key={`${channel.code}:${spec.born}`} channel={channel} spec={spec} tactile />
           ) : (
             <SpecsPage channel={channel} />
           )
@@ -888,7 +969,7 @@ function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | un
   return nav.tab === "chat" ? agentAt(channel, nav.where) : undefined
 }
 
-function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
+export function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
   const people = channel.people
   const seen = channel.directs.find((d) => d.with === person.name)?.asideSeen
   const general = channel.rooms.find((r) => r.id === GENERAL.room)?.seen
@@ -938,7 +1019,7 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       e.stopImmediatePropagation()
       keyRan("jump")
@@ -954,8 +1035,8 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   }, [])
   if (!open) return null
   return (
-    <Suspense fallback={null}>
+    <SheetGuard palette close={() => setOpen(false)}>
       <PaletteSheet channel={channel} close={() => setOpen(false)} onSearch={onSearch} />
-    </Suspense>
+    </SheetGuard>
   )
 }

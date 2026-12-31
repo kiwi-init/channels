@@ -25,7 +25,9 @@ describe("v2 shell follows tokens.css, window chrome and design rules", () => {
   test("floating window buttons sit in the bar, past its tools, so the bar never covers them", () => {
     expect(hasRule(':root[data-wm="floating"] .v2-bar', "var(--wm-w)")).toBe(true)
     expect(shell).not.toContain("createPortal")
-    expect(shell).toMatch(/end=\{floating \? <WindowControls/)
+    expect(shell).toMatch(/controls = floating \? <WindowControls/)
+    expect(shell).toMatch(/<CrashedBar [^>]*(?:=>[^>]*)*end=\{controls\}/)
+    expect(shell.match(/end=\{controls\}/g)).toHaveLength(2)
   })
 
   test("breakpoints follow the text size and nothing scrolls sideways", () => {
@@ -35,6 +37,18 @@ describe("v2 shell follows tokens.css, window chrome and design rules", () => {
     expect(css).toMatch(/@container v2 \(max-width: 67rem\)/)
     expect(shell).not.toContain("matchMedia")
     expect(css).not.toMatch(/overflow(-x)?:\s*(auto|scroll)\s+hidden/)
+  })
+
+  test("the last rule for a sheet's columns is the one for narrow windows, so none after it undoes the single column (#3718)", () => {
+    const columns = rules.filter((r) => /(^|[\s,}])\.v2-sheet\s*$/.test(r.selector) && r.body.includes("grid-template-columns"))
+    expect(columns.map((r) => /grid-template-columns: ([^;]+);/.exec(r.body)?.[1])).toEqual(["15rem minmax(0, 1fr)", "minmax(0, 1fr)"])
+  })
+
+  test("the Instructions button keeps its words, and in a narrow window the note goes under the heading (#3726)", () => {
+    const body = (selector: string) => rules.filter((r) => r.selector.trim().split("\n").at(-1)?.trim() === selector).map((r) => r.body)
+    expect(body(".v2-ov-instr-head .v2-rail-act").join()).toContain("flex: none")
+    expect(body(".v2-ov-instr-head .v2-ov-quiet").at(-1)).toMatch(/flex-basis: 100%;\s*order: 1;/)
+    expect(css).toMatch(/@container v2 \(max-width: 56rem\) \{\s*\.v2-ov-grid \{[^}]*\}\s*\.v2-ov-instr-head \{\s*flex-wrap: wrap;/)
   })
 
   test("reduced motion honors both OS preference and Settings data-motion attribute", () => {

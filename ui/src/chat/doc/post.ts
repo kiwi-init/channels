@@ -19,6 +19,7 @@ interface Rule {
   owned?: (b: Block) => boolean
   worked?: { add: (block: string) => unknown }
   hold?: (block: string, then: () => void) => boolean
+  channel?: string
 }
 
 const isMine = (b: Block | null, me: string): b is Block => !!b && b.author === me && b.kind === "text"
@@ -94,8 +95,8 @@ export function postFinished(doc: Y.Doc, rule: Rule, post: (b: Finished) => void
     noteTyping(() => ({ what: "line given back", block: id }))
   }
   frag.observeDeep(look)
-  const off = onGiveBack(giveBack)
-  const offOut = onTakeOut((id) => void removeBlock(doc, id))
+  const off = onGiveBack(giveBack, rule.channel)
+  const offOut = onTakeOut((id) => void removeBlock(doc, id), rule.channel)
   return {
     stop: () => {
       stopped = true

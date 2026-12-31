@@ -1,0 +1,27 @@
+import { useCallback } from "react"
+
+import { keeper } from "~/v2/kept-words"
+
+export interface ReasonKey {
+  code: string
+  field: string
+}
+
+const reasons = keeper<string>()
+
+export const reasonKey = (code: string, task: number, what: "send-back" | "cancel"): ReasonKey => ({ code, field: `${task}/${what}` })
+
+export function setReason({ code, field }: ReasonKey, text: string): void {
+  if (text) reasons.keep(code, field, text)
+  else reasons.drop(code, field)
+}
+
+export const reasonNow = ({ code, field }: ReasonKey): string => reasons.get(code, field) ?? ""
+
+export function reasonTaken(key: ReasonKey, sent: string): void {
+  if (reasonNow(key).trim() === sent.trim()) setReason(key, "")
+}
+
+export function useReason({ code, field }: ReasonKey): [string, (text: string) => void] {
+  return [reasons.useIn(code).get(field) ?? "", useCallback((text: string) => setReason({ code, field }, text), [code, field])]
+}

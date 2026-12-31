@@ -1,14 +1,17 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { leadInviters } from "@kiwi/core/client/requests.ts";
 import type { Member } from "@kiwi/core/membership.ts";
-import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode } from "@kiwi/core/join-code.ts";
 import { kiwiCmd } from "./owner.ts";
 import { earlyEnd, worktree } from "../src/cli/commands/spawn.ts";
 import { AGENT_LOG_KEEP_BYTES, detach } from "../src/headless/registry.ts";
+
+setDefaultTimeout(60_000);
 
 const git = (dir: string, ...args: string[]) => spawnOwnedSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
 

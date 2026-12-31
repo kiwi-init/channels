@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { NO_HOME } from "../../test/kiwi-home.ts";
 
 const [app, out] = [process.argv[2], process.argv[3]];
 const screen = process.env.XVFB_FBDIR ? join(process.env.XVFB_FBDIR, "Xvfb_screen0") : null;
@@ -88,6 +89,7 @@ const problems: string[] = [];
 const child = spawn(join(broken, "bin", "launcher"), [], {
   env: {
     ...process.env,
+    ...NO_HOME,
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),

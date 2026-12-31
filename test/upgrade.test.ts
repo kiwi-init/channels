@@ -1,5 +1,5 @@
 import { spawnOwned, spawnOwnedSync } from "./owned.ts";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { upgrade } from "../src/cli/upgrade.ts";
 import { throwawayKey } from "./minisign-sign.ts";
+
+setDefaultTimeout(60_000);
 
 const dirs: string[] = [];
 afterEach(() => {

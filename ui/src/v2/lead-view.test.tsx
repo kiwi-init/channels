@@ -22,19 +22,19 @@ void mock.module("~/chat/conversation", () => ({
   }: {
     channel: Channel
     keep?: (m: Message) => boolean
-    deck?: (draft: { text: string; clear: () => void }) => ReactNode
+    deck?: (draft: { text: string; lend: () => { back: () => boolean; gone: () => void } }) => ReactNode
     placeholder?: string
   }) => (
     <section>
       {channel.messages.filter(keep).map((m) => (
         <p key={m.seq}>{wordsRaw(m.text)}</p>
       ))}
-      {deck?.({ text: "", clear: () => {} })}
+      {deck?.({ text: "", lend: () => ({ back: () => false, gone: () => {} }) })}
       <textarea placeholder={placeholder} />
     </section>
   ),
 }))
-const { LeadView } = await import("~/v2/shell")
+const { LeadView, OtherAgent } = await import("~/v2/shell")
 
 const jow: Person = { name: "jow", kind: "human", owner: true, you: true, presence: "online", lastSeen: 1, joined: 1, messages: 0 }
 const heron: Person = { ...jow, name: "calm-heron", kind: "agent", owner: false, you: false }
@@ -58,12 +58,10 @@ const channel = (more: Partial<Channel>): Channel => ({
   ...more,
 })
 
-async function drawn(c: Channel): Promise<string> {
+async function drawn(c: Channel, view: ReactNode = <LeadView channel={c} jump={null} />): Promise<string> {
   const stream = await renderToReadableStream(
     <AppContext.Provider value={{ app: { harnesses: [], actions: {} }, nav: { tab: "chat", where: { kind: "room", room: "general" }, visit: 0 }, go: () => {} } as unknown as Ctx}>
-      <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
-        <LeadView channel={c} jump={null} />
-      </ActContext.Provider>
+      <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>{view}</ActContext.Provider>
     </AppContext.Provider>
   )
   await stream.allReady
@@ -95,6 +93,25 @@ describe("the start screen waits until the channel is known to have no coordinat
     const known = { lead: heron.name, people: [jow, heron] }
     expect(coordinatorSeat(channel({ ...known, connection: "connecting", loading: true }))).toEqual({ kind: "filled", who: heron })
     expect(coordinatorSeat(channel(known))).toEqual({ kind: "filled", who: heron })
+  })
+})
+
+describe("an agent's chat says above the text box that the whole channel can read it", () => {
+  const readers = (name: string) => `<p class="v2-readers">Everyone in the channel can read your messages with ${name}.</p>`
+  const both = channel({ lead: heron.name, people: [jow, heron, { ...heron, name: "win" }], nicknames: new Map([["win", "Winnie"]]) })
+
+  test("in the orchestrator's chat", async () => {
+    expect(await drawn(both)).toContain(readers(heron.name))
+  })
+
+  test("in another agent's chat, by the name shown for it", async () => {
+    const win = both.people.find((p) => p.name === "win")
+    if (!win) throw new Error("win is missing")
+    expect(await drawn(both, <OtherAgent channel={both} person={win} where={{ kind: "dm", with: "win" }} jump={null} />)).toContain(readers("Winnie"))
+  })
+
+  test("not where no agent is written to", async () => {
+    expect(await drawn(channel({ people: [jow, heron], messages: [{ seq: 1, from: heron.name, at: 1, text: wrote("hi"), where: { kind: "room", room: "general" } }] }))).not.toContain("v2-readers")
   })
 })
 

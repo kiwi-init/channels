@@ -33,6 +33,8 @@ pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;
+mod machine_inbox;
+mod machine_line;
 mod mcode;
 pub mod minisign;
 mod mux;
@@ -45,6 +47,9 @@ pub mod rekey;
 #[cfg(test)]
 mod rekey_tests;
 pub mod relay;
+mod remote;
+mod remote_ask;
+mod remote_lead;
 pub mod runner_live;
 pub mod said;
 mod seat_turns;
@@ -145,8 +150,11 @@ pub struct Shared {
     seats_synced: Mutex<i64>,
     pub(crate) inflight: inflight::InFlight,
     pub(crate) turns: seat_turns::SeatTurns,
+    pub(crate) joining: seat_turns::Joining,
     pub(crate) device_marks: device_lists::Marks,
     pub(crate) said: said::State,
+    pub(crate) remote_gate: tokio::sync::Mutex<()>,
+    remote_link: std::sync::atomic::AtomicBool,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -236,6 +244,15 @@ impl Shared {
                 s.rest(&self.store, over);
             }
         }
+    }
+
+    pub(crate) fn remote_online(&self, on: bool) {
+        self.remote_link
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn remote_is_online(&self) -> bool {
+        self.remote_link.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn stopping(&self) -> bool {
@@ -560,6 +577,7 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        store.keep_cleaning(home, std::time::Duration::ZERO);
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
         }
@@ -593,8 +611,11 @@ impl Daemon {
             seats_synced: Mutex::new(0),
             inflight: inflight::InFlight::default(),
             turns: seat_turns::SeatTurns::default(),
+            joining: seat_turns::Joining::default(),
             device_marks: device_lists::Marks::default(),
             said: said::State::default(),
+            remote_gate: tokio::sync::Mutex::default(),
+            remote_link: std::sync::atomic::AtomicBool::default(),
             stop_tx,
         });
         shared.store.said_lost().map_err(io)?;
@@ -626,6 +647,7 @@ impl Daemon {
         let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
         tokio::spawn(said::tend(Arc::downgrade(&shared)));
+        tokio::spawn(machine_inbox::run(Arc::downgrade(&shared)));
         drop(starting);
         Ok(Daemon {
             shared,

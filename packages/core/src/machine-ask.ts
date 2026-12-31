@@ -1,8 +1,9 @@
-import { b64url, openFrom, sealTo } from "./crypto.ts";
+import { openFrom, sealTo } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import { speaksForPerson, type DeviceList } from "./devices.ts";
 import { sign, verify, type Identity } from "./identity.ts";
 
-const MACHINE_VERBS = ["unpair", "settings"] as const;
+const MACHINE_VERBS = ["unpair", "settings", "places", "folders", "start", "stop", "line"] as const;
 export type MachineVerb = (typeof MACHINE_VERBS)[number];
 
 export const ASK_MAX_BYTES = 4_096;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
-import { attached, backWords, composerKey, drafts, giveBack, keptAttached, keptDrafts, tooLong, type FileShelf } from "~/chat/drafts"
+import { attached, backWords, composerKey, drafts, giveBack, keptAttached, keptDrafts, tooLong, type FileShelf, wordsBack } from "~/chat/drafts"
 import type { Upload } from "~/model"
 import { keysHint } from "~/kit/keys"
 
@@ -62,6 +62,10 @@ const shelf = () => {
       box.set(k, v)
     },
     removeItem: (k: string) => void box.delete(k),
+    key: (i: number) => [...box.keys()][i] ?? null,
+    get length() {
+      return box.size
+    },
     box,
     writes: () => writes,
   }
@@ -93,6 +97,23 @@ describe("a draft survives a quit, an update or a crash (T1756)", () => {
     expect(on.box.size).toBe(0)
   })
 
+  test("a typed answer that is only held is still saved, and leaves once it has gone out", () => {
+    const on = shelf()
+    const before = keptDrafts(on)
+    const key = composerKey("c9", { kind: "room", room: "general" })
+    before.set(key, "only on the runner")
+    const loan = before.lend(key)
+    expect(before.get(key)).toBe("")
+    expect(keptDrafts(on).get(key)).toBe("only on the runner")
+    before.set(key, "and another thing")
+    before.flush()
+    expect(keptDrafts(on).get(key)).toBe("only on the runner\n\nand another thing")
+    loan.gone()
+    before.flush()
+    expect(keptDrafts(on).get(key)).toBe("and another thing")
+    expect(loan.back()).toBe(false)
+  })
+
   test("a sent draft doesn't come back when the page dies right after sending", () => {
     const on = shelf()
     const before = keptDrafts(on)
@@ -105,21 +126,44 @@ describe("a draft survives a quit, an update or a crash (T1756)", () => {
 
   test("junk or no storage starts empty", () => {
     const on = shelf()
-    on.setItem("kiwi:drafts", "{not json")
+    on.setItem("kiwi:draft:k", "{not json")
+    on.setItem("kiwi:draft:l", JSON.stringify({ text: 5, at: 1 }))
     expect(keptDrafts(on).size).toBe(0)
     expect(keptDrafts(null).set("k", "v").get("k")).toBe("v")
   })
 
-  test("a draft typed before the update, in the old session store, is carried over once", () => {
+  test("two windows only touch the boxes they change themselves", () => {
     const on = shelf()
-    const old = shelf()
-    old.setItem("kiwi:drafts", JSON.stringify({ a: "from the old store", b: "old b" }))
-    on.setItem("kiwi:drafts", JSON.stringify({ b: "newer b" }))
-    const now = keptDrafts(on, 500, old)
-    expect(now.get("a")).toBe("from the old store")
-    expect(now.get("b")).toBe("newer b")
-    expect(old.box.size).toBe(0)
-    expect(keptDrafts(on).get("a")).toBe("from the old store")
+    const first = keptDrafts(on)
+    const second = keptDrafts(on)
+    first.set("a", "from the first")
+    first.set("b", "old words")
+    first.flush()
+    second.set("b", "from the second")
+    second.flush()
+    first.set("a", "from the first, longer")
+    first.flush()
+    const after = keptDrafts(on)
+    expect([after.get("a"), after.get("b")]).toEqual(["from the first, longer", "from the second"])
+  })
+
+  test("a disk that is full keeps the draft in memory, touches no other, and writes it with the next change", () => {
+    const on = shelf()
+    const before = keptDrafts(on)
+    before.set("other", "stays")
+    before.flush()
+    const { setItem } = on
+    on.setItem = () => {
+      throw new Error("QuotaExceededError")
+    }
+    before.set("k", "half a thought")
+    expect(before.isSaved("k")).toBe(false)
+    expect(before.get("k")).toBe("half a thought")
+    expect([...keptDrafts(on)]).toEqual([["other", "stays"]])
+    on.setItem = setItem
+    before.set("l", "next")
+    expect(before.isSaved("k")).toBe(true)
+    expect(keptDrafts(on).size).toBe(3)
   })
 })
 
@@ -158,6 +202,31 @@ describe("saved drafts stay within a cap", () => {
     expect(after.get("k3")).toBe("touched again")
     expect(after.has("k10")).toBe(false)
     expect(after.get("k59")).toBe("draft 59")
+  })
+
+  test("what was just written is never the one that goes, also when the clock went back", () => {
+    const on = shelf()
+    const ahead = Date.now() + 86_400_000
+    for (let i = 0; i < 50; i++) on.setItem(`kiwi:draft:k${i}`, JSON.stringify({ text: `draft ${i}`, at: ahead + i }))
+    const kept = keptDrafts(on)
+    kept.set("new", "typed now")
+    expect(kept.isSaved("new")).toBe(true)
+    kept.set("newer", "typed after it")
+    expect(kept.isSaved("newer")).toBe(true)
+    const after = keptDrafts(on)
+    expect([after.size, after.get("new"), after.has("k0"), after.has("k1"), after.has("k2")]).toEqual([50, "typed now", false, false, true])
+  })
+
+  test("a draft counts as saved only when it is there", () => {
+    const on = shelf()
+    const kept = keptDrafts(on)
+    on.setItem = () => {}
+    kept.set("k", "nobody wrote this down")
+    expect(kept.isSaved("k")).toBe(false)
+    const nowhere = keptDrafts(null)
+    nowhere.set("k", "only in memory")
+    expect([nowhere.isSaved("k"), nowhere.hasDisk()]).toEqual([false, false])
+    expect([kept.takeIn("l", "nor this", 1), keptDrafts(null).takeIn("l", "nor this", 1)]).toEqual([false, false])
   })
 
   test("a draft too big for the budget stays in memory, and the others are still saved", () => {
@@ -245,11 +314,89 @@ describe("attached images survive a reload and a quit (T1756)", () => {
     expect(rows.size).toBe(20)
   })
 
+  test("they carry their owner, and nobody else in that channel gets them", async () => {
+    const { on, rows } = disk()
+    const as = (owner: string, since = 0) =>
+      keptAttached(
+        on,
+        () => {},
+        Promise.resolve(true),
+        () => ({ owner, since })
+      )
+    const maya = as("room\nmaya")
+    maya.set("k", [image])
+    await maya.settled()
+    expect(rows.get("k")).toMatchObject({ owner: "room\nmaya" })
+    const jow = as("room\njow")
+    await jow.settled()
+    expect(jow.has("k")).toBe(false)
+    const again = as("room\nmaya")
+    await again.settled()
+    expect(again.get("k")).toEqual([image])
+  })
+
+  test("those an older app saved without an owner are shown only to who was a member by then", async () => {
+    const { on, rows } = disk()
+    rows.set("k", { files: [image], at: 50 })
+    const since = async (at: number) => {
+      const kept = keptAttached(
+        on,
+        () => {},
+        Promise.resolve(true),
+        () => ({ owner: "room\njow", since: at })
+      )
+      await kept.settled()
+      return kept.has("k")
+    }
+    expect([await since(10), await since(60), await since(0)]).toEqual([true, false, true])
+  })
+
   test("a disk that refuses keeps the images in memory", async () => {
     const on: FileShelf = { all: () => Promise.reject(new Error("blocked")), put: () => Promise.reject(new Error("full")), drop: () => Promise.reject(new Error("full")) }
     const kept = keptAttached(on)
     kept.set("k", [image])
     await kept.settled()
     expect(kept.get("k")).toEqual([image])
+  })
+})
+
+describe("what a message takes along when it goes out (#3603)", () => {
+  const disk = () => {
+    const rows = new Map<string, unknown>()
+    const on: FileShelf = { all: async () => [...rows], put: async (key, kept) => void rows.set(key, kept), drop: async (key) => void rows.delete(key) }
+    return { on, rows }
+  }
+
+  test("lent images leave the box at once and the disk only when the message has them", async () => {
+    const { on, rows } = disk()
+    const kept = keptAttached(on)
+    kept.set("k", [image])
+    kept.lend("k")
+    await kept.settled()
+    expect([kept.has("k"), rows.has("k")]).toEqual([false, true])
+    kept.sent("k")
+    await kept.settled()
+    expect(rows.has("k")).toBe(false)
+  })
+
+  test("images attached after it stay", async () => {
+    const { on, rows } = disk()
+    const kept = keptAttached(on)
+    kept.set("k", [image])
+    kept.lend("k")
+    kept.set("k", [{ ...image, name: "next.png" }])
+    kept.sent("k")
+    await kept.settled()
+    expect([kept.get("k")?.[0]?.name, rows.has("k")]).toEqual(["next.png", true])
+  })
+
+  test("words that come back go into an empty box, else to the stash", () => {
+    const key = composerKey("back", { kind: "task", task: 1 })
+    const stashed: string[] = []
+    const stash = (_key: string, text: string) => void stashed.push(text)
+    wordsBack(key, "see the board", stash)
+    expect(drafts.get(key)).toBe("see the board")
+    wordsBack(key, "and the notes", stash)
+    expect([drafts.get(key), ...stashed]).toEqual(["see the board", "and the notes"])
   })
 })

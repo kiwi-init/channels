@@ -23,17 +23,26 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings`);
-  const design = page.locator(".side-row", { hasText: "design" }).first();
-  await design.waitFor();
-  expect(!(await design.getAttribute("class"))?.includes("is-muted"), "#design starts unmuted");
-  await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Rooms", exact: true }).click();
-  await page.getByRole("button", { name: "Mute #design" }).click();
-  await page.waitForTimeout(150);
-  expect(!!(await design.getAttribute("class"))?.includes("is-muted"), "muting #design from the channel's settings dims it in the sidebar");
-  await page.getByRole("button", { name: "Unmute #design" }).click();
-  await page.waitForTimeout(150);
-  expect(!(await design.getAttribute("class"))?.includes("is-muted"), "and unmuting brings it back");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.getByRole("button", { name: /^Earlier conversations/ }).click();
+  const listed = page.locator(".v2-rail .v2-rail-row", { hasText: "#launch-plan" });
+  await listed.waitFor();
+  expect((await listed.count()) === 1, "#launch-plan starts unmuted, and its news lists it in the side panel");
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  const sheet = page.getByRole("dialog", { name: "Channel settings" });
+  await sheet.getByRole("button", { name: "Rooms", exact: true }).click();
+  const card = sheet.locator(".v2-sched-card", { has: page.getByRole("button", { name: "Open #launch-plan" }) });
+  const mark = card.getByRole("img", { name: "Muted" });
+  expect((await mark.count()) === 0, "its card on the Rooms page has no muted mark");
+  await card.getByRole("button", { name: "Mute #launch-plan", exact: true }).click();
+  await mark.waitFor();
+  await listed.waitFor({ state: "detached" });
+  expect((await listed.count()) === 0, "muting it on the Rooms page marks the card and takes its news out of the side panel");
+  await card.getByRole("button", { name: "Unmute #launch-plan" }).click();
+  await mark.waitFor({ state: "detached" });
+  await card.getByRole("button", { name: "Mute #launch-plan", exact: true }).waitFor();
+  await listed.waitFor();
+  expect((await listed.count()) === 1, "and unmuting brings both back");
 } finally {
   await browser.close();
   await server.stop(true);

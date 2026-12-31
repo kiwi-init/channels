@@ -11,12 +11,13 @@ import { detectWhere } from "../card.ts";
 import { contextLineOn, home, loadConfig, type ChannelConfig } from "../config.ts";
 import { wakeHooked, wakeOn } from "../daemon/reach.ts";
 import { appendRotated } from "../daemon/wake.ts";
-import { charterLines, deliveredMessage, handedNote, holdLine, leadLine, messageHead } from "@kiwi/core/format.ts";
+import { charterLines, handedNote, holdLine, leadLine, messageHead } from "@kiwi/core/format.ts";
 import { agyModelName } from "../harness.ts";
 import { kimiServer } from "../kimi-server.ts";
 import { forgetDeparted, here, type Binding, type Here } from "../seats.ts";
 import { tmuxPlaceFrom } from "../tmux-pane.ts";
 import { REENTRY_MAX, reentryText } from "@kiwi/core/reentry.ts";
+import { handedMessage } from "@kiwi/core/request.ts";
 import { humanOf, type ChannelState } from "@kiwi/core/state.ts";
 import type { SnapshotFacts } from "@kiwi/core/task-snapshot.ts";
 import { sentTo } from "@kiwi/core/room-rules.ts";
@@ -382,12 +383,13 @@ export function handOver(unread: readonly Unread[], max: number, mc: string): { 
 
 export const unreadText = Effect.fn("Hooks.unreadText")(function* (s: AgentSession, mc: string, max = MAX_CONTEXT, d: Delivery = {}) {
   const { messages, state, commit } = yield* s.unread(d);
+  const linked = yield* s.linkedMessages(messages, state);
   const docs = pendingDocWakes(s.alias, s.me);
   const waits = handedNote(state, s.me, mc);
   const hand = handOver(
     [
       ...messages.map((m) => ({
-        line: deliveredMessage(m, mc, state.trust.get(m.seq), state, s.me),
+        line: handedMessage(m, state, s.me, linked, Date.now(), mc, Math.floor(max / 2)),
         seq: m.seq,
         head: messageHead(m, state.trust.get(m.seq), state, s.me).length + 2,
       })),

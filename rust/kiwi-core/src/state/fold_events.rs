@@ -9,20 +9,20 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use crate::checks::{CheckArtifact, run_pin};
+use crate::checks::{CheckArtifact, run_pin, safe_integer};
 use crate::js;
 use crate::membership::inline_text;
 use crate::needs::{clean_needs, clean_needs_text};
 use crate::personality::clean_persona;
-use crate::prs::{branch_links, pr_links, pr_of_task};
+use crate::prs::{branch_links, open_heads, pr_links, pr_of_task};
 use crate::review_check::recorded_runs;
 use crate::room_rules::{dm_pair, in_room, leave_seal, root_of, self_only};
 use crate::scopes::read_scopes;
 use crate::serde_util::OMap;
 use crate::stage::{approved_at, same_head};
 use crate::state::assignments::{
-    Sender, claim_refusal, hold_refusal, holder_refusal, judge_refusal, move_refusal, moves,
-    place_in, reassign, save_snapshot, take_hold,
+    Sender, claim_refusal, first_approval_refusal, hold_refusal, holder_refusal, judge_refusal,
+    move_refusal, moves, place_in, reassign, save_snapshot, take_hold,
 };
 use crate::state::checkpoint_asks::{AskEvent, AskView, checkpoint_ask_refusal, keep_ask};
 use crate::state::fold::{Cursor, Ev, Malformed, Step, jsv, step_mark};
@@ -42,7 +42,7 @@ use crate::state::reset::{ResetEv, add_reset_refusal, clear_on_card, mark_reset,
 use crate::state::rooms::room_name;
 use crate::state::tasks::{
     FromWho, LandingChange, VerdictEv, current_state, lander_of, landing_refusal, landing_reopens,
-    new_run, open_round, review_claim_refusal, review_move_refusal, review_ways_out,
+    link_refusal, new_run, open_round, review_claim_refusal, review_move_refusal, review_ways_out,
     reviewer_title, revised_out, run_refusal, task_id, verdict_refusal, worked,
 };
 use crate::state::types::*;
@@ -1882,6 +1882,7 @@ impl Cursor {
             issue,
             from: ev.i64("from").filter(|f| self.tasks.contains_key(f)),
             areas: None,
+            links: None,
             needs,
             touched: None,
             clock: None,
@@ -2143,6 +2144,12 @@ impl Cursor {
             );
             return Ok(());
         }
+        let ev_link = safe_integer(ev.0.get("link"));
+        let link_wrong = ev_link.and_then(|l| link_refusal(task, l, seq, FromWho { person, lead }));
+        if let Some(w) = link_wrong {
+            self.no(seq, w);
+            return Ok(());
+        }
         if let Some(w) = self.assign_refusal(member, from, task.owner.as_deref(), ev_owner) {
             self.no(seq, w);
             return Ok(());
@@ -2221,6 +2228,10 @@ impl Cursor {
         });
         let verdict_wrong = verdict_wrong.or_else(|| {
             judge_refusal(self.numbered, task, &ev, ev_review.flatten(), ev_at, sender)
+        });
+        let verdict_wrong = verdict_wrong.or_else(|| {
+            let heads = || open_heads(&self.github, self.branch_prefix.as_deref(), task);
+            first_approval_refusal(self.numbered, task, &ev, person, heads)
         });
         if let Some(w) = verdict_wrong {
             self.no(seq, w);
@@ -2578,6 +2589,12 @@ impl Cursor {
                     seq,
                     by: from.to_owned(),
                 });
+            }
+        }
+        if let Some(link) = ev_link {
+            let links = task.links.get_or_insert_with(Vec::new);
+            if !links.contains(&link) {
+                links.push(link);
             }
         }
         if let Some(areas) = ev.typed::<Option<Vec<String>>>("areas")?.flatten() {

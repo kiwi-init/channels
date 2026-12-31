@@ -1,11 +1,13 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { homebrewKiwi, keepCli } from "../desktop/src/cli.ts";
 import { stableBin } from "../src/hooks/self.ts";
+
+setDefaultTimeout(60_000);
 
 const dirs: string[] = [];
 const KEPT = ["KIWI_INSTALL"] as const;

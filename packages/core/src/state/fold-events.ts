@@ -20,7 +20,7 @@ import { cleanNeeds } from "../needs.ts";
 import { unnamedTasks } from "./compact.ts";
 import { leadCheckpointKey, leadCheckpointKeyRefusal } from "./lead.ts";
 import { addRelease, applyGithub, dropRelease, prKey, repoKey, type GithubPr, type GithubState } from "./github.ts";
-import { branchLinks, prLinks, prOfTask } from "../prs.ts";
+import { branchLinks, openHeads, prLinks, prOfTask } from "../prs.ts";
 import { recordedRuns } from "../review-check.ts";
 import { approvedAt, sameHead } from "../stage.ts";
 import { reposOf } from "./repos.ts";
@@ -44,7 +44,7 @@ import {
 } from "./landing-steps.ts";
 import { landedStepRefusal, stepById, stepsOfThen, stepText, thenChanged, type StepSpec } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { inlineText } from "../membership.ts";
+import { inlineText } from "../names.ts";
 import { readScopes, SCOPES, type Scope } from "../scopes.ts";
 import { cleanPersona } from "../personality.ts";
 import { isPerson, ownSeat, sponsorsAgent } from "./people.ts";
@@ -53,6 +53,7 @@ import {
   currentState,
   landerOf,
   landingRefusal,
+  linkRefusal,
   landingReopens,
   newRun,
   openRound,
@@ -66,7 +67,7 @@ import {
   verdictRefusal,
   worked,
 } from "./tasks.ts";
-import { claimRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
+import { claimRefusal, firstApprovalRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
 import { addResetRefusal, clearOnCard, markReset, resetRefusal } from "./reset.ts";
 import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold, LeadCheckpoint, Lease, Nickname, PersonaLead, Room, SecretRoom, Task } from "./types.ts";
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
@@ -881,6 +882,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         reject(`only a person or the lead rewrites ${taskId(task.id)}'s body`);
         break;
       }
+      const linkWrong = ev.link === undefined ? null : linkRefusal(task, ev.link, m.seq, { person: isPerson(member), lead });
+      if (linkWrong) {
+        reject(linkWrong);
+        break;
+      }
       const assignWrong = assignRefusal(c, member, m.from, task.owner, ev.owner);
       if (assignWrong) {
         reject(assignWrong);
@@ -900,7 +906,10 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const open = openRound(task);
-      const verdictWrong = (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender);
+      const verdictWrong =
+        (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ??
+        judgeRefusal(c.numbered, task, ev, sender) ??
+        firstApprovalRefusal(c.numbered, task, ev, sender.person, () => openHeads(c.github, c.branchPrefix, task));
       if (verdictWrong) {
         reject(verdictWrong);
         break;
@@ -1017,6 +1026,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (ev.kept) keepApproval(c, task, ev.kept, { seq: m.seq, by: m.from, at, closed: c.closed, ...rts });
       if (ev.run && task.run?.id !== ev.run.id) task.run = { id: ev.run.id, seq: m.seq, by: m.from };
       if (ev.areas?.length) task.areas = [...new Set(ev.areas)];
+      if (ev.link !== undefined && !task.links?.includes(ev.link)) task.links = [...(task.links ?? []), ev.link];
       if (ev.needs !== undefined) {
         const needs = cleanNeeds(ev.needs);
         if (needs.length) task.needs = needs;

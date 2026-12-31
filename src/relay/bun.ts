@@ -30,6 +30,11 @@ import {
 } from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import {
+  frameFromApp,
+  frameFromMachine,
+  LineMeter,
+  lineGone,
+  LINES_MAX,
   MACHINE_ASKS_PER_MINUTE,
   MACHINE_BOX_TTL_MS,
   MACHINE_UNSEEN_MS,
@@ -118,6 +123,7 @@ export const dialRoomAt =
 
 interface SocketData {
   machine?: string;
+  line?: { mpk: string; id: string; meter: LineMeter; back: LineMeter };
   /** A /v1/mux connection: its rooms are loopback room sockets, piped. */
   mux?: MuxSession;
   roomId: string;
@@ -214,6 +220,18 @@ export function startRelay(
     people.run("DROP TABLE IF EXISTS account_adoptions");
   })();
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
+  const lineSockets = new Map<string, Map<string, ServerWebSocket<SocketData>>>();
+  const dropLines = (mpk: string) => {
+    for (const ws of [...(lineSockets.get(mpk)?.values() ?? [])]) ws.close(4002, "that computer went away");
+  };
+  const onMachineFrame = (mpk: string, ws: ServerWebSocket<SocketData>, raw: string) => {
+    const said = frameFromMachine(raw);
+    const to = said && machineSockets.get(mpk)?.ws === ws ? lineSockets.get(mpk)?.get(said.id) : undefined;
+    if (!said || !to) return;
+    if (said.frame === null) return void to.close(4002, "that computer closed the line");
+    if (to.data.line!.back.takes(raw, clock())) to.send(said.frame);
+    else to.close(4003, "too much on one line");
+  };
   const instance = crypto.randomUUID();
   const claimsOf = (person: string): ListClaim[] => {
     const row = people.query("SELECT claims FROM book_claims WHERE person = ?").get(person) as { claims: string } | null;
@@ -258,7 +276,10 @@ export function startRelay(
     close: (mpk) => {
       machineSockets.get(mpk)?.ws.close(4000, "unpaired");
       machineSockets.delete(mpk);
+      dropLines(mpk);
     },
+    lines: (mpk) => lineSockets.get(mpk)?.size ?? 0,
+    dropLines,
   };
   const books: BookStore = {
     claims: async (person) => claimsOf(person),
@@ -709,7 +730,8 @@ export function startRelay(
           return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
         }
         if (machine) {
-          const data: SocketData = { machine: machine.upgrade, roomId: "", pk: machine.upgrade, since: 0, presence: false, reads: false, echo: false, watch: false };
+          const to = "line" in machine ? { line: { mpk: machine.line, id: machine.id, meter: new LineMeter(), back: new LineMeter() } } : { machine: machine.upgrade };
+          const data: SocketData = { ...to, roomId: "", pk: "line" in machine ? machine.line : machine.upgrade, since: 0, presence: false, reads: false, echo: false, watch: false };
           if (server.upgrade(req, { data, headers: wsHeaders(req) })) return undefined;
           return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
         }
@@ -785,6 +807,13 @@ export function startRelay(
     websocket: {
       idleTimeout: 120,
       open(ws) {
+        if (ws.data.line) {
+          const { mpk, id } = ws.data.line;
+          const lines = lineSockets.get(mpk) ?? new Map<string, ServerWebSocket<SocketData>>();
+          lineSockets.set(mpk, lines.set(id, ws));
+          if (!machineSockets.has(mpk) || lines.size > LINES_MAX) ws.close(4002, "that computer went away");
+          return;
+        }
         if (ws.data.roomId === "" && !ws.data.machine) {
           ws.data.mux = muxSession((f) => void ws.send(f), dialLoopback);
           return;
@@ -792,6 +821,7 @@ export function startRelay(
         const mpk = ws.data.machine;
         if (mpk) {
           machineSockets.get(mpk)?.ws.close(4001, "replaced by a newer connection");
+          dropLines(mpk);
           machineSockets.set(mpk, { ws, since: clock() });
           for (const b of people.query("SELECT id, box, at FROM machine_boxes WHERE mpk = ? AND at >= ? ORDER BY at").all(mpk, clock() - MACHINE_BOX_TTL_MS) as MachineBox[]) {
             ws.send(JSON.stringify({ box: b }));
@@ -814,7 +844,14 @@ export function startRelay(
         const raw = typeof data === "string" ? data : new TextDecoder().decode(data);
         if (ws.data.mux) return ws.data.mux.message(raw);
         if (raw === PING) return void ws.send(PONG);
-        if (ws.data.machine) return;
+        if (ws.data.machine) return onMachineFrame(ws.data.machine, ws, raw);
+        if (ws.data.line) {
+          const { mpk, id, meter } = ws.data.line;
+          const frame = meter.takes(raw, clock()) ? frameFromApp(raw, id) : null;
+          if (frame === null) ws.close(4003, "that isn't a frame a line takes");
+          else if (lineSockets.get(mpk)?.get(id) === ws) machineSockets.get(mpk)?.ws.send(frame);
+          return;
+        }
         const db = storeFor(ws.data.roomId, false);
         let fx: Effects;
         try {
@@ -827,10 +864,18 @@ export function startRelay(
       },
       close(ws) {
         if (ws.data.mux) return ws.data.mux.close();
+        if (ws.data.line) {
+          const { mpk, id } = ws.data.line;
+          lineSockets.get(mpk)?.delete(id);
+          if (!lineSockets.get(mpk)?.size) lineSockets.delete(mpk);
+          machineSockets.get(mpk)?.ws.send(lineGone(id));
+          return;
+        }
         const mpk = ws.data.machine;
         if (mpk) {
           if (machineSockets.get(mpk)?.ws !== ws) return;
           machineSockets.delete(mpk);
+          dropLines(mpk);
           people.query("UPDATE machines SET seen_at = ? WHERE mpk = ?").run(clock(), mpk);
           return;
         }

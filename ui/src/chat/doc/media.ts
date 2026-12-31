@@ -21,15 +21,6 @@ const RASTER = new Set<string>(RASTER_MIMES)
 export const putAll = (files: readonly Upload[], media: DocMedia): Promise<BlockMedia[]> =>
   Promise.all(files.map(async (u): Promise<BlockMedia> => (RASTER.has(u.mime) ? { image: await media.putImage(u) } : { file: await media.putFile(u) })))
 
-export function filesIn(dt: DataTransfer | null): File[] {
-  if (!dt) return []
-  if (dt.files.length) return [...dt.files]
-  return [...dt.items].flatMap((item) => {
-    const f = item.kind === "file" ? item.getAsFile() : null
-    return f ? [f] : []
-  })
-}
-
 export function imageView(media: () => DocMedia | null, open: (url: string, alt: string) => void): (node: Node) => NodeView {
   return (node) => {
     const img = imageOf(node)

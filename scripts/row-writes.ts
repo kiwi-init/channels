@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { daemonListening, daemonSock, stopDaemon } from "../src/daemon.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { kiwiCmd } from "../test/owner.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 type Env = Record<string, string>;
 type Stmt = { run: (...p: unknown[]) => unknown; all: (...p: unknown[]) => unknown[]; get: (...p: unknown[]) => unknown; values: (...p: unknown[]) => unknown[] };
@@ -102,7 +103,16 @@ const session = (id: string): Env => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID:
 function spawn(home: string, args: string[], env: Env, stdin?: string) {
   return Bun.spawn(kiwiCmd(args), {
     cwd: home,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "", KIWI_MODEL: "claude-opus-5-5", ...env },
+    env: ownHome({
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      KIWI_HOME: home,
+      KIWI_RELAY: relay,
+      CLAUDE_CONFIG_DIR: claudeDir,
+      CLAUDE_PROJECT_DIR: "",
+      KIWI_MODEL: "claude-opus-5-5",
+      ...env,
+    }),
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",

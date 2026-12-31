@@ -69,13 +69,14 @@ describe("authored text can't reach a page's actions (#2397 review)", () => {
     } as unknown as Task
     const channel = { ...base, you: "jow", people: [{ name: "jow", kind: "human", you: true }], tasks: [task] } as unknown as Channel
     const x = {
-      actions: { ...actions, setTaskStatus: (_code: string, id: number, status: string) => void pressed.push(`T${id} ${status}`) },
+      actions: { ...actions, finishTask: (_code: string, id: number, on: { seen: number }) => pressed.push(`T${id} done as of ${on.seen}`) > 0 },
       go: () => {},
       toast: () => {},
       now: 0,
       ui: { all: false, full: new Set(), checks: false },
       setUi: () => {},
       open: () => {},
+      press: (send: (on: { seen: number }) => boolean) => send({ seen: 12 }),
     } as unknown as Ctx
     const page = taskPage(channel, 5, m, x)
     const md = [page.head, page.body, page.rest].join("\n\n")
@@ -86,7 +87,7 @@ describe("authored text can't reach a page's actions (#2397 review)", () => {
     for (const l of found.filter((l) => !real.includes(l))) m.seal.run(l.url)
     expect(pressed).toEqual([])
     m.seal.run(real.find((l) => l.label === "Mark done")?.url ?? "")
-    expect(pressed).toEqual(["T5 done"])
+    expect(pressed).toEqual(["T5 done as of 12"])
   })
 
   test("a guessed or another page's action key is not this page's", () => {

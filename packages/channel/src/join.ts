@@ -1,5 +1,5 @@
 import { RelayError } from "@kiwi/core/client/relay-errors.ts";
-import { decodeJoinCode, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { ops } from "./channel-ops.ts";
 import { relayUrl } from "@kiwi/secrets/relay.ts";
 import type { ChannelView } from "@kiwi/secrets/secrets.ts";
@@ -17,10 +17,18 @@ export async function createChannel(name: string, token: string | null, me: { na
   return m;
 }
 
-export async function inviteInfo(code: string): Promise<{ ownerName: string | null } | null> {
+const LOOKUP_MS = 30_000;
+
+export class NoAnswer extends Error {}
+
+export async function inviteInfo(code: string, wait = LOOKUP_MS): Promise<{ ownerName: string | null } | null> {
   const { roomId, ownerFp } = decodeJoinCode(code);
-  const res = await fetch(`${relayUrl()}/v1/rooms/${roomId}/info?fp=${encodeURIComponent(ownerFp)}`);
-  const body = (await res.json().catch(() => ({}))) as { ownerPk: string; ownerName?: string | null; error?: string; tag?: string };
+  const signal = AbortSignal.timeout(wait);
+  const late = (err: unknown) => {
+    throw signal.aborted ? new NoAnswer("the relay didn't answer in time", { cause: err }) : err;
+  };
+  const res = await fetch(`${relayUrl()}/v1/rooms/${roomId}/info?fp=${encodeURIComponent(ownerFp)}`, { signal }).catch(late);
+  const body = (await res.json().catch((err: unknown) => (signal.aborted ? late(err) : {}))) as { ownerPk: string; ownerName?: string | null; error?: string; tag?: string };
   if (!res.ok) {
     const err = new RelayError(res.status, body.error ?? `the relay returned ${res.status}`, body.tag);
     if (err.tag === "ChannelGone") return null;

@@ -15,9 +15,11 @@ import { wireScopes } from "@kiwi/core/scopes.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { DEFAULT_RELAY, loadIdentity, saveConfig, type ChannelConfig } from "../src/config.ts";
-import { b64url, newRoomId } from "@kiwi/core/crypto.ts";
+import { ownHome } from "../test/kiwi-home.ts";
+import { newRoomId } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 
-process.env.KIWI_HOME ??= mkdtempSync(join(tmpdir(), "mc-demo-"));
+Object.assign(process.env, ownHome({ KIWI_HOME: mkdtempSync(join(tmpdir(), "mc-demo-")) }));
 const relay = (process.env.KIWI_RELAY ?? DEFAULT_RELAY).replace(/\/+$/, "");
 const pace = Number(process.env.DEMO_PACE ?? 250);
 // The demo's human owns the channel and admits every agent up front.

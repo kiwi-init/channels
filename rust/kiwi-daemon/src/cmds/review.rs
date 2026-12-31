@@ -3,9 +3,11 @@
 //! `delete`). `comment` and `start` wait on the reply and lease APIs; review, approve, reject,
 //! gate, proof, kept, landed and wait are in another group.
 
+use super::ops::shell_word;
 use super::stream::Frames;
 use super::{Failure, Out, arg, done, fail, pos};
 use crate::cmds::talk::parse_duration;
+use crate::session::holds::SaidFor;
 use crate::session::http;
 use crate::session::send::Post;
 use crate::session::state::Session;
@@ -172,6 +174,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["task", "spec", "comment"] => Some(Err(fail(NO_COMMENTS))),
         ["task", "wait"] => Some(task_wait(shared, c).await),
         ["task", "checkpoint"] => Some(task_checkpoint(shared, c).await),
+        ["task", "link"] => Some(task_link(shared, c).await),
         ["task", "proof"] => Some(task_proof(shared, c).await),
         ["task", "review"] => Some(task_review(shared, c).await),
         ["task", "approve"] => Some(task_verdict(shared, c, true).await),
@@ -1357,6 +1360,23 @@ fn landed_line(t: &Task, step: &str) -> String {
     }
 }
 
+fn landed_again(c: &CmdParams, step: &str, link: Option<&str>, note: Option<&str>) -> String {
+    let task = pos(c, 0).unwrap_or_default();
+    let mut words = vec!["kiwi task landed".to_string(), shell_word(task)];
+    for (flag, value) in [
+        ("--step", Some(step)),
+        ("--link", link),
+        ("-c", arg(c, "channel")),
+        ("--as", arg(c, "as")),
+    ] {
+        if let Some(value) = value {
+            words.push(format!("{flag} {}", shell_word(value)));
+        }
+    }
+    words.extend(note.map(shell_word));
+    words.join(" ")
+}
+
 async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let id = task_arg_for(pos(c, 0), "landed")?;
     let tid = task_id(id);
@@ -1397,13 +1417,24 @@ async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     let (state, done_step) = s
-        .task_landed(&shared.store, id, step, link, note.as_deref())
+        .task_landed(
+            &shared.store,
+            id,
+            step,
+            link,
+            note.as_deref(),
+            |step, words| match words {
+                SaidFor::ThisStep => landed_again(c, step, link, note.as_deref()),
+                SaidFor::EndedStep => landed_again(c, step, None, None),
+            },
+        )
         .await
         .map_err(|e| fail(e.text()))?;
     let t = state
         .tasks
         .get(&id)
         .ok_or_else(|| fail(format!("no task {tid}")))?;
+    s.read_steps(&shared.store, &state, t).await;
     let mut lines = vec![landed_line(t, &done_step)];
     lines.extend(step_lines(&state, t, now_ms()));
     done(lines.join("\n"), Value::Null)
@@ -1640,6 +1671,35 @@ async fn task_checkpoint(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         format!("{}\n{second}", task_status_line(t, id)),
         Value::Null,
     )
+}
+
+async fn task_link(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    const USAGE: &str = "usage: kiwi task link T7 N (N is the number of a person's message; the owner of T7 is told and reads it in full)";
+    let id = task_arg_for(pos(c, 0), "link")?;
+    let given = pos(c, 1).unwrap_or("");
+    let digits = given.strip_prefix('#').unwrap_or(given);
+    let seq = Some(digits)
+        .filter(|d| d.len() <= 16 && !d.starts_with('0') && d.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|d| d.parse::<i64>().ok())
+        .ok_or_else(|| fail(USAGE))?;
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let (state, linked) = s
+        .task_link(&shared.store, id, seq)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let t = state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
+    let line = kiwi_core::request::linked_line(&state, t, s.me(), &linked);
+    done(line, Value::Null)
 }
 
 async fn task_proof(shared: &Arc<Shared>, c: &CmdParams) -> Out {

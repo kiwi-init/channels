@@ -2,7 +2,8 @@
 // agent sends is signed, and the first key to speak for a name in a channel
 // owns that name there. Runs in Bun and in the browser (WebCrypto only).
 
-import { b64url, freshKeyPair, fromB64url } from "./crypto.ts";
+import { freshKeyPair } from "./crypto.ts";
+import { b64url, fromB64url } from "./bytes.ts";
 import { holdsHalf, wholeCopy } from "./whole-text.ts";
 
 export interface Identity {

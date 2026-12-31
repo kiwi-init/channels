@@ -3,17 +3,20 @@ import { useState, type KeyboardEvent } from "react"
 
 import { useNames, useTaskIds } from "~/chat/conversation"
 import { Body } from "~/chat/body"
+import { composing } from "~/chat/send-keys"
 import { type Words, wordsPlain, wordsRaw, wrote } from "~/words"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import type { Channel, Spec } from "~/model"
 import { useAct } from "~/nav"
 import { nickname } from "~/names"
+import { carryBoxes, sameWords } from "~/specs/boxes"
 import { lineDiff, withoutBoxes } from "~/specs/read"
 import { viewImage as openImage } from "~/chat/image-view"
 import { keysHint } from "~/kit/keys"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
 import { openMessage } from "~/live/open-message"
+import type { ReturnedEdit } from "~/v2/spec-holds"
 
 const DIFF_CONTEXT = 1
 
@@ -36,18 +39,20 @@ export function SpecDoc({
   editing,
   onEditing,
   onSave,
+  returned,
 }: {
   channel: Channel
   spec: Spec
   editing: boolean
   onEditing: (on: boolean) => void
-  onSave?: ((text: string) => void) | undefined
+  onSave?: ((text: string, from: string) => boolean) | undefined
+  returned?: ReturnedEdit | undefined
 }) {
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const [diff, setDiff] = useState(!!spec.changed)
 
-  if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} onSave={onSave} />
+  if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} onSave={onSave} returned={returned} />
 
   return (
     <div className="spec-doc-wrap">
@@ -102,20 +107,36 @@ export function SpecDiff({ before, after }: { before: string; after: string }) {
   )
 }
 
-function Editor({ channel, spec, onDone, onSave }: { channel: Channel; spec: Spec; onDone: () => void; onSave?: ((text: string) => void) | undefined }) {
+function Editor({
+  channel,
+  spec,
+  onDone,
+  onSave,
+  returned,
+}: {
+  channel: Channel
+  spec: Spec
+  onDone: () => void
+  onSave?: ((text: string, from: string) => boolean) | undefined
+  returned?: ReturnedEdit | undefined
+}) {
   const { actions } = useAct()
-  const [text, setText] = useState(wordsRaw(spec.text))
-  const [base] = useState(spec.v)
+  const now = wordsRaw(spec.text)
+  const [opened] = useState(now)
+  const [text, setText] = useState(returned ? (carryBoxes(returned.base, now, returned.text) ?? returned.text) : now)
+  const [base] = useState(returned?.v ?? spec.v)
   const moved = spec.v !== base
   const save = () => {
     if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) {
-      if (onSave) onSave(text)
-      else actions.writeSpec(channel.code, spec.ask, text)
+      const from = sameWords(opened, now) ? opened : now
+      if (onSave && !onSave(text, from)) return
+      if (!onSave) void actions.writeSpec(channel.code, { ask: spec.ask, born: spec.born, text: wrote(from) }, text)
     }
     onDone()
   }
   const discard = useDiscard(text.trim() !== wordsRaw(spec.text).trim(), onDone)
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (composing(e)) return
     if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       save()

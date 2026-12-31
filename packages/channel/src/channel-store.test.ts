@@ -8,6 +8,7 @@ import type { ChannelOps, FollowEvent } from "../../../desktop/src/bridge.ts";
 import { ChannelLink } from "./channel-ops.ts";
 import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_MISSING_MS, PRESENCE_SETTLE_MS, REACH, WINDOW } from "./channel-store.ts";
 import { PRESENCE_TTL } from "./online.ts";
+import { toKept } from "./kept.ts";
 import { REFOLLOW_MS } from "./refollow.ts";
 import type { StoredMember } from "./store.ts";
 import { dropWarm, foldedFor, keepWarm, LEAN, leanLoadsThrough, leanNow, LIGHT, warmOf, type Warm } from "./warm.ts";
@@ -35,8 +36,9 @@ function relay(
     owner?: boolean;
     answers?: Record<string, Answer>;
     older?: (before: number, limit: number) => { rows: CachedRow[]; done: boolean };
-    open?: (rows: CachedRow[]) => (Message | null)[];
+    open?: (rows: CachedRow[]) => (Message | { seq: number; unread: true } | null)[];
     index?: (rows: CachedRow[], from: number) => number | null;
+    kept?: object;
   } = {},
 ) {
   let roster: Member[] = [person("atlas", "pk-atlas")];
@@ -94,7 +96,7 @@ function relay(
       kept.push({ at: Date.now(), state });
       return Promise.resolve(null);
     },
-    openKept: () => Promise.resolve(null),
+    openKept: () => Promise.resolve(opts.kept ?? null),
     nudge: () => {},
     follow: (_code: string, since: number, on: (e: FollowEvent) => void) => {
       const f = { since, on, stopped: false };
@@ -456,6 +458,23 @@ describe("a channel store", () => {
     const close = opening(store);
     await until(() => again.follows.length > 0);
     expect(again.live().since).toBe(2);
+    close();
+  });
+
+  test("a channel left before anything was read is not ready when it is opened again", async () => {
+    const away = relay(0, { answers: { head: () => new Promise(() => {}), members: () => new Promise(() => {}) } });
+    const first = new ChannelStore(member, undefined, { link: away.link, lend: away.lend });
+    const leave = opening(first);
+    expect(first.handle.value.ready).toBe(false);
+    leave();
+    const again = relay(1);
+    const store = new ChannelStore(member, undefined, { link: again.link, lend: again.lend });
+    expect(store.handle.value.ready).toBe(false);
+    const close = opening(store);
+    await until(() => store.handle.value.ready);
+    expect(store.handle.value.caughtUp).toBe(false);
+    again.say({ _tag: "Message", message: msg(1), row: null });
+    await until(() => store.handle.value.caughtUp);
     close();
   });
 
@@ -892,6 +911,181 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     }
   });
 
+  test("a tail painted early lacks the question asked before it: ready, but not caught up until the history is in", async () => {
+    const tail = archive(5, 6);
+    useHistoryDb({ ...tail, kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const online = Promise.withResolvers<number>();
+      const r = relay(6, {
+        kept: toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} }),
+        open: (rows) => rows.map((x) => msg(x.seq)),
+        answers: { head: () => online.promise },
+      });
+      const store = new ChannelStore(member, undefined, { link: r.link, lend: r.lend });
+      const close = opening(store);
+      await until(() => store.handle.value.ready);
+      expect(store.handle.value.messages.map((m) => m.seq)).toEqual([5, 6]);
+      expect([store.handle.value.caughtUp, store.handle.value.state.openAsks.length]).toEqual([false, 0]);
+      online.resolve(6);
+      await until(() => r.follows.length > 0);
+      expect(r.live().since).toBe(0);
+      r.say({ _tag: "Message", message: { ...msg(1), pk: "pk-atlas", kind: "ask" } as Message, row: null });
+      for (let seq = 2; seq <= 6; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.caughtUp);
+      expect(store.handle.value.state.openAsks.length).toBe(1);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a newest message this device can't read has arrived, though not been read, and never before the ones ahead of it", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    r.say({ _tag: "Unread", seq: 3, row: null });
+    expect(store.handle.value.arrived).toBe(false);
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(store.handle.value.caughtUp).toBe(false);
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    r.say({ _tag: "Message", message: msg(4), row: null });
+    await until(() => store.handle.value.caughtUp);
+    expect(store.handle.value.arrived).toBe(true);
+    stop();
+    close();
+  });
+
+  test("a channel read again from its first message has not arrived because of an unreadable one seen before", async () => {
+    const head = REACH + 1_000;
+    useHistoryDb(archive(head - REACH + 1, head));
+    try {
+      const r = relay(head, { open: (rows) => rows.map((x) => (x.seq === head ? null : msg(x.seq))) });
+      const { store, close } = await opened(r);
+      expect(r.live().since).toBe(0);
+      expect([store.handle.value.messages.length, store.handle.value.arrived]).toEqual([0, false]);
+      for (let seq = 1; seq < head; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
+      r.say({ _tag: "Unread", seq: head, row: null });
+      await until(() => store.handle.value.arrived);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a channel left while only an unreadable message was seen, then opened without its cache, has not arrived before its messages are in", async () => {
+    useHistoryDb({ ...archive(3, 3), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const kept = toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} });
+      const early = relay(3, { kept, open: (rows) => rows.map((x) => ({ seq: x.seq, unread: true })), answers: { head: () => new Promise(() => {}) } });
+      const first = new ChannelStore(member, undefined, { link: early.link, lend: early.lend });
+      const leave = opening(first);
+      await until(() => first.handle.value.ready);
+      leave();
+      expect([warmOf(CODE)?.messages, warmOf(CODE)?.unread]).toEqual([[], [3]]);
+
+      useHistoryDb({ ...archive(3, 3), newest: () => Promise.reject(new Error("the disk can't be read")) });
+      const r = relay(3);
+      const { store, close } = await opened(r);
+      expect(r.live().since).toBe(0);
+      expect(store.handle.value.arrived).toBe(false);
+      for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.messages.length === 2);
+      expect(store.handle.value.arrived).toBe(false);
+      r.say({ _tag: "Unread", seq: 3, row: null });
+      await until(() => store.handle.value.arrived);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a channel whose newest message is hidden from this device has arrived once the relay sent everything and it is shown, also after the line dropped", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    r.say({ _tag: "Open" });
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    await until(() => store.handle.value.messages.length === 2);
+    expect(store.handle.value.arrived).toBe(false);
+    r.say({ _tag: "Down" });
+    r.say({ _tag: "Open" });
+    expect(store.handle.value.arrived).toBe(false);
+    r.say({ _tag: "Synced" });
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value.caughtUp).toBe(false);
+    r.say({ _tag: "Down" });
+    r.say({ _tag: "Open" });
+    expect(store.handle.value.arrived).toBe(true);
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    stop();
+    close();
+  });
+
+  test("the relay having sent everything doesn't make a channel arrive before its last messages are shown", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    r.say({ _tag: "Open" });
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    r.say({ _tag: "Synced" });
+    expect(store.handle.value.arrived).toBe(false);
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value.caughtUp).toBe(false);
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    stop();
+    close();
+  });
+
+  test("a line that drops right after the relay sent everything doesn't keep the channel behind once the waiting messages are shown", async () => {
+    const r = relay(3);
+    const { store, close } = await opened(r);
+    const seen: { arrived: boolean; count: number }[] = [];
+    const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
+    r.say({ _tag: "Open" });
+    await until(() => store.handle.value.rosterIn);
+    for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Down" });
+    expect(store.handle.value.arrived).toBe(false);
+    await until(() => store.handle.value.arrived);
+    expect(store.handle.value).toMatchObject({ caughtUp: false, synced: false, connection: "reconnecting" });
+    expect(seen.filter((s) => s.arrived && s.count < 2)).toEqual([]);
+    stop();
+    close();
+  });
+
+  test("a channel opened again without its cache has arrived when its newest message, unreadable before, is hidden now", async () => {
+    useHistoryDb({ ...archive(3, 3), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const kept = toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} });
+      const early = relay(3, { kept, open: (rows) => rows.map((x) => ({ seq: x.seq, unread: true })), answers: { head: () => new Promise(() => {}) } });
+      const first = new ChannelStore(member, undefined, { link: early.link, lend: early.lend });
+      const leave = opening(first);
+      await until(() => first.handle.value.ready);
+      leave();
+      expect(warmOf(CODE)?.unread).toEqual([3]);
+
+      useHistoryDb({ ...archive(3, 3), newest: () => Promise.reject(new Error("the disk can't be read")) });
+      const r = relay(3);
+      const { store, close } = await opened(r);
+      r.say({ _tag: "Open" });
+      for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.messages.length === 2);
+      expect(store.handle.value.arrived).toBe(false);
+      r.say({ _tag: "Synced" });
+      await until(() => store.handle.value.arrived);
+      expect(store.handle.value.caughtUp).toBe(false);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
   test("opening a channel and receiving live messages never reads older history from the relay", async () => {
     useHistoryDb(archive(50, 60));
     try {
@@ -1206,6 +1400,65 @@ describe("the channel is folded when something changed, not on a clock (T1787)",
     expect(notified).toBe(0);
     expect(store.handle.value.state).toBe(before);
     stop();
+  });
+});
+
+describe("synced: what the page shows is what this connection knows", () => {
+  test("only after the backlog is folded in and the members were read again, on every connection", async () => {
+    let hold: Promise<void> | null = null;
+    let list = [person("atlas", "pk-atlas")];
+    const r = relay(1, { answers: { members: async () => (await hold, list) } });
+    const { store, close } = await opened(r);
+    const synced = () => store.handle.value.synced;
+    r.say({ _tag: "Open" });
+    r.say({ _tag: "Message", message: msg(1), row: null });
+    expect(synced()).toBe(false);
+    r.say({ _tag: "Synced" });
+    expect(synced()).toBe(false);
+    await until(synced);
+    expect(store.handle.value.messages.at(-1)?.seq).toBe(1);
+
+    r.say({ _tag: "Down" });
+    expect(synced()).toBe(false);
+    let go = () => {};
+    hold = new Promise((done) => (go = done));
+    list = [person("atlas", "pk-other")];
+    r.say({ _tag: "Open" });
+    r.say({ _tag: "Synced" });
+    await sleep(60);
+    expect(store.handle.value.connection).toBe("live");
+    expect(synced()).toBe(false);
+    go();
+    await until(synced);
+    expect(store.handle.value.roster[0]?.pk).toBe("pk-other");
+    close();
+  });
+
+  test("a backlog that comes in pages waits for the members too, read again after the last page", async () => {
+    let hold: Promise<void> | null = null;
+    let list = [person("atlas", "pk-atlas")];
+    const r = relay(1, { answers: { members: async () => (await hold, list) } });
+    const { store, close } = await opened(r);
+    const synced = () => store.handle.value.synced;
+    r.say({ _tag: "Open" });
+    r.say({ _tag: "Synced" });
+    await until(synced);
+
+    r.say({ _tag: "Down" });
+    let go = () => {};
+    hold = new Promise((done) => (go = done));
+    list = [person("atlas", "pk-other")];
+    r.say({ _tag: "Open", kind: "reconnect" });
+    r.say({ _tag: "Open", kind: "page" });
+    r.say({ _tag: "Roster" });
+    r.say({ _tag: "Synced" });
+    await sleep(60);
+    expect(store.handle.value).toMatchObject({ connection: "live", rosterIn: true, synced: false });
+    expect(store.handle.value.roster[0]?.pk).toBe("pk-atlas");
+    go();
+    await until(synced);
+    expect(store.handle.value.roster[0]?.pk).toBe("pk-other");
+    close();
   });
 });
 

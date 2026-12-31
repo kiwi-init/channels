@@ -7,11 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProcessTree } from "../src/ancestry.ts";
 import { loadConfig, updateConfig, wipeChannel } from "../src/config.ts";
-import { freeAgentName } from "@kiwi/core/membership.ts";
+import { freeAgentName } from "@kiwi/core/names.ts";
 import { keyOf, newSeatToken, SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
 import { processStart } from "../src/pid.ts";
 import { unservedText } from "../src/hooks/taken.ts";
 import {
+  type Listener,
   baseName,
   bindDirectory,
   bindingFor,
@@ -23,6 +24,7 @@ import {
   legacyRejoins,
   offerOnce,
   ownSeatsUnserved,
+  paneOwnerGone,
   processGone,
   processRunning,
   provenSeat,
@@ -488,7 +490,10 @@ test("one seat in a folder is stored as a plain object", () => {
 test("a channel that's gone takes its seats with it, and leaves the others", () => {
   bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "s1", pid: process.pid });
   bindDirectory(dir, { alias: "other", as: "claude", harness: "claude", session: "s2", pid: process.pid });
-  wipeChannel("ch");
+  updateConfig((cfg) => {
+    cfg.channels.ch = { roomId: "room-ch", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-a" };
+  });
+  wipeChannel("ch", "room-ch");
   expect(seatsAt(loadConfig(), dir).map((b) => b.alias)).toEqual(["other"]);
 });
 
@@ -931,6 +936,39 @@ describe("a fresh session never becomes another channel's agent on a guess (#204
     expect(seatsFor(dir, { who: cleared }).map((b) => `${b.as}:${b.session}`)).toEqual(["lead:cleared"]);
   });
 
+  test("a session resumed in a reused process number keeps its seat after /clear; another session or one named by its process doesn't get it", () => {
+    const seated = (session: string) =>
+      updateConfig((c) => {
+        c.bindings = { [dir]: { alias: "ch", as: "lead", harness: "claude", session, pid: process.pid, started: "Mon Jan  1 00:00:00 2001" } };
+      });
+    const first = (session: string) => seatsFor(dir, { who: { harness: "claude", session, pid: process.pid } }).map((b) => `${b.as}:${b.session}`);
+    const stored = () => seatsAt(loadConfig(), dir)[0];
+    const now = processStart(process.pid)!;
+
+    seated("resumed");
+    expect(first("resumed")).toEqual(["lead:resumed"]);
+    expect(stored()?.started).toBe(now);
+    expect(first("cleared")).toEqual(["lead:cleared"]);
+    expect(stored()?.session).toBe("cleared");
+
+    seated("resumed");
+    expect(first("stranger")).toEqual([]);
+    expect(stored()?.session).toBe("resumed");
+
+    const byProcess = `claude-pid-${process.pid}`;
+    seated(byProcess);
+    first(byProcess);
+    expect(stored()?.started).toBe("Mon Jan  1 00:00:00 2001");
+  });
+
+  test("a seat rebuilt from a listener is kept after /clear, when that listener is gone", () => {
+    updateConfig((c) => void delete c.bindings);
+    const first = (session: string, listeners: Listener[]) => seatsFor(dir, { who: { harness: "claude", session, pid: process.pid }, listeners: () => listeners }).map((b) => `${b.as}:${b.session}`);
+    expect(first("before", [{ alias: "ch", as: "lemur", harness: "claude", session: "before", pid: process.pid, cwd: dir }])).toEqual(["lemur:before"]);
+    expect(seatsAt(loadConfig(), dir)[0]?.started).toBe(processStart(process.pid)!);
+    expect(first("after", [])).toEqual(["lemur:after"]);
+  });
+
   test("a listener started by the same process under another session proves nothing; one started by this session does", () => {
     bindDirectory(dir, { alias: "ch", as: "lemur", harness: "claude", session: "old", pid: DEAD });
     const before = structuredClone(loadConfig().bindings);
@@ -1155,15 +1193,22 @@ describe("a reused pid is not treated as a live seat (#2836)", () => {
   test("processGone and processRunning agree across matching, replaced, dead, start-less live, and pid-less records", () => {
     const alive = (pid: number) => pid === 42;
     const start = (pid: number) => (pid === 42 ? "boot:100" : null);
-    const cases: readonly [string, Pick<Binding, "pid" | "started">, boolean | null, boolean][] = [
-      ["matching", { pid: 42, started: "boot:100" }, false, true],
-      ["replaced", { pid: 42, started: "boot:50" }, true, false],
-      ["dead", { pid: 99, started: "boot:100" }, true, false],
-      ["start-less live", { pid: 42 }, null, true],
-      ["pid-less", {}, null, false],
+    const cases: readonly [string, Pick<Binding, "pid" | "started">, boolean | null, boolean, boolean][] = [
+      ["matching", { pid: 42, started: "boot:100" }, false, true, false],
+      ["replaced", { pid: 42, started: "boot:50" }, true, false, true],
+      ["dead", { pid: 99, started: "boot:100" }, true, false, true],
+      ["start-less live", { pid: 42 }, null, true, false],
+      ["pid-less", {}, null, false, false],
     ];
-    for (const [label, record, gone, running] of cases) {
-      expect([label, processGone(record, alive, start), processRunning(record, alive, start)]).toEqual([label, gone, running]);
+    for (const [label, record, gone, running, pane] of cases) {
+      expect([label, processGone(record, alive, start), processRunning(record, alive, start), paneOwnerGone(record, alive, start)]).toEqual([label, gone, running, pane]);
     }
+  });
+
+  test("a live process whose start can't be read keeps its seat, and nothing is typed into its pane", () => {
+    const record = { pid: 42, started: "boot:100" };
+    const alive = () => true;
+    const start = () => null;
+    expect([processGone(record, alive, start), processRunning(record, alive, start), paneOwnerGone(record, alive, start)]).toEqual([null, true, true]);
   });
 });

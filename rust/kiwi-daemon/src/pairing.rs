@@ -1,6 +1,6 @@
 use crate::devices::{
-    DeviceKind, Standing, add_branch, continues_list, held_in, is_newer_list, listed_computer,
-    read_device_list, standing_in, standings_in,
+    Device, DeviceKind, DeviceList, Standing, add_branch, continues_list, held_in, is_newer_list,
+    listed_computer, read_device_list, standing_in, standings_in,
 };
 use kiwi_proto::Identity;
 use kiwi_proto::json::canonical;
@@ -535,34 +535,64 @@ fn paired_person(m: &Machine) -> Option<String> {
     Some(person.get("pk")?.as_str()?.to_owned())
 }
 
-fn app_may(m: &Machine, pk: &str, now: i64) -> bool {
+pub(crate) fn trusted_person(m: &Machine) -> Option<String> {
+    paired_person(m)
+}
+
+pub(crate) fn device_label(m: &Machine, pk: &str) -> Option<String> {
+    let links = m.get("device")?.get("links")?.as_array()?;
+    let list = read_device_list(links).ok()?;
+    let named = list.devices.into_iter().find(|d| d.device == pk)?;
+    Some(named.label)
+}
+
+pub(crate) fn app_may(m: &Machine, pk: &str, now: i64) -> bool {
     let Some(person) = paired_person(m) else {
         return false;
     };
-    let Some(device) = present(m.get("device")) else {
+    if present(m.get("device")).is_none() {
         return pk == person;
-    };
-    let Some(device) = device.as_object() else {
-        return false;
-    };
+    }
+    agreed_list(m, pk, now).is_some_and(|list| {
+        pk == person
+            || list.devices.iter().any(|d| {
+                d.device == pk && d.until > now && d.approve && d.kind == DeviceKind::Desktop
+            })
+    })
+}
+
+fn my_key(m: &Machine) -> &str {
     let me = m.get("identity").and_then(|i| i.get("pk"));
-    let Some(links) = device.get("links").and_then(Value::as_array) else {
-        return false;
-    };
-    let Ok(list) = read_device_list(links) else {
-        return false;
-    };
-    let me = me.and_then(Value::as_str).unwrap_or_default();
-    !lists_disagree(device)
+    me.and_then(Value::as_str).unwrap_or_default()
+}
+
+fn agreed_list(m: &Machine, pk: &str, now: i64) -> Option<DeviceList> {
+    let person = paired_person(m)?;
+    let device = m.get("device")?.as_object()?;
+    let list = read_device_list(device.get("links")?.as_array()?).ok()?;
+    let me = my_key(m);
+    let sound = !lists_disagree(device)
         && !paused_or_removed(device, me)
         && !paused_or_removed(device, pk)
         && list.person == person
         && listed_computer(&list, me, now).is_some()
-        && !list.revoked.iter().any(|r| r == pk)
-        && (pk == person
-            || list.devices.iter().any(|d| {
-                d.device == pk && d.until > now && d.approve && d.kind == DeviceKind::Desktop
-            }))
+        && !list.revoked.iter().any(|r| r == pk);
+    sound.then_some(list)
+}
+
+pub(crate) fn computer_may(m: &Machine, pk: &str, now: i64) -> bool {
+    pk != my_key(m)
+        && agreed_list(m, pk, now).is_some_and(|list| listed_computer(&list, pk, now).is_some())
+}
+
+pub(crate) fn other_computers(m: &Machine, now: i64) -> Vec<Device> {
+    let me = my_key(m);
+    let list = agreed_list(m, me, now)
+        .map(|l| l.devices)
+        .unwrap_or_default();
+    list.into_iter()
+        .filter(|d| d.device != me && computer_may(m, &d.device, now))
+        .collect()
 }
 
 pub(crate) fn local_app(m: &Machine, now: i64) -> LocalApp {

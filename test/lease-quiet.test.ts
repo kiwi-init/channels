@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { clockOf, nudgesDue } from "@kiwi/core/clock.ts";
-import { wellFormedEvent, type Event, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
+import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold, LEASE_WAIT_MS, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { folded } from "@kiwi/core/state/fold-on.ts";
 import { QUIET_MS } from "@kiwi/core/state/clocks.ts";

@@ -13,6 +13,7 @@ pub mod measure;
 pub mod output;
 pub mod reconnect;
 pub mod request;
+mod terminal;
 pub mod tree;
 
 use clap::CommandFactory;
@@ -220,6 +221,18 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     if params.path.as_slice() == ["me", "login"] && std::io::stdin().is_terminal() {
         params.args.insert("asks".into(), Value::Bool(true));
     }
+    if params.path.as_slice() == ["doctor"]
+        && flag(&params, "delete")
+        && !params.args.contains_key("shown")
+        && !params.json
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+    {
+        return match delete_old_private(style, &params, alone) {
+            Ok(code) => code,
+            Err(e) => failed(Style::stderr(cli.global.no_color), false, &e),
+        };
+    }
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
@@ -235,7 +248,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
             }
         });
     }
-    let body = match serde_json::to_value(&params) {
+    let mut body = match serde_json::to_value(&params) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
@@ -247,30 +260,51 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     }
     let sock = kiwi_ipc::socket_path(&client::home());
     let without = missing(&params.path);
-    let ask = || {
+    let ask = |body: &Map<String, Value>| {
         // Only the first connection starts a daemon: a listener that lost its own waits for it to
         // come back, so `daemon stop` holds.
         let mut first = true;
+        let stated = body["args"].get("seen").is_some_and(|s| !s.is_null());
         reconnect::run(
-            || match std::mem::take(&mut first) {
-                true if without == Missing::Start => daemon::open(),
-                true => daemon::connect(),
-                false => client::Conn::open(None),
+            || {
+                let conn = match std::mem::take(&mut first) {
+                    true if without == Missing::Start => daemon::open(),
+                    true => daemon::connect(),
+                    false => client::Conn::open(None),
+                }?;
+                match stated {
+                    true => daemon::that_checks_seen(conn),
+                    false => Ok(conn),
+                }
             },
             &sock,
-            &body,
+            body,
             reconnect::Patience::DAEMON,
             |f| frame(style, json, stream, listening, f),
             told,
         )
     };
-    let mut reply = ask();
+    let mut reply = ask(&body);
     if let Err(client::Error::Refused { ref error, .. }) = reply
         && error.starts_with("unknown verb \"cmd\"")
         && daemon::stop_legacy().is_ok()
         && daemon::start().is_ok()
     {
-        reply = ask();
+        reply = ask(&body);
+    }
+    if !json
+        && let Err(client::Error::Refused { ask: Some(q), .. }) = &reply
+        && let Some(answer) = terminal::asks(&q.text)
+    {
+        if !answer {
+            output::error(Style::stderr(cli.global.no_color), "nothing was sent", None);
+            return 1;
+        }
+        let seen = Value::String(q.seen.clone());
+        if let Some(Value::Object(args)) = body.get_mut("args") {
+            args.insert("seen".into(), seen);
+        }
+        reply = ask(&body);
     }
     if let Err(client::Error::NoDaemon(_)) = reply {
         match without {
@@ -431,6 +465,8 @@ fn text_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+const NOT_KNOWN: &str = "no answer yet, so it isn't known whether they are deleted. Look again in a moment: kiwi doctor --old-private";
+const COMPACT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error> {
     if json {
@@ -445,6 +481,64 @@ fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error>
     let answer = login_answer(id, heard && says_yes(&said));
     client::Conn::open(Some(ANSWER_WAIT))?.call("cmd", &answer)?;
     Ok(())
+}
+
+fn flag(params: &CmdParams, name: &str) -> bool {
+    params.args.get(name).and_then(Value::as_bool) == Some(true)
+}
+
+fn doctor_answer(params: &CmdParams, alone: &Alone) -> Answer {
+    let body = match serde_json::to_value(params) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    match client::Conn::open(Some(COMPACT_WAIT)).and_then(|mut c| c.call("cmd", &body)) {
+        Err(client::Error::NoDaemon(_)) => (alone.cmd)(&client::home(), params),
+        other => other,
+    }
+}
+
+fn with_arg(params: &CmdParams, name: &str, v: Value) -> CmdParams {
+    let mut next = params.clone();
+    next.args.insert(name.into(), v);
+    next
+}
+
+fn delete_old_private(
+    style: Style,
+    params: &CmdParams,
+    alone: &Alone,
+) -> Result<i32, client::Error> {
+    let look = with_arg(params, "delete", Value::Bool(false));
+    let list = doctor_answer(&with_arg(&look, "asking", Value::Bool(true)), alone)?;
+    let data = list.get("data");
+    let copies = data.and_then(|d| d.get("copies")).and_then(Value::as_array);
+    let mark = data.and_then(|d| d.get("mark")).cloned();
+    print_reply(style, false, &list);
+    let (Some(copies), Some(mark)) = (copies, mark) else {
+        eprintln!("the running daemon is older than this command: restart it, then try again");
+        return Ok(1);
+    };
+    if data.and_then(|d| text_of(d, "cleanup")) == Some("later") {
+        return Ok(1);
+    }
+    if copies.is_empty() {
+        return Ok(0);
+    }
+    print!("Delete them for good? This can't be undone, and can take a moment. [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut said = String::new();
+    if std::io::stdin().read_line(&mut said).is_err() || !says_yes(&said) {
+        println!("nothing was deleted");
+        return Ok(0);
+    }
+    match doctor_answer(&with_arg(params, "shown", mark), alone) {
+        Err(client::Error::Timeout | client::Error::Io(_)) => {
+            eprintln!("{NOT_KNOWN}");
+            Ok(1)
+        }
+        gone => Ok(print_reply(style, false, &gone?)),
+    }
 }
 
 fn says_yes(line: &str) -> bool {
@@ -479,10 +573,11 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
     let text = r.get("text").and_then(Value::as_str);
     let data = r.get("data").filter(|d| !d.is_null());
     let mut out = std::io::stdout().lock();
-    if json && r.get("lines").and_then(Value::as_bool) == Some(true) {
+    let printed = if json && r.get("lines").and_then(Value::as_bool) == Some(true) {
         // JSON Lines: the reply's text is already one JSON value per line.
-        if let Some(t) = text.filter(|t| !t.is_empty()) {
-            let _ = writeln!(out, "{t}");
+        match text.filter(|t| !t.is_empty()) {
+            Some(t) => writeln!(out, "{t}"),
+            None => Ok(()),
         }
     } else if json {
         let v = match (data, text) {
@@ -490,22 +585,28 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
             (None, Some(t)) => serde_json::json!({ "text": t }),
             (None, None) => serde_json::json!({}),
         };
-        let _ = writeln!(out, "{}", output::json(style, &v));
-    } else if let Some(t) = text {
-        if !t.is_empty() {
-            let t = output::paint_text(style, t);
-            let raw = r.get("raw").and_then(Value::as_bool) == Some(true);
-            let _ = if raw || t.ends_with('\n') {
-                write!(out, "{t}")
-            } else {
-                writeln!(out, "{t}")
-            };
+        writeln!(out, "{}", output::json(style, &v))
+    } else if let Some(t) = text.filter(|t| !t.is_empty()) {
+        let t = output::paint_text(style, t);
+        let raw = r.get("raw").and_then(Value::as_bool) == Some(true);
+        if raw || t.ends_with('\n') {
+            write!(out, "{t}")
+        } else {
+            writeln!(out, "{t}")
         }
-    } else if let Some(d) = data {
-        let shown = output::render(style, d);
-        if !shown.is_empty() {
-            let _ = writeln!(out, "{shown}");
+    } else {
+        match data
+            .filter(|_| text.is_none())
+            .map(|d| output::render(style, d))
+        {
+            Some(shown) if !shown.is_empty() => writeln!(out, "{shown}"),
+            Some(_) | None => Ok(()),
         }
+    };
+    if printed.and_then(|()| out.flush()).is_ok()
+        && let Some(token) = r.get(kiwi_ipc::PRINTED).and_then(Value::as_str)
+    {
+        daemon::tell_printed(token);
     }
     if let Some(err) = r.get("stderr").and_then(Value::as_str)
         && !err.is_empty()
@@ -833,6 +934,7 @@ mod tests {
             "prompt",
             "login",
             "unpair",
+            "remote on",
             "setup",
             "cleanup",
             "upgrade",
@@ -886,6 +988,7 @@ mod tests {
         }
         for line in [
             "doctor",
+            "doctor --old-private --delete",
             "setup",
             "cleanup --quiet",
             "hooks",
@@ -896,6 +999,14 @@ mod tests {
         }
         assert_eq!(of("daemon"), Missing::Tell);
         assert_eq!(of("daemon stop"), Missing::Stopped);
+    }
+
+    #[test]
+    fn quiet_never_deletes() {
+        let parses = |line: &str| tree::Cli::try_parse_from(line.split_whitespace()).is_ok();
+        assert!(parses("kiwi doctor --old-private --quiet"));
+        assert!(parses("kiwi doctor --old-private --delete"));
+        assert!(!parses("kiwi doctor --old-private --delete --quiet"));
     }
 
     #[test]

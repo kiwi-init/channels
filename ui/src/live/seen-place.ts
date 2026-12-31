@@ -1,18 +1,87 @@
 import { roomLast, roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
-import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
-import { dmPlace, placeKey, type ChannelState } from "@kiwi/core/state.ts"
+import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
+import { shownHere } from "~/live/asides-from"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
-import { seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, asideOfKey, markSeenIn, seenAt, seenIn } from "@kiwi/app/threads.ts"
 
 export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me: string): string {
   if (where.kind === "room") return roomSeenKey(where.room)
   if (where.kind === "dm") return placeKey(dmPlace(rootOf(me, state.members), where.with))
   if (where.kind === "theirs") return placeKey(dmPlace(...where.between))
   return placeKey({ kind: "task", task: where.task })
+}
+
+export const isGeneral = (where: Where): boolean => where.kind === "room" && where.room === GENERAL_ROOM
+
+function agentIn(state: ChannelState, where: Where): string | undefined {
+  const name = isGeneral(where) ? state.lead : where.kind === "dm" && where.with !== state.lead ? where.with : null
+  const agent = name === null ? undefined : state.members.get(name)
+  return agent && !isPerson(agent) ? rootOf(agent.name, state.members) : undefined
+}
+
+function notPastUnread(marks: Record<string, number>, messages: readonly Wire[], state: ChannelState, seen: Readonly<Record<string, number>>, writer: AsideOf): Record<string, number> {
+  const general = roomSeenKey(GENERAL_ROOM)
+  const read = Math.max(seenAt(seen, general), marks[general] ?? 0)
+  const out = { ...marks }
+  for (const m of messages) {
+    const key = asideKey(rootOf(m.from, state.members))
+    if (m.seq <= read || m.seq > (out[key] ?? 0) || m.kind === "event" || writer(m)) continue
+    if ((state.placeOf.get(m.seq)?.kind ?? "main") === "main" && shownRoomOf(state, m) === GENERAL_ROOM) out[key] = m.seq - 1
+  }
+  return out
+}
+
+export function marksOf(
+  state: ChannelState,
+  where: Where,
+  me: string,
+  upTo: number,
+  apart?: { messages: readonly Wire[]; seen: Readonly<Record<string, number>>; writer: AsideOf }
+): Record<string, number> {
+  const here = { [seenKeyOf(state, where, me)]: upTo }
+  const agent = apart && agentIn(state, where)
+  const shown = agent === undefined ? undefined : apart?.messages.findLast((m) => apart.writer(m) === agent)
+  if (!apart || agent === undefined || !shown) return here
+  const direct = where.kind === "dm" ? lastIn(apart.messages, state, me, where) : upTo
+  return notPastUnread({ ...(direct ? { [seenKeyOf(state, where, me)]: direct } : {}), [asideKey(agent)]: shown.seq }, apart.messages, state, apart.seen, apart.writer)
+}
+
+export function vouchedFor(
+  marks: Readonly<Record<string, number>>,
+  seen: Readonly<Record<string, number>>,
+  messages: readonly Wire[]
+): { told: Record<string, number>; here: { agent: string; upTo: number }[] } {
+  const general = roomSeenKey(GENERAL_ROOM)
+  const all = Object.entries(marks)
+  const gap = (messages[0]?.seq ?? 0) > Math.max(seenAt(seen, general), marks[general] ?? 0) + 1
+  if (!gap) return { told: { ...marks }, here: [] }
+  return {
+    told: Object.fromEntries(all.filter(([key]) => asideOfKey(key) === undefined)),
+    here: all.flatMap(([key, upTo]) => {
+      const agent = asideOfKey(key)
+      return agent === undefined ? [] : [{ agent, upTo }]
+    }),
+  }
+}
+
+export function markRead(room: string, pk: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void {
+  const { told, here } = vouchedFor(marks, seenIn(room), messages)
+  markSeenIn(room, told)
+  for (const { agent, upTo } of here) shownHere(room, pk, agent, messages[0]?.seq ?? 0, upTo)
+}
+
+export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {
+  const marks: Record<string, number> = {}
+  for (const m of messages) {
+    const agent = m.seq > from ? writer(m) : undefined
+    if (agent !== undefined && seen[asideKey(agent)] === undefined && seen[placeKey(dmPlace(rootOf(me, state.members), agent))] === m.seq) marks[asideKey(agent)] = m.seq
+  }
+  return notPastUnread(marks, messages, state, seen, writer)
 }
 
 export function lastIn(messages: readonly Wire[], state: ChannelState, me: string, where: Where, asideOf?: AsideOf): number {

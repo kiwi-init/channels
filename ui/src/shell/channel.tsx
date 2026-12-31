@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import { Activity, memo, Suspense, useEffect, useLayoutEffect, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
@@ -61,7 +62,7 @@ export function ChannelScreen({ channel }: { channel: Channel }) {
   const [keptAt, setKeptAt] = useState<{ code: string; tabs: readonly KeptTab[] }>({ code: channel.code, tabs: [] })
   const kept = keptAt.code === channel.code ? keptAt.tabs : []
   if (keptAt.code !== channel.code || (board && !kept.includes(board))) setKeptAt({ code: channel.code, tabs: board && !kept.includes(board) ? [...kept, board] : kept })
-  useWantedJump(channel, jump, setJump)
+  const activeJump = useWantedJump(channel, jump, setJump)
   const room = nav.where.kind === "room" ? nav.where.room : null
   const gone = room !== null && !channel.loading && channel.connection === "live" && nav.tab === "chat" && !channel.rooms.some((r) => r.id === room)
   useEffect(() => {
@@ -150,7 +151,7 @@ export function ChannelScreen({ channel }: { channel: Channel }) {
                     ) : view ? (
                       <Page channel={channel} view={view} />
                     ) : (
-                      <Conversation channel={channel} jump={jump} />
+                      <Conversation channel={channel} jump={activeJump} />
                     )}
                   </Suspense>
                 </Boundary>

@@ -1,3 +1,4 @@
+import "~/i18n/en/usage"
 import "~/i18n/en/settings"
 
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -12,6 +13,7 @@ import { setDebugOptions, useDebugOptions } from "~/kit/debug"
 import { Details, failedToast, failure, type Failure } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
+import { hostOf } from "~/kit/host-of"
 import { copyText } from "~/kit/toasts"
 import type { Account, Prefs, Theme, UpdateCheck } from "~/model"
 import { useApp } from "~/nav"
@@ -31,15 +33,6 @@ import { canUpgrade, levelOf, planHint, planName, resetsIn, seemsUnlimited, upgr
 import { setV2Look, v2LookOn, v2Offered } from "~/v2/flag"
 import { FontPicker, SettingsHeld, SizeSlider } from "~/v2/settings-controls"
 import { canUnlink, changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
-
-function hostOf(url: string): string {
-  try {
-    return new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`).host || url
-  } catch {
-    // Not a URL yet: the relay refuses it with its own words after the confirm.
-    return url
-  }
-}
 
 function useFingerprint(pk: string | undefined): string | null {
   const [shown, setShown] = useState<{ pk: string; key: string } | null>(null)
@@ -527,7 +520,7 @@ export function AboutPage() {
       />
       <Confirm
         open={moving !== null}
-        title={t("settings.sections.relay.change.ask", { relay: hostOf(moving ?? "") })}
+        title={t("settings.sections.relay.change.ask", { relay: hostOf(moving ?? "") ?? moving ?? "" })}
         sub={t("settings.sections.relay.change.sub")}
         action={t("settings.sections.relay.change.yes")}
         onClose={() => setMoving(null)}

@@ -7,11 +7,12 @@ import { openRows, packEnvelope, packRow, type CachedRow } from "@kiwi/core/cach
 import { seal, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { asSent, type Message } from "@kiwi/core/protocol.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
+import { asSent } from "@kiwi/core/protocol-checks.ts";
 import { fold, rosterOf } from "@kiwi/core/state.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
-import { acceptSeat, channelAccess, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, channelAccess, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
 import { joinDevice, joinPerson, setupChannel } from "./owner.ts";
@@ -38,6 +39,11 @@ function memHost(store: { seats: ChannelIdentityView[] }): KeyHost {
     save: async (entry) => void (store.seats = acceptSeat(store.seats, entry)),
     access: async (code, pk, access) => void (store.seats = withAccess(store.seats, code, pk, access)),
     forget: async (code) => void (store.seats = store.seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(store.seats, code, how, relay);
+      if (next) store.seats = next;
+      return !!next;
+    },
     prove: async () => null,
     githubToken: async () => null,
     person: () => null,
@@ -102,7 +108,7 @@ test("a room that took in a member later comes back for its maker and for that m
   const live = async (ch: Channel) => [...fold((await ch.history(0)).messages, rosterOf(await s.ownerCh.members())).rejected];
   const room = await s.ownerCh.makeRoom("explorations", []);
   await s.ownerCh.send("before tia", { room });
-  expect(await s.ownerCh.changeRoom(room, { members: [{ name: tia.member.name, pk: tia.id.pk, xpk: tia.id.xpk! }] })).toBe(true);
+  expect(await s.ownerCh.changeRoom(room, { members: [{ name: tia.member.name, pk: tia.id.pk, xpk: tia.id.xpk! }] })).toBeNumber();
   const said = await tia.ch.send("tia is in", { room });
 
   for (const [who, ch] of [

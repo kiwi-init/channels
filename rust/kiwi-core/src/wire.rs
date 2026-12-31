@@ -791,7 +791,7 @@ pub fn speaking_query(query: &str) -> String {
 pub fn speaking(path: &str) -> String {
     format!("{path}?{OPS_PARAM}={EVENT_OPS_VERSION}")
 }
-pub const FOLD_RULES: i64 = 36;
+pub const FOLD_RULES: i64 = 38;
 
 /// `olderRules(base)`: a base folded under rules older than these.
 pub fn older_rules(rules: Option<i64>) -> bool {
@@ -1124,6 +1124,10 @@ fn nums(x: &Value, n: usize) -> bool {
 /// `n(x)`: a safe integer, not negative.
 fn nat(x: Option<&Value>) -> bool {
     crate::checks::safe_integer(x).is_some_and(|v| v >= 0)
+}
+
+fn round_pin(x: &Value) -> bool {
+    filled(Some(x), 204) && !x.as_str().is_some_and(has_line_break)
 }
 
 /// A safe integer above zero.
@@ -1716,6 +1720,9 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("seen"), |x| nat(Some(x)))
                 && opt(g("why"), |x| str_ok(Some(x), 500))
+                && (g("round").is_none() || pos(g("round")))
+                && opt(g("at"), round_pin)
+                && opt(g("step"), crate::steps::well_formed_step_id)
         }
         "task.update" => {
             let state = g("state");
@@ -1731,9 +1738,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                     || (is_true(g("claim")) && g("review").is_some_and(Value::is_string)))
                 && (verdict.is_none() || one_of(verdict, &["approved", "rejected"]))
                 && (g("round").is_none() || pos(g("round")))
-                && opt(g("at"), |x| {
-                    filled(Some(x), 204) && !x.as_str().is_some_and(has_line_break)
-                })
+                && opt(g("at"), round_pin)
                 && opt(g("run"), update_run)
                 && (g("summary").is_none()
                     || (state == Some(&Value::from("review"))
@@ -1758,8 +1763,10 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                         && verdict.is_none()
                         && filled(g("close"), 500)))
                 && opt(g("kept"), is_kept_evidence)
+                && (g("link").is_none() || pos(g("link")))
                 && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("seen"), |x| nat(Some(x)))
+                && opt(g("step"), crate::steps::well_formed_step_id)
                 && opt(g("proof"), update_proof)
         }
         "card" => {

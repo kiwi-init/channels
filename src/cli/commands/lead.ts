@@ -23,9 +23,9 @@ function holdLines(state: Frozen<Pick<ChannelState, "tasks">>): string[] {
   return holds.length ? ["holds on delivery:", ...holds.map((h) => `  T${h.task.id} ${stepText(h.step)}: held by ${h.hold.by} (#${h.hold.seq}): ${h.hold.reason}`)] : [];
 }
 
-export function handLines(after: Frozen<ChannelState>, name: string, seq: number, now: number): string[] {
+export function handLines(after: Frozen<ChannelState>, me: string, name: string, seq: number, now: number): string[] {
   const left = offDutySince(after, name);
-  return [...dutyLines(after), ...takenOverLines(after, after.lead ?? name, now), ...(left !== undefined && left < seq ? offDutyLines(after, left, seq) : [])];
+  return [...dutyLines(after), ...takenOverLines(after, after.lead ?? name, now), ...(left !== undefined && left < seq ? offDutyLines(after, me, left, seq) : [])];
 }
 
 export const leadCommands: Record<string, Command> = {
@@ -52,7 +52,7 @@ export const leadCommands: Record<string, Command> = {
         const s = yield* session();
         const checkpoint = opt.file !== undefined ? yield* readText(opt.file) : undefined;
         const { after, seq } = yield* s.handLead(name, checkpoint);
-        return out(handLines(after, name, seq, Date.now()).join("\n"));
+        return out(handLines(after, s.identity.name, name, seq, Date.now()).join("\n"));
       }
       return yield* die(USAGE);
     }),

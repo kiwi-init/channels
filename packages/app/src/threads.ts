@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import type { SendOptions } from "@kiwi/core/client.ts";
 import { chooseThread, type ChannelState, type Place } from "@kiwi/core/state.ts";
-import { writeLater } from "@kiwi/channel/write-behind.ts";
+import { dropWrite, writeLater } from "@kiwi/channel/write-behind.ts";
 
 export { MAIN, dmPlace, placeFromKey, placeKey, type Place } from "@kiwi/core/state.ts";
 
@@ -54,19 +54,23 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   if (Object.entries(updates).every(([k, v]) => (was[k] ?? 0) >= v)) return;
   const next = { ...was };
   for (const [k, v] of Object.entries(updates)) next[k] = Math.max(next[k] ?? 0, v);
-  const entries = Object.entries(next);
-  if (entries.length > SEEN_KEEP)
-    for (const [k] of entries
-      .filter(([k]) => k !== READ_FLOOR)
-      .sort((a, b) => a[1] - b[1])
-      .slice(0, entries.length - SEEN_KEEP))
-      delete next[k];
+  const all = Object.entries(next);
+  for (const entries of [all.filter(([k]) => !ofAsides(k)), all.filter(([k]) => ofAsides(k))])
+    if (entries.length > SEEN_KEEP)
+      for (const [k] of entries
+        .filter(([k]) => k !== READ_FLOOR)
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, entries.length - SEEN_KEEP))
+        delete next[k];
   seenCache.set(room, next);
   writeLater(seenKey(room), JSON.stringify(next));
   for (const l of seenListeners) l();
 }
 
 export const READ_FLOOR = "floor";
+export const asideKey = (agent: string): string => `aside:${agent}`;
+const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
+export const asideOfKey = (key: string): string | undefined => (ofAsides(key) ? key.slice(asideKey("").length) : undefined);
 
 export const seenAt = (seen: Readonly<Record<string, number>>, key: string, unseen = 0): number => Math.max(seen[key] ?? unseen, seen[READ_FLOOR] ?? 0);
 
@@ -86,6 +90,19 @@ export function roomsFrom(room: string): number {
   }
   roomsFromCache.set(room, from);
   return from;
+}
+
+export function forgetSeen(room: string): void {
+  seenCache.delete(room);
+  roomsFromCache.delete(room);
+  dropWrite(seenKey(room));
+  try {
+    localStorage.removeItem(seenKey(room));
+    localStorage.removeItem(roomsFromKey(room));
+  } catch {
+    // Without storage there is nothing on the disk to forget.
+  }
+  for (const l of seenListeners) l();
 }
 
 export function useSeen(room: string): Record<string, number> {

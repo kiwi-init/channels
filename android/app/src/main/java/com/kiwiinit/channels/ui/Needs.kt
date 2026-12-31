@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kiwiinit.channels.engine.AskView
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.NeedView
 import com.kiwiinit.channels.engine.ReviewView
@@ -59,8 +61,11 @@ import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.engine.TaskView
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Buzz
+import com.kiwiinit.channels.model.Reason
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
+import com.kiwiinit.channels.model.reasonKey
+import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
 import kotlinx.coroutines.launch
@@ -272,7 +277,9 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
     val unsent = stringResource(R.string.send_failed)
     var busy by remember(review.task) { mutableStateOf(false) }
     var failed by remember(review.task) { mutableStateOf<String?>(null) }
-    var why by remember(review.task) { mutableStateOf<String?>(null) }
+    val key = reasonKey(room.code, review.task)
+    val reason = model.reasons[key]
+    val watched = watched(model, room.code, review.task, "needs", review.on)
 
     fun act(work: suspend () -> Unit) {
         busy = true
@@ -281,11 +288,11 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
         scope.launch {
             try {
                 work()
-                why = null
                 view.buzz(Buzz.Done)
             } catch (e: EngineException) {
-                failed = if (e is SentException) e.message else unsent
+                failed = if (e is SentException || e is ChangedException) e.message else unsent
                 view.buzz(Buzz.Fail)
+                if (e is ChangedException) watched.refused(e.changed.shown)
             }
             busy = false
         }
@@ -312,14 +319,18 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        Text(shownWords(words(), room, review) ?: taskLabel(review.task), style = MaterialTheme.typography.bodySmall, color = tone.ink3, modifier = watched.shows)
         Text(stringResource(R.string.review_lead), style = MaterialTheme.typography.bodySmall, color = tone.ink3)
-        val writing = why
-        if (writing == null) {
+        if (reason == null) {
             Row(
                 Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(tone.wash2)
-                    .clickable(enabled = !busy) { act { model.approve(room.code, review.task) } }
+                    .then(watched.finger)
+                    .clickable(enabled = !busy) {
+                        val press = watched.press()
+                        act { model.approve(room.code, review.task, press) }
+                    }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -331,7 +342,9 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                     stringResource(R.string.send_back),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) { why = "" }.padding(vertical = 6.dp, horizontal = 4.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+                        model.reasons[key] = Reason("", review.on)
+                    }.padding(vertical = 6.dp, horizontal = 4.dp),
                 )
                 Spacer(Modifier.weight(1f))
                 OpenLink("open-review-${review.task}") { open(Spot(room.code, "task:${review.task}")) }
@@ -339,22 +352,28 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BasicTextField(
-                    value = writing,
-                    onValueChange = { why = it },
+                    value = reason.text,
+                    onValueChange = { model.reasons[key] = reason.copy(text = it) },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(tone.wash2).padding(horizontal = 12.dp, vertical = 10.dp),
                     decorationBox = { inner ->
                         Box {
-                            if (writing.isEmpty()) Text(stringResource(R.string.what_to_change), style = MaterialTheme.typography.bodyLarge, color = tone.ink3)
+                            if (reason.text.isEmpty()) Text(stringResource(R.string.what_to_change), style = MaterialTheme.typography.bodyLarge, color = tone.ink3)
                             inner()
                         }
                     },
                 )
+                IconButton(onClick = { model.reasons.remove(key) }, enabled = !busy) {
+                    Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.cancel), tint = tone.ink3)
+                }
                 FilledIconButton(
-                    onClick = { act { model.sendBack(room.code, review.task, writing.trim()) } },
-                    enabled = writing.isNotBlank() && !busy,
-                    modifier = Modifier.size(40.dp),
+                    onClick = {
+                        val press = watched.press().copy(on = reason.on)
+                        act { model.sendReason(room.code, review, press) }
+                    },
+                    enabled = reason.text.isNotBlank() && !busy,
+                    modifier = Modifier.size(40.dp).then(watched.finger),
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send_back), modifier = Modifier.size(18.dp))
                 }

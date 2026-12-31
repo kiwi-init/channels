@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
@@ -62,20 +63,30 @@ export const accessWord = (a: Access): string => WORDS[a]()
 export function AccessSlider({ name, value, onPick }: { name: string; value: Access; onPick: (a: Access) => void }) {
   const track = useRef<HTMLDivElement>(null)
   const stops = useRef(new Map<Access, HTMLButtonElement>())
+  const held = useRef<Access | null>(null)
   const [drag, setDrag] = useState<Access | null>(null)
   const shown = drag ?? value
   const at = (e: ReactPointerEvent): Access => {
     const box = track.current?.getBoundingClientRect()
-    if (!box) return shown
+    if (!box) return held.current ?? value
     const i = Math.floor(((e.clientX - box.left) / box.width) * ACCESS.length)
-    return ACCESS[Math.min(ACCESS.length - 1, Math.max(0, i))] ?? shown
+    return ACCESS[Math.min(ACCESS.length - 1, Math.max(0, i))] ?? held.current ?? value
   }
   const pick = (a: Access) => {
+    held.current = null
     setDrag(null)
     if (a !== value) {
       haptic("generic")
       onPick(a)
     }
+  }
+  const cancel = () => {
+    held.current = null
+    setDrag(null)
+  }
+  const finish = () => {
+    const a = held.current
+    if (a) pick(a)
   }
   return (
     <div
@@ -87,18 +98,24 @@ export function AccessSlider({ name, value, onPick }: { name: string; value: Acc
       onPointerDown={(e) => {
         if (e.button !== 0) return
         holdStill(e)
-        setDrag(at(e))
+        const next = at(e)
+        held.current = next
+        setDrag(next)
       }}
       onPointerMove={(e) => {
-        if (!drag) return
+        if (!held.current) return
         const next = at(e)
-        if (next !== drag) {
+        if (next !== held.current) {
           haptic("alignment")
+          held.current = next
           setDrag(next)
         }
       }}
-      onPointerUp={(e) => drag && pick(at(e))}
-      onPointerCancel={() => setDrag(null)}
+      onPointerUp={(e) => {
+        if (held.current) pick(at(e))
+      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={finish}
     >
       <span className="v2-access-pill" aria-hidden="true" />
       {ACCESS.map((a) => (

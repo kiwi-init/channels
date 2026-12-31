@@ -2,14 +2,16 @@ import { connect } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { addBranch, certUntil, heldIn, nextLink, readDeviceList, rootLink, standingsIn, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { addBranch, certUntil, nextLink, readDeviceList, rootLink, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { heldIn, standingsIn } from "@kiwi/core/device-standings.ts";
 import { generateIdentity, sign, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const out = join(import.meta.dir, "..", "rust", "kiwi-daemon", "vectors", "pairing.json");
 const relay = "http://127.0.0.1:9";
 const kiwiHome = mkdtempSync(join(tmpdir(), "kiwi-pairing-vectors-"));
-process.env.KIWI_HOME = kiwiHome;
+Object.assign(process.env, ownHome({ KIWI_HOME: kiwiHome }));
 process.env.KIWI_RELAY = relay;
 
 const { daemonSock, daemonUnpair, startDaemon } = await import("../src/daemon.ts");

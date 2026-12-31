@@ -1,13 +1,17 @@
+import "~/i18n/en/live-view"
 import "~/i18n/en/live-later"
 import { handBackText, heldBy } from "@kiwi/core/handback.ts"
-import { NAME_RE, nameKey, type JoinRequest, type Member as RosterMember } from "@kiwi/core/membership.ts"
+import type { JoinRequest, Member as RosterMember } from "@kiwi/core/membership.ts"
+import { NAME_RE, nameKey } from "@kiwi/core/names.ts"
 import { personaOf, personaScopes, type Persona } from "@kiwi/core/personality.ts"
-import { pinned } from "@kiwi/core/pin.ts"
+import { pinned } from "@kiwi/core/persona-pin.ts"
 import { describeScopes, SCOPES, wireScopes, type Scope } from "@kiwi/core/scopes.ts"
 import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { readSent } from "~/live/read-up-to"
+import { retireRole } from "~/live/role-seats"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -22,6 +26,7 @@ import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
 import { cleanRoomName, roomProblem, roomsAfter } from "@kiwi/app/rooms.ts"
+import { changeRepos } from "~/live/repo-changes"
 import { roomProblemWords } from "~/live/room-problem"
 import { SENT } from "~/sent"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
@@ -89,7 +94,10 @@ async function scopesFor(run: Run, name: string, scopes: Scope[]): Promise<void>
 }
 
 export async function setRole(code: string, name: string, role: string | null): Promise<void> {
-  const { run } = agentManager(code, name)
+  const { m } = agentManager(code, name)
+  await retireRole(code, m.pk)
+  const { run, m: now } = agentManager(code, name)
+  if (now.pk !== m.pk) throw new Error(t("live.run.not.member", { name }))
   await event(run, role ? `made ${name} ${role}` : `cleared ${name}'s role`, { op: "role.set", member: name, role })
 }
 
@@ -119,6 +127,7 @@ export async function removeMember(code: string, name: string): Promise<void> {
   const run = plainly(() => need(code))
   if (!run.isOwner && !sponsorsAgent(run.state.members, run.me, name)) throw new Plain(t("live.manage.remove.owner.only"))
   const m = plainly(() => memberOf(run, name))
+  await retireRole(code, m.pk)
   const held = heldBy(run.state, name)
   const called = nameIn(run.state, name)
   const lead = run.state.lead && run.state.lead !== name ? [run.state.lead] : undefined
@@ -181,12 +190,6 @@ export async function setPowers(code: string, name: string, powers: Partial<Powe
     managesAgents: powers.managesAgents ?? !!m.managesAgents,
   })
   await run.refreshRoster()
-}
-
-async function setRepos(run: Run, repos: string[]): Promise<void> {
-  if (run.isOwner) await run.ch.setGithubRepos(repos)
-  const since = await event(run, repos.length ? `repos: ${repos.join(", ")}` : "cleared the channel's repos", { op: "repos.set", repos })
-  if (run.isOwner) await run.ch.setRepos({ list: repos, since })
 }
 
 export async function setSpecsOnly(code: string, on: boolean): Promise<void> {
@@ -270,13 +273,9 @@ export async function setHold(code: string, on: boolean, note?: string): Promise
   await run.ch.setHold({ on, ...(note ? { note } : {}), since })
 }
 
-export const addRepo = (code: string, repo: string): Promise<void> => setRepos(setup(code), [...new Set([...setup(code).state.repos, repo.trim()])])
+export const addRepo = (code: string, repo: string): Promise<void> => changeRepos(code, (repos) => [...new Set([...repos, repo.trim()])])
 
-export const removeRepo = (code: string, repo: string): Promise<void> =>
-  setRepos(
-    setup(code),
-    setup(code).state.repos.filter((r) => r !== repo)
-  )
+export const removeRepo = (code: string, repo: string): Promise<void> => changeRepos(code, (repos) => repos.filter((r) => r !== repo))
 
 async function roomFolded(run: () => Run | null, room: { id: string; name: string }): Promise<void> {
   for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (run()?.state.rooms.get(room.id)?.name === room.name) return
@@ -341,7 +340,12 @@ export async function renameRoom(code: string, id: string, typed: string): Promi
 export async function setRoomMembers(code: string, id: string, members: string[]): Promise<void> {
   const run = setup(code)
   if (!run.state.rooms.get(id)?.members) throw new Error(t("live.manage.not.members.room"))
-  await run.ch.changeRoom(id, { members: picks(run, members) }).catch(updateFirst)
+  const sent: unknown = await run.ch.changeRoom(id, { members: picks(run, members) }).catch(updateFirst)
+  await readSent(
+    sent,
+    () => run.ch.head(),
+    () => openedRun(code)
+  )
 }
 
 export async function answerJoin(code: string, id: string, yes: boolean, choice?: JoinChoice): Promise<void> {

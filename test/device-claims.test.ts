@@ -323,6 +323,7 @@ describe("the owner's app lets nobody in on its own against a list it heard", ()
       save: nothing,
       access: nothing,
       forget: nothing,
+      settle: async () => false,
       prove: async () => null,
       githubToken: async () => null,
       person: () => s.person.pk,

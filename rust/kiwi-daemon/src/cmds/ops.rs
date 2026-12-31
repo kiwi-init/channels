@@ -40,7 +40,7 @@ async fn off_thread(
 }
 
 /// `VERSION_MS` in harness-inventory.ts.
-const VERSION_LIMIT: Duration = Duration::from_secs(5);
+pub const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 /// Answer this group's paths; `None` for any other path.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
@@ -288,7 +288,7 @@ const INVITE_USAGE: &str =
     "usage: kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]";
 
 /// `word` in up/launch.ts: a plain word goes as it is, anything else is single-quoted for the shell.
-fn shell_word(s: &str) -> String {
+pub(super) fn shell_word(s: &str) -> String {
     let plain = !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
@@ -495,6 +495,7 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         id: None,
         permission: None,
         handoff: None,
+        direct: None,
     };
     let escalated = s
         .escalate(&shared.store, &body, None, ask)

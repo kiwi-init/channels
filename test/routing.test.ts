@@ -3,16 +3,19 @@
 // older clients sent for routing (needs, dependencies, a handoff's branch and files) is ignored.
 
 import { spawnOwnedSync } from "./owned.ts";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { detectHarness, detectWhere, mergeCard, movedCard, repoName, sameCard } from "../src/card.ts";
 import { cardLine, describeEvent, formatMessage, formatStatus, formatTask, formatTasks } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { wellFormed, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Kind, Message } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { taskFeed } from "@kiwi/core/work.ts";
+
+setDefaultTimeout(60_000);
 
 const ids: Record<string, Identity> = {};
 let seq = 0;

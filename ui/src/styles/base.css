@@ -997,7 +997,7 @@ kbd {
   position: fixed;
   bottom: 20px;
   left: 50%;
-  z-index: 50;
+  z-index: var(--z-toast, 50);
   display: grid;
   gap: 6px;
   justify-items: center;
@@ -1430,21 +1430,22 @@ html .feed-jump {
     color var(--fast),
     opacity var(--fast),
     box-shadow var(--fast),
-    transform var(--pop);
+    transform var(--pop),
+    scale var(--pop);
 }
 
-html .btn:active:not(:disabled),
-html .icon-btn:active,
-html .tabs button:active,
-html .seg button:active,
-html .send:active:not(:disabled),
-html .compose-attach:active,
-html .tile:active,
-html .rail-gear:active,
-html .top-chan:active,
-html .react:active,
-html .chip:active,
-html .feed-jump:active {
+html .btn:active:not(:disabled):not(:where(.v2 button)),
+html .icon-btn:active:not(:where(.v2 button)),
+html .tabs button:active:not(:where(.v2 button)),
+html .seg button:active:not(:where(.v2 button)),
+html .send:active:not(:disabled):not(:where(.v2 button)),
+html .compose-attach:active:not(:where(.v2 button)),
+html .tile:active:not(:where(.v2 button)),
+html .rail-gear:active:not(:where(.v2 button)),
+html .top-chan:active:not(:where(.v2 button)),
+html .react:active:not(:where(.v2 button)),
+html .chip:active:not(:where(.v2 button)),
+html .feed-jump:active:not(:where(.v2 button)) {
   transform: scale(0.96);
   transition-duration: 0.08s;
 }
@@ -1453,7 +1454,7 @@ html .feed-jump {
   transform: translateX(-50%);
 }
 
-html .feed-jump:active {
+html .feed-jump:active:not(:where(.v2 button)) {
   transform: translateX(-50%) scale(0.96);
 }
 

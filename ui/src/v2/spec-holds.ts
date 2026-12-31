@@ -1,22 +1,27 @@
-import { useEffect, useState } from "react"
+import "~/i18n/en/specs"
+import { useEffect, useState, useSyncExternalStore } from "react"
 
-import { doneWhen, tickDoneWhen } from "@kiwi/core/state.ts"
-
+import { t } from "~/i18n/i18n"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
-import type { App, Spec } from "~/model"
+import { announce } from "~/kit/toasts"
+import type { Actions, Spec, SpecRead, SpecSent } from "~/model"
+import { applyMarks, boxesIn, carryBoxes, markedBox, markOf, sameWords, type BoxMark } from "~/specs/boxes"
+import { needsYou } from "~/specs/read"
 import { heldNow, hold, settleHeld, undoHeld, useHeld, type Held } from "~/v2/held"
-import { wordsRaw } from "~/words"
+import { wordsRaw, wrote } from "~/words"
 
 export type SpecHoldKind = "approve" | "accept" | "back" | "cancel" | "delete"
 
-export interface SpecHoldMeta {
-  kind: SpecHoldKind
-  code: string
-  ask: number
-  label: string
-  note?: string
-  batch?: number
+type Which = Pick<Spec, "ask" | "born">
+type SpecDecision = Which & { code: string; label: string } & ({ kind: Exclude<SpecHoldKind, "back"> } | { kind: "back"; note: string })
+
+export type SpecHoldMeta = SpecDecision & { batch?: number }
+
+export interface ReturnedEdit {
+  v: number
+  base: string
+  text: string
 }
 
 export interface SpecHold {
@@ -24,20 +29,26 @@ export interface SpecHold {
   meta: SpecHoldMeta
 }
 
-const specHoldId = (code: string, ask: number): string => `spec:${code}:${ask}`
-const specDropId = (code: string, ask: number): string => `spec-drop:${code}:${ask}`
-const specBoxesId = (code: string, ask: number): string => `spec-boxes:${code}:${ask}`
-const specSaveId = (code: string, ask: number): string => `spec-save:${code}:${ask}`
+const specHoldId = (code: string, { ask, born }: Which): string => `spec:${code}:${ask}:${born}`
+const specDropId = (code: string, { ask, born }: Which): string => `spec-drop:${code}:${ask}:${born}`
+const specBoxesId = (code: string, { ask, born }: Which): string => `spec-boxes:${code}:${ask}:${born}`
+const specSaveId = (code: string, { ask, born }: Which): string => `spec-save:${code}:${ask}:${born}`
 
-const holdIdOf = (meta: Pick<SpecHoldMeta, "kind" | "code" | "ask">): string => (meta.kind === "cancel" || meta.kind === "delete" ? specDropId : specHoldId)(meta.code, meta.ask)
+const holdIdOf = (meta: SpecHoldMeta): string => (meta.kind === "cancel" || meta.kind === "delete" ? specDropId : specHoldId)(meta.code, meta)
 
 const decisions = new Map<string, SpecHoldMeta>()
-const boxesMap = new Map<string, Map<string, boolean>>()
-const savesMap = new Map<string, string>()
-const backNotes = new Map<string, string>()
-const noteListeners = new Set<() => void>()
+const boxesMap = new Map<string, readonly BoxMark[]>()
+const savesMap = new Map<string, ReturnedEdit>()
+const sending = new Map<string, Promise<boolean>>()
+const unsure = new Set<string>()
+let lost = new WeakSet<ReturnedEdit>()
+const lastDecision = new Map<string, number>()
+const backNotes = new Map<string, { decision: number; note: string }>()
+const edits = new Map<string, ReturnedEdit[]>()
+const returnListeners = new Set<() => void>()
 
 let nextBatch = 1
+let nextDecision = 1
 let wantNewSpec = false
 const newSpecListeners = new Set<() => void>()
 
@@ -65,18 +76,40 @@ export function useNewSpecRequest(onOpen: () => void): void {
   }, [onOpen])
 }
 
-export const specWaitsOnYou = (s: Spec): boolean => !!s.canJudge && !s.result && ((s.stage === "draft" && s.ready?.v === s.v) || (!!s.changed && s.ready?.v === s.v) || s.stage === "delivered")
+export const specWaitsOnYou = (s: Spec): boolean => needsYou(s)
 
 export function specQuickKind(s: Spec): "approve" | "accept" | null {
   if (!specWaitsOnYou(s)) return null
   return s.stage === "delivered" ? "accept" : "approve"
 }
 
-export function holdSpecAction(meta: Omit<SpecHoldMeta, "batch">, commit: () => void, batch?: number): void {
+function tellReturned(): void {
+  for (const l of returnListeners) l()
+}
+
+const onReturned = (l: () => void): (() => void) => {
+  returnListeners.add(l)
+  return () => void returnListeners.delete(l)
+}
+
+function decided(key: string): number {
+  const decision = nextDecision++
+  lastDecision.set(key, decision)
+  return decision
+}
+
+function returnNote(key: string, decision: number, note: string): void {
+  if ((backNotes.get(key)?.decision ?? 0) > decision) return
+  backNotes.set(key, { decision, note })
+  tellReturned()
+}
+
+export function holdSpecAction(meta: SpecDecision, commit: (decision: number) => void, batch?: number): void {
   const id = holdIdOf(meta)
-  const full: SpecHoldMeta = batch === undefined ? { ...meta } : { ...meta, batch }
-  decisions.set(id, full)
-  backNotes.delete(specHoldId(meta.code, meta.ask))
+  const key = specHoldId(meta.code, meta)
+  const before = lastDecision.get(key)
+  const decision = decided(key)
+  decisions.set(id, batch === undefined ? { ...meta } : { ...meta, batch })
   if (batch === undefined) haptic("generic")
   hold(
     id,
@@ -84,42 +117,89 @@ export function holdSpecAction(meta: Omit<SpecHoldMeta, "batch">, commit: () => 
     () => {
       decisions.delete(id)
       haptic("levelChange")
-      commit()
+      commit(decision)
     },
     UNDO_HOLD_MS,
     () => {
       decisions.delete(id)
-      if (full.kind !== "back" || full.note === undefined) return
-      backNotes.set(specHoldId(full.code, full.ask), full.note)
-      for (const l of noteListeners) l()
+      if (meta.kind === "back") return returnNote(key, decision, meta.note)
+      if (lastDecision.get(key) !== decision) return
+      if (before === undefined) lastDecision.delete(key)
+      else lastDecision.set(key, before)
+      tellReturned()
     }
   )
 }
 
-export function holdSpecDelete(code: string, ask: number, label: string, remove: () => void, stillHere: () => boolean, leave: () => void): void {
-  holdSpecAction({ kind: "delete", code, ask, label }, () => {
+function returnEdit(id: string, edit: ReturnedEdit): void {
+  lost.add(edit)
+  edits.set(id, [...(edits.get(id) ?? []), edit])
+  tellReturned()
+}
+
+function inTurn(key: string, send: () => Promise<SpecSent>): Promise<boolean> {
+  if (unsure.has(key)) announce(t("specs.held.waits"))
+  const landed = (sending.get(key) ?? Promise.resolve()).then(send).then((sent) => {
+    if (sent.kind !== "unsure") return sent.kind === "landed"
+    unsure.add(key)
+    return sent.known.finally(() => unsure.delete(key))
+  })
+  sending.set(key, landed)
+  void landed.then(() => {
+    if (sending.get(key) === landed) sending.delete(key)
+  })
+  return landed
+}
+
+function savedText(code: string, spec: SpecRead): string | null {
+  const save = savesMap.get(specSaveId(code, spec))
+  return save ? carryBoxes(save.base, wordsRaw(spec.text), save.text) : null
+}
+
+const readNow = (code: string, spec: SpecRead): SpecRead => ({
+  ask: spec.ask,
+  born: spec.born,
+  text: wrote(applyMarks(savedText(code, spec) ?? wordsRaw(spec.text), boxesMap.get(specBoxesId(code, spec)) ?? [])),
+})
+
+export function judging(actions: Pick<Actions, "judgeSpec">, code: string, spec: SpecRead, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string): (decision?: number) => Promise<void> {
+  const read = readNow(code, spec)
+  const save = savesMap.get(specSaveId(code, spec))
+  const key = specHoldId(code, spec)
+  return async (decision = decided(key)) => {
+    const landed = await inTurn(key, async () => {
+      if (!save || !lost.has(save)) return actions.judgeSpec(code, read, verdict, note)
+      announce(t("specs.held.edit.lost"), "error")
+      return { kind: "unsent" }
+    })
+    if (!landed && note !== undefined) returnNote(key, decision, note)
+  }
+}
+
+export function holdSpecDelete(code: string, { ask, born }: Which, label: string, remove: () => void, stillHere: () => boolean, leave: () => void): void {
+  holdSpecAction({ kind: "delete", code, ask, born, label }, () => {
     const here = stillHere()
     remove()
     if (here) leave()
   })
 }
 
-export function holdSpecBatch(items: readonly { meta: Omit<SpecHoldMeta, "batch">; commit: () => void }[]): void {
+export function holdSpecBatch(items: readonly { meta: SpecDecision; commit: (decision: number) => void }[]): void {
   if (!items.length) return
   const batch = nextBatch++
   haptic("generic")
   for (const item of items) holdSpecAction(item.meta, item.commit, batch)
 }
 
-const shownHoldId = (code: string, ask: number, ids: ReadonlySet<string>): string | null => {
-  const drop = specDropId(code, ask)
+const shownHoldId = (code: string, spec: Which, ids: ReadonlySet<string>): string | null => {
+  const drop = specDropId(code, spec)
   if (ids.has(drop) && decisions.has(drop)) return drop
-  const plain = specHoldId(code, ask)
+  const plain = specHoldId(code, spec)
   return ids.has(plain) && decisions.has(plain) ? plain : null
 }
 
-export function undoSpecAction(code: string, ask: number): SpecHoldMeta | null {
-  const id = shownHoldId(code, ask, new Set(heldNow().map((h) => h.id)))
+export function undoSpecAction(code: string, spec: Which): SpecHoldMeta | null {
+  const id = shownHoldId(code, spec, new Set(heldNow().map((h) => h.id)))
   if (!id) return null
   const meta = decisions.get(id) ?? null
   if (!undoHeld(id)) return null
@@ -127,26 +207,26 @@ export function undoSpecAction(code: string, ask: number): SpecHoldMeta | null {
   return meta
 }
 
-export function takeRestoredBackNote(code: string, ask: number): string | null {
-  const id = specHoldId(code, ask)
-  const note = backNotes.get(id) ?? null
-  if (note !== null) backNotes.delete(id)
-  return note
+export function takeRestoredBackNote(code: string, spec: Which): string | null {
+  const key = specHoldId(code, spec)
+  const kept = backNotes.get(key)
+  if (!kept || kept.decision !== lastDecision.get(key)) return null
+  backNotes.delete(key)
+  return kept.note
 }
 
-export function useRestoredBackNote(code: string, ask: number, held: boolean, restore: (note: string) => void): void {
+export const takeReturnedEdit = (code: string, spec: Which): ReturnedEdit | null => edits.get(specSaveId(code, spec))?.shift() ?? null
+
+export function useReturned<T>(from: (code: string, spec: Which) => T | null, code: string, { ask, born }: Which, shows: boolean, give: (back: T) => void): void {
   useEffect(() => {
-    if (held) return
+    if (!shows) return
     const take = () => {
-      const note = takeRestoredBackNote(code, ask)
-      if (note !== null) restore(note)
+      const back = from(code, { ask, born })
+      if (back !== null) give(back)
     }
     take()
-    noteListeners.add(take)
-    return () => {
-      noteListeners.delete(take)
-    }
-  }, [code, ask, held, restore])
+    return onReturned(take)
+  }, [from, code, ask, born, shows, give])
 }
 
 export function undoSpecBatch(code: string, batch: number): number {
@@ -157,9 +237,9 @@ export function undoSpecBatch(code: string, batch: number): number {
   return count
 }
 
-export function useSpecHold(code: string, ask: number): SpecHold | null {
+export function useSpecHold(code: string, spec: Which | undefined): SpecHold | null {
   const all = useHeld()
-  const id = shownHoldId(code, ask, new Set(all.map((h) => h.id)))
+  const id = spec && shownHoldId(code, spec, new Set(all.map((h) => h.id)))
   const held = id ? all.find((h) => h.id === id) : undefined
   const meta = id ? decisions.get(id) : undefined
   return held && meta ? { held, meta } : null
@@ -172,126 +252,108 @@ export function useSpecHolds(code: string): ReadonlyMap<number, SpecHold> {
     if (!held.id.startsWith(`spec:${code}:`) && !held.id.startsWith(`spec-drop:${code}:`)) continue
     const meta = decisions.get(held.id)
     if (!meta) continue
-    const was = map.get(meta.ask)
-    if (!was || held.id.startsWith("spec-drop:")) map.set(meta.ask, { held, meta })
+    const was = map.get(meta.born)
+    if (!was || held.id.startsWith("spec-drop:")) map.set(meta.born, { held, meta })
   }
   return map
 }
 
-export function latestSpecText(now: (() => App) | undefined, code: string, spec: Pick<Spec, "ask" | "text">): string | null {
-  const channel = now?.().channel
-  if (channel?.code !== code) return wordsRaw(spec.text)
-  const found = channel.specs?.find((s) => s.ask === spec.ask)
-  return found ? wordsRaw(found.text) : null
-}
-
-export function applyBoxes(text: string, changes: ReadonlyMap<string, boolean>): string {
-  let next = text
-  for (const [item, on] of changes) {
-    const ticked = tickDoneWhen(next, item, on)
-    if ("text" in ticked) next = ticked.text
-  }
-  return next
-}
-
-function carryBoxes(from: string, to: string, onto: string): string {
-  const was = new Map(doneWhen(from).map((b) => [b.text, b.done]))
-  const changes = new Map<string, boolean>()
-  for (const b of doneWhen(to)) if (was.has(b.text) && was.get(b.text) !== b.done) changes.set(b.text, b.done)
-  return applyBoxes(onto, changes)
-}
-
-export function toggleSpecBox(
-  code: string,
-  spec: Pick<Spec, "ask" | "text">,
-  itemText: string,
-  on: boolean,
-  label: string,
-  latest: () => string | null,
-  write: (text: string) => void
-): { allDone: boolean; text: string } | null {
-  const id = specBoxesId(code, spec.ask)
+export function toggleSpecBox(code: string, spec: SpecRead, at: number, on: boolean, label: string, send: (marks: readonly BoxMark[]) => Promise<SpecSent>): { allDone: boolean; text: string } | null {
+  const id = specBoxesId(code, spec)
   const base = wordsRaw(spec.text)
-  const changes = new Map(boxesMap.get(id))
-  const next = tickDoneWhen(applyBoxes(base, changes), itemText, on)
-  if (!("text" in next)) return null
-  const already = tickDoneWhen(base, itemText, on)
-  if ("text" in already && already.text === base) changes.delete(itemText)
-  else changes.set(itemText, on)
-  const boxes = doneWhen(next.text)
-  const allDone = boxes.length > 0 && on && boxes.every((b) => b.done)
-  if (!changes.size) {
+  const were = boxesIn(base)
+  const box = were[at]
+  if (!box) return null
+  const others = (boxesMap.get(id) ?? []).filter((mark) => {
+    const marked = markedBox(were, mark)
+    return "why" in marked || marked.at !== at
+  })
+  const marks = box.done === on ? others : [...others, markOf(were, at, on)]
+  const text = applyMarks(base, marks)
+  const allDone = on && boxesIn(text).every((b) => b.done || !b.listed)
+  if (!marks.length) {
     undoHeld(id)
     haptic("alignment")
-    return { allDone, text: next.text }
+    return { allDone, text }
   }
-  boxesMap.set(id, changes)
+  boxesMap.set(id, marks)
   haptic(allDone ? "levelChange" : "alignment")
   hold(
     id,
     label,
     () => {
       boxesMap.delete(id)
-      const now = latest()
-      if (now === null) return
-      const ticked = applyBoxes(now, changes)
-      if (ticked !== now) write(ticked)
+      void inTurn(specHoldId(code, spec), () => send(marks))
     },
     UNDO_HOLD_MS,
     () => {
       boxesMap.delete(id)
     }
   )
-  return { allDone, text: next.text }
+  return { allDone, text }
 }
 
-export function undoSpecBoxes(code: string, ask: number): boolean {
-  const undone = undoHeld(specBoxesId(code, ask))
+export function undoSpecBoxes(code: string, spec: Which): boolean {
+  const undone = undoHeld(specBoxesId(code, spec))
   if (undone) haptic("levelChange")
   return !!undone
 }
 
-export function useSpecBoxesHold(code: string, ask: number): { held: Held; changes: ReadonlyMap<string, boolean> } | null {
+export function useSpecBoxesHold(code: string, spec: Which): { held: Held; marks: readonly BoxMark[] } | null {
   const all = useHeld()
-  const id = specBoxesId(code, ask)
+  const id = specBoxesId(code, spec)
   const held = all.find((h) => h.id === id)
-  const changes = boxesMap.get(id)
-  return held && changes ? { held, changes } : null
+  const marks = boxesMap.get(id)
+  return held && marks ? { held, marks } : null
 }
 
-export function holdSpecSave(code: string, ask: number, base: string, text: string, label: string, latest: () => string | null, write: (text: string) => void): void {
-  const id = specSaveId(code, ask)
-  settleHeld(specBoxesId(code, ask))
-  savesMap.set(id, text)
+export function specSaveOnItsWay(code: string, spec: Which): boolean {
+  const id = specSaveId(code, spec)
+  if (!savesMap.has(id) || heldNow().some((h) => h.id === id)) return false
+  announce(t("specs.held.edit.waits"))
+  return true
+}
+
+export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, text: string, from: string, label: string, send: (read: SpecRead, text: string) => Promise<SpecSent>): boolean {
+  if (specSaveOnItsWay(code, spec)) return false
+  const id = specSaveId(code, spec)
+  const waiting = savesMap.get(id)
+  const goesOn = !!waiting && sameWords(waiting.text, from)
+  if (waiting && !goesOn) returnEdit(id, waiting)
+  const edit: ReturnedEdit = { v: spec.v, base: goesOn ? waiting.base : from, text }
+  settleHeld(specBoxesId(code, spec))
+  savesMap.set(id, edit)
   haptic("generic")
   hold(
     id,
     label,
     () => {
-      savesMap.delete(id)
       haptic("levelChange")
-      const now = latest()
-      write(now === null ? text : carryBoxes(base, now, text))
+      void inTurn(specHoldId(code, spec), () => send({ ask: spec.ask, born: spec.born, text: wrote(edit.base) }, text)).then((landed) => {
+        savesMap.delete(id)
+        if (landed) tellReturned()
+        else returnEdit(id, edit)
+      })
     },
     UNDO_HOLD_MS,
     () => {
       savesMap.delete(id)
     }
   )
+  return true
 }
 
-export function undoSpecSave(code: string, ask: number): boolean {
-  const undone = undoHeld(specSaveId(code, ask))
+export function undoSpecSave(code: string, spec: Which): boolean {
+  const undone = undoHeld(specSaveId(code, spec))
   if (undone) haptic("levelChange")
   return !!undone
 }
 
-export function useSpecSaveHold(code: string, ask: number): { held: Held; text: string } | null {
-  const all = useHeld()
-  const id = specSaveId(code, ask)
-  const held = all.find((h) => h.id === id)
-  const text = savesMap.get(id)
-  return held && text !== undefined ? { held, text } : null
+export function useSpecSaveHold(code: string, spec: SpecRead): { held: Held | undefined; text: string | null } | null {
+  const id = specSaveId(code, spec)
+  const held = useHeld().find((h) => h.id === id)
+  const now = () => savesMap.get(id)
+  return useSyncExternalStore(onReturned, now, now) ? { held, text: savedText(code, spec) } : null
 }
 
 export function useSpecPulse(value: string): boolean {
@@ -313,7 +375,12 @@ export function resetSpecHoldsForTest(): void {
   decisions.clear()
   boxesMap.clear()
   savesMap.clear()
+  sending.clear()
+  unsure.clear()
+  lost = new WeakSet()
+  lastDecision.clear()
   backNotes.clear()
+  edits.clear()
   nextBatch = 1
   wantNewSpec = false
 }

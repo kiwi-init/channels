@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import * as Y from "yjs"
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protocols/awareness"
-import { b64url } from "@kiwi/core/crypto.ts"
+import { b64url } from "@kiwi/core/bytes.ts"
 import { blocksOf } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { DOC_LEVEL, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"

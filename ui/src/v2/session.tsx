@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { useEffect, useState } from "react"
 import type { AgentDoing, StepBody, StepState } from "@kiwi/core/agent-session.ts"
 

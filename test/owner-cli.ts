@@ -13,7 +13,7 @@ import { newRoomId } from "@kiwi/core/crypto.ts";
 import { charterLines, holdLine, leadLine } from "@kiwi/core/format.ts";
 import { bindDirectory } from "../src/hooks.ts";
 import { fingerprint } from "@kiwi/core/identity.ts";
-import { runsLine } from "@kiwi/core/membership.ts";
+import { runsLine } from "@kiwi/core/names.ts";
 import { openOwnerSession } from "../src/owner.ts";
 import { baseName, here } from "../src/seats.ts";
 import { agentPrompt } from "../src/cli/brief.ts";
@@ -153,7 +153,7 @@ const verbs: Record<string, () => Effect.Effect<void, unknown, Agent>> = {
       if (!opt.yes) return yield* die("closing needs your human's go-ahead; re-run with --yes once they confirm");
       const s = yield* owner;
       yield* s.ownerCh.fx.close();
-      yield* (yield* Keystore).wipeChannel(s.alias);
+      yield* (yield* Keystore).wipeChannel(s.alias, s.cfg.roomId);
       out(`closed "${s.alias}"`);
     }),
   role: () =>

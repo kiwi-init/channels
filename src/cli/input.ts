@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import type { AgentSession, Delivery } from "../agent.ts";
 import { loadFiles, loadImages } from "../attach.ts";
 import { deliveredMessage, formatMessage } from "@kiwi/core/format.ts";
+import { handedMessage } from "@kiwi/core/request.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { parseTaskId, type ChannelState } from "@kiwi/core/state.ts";
 import { args, opt } from "./args.ts";
@@ -10,10 +11,11 @@ import { noteHeard } from "../hooks/delivered.ts";
 import { loopDelivery } from "../hooks/loop-wait.ts";
 import { acting, die, Quit } from "./context.ts";
 
-export function render(m: Message, state?: ChannelState | null, delivered?: { mc: string }): string {
+export function render(m: Message, state?: ChannelState | null, delivered?: { mc: string; linked: readonly Message[] }): string {
   if (acting.alias && acting.name) noteHeard(here().session, acting.alias, acting.name, [m.seq]);
   if (opt.json) return JSON.stringify({ ...m, ...(m.handoff ? { handoff: { vendor: m.handoff.vendor, expiresAt: m.handoff.expiresAt } } : {}), trust: state?.trust.get(m.seq) });
   const trust = state?.trust.get(m.seq);
+  if (delivered && state && acting.name) return handedMessage(m, state, acting.name, delivered.linked, Date.now(), delivered.mc);
   return delivered ? deliveredMessage(m, delivered.mc, trust, state ?? undefined, acting.name) : formatMessage(m, trust, state ?? undefined, acting.name);
 }
 

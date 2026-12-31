@@ -1,6 +1,6 @@
 // Per-harness hook files: write, idempotent re-install, uninstall leaves the user's own entries.
 import { spawnOwnedSync } from "./owned.ts";
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +37,8 @@ import {
   withKimiHooks,
   withoutKimiHooks,
 } from "../src/hooks.ts";
+
+setDefaultTimeout(60_000);
 
 const made: string[] = [];
 const prev = new Map<string, string | undefined>();

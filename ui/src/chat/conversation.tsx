@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-view"
 import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
@@ -12,6 +13,7 @@ import { docFeeds, EMPTY_FEED, keptFeed, withDocMedia, withLines } from "~/chat/
 import { arrivals, docLines, inFeed, postedBlocks } from "~/chat/doc/posted"
 import { chatterLine, chatterRuns, type ChatterRun } from "~/chat/chatter"
 import { MessageRow } from "~/chat/message"
+import { KeepPlace } from "~/chat/keep-place"
 import { useStick } from "~/chat/stick"
 import { linked } from "~/chat/linked"
 import { replyTaken, replyWaiting } from "~/chat/reply-next"
@@ -23,7 +25,7 @@ import { Loading } from "~/kit/bits"
 import { land } from "~/kit/glide"
 import { later } from "~/kit/later"
 import { day, sameDay } from "~/kit/time"
-import { type Channel, type Message, type Person, type Where } from "~/model"
+import type { Channel, Message, Person, Where } from "~/model"
 import { liveOf, workingIn } from "~/doing"
 import { sameWhere, useGo, useActions, useNav, useChannelHere } from "~/nav"
 import { keepSpot, spotAt, spotKey, type Spot } from "~/places"
@@ -175,8 +177,10 @@ export const shows = (where: Where, also: Also | null, m: Message): boolean => s
 
 export function unreadIn(channel: Channel, where: Where, also: Also | null): (m: Message) => boolean {
   const here = seenOf(channel, where) ?? Number.POSITIVE_INFINITY
+  const listed = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.fresh : undefined
+  const fresh = listed && new Set(listed)
   const readTo = (m: Message) => (sameWhere(m.where, where) ? here : (also?.seen(m) ?? Number.POSITIVE_INFINITY))
-  return (m) => shows(where, also, m) && m.seq > readTo(m) && m.from !== channel.you && !m.system && !m.leftOut
+  return (m) => shows(where, also, m) && (fresh && sameWhere(m.where, where) ? fresh.has(m.seq) : m.seq > readTo(m)) && m.from !== channel.you && !m.system && !m.leftOut
 }
 
 function firstUnreadIn(channel: Channel, where: Where, also: Also | null, flat: boolean): number | undefined {
@@ -245,7 +249,7 @@ export function Conversation({
   useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
     const here = reply?.key === key ? reply : null
-    return { quoting: here?.quoting ?? null, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
+    return { quoting: here?.quoting ?? null, chosen: here, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
   }, [reply, key])
   const doc = docOf(channel, where)
   const placeName =
@@ -413,7 +417,7 @@ function Feed({
   const start = firstAt >= 0 && firstAt < end ? firstAt : Math.max(0, end - FIRST)
   const following = end === list.length
   const latest = useRef(false)
-  const { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, hold, lift, prepended } = useStick(following, !!doc)
+  const { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, lift, prepended } = useStick(following, !!doc)
   const [DocNow] = useState(() => docViewNow() ?? LiveThreadDoc)
   const revealed = useRef(false)
   useLayoutEffect(() => {
@@ -703,10 +707,15 @@ function Feed({
       latest.current = false
       toBottom(false)
     }
-    if (wanted.current === null) return
+    const seq = wanted.current
+    if (seq === null) return
+    if (!all.some((m) => m.seq === seq)) {
+      wanted.current = null
+      return
+    }
     settle()
-    if (jumpTo(content.current, wanted.current)) wanted.current = null
-  })
+    if (jumpTo(content.current, seq) || list.slice(start, end).some((m) => m.seq === seq)) wanted.current = null
+  }, [list, all, start, end, following, live, toBottom, settle, content])
   const onQuote = useCallback(
     (seq: number, quoted = false) => {
       if (!quoted && specAsks.has(seq)) return openMessage(channel.code, seq)
@@ -788,6 +797,7 @@ function Feed({
           onTouchStart={byHand}
           onKeyDown={byHand}
         >
+          <KeepPlace box={scroller} />
           <div className="feed-list" ref={content}>
             {list.length === 0 && !compact
               ? channel.loading
@@ -873,7 +883,7 @@ function Feed({
             )}
             {doc && following && !channel.loading && (
               <Suspense fallback={<Wait />}>
-                <DocNow channel={channel} where={where} thread={doc} hold={hold} />
+                <DocNow channel={channel} where={where} thread={doc} />
               </Suspense>
             )}
             {!quiet && working.length > 0 && !channel.loading && <Working people={working} />}

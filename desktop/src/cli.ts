@@ -70,7 +70,7 @@ function readSaid(stdout: string): Said | null {
 function said(bin: string, ms: number): Promise<Said | null | typeof SLOW> {
   return new Promise((resolve) => {
     if (quitting) return resolve(SLOW);
-    const child = execFile(bin, ["--version"], { env: childEnv() }, (err, stdout) => {
+    const child = execFile(bin, ["--version"], { env: childEnv(), windowsHide: true }, (err, stdout) => {
       clearTimeout(late);
       working.delete(child);
       resolve(quitting ? SLOW : err ? null : readSaid(stdout));
@@ -377,7 +377,7 @@ export function stopCliWork(): void {
 function run(file: string, args: string[], what: string): Promise<void> {
   return new Promise((resolve, reject) => {
     if (quitting) return reject(new Error(`${what}: Channels is quitting`));
-    const child = execFile(file, args, { timeout: 120_000, cwd: "/", env: CHILD_ENV() }, (err, _out, stderr) => {
+    const child = execFile(file, args, { timeout: 120_000, cwd: "/", env: CHILD_ENV(), windowsHide: true }, (err, _out, stderr) => {
       working.delete(child);
       if (err) reject(new Error(`${what}: ${stderr.trim() || err.message}`));
       else resolve();
@@ -468,7 +468,7 @@ async function unpack(bundled: string, dest: string, bun: string | null, self: s
 
 function tidy(bin: string): Promise<void> {
   return new Promise((resolve) => {
-    execFile(bin, ["cleanup", "--quiet"], { timeout: 15_000, env: childEnv() }, () => resolve());
+    execFile(bin, ["cleanup", "--quiet"], { timeout: 15_000, env: childEnv(), windowsHide: true }, () => resolve());
   });
 }
 

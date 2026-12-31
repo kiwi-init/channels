@@ -15,9 +15,10 @@ import {
   fileBlobMemory,
   fileRecordMemory,
   loadCache,
-  noteUnopened,
   type Noted,
+  type Piece,
   readUnopened,
+  savePiece,
   type CacheChange,
   type LoadedCache,
   type Unopened,
@@ -25,8 +26,9 @@ import {
 } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
-import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys } from "./identities.ts";
+import { hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, type Keys, type SeatKey } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
+import { forgetGone, type Forgotten } from "./aside.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
 import { seatHeldAway } from "../hold.ts";
 
@@ -38,12 +40,10 @@ export interface KeystoreApi {
   readonly identitiesIn: (roomId: string) => Effect.Effect<string[]>;
   readonly hasIdentity: (name: string, roomId: string) => Effect.Effect<boolean>;
   readonly identitiesNear: (roomId: string) => Effect.Effect<string[]>;
-  readonly forgetIdentity: (name: string, roomId: string) => Effect.Effect<void>;
-  readonly saveIdentity: (id: Identity, roomId: string) => Effect.Effect<void>;
-  readonly forgetIdentities: (roomId: string) => Effect.Effect<void>;
   readonly saveAccess: (alias: string, access: ChannelAccess) => Effect.Effect<void>;
-  readonly forgetMember: (alias: string, name: string) => Effect.Effect<boolean>;
-  readonly wipeChannel: (alias: string) => Effect.Effect<boolean>;
+  readonly forgetMember: (alias: string, name: string, seat: SeatKey) => Effect.Effect<boolean>;
+  readonly wipeChannel: (alias: string, roomId: string) => Effect.Effect<boolean>;
+  readonly forgetGone: (alias: string, name: string, seat: SeatKey, why: "closed" | "removed") => Effect.Effect<Forgotten>;
   readonly budget: SigningBudget;
   readonly records: RecordMemory;
   readonly answers?: AnswerMemory;
@@ -61,7 +61,7 @@ export class Cache extends Context.Service<
     readonly change: (roomId: string, change: CacheChange, by: Writer) => Effect.Effect<boolean>;
     readonly clearOutgrown: (roomId: string, by: Writer) => Effect.Effect<string | null>;
     readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
-    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], by: Writer) => Effect.Effect<Noted>;
+    readonly save: (roomId: string, piece: Piece, by: Writer) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 
@@ -83,12 +83,10 @@ const fileKeystore: KeystoreApi = {
   identitiesIn: (roomId) => Effect.sync(() => identitiesIn(roomId)),
   hasIdentity: (name, roomId) => Effect.sync(() => hasIdentity(name, roomId)),
   identitiesNear: (roomId) => Effect.sync(() => identitiesNear(roomId)),
-  forgetIdentity: (name, roomId) => Effect.sync(() => forgetIdentity(name, roomId)),
-  saveIdentity: (id, roomId) => Effect.sync(() => saveIdentity(id, roomId)),
-  forgetIdentities: (roomId) => Effect.sync(() => forgetIdentities(roomId)),
   saveAccess: (alias, access) => Effect.sync(() => saveAccess(alias, access)),
-  forgetMember: (alias, name) => Effect.sync(() => forgetMember(alias, name)),
-  wipeChannel: (alias) => Effect.sync(() => wipeChannel(alias)),
+  forgetMember: (alias, name, seat) => Effect.sync(() => forgetMember(alias, name, seat)),
+  wipeChannel: (alias, roomId) => Effect.sync(() => wipeChannel(alias, roomId)),
+  forgetGone: (alias, name, seat, why) => Effect.sync(() => forgetGone(alias, name, seat, why)),
   budget: signingBudget,
   records: fileRecordMemory,
   answers: fileAnswerMemory,
@@ -104,7 +102,7 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
     change: (roomId, change, by) => Effect.sync(() => changeCache(roomId, change, by)),
     clearOutgrown: (roomId, by) => Effect.sync(() => clearOutgrown(roomId, by)),
     unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
-    noteUnopened: (roomId, add, gone, by) => Effect.sync(() => noteUnopened(roomId, add, gone, by)),
+    save: (roomId, piece, by) => Effect.sync(() => savePiece(roomId, piece, by)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),

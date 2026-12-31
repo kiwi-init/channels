@@ -13,7 +13,7 @@ export class RelayError extends Error {
   ) {
     super(message);
     this.tagged = isErrorTag(tag);
-    this.tag = isErrorTag(tag) ? tag : tagForStatus(status);
+    this.tag = isErrorTag(tag) && status < 500 ? tag : tagForStatus(status);
     const secs = typeof retryAfter === "string" ? Number(retryAfter) : retryAfter;
     this.retryAfter = typeof secs === "number" && Number.isFinite(secs) && secs >= 0 ? secs : null;
   }

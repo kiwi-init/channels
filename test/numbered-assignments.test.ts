@@ -1,8 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { EVENT_OPS_VERSION, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
+import { EVENT_OPS_VERSION, GITHUB_CLOSED_KEEP_MS, type Event, type Message, NUMBERED_OPS } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type FoldBase, type Roster, type Task } from "@kiwi/core/state.ts";
-import { seenBy } from "@kiwi/core/state/assignments.ts";
+import { landingStep, seenBy } from "@kiwi/core/state/assignments.ts";
 
 const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
@@ -12,6 +13,7 @@ const facts = (path: string, head = HEAD) => ({ path, branch: null, head, subjec
 const ids: Record<string, Identity> = {};
 let roster: Roster;
 let seq = 0;
+let clock = 0;
 let log: Message[] = [];
 
 beforeAll(async () => {
@@ -22,14 +24,15 @@ beforeAll(async () => {
 
 beforeEach(() => {
   seq = 0;
+  clock = 0;
   log = [];
 });
 
 async function raw(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
   seq++;
-  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: seq, ops, ev });
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: clock + seq, ops, ev });
   expect([ev, wellFormed(p)]).toEqual([ev, true]);
-  log.push({ ...p, seq, rts: seq, sigOk: await verify(p) });
+  log.push({ ...p, seq, rts: clock + seq, sigOk: await verify(p) });
   return seq;
 }
 
@@ -51,12 +54,14 @@ const state = () => {
 };
 const SEEN = ["task.update", "task.claim", "task.first", "task.delete", "task.wait", "task.wait.end", "task.landed", "task.steps"];
 const seenNow = (id: number): number => seenBy(state().numbered!, task(id));
+const endsTask = (ev: Event): boolean => ev.op === "task.delete" || (ev.op === "task.update" && (ev.state === "done" || ev.state === "cancelled"));
 
 async function send(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
   const now = fold(log, roster, seq);
   const about = "task" in ev && ev.task !== undefined && SEEN.includes(ev.op) ? now.tasks.get(ev.task) : undefined;
   if (now.numbered === null || !about || about.owner === from || "on" in ev || "seen" in ev) return raw(from, ev, ops);
-  return raw(from, { ...ev, seen: seenBy(now.numbered, about) } as Event, ops);
+  const step = endsTask(ev) && !("step" in ev) ? landingStep(about)?.id : undefined;
+  return raw(from, { ...ev, seen: seenBy(now.numbered, about), ...(step ? { step } : {}) } as Event, ops);
 }
 
 const task = (id: number) => state().tasks.get(id)!;
@@ -399,6 +404,7 @@ const KINDS: Kind[] = [
   { name: "a new title by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, title: "Renamed" }) },
   { name: "a new owner by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, owner: "ann" }) },
   { name: "a review the lead asks for", from: "owl", ev: (id) => ({ op: "task.update", task: id, state: "review", at: HEAD }) },
+  { name: "a message the lead links", from: "owl", ev: (id) => ({ op: "task.update", task: id, link: id }) },
   { name: "a first", from: "rev", ev: (id) => ({ op: "task.first", task: id }) },
   { name: "a delete by the lead", from: "owl", ev: (id) => ({ op: "task.delete", task: id }) },
 ];
@@ -696,4 +702,418 @@ test("the new events and fields are checked before they reach the fold", () => {
       expect([ev.op, ok({ ...ev, task: 1, [field]: 3 })]).toEqual([ev.op, true]);
       expect([ev.op, field, ok({ ...ev, task: 1, [field]: "3" })]).toEqual([ev.op, field, false]);
     }
+  for (const ev of [{ op: "task.delete" }, { op: "task.update", state: "cancelled" }]) {
+    expect(ok({ ...ev, task: 1, step: "s2" })).toBe(true);
+    for (const step of ["2", "s0", "", 2]) expect([ev.op, step, ok({ ...ev, task: 1, step })]).toEqual([ev.op, step, false]);
+  }
+  expect(ok({ op: "task.delete", task: 1, round: 2, at: HEAD })).toBe(true);
+  for (const bad of [{ round: 0 }, { round: "2" }, { at: " " }, { at: "a\nb" }, { at: 3 }]) expect([bad, ok({ op: "task.delete", task: 1, ...bad })]).toEqual([bad, false]);
+});
+
+describe("a person's decision", () => {
+  const decision = async (ev: Event, seen?: number): Promise<number> => raw("jon", (seen === undefined ? ev : { ...ev, seen }) as Event);
+  const approve = (id: number, round: number, at: string): Event => ({ op: "task.update", task: id, state: "done", verdict: "approved", round, at });
+  const sendBack = (id: number, round: number, at: string): Event => ({ op: "task.update", task: id, state: "doing", verdict: "rejected", round, at, note: "no" });
+  const inReview = async (): Promise<{ t: number; seen: number }> => {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    return { t, seen: seenNow(t) };
+  };
+
+  test("a late tap on another agent's work or commit changes nothing, and one after a fresh look counts", async () => {
+    const { t, seen } = await inReview();
+    await give(t, "bob");
+    const b = await hold("bob", t, seenNow(t));
+    await send("bob", { op: "task.update", task: t, state: "review", at: NEXT, on: b });
+    const before = task(t);
+    const now = `T${t} is with bob since #${seenNow(t)}, with round 2 open at ${NEXT}: nothing changed, look at it again and decide`;
+    expect(refusal(await decision(approve(t, 1, HEAD), seen))).toBe(now);
+    expect(refusal(await decision(sendBack(t, 1, HEAD), seen))).toBe(now);
+    expect(refusal(await decision(approve(t, 1, HEAD), seenNow(t)))).toBe(now);
+    expect(refusal(await decision(approve(t, 2, HEAD), seenNow(t)))).toBe(now);
+    expect(refusal(await decision(approve(t, 2, NEXT), seen))).toBe(now);
+    expect(task(t)).toEqual(before);
+    expect(refusal(await decision(approve(t, 2, NEXT), seenNow(t)))).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "done", approvedBy: "jon" });
+  });
+
+  test("a second round on the same commit needs its own look", async () => {
+    const { t, seen } = await inReview();
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: task(t).assigned!.seq });
+    expect(refusal(await decision(approve(t, 1, HEAD), seen))).toContain(`round 2 open at ${HEAD}`);
+    expect(refusal(await decision({ op: "task.update", task: t, state: "cancelled", round: 1, at: HEAD }, seen))).toContain(`round 2 open at ${HEAD}`);
+    expect(refusal(await decision(approve(t, 2, HEAD), seen))).toBeUndefined();
+  });
+
+  test("a screen that sends no assignment is refused for every way to end a task", async () => {
+    const { t, seen } = await inReview();
+    const round = { round: 1, at: HEAD };
+    const ways: Event[] = [
+      approve(t, 1, HEAD),
+      sendBack(t, 1, HEAD),
+      { op: "task.update", task: t, state: "done", ...round },
+      { op: "task.update", task: t, state: "landing", ...round },
+      { op: "task.update", task: t, state: "cancelled", ...round },
+      { op: "task.update", task: t, state: "done", close: "not needed", ...round },
+      { op: "task.delete", task: t, ...round },
+      { op: "task.landed", task: t, artifact: { kind: "run", id: "run-1" } },
+    ];
+    for (const way of ways) expect([way, refusal(await decision(way))]).toEqual([way, `T${t} is with ann since #${seen}, with round 1 open at ${HEAD}: nothing changed, look at it again and decide`]);
+    expect(task(t).state).toBe("review");
+    expect(refusal(await decision({ op: "task.update", task: t, state: "done" }, seen))).toBeDefined();
+    expect(refusal(await decision({ op: "task.update", task: t, state: "done", round: 1 }, seen))).toBeDefined();
+  });
+
+  test("after a fresh look the person's word stands against the reviewer's", async () => {
+    const { t, seen } = await inReview();
+    await send("rev", { op: "task.update", task: t, state: "doing", verdict: "rejected", round: 1, at: HEAD, note: "tests" });
+    expect(refusal(await decision(approve(t, 1, HEAD), seen))).toBe(`T${t} is with ann since #${seen}: nothing changed, look at it again and decide`);
+    expect(refusal(await decision({ op: "task.update", task: t, state: "done" }, seen))).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "done", approvedBy: "jon" });
+  });
+
+  test("deleting names the round on the screen, and after a fresh look the task is gone", async () => {
+    const { t, seen } = await inReview();
+    await send("ann", { op: "task.update", task: t, state: "review", at: NEXT, on: task(t).assigned!.seq });
+    const now = `T${t} is with ann since #${seen}, with round 2 open at ${NEXT}: nothing changed, look at it again and decide`;
+    for (const at of [{}, { round: 1, at: HEAD }, { round: 2 }, { round: 2, at: HEAD }]) expect([at, refusal(await decision({ op: "task.delete", task: t, ...at }, seen))]).toEqual([at, now]);
+    expect(refusal(await decision({ op: "task.delete", task: t, round: 2, at: NEXT }, seen))).toBeUndefined();
+    expect(state().tasks.has(t)).toBe(false);
+  });
+
+  test("a task that was never reviewed is tied to its assignment too", async () => {
+    await on();
+    const t = await send("owl", { op: "task.add", title: "Work", owner: "ann" });
+    const seen = seenNow(t);
+    await give(t, "bob");
+    expect(refusal(await decision({ op: "task.update", task: t, state: "done" }, seen))).toBe(`T${t} is with bob since #${seenNow(t)}: nothing changed, look at it again and decide`);
+    expect(refusal(await decision({ op: "task.update", task: t, state: "cancelled" }, seenNow(t)))).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "done", cancelled: true });
+  });
+
+  describe("on a task that lands in steps and was never in review", () => {
+    const head = (id: number, sha: string, open = true, number = 7, branch = `T${id}-ship`): Promise<number> =>
+      send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number, state: open ? "open" : "closed", merged: false, branch, sha, at: clock + seq }] });
+    const landing = async (): Promise<number> => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      await on();
+      return send("owl", { op: "task.add", title: "Ship", owner: "ann", then: "merge" });
+    };
+    const yes = (id: number, at?: string): Event => ({ op: "task.update", task: id, state: "done", verdict: "approved", ...(at ? { at } : {}) });
+
+    test("a first approval counts only for the commit the person saw", async () => {
+      const t = await landing();
+      await head(t, HEAD);
+      await head(t, NEXT);
+      const before = task(t);
+      const now = `T${t} is with ann since #${seenNow(t)}, with its pull request at ${NEXT}: nothing changed, look at it again and decide`;
+      for (const at of [undefined, HEAD]) expect([at, refusal(await decision(yes(t, at), seenNow(t)))]).toEqual([at, now]);
+      expect(task(t)).toEqual(before);
+      expect(refusal(await decision(yes(t, NEXT), seenNow(t)))).toBeUndefined();
+      expect(task(t)).toMatchObject({ state: "landing", approvedBy: undefined });
+      expect(task(t).rounds).toMatchObject([{ n: 1, at: NEXT, result: { kind: "approved", by: "jon" } }]);
+    });
+
+    test("without a known commit it takes a round first, or the commit in the person's own words", async () => {
+      const t = await landing();
+      const first = `T${t} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first`;
+      expect(refusal(await decision(yes(t), seenNow(t)))).toBe(first);
+      await head(t, HEAD, false);
+      expect(refusal(await decision(yes(t), seenNow(t)))).toBe(first);
+      expect(refusal(await decision(yes(t, HEAD), seenNow(t)))).toBeUndefined();
+      expect(task(t).rounds).toMatchObject([{ n: 1, at: HEAD, result: { kind: "approved" } }]);
+    });
+
+    test("a pull request closed long ago changes nothing, also where the history was cut", async () => {
+      const t = await landing();
+      const seen = seenNow(t);
+      await head(t, "c".repeat(40), false);
+      await send("ann", { op: "task.update", task: t, proof: { url: "https://github.com/o/r/pull/8" }, on: t });
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await head(t, NEXT, true, 8, "elsewhere");
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: t, note: "nice" });
+      const old = await decision(yes(t, HEAD), seen);
+      const good = await decision(yes(t, NEXT), seen);
+      let base: FoldBase | undefined;
+      fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+      expect(base?.github?.prs.map((p) => p.number)).toEqual([7, 8]);
+      for (const from of [undefined, base]) {
+        const now = fold(log, roster, clock + seq, undefined, undefined, from);
+        expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.rounds).toMatchObject([{ n: 1, at: NEXT }]);
+      }
+    });
+
+    test.each(["before", "after"])("a task closed long ago and opened again still knows its pull request, with numbering on %s the cut", async (when) => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      if (when === "before") await on();
+      const other = await add("ann");
+      const t = await send("owl", { op: "task.add", title: "Ship", owner: "ann", then: "merge" });
+      await head(t, NEXT, true, 8, "elsewhere");
+      await send("ann", { op: "task.update", task: t, proof: { url: "https://github.com/o/r/pull/8" }, on: t });
+      await send("jon", { op: "task.update", task: t, state: "done", close: "later" });
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      if (when === "after") await on();
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await send("jon", { op: "task.update", task: t, state: "doing" });
+      const seen = seenBy(fold(log, roster, clock + seq).numbered!, fold(log, roster, clock + seq).tasks.get(t)!);
+      const old = await decision(yes(t, HEAD), seen);
+      const good = await decision(yes(t, NEXT), seen);
+      let base: FoldBase | undefined;
+      fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+      expect(base?.tasks.find((x) => x.id === t)).toMatchObject({ state: "done", notes: [] });
+      for (const from of [undefined, base]) {
+        const now = fold(log, roster, clock + seq, undefined, undefined, from);
+        expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.rounds).toMatchObject([{ n: 1, at: NEXT }]);
+      }
+    });
+
+    const bothWays = (cut: number) => {
+      let base: FoldBase | undefined;
+      fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+      return [undefined, base].map((from) => fold(log, roster, clock + seq, undefined, undefined, from));
+    };
+
+    test("a task closed without steps knows its pull request when steps come after the cut", async () => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      const other = await add("ann");
+      const t = await send("owl", { op: "task.add", title: "Ship", owner: "ann" });
+      await head(t, NEXT, true, 8, "elsewhere");
+      await send("ann", { op: "task.update", task: t, proof: { url: "https://github.com/o/r/pull/8" }, on: t });
+      await send("jon", { op: "task.update", task: t, state: "done", close: "later" });
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await send("jon", { op: "task.update", task: t, state: "doing" });
+      await send("jon", { op: "task.update", task: t, then: "merge" });
+      await on();
+      const { numbered, tasks } = fold(log, roster, clock + seq);
+      const seen = seenBy(numbered!, tasks.get(t)!);
+      const old = await decision(yes(t, HEAD), seen);
+      const good = await decision(yes(t, NEXT), seen);
+      for (const now of bothWays(cut)) {
+        expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+        expect(now.rejected.get(good)).toBeUndefined();
+      }
+    });
+
+    test.each(["merged", "closed"])("a late report doesn't open a pull request again that %s long ago", async (end) => {
+      const t = await landing();
+      const other = await add("ann");
+      const report = (state: "open" | "closed", sha: string, happened: number, number = 7) =>
+        send("jon", {
+          op: "github",
+          items: [{ event: "pull_request", repo: "o/r", number, state, merged: state === "closed" && end === "merged", branch: `T${t}-ship`, sha, at: clock + seq, happened }],
+        });
+      const start = clock;
+      await report("open", HEAD, start);
+      await report("closed", HEAD, start + 2000);
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await report("open", NEXT, start + 1000);
+      const good = await decision(yes(t, HEAD), seenNow(t));
+      for (const now of bothWays(cut)) {
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.rounds).toMatchObject([{ n: 1, at: HEAD }]);
+      }
+    });
+
+    test("a pull request closed long ago and opened again is the one it was", async () => {
+      const t = await landing();
+      const other = await add("ann");
+      await head(t, HEAD, false);
+      const first = log.length;
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await head(t, NEXT);
+      const [whole, resumed] = bothWays(cut);
+      expect(whole!.github.prs.get("o/r#7")).toMatchObject({ state: "open", seq: log[first - 1]!.seq });
+      expect(resumed!.github.prs.get("o/r#7")).toEqual(whole!.github.prs.get("o/r#7")!);
+    });
+
+    test("a pull request that opens again long after it closed, at the commit it had, takes no approval back", async () => {
+      const t = await landing();
+      const other = await add("ann");
+      await head(t, NEXT, false);
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      const good = await decision(yes(t, HEAD), seenNow(t));
+      await head(t, NEXT);
+      for (const now of bothWays(cut)) {
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.state).toBe("landing");
+      }
+    });
+
+    test.each(["branch", "sha"] as const)("a pull request that opens again in a report without its %s still counts for its task", async (left) => {
+      const t = await landing();
+      const other = await add("ann");
+      await head(t, NEXT, false);
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      const known = left === "branch" ? { sha: NEXT } : { branch: `T${t}-ship` };
+      await send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number: 7, state: "open", merged: false, at: clock + seq, ...known }] });
+      const old = await decision(yes(t, HEAD), seenNow(t));
+      for (const now of bothWays(cut)) expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+    });
+
+    test("a live task keeps its merged pull request, and a task closed long ago only the fact that it merged", async () => {
+      const merged = (id: number, number: number) =>
+        send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number, state: "closed", merged: true, branch: `T${id}-ship`, sha: HEAD, at: clock + seq }] });
+      const t = await landing();
+      const other = await add("ann");
+      const closed = await add("ann");
+      await merged(t, 7);
+      await merged(closed, 8);
+      await decision({ op: "task.update", task: closed, state: "done", close: "later" }, seenNow(closed));
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      await send("jon", { op: "task.update", task: t, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      const [whole, resumed] = bothWays(cut);
+      expect(resumed!.github.prs.get("o/r#7")).toEqual(whole!.github.prs.get("o/r#7")!);
+      expect(resumed!.github.prs.has("o/r#8")).toBe(false);
+      expect(resumed!.github.mergedBefore).toEqual(new Set(["o/r#8"]));
+    });
+
+    test("a pull request older than the task isn't its own after the cut either", async () => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      await on();
+      const mine = seq + 3;
+      await head(mine, HEAD);
+      await head(mine, HEAD, false);
+      const t = await send("owl", { op: "task.add", title: "Ship", owner: "ann", then: "merge" });
+      expect(t).toBe(mine);
+      const other = await add("ann");
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await head(t, NEXT);
+      const good = await decision(yes(t, HEAD), seenNow(t));
+      for (const now of bothWays(cut)) expect(now.rejected.get(good)).toBeUndefined();
+    });
+
+    test("with two open pull requests the person names the commit", async () => {
+      const t = await landing();
+      await head(t, NEXT);
+      await head(t, HEAD, true, 8, `T${t}-more`);
+      const both = `T${t} is with ann since #${seenNow(t)}, with open pull requests at ${HEAD} and ${NEXT}: nothing changed, name the commit you approve`;
+      for (const at of [undefined, "c".repeat(40)]) expect([at, refusal(await decision(yes(t, at), seenNow(t)))]).toEqual([at, both]);
+      expect(refusal(await decision(yes(t, HEAD), seenNow(t)))).toBeUndefined();
+    });
+
+    test("while numbering is off the approval still takes the commit of the pull request", async () => {
+      const t = await landing();
+      await send("jon", { op: "numbered.set", on: false });
+      await head(t, NEXT);
+      expect(refusal(await decision(yes(t)))).toBeUndefined();
+      expect(task(t).rounds).toMatchObject([{ n: 1, at: NEXT }]);
+    });
+  });
+
+  test("what doesn't end or judge the work needs no fresh look, and neither does anything while numbering is off", async () => {
+    const { t } = await inReview();
+    for (const ev of [
+      { op: "task.update", task: t, note: "nice" },
+      { op: "task.update", task: t, title: "Better" },
+      { op: "task.update", task: t, owner: "bob" },
+      { op: "task.update", task: t, state: "todo" },
+    ] satisfies Event[])
+      expect([ev, refusal(await decision(ev))]).toEqual([ev, undefined]);
+    await send("jon", { op: "numbered.set", on: false });
+    expect(refusal(await decision({ op: "task.update", task: t, state: "done" }))).toBeUndefined();
+  });
+});
+
+describe("ending a task counts for the landing step its sender saw", () => {
+  const ENDINGS: { name: string; ev: (id: number) => Event }[] = [
+    { name: "done", ev: (id) => ({ op: "task.update", task: id, state: "done" }) },
+    { name: "cancel", ev: (id) => ({ op: "task.update", task: id, state: "cancelled", note: "no" }) },
+    { name: "close", ev: (id) => ({ op: "task.update", task: id, state: "done", close: "not needed" }) },
+    { name: "delete", ev: (id) => ({ op: "task.delete", task: id }) },
+  ];
+  const steps = [
+    { words: "merge", by: "rev" },
+    { words: "release", by: "rev" },
+  ];
+  async function landing(): Promise<number> {
+    const t = await send("owl", { op: "task.add", title: "Work", owner: "ann", review: "rev", steps });
+    const h = task(t).assigned ? await hold("ann", t, t) : undefined;
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, ...(h ? { on: h } : {}) });
+    await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD });
+    expect(landingStep(task(t))?.id).toBe("s1");
+    return t;
+  }
+  const endFirst = async (t: number) => expect(refusal(await send("rev", { op: "task.landed", task: t, step: "s1" }))).toBeUndefined();
+
+  for (const from of ["jon", "owl"])
+    for (const { name, ev } of ENDINGS)
+      test(`${name} by ${from === "jon" ? "a person" : "the lead"}: refused when another step is open by then, and judged as before after a fresh look`, async () => {
+        await on();
+        const t = await landing();
+        const seen = seenNow(t);
+        await endFirst(t);
+        const before = task(t);
+        expect(refusal(await raw(from, { ...ev(t), seen, step: "s1" } as Event))).toBe(`T${t} is at step s2 “release” now, not at s1: nothing changed, look at it again and decide`);
+        expect(refusal(await raw(from, { ...ev(t), seen } as Event))).toBe(
+          `T${t} is at step s2 “release” now, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back`,
+        );
+        expect(task(t)).toEqual(before);
+        const fresh = refusal(await raw(from, { ...ev(t), seen, step: "s2" } as Event));
+        if (name === "done") expect(fresh).toMatch(/lands by its step|needs review by rev/);
+        else expect([fresh, state().tasks.get(t)?.state]).toEqual([undefined, name === "delete" ? undefined : "done"]);
+      });
+
+  test("the owner's own late cancel is refused too", async () => {
+    await on();
+    const t = await landing();
+    const cancel = { op: "task.update", task: t, state: "cancelled", note: "no", on: task(t).assigned!.seq } as const;
+    await endFirst(t);
+    expect(refusal(await raw("ann", { ...cancel, step: "s1" }))).toContain("is at step s2 “release” now, not at s1");
+    expect(refusal(await raw("ann", { ...cancel, step: "s2" }))).toBeUndefined();
+  });
+
+  test("a task that left landing since is refused, and one that isn't landing names no step", async () => {
+    await on();
+    const t = await landing();
+    await send("jon", { op: "task.update", task: t, state: "doing" });
+    const seen = seenNow(t);
+    const cancel = { op: "task.update", task: t, state: "cancelled", note: "no", seen } as const;
+    expect(refusal(await raw("jon", { ...cancel, step: "s1" }))).toBe(`T${t} was at step s1 and has no step open now: nothing changed, look at it again and decide`);
+    expect(refusal(await raw("jon", cancel))).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "done", cancelled: true });
+  });
+
+  test("with numbering off a step on the event changes nothing", async () => {
+    for (const { ev } of ENDINGS.filter((e) => e.name !== "done"))
+      for (const step of [{}, { step: "s1" }]) {
+        const t = await landing();
+        await endFirst(t);
+        expect(refusal(await raw("jon", { ...ev(t), ...step } as Event))).toBeUndefined();
+        expect(state().tasks.get(t)?.state).not.toBe("landing");
+      }
+  });
 });

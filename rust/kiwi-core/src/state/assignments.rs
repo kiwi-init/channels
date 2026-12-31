@@ -2,8 +2,10 @@ use serde_json::Value;
 
 use crate::js;
 use crate::state::fold::Ev;
+use crate::state::landing_steps::has_open_steps;
 use crate::state::tasks::{open_round, revised_out, task_id};
-use crate::state::types::{Assigned, PastAssignment, RoundResult, Task, TaskSnapshot};
+use crate::state::types::{Assigned, LandingStep, PastAssignment, RoundResult, Task, TaskSnapshot};
+use crate::steps::{current_step, step_text};
 use crate::task_place::TaskPlace;
 use crate::wire::TaskState;
 
@@ -83,9 +85,122 @@ fn outsider_may(task: &Task, ev: &Ev, from: &str) -> bool {
         && only(ev, &WAY_OUT_FIELDS)
 }
 
+pub fn decides(ev: &Ev) -> bool {
+    match ev.op() {
+        "task.delete" => true,
+        "task.landed" => !(ev.has("step") && ev.truthy("artifact")),
+        "task.update" => {
+            ev.has("verdict") || matches!(ev.str("state"), Some("landing" | "done" | "cancelled"))
+        }
+        _ => false,
+    }
+}
+
+fn decision_refusal(numbered: i64, task: &Task, ev: &Ev) -> Option<String> {
+    if !decides(ev) {
+        return None;
+    }
+    let open = open_round(task);
+    let at = ev.str("at").map(js::trim).filter(|a| !a.is_empty());
+    let same_round = ev.op() == "task.landed"
+        || match open {
+            Some(o) => ev.i64("round") == Some(o.n) && at == o.at.as_deref(),
+            None => !ev.has("round"),
+        };
+    if ev.i64("seen") == Some(seen_by(numbered, task)) && same_round {
+        return None;
+    }
+    let round = open.map_or_else(String::new, |o| {
+        let at =
+            o.at.as_deref()
+                .map_or_else(|| "at no commit".to_owned(), |a| format!("at {a}"));
+        format!(", with round {} open {at}", o.n)
+    });
+    Some(format!(
+        "{}{round}: nothing changed, look at it again and decide",
+        with_whom(numbered, task)
+    ))
+}
+
+pub fn landing_step(task: &Task) -> Option<&LandingStep> {
+    current_step(task.steps.as_deref()).filter(|_| task.state == TaskState::Landing)
+}
+
+pub fn ends(ev: &Ev) -> bool {
+    ev.op() == "task.delete"
+        || (ev.op() == "task.update" && matches!(ev.str("state"), Some("done" | "cancelled")))
+}
+
+fn step_refusal(task: &Task, ev: &Ev) -> Option<String> {
+    let open = landing_step(task);
+    let said = ev.str("step");
+    if !ends(ev) || said == open.map(|s| s.id.as_str()) {
+        return None;
+    }
+    let id = task_id(task.id);
+    let Some(open) = open else {
+        return Some(format!(
+            "{id} was at step {} and has no step open now: nothing changed, look at it again and decide",
+            said.unwrap_or_default()
+        ));
+    };
+    let now = format!("{id} is at step {} now", step_text(&open.id, &open.words));
+    Some(match said {
+        None => format!(
+            "{now}, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back"
+        ),
+        Some(said) => format!("{now}, not at {said}: nothing changed, look at it again and decide"),
+    })
+}
+
+pub fn first_approval(task: &Task, ev: &Ev) -> bool {
+    ev.op() == "task.update"
+        && ev.str("verdict") == Some("approved")
+        && open_round(task).is_none()
+        && has_open_steps(task)
+        && landing_step(task).is_none()
+}
+
+pub fn first_approval_refusal(
+    numbered: Option<i64>,
+    task: &Task,
+    ev: &Ev,
+    person: bool,
+    open_heads: impl FnOnce() -> Vec<String>,
+) -> Option<String> {
+    let switch = numbered.filter(|_| person && first_approval(task, ev))?;
+    let at = ev.str("at").map(js::trim).filter(|a| !a.is_empty());
+    let heads = open_heads();
+    match (at, heads.as_slice()) {
+        (Some(_), []) => None,
+        (Some(a), _) if heads.iter().any(|h| h == a) => None,
+        (_, [head]) => Some(format!(
+            "{}, with its pull request at {head}: nothing changed, look at it again and decide",
+            with_whom(switch, task)
+        )),
+        (_, [_, _, ..]) => Some(format!(
+            "{}, with open pull requests at {}: nothing changed, name the commit you approve",
+            with_whom(switch, task),
+            heads.join(" and ")
+        )),
+        (None, []) => Some(format!(
+            "{} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first",
+            task_id(task.id)
+        )),
+    }
+}
+
 pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender) -> Option<String> {
     let switch = numbered?;
-    if from.person || (ev.op() == "task.update" && ev.has("note") && only(ev, &[])) {
+    assignment_refusal(switch, task, ev, from).or_else(|| step_refusal(task, ev))
+}
+
+fn assignment_refusal(switch: i64, task: &Task, ev: &Ev, from: Sender) -> Option<String> {
+    let numbered = Some(switch);
+    if from.person {
+        return decision_refusal(switch, task, ev);
+    }
+    if ev.op() == "task.update" && ev.has("note") && only(ev, &[]) {
         return None;
     }
     if owner_of(task) == Some(from.name) {

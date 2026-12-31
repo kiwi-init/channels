@@ -106,7 +106,6 @@ fun ConversationScreen(
     var toLead by remember { mutableStateOf(true) }
     var replyTo by remember { mutableStateOf<MessageView?>(null) }
     var answering by remember { mutableStateOf<AskView?>(null) }
-    var sendingBack by remember { mutableStateOf<ReviewView?>(null) }
     var updates by rememberSaveable { mutableStateOf(false) }
     var composing by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -121,7 +120,6 @@ fun ConversationScreen(
         previous = spot
         replyTo = null
         answering = null
-        sendingBack = null
         toLead = !next.general
         spot = next
     }
@@ -183,20 +181,20 @@ fun ConversationScreen(
                             composing = composing,
                             reply = { m ->
                                 answering = null
-                                sendingBack = null
+                                model.sendingBack.remove(spot)
                                 replyTo = m
                                 type()
                             },
                             answer = { ask ->
                                 replyTo = null
-                                sendingBack = null
+                                model.sendingBack.remove(spot)
                                 answering = ask
                                 type()
                             },
                             sendBack = { review ->
                                 replyTo = null
                                 answering = null
-                                sendingBack = review
+                                model.startSendBack(spot, review)
                                 type()
                             },
                         )
@@ -213,11 +211,9 @@ fun ConversationScreen(
             spot = spot,
             replyTo = replyTo,
             answering = answering,
-            sendingBack = sendingBack,
             focus = focus,
             clearReply = { replyTo = null },
             clearAnswer = { answering = null },
-            clearSendBack = { sendingBack = null },
             modifier = Modifier.onFocusChanged { composing = it.hasFocus },
         )
     }

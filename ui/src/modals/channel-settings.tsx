@@ -28,8 +28,10 @@ import { Confirm } from "~/settings/controls"
 import { acts, card, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, type Acts } from "~/settings/sheet"
 import { useAppCan } from "~/live/app-can"
 import { isMuted } from "~/live/mute"
-import { copyText } from "~/kit/toasts"
+import { announce, copyText } from "~/kit/toasts"
+import { relayName } from "~/kit/host-of"
 import { HeldStrip, useHeld } from "~/kit/held"
+import { repoHold } from "~/v2/channel-holds"
 
 const TABS: readonly (readonly [ChannelTab, Key])[] = [
   ["general", "modals.channel.settings.tab.general"],
@@ -85,10 +87,8 @@ export function ChannelSettings({ channel, tab: first, end, onClose }: { channel
         channel={channel}
         open={ending}
         onClose={() => setEnding(false)}
-        onDone={() => {
+        onEnded={() => {
           setEnding(false)
-          if (own) app.actions.closeChannel(channel.code)
-          else app.actions.leaveChannel(channel.code)
           const next = app.channels.find((c) => c.code !== channel.code && c.state === "member")
           if (next) go({ to: "channel", code: next.code })
           else onClose()
@@ -293,7 +293,7 @@ function Rooms({ channel }: { channel: Channel }) {
     }
     return join([
       people.map((person, i) => `- [${picked.includes(person.name) ? "x" : " "}] ${code(`cs:face:${i}`)} ${a.act(shown(person), () => flipOne(person.name))}`).join("\n"),
-      fine(say(out ? "modals.channel.settings.room.take.out" : "modals.channel.settings.room.add")),
+      fine(say(out ? "modals.channel.settings.room.out" : "modals.channel.settings.room.add")),
       `${a.act(t("modals.channel.settings.cancel"), () => !saving && setPicking(null))} ${main(a.act(t("modals.channel.settings.save"), () => void save()))}`,
     ])
   }
@@ -362,7 +362,11 @@ export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boo
   const [offers, setOffers] = useState<Failure | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [prefixing, setPrefixing] = useState(false)
-  const leaving = useHeld<string>(`repo:${channel.code}`, (repo) => app.actions.removeRepo(channel.code, repo))
+  const leaving = useHeld(repoHold(channel.code), (repo) => app.actions.removeRepo(channel.code, repo))
+  const removeSoon = (repo: string) => {
+    leaving.flush()
+    leaving.hold(repo, t("modals.channel.settings.repo.removed", { repo }))
+  }
   useEffect(() => {
     if (!sets) return
     let live = true
@@ -401,7 +405,7 @@ export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boo
           hint: link(`github.com/${r}`, `https://github.com/${r}`),
           line:
             sets && leaving.value !== r
-              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? leaving.hold(r, t("modals.channel.settings.repo.removed", { repo: r })) : setRemoving(r)), {
+              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? removeSoon(r) : setRemoving(r)), {
                   label: t("modals.channel.settings.repo.remove", { repo: r }),
                 })
               : "",
@@ -530,7 +534,7 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet?: Re
 function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
-  const cleared = useHeld<string>(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))
+  const cleared = useHeld(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))
   const p = page()
   const { a } = p
   // A memory note shows by its topic, the name kiwi note and kiwi memory know it by.
@@ -569,12 +573,53 @@ function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) 
   return <ChannelSheet md={md} p={p} field={fields} calm />
 }
 
-export function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
+export function End({ channel, open, aside, onClose, onEnded }: { channel: Channel; open: boolean; aside?: boolean; onClose: () => void; onEnded: (how: "done" | "aside") => void }) {
+  const { app } = useApp()
+  const own = channel.youOwn
   const [typed, setTyped] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [relay, setRelay] = useState<"there" | "away" | null>(null)
+  const keeps = !!aside && !!app.aside
+  const away = keeps && (relay ? relay === "away" : channel.connection !== "live")
   const close = () => {
     setTyped("")
+    setRelay(null)
     onClose()
   }
+  const during = async (act: () => Promise<void>) => {
+    setBusy(true)
+    await act()
+    setBusy(false)
+  }
+  const end = () =>
+    during(async () => {
+      const how = await (own ? app.actions.closeChannel(channel.code) : app.actions.leaveChannel(channel.code))
+      if (how === "done") return onEnded("done")
+      if (how === "away" && keeps) return setRelay("away")
+      if (how === "away") announce(t("modals.channel.settings.away.title", { title: channel.title }), "error")
+      close()
+    })
+  const putAside = () =>
+    during(async () => {
+      const how = await app.actions.setAside(channel.code)
+      if (how === "aside") return onEnded("aside")
+      if (how === "failed") return close()
+      announce(t("modals.channel.settings.away.there"))
+      setRelay("there")
+    })
+  if (away)
+    return (
+      <Confirm
+        open={open}
+        title={t("modals.channel.settings.away.title", { title: channel.title })}
+        sub={t(own ? "modals.channel.settings.away.sub" : "modals.channel.settings.away.leave.sub", { relay: relayName(app.account?.relay) })}
+        action={t("modals.channel.settings.away.aside")}
+        calm
+        ready={!busy}
+        onClose={close}
+        onConfirm={() => void putAside()}
+      />
+    )
   if (!channel.youOwn)
     return (
       <Confirm
@@ -582,8 +627,9 @@ export function End({ channel, open, onClose, onDone }: { channel: Channel; open
         title={t("modals.channel.settings.leave.title", { title: channel.title })}
         sub={t("modals.channel.settings.leave.sub")}
         action={t("modals.channel.settings.leave")}
+        ready={!busy}
         onClose={close}
-        onConfirm={onDone}
+        onConfirm={() => void end()}
       />
     )
   return (
@@ -592,9 +638,9 @@ export function End({ channel, open, onClose, onDone }: { channel: Channel; open
       title={t("modals.channel.settings.delete.title", { title: channel.title })}
       sub={t("modals.channel.settings.delete.sub")}
       action={t("modals.channel.settings.delete.channel")}
-      ready={typed.trim().toLowerCase() === channel.title.trim().toLowerCase()}
+      ready={!busy && typed.trim().toLowerCase() === channel.title.trim().toLowerCase()}
       onClose={close}
-      onConfirm={onDone}
+      onConfirm={() => void end()}
     >
       <Field label={t("modals.channel.settings.delete.type", { title: channel.title })}>
         <input ref={autofocus} className="input is-mono" placeholder={channel.title} value={typed} onChange={(e) => setTyped(e.target.value)} />

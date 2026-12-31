@@ -4,8 +4,11 @@ import type { Serves } from "../calls.ts";
 import { daemonDoing, daemonSession, daemonState, type HelloResult } from "../daemon-client.ts";
 import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
+import { oldPrivateArgs, readOldPrivate, readOldPrivateGone } from "../old-private.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
+import { asker, otherMachine } from "./machines.ts";
+import { doingOnLine, sessionOnLine } from "../machine-line.ts";
 import { leadReach, leadSend, leadTurns, leadWithdraw } from "../lead-turns.ts";
 import { sessionAsk } from "@kiwi/core/agent-session.ts";
 import { turnAsk, turnSend, type TurnAsk } from "@kiwi/core/lead-turns.ts";
@@ -15,6 +18,7 @@ import { launcherArgs, onlyArgs, readLauncherSet, readUpChoices, readUpOutcomes,
 const BRING_BACK_MS = 10 * 60_000;
 const PLAN_MS = 60_000;
 const REPORTS_MS = 15_000;
+const COMPACT_MS = 120_000;
 const START_MS = 60_000;
 const STOP_MS = 30_000;
 
@@ -40,6 +44,8 @@ export function daemonCalls(
   | "daemonAdopt"
   | "installCli"
   | "doctor"
+  | "oldPrivate"
+  | "deleteOldPrivate"
   | "bringBack"
   | "upPlan"
   | "upChoices"
@@ -75,6 +81,12 @@ export function daemonCalls(
     daemonAdopt: () => adoptDaemon((m) => devices.addComputer({ ...m, os: osName() })),
     installCli: () => installCli(),
     doctor: async () => readDoctorFindings((await runKiwi(["doctor", "--json"])).stdout),
+    oldPrivate: async () => readOldPrivate((await runKiwi(["doctor", "--old-private", "--json"])).stdout),
+    deleteOldPrivate: async (mark) => {
+      const argv = oldPrivateArgs(mark);
+      if (!argv) throw new Error("look at the old private messages before deleting them");
+      return readOldPrivateGone((await runKiwi(argv, COMPACT_MS)).stdout);
+    },
     bringBack: async () => readUpOutcomes((await runKiwi(["up", "--json"], BRING_BACK_MS)).stdout),
     upPlan: async () => readUpOutcomes((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),
     upChoices: async () => readUpChoices((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),
@@ -122,11 +134,23 @@ export function daemonCalls(
     agentSession: async (given) => {
       const ask = sessionAsk(given);
       if (!ask) throw new Error("a session needs its project and agent");
-      return daemonSession(ask);
+      const { on, ...here } = ask;
+      const there = otherMachine(on);
+      return there ? sessionOnLine(asker(), there, here) : daemonSession(here);
     },
-    agentsDoing: async (room) => {
+    agentsDoing: async (room, on) => {
       if (typeof room !== "string" || !room) throw new Error("name the project");
-      return daemonDoing(room);
+      const others = [...new Set(Array.isArray(on) ? on : [])].flatMap((pk) => otherMachine(pk) ?? []);
+      if (!others.length) return daemonDoing(room);
+      const [here, ...there] = await Promise.all([
+        daemonDoing(room).catch(() => {
+          // No daemon here: the other computers still say what theirs do.
+          return [];
+        }),
+        ...others.map((m) => doingOnLine(asker(), m, room)),
+      ]);
+      const known = new Set(here.map((d) => d.agent));
+      return [...here, ...there.flat().filter((d) => !known.has(d.agent))];
     },
     leadReach: async (given) => leadReach(whoIn(given)),
     leadSend: async (given) => {

@@ -1,10 +1,23 @@
 import type { Frozen } from "./types.ts";
-import { inlineText } from "../membership.ts";
+import { inlineText } from "../names.ts";
 import { GENERAL_ROOM, MAX_ROOM_NAME, type Message } from "../protocol.ts";
+import { sentHere } from "../room-rules.ts";
 import { specTitleOf } from "./specs.ts";
 import type { ChannelState, Room, Spec } from "./types.ts";
 
 export const roomOfMessage = (state: Pick<ChannelState, "roomOf">, m: Pick<Message, "seq" | "room">): string => state.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM;
+
+export const messageSentTo = (state: Pick<ChannelState, "roomOf" | "rooms" | "members">, m: Pick<Message, "seq" | "room">, name: string): boolean => sentHere(state, roomOfMessage(state, m), name);
+
+export function openToAll(state: Pick<ChannelState, "rooms">, id: string): boolean {
+  const room = state.rooms.get(id);
+  return id === GENERAL_ROOM || (room !== undefined && room.members === undefined);
+}
+
+export const OUTSIDE_ROOM = "from a room you are not in";
+
+export const unlessOutside = (state: Parameters<typeof messageSentTo>[0], messages: readonly Pick<Message, "seq" | "room">[], me: string, text: string): string =>
+  messages.every((m) => messageSentTo(state, m, me)) ? text : OUTSIDE_ROOM;
 
 export function roomName(name: unknown): string {
   return inlineText(name, MAX_ROOM_NAME);

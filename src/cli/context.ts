@@ -2,7 +2,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { OfflineReads } from "@kiwi/core/client.ts";
 import { openSession, type Agent } from "../agent.ts";
-import { DEFAULT_RELAY, Keystore, type ChannelConfig } from "../config.ts";
+import { DEFAULT_RELAY, Keystore, type ChannelConfig, type SeatKey } from "../config.ts";
 import { claimTook, here, hereAs, notePlainPlace, ownsSeat, seatsNear, type Here } from "../seats.ts";
 import { truePlace } from "../tmux-pane.ts";
 import { ensureDaemon, reportRead } from "../daemon.ts";
@@ -11,7 +11,7 @@ import { heardFrom } from "../hooks/delivered.ts";
 import { tookText } from "../hooks/taken.ts";
 import { heldAway, heldText, seatHeldAway } from "../hold.ts";
 import { BadName } from "@kiwi/core/refusals.ts";
-import { NAME_RE } from "@kiwi/core/membership.ts";
+import { NAME_RE } from "@kiwi/core/names.ts";
 import { args, opt } from "./args.ts";
 
 export class Quit extends Data.TaggedError("Quit")<{ readonly message: string; readonly code: number }> {}
@@ -28,7 +28,7 @@ export function relayUrl(): string {
   return (opt.relay ?? process.env.KIWI_RELAY ?? DEFAULT_RELAY).replace(/\/+$/, "");
 }
 
-export const acting: { alias?: string; name?: string } = {};
+export const acting: { alias?: string; name?: string; seat?: SeatKey } = {};
 
 function reportSeatTook(): void {
   const text = tookText(claimTook(here().session));
@@ -156,7 +156,9 @@ export const session = Effect.fn("kiwi.session")(function* (code?: string, use: 
   }
   notePlainPlace(alias, acting.name, declaredHere());
   yield* keepDaemon;
-  return yield* openSession(alias, cfg, acting.name);
+  const opened = yield* openSession(alias, cfg, acting.name);
+  acting.seat = { roomId: cfg.roomId, pk: opened.identity.pk };
+  return opened;
 });
 
 export const readSession = (code?: string) => session(code, "reads");

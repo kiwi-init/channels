@@ -1,5 +1,5 @@
 import type { Frozen } from "./types.ts";
-import { type Landing, type OldTaskState, type TaskState, type Verdict } from "../protocol.ts";
+import type { Landing, OldTaskState, TaskState, Verdict } from "../protocol.ts";
 import type { CheckAsk, CheckPhase } from "../checks.ts";
 import type { CheckState } from "./checks.ts";
 import type { StepMark } from "./landing-steps.ts";
@@ -81,6 +81,15 @@ function landerAfter(task: Frozen<Task>, ev: LandingChange): string | undefined 
   const lander = ev.lander === undefined ? task.lander : ev.lander || undefined;
   const owner = ev.owner === undefined ? task.owner : ev.owner || undefined;
   return lander ?? owner;
+}
+
+const LINKS_MAX = 50;
+
+export function linkRefusal(task: Frozen<Task>, link: number, next: number, from: { person: boolean; lead: boolean }): string | null {
+  const id = taskId(task.id);
+  if (!from.person && !from.lead) return `only a person or the lead links a message to ${id}: ask the lead to link #${link}`;
+  if (link >= next) return `there is no message #${link} yet`;
+  return (task.links?.length ?? 0) >= LINKS_MAX && !task.links?.includes(link) ? `${id} has ${LINKS_MAX} linked messages, the most it takes` : null;
 }
 
 export function landingRefusal(task: Frozen<Task>, ev: LandingChange, from: { person: boolean; lead: boolean }): string | null {

@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/shell-view"
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
@@ -23,11 +25,12 @@ import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { showMenu } from "~/kit/menu-open"
 import { ago, useElapsedNow, useNow } from "~/kit/time"
-import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
+import { sameWhere, useAct, useApp, useGo, useNav, useGoToType } from "~/nav"
 import { seatRoot, shown } from "~/names"
 import { GENERAL, setStartCard } from "~/v2/first-ask"
 import { agentGo } from "~/v2/lead-place"
 import { wantsLead } from "~/v2/parts"
+import { PlaceTray } from "~/v2/remote-place"
 import { t } from "~/i18n/i18n"
 
 export type RoleName = (typeof ROLE_NAMES)[number]
@@ -121,6 +124,7 @@ function AgentRow({
   onUndo?: () => void
 }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
   const state = stateIn(channel, person)
@@ -147,7 +151,7 @@ function AgentRow({
         aria-description={facts.join(", ") || undefined}
         {...peek.on}
         aria-current={current ? "page" : undefined}
-        onClick={() => go(target)}
+        onClick={() => goToType(channel.code, target)}
         onContextMenu={(e) =>
           showMenu(e, shown(person), (x) => [
             unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, { kind: "dm", with: seatRoot(channel, person.name) }) }] : [],
@@ -320,6 +324,7 @@ function SpawnTray({
           </button>
         )
       })}
+      {canSpawn && <PlaceTray code={channel.code} />}
       <button type="button" className="v2-spawn-chip is-quiet" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "add-agent" } }))}>
         {t("v2.spawn.more")}
       </button>

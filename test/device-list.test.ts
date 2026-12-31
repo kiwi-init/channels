@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { certUntil, currentDevice, dueForRenewal, newestLists, nextLink, readDeviceList, rootLink, runnerHosts, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
-import { isQuiet, wellFormedEvent } from "@kiwi/core/protocol.ts";
+import { isQuiet } from "@kiwi/core/protocol.ts";
+import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 
 const T0 = Date.UTC(2026, 9, 28);
 const ids: Record<string, Identity> = {};

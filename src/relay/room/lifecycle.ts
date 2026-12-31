@@ -1,6 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/crypto.ts";
+import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/join-code.ts";
 import { verify } from "@kiwi/core/identity.ts";
 import { EVENT_OPS_VERSION, opsVersion } from "@kiwi/core/protocol.ts";
 import { BadRequest, Conflict, TooLarge, TooMany, Unauthorized, type ChannelGone } from "../failures.ts";

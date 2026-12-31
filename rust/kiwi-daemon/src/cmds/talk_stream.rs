@@ -298,15 +298,13 @@ pub(crate) async fn hand(
     for m in u.messages.iter().filter(|_| !failed) {
         match hook {
             None => {
-                let trust = u.state.trust.get(&m.seq).copied();
-                let line = kiwi_core::format::delivered_message(
-                    m,
-                    "channels",
-                    trust,
-                    Some(&u.state),
-                    Some(&me),
-                );
-                f.line(&line);
+                let to = kiwi_core::request::Reader {
+                    state: &u.state,
+                    me: &me,
+                    now: now_ms(),
+                    mc: "channels",
+                };
+                f.line(&kiwi_core::request::handed_message(m, &u.linked, &to, None));
             }
             Some(h) => {
                 if !h.post(f, alias, m, &u.state).await {

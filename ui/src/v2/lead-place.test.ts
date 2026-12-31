@@ -4,7 +4,8 @@ import { shows, unreadIn } from "~/chat/conversation"
 import type { Channel, Message, Person, Where } from "~/model"
 import { navigate, sameWhere, startNav } from "~/nav"
 import { personGo } from "~/person-go"
-import { agentAlso, agentAt, agentGo, chatOf, leadDirect, LEAD_CHAT, placeIn, placesIn } from "~/v2/lead-place"
+import { agentAlso, agentAt, agentGo, chatOf, placesIn } from "~/v2/lead-place"
+import { LEAD_CHAT, leadDirect, placeIn } from "~/v2/one-place"
 
 const person = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "agent", owner: false, you: false, presence: "online", lastSeen: 0, joined: 0, messages: 0, ...more })
 const people = [person("jow", { kind: "human", you: true }), person("maya", { kind: "human" }), person("atlas"), person("win")]

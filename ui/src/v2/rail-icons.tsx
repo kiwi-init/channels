@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/shell-view"
 import "~/styles/v2-rail-icons.css"
 
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react"
@@ -13,7 +15,7 @@ import { showMenu } from "~/kit/menu-open"
 import { useElapsedNow } from "~/kit/time"
 import { useDoingNow } from "~/live/doing-now"
 import type { Channel, Person } from "~/model"
-import { sameWhere, useAct, useGo, useNav } from "~/nav"
+import { sameWhere, useAct, useGo, useNav, useGoToType } from "~/nav"
 import { seatRoot, shown } from "~/names"
 import { openAsks } from "~/needs/open"
 import { personGo } from "~/person-go"
@@ -148,6 +150,7 @@ const AGE_TICK_MS = 30_000
 
 function AgentIcon({ channel, person, doing }: { channel: Channel; person: Person; doing?: AgentDoing | undefined }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
   const state = stateIn(channel, person)
@@ -167,7 +170,7 @@ function AgentIcon({ channel, person, doing }: { channel: Channel; person: Perso
       current={!!where && nav.tab === "chat" && sameWhere(nav.where, where)}
       count={unread}
       mark={at.trouble ? "trouble" : off ? "off" : at.busy ? "working" : undefined}
-      onClick={() => go(target)}
+      onClick={() => goToType(channel.code, target)}
       onContextMenu={(e) =>
         showMenu(e, shown(person), (x) => [unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, direct) }] : [], x.personItems({ channel, go }, person)])
       }
@@ -179,6 +182,7 @@ function AgentIcon({ channel, person, doing }: { channel: Channel; person: Perso
 
 function PersonIcon({ channel, person }: { channel: Channel; person: Person }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
   const target = personGo(channel, person.name)
@@ -190,7 +194,7 @@ function PersonIcon({ channel, person }: { channel: Channel; person: Person }) {
       line={said(person.you ? t("shell.sidebar.you") : presenceWord(person), unreadLine(unread))}
       current={!!where && nav.tab === "chat" && sameWhere(nav.where, where)}
       count={unread}
-      onClick={() => go(target)}
+      onClick={() => goToType(channel.code, target)}
       onContextMenu={(e) =>
         showMenu(e, shown(person), (x) => [
           unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],

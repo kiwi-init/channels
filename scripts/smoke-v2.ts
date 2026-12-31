@@ -1,13 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { newChannel, ownName, writeBlock } from "./perf-ui.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
+import { agentCli, handLead, inviteCode, letIn, ownName } from "./drive-app.ts";
+import { newChannel, writeBlock } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
-import { runCall } from "./smoke-calls.ts";
-import { isolatedHarnessEnv } from "./harness-env.ts";
 
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
@@ -19,29 +19,16 @@ const FROM_AGENT = "an agent before it led";
 const OTHER = "helper";
 const FROM_OTHER = "another agent answering it";
 const AFTER = "still answering here";
-const ROOT = resolve(import.meta.dir, "..");
 const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
-for (const opener of ["open", "xdg-open"]) {
-  writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(cli, "bin", opener), 0o755);
-}
-const cliEnv = {
-  KIWI_MODEL: "claude-sonnet-5-5",
-  ...isolatedHarnessEnv(process.env, join(cli, "harness")),
-  KIWI_HOME: join(cli, "home"),
-  CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
-  PATH: `${join(cli, "bin")}:${process.env.PATH}`,
-};
-const kiwi = (args: string[], limitMs = 30_000): Promise<string> => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env: cliEnv, limitMs, name: `kiwi ${args.join(" ")}` });
-const { relay, port } = await startLocalRelay(data, DIST);
+const kiwi = agentCli(data);
+let { relay, port } = await startLocalRelay(data, DIST);
 const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
 let at = "start";
+let relayDown = false;
 const step = (line: string) => console.log(`ok  ${line}`);
 
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }).catch((e: unknown) => {
@@ -52,39 +39,10 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 await pageErrors(page, (e) => errors.push(`${at}: ${e}`));
 page.on("console", (m) => {
+  if (relayDown && m.text().includes("ERR_CONNECTION_")) return;
   if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(`${at}: console: ${m.text()}`);
 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
-
-async function letIn(channel: string, agent = AGENT): Promise<void> {
-  await page.getByRole("button", { name: "Channel settings" }).click();
-  await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
-  const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
-  await link.waitFor({ timeout: 15000 });
-  const code = (await link.innerText()).trim().replace(/^.*#/, "");
-  await page.keyboard.press("Escape");
-  const joining = kiwi(["join", code, channel, "--relay", BASE, "--as", agent], 90_000);
-  await page
-    .getByRole("button", { name: /^Needs you/ })
-    .first()
-    .click({ timeout: 30000 });
-  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 30000 });
-  await joining;
-}
-
-async function handLead(): Promise<void> {
-  await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15000 });
-  await page
-    .getByRole("button", { name: new RegExp(`^${AGENT}\\b`) })
-    .first()
-    .click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View profile" }).click();
-  const profile = page.getByRole("dialog").filter({ has: page.getByRole("switch", { name: "Standby lead" }) });
-  await profile.getByRole("switch", { name: "Standby lead" }).click();
-  await profile.getByRole("button", { name: "Hand the lead" }).click({ timeout: 15000 });
-  await profile.getByRole("button", { name: "Hand the lead" }).waitFor({ state: "detached", timeout: 15000 });
-  await page.keyboard.press("Escape");
-}
 
 try {
   at = "first run opens the v2 look, with nothing yet";
@@ -139,7 +97,7 @@ try {
   await settings.getByRole("button", { name: "New note" }).click();
   await settings.getByRole("textbox", { name: "Topic" }).fill(NOTE.topic);
   await settings.getByRole("textbox", { name: "Note", exact: true }).fill(NOTE.text);
-  await settings.getByRole("button", { name: "Save" }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
   const saved = settings.getByRole("textbox", { name: `Edit ${NOTE.topic}` });
   await saved.waitFor({ timeout: 15000 });
   await page.reload();
@@ -173,10 +131,11 @@ try {
   await sidebar.getByRole("button", { name: new RegExp(`^${RENAMED}`) }).waitFor({ timeout: 5000 });
   step(at);
 
-  at = "no rooms in the side panel or in Channel settings";
+  at = "Channel settings has a Rooms page with the channel's rooms, and the side panel lists none";
   await page.getByRole("button", { name: "Channel settings" }).click();
-  await sheet.getByRole("button", { name: "Tasks", exact: true }).waitFor({ timeout: 5000 });
-  if (await sheet.getByRole("button", { name: "Rooms" }).count()) throw new Error("Channel settings still has a Rooms tab");
+  await sheet.getByRole("button", { name: "Rooms", exact: true }).click();
+  await sheet.getByRole("heading", { name: "Rooms", exact: true }).waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "Open #general", exact: true }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached", timeout: 5000 });
   const rail = page.getByRole("complementary", { name: "Threads and agents" });
@@ -184,10 +143,10 @@ try {
   step(at);
 
   at = "an agent joins, writes to the owner, and is handed the lead";
-  await letIn(NAME);
+  await letIn(page, kiwi, NAME, AGENT);
   const direct = "a direct word before the lead";
   await kiwi(["-c", NAME, "--as", AGENT, "send", "--to", `@${owner}`, direct]);
-  await handLead();
+  await handLead(page, AGENT);
   step(at);
 
   at = "the orchestrator's row opens its chat, named after it, with your direct messages in it";
@@ -244,9 +203,9 @@ try {
   await page.locator(".v2").waitFor({ timeout: 15000 });
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
   await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
-  await letIn(OLD);
+  await letIn(page, kiwi, OLD, AGENT);
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await letIn(OLD, OTHER);
+  await letIn(page, kiwi, OLD, OTHER);
   await kiwi(["-c", OLD, "--as", AGENT, "send", FROM_AGENT]);
   await kiwi(["-c", OLD, "--as", OTHER, "send", FROM_OTHER]);
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
@@ -299,7 +258,7 @@ try {
 
   at = "once a channel has an orchestrator, what it said before stays in its chat and another agent's messages are in that agent's chat";
   await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
-  await handLead();
+  await handLead(page, AGENT);
   await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
   if (await page.locator(".msg", { hasText: FROM_OTHER }).count()) throw new Error("another agent's message is still in the orchestrator's chat");
@@ -315,6 +274,122 @@ try {
   at = "Home lists the channel";
   await page.locator(".v2-side-head").click();
   await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 5000 });
+  step(at);
+
+  at = "with its relay gone the owner's channel can't be deleted, only set aside, and it comes back with its key";
+  await page.locator(".v2-index-row", { hasText: RENAMED }).click();
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await settings.getByRole("button", { name: "General" }).click();
+  await settings.getByRole("button", { name: /^Delete channel/ }).click();
+  await page.getByLabel(`Type ${RENAMED} to confirm`).fill(RENAMED);
+  const stopped = new Promise((ok) => relay.once("exit", ok));
+  relayDown = true;
+  relay.kill("SIGKILL");
+  await stopped;
+  await page.locator("dialog[open]").last().getByRole("button", { name: "Delete channel" }).click();
+  await page.getByRole("button", { name: "Set aside" }).click({ timeout: 30000 });
+  const listed = sidebar.getByRole("button", { name: RENAMED, exact: true });
+  await listed.waitFor({ state: "detached", timeout: 15000 });
+  if (await page.getByText(`Deleted ${RENAMED}`).count()) throw new Error("it says the channel was deleted, but the relay never confirmed it");
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await page.locator(".v2-side-head").click();
+  await page.getByRole("button", { name: `Bring back ${RENAMED}` }).click({ timeout: 5000 });
+  await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 15000 });
+  await listed.waitFor({ timeout: 5000 });
+  step(at);
+
+  at = "when the answer to a creation got lost, the form offers to finish that channel, and another one can still be made";
+  const roomIn = (url: string): string => new URL(url).pathname.split("/").at(-2) ?? "";
+  const isCreate = (url: URL): boolean => url.pathname.endsWith("/create");
+  const finishThat = form.getByRole("button", { name: "Finish that one" });
+  const openRoom = async (name: string): Promise<string> => {
+    await form.waitFor({ state: "detached", timeout: 15000 });
+    await page.locator(".v2-bar-title", { hasText: name }).waitFor({ timeout: 15000 });
+    return decodeJoinCode(await inviteCode(page)).roomId;
+  };
+  const losesAnswer = async (name: string): Promise<string> => {
+    await sidebar.getByRole("button", { name: "New channel" }).click();
+    await form.getByRole("textbox").first().fill(name);
+    await form.getByPlaceholder(/code/).fill(data);
+    let room = "";
+    await page.route(
+      isCreate,
+      async (route) => {
+        room = roomIn(route.request().url());
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await form.getByRole("button", { name: "Create channel" }).click();
+    await finishThat.waitFor({ timeout: 15000 });
+    return room;
+  };
+  const LOST = "lost-answer";
+  const lostRoom = await losesAnswer(LOST);
+  await finishThat.click();
+  if ((await openRoom(LOST)) !== lostRoom) throw new Error("finishing opened another channel than the unfinished one");
+  if ((await sidebar.getByRole("button", { name: LOST, exact: true }).count()) !== 1) throw new Error("finishing the channel left two with its name");
+  const TWICE = "made-twice";
+  const firstRoom = await losesAnswer(TWICE);
+  const asking = page.waitForRequest((r) => isCreate(new URL(r.url())));
+  await form.getByRole("button", { name: "Create another" }).click();
+  const otherRoom = roomIn((await asking).url());
+  const opened = await openRoom(TWICE);
+  if (opened !== otherRoom || opened === firstRoom) throw new Error("Create another opened the unfinished channel, not the new one");
+  step(at);
+
+  at = "a channel that gets finished after its check failed never opens by typing, only with Open it";
+  const LATE = "late-answer";
+  const lateRoom = await losesAnswer(LATE);
+  const ofLate = (url: URL): boolean => url.pathname.includes(lateRoom);
+  await page.route(ofLate, (route) => route.abort());
+  await finishThat.click();
+  await form.getByText("still hasn't answered").waitFor({ timeout: 15000 });
+  await form.getByRole("textbox").first().fill("something else");
+  await page.unroute(ofLate);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.locator(".v2-side").getByText(LATE, { exact: true }).waitFor({ timeout: 40000 });
+  await form.getByRole("textbox").first().fill(LATE);
+  const openIt = form.getByRole("button", { name: "Open it" });
+  await openIt.waitFor({ timeout: 5000 });
+  if (await page.locator(".v2-bar-title", { hasText: LATE }).count()) throw new Error("typing the name opened the channel");
+  await openIt.click();
+  if ((await openRoom(LATE)) !== lateRoom) throw new Error("Open it opened another channel");
+  step(at);
+
+  at = "a channel whose creation never reached the relay keeps its key until its owner says twice to delete it";
+  const HALF = "half-made";
+  await sidebar.getByRole("button", { name: "New channel" }).click();
+  await form.getByRole("textbox").first().fill(HALF);
+  await form.getByPlaceholder(/code/).fill(data);
+  const gone = new Promise((ok) => relay.once("exit", ok));
+  relay.kill("SIGKILL");
+  await gone;
+  await form.getByRole("button", { name: "Create channel" }).click();
+  await form.locator(".v2-new-failed").waitFor({ timeout: 15000 });
+  await form.getByRole("button", { name: "Finish that one" }).click();
+  await form.getByText("still hasn't answered").waitFor({ timeout: 15000 });
+  await form.getByRole("button", { name: "Create another" }).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await page.locator(".v2-side-head").click();
+  const again = page.getByRole("button", { name: `Try again to finish ${HALF}` });
+  await again.waitFor({ timeout: 15000 });
+  if (await page.getByRole("button", { name: `Delete key of ${HALF}` }).count()) throw new Error("a key can be deleted before the relay has answered");
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await again.click();
+  const drop = page.getByRole("button", { name: `Delete key of ${HALF}` });
+  await drop.click({ timeout: 15000 });
+  const sure = page.getByRole("dialog", { name: `Delete the key of ${HALF}?` });
+  await sure.getByRole("button", { name: "Cancel" }).click();
+  await sure.waitFor({ state: "detached", timeout: 5000 });
+  await drop.click();
+  await sure.getByRole("button", { name: "Delete key" }).click();
+  await drop.waitFor({ state: "detached", timeout: 5000 });
+  await page.reload();
+  await page.locator(".v2-side-head").click();
+  await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 15000 });
+  if (await drop.count()) throw new Error("the deleted key came back after a reload");
   step(at);
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);

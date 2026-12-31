@@ -1,6 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { currentStep, stepText } from "./steps.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import type { Task } from "./state/types.ts";
 import { prChecks, prKey, rulesOf, type ChannelState, type GithubPr, type GithubState } from "./state.ts";
 
@@ -75,6 +75,13 @@ export function prOfTask(github: Frozen<GithubState>, prefix: string | null, t: 
   let best: Frozen<GithubPr> | undefined;
   for (const p of github.prs.values()) if (branchLinks(p, prefix, t) && betterPr(p, best)) best = p;
   return best ?? proofPr(github, t);
+}
+
+export function openHeads(github: Frozen<GithubState>, prefix: string | null, t: Frozen<Pick<Task, "id" | "createdAt" | "proof">>): string[] {
+  const headsOf = (prs: (Frozen<GithubPr> | undefined)[]): string[] => [...new Set(prs.flatMap((p) => (p?.state === "open" && p.sha ? [p.sha] : [])))].sort();
+  const byBranch = headsOf([...github.prs.values()].filter((p) => branchLinks(p, prefix, t)));
+  if (byBranch.length) return byBranch;
+  return headsOf((t.proof ?? []).flatMap((p) => prLinks(p.url).map((l) => github.prs.get(prKey(l.repo, l.number)))));
 }
 
 function taskPrIndex(state: ChannelState): Map<number, TaskPr> {

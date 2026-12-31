@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import { admitOwn } from "@kiwi/core/client/delegate.ts";
 import { generateIdentity, signText, sign, type Identity } from "@kiwi/core/identity.ts";
 import { inviteStatement, mintInvite, peekInvite, type InviteFor, type InviteRefusal } from "@kiwi/core/invite.ts";

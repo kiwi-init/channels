@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "@kiwi/core/client.ts";
-import { fromB64url, MAX_UNPACKED, newChannelKey, newRoomId, open, b64url } from "@kiwi/core/crypto.ts";
-import { type Event } from "@kiwi/core/protocol.ts";
+import { MAX_UNPACKED, newChannelKey, newRoomId, open } from "@kiwi/core/crypto.ts";
+import { fromB64url, b64url } from "@kiwi/core/bytes.ts";
+import type { Event } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 

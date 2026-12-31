@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as Layer from "effect/Layer";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import type { Envelope } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";

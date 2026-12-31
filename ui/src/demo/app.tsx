@@ -6,7 +6,9 @@ import { useDemo } from "~/demo/provider"
 import { pressCopyOnceReady, refuseCopies } from "~/demo/copy-refused"
 import { DEMO_FROZEN, SHOTS } from "~/demo/shots"
 import { keepColumn } from "~/v2/column"
+import { runCommand } from "~/kit/commands"
 import { SceneFrozen } from "~/meadow/settle"
+import { seedStash } from "~/demo/stash-lines"
 import { seedThreadDoc } from "~/demo/thread-doc"
 import { docThread } from "@kiwi/core/doc/threads.ts"
 import type { Prefs } from "~/model"
@@ -17,6 +19,7 @@ import { openFromNote } from "~/live/open-message"
 import { parseHash } from "@kiwi/channel/hash.ts"
 import { uiBooted } from "@kiwi/app/ui-boot.ts"
 
+seedStash()
 const params = new URLSearchParams(location.search)
 const shot = SHOTS[params.get("shot") ?? ""] ?? SHOTS.channel
 const theme = params.get("theme")
@@ -48,6 +51,18 @@ export function DemoApp() {
   useEffect(uiBooted, [])
   useEffect(() => (shot?.copyRefused ? pressCopyOnceReady() : undefined), [])
   useKeepPlace(nav)
+  useEffect(() => {
+    const closeCommand = () => runCommand("close-pane")
+    window.addEventListener("demo:close-command", closeCommand)
+    return () => window.removeEventListener("demo:close-command", closeCommand)
+  }, [])
+  useEffect(() => {
+    const link = (e: Event) => {
+      if (e instanceof CustomEvent && typeof e.detail === "string") go({ to: "invite", code: e.detail })
+    }
+    window.addEventListener("demo:invite-link", link)
+    return () => window.removeEventListener("demo:invite-link", link)
+  }, [go])
   useEffect(() => {
     const fromHash = () => {
       const { hash, seq } = hashTarget(location.hash)

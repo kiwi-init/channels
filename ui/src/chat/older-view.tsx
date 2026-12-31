@@ -16,13 +16,16 @@ import { wrote } from "~/words"
 
 const asMessage = (o: OlderHit): Message => ({ seq: o.seq, from: o.from, at: o.at, text: wrote(o.text), where: o.where })
 
+const SETTLE_MS = 1000
+const SETTLE_AT_MOST_MS = 3000
+
 export function OlderView({ channel, older, places, onBack }: { channel: Channel; older: Older; places?: Places; onBack: () => void }) {
   const label = (where: Where) => places?.name(where) ?? whereLabel(channel, where)
   const actions = useActions()
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const [loaded, setLoaded] = useState<{ seq: number; rows: OlderHit[] | null } | null>(null)
-  const list = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let gone = false
@@ -38,11 +41,47 @@ export function OlderView({ channel, older, places, onBack }: { channel: Channel
   const rows = loaded?.seq === older.seq ? loaded.rows : undefined
   const hitAt = rows?.find((o) => o.seq === older.seq)?.at
   useLayoutEffect(() => {
-    const row = list.current?.querySelector<HTMLElement>(`[data-seq="${older.seq}"]`)
-    if (!row) return
-    row.scrollIntoView({ block: "center" })
+    const feed = scroller.current
+    const row = feed?.querySelector<HTMLElement>(`[data-seq="${older.seq}"]`)
+    if (!feed || !row) return
+    let at = 0
+    let frame = 0
+    const center = () => {
+      row.scrollIntoView({ block: "center" })
+      at = feed.scrollTop
+    }
+    center()
+    const cutShort = () => feed.scrollTop < at && feed.scrollTop >= feed.scrollHeight - feed.clientHeight - 1
+    const movedByReader = () => {
+      if (cutShort()) at = feed.scrollTop
+      return Math.abs(feed.scrollTop - at) > 1
+    }
+    const until = performance.now() + SETTLE_AT_MOST_MS
+    const settling = new ResizeObserver(() => {
+      if (movedByReader()) return letGo()
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => (movedByReader() ? letGo() : center()))
+      clearTimeout(settled)
+      settled = setTimeout(letGo, Math.min(SETTLE_MS, until - performance.now()))
+    })
+    const letGo = () => {
+      clearTimeout(settled)
+      cancelAnimationFrame(frame)
+      settling.disconnect()
+      feed.removeEventListener("scroll", scrolled)
+    }
+    const scrolled = () => {
+      if (movedByReader()) letGo()
+    }
+    let settled = setTimeout(letGo, SETTLE_MS)
+    settling.observe(feed)
+    feed.addEventListener("scroll", scrolled, { passive: true })
     paintHits(row.querySelector<HTMLElement>(".msg-text") ?? row, older.terms)
     row.classList.add("is-flash")
+    return () => {
+      letGo()
+      paintHits(null, [])
+    }
   }, [rows, older.seq, older.terms])
 
   return (
@@ -53,8 +92,8 @@ export function OlderView({ channel, older, places, onBack }: { channel: Channel
           {t("chat.older.view.back")}
         </button>
       </div>
-      <div className="feed">
-        <div className="feed-list" ref={list}>
+      <div className="feed" ref={scroller}>
+        <div className="feed-list">
           {rows === undefined ? (
             <Loading />
           ) : rows === null || rows.length === 0 ? (

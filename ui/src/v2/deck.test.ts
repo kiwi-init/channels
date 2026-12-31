@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { QuestionAsk } from "~/model"
 import { askDelete, commitHeld, deleteWithUndo, undoHeld } from "~/chat/editing"
+import { keptDrafts } from "~/chat/drafts"
+import { sendHeld } from "~/v2/deck"
 import { openDecisions, optionParts } from "~/v2/parts"
 import { wrote } from "~/words"
 
@@ -39,6 +41,41 @@ describe("the decisions the composer can answer", () => {
     expect(optionParts("A: ship it today", 0)).toEqual({ letter: "A", label: "ship it today" })
     expect(optionParts("b) wait", 1)).toEqual({ letter: "B", label: "wait" })
     expect(optionParts("Keep it a week", 0)).toEqual({ letter: "A", label: "Keep it a week" })
+  })
+})
+
+describe("a decision waits for Undo and never sends twice", () => {
+  const typed = () => {
+    const drafts = keptDrafts(null)
+    drafts.set("k", "Maybe C")
+    return { drafts, loan: drafts.lend("k") }
+  }
+  const sent: string[] = []
+  const answer = async (ask: string, text: string) => {
+    sent.push(`${ask}:${text}`)
+    return true
+  }
+
+  test("picking the typed draft clears it, and its words can come back once", () => {
+    const { drafts, loan } = typed()
+    expect(drafts.get("k")).toBe("")
+    expect(loan.back()).toBe(true)
+    expect(loan.back()).toBe(false)
+  })
+
+  test("a plain choice is sent and has no draft to put back", async () => {
+    sent.length = 0
+    await sendHeld({ ask: "1", text: "A: yes" }, true, answer)
+    expect(sent).toEqual(["1:A: yes"])
+  })
+
+  test("a timer or unmount cleanup skips an ask that already closed or was answered, and gives the words back", async () => {
+    sent.length = 0
+    let back = 0
+    const loan = { back: () => !!++back, gone: () => {} }
+    await sendHeld({ ask: "1", text: "Maybe C", loan }, false, answer)
+    expect(sent).toEqual([])
+    expect(back).toBe(1)
   })
 })
 

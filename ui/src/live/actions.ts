@@ -1,31 +1,41 @@
+import "~/i18n/en/spawn"
 import { cutText } from "@kiwi/core/whole-text.ts"
+import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } from "@kiwi/channel/store.ts"
-import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import { bringBack, canSetAside, deleteUnmade, finishCreating, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
-import { forgetChannelDrafts } from "~/chat/drafts"
+import { giveBack } from "~/chat/drafts"
+import { forgetChannelFeeds } from "~/chat/doc/finished"
+import { notifyForgetChannelDocs } from "~/chat/doc/give-back"
 import { askGateNow } from "~/live/account"
-import { forgetChannelStashes } from "~/chat/stash"
+import { stashText } from "~/chat/stash"
+import { forgetKeptWords } from "~/v2/kept-words"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { decide } from "~/live/decide"
 import { loadPicture } from "~/live/pictures"
 import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
-import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
+import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
+import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, deleteOldPrivate, oldPrivate, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
-import { lastIn, seenKeyOf } from "~/live/seen-place"
-import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
-import { answerOnce } from "~/live/answering"
+import { isGeneral, lastIn, markRead, marksOf } from "~/live/seen-place"
+import { clearGone, closeOpened, leavingOnPurpose, openedRun, runWhenOpened, staying, type Run } from "~/live/store"
+import { owedLater } from "~/live/unsent"
+import { answerOnce, forgetAnswers } from "~/live/answering"
+import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -34,10 +44,11 @@ const rare = () => import("~/live/rare")
 const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
-import { asideIn, keepsApart } from "~/live/aside"
+import { asideIn, keepsApart, writtenAside } from "~/live/aside"
+import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
-import type { Actions } from "~/model"
+import type { Actions, Ended, SpecSent } from "~/model"
 
 async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -49,9 +60,55 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
   }
 }
 
+const worked = async (what: string, run: () => Promise<unknown>): Promise<boolean> => (await tried(what, async () => (await run(), true))) ?? false
+
+const sentSpec = async (what: string, run: () => Promise<SpecSent>): Promise<SpecSent> => (await tried(what, run)) ?? { kind: "unsent" }
+
 function forgetTyped(code: string): void {
-  forgetChannelStashes(code)
-  void forgetChannelDrafts(code)
+  forgetKeptWords(code)
+  forgetChannelFeeds(code)
+  notifyForgetChannelDocs(code)
+}
+
+function forgetPlans(code: string): void {
+  forgetRoles(code)
+  forgetAnswers(code)
+}
+
+async function dropped(code: string): Promise<void> {
+  closeOpened(code)
+  await forgetChannel(code)
+  forgetTyped(code)
+  forgetPlans(code)
+}
+
+const relayHas = (code: string): Promise<RelayHas | null> =>
+  ops()
+    .relayHas(code)
+    .catch(() => null)
+
+async function ended(code: string, what: string, end: () => Promise<void>): Promise<Ended> {
+  leavingOnPurpose(code)
+  try {
+    await end().catch(async (err: unknown) => {
+      if (!(err instanceof ChannelGone) || keptWhenLost(code, err.why)) throw err
+      await dropped(code)
+    })
+    return "done"
+  } catch (err) {
+    // The relay may have ended it and only its answer got lost. If not, the channel stays: the caller offers to set it aside, or the announcement says why it couldn't end.
+    const member = loadMember(code)
+    const has = member ? await relayHas(code) : null
+    if (has === "no") {
+      await dropped(code)
+      return "done"
+    }
+    staying(code)
+    if (has === "away" && canSetAside()) return "away"
+    const unsure = has === null && member?.access.ownerPk === member?.identity.pk
+    announce(unsure ? t("live.actions.delete.unsure") : t("live.run.failed", { what, why: say(err) }), "error")
+    return "failed"
+  }
 }
 
 function link(code: string): ChannelLink {
@@ -66,12 +123,20 @@ async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
   for (const { body, opts } of all) await run.send(body, opts)
 }
 
+const HELD_WAIT_MS = 5_000
+
 export function makeActions(): Actions {
   return {
     send: async (code, where, text, opts) => {
-      const run = openedRun(code)
+      const run = openedRun(code) ?? (opts?.held === undefined ? null : await runWhenOpened(code, HELD_WAIT_MS))
+      if (!run && opts?.held !== undefined) {
+        const member = loadMember(code)
+        if (member) owedLater(member, opts.held)
+        return true
+      }
       if (!run) {
         announce(t("live.actions.not.sent.open"), "error")
+        if (opts?.box !== undefined) giveBack(opts.box.key, text, opts.images ?? [], stashText)
         return false
       }
       try {
@@ -82,7 +147,7 @@ export function makeActions(): Actions {
       }
       return true
     },
-    holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts) ?? (() => {}),
+    holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts),
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -101,9 +166,14 @@ export function makeActions(): Actions {
         announce(t("live.actions.left.room"))
       }),
     markRead: (code, where) => {
-      const run = need(code)
+      const run = openedRun(code)
+      if (!run) return
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
-      if (last) markSeenIn(run.roomId, { [seenKeyOf(run.state, where, run.me)]: last })
+      if (!last) return
+      const split = keepsApart() && !!run.state.lead
+      const apart = split ? { messages: run.messages, seen: seenIn(run.roomId), writer: writtenAside(run.state, run.messages) } : undefined
+      markRead(run.roomId, run.ch.pk, marksOf(run.state, where, run.me, last, apart), run.messages)
+      if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
       const run = openedRun(code)
@@ -144,15 +214,15 @@ export function makeActions(): Actions {
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
     answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
-    answerQuestion: (code, id, text) =>
-      attempt(t("live.actions.not.answered"), () =>
+    answerQuestion: async (code, id, text) =>
+      (await tried(t("live.actions.not.answered"), () =>
         answerOnce(code, id, async () => {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
           return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
         })
-      ),
+      )) ?? false,
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -164,8 +234,9 @@ export function makeActions(): Actions {
     answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
     answerJoin: (code, id, yes, choice) =>
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
-    endStep: (code, id, step) => attempt(t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step)),
-    approveTask: (code, id, approve, why) => attempt(t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, why)),
+    endStep: (code, id, step, on) => decide(code, id, on, t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step, on)),
+    approveTask: (code, id, approve, on, why) =>
+      decide(code, id, on, t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, on, why)),
     addTask: (code, ask, title) =>
       attempt(t("live.actions.task.not.added"), async () => {
         const run = need(code)
@@ -176,11 +247,12 @@ export function makeActions(): Actions {
         await run.send(`task: ${clean}`, { kind: "event", ev: { op: "task.add", title: clean }, re: [ask] })
       }),
     setSpecsOnly: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setSpecsOnly(code, on)),
-    setTaskStatus: (code, id, status) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).setTaskStatus(code, id, status)),
-    cancelTask: (code, id, why) => attempt(t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why)),
-    closeTask: (code, id, why) => attempt(t("live.actions.not.closed"), async () => (await rare()).closeTask(code, id, why)),
+    finishTask: (code, id, on) => decide(code, id, on, t("live.actions.status.not.changed"), async () => (await rare()).finishTask(code, id, on)),
+    reopenTask: (code, id) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).reopenTask(code, id)),
+    cancelTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why, on)),
+    closeTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.closed"), async () => (await rare()).closeTask(code, id, why, on)),
     editTask: (code, id, change) => attempt(t("live.actions.not.saved"), async () => (await rare()).editTask(code, id, change)),
-    deleteTask: (code, id) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id)),
+    deleteTask: (code, id, on) => decide(code, id, on, t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id, on)),
     assignTask: (code, id, to, why) =>
       attempt(t("live.actions.not.assigned"), async () => {
         const run = need(code)
@@ -192,13 +264,14 @@ export function makeActions(): Actions {
     setReviewer: (code, id, reviewer) => attempt(t("live.actions.reviewer.not.changed"), async () => (await rare()).setReviewer(code, id, reviewer)),
     nameGoal: (code, ask, name) => attempt(t("live.actions.goal.not.named"), async () => (await rare()).nameGoal(code, ask, name)),
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
-    writeSpec: (code, ask, text) => attempt(t("live.actions.spec.not.saved"), async () => (await rare()).writeSpec(code, ask, text)),
+    writeSpec: (code, read, text) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).saveSpec(code, read, text)),
+    tickSpec: (code, spec, marks) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).tickSpec(code, spec, marks)),
     approveSpec: (code, ask, v) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSpec(code, ask, v)),
-    judgeSpec: (code, ask, verdict, note) =>
-      attempt(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
-        (await rare()).judgeSpec(code, ask, verdict, note)
+    judgeSpec: (code, read, verdict, note) =>
+      sentSpec(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
+        (await rare()).judgeSpec(code, read, verdict, note)
       ),
-    deleteSpec: (code, ask) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteSpec(code, ask)),
+    deleteSpec: (code, spec) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteSpec(code, spec)),
     setRole: (code, name, role) => attempt(t("live.actions.role.not.changed"), async () => (await manage()).setRole(code, name, role)),
     removeMember: (code, name) => void manage().then((m) => m.removeMemberSaying(code, name)),
     setPersona: (code, name, id) => attempt(t("live.actions.personality.not.changed"), async () => (await manage()).setPersona(code, name, id)),
@@ -225,7 +298,7 @@ export function makeActions(): Actions {
     setReviewReset: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setReviewReset(code, on)),
     setResetWaived: (code, name, waived) => attempt(t("live.actions.not.changed"), async () => (await manage()).setResetWaived(code, name, waived)),
     setLanding: (code, then) => attempt(t("live.actions.landing.not.changed"), async () => (await manage()).setLanding(code, then)),
-    renameRoom: (code, id, typed) => attempt(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
+    renameRoom: (code, id, typed) => worked(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
     setIcon: (code, file) =>
       attempt(t("live.actions.icon.not.changed"), async () => {
         const run = owner(code)
@@ -263,18 +336,19 @@ export function makeActions(): Actions {
       }),
     agentsDoing: async (code) => {
       const b = bridge()
-      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId) : null
+      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId, [...new Set(need(code).roster.flatMap((m) => (m.active && m.from ? [m.from.pk] : [])))]) : null
     },
     agentSession: async (code, ask) => {
       const b = bridge()
-      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId }) : null
+      const on = need(code).roster.find((m) => m.active && m.name === ask.agent)?.from?.pk
+      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId, ...(on ? { on } : {}) }) : null
     },
     setFact: (code, key, value) =>
-      attempt(t("live.actions.not.changed"), async () => {
+      worked(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
       }),
     clearFact: (code, key) =>
-      attempt(t("live.actions.note.not.cleared"), async () => {
+      worked(t("live.actions.note.not.cleared"), async () => {
         await event(need(code), `cleared ${key}`, { op: "fact.del", key })
         announce(t("live.actions.cleared", { key }))
       }),
@@ -285,7 +359,7 @@ export function makeActions(): Actions {
         await link(code).setTitle(name)
         if (loadMember(code)) await renameChannel(code, name)
       }),
-    setGoal: (code, goal) => attempt(t("live.actions.goal.not.set"), async () => (await manage()).setGoal(code, goal)),
+    setGoal: (code, goal) => worked(t("live.actions.goal.not.set"), async () => (await manage()).setGoal(code, goal)),
     setHold: (code, on, note) => attempt(t(on ? "live.actions.not.paused" : "live.actions.not.resumed"), async () => (await manage()).setHold(code, on, note)),
     askCompact: (code) => attempt(t("live.actions.not.asked"), async () => (await rare()).askCompact(code)),
     approveCompact: async (code, proposal) => (await rare()).approveCompact(code, proposal),
@@ -302,26 +376,33 @@ export function makeActions(): Actions {
       return `${relayUrl()}/#${code}`
     },
     leaveChannel: (code) =>
-      attempt(t("live.actions.leave.failed"), async () => {
-        leavingOnPurpose(code)
+      ended(code, t("live.actions.leave.failed"), async () => {
         if (loadPending(code) && !loadMember(code)) {
           closeOpened(code)
           return forgetPending(code)
         }
         await link(code).leave()
-        closeOpened(code)
-        await forgetChannel(code)
-        forgetTyped(code)
+        await dropped(code)
       }),
     closeChannel: (code) =>
-      attempt(t("live.actions.delete.failed"), async () => {
-        const run = owner(code)
-        leavingOnPurpose(code)
-        await run.ch.close()
-        closeOpened(code)
-        await forgetChannel(code)
-        forgetTyped(code)
+      ended(code, t("live.actions.delete.failed"), async () => {
+        await owner(code).ch.close()
+        await dropped(code)
       }),
+    setAside: async (code) => {
+      const done = await tried(t("live.actions.aside.failed"), () => setAside(code))
+      if (!done) return done === null ? "failed" : "there"
+      closeOpened(code)
+      clearGone(code)
+      forgetPlans(code)
+      return "aside"
+    },
+    bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
+    deleteUnmade: async (code) => (await tried(t("live.actions.delete.failed"), () => deleteUnmade(code).then(() => true))) ?? false,
+    finishCreating: async (code) => {
+      await tried(t("live.actions.finish.failed"), finishCreating)
+      return code !== undefined && !!loadMember(code)
+    },
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
@@ -378,13 +459,17 @@ export function makeActions(): Actions {
     renewDevice: (...ids) => attempt(t("live.actions.device.renew.failed"), async () => (await account()).renewDevice(...ids)),
     startOver: () => attempt(t("live.actions.start.over.failed"), async () => (await account()).startOver()),
     cancelStartOver: (id) => attempt(t("live.actions.start.cancel.failed"), async () => (await account()).cancelStartOver(id)),
-    enrollBegin: () =>
-      attempt(t("live.actions.enroll.failed"), async () =>
-        (await account()).enrollBegin(
+    enrollBegin: async () => {
+      const started = await tried(t("live.actions.enroll.failed"), async () => {
+        const a = await account()
+        await a.enrollBegin(
           async () => (await auth()).tokenForCreate(),
           (d) => attempt(t("live.actions.join.channels.failed"), async () => (await joining()).joinGranted(d))
         )
-      ),
+        return true
+      })
+      return started === true
+    },
     enrollKeep: () => attempt(t("live.actions.enroll.keep.failed"), async () => (await account()).enrollKeep()),
     enrollCancel: () => attempt(t("live.actions.enroll.cancel.failed"), async () => (await account()).enrollCancel()),
     saveTheme,
@@ -393,11 +478,16 @@ export function makeActions(): Actions {
     deletePersonality: (id) => attempt(t("live.actions.not.saved"), () => deletePersonality(id)),
     setHooks,
     checkComputer,
+    oldPrivate,
+    deleteOldPrivate,
     bringAgentsBack,
     backChoices,
     bringPickedBack,
     setLauncher: setSeatLauncher,
     computerSettings,
+    remoteHere,
+    placesOn,
+    foldersOn,
     launchedFrom: async (ids) => (await account()).launchedFrom(ids),
     setContextLine: (on) => attempt(t("live.actions.change.failed"), () => setContextLine(on)),
   }

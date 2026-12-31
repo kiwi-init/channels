@@ -29,6 +29,7 @@ Bun.plugin({
 });
 const { ChannelSending } = (await import("@kiwi/core/client/send.ts")) as typeof import("../../../packages/core/src/client/send.ts");
 const P = (await import("@kiwi/core/protocol.ts")) as typeof import("../../../packages/core/src/protocol.ts");
+const { malformationOf, wellFormed } = (await import("@kiwi/core/protocol-checks.ts")) as typeof import("../../../packages/core/src/protocol-checks.ts");
 const { SessionMessaging } = (await import("../../../src/agent/messaging.ts")) as typeof import("../../../src/agent/messaging.ts");
 
 type Case = { test: string; messages: Message[]; roster: never; now: number; roomsFloor: never; guardFloor: never; state?: unknown };
@@ -255,7 +256,7 @@ const mutate = (m: Mut): unknown => {
   x[m.path.at(-1)!] = m.long !== undefined ? "x".repeat(m.long) : structuredClone(m.to);
   return p;
 };
-const why = (p: unknown) => ({ why: P.malformationOf(p), ok: P.wellFormed(p) });
+const why = (p: unknown) => ({ why: malformationOf(p), ok: wellFormed(p) });
 const malformed = payloads.map((p) => ({ p, ...why(p) }));
 // Recorded messages as they arrived, in fold.json.gz order.
 const arrived = cases.map((c) => c.messages.map((m) => why(m)));

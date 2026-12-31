@@ -1,5 +1,5 @@
 import "~/i18n/en/live-later"
-import { memo, useCallback, useLayoutEffect, useMemo } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react"
 
 import { useKnownChannels } from "@kiwi/channel/list.ts"
 import { loadMember, type StoredMember } from "@kiwi/channel/store.ts"
@@ -9,8 +9,8 @@ import { useSecrets } from "@kiwi/secrets/secrets.ts"
 import { homeOf } from "~/home"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { sendOptions } from "~/live/channel"
-import { dmRoomOf } from "~/live/dm"
+import { inDoc, sendOptions, withDmRoom } from "~/live/channel"
+import { dmsOnce } from "~/live/dm"
 import { asksOf, factsOf, namesIn, peopleOf } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useStarting } from "~/live/starting"
@@ -19,10 +19,12 @@ import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
 import { withReach } from "~/live/reach"
 import { publishHome, type Run } from "~/live/store"
-import { changeUnsent, newSendId, nextUnsentKey } from "~/live/unsent"
-import { refusal } from "~/live/refused"
-import { backWords, composerKey, giveBack } from "~/chat/drafts"
-import { stashText } from "~/chat/stash"
+import { changeUnsent, newSendId, nextUnsentKey, openUnsent, returnUnsent, rowOf, unsentIn, withRow } from "~/live/unsent"
+import { hasLeft } from "~/live/unsent-exit"
+import { ownerOf } from "~/live/unsent-shelf"
+import { aimed } from "~/live/lead-turns"
+import { Landing, sendReply, type LiveView } from "~/live/landing"
+import { overRelay, sendRow, type DmFrom } from "~/live/over-relay"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
 
@@ -39,23 +41,29 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     messages: shown,
     reach,
     roster,
+    rosterIn,
+    caughtUp,
     online,
     asleep,
     requests,
     isOwner,
     gone,
     ready,
+    arrived,
     send,
     refreshRequests,
     refreshRoster,
     foldFrom,
     older,
     keepDocLines,
+    synced,
   } = useChannel(member, undefined, true)
   const messages = useMemo(() => withReach(reach, shown, state.openAsks), [reach, shown, state.openAsks])
   const me = member.identity.name
   const roomId = member.access.roomId
   const code = member.code
+  const owner = ownerOf(roomId, member.identity.pk)
+  useEffect(() => void openUnsent(member), [member])
   const wakes = useWakes(roomId)
   const pins = usePinsHere(requests)
   const known = useKnownChannels()
@@ -84,45 +92,64 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         facts,
         turns,
         ...(ready ? {} : { loading: true as const }),
+        ...(ready && !arrived ? { behind: true as const } : {}),
       }),
-    [code, title, lead, people, asks.asks, specs, tasks, nicknames, facts, turns, ready]
+    [code, title, lead, people, asks.asks, specs, tasks, nicknames, facts, turns, ready, arrived]
   )
 
+  const [dmOnce] = useState(dmsOnce)
+  const dmFrom = useMemo((): DmFrom => ({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }), [ch, me, send, state, roster, ready, rosterIn, caughtUp, dmOnce])
+  const [landing] = useState(() => new Landing())
+  useEffect(() => landing.saw({ messages, turns: null, lead: lead ?? undefined, from: dmFrom }), [landing, messages, lead, dmFrom])
+  useEffect(() => landing.opens(), [landing])
   const post = useCallback(
-    async (where: Where, text: string, opts: SendExtras): Promise<number> => {
+    async (where: Where, text: string, extras: SendExtras): Promise<number> => {
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
+      if (extras.held !== undefined && !unsentIn(owner).some((p) => p.id === extras.held)) throw new Error(t("live.channel.message.gone"))
       const body = text.trim()
-      const room = where.kind === "dm" ? dmRoomOf(state, me, where.with) : undefined
-      const id = opts.id ?? newSendId()
-      try {
-        return await send(body, room ? { kind: "msg", room, id, cid: id } : sendOptions(state, messages, me, where, body, { ...opts, id }))
-      } catch (err) {
-        const refused = refusal(err)
-        if (refused !== null) {
-          const images = opts.images ?? []
-          announce(t("live.home.refused", { title, text: backWords(refused, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length) }), "error")
-          throw err
-        }
-        const why = err instanceof Error ? err.message : String(err)
-        changeUnsent(roomId, (list) => [...list, { key: nextUnsentKey(), where, text: body, at: Date.now(), id, failed: why }])
-        announce(t("live.home.not.sent", { title, why }), "error")
-        throw err
-      }
+      const id = extras.id ?? extras.held ?? newSendId()
+      const had = unsentIn(owner).find((p) => p.id === id)
+      const opts = withDmRoom(aimed(inDoc(state, me, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
+      const row = rowOf(where, body, id, had?.key ?? nextUnsentKey(), opts)
+      if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
+      const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }
+      return overRelay(member, row, {
+        held: extras.held !== undefined,
+        byItself: false,
+        blockBack: false,
+        send: (stillGoes) => {
+          const { replyId, replyFrom } = opts
+          if (replyId === undefined || replyFrom === undefined) return sendRow(dmFrom, owner, row, opts, plain, stillGoes)
+          const options = (view: LiveView, found: SendExtras) => ({
+            ...sendOptions(view.from.state, view.messages, me, where, body, { ...found, id }),
+            ...(found.images?.length ? { imgs: found.images } : {}),
+          })
+          return sendReply(landing, { owner, row, opts: { ...opts, replyId, replyFrom }, options, inTurn: (run) => run(), stillGoes })
+        },
+        refused: (words) => t("live.home.refused", { title, text: words }),
+        failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
+      })
     },
-    [state, messages, me, send, roomId, title, code]
+    [state, messages, me, owner, title, member, lead, dmFrom, landing]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
-  const discard = useCallback((key: number) => void changeUnsent(roomId, (list) => list.filter((p) => p.key !== key)), [roomId])
+  const discard = useCallback(
+    async (key: number): Promise<void> => {
+      const p = unsentIn(owner).find((x) => x.key === key)
+      if (p && (await returnUnsent(owner, p.id, p.failed ?? t("chat.message.not.sent"))) === "kept") throw new Error(t("live.unsent.not.removed"))
+    },
+    [owner]
+  )
 
   const takeBack = useCallback(async (): Promise<void> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
 
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({ code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
+    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => publishHome(code, gone ? null : { channel: summary, run }), [code, summary, run, gone])

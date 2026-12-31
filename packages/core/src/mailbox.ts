@@ -7,7 +7,8 @@
 // Shared by the CLI, the daemon, the desktop app and the relay (the routes check MAILBOX_ID_RE and
 // the limits below), so nothing here touches the file system.
 
-import { b64url, fromB64url, openWith, sealWith } from "./crypto.ts";
+import { openWith, sealWith } from "./crypto.ts";
+import { b64url, fromB64url } from "./bytes.ts";
 
 /** How long a mailbox lives after its first write. */
 export const MAILBOX_TTL_MS = 10 * 60_000;

@@ -1,3 +1,4 @@
+import "~/i18n/en/shell-view"
 import "~/i18n/en/shell-later"
 import "~/i18n/en/modals"
 

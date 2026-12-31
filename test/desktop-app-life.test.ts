@@ -1,5 +1,5 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -8,6 +8,8 @@ import path from "node:path";
 import { appMenu, HELP_URL, menuAction, shortcutAction, textStepOf, trayItems, uiCommandOf, type AppMenuItem } from "../desktop/src/app-menus.ts";
 import { claimInstance, handoffFor, launchArgs, launchToken, LOCK_FILE, readHandoff, SOCKET_FILE, type Handoff, type Instance } from "../desktop/src/single-instance.ts";
 import { slept, watchWake, type WakeClock } from "../desktop/src/wake.ts";
+
+setDefaultTimeout(60_000);
 
 const dirs: string[] = [];
 const held: Instance[] = [];

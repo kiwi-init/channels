@@ -23,9 +23,9 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   await page.locator("article.msg").first().waitFor();
-  await page.getByRole("button", { name: /Search this channel/ }).click();
+  await page.keyboard.press("ControlOrMeta+f");
   const box = page.getByRole("combobox", { name: "Search this channel" });
   await box.fill("relay");
   const heading = page.getByText(/^Older messages · \d+$/);
@@ -102,6 +102,69 @@ try {
   const shown = await hit.boundingBox();
   expect(!!shown && shown.y > 100 && shown.y < 700 && (await hit.innerText()).includes("Keep the relay dumb"), "the hit is scrolled into view and marked");
   expect((await page.locator("article.msg").count()) > 10, "the stretch around the hit is shown, not just the hit");
+  const offCentre = async () => {
+    const feed = await page.locator(".older .feed").boundingBox();
+    const at = await hit.boundingBox();
+    if (!feed || !at) throw new Error(`no box for ${feed ? "the hit" : "the older messages"}`);
+    return Math.round(Math.abs(at.y + at.height / 2 - feed.y - feed.height / 2));
+  };
+  const openAgain = async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("button", { name: "Back to latest" }).click();
+    await bar.waitFor({ state: "detached" });
+    if (!(await box.isVisible())) await page.keyboard.press("ControlOrMeta+f");
+    await box.fill("relay dumb");
+    await box.focus();
+    await listIsFor("relay dumb");
+    await older.click();
+    await hit.waitFor();
+  };
+  const narrow = async () => {
+    await page.setViewportSize({ width: 900, height: 420 });
+    await page.waitForTimeout(300);
+    return offCentre();
+  };
+  await openAgain();
+  const atOnce = await narrow();
+  expect(atOnce < 10, `the hit stays in the middle when the page changes size right after it opened (${atOnce}px off)`);
+  await openAgain();
+  await page.locator(".older .feed").evaluate((feed) => void (feed.scrollTop -= 300));
+  const scrolled = await narrow();
+  expect(scrolled > 50, `a scroll without a key or the mouse, as a screen reader does it, lets go of the hit (${scrolled}px off)`);
+  await openAgain();
+  await page.locator(".older .feed").evaluate(
+    (feed: HTMLElement) =>
+      new Promise<void>((done) =>
+        requestAnimationFrame(() => {
+          feed.style.maxHeight = "300px";
+          feed.scrollTop -= 300;
+          setTimeout(done, 300);
+        }),
+      ),
+  );
+  const sameFrame = await offCentre();
+  expect(sameFrame > 50, `a scroll in the same frame as a new size lets go too (${sameFrame}px off)`);
+  await openAgain();
+  const cut = await page.locator(".older .feed").evaluate(
+    (feed) =>
+      new Promise<number>((done) => {
+        const top = feed.scrollTop;
+        const below = [...feed.querySelectorAll<HTMLElement>("article.msg.is-flash ~ *")];
+        for (const el of below) el.style.display = "none";
+        setTimeout(() => {
+          const moved = top - feed.scrollTop;
+          for (const el of below) el.style.display = "";
+          done(moved);
+        }, 100);
+      }),
+  );
+  const afterCut = await narrow();
+  expect(cut > 50 && afterCut < 10, `a shorter page that moves the view by itself (${Math.round(cut)}px) doesn't count as your scroll (${afterCut}px off)`);
+  await openAgain();
+  await page.waitForTimeout(1500);
+  const later = await narrow();
+  expect(later > 50, `once the page has settled, a new size no longer moves you (${later}px off)`);
+  await openAgain();
 
   await hit.locator(".msg-body").hover();
   expect((await hit.getByRole("button", { name: "React 👍" }).count()) === 1, "an older message can still be reacted to");
@@ -113,19 +176,34 @@ try {
   await bar.waitFor({ state: "detached" });
   expect((await page.getByText("Keep the relay dumb").count()) === 0, "Back to latest returns to the live feed");
 
-  if (!(await box.isVisible())) await page.getByRole("button", { name: /Search this channel/ }).click();
+  if (!(await box.isVisible())) await page.keyboard.press("ControlOrMeta+f");
   await box.fill("relay dumb");
   await box.focus();
   await listIsFor("relay dumb");
   await older.click();
   await bar.waitFor();
+  const conversation = async (name: string) => {
+    await page.locator(".v2-bar .v2-crumb-title", { hasText: name }).waitFor();
+    await page
+      .locator(".v2-main .composer textarea")
+      .waitFor({ timeout: 5000 })
+      .catch(() => {});
+    return (await page.locator(".v2-main .composer textarea").isVisible()) && (await bar.count()) === 0;
+  };
+  await page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first().click();
+  expect(await conversation("maya"), "moving to another conversation closes the older view and shows that conversation");
+  await page.locator(".v2-agent-open", { hasText: "atlas" }).first().click();
+  expect(await conversation("atlas"), "and coming back shows the latest messages again");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".v2-palette input").fill("the relay dumb");
   await page
-    .getByRole("link", { name: /releases/ })
-    .or(page.getByRole("button", { name: /releases/ }))
-    .first()
+    .locator(".v2-palette")
+    .getByRole("option", { name: /the relay dumb/ })
+    .last()
     .click();
-  await bar.waitFor({ state: "detached" });
-  expect(true, "moving to another room closes the older view");
+  await listIsFor("the relay dumb");
+  expect((await box.inputValue()) === "the relay dumb", "the command palette hands its words to the search with one click");
 } finally {
   await browser.close();
   await server.stop(true);

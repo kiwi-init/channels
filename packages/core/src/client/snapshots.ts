@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import { olderRules, SNAPSHOT_EVERY, SNAPSHOT_TOO_LARGE, type DocEnvelope } from "../protocol.ts";
 import { MissingKey } from "../refusals.ts";
 import { openSnapshot, sealSnapshot, wellFormedSnapshot } from "../snapshot.ts";
-import { publicBase, verifiedPublic, type PublicFold } from "../public-base.ts";
+import { publicBase, verifiedPublic, withoutPlaces, type PublicFold } from "../public-base.ts";
 import { rosterOf, type FoldBase } from "../state.ts";
 import type { SecretRoom } from "../state/types.ts";
 import type { ChannelCore } from "./core.ts";
@@ -75,7 +75,8 @@ export class ChannelSnapshots {
       yield* this.history.keyFor(this.ch.access.epoch);
       const { keptSeals } = yield* Effect.promise(() => import("../private-room.ts"));
       const kept = base.secret ? { ...base, secret: base.secret.map(([id, r]): [string, SecretRoom] => [id, { ...r, seals: keptSeals(r.seals, (x) => x.n) }]) } : base;
-      const sealed = yield* Effect.promise(() => sealSnapshot(this.ch.identity, this.ch.access, kept));
+      const seal = (b: FoldBase) => Effect.promise(() => sealSnapshot(this.ch.identity, this.ch.access, b));
+      const sealed = (yield* seal(kept)) ?? (kept.olderPlaces ? yield* seal(withoutPlaces(kept)) : null);
       if (!sealed) return yield* new MissingKey(this.ch.access.keys[String(this.ch.access.epoch)] ? SNAPSHOT_TOO_LARGE : "can't seal a snapshot without this epoch's key");
       return (yield* this.ch.request<{ n: number }>("/snapshot", { method: "PUT", body: JSON.stringify({ snapshot: sealed }) })).n;
     }),

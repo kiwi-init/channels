@@ -7,8 +7,8 @@ import { plainWhy } from "~/v2/why"
 
 describe("v2 joins a project with its own sheet", () => {
   test("v2 mounts its join sheet, and v1's dialog stays out of v2", () => {
-    expect(readFileSync(join(import.meta.dir, "shell.tsx"), "utf8")).toContain("<JoinSheet />")
-    expect(readFileSync(join(import.meta.dir, "..", "shell", "root.tsx"), "utf8")).toContain('nav.dialog === "join" && !v2')
+    expect(readFileSync(join(import.meta.dir, "shell.tsx"), "utf8")).toMatch(/<SheetGuard key=\{nav\.invited\}[^>]*>\s*<JoinSheet \/>/)
+    expect(readFileSync(join(import.meta.dir, "..", "shell", "root.tsx"), "utf8")).not.toContain("JoinDialog")
   })
 
   test("it reads the same invites as v1", () => {

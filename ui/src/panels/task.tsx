@@ -1,17 +1,20 @@
+import "~/i18n/en/shell-view"
 import "~/i18n/en/needs"
 import "~/styles/task-panel.css"
 
 import AtGlyph from "@phosphor-icons/core/light/at-light.svg"
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 
 import { EditHere } from "~/chat/editing"
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
+import { docOf } from "~/chat/doc-of"
 import { named } from "~/chat/linked"
 import { MessageRow } from "~/chat/message"
 import { preview } from "~/chat/preview"
 import { jumpTo, ReplyContext, replyTo, type Quoting, type Replying } from "~/chat/reply"
 import { QuotePick } from "~/chat/quote-pick"
+import { useStick } from "~/chat/stick"
 import { useWhole } from "~/chat/whole"
 import { ANYONE } from "@kiwi/channel/task-actions.ts"
 import { autofocus, Avatar, cx, Dot, Heading, statusWord } from "~/kit/bits"
@@ -37,7 +40,11 @@ import { PanelHead } from "~/panels/frame"
 import { moveWords, someone } from "~/panels/task-moves"
 import { moverWords, quietWords, TROUBLES, useTaskNow } from "~/tasks/mover"
 import { TONES } from "~/tasks/tones"
+import { useAsShown } from "~/tasks/as-shown"
+import { roundWords } from "~/tasks/round-words"
+import { reasonKey, useReason } from "~/tasks/drafts"
 import { SendBack } from "~/tasks/send-back"
+import { useShown, type Live } from "~/tasks/settled"
 import { personGo } from "~/person-go"
 import { viewImage } from "~/chat/image-view"
 
@@ -56,37 +63,29 @@ const QUOTABLE = ".msg-body .md, .task-detail"
 
 export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   const task = channel.tasks.find((k) => k.id === id)
+  const live = useShown(channel.code, id, task?.onScreen)
   const talk = useMemo(() => channel.messages.filter((m) => m.where.kind === "task" && m.where.task === id), [channel.messages, id])
   useWhole(channel.code, "task", talk)
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const bySeq = useMemo(() => new Map(channel.messages.map((m) => [m.seq, m])), [channel.messages])
-  const body = useRef<HTMLDivElement>(null)
+  const { scroller, content, spacer, remember } = useStick()
   const onQuote = useCallback(
     (seq: number) => {
-      if (!jumpTo(body.current, seq)) openMessage(channel.code, seq)
+      if (!jumpTo(scroller.current, seq)) openMessage(channel.code, seq)
     },
-    [channel.code]
+    [channel.code, scroller]
   )
-  const where = `${channel.code}\n${id}`
-  const [reply, setReply] = useState<{ where: string; quoting: Quoting } | null>(null)
-  if (reply && reply.where !== where) setReply(null)
-  const replying = useMemo((): Replying => ({ quoting: reply?.where === where ? reply.quoting : null, set: (quoting) => setReply(quoting ? { where, quoting } : null) }), [reply, where])
+  const [quoting, setQuoting] = useState<Quoting | null>(null)
+  const replying = useMemo((): Replying => ({ quoting, chosen: quoting, set: setQuoting }), [quoting])
   const quoteMessage = useCallback(
     (seq: number, excerpt: string) => {
       const m = talk.find((x) => x.seq === seq)
-      if (m) setReply({ where, quoting: replyTo(m, excerpt) })
+      if (m) setQuoting(replyTo(m, excerpt))
     },
-    [talk, where]
+    [talk]
   )
-  const quoteTask = useCallback((task: number, excerpt: string) => setReply({ where, quoting: { kind: "task", task, excerpt } }), [where])
-  const last = talk.at(-1)?.seq
-  const seen = useRef({ id, last })
-  useLayoutEffect(() => {
-    const was = seen.current
-    seen.current = { id, last }
-    if (was.id === id && was.last !== last) body.current?.scrollTo({ top: body.current.scrollHeight })
-  }, [id, last])
+  const quoteTask = useCallback((task: number, excerpt: string) => setQuoting({ kind: "task", task, excerpt }), [])
   if (!task)
     return (
       <>
@@ -100,9 +99,9 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   return (
     <ReplyContext.Provider value={may ? replying : null}>
       <EditHere.Provider value="panel">
-        <PanelHead title={`T${task.id}`}>{may && <TaskMenu key={`menu-${task.id}`} channel={channel} task={task} />}</PanelHead>
-        {may && <QuotePick root={body} body={QUOTABLE} onQuote={quoteMessage} onQuoteTask={quoteTask} />}
-        <div key={task.id} ref={body} className="panel-body task-body tp">
+        <PanelHead title={`T${task.id}`}>{may && <TaskMenu channel={channel} task={task} live={live} />}</PanelHead>
+        {may && <QuotePick root={scroller} body={QUOTABLE} onQuote={quoteMessage} onQuoteTask={quoteTask} />}
+        <div ref={scroller} onScroll={remember} className="panel-body task-body tp">
           <section className="panel-section tp-top">
             <h3 className="task-title">
               <Shown value={wrote(parts.title)} />
@@ -112,31 +111,32 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
                 <Body text={wrote(parts.body)} seq={0} names={names} tasks={tasks} onImage={openImage} onMessage={onQuote} />
               </div>
             )}
-            <State key={`state-${task.id}`} channel={channel} task={task} may={may} />
+            <State channel={channel} task={task} live={live} may={may} />
           </section>
           <section className="panel-section">
-            <Props key={`props-${task.id}`} channel={channel} task={task} may={may} />
+            <Props channel={channel} task={task} live={live} may={may} />
             {may && task.suggested && !task.owner && <Suggested channel={channel} task={task} suggested={task.suggested} />}
           </section>
           {waits.length > 0 && <Waits channel={channel} waits={waits} />}
-          <Review key={`review-${task.id}`} channel={channel} task={task} />
+          <Review channel={channel} task={task} live={live} />
           {(task.pr || channel.issues?.some((i) => i.task === task.id)) && (
             <section className="panel-section tp-links">
               {task.pr && <PrCard pr={task.pr} />}
               <LinkedIssue channel={channel} id={task.id} />
             </section>
           )}
-          {task.history.length > 0 && <Activity key={`activity-${task.id}`} channel={channel} history={task.history} />}
+          {task.history.length > 0 && <Activity channel={channel} history={task.history} />}
           {talk.length > 0 && (
-            <section className="panel-section task-talk">
+            <section ref={content} className="panel-section task-talk">
               <Heading>{t("panels.task.conversation")}</Heading>
               {talk.map((m, i) => (
                 <MessageRow key={m.seq} channel={channel} m={m} compact={compactAt(talk, i)} names={names} tasks={tasks} inThread quote={quoteOf(talk, i, bySeq)} onQuote={onQuote} />
               ))}
             </section>
           )}
+          <div className="feed-room" ref={spacer} aria-hidden="true" />
         </div>
-        <Composer key={`compose-${task.id}`} channel={channel} where={{ kind: "task", task: task.id }} placeholder={t("panels.task.message.in", { task: String(task.id) })} />
+        <Composer channel={channel} where={{ kind: "task", task: task.id }} doc={docOf(channel, { kind: "task", task: id })} placeholder={t("panels.task.message.in", { task: String(task.id) })} />
       </EditHere.Provider>
     </ReplyContext.Provider>
   )
@@ -165,7 +165,7 @@ export function stepState(step: TaskStep, now: number): string | null {
   return step.trouble ? t(TROUBLES[step.trouble]) : t("panels.task.step.current")
 }
 
-function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; steps: TaskStep[]; now: number }) {
+function Steps({ channel, task, live, steps, now }: { channel: Channel; task: Task; live: Live; steps: TaskStep[]; now: number }) {
   const actions = useActions()
   return (
     <ol className="tp-steps">
@@ -187,7 +187,7 @@ function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; st
               )}
             </span>
             {step.yours && (
-              <button type="button" className="btn is-small" onClick={() => actions.endStep(channel.code, task.id, step.id)}>
+              <button type="button" className="btn is-small" onClick={() => void live.press((on) => actions.endStep(channel.code, task.id, step.id, on))}>
                 {t("panels.task.step.end")}
               </button>
             )}
@@ -198,7 +198,7 @@ function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; st
   )
 }
 
-function Props({ channel, task, may }: { channel: Channel; task: Task; may: boolean }) {
+function Props({ channel, task, live, may }: { channel: Channel; task: Task; live: Live; may: boolean }) {
   const [picking, setPicking] = useState<"owner" | "reviewer" | null>(null)
   const open = may && task.status !== "done"
   const now = useTaskNow()
@@ -250,7 +250,7 @@ function Props({ channel, task, may }: { channel: Channel; task: Task; may: bool
           <>
             <dt>{t("panels.task.steps")}</dt>
             <dd>
-              <Steps channel={channel} task={task} steps={task.steps} now={now} />
+              <Steps channel={channel} task={task} live={live} steps={task.steps} now={now} />
             </dd>
           </>
         )}
@@ -449,10 +449,11 @@ function LinkedIssue({ channel, id }: { channel: Channel; id: number }) {
   )
 }
 
-function Review({ channel, task }: { channel: Channel; task: Task }) {
+function Review({ channel, task, live }: { channel: Channel; task: Task; live: Live }) {
   const actions = useActions()
   const toast = useToast()
   const [sending, setSending] = useState(false)
+  const [asShown, lookAgain] = useAsShown(sending, live.on, task.onScreen)
   const last: ReviewRound | undefined = task.rounds.at(-1)
   const yours = task.youReview !== undefined
   const brief = last?.result === "open" ? last.summary : undefined
@@ -471,7 +472,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
           ? t("panels.task.review.unworked")
           : t("panels.task.review.waits")
   const sendBack = (why: string) => {
-    actions.approveTask(channel.code, task.id, false, why)
+    if (!actions.approveTask(channel.code, task.id, false, asShown, why)) return lookAgain()
     setSending(false)
     toast(owner ? t("panels.task.sent.back.to", { task: String(task.id), name: owner }) : t("panels.task.sent.back", { task: String(task.id) }))
   }
@@ -493,7 +494,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
         <p className="task-review-ask">{ask}</p>
         {summary}
         {sending ? (
-          <SendBack onSend={sendBack} onCancel={() => setSending(false)} />
+          <SendBack reason={reasonKey(channel.code, task.id, "send-back")} onSend={sendBack} onCancel={() => setSending(false)} />
         ) : (
           <div className="actions">
             {task.youReview === "verdict" && (
@@ -501,8 +502,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
                 type="button"
                 className="btn is-primary"
                 onClick={() => {
-                  actions.approveTask(channel.code, task.id, true)
-                  toast(t("panels.task.approved", { task: String(task.id) }))
+                  if (live.press((on) => actions.approveTask(channel.code, task.id, true, on))) toast(t("panels.task.approved", { task: String(task.id) }))
                 }}
               >
                 {t("panels.task.approve")}
@@ -518,7 +518,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
   )
 }
 
-function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
+function TaskMenu({ channel, task, live }: { channel: Channel; task: Task; live: Live }) {
   const actions = useActions()
   const [editing, setEditing] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -532,14 +532,14 @@ function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
           [
             {
               label: t("panels.task.menu.delete"),
-              run: () => actions.deleteTask(channel.code, task.id),
+              run: () => void live.press((on) => actions.deleteTask(channel.code, task.id, on)),
               confirm: { title: t("panels.task.delete.title", { task: String(task.id) }), sub: t("panels.task.delete.sub"), yes: t("panels.task.delete.yes") },
             },
           ],
         ]}
       />
       <EditTask channel={channel} task={task} open={editing} onClose={() => setEditing(false)} />
-      <Cancel channel={channel} task={task} open={cancelling} onClose={() => setCancelling(false)} />
+      <Cancel channel={channel} task={task} live={live} open={cancelling} onClose={() => setCancelling(false)} />
     </>
   )
 }
@@ -600,8 +600,9 @@ export function EditTask({ channel, task, open, onClose }: { channel: Channel; t
   )
 }
 
-function State({ channel, task, may }: { channel: Channel; task: Task; may: boolean }) {
+function State({ channel, task, live, may }: { channel: Channel; task: Task; live: Live; may: boolean }) {
   const actions = useActions()
+  const round = roundWords(task.onScreen)
   return (
     <div className="tp-state">
       <p className="tp-status" title={t("panels.task.created", { when: since(task.createdAt) })}>
@@ -609,15 +610,16 @@ function State({ channel, task, may }: { channel: Channel; task: Task; may: bool
         <span className={task.cancelled ? "dim" : TONES[task.status]}>{statusWord(task)}</span>
         {task.archived && <span className="dimmer">{t("panels.task.archived")}</span>}
         <span className="dimmer">· {since(task.updatedAt)}</span>
+        {round && <span className="dimmer">· {round}</span>}
       </p>
       {may && (
         <span className="tp-moves">
           {task.status === "done" ? (
-            <button type="button" className="btn is-quiet is-small" onClick={() => actions.setTaskStatus(channel.code, task.id, "todo")}>
+            <button type="button" className="btn is-quiet is-small" onClick={() => actions.reopenTask(channel.code, task.id)}>
               {t("panels.task.reopen")}
             </button>
           ) : (
-            <button type="button" className="btn is-quiet is-small" onClick={() => actions.setTaskStatus(channel.code, task.id, "done")}>
+            <button type="button" className="btn is-quiet is-small" onClick={() => void live.press((on) => actions.finishTask(channel.code, task.id, on))}>
               {t("panels.task.mark.done")}
             </button>
           )}
@@ -627,10 +629,11 @@ function State({ channel, task, may }: { channel: Channel; task: Task; may: bool
   )
 }
 
-export function Cancel({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
+export function Cancel({ channel, task, live, open, onClose }: { channel: Channel; task: Task; live: Live; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
-  const [why, setWhy] = useState("")
+  const [why, setWhy] = useReason(reasonKey(channel.code, task.id, "cancel"))
+  const [asShown, lookAgain] = useAsShown(open, live.on, task.onScreen)
   const close = () => {
     setWhy("")
     onClose()
@@ -648,9 +651,9 @@ export function Cancel({ channel, task, open, onClose }: { channel: Channel; tas
         onSubmit={(e) => {
           e.preventDefault()
           if (!why.trim()) return
-          actions.cancelTask(channel.code, task.id, why.trim())
+          if (!actions.cancelTask(channel.code, task.id, why.trim(), asShown)) return lookAgain()
           toast(t("panels.task.cancelled", { task: String(task.id) }))
-          close()
+          onClose()
         }}
       >
         <input

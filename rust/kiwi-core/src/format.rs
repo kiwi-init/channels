@@ -740,7 +740,7 @@ pub fn describe_event_with(
         Some(title) => format!("{} “{title}”", task_id(id)),
         None => task_id(id),
     };
-    let ev_task = || ev.get("task").and_then(Value::as_i64).unwrap_or(0);
+    let ev_task = || crate::checks::safe_integer(ev.get("task")).unwrap_or(0);
     let task = || task_of(ev_task());
     let note = |n: Option<&str>| match n.filter(|n| !n.is_empty()) {
         Some(n) => say("note", &[("note", n)]),
@@ -1461,7 +1461,7 @@ fn describe_update(
             String::new()
         }
     };
-    let id = ev.get("task").and_then(Value::as_i64).unwrap_or(0);
+    let id = crate::checks::safe_integer(ev.get("task")).unwrap_or(0);
     let state_s = str_of(ev, "state");
     let verdict = str_of(ev, "verdict");
     if verdict == Some("approved") && state_s == Some("done") {
@@ -1570,6 +1570,12 @@ fn describe_update(
             ],
         );
     }
+    if let Some(link) = ev.get("link") {
+        return say(
+            "task.linked",
+            &[("seq", &tpl(Some(link))), ("task", t), ("note", &note())],
+        );
+    }
     say("task.noted", &[("task", t), ("note", &note())])
 }
 
@@ -1579,6 +1585,7 @@ use crate::membership::inline_text as inline_js;
 use crate::room_rules::root_of;
 use crate::state::asks::handed_to;
 use crate::state::people::{fully_trusted, human_of, is_person as seat_is_person};
+use crate::state::rooms::{OUTSIDE_ROOM, message_sent_to, unless_outside};
 use crate::state::specs::{
     SpecStage, changed_since_approval, free_agents, spec_of_comment, spec_planner, spec_stage,
 };
@@ -2934,7 +2941,10 @@ pub fn format_status(snap: &Snapshot) -> String {
             handed.len()
         ));
         for h in &handed {
-            out.extend(handed_lines(h, now));
+            out.extend(match message_sent_to(state, h.ask, me) {
+                true => handed_lines(h, now),
+                false => vec![format!("  #{} {OUTSIDE_ROOM}", h.ask.seq)],
+            });
         }
     }
     let to_me: Vec<&Message> = state
@@ -2944,7 +2954,9 @@ pub fn format_status(snap: &Snapshot) -> String {
             let to = a.to.as_deref().unwrap_or(&[]);
             a.from != me
                 && !handed.iter().any(|h| std::ptr::eq(h.ask, *a))
-                && (to.is_empty() || to.iter().any(|n| n == me || n == "*"))
+                && (to.iter().any(|n| n == me)
+                    || ((to.is_empty() || to.iter().any(|n| n == "*"))
+                        && message_sent_to(state, a, me)))
         })
         .collect();
     let person_me = me_m.is_some_and(seat_is_person);
@@ -2978,9 +2990,8 @@ pub fn format_status(snap: &Snapshot) -> String {
             asks.len()
         ));
         for a in &asks {
-            out.push(format!(
-                "  #{} {}{}{}: {}",
-                a.seq,
+            let said = format!(
+                "{}{}{}: {}",
                 a.from,
                 if a.kind == "blocking" {
                     " [blocking]"
@@ -2989,6 +3000,11 @@ pub fn format_status(snap: &Snapshot) -> String {
                 },
                 held_line(state, a),
                 inline_text(&a.body, 140)
+            );
+            out.push(format!(
+                "  #{} {}",
+                a.seq,
+                unless_outside(state, &[a], me, said)
             ));
         }
     }
@@ -3004,7 +3020,8 @@ pub fn format_status(snap: &Snapshot) -> String {
                 .join(", ")
         ));
     }
-    let others = crate::state::asks::asked_of_people_by_others(state, me);
+    let mut others = crate::state::asks::asked_of_people_by_others(state, me);
+    others.retain(|a| message_sent_to(state, a, me));
     if !others.is_empty() {
         out.push(String::new());
         out.push(format!(
@@ -3056,12 +3073,16 @@ pub fn format_status(snap: &Snapshot) -> String {
                 between.len()
             ));
             for a in &between {
-                out.push(format!(
-                    "  #{} {} → {}: {}",
-                    a.seq,
+                let said = format!(
+                    "{} → {}: {}",
                     a.from,
                     a.to.as_ref().map_or("all".to_owned(), |t| t.join(",")),
                     inline_text(&a.body, 140)
+                );
+                out.push(format!(
+                    "  #{} {}",
+                    a.seq,
+                    unless_outside(state, &[a], me, said)
                 ));
             }
         }

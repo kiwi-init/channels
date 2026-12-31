@@ -1,12 +1,14 @@
+import "~/i18n/en/chat-message"
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 
-import { isGifReaction } from "@kiwi/core/protocol.ts"
+import { isGifReaction } from "@kiwi/core/protocol-checks.ts"
 
 import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
+import { earlierAnswer } from "~/chat/earlier"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -14,18 +16,17 @@ import { FlatFeed, opensThread } from "~/chat/flat"
 import { quotedExcerpt } from "~/chat/quote"
 import { preview, replyTo, useReplying } from "~/chat/reply"
 import { Body } from "~/chat/body"
-import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
 import { ago, clock } from "~/kit/time"
 import { memberOf, type Channel, type Image, type ImageSpot, type Message, type Person, type Sign } from "~/model"
 import { openMessage as showMessage } from "~/live/open-message"
-import { limitWords } from "~/live/refused"
 import { useAct } from "~/nav"
 import { nickname, roleWord } from "~/names"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 import { withNames } from "~/chat/linked"
+import { Unsent } from "~/chat/unsent-line"
 import { showMenu } from "~/kit/menu-open"
 import { later } from "~/kit/later"
 import { loadSpecCard, specCardNow } from "~/specs/card-load"
@@ -46,6 +47,8 @@ const BlockFilesView = later(() => import("~/chat/block-files").then((m) => m.Bl
 const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
 
+const isOver = (el: HTMLElement): boolean => el.scrollHeight > CLAMP_PX + 44
+
 const clampDue = new Map<HTMLElement, (over: boolean) => void>()
 
 function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
@@ -53,9 +56,10 @@ function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
   clampDue.set(el, set)
   if (!first) return
   queueMicrotask(() => {
+    if (!clampDue.size) return
     const due = [...clampDue]
     clampDue.clear()
-    const over = due.map(([box]) => box.isConnected && box.scrollHeight > CLAMP_PX + 44)
+    const over = due.map(([box]) => box.isConnected && isOver(box))
     flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false)))
   })
 }
@@ -67,11 +71,33 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   useLayoutEffect(() => {
     const el = box.current
     if (!on || !el) return
-    clampSoon(el, setOver)
-    const watch = new ResizeObserver(() => setOver(el.scrollHeight > CLAMP_PX + 44))
-    for (const child of el.children) watch.observe(child)
-    watch.observe(el)
-    return () => watch.disconnect()
+    const check = () => clampSoon(el, setOver)
+    check()
+    const observed = new WeakSet<Element>()
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => setOver(isOver(el)))
+    const observeChildren = () => {
+      if (!watch) return
+      for (const child of el.children) {
+        if (observed.has(child)) continue
+        observed.add(child)
+        watch.observe(child)
+      }
+    }
+    watch?.observe(el)
+    observeChildren()
+    const mutate =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            observeChildren()
+            check()
+          })
+    mutate?.observe(el, { childList: true, subtree: true })
+    return () => {
+      clampDue.delete(el)
+      watch?.disconnect()
+      mutate?.disconnect()
+    }
   }, [on])
   if (!on) return <>{children}</>
   return (
@@ -147,24 +173,6 @@ function Reacts({ channel, m }: { channel: Channel; m: Message }) {
   )
 }
 
-const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat.message.not.sent.limit" : channel.connection !== "live" ? "chat.message.not.sent.offline" : "chat.message.not.sent")
-
-function Unsent({ channel, m }: { channel: Channel; m: Message }) {
-  const { actions } = useAct()
-  if (m.failed === undefined) return null
-  return (
-    <p className="msg-failed" role="status" title={m.failed}>
-      {t(notSent(channel, m.failed))}
-      <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
-        {t("chat.message.retry")}
-      </button>
-      <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>
-        {m.block !== undefined ? t("chat.message.back.to.draft") : t("chat.message.delete")}
-      </button>
-    </p>
-  )
-}
-
 function AskLead({ channel, m, ask }: { channel: Channel; m: Message; ask: NonNullable<Sign["ask"]> }) {
   const { actions } = useAct()
   return (
@@ -216,7 +224,20 @@ const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.prese
 
 const chip = (c: Channel, id: number | undefined): string => {
   const t = id === undefined ? undefined : c.tasks.find((t) => t.id === id)
-  return t ? [t.status, wordsRaw(t.title), t.owner, t.pr?.number].join("\n") : ""
+  return t ? [t.status, wordsRaw(t.title), t.owner, t.cancelled ? "1" : "", t.pr?.number, t.pr?.state, t.pr?.checks].join("\n") : ""
+}
+
+const readOnly = (c: Channel): boolean => !!c.people.find((p) => p.you)?.readOnly
+
+const sameAsk = (x: Channel, y: Channel, id: string | undefined): boolean => {
+  if (id === undefined) return true
+  const a = x.asks.find((k) => k.id === id)
+  const b = y.asks.find((k) => k.id === id)
+  if (a !== b) return false
+  if (a?.kind !== "question" || a.answer || a.closed) return true
+  const ea = earlierAnswer(x, a)
+  const eb = earlierAnswer(y, a)
+  return ea?.at === eb?.at && ea?.chose === eb?.chose && ea?.text === eb?.text
 }
 
 export function sameRow(a: RowProps, b: RowProps): boolean {
@@ -228,6 +249,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
     a.inThread !== b.inThread ||
     a.quote !== b.quote ||
     a.onQuote !== b.onQuote ||
+    a.older !== b.older ||
     a.replyNext !== b.replyNext ||
     a.apart !== b.apart
   )
@@ -235,12 +257,16 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   const x = a.channel
   const y = b.channel
   if (x === y) return true
-  const { from, ask, task } = b.m
+  const { seq, from, ask, task } = b.m
   return (
+    (b.m.waits !== "left" || x.people === y.people) &&
     x.code === y.code &&
     x.you === y.you &&
+    x.connection === y.connection &&
+    readOnly(x) === readOnly(y) &&
     face(memberOf(x, from)) === face(memberOf(y, from)) &&
-    (ask === undefined || x.asks.find((k) => k.id === ask) === y.asks.find((k) => k.id === ask)) &&
+    x.specs?.find((s) => s.ask === seq) === y.specs?.find((s) => s.ask === seq) &&
+    sameAsk(x, y, ask) &&
     chip(x, task) === chip(y, task)
   )
 }

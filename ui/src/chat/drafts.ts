@@ -1,118 +1,178 @@
 import { useSyncExternalStore } from "react"
 
+import { loadMember } from "@kiwi/channel/store.ts"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
+import { boxOf, isOpenBox, noteUnkept, ownKey } from "~/chat/box-key"
+import { change, everyIn, hasDatabase } from "~/chat/kept-db"
+import { noteSaved } from "~/chat/older"
 import { t } from "~/i18n/i18n"
-import { isUpload, type Upload, type Where } from "~/model"
+import { exitsFinished } from "~/live/unsent-exit"
+import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
+import type { Lent, SendExtras, Upload, Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
-export const composerKey = (code: string, where: Where, inThread?: number): string => `${code}:${JSON.stringify(where)}:${inThread ?? ""}`
+export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`
 
-type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">
-
-const SAVED = "kiwi:drafts"
+export const DRAFT = "kiwi:draft:"
 const WRITE_MS = 500
 const KEEP_DRAFTS = 50
 const KEEP_CHARS = 1_000_000
 const KEEP_FILES = 20
 
-function shelf(pick: () => Storage): Shelf | null {
+type Entry = { key: string; text: string; at: number }
+
+function entryIn(key: string, saved: string): Entry {
   try {
-    return pick()
+    const got: unknown = JSON.parse(saved)
+    if (typeof got === "object" && got !== null && "text" in got && "at" in got && typeof got.text === "string" && typeof got.at === "number") return { key, text: got.text, at: got.at }
   } catch {
-    // No storage (tests, a locked-down page): drafts last until the window reloads.
-    return null
+    // Junk in storage is no draft, and the first to go.
   }
+  return { key, text: "", at: 0 }
 }
 
-function saved(on: Shelf | null): [string, string][] {
-  try {
-    const got: unknown = JSON.parse(on?.getItem(SAVED) ?? "{}")
-    if (typeof got !== "object" || got === null) return []
-    return Object.entries(got).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1].trim())
-  } catch {
-    // Junk in storage: start with no saved drafts.
-    return []
-  }
-}
-
-function newestThatFit(all: Iterable<[string, string]>): [string, string][] {
-  const kept: [string, string][] = []
-  let room = KEEP_CHARS
-  for (const [key, text] of [...all].reverse()) {
-    if (kept.length === KEEP_DRAFTS) break
-    if (!text.trim() || text.length > room) continue
-    room -= text.length
-    kept.unshift([key, text])
-  }
-  return kept
-}
+export type Loan = { back: () => boolean; gone: () => void }
 
 class Kept extends Map<string, string> {
   private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly lent = new Set<{ key: string; text: string }>()
+  private readonly waiting = new Set<string>()
+  private readonly touched = new Set<string>()
 
   constructor(
-    private readonly on: Shelf | null,
-    private readonly waitMs: number,
-    before: Shelf | null
+    private readonly on: TextShelf | null,
+    private readonly waitMs: number
   ) {
-    super(saved(on))
-    const carried = saved(before).filter(([key]) => !super.has(key))
-    for (const [key, text] of carried) super.set(key, text)
-    if (carried.length) this.write()
-    try {
-      before?.removeItem(SAVED)
-    } catch {
-      // The old session copy stays: it is read again, and never beats a newer draft.
-    }
+    super()
+    this.showSaved()
   }
 
   override set(key: string, text: string): this {
     const emptied = !text.trim() && !!super.get(key)?.trim()
-    super.delete(key)
     super.set(key, text)
-    this.soon()
+    this.changed(key)
     if (emptied) this.flush()
     return this
   }
 
   override delete(key: string): boolean {
     const had = super.delete(key)
-    if (had) this.soon()
+    if (had) this.changed(key)
     return had
   }
 
-  flush = (): void => {
-    if (this.timer === null) return
-    clearTimeout(this.timer)
-    this.write()
+  lend(key: string): Loan {
+    const loan = { key, text: this.get(key) ?? "" }
+    this.lent.add(loan)
+    this.set(key, "")
+    const end = (): boolean => {
+      const had = this.lent.delete(loan)
+      if (had) this.changed(key)
+      return had
+    }
+    return { back: end, gone: () => void end() }
   }
 
-  private soon(): void {
-    if (this.on) this.timer ??= setTimeout(() => this.write(), this.waitMs)
+  forget(mine: (key: string) => boolean): void {
+    for (const key of [...this.keys()].filter(mine)) super.delete(key)
+    for (const loan of [...this.lent].filter(({ key }) => mine(key))) this.lent.delete(loan)
+    for (const key of [...this.waiting].filter(mine)) this.waiting.delete(key)
+    for (const { key } of this.onDisk()) if (mine(key)) this.save(key, "", 0)
+  }
+
+  flush = (): void => {
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+    if (this.waiting.size) this.write()
+  }
+
+  isSaved(key: string): boolean {
+    this.flush()
+    return this.on !== null && !this.waiting.has(key) && (this.onDisk().find((saved) => saved.key === key)?.text ?? "") === this.withLent(key)
+  }
+
+  hasDisk(): boolean {
+    return this.on !== null
+  }
+
+  isTouched(key: string): boolean {
+    return this.touched.has(key)
+  }
+
+  takeIn(key: string, text: string, at: number): boolean {
+    const isSaved = this.save(key, text, at)
+    if (isSaved) super.set(key, text)
+    return isSaved
+  }
+
+  showSaved(): void {
+    for (const { key, text } of this.onDisk()) if (text && !this.has(key) && !this.touched.has(key)) super.set(key, text)
+  }
+
+  private changed(key: string): void {
+    this.touched.add(key)
+    if (!this.on) return
+    this.waiting.delete(key)
+    this.waiting.add(key)
+    this.timer ??= setTimeout(this.flush, this.waitMs)
+  }
+
+  private withLent(key: string): string {
+    const lent = [...this.lent].filter((loan) => loan.key === key).map((loan) => loan.text)
+    return [...lent, this.get(key) ?? ""].filter((words) => words.trim()).join("\n\n")
   }
 
   private write(): void {
-    this.timer = null
-    if (!this.on) return
-    const kept = newestThatFit(this)
+    const newest = Math.max(Date.now(), ...this.onDisk().map((saved) => saved.at + 1))
+    const all = [...this.waiting].map((key, i): Entry => ({ key, text: this.withLent(key), at: newest + i }))
+    const saved = all.sort((a, b) => Number(!!a.text) - Number(!!b.text)).filter(({ key, text, at }) => this.save(key, text, at))
+    for (const { key } of saved) this.waiting.delete(key)
+    if (saved.some(({ text }) => text)) this.dropOldest(new Set(saved.map(({ key }) => key)))
+  }
+
+  private save(key: string, text: string, at: number): boolean {
+    if (!this.on || (text && (text.length > KEEP_CHARS || !isOpenBox(key)))) return false
+    const saved = text.trim() ? JSON.stringify({ text, at }) : null
     try {
-      if (kept.length) this.on.setItem(SAVED, JSON.stringify(Object.fromEntries(kept)))
-      else this.on.removeItem(SAVED)
+      if (saved === null) this.on.removeItem(DRAFT + key)
+      else this.on.setItem(DRAFT + key, saved)
+      if (this.on.getItem(DRAFT + key) !== saved) return false
+      noteSaved(DRAFT + key)
+      return true
     } catch {
-      // Storage full or off: the draft still lives in memory until the window reloads.
+      // Storage full or off: the draft still lives in memory, and is written again with the next change.
+      return false
+    }
+  }
+
+  private dropOldest(justSaved: ReadonlySet<string>): void {
+    let count = 0
+    let room = KEEP_CHARS
+    const isNew = (one: Entry): number => Number(justSaved.has(one.key))
+    for (const { key, text } of this.onDisk().sort((a, b) => isNew(b) - isNew(a) || b.at - a.at)) {
+      if (!text || count === KEEP_DRAFTS || text.length > room) this.save(key, "", 0)
+      else {
+        count++
+        room -= text.length
+      }
+    }
+  }
+
+  private onDisk(): Entry[] {
+    try {
+      return entriesUnder(this.on, DRAFT).map((name) => entryIn(name.slice(DRAFT.length), this.on?.getItem(name) ?? ""))
+    } catch {
+      // Not readable now: what is on the disk stays there.
+      return []
     }
   }
 }
 
-export type KeptDrafts = Map<string, string> & { flush: () => void }
+export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isTouched" | "takeIn" | "showSaved">
 
-export const keptDrafts = (on: Shelf | null, waitMs = WRITE_MS, before: Shelf | null = null): KeptDrafts => new Kept(on, waitMs, before)
+export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 
-export const drafts = keptDrafts(
-  shelf(() => localStorage),
-  WRITE_MS,
-  shelf(() => sessionStorage)
-)
+export const drafts = keptDrafts(storage())
 
 if (typeof addEventListener === "function") {
   addEventListener("pagehide", drafts.flush)
@@ -121,75 +181,57 @@ if (typeof addEventListener === "function") {
   })
 }
 
-type KeptFiles = { files: Upload[]; at: number }
-
 export type FileShelf = {
   all(): Promise<[string, unknown][]>
   put(key: string, kept: KeptFiles): Promise<void>
   drop(key: string): Promise<void>
 }
 
-const isKeptFiles = (v: unknown): v is KeptFiles =>
-  typeof v === "object" && v !== null && "files" in v && "at" in v && typeof v.at === "number" && Array.isArray(v.files) && v.files.length > 0 && v.files.every(isUpload)
+type Whose = (key: string) => { owner: string; since: number } | null
 
-const DB = "kiwi-drafts"
-const FILES = "files"
-
-function fileShelf(): FileShelf | null {
-  if (typeof indexedDB === "undefined") return null
-  let open: Promise<IDBDatabase> | null = null
-  const db = (): Promise<IDBDatabase> =>
-    (open ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(DB, 1)
-      req.onupgradeneeded = () => void req.result.createObjectStore(FILES)
-      req.onsuccess = () => {
-        req.result.onclose = () => void (open = null)
-        resolve(req.result)
-      }
-      req.onerror = () => {
-        open = null
-        reject(req.error)
-      }
-    }))
-  const run = async <T>(mode: IDBTransactionMode, ask: (store: IDBObjectStore) => () => T): Promise<T> => {
-    const tx = (await db()).transaction(FILES, mode)
-    const result = ask(tx.objectStore(FILES))
-    return new Promise<T>((resolve, reject) => {
-      tx.oncomplete = () => resolve(result())
-      tx.onerror = () => reject(tx.error)
-      tx.onabort = () => reject(tx.error)
-    })
-  }
-  return {
-    all: () =>
-      run("readonly", (store) => {
-        const keys = store.getAllKeys()
-        const values = store.getAll()
-        return () => keys.result.map((key, i): [string, unknown] => [String(key), values.result[i]])
-      }),
-    put: (key, kept) => run("readwrite", (store) => (store.put(kept, key), () => undefined)),
-    drop: (key) => run("readwrite", (store) => (store.delete(key), () => undefined)),
-  }
+const memberOf: Whose = (key) => {
+  const member = loadMember(key.slice(0, key.indexOf(":")))
+  return member && { owner: ownerOf(member.access.roomId, member.identity.pk), since: member.at }
 }
+
+function isTheirs(kept: KeptFiles, me: ReturnType<Whose>): boolean {
+  if (kept.owner !== undefined) return kept.owner === me?.owner
+  return kept.at >= (me?.since ?? 0)
+}
+
+const fileShelf = (): FileShelf | null =>
+  hasDatabase()
+    ? {
+        all: () => everyIn("files"),
+        put: (key, kept) => change(({ files }) => void files.put(kept, key)),
+        drop: (key) => change(({ files }) => void files.delete(key)),
+      }
+    : null
 
 class Attached extends Map<string, Upload[]> {
   readonly loaded: Promise<void>
   private readonly touched = new Set<string>()
+  private readonly stamps = new Map<string, number>()
   private queue: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly on: FileShelf | null,
-    onLoad: () => void
+    onLoad: () => void,
+    first: Promise<boolean>,
+    private readonly whose: Whose
   ) {
     super()
-    this.loaded = on ? this.load(on).then(onLoad) : Promise.resolve()
+    this.loaded = on ? this.load(on, first).then(onLoad) : Promise.resolve()
   }
 
   override set(key: string, files: Upload[]): this {
     super.delete(key)
     super.set(key, files)
     this.touched.add(key)
-    this.write((on) => on.put(key, { files, at: Date.now() }))
+    const at = Math.max(Date.now(), ...[...this.stamps.values()].map((had) => had + 1))
+    this.stamps.set(key, at)
+    const owner = this.whose(key)?.owner
+    this.write((on) => on.put(key, { files, at, ...(owner === undefined ? {} : { owner }) }))
     const oldest = this.size > KEEP_FILES ? this.keys().next().value : undefined
     if (oldest !== undefined) this.delete(oldest)
     return this
@@ -201,21 +243,33 @@ class Attached extends Map<string, Upload[]> {
     return super.delete(key)
   }
 
+  lend(key: string): Lent {
+    this.touched.add(key)
+    const files = super.delete(key) ? this.stamps.get(key) : undefined
+    return { key, ...(files === undefined ? {} : { files }) }
+  }
+
+  sent(key: string): void {
+    if (!this.has(key)) this.delete(key)
+  }
+
   settled(): Promise<void> {
     return this.loaded.then(() => this.queue)
   }
 
-  private write(act: (on: FileShelf) => Promise<void>): void {
+  private write(act: (on: FileShelf) => Promise<void>, refused: () => void = () => {}): void {
     const on = this.on
     if (!on) return
     this.queue = this.queue.then(() =>
       act(on).catch(() => {
         // The disk refused it: the images still live in memory until the window reloads.
+        refused()
       })
     )
   }
 
-  private async load(on: FileShelf): Promise<void> {
+  private async load(on: FileShelf, first: Promise<boolean>): Promise<void> {
+    if (!(await first)) return
     const rows = await on.all().catch((): [string, unknown][] => {
       // No readable store: start with nothing attached.
       return []
@@ -223,39 +277,39 @@ class Attached extends Map<string, Upload[]> {
     const good = rows.flatMap(([key, kept]): [string, KeptFiles][] => (isKeptFiles(kept) ? [[key, kept]] : [])).sort((a, b) => a[1].at - b[1].at)
     const fresh = good.slice(-KEEP_FILES)
     const stale = new Set(rows.map(([key]) => key))
-    for (const [key, kept] of fresh) {
-      stale.delete(key)
-      if (!this.touched.has(key)) super.set(key, kept.files)
+    for (const [was, kept] of fresh) {
+      const key = ownKey(was)
+      if (key === null) continue
+      const me = this.whose(key)
+      const mine = isTheirs(kept, me)
+      if (key === was || !mine) stale.delete(was)
+      if (!mine || this.touched.has(key)) continue
+      super.set(key, kept.files)
+      this.stamps.set(key, kept.at)
+      if (key !== was) this.write((s) => s.put(key, { ...kept, ...(me ? { owner: me.owner } : {}) }), noteUnkept)
     }
     for (const key of stale) this.write((s) => s.drop(key))
   }
 }
 
-export type KeptAttached = Map<string, Upload[]> & { settled: () => Promise<void> }
+export type KeptAttached = Map<string, Upload[]> & { lend: (key: string) => Lent; sent: (key: string) => void; settled: () => Promise<void> }
 
-export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}): KeptAttached => new Attached(on, onLoad)
+export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}, first: Promise<boolean> = Promise.resolve(true), whose: Whose = () => null): KeptAttached =>
+  new Attached(on, onLoad, first, whose)
 
-const ofChannel =
-  (code: string) =>
-  (key: string): boolean =>
-    key.startsWith(`${code}:`)
-
-export function forgetChannelDrafts(code: string, kept: KeptDrafts = drafts, files: KeptAttached = attached): Promise<void> {
-  const mine = ofChannel(code)
-  for (const key of [...kept.keys()].filter(mine)) kept.delete(key)
-  kept.flush()
+export function forgetDrafts(mine: (key: string) => boolean = () => true, kept: KeptDrafts = drafts, files: KeptAttached = attached): Promise<void> {
+  const empty = () => [...files.keys()].filter(mine).map((key) => files.delete(key))
+  kept.forget(mine)
+  empty()
   return files.settled().then(() => {
-    for (const key of [...files.keys()].filter(mine)) files.delete(key)
+    empty()
     return files.settled()
   })
 }
 
 let restored = 0
 
-export const attached = keptAttached(fileShelf(), () => {
-  restored++
-  for (const l of listeners) l()
-})
+export const attached = keptAttached(fileShelf(), noteRestored, exitsFinished, memberOf)
 
 const backs = new Map<string, number>()
 const listeners = new Set<() => void>()
@@ -263,15 +317,67 @@ const listeners = new Set<() => void>()
 export type Placed = "composer" | "stash"
 
 export function giveBack(key: string, text: string, images: readonly Upload[], stash: (key: string, text: string) => void): Placed {
-  const busy = !!drafts.get(key)?.trim() || !!attached.get(key)?.length
+  const busy = !boxIsFree(key)
   if (busy) stash(key, text)
   else {
     drafts.set(key, text)
     if (images.length) attached.set(key, [...images])
   }
+  drafts.flush()
+  noteBack(key)
+  return busy ? "stash" : "composer"
+}
+
+export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "replyFrom" | "direct"> & { id: string }
+
+const returned = new Map<string, Returned>()
+
+export const boxIsFree = (key: string): boolean => !drafts.get(key)?.trim() && !attached.get(key)?.length
+
+export const isBack = (key: string, id: string): boolean => returned.get(key)?.id === id
+
+export function giveBackAs(message: Returned, key: string, text: string, images: readonly Upload[]): void {
+  drafts.set(key, text)
+  if (images.length) attached.set(key, [...images])
+  drafts.flush()
+  returned.set(key, message)
+  noteBack(key)
+}
+
+export function onlyDirect(key: string, id: string): void {
+  const message = returned.get(key)
+  if (message && message.id === id) returned.set(key, { ...message, direct: true })
+}
+
+export function takeReturned(key: string): Returned | undefined {
+  const message = returned.get(key)
+  returned.delete(key)
+  return message
+}
+
+export function arrived(key: string, id: string): void {
+  if (!isBack(key, id)) return
+  returned.delete(key)
+  drafts.set(key, "")
+  attached.delete(key)
+  noteBack(key)
+}
+
+export function wordsBack(key: string, text: string, stash: (key: string, text: string) => void): void {
+  if (drafts.get(key)?.trim()) stash(key, text)
+  else drafts.set(key, text)
+  drafts.flush()
+  noteBack(key)
+}
+
+function noteBack(key: string): void {
   backs.set(key, (backs.get(key) ?? 0) + 1)
   for (const l of listeners) l()
-  return busy ? "stash" : "composer"
+}
+
+export function noteRestored(): void {
+  restored++
+  for (const l of listeners) l()
 }
 
 const listen = (l: () => void) => {

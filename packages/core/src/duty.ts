@@ -1,12 +1,14 @@
 import { mentionsOf } from "./changes.ts";
 import { clockOf, nudgesDue } from "./clock.ts";
 import type { Event, Message } from "./protocol.ts";
+import { sentHere } from "./room-rules.ts";
 import { fullyTrusted } from "./state/people.ts";
 import { ago } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { handedTo } from "./state/asks.ts";
 import { HANDOVER_OPEN } from "./state/compact.ts";
-import type { ChannelState, Frozen, Task } from "./state/types.ts";
+import { OUTSIDE_ROOM } from "./state/rooms.ts";
+import type { ChannelState, DutyNote, Frozen, Task } from "./state/types.ts";
 import { holdOf, spanText, stepText, type LandingStep, type StepHold } from "./steps.ts";
 
 export interface HeldStep {
@@ -69,10 +71,18 @@ export function offDutySince(state: Frozen<Pick<ChannelState, "offDuty">>, name:
   return state.offDuty?.left.find(([who]) => who === name)?.[1];
 }
 
-export function offDutyLines(state: Frozen<Pick<ChannelState, "offDuty" | "tasks">>, since: number, until: number): string[] {
+type AnswerNote = Frozen<Extract<DutyNote, { kind: "answer" }>>;
+
+function saidTo(state: Frozen<Pick<ChannelState, "rooms" | "members">>, note: AnswerNote, me: string): string {
+  if (note.room === undefined) return "";
+  if (!sentHere(state, note.room, me)) return `: ${OUTSIDE_ROOM}`;
+  return note.said ? `: ${note.said}` : "";
+}
+
+export function offDutyLines(state: Frozen<Pick<ChannelState, "offDuty" | "tasks" | "rooms" | "members">>, me: string, since: number, until: number): string[] {
   const within = (seq: number | undefined): boolean => seq !== undefined && seq > since && seq <= until;
   const notes = (state.offDuty?.notes ?? []).filter((n) => within(n.seq));
-  const answered = notes.flatMap((n) => (n.kind === "answer" ? [`#${n.ask}, answered by ${inlineText(n.by, 40)} (#${n.seq})${n.said ? `: ${n.said}` : ""}`] : []));
+  const answered = notes.flatMap((n) => (n.kind === "answer" ? [`#${n.ask}, answered by ${inlineText(n.by, 40)} (#${n.seq})${saidTo(state, n, me)}`] : []));
   const holds = notes.flatMap((n) =>
     n.kind === "hold"
       ? [`T${n.task} ${n.step} held by ${inlineText(n.by, 40)}: ${inlineText(n.reason, 120)} (#${n.seq})`]

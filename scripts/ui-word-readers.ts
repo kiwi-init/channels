@@ -13,6 +13,7 @@ const LOOKUPS = new Set(["t", "say"]);
 const KEY_TYPES = new Set(["Key", "EventKey"]);
 const NOT_A_READ = new Set(["ExpressionStatement", "NewExpression", "SwitchCase", "ThrowStatement", "TaggedTemplateExpression"]);
 const WILD = Symbol("wild");
+const ANY_KEY = "^.*$";
 
 type Node = { type?: string; [k: string]: unknown };
 type Part = string | typeof WILD;
@@ -265,6 +266,8 @@ function normalized(parts: readonly Part[]): Part[] {
   return out;
 }
 
+const familyOf = (parts: readonly Part[]): RegExp => new RegExp(`^${parts.map((p) => (p === WILD ? ".*" : escaped(p))).join("")}$`);
+
 function keyShaped(parts: readonly Part[]): boolean {
   const texts = parts.filter((p): p is string => typeof p === "string");
   return texts.every((s) => /^[\w.-]+$/.test(s)) && texts.some((s) => /[a-z]/i.test(s)) && texts.join("").includes(".");
@@ -282,7 +285,7 @@ export function readersIn(sources: readonly Source[]): Readers {
     if (parts.every((p) => typeof p === "string")) return void literals.add(parts.join(""));
     const bridge = parts.length === 2 && parts[0] === EVENTS && parts[1] === WILD;
     if (bridge || (place === "data" && !keyShaped(parts))) return;
-    patterns.push(new RegExp(`^${parts.map((p) => (p === WILD ? ".*" : escaped(p))).join("")}$`));
+    patterns.push(familyOf(parts));
   };
   let fedElsewhere = new Set<string>();
   let flows: Flow[] = [];
@@ -346,6 +349,47 @@ function filesUnder(globs: readonly string[]): string[] {
   return globs.flatMap((g) => [...new Glob(g).scanSync({ cwd: ROOT })]).sort();
 }
 
+export function lateWords(catalogs: readonly Source[]): Map<string, string> {
+  return new Map(catalogs.filter((c) => c.code.includes("addWords(")).flatMap((c) => keysIn(c.file, c.code).map((k) => [k, c.file.replace(/^ui\/src\/|\.ts$/g, "")] as const)));
+}
+
+function importsOf(program: Node): Set<string> {
+  const loaded = (program.body as Node[]).filter((n) => n.type === "ImportDeclaration" && n.importKind !== "type");
+  return new Set(loaded.map((n) => String((n.source as Node).value)));
+}
+
+function keysWritten(program: Node): { whole: Set<string>; families: RegExp[] } {
+  const consts = constsIn(program);
+  const whole = new Set<string>();
+  const families: RegExp[] = [];
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!isNode(n) || TYPE_ONLY.has(String(n.type))) return;
+    if (isText(n) || n.type === "TemplateLiteral" || isConcat(n)) {
+      const parts = normalized(partsOf(n, consts));
+      const head = parts[0];
+      if (parts.length === 1 && typeof head === "string") whole.add(head);
+      else if (typeof head === "string" && head.includes(".") && keyShaped(parts)) families.push(familyOf(parts));
+    }
+    children(n, walk);
+  };
+  walk(program);
+  return { whole, families };
+}
+
+export function withoutTheirWords(late: ReadonlyMap<string, string>, sources: readonly Source[]): string[] {
+  return parsedAll(sources).flatMap(({ file, program }, i) => {
+    const { whole, families } = keysWritten(program);
+    const looked = readersIn(sources.slice(i, i + 1)).patterns.filter((p) => p.source !== ANY_KEY);
+    const loaded = importsOf(program);
+    const missing = new Map<string, string>();
+    for (const [key, home] of late) if (!missing.has(home) && !loaded.has(`~/${home}`) && (whole.has(key) || [...families, ...looked].some((p) => p.test(key)))) missing.set(home, key);
+    return [...missing].map(([home, key]) => `${file} shows "${key}": import "~/${home}"`);
+  });
+}
+
+const catalogSources = (): Source[] => filesUnder(["ui/src/i18n/en/*.ts"]).map((f) => ({ file: f, code: readFileSync(join(ROOT, f), "utf8") }));
+
 export function catalogKeys(): string[] {
   const en = filesUnder(["ui/src/i18n/en.ts", "ui/src/i18n/en/*.ts"]).filter((f) => !/\/(?:all|events)\.ts$/.test(f));
   const ui = en.flatMap((f) => keysIn(f, readFileSync(join(ROOT, f), "utf8")).filter((k) => k.includes(".")));
@@ -363,12 +407,24 @@ export function productionSources(): Source[] {
 
 if (import.meta.main) {
   const keys = catalogKeys();
-  const left = unread(keys, readersIn(productionSources()));
+  const sources = productionSources();
+  const left = unread(keys, readersIn(sources));
   if (left.length) {
     console.error(
       `${left.length} UI word key${left.length === 1 ? " has" : "s have"} no reader in production code (a catalog or a test doesn't count). Remove each from all five catalogs, or look it up:`,
     );
     for (const k of left) console.error(`  ${k}`);
+    process.exit(1);
+  }
+  const bare = withoutTheirWords(
+    lateWords(catalogSources()),
+    sources.filter((s) => s.file.startsWith("ui/")),
+  );
+  if (bare.length) {
+    console.error(
+      `${bare.length} place${bare.length === 1 ? " shows a word" : "s show words"} without loading the file it lives in. A person sees the key instead of the text when no other part has loaded that file yet. Add the import:`,
+    );
+    for (const line of bare) console.error(`  ${line}`);
     process.exit(1);
   }
   console.log(`ui words: all ${keys.length} keys have a production reader (${relative(ROOT, join(ROOT, "ui/src/i18n"))})`);

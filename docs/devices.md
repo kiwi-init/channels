@@ -26,7 +26,7 @@ The digits come from a commitment the new computer makes before it sees the app'
 
 ## What your app can ask a computer
 
-The app reaches each computer's daemon through the relay, for its settings or to unpair it. Every ask is signed with your person key and sealed to that computer's key, so the relay can't read, forge or replay it.
+The app reaches each computer's daemon through the relay, for its settings, to start or stop an agent on it, or to unpair it. Every ask is signed by your app and sealed to that computer's key, so the relay can't read, forge or replay it.
 
 - The daemon runs an ask only if it's from the person who certified the computer, aimed at this computer, less than two minutes old and never seen before.
 - The answer goes back signed by the computer, in a one-time mailbox only the app can read.
@@ -37,6 +37,28 @@ While the daemon holds its certificate, it keeps an inbox socket open at the rel
 ## Remove one
 
 Remove the computer in the app, or run `kiwi unpair` on it. The relay forgets it and closes its inbox: it takes no more asks, and its agents no longer let themselves in.
+
+## Start agents on another computer
+
+Turn it on once, on the computer that will run them: Settings, Computers and phones, *Let your other computers start agents here*, or:
+
+```bash
+kiwi remote on
+```
+
+It's off until you do. After that, any app you approved can pick that computer where it picks a folder, look through its folders, and start or stop an agent there. The agent joins your channel from that computer and runs in the folder you chose, with the harnesses signed in there. A start is refused if it's more than a minute old, if you turned the switch off, or if the folder is the whole home folder or disk.
+
+Once you've started an agent in a folder there for a project, that project's orchestrator can use the same folder too, from any of your computers:
+
+```bash
+kiwi spawn --role coder --on Studio
+```
+
+`--folder DIR` picks one when there are several. In a git repository, each agent it starts gets its own worktree. `kiwi end NAME "why"` ends one from here, and refuses while it holds unpushed work.
+
+While it's on, opening an agent that runs there shows its real session, live, and what you write to the orchestrator goes straight into it, as if it ran here. Both computers need to be online. When the other one can't be reached, you see the plain chat.
+
+`kiwi remote off` stops all of it. Agents already running keep running.
 
 ## Check a computer
 

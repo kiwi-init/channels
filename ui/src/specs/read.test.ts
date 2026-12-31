@@ -84,6 +84,10 @@ describe("a spec reads where it stands, in words a person reads", () => {
     expect(needsYou(spec({ canJudge: true, stage: "working", changed: true, ready }))).toBe(true)
     expect(needsYou(spec({ canJudge: true, stage: "working", changed: true }))).toBe(false)
     expect(needsYou(spec({ canJudge: true, stage: "delivered" }))).toBe(true)
+    expect(needsYou(spec({ canJudge: true, ready: { by: "atlas", at: NOW, v: 10 } }))).toBe(false)
+    expect(needsYou(spec({ canJudge: true, stage: "working", changed: true, ready: { by: "atlas", at: NOW, v: 10 } }))).toBe(false)
+    expect(needsYou(spec({ canJudge: true, ready, result: { verdict: "accepted", by: "jow", at: NOW } }))).toBe(false)
+    expect(stageLine(channel(), spec({ canJudge: true, ready: { by: "atlas", at: NOW, v: 10 } })).line).toBe("not marked ready yet")
   })
 })
 

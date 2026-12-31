@@ -145,6 +145,13 @@ describe("a project's specs, as rooms: what waits on you, what's working, what's
     expect(g.resolved.map((s) => s.ask)).toEqual([8])
   })
 
+  test("a ready mark from an older version doesn't put a draft in needs you", () => {
+    const stale = spec(10, { stage: "draft", canJudge: true, ready: { by: "atlas", at: 10, v: 99 } })
+    const g = specGroupsOf({ specs: [stale] })
+    expect(g.needs).toEqual([])
+    expect(g.working.map((s) => s.ask)).toEqual([10])
+  })
+
   test("a spec shows the harnesses of the agents on its tasks and its planner, once each", () => {
     const people = [
       { name: "win", kind: "agent", harness: "claude" },
@@ -177,6 +184,8 @@ describe("a sidebar row says what its dot and count show", () => {
   test("what needs you wins over unread, and the working count follows", () => {
     expect(sideLabel({ ...card, needsYou: 3, unread: 9, working: 2 })).toBe("kiwi, 3 need you, 2 working")
     expect(sideLabel({ ...card, unread: 4 })).toBe("kiwi, 4 unread")
+    expect(sideLabel({ ...card, unread: "some" })).toBe("kiwi, new messages")
+    expect(sideLabel({ ...card, needsYou: 3, unread: "some" })).toBe("kiwi, 3 need you")
   })
   test("an offline orchestrator is said by name", () => {
     expect(sideLabel({ ...card, lead: "off" })).toBe("kiwi, atlas is offline")

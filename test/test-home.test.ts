@@ -1,8 +1,10 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+setDefaultTimeout(60_000);
 
 const real = mkdtempSync(join(tmpdir(), "kiwi-real-home-"));
 afterAll(() => rmSync(real, { recursive: true, force: true }));

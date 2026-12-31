@@ -24,6 +24,12 @@ describe("which models are quarantined", () => {
     for (const m of ["claude-opus-5-5", "claude-sonnet-5-5", "grok-4", "grok-4.70", "grok-5", "lunar-1", "gpt-5", "livewire-bump.yml"]) expect(quarantined(m, rules)).toBe(false);
   });
 
+  test("Gemini Neon is allowed, by any of its names; every other Gemini stays quarantined", () => {
+    for (const m of ["gemini-4-neon", "gemini-neon", "Gemini Neon", "google/gemini-4-neon", "neon"]) expect(quarantined(m, rules)).toBe(false);
+    for (const m of ["gemini", "gemini-4-pro", "gemini-4-flash", "gemini-4-neonate"]) expect(quarantined(m, rules)).toBe(true);
+    expect(quarantined("gemini-4-neon", readRules('{"models":["gemini"]}'))).toBe(true);
+  });
+
   test("a disclosure is a line of its own, with or without Agent:, in plain text or markdown", () => {
     const body = [
       "claude-opus-5-5 on behalf of Jonatas Walker",
@@ -58,6 +64,13 @@ describe("a pull request a quarantined model wrote turns into a labeled draft un
 
   test("a model that is not on the list leaves the pull request alone", () => {
     expect(plan(state("claude-opus-5-5 on behalf of Jonatas Walker", [{ sha: sha("a"), message: "x" }]), rules, BOT)).toEqual({ held: false, actions: [] });
+  });
+
+  test("a pull request from Gemini Neon is left alone, and a commit from another Gemini in it still counts", () => {
+    const body = "gemini-4-neon on behalf of Jonatas Walker";
+    expect(plan(state(body, [{ sha: sha("a"), message: "x" }]), rules, BOT)).toEqual({ held: false, actions: [] });
+    const mixed = plan(state(body, [{ sha: sha("b"), message: "x\n\nAgent: gemini-3-pro on behalf of Jonatas Walker" }]), rules, BOT);
+    expect(said(mixed.actions)).toContain("`gemini-3-pro` (bbbbbbb)");
   });
 
   test("marking it ready, or editing the model out of the description, drafts it again while the label stays", () => {

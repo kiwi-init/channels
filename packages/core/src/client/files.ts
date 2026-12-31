@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { FILE_PIECE_BYTES, fileAttachment, filePieceSizes, MAX_FILE_BYTES, type FileAttachment, type FilePiece } from "../protocol.ts";
+import { FILE_PIECE_BYTES, filePieceSizes, MAX_FILE_BYTES, type FileAttachment, type FilePiece } from "../protocol.ts";
+import { fileAttachment } from "../protocol-checks.ts";
 import { Rejected } from "../refusals.ts";
 import { fetchBlob, openSized, storeSealed } from "./blob-io.ts";
 import type { ChannelCore } from "./core.ts";

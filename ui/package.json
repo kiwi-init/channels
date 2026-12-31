@@ -3,6 +3,19 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
+  "elyx": {
+    "root": "./src/demo/elyx/root.tsx#RenderRoot",
+    "adapters": [
+      "./src/demo/elyx/person.adapter.ts",
+      "./src/demo/elyx/github.adapter.ts",
+      "./src/demo/elyx/channel.adapter.ts",
+      "./src/demo/elyx/message.adapter.ts",
+      "./src/demo/elyx/ask.adapter.ts",
+      "./src/demo/elyx/spec.adapter.ts",
+      "./src/demo/elyx/kit.adapter.ts",
+      "./src/demo/elyx/app.adapter.ts"
+    ]
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsrs -b && vite build",
@@ -19,7 +32,6 @@
     "@kiwi/secrets": "workspace:*",
     "mermaid": "^12.4.0",
     "prosemirror-commands": "1.7.2",
-    "prosemirror-inputrules": "1.7.0",
     "prosemirror-keymap": "1.2.3",
     "prosemirror-model": "1.25.13",
     "prosemirror-schema-list": "1.6.1",

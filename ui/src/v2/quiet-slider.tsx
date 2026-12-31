@@ -1,8 +1,11 @@
+import "~/i18n/en/v2"
+import "~/i18n/en/modals"
 import { type CSSProperties, useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { haptic } from "~/kit/haptic"
 import { HeldStrip, useHeld } from "~/kit/held"
+import { quietHold } from "~/v2/channel-holds"
 
 const STOPS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 240] as const
 
@@ -19,8 +22,9 @@ export function span(minutes: number): string {
 }
 
 export function QuietSlider({ code, minutes, can, onSet }: { code: string; minutes: number; can: boolean; onSet: (minutes: number) => void }) {
-  const held = useHeld<number>(`quiet:${code}`, (value) => onSet(value))
-  const settled = held.value ?? minutes
+  const held = useHeld(quietHold(code), (value) => onSet(Number(value)))
+  const waiting = held.value === null ? null : Number(held.value)
+  const settled = waiting ?? minutes
   const [drag, setDrag] = useState<number | null>(null)
   const shown = drag ?? settled
   const stops = quietStops(minutes)
@@ -30,7 +34,7 @@ export function QuietSlider({ code, minutes, can, onSet }: { code: string; minut
   const release = () => {
     if (drag === null) return
     setDrag(null)
-    if (drag !== settled) held.hold(drag, t("v2.quiet.set", { time: span(drag) }))
+    if (drag !== settled) held.hold(String(drag), t("v2.quiet.set", { time: span(drag) }))
   }
   return (
     <div className="v2-quiet">
@@ -68,7 +72,7 @@ export function QuietSlider({ code, minutes, can, onSet }: { code: string; minut
           </li>
         ))}
       </ol>
-      {held.value !== null && <HeldStrip text={t("v2.quiet.set", { time: span(held.value) })} at={held.at} onUndo={held.undo} undo={t("v2.decide.undo")} />}
+      {waiting !== null && <HeldStrip text={t("v2.quiet.set", { time: span(waiting) })} at={held.at} onUndo={held.undo} undo={t("v2.decide.undo")} />}
     </div>
   )
 }

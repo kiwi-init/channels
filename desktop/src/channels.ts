@@ -29,6 +29,7 @@ let dir = "";
 let seats: ChannelIdentityView[] = [];
 let person: string | null = null;
 let mine: string[] = [];
+let signedOut = false;
 let memory: Memory = { records: {}, checks: {} };
 let writing: ReturnType<typeof setTimeout> | null = null;
 let nextId = 1;
@@ -97,6 +98,7 @@ async function asked(msg: Ask): Promise<Done> {
 
 const keyring = new Keyring({
   relay: () => relay,
+  signedOut: () => signedOut,
   seats: () => seats,
   save: async (entry, approvedRequest) => void (await asked({ type: "save", entry, approvedRequest })),
   access: async (code, pk, access) => void (await asked({ type: "access", code, pk, access })),
@@ -104,6 +106,12 @@ const keyring = new Keyring({
     const gone = dir ? seats.flatMap((s) => (s.code === code && s.roomId ? [docsDir(s.roomId, s.pk)] : [])) : [];
     await asked({ type: "forget", code });
     await Promise.all(gone.map(forgetDocs));
+  },
+  settle: async (code, how) => (await asked({ type: "settle", code, how })).settled === true,
+  aside: {
+    put: async (code) => void (await asked({ type: "aside", code })),
+    back: async (code) => void (await asked({ type: "back", code })),
+    closing: async (code, on) => void (await asked({ type: "closing", code, on })),
   },
   prove: async (code, memberPk): Promise<JoinClaims | null> => (await asked({ type: "prove", code, memberPk })).claim ?? null,
   githubToken: async () => (await asked({ type: "githubToken" })).token ?? null,
@@ -137,15 +145,23 @@ parent.on("message", (e) => {
       seats = m.seats;
       person = m.person;
       mine = m.mine;
+      signedOut = m.signedOut;
       loadMemory();
       void keyring.finishCreating().catch(() => {});
+      void keyring.settleClosing().catch(() => {});
       return;
-    case "seats":
+    case "seats": {
+      const moved = relay !== m.relay;
+      const back = signedOut && !m.signedOut;
+      relay = m.relay;
       seats = m.seats;
       person = m.person;
       mine = m.mine;
-      if (seats.some((c) => c.creating && !c.access)) void keyring.finishCreating().catch(() => {});
+      if (m.signedOut && !signedOut) keyring.quiet();
+      signedOut = m.signedOut;
+      if (moved || back || seats.some((c) => c.creating && !c.unmade && !c.unanswered && !c.access)) void keyring.finishCreating().catch(() => {});
       return;
+    }
     case "flush":
       writeMemory();
       void keyring

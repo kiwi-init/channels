@@ -9,7 +9,8 @@ import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
 import { readInvite } from "@kiwi/core/invite.ts";
-import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv[2]);
@@ -24,13 +25,13 @@ for (const opener of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", opener), 0o755);
 }
-const cliEnv = {
+const cliEnv = ownHome({
   KIWI_MODEL: "claude-sonnet-5-5",
   ...isolatedHarnessEnv(process.env, join(cli, "harness")),
   KIWI_HOME: join(cli, "home"),
   CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
   PATH: `${join(cli, "bin")}:${process.env.PATH}`,
-};
+});
 
 const CALL_MS = 30_000;
 const JOIN_MS = 90_000;

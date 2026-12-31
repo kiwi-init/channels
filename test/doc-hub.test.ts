@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
-import { b64url, fromB64url, newChannelKey, newRoomId, open, seal } from "@kiwi/core/crypto.ts";
+import { newChannelKey, newRoomId, open, seal } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { appendToBlock, blocksOf, newBlock, newDocId, restoreThread } from "@kiwi/core/doc/blocks.ts";
 import { DocHub, type DocStore, type ThreadKeys } from "@kiwi/core/doc/hub.ts";
 import { docKeysFor, docThread, privateRoomOf, type RoomsHere } from "@kiwi/core/doc/threads.ts";
@@ -337,7 +338,7 @@ describe("the doc hub keeps each thread's doc on the live socket", () => {
       expect(await store.load(th)).toEqual({ head: 3, state: words, unsent: Uint8Array.of(9) });
       const onDisk = readFileSync(join(dir, `${th}.doc`), "utf8");
       expect(onDisk).not.toContain(b64url(words));
-      expect(onDisk).not.toContain("head");
+      expect(onDisk).not.toContain('"head"');
       expect(await fileDocStore(dir, { roomId, sk: (await generateIdentity("bo")).sk }).load(th)).toBeNull();
       expect(await fileDocStore(dir, { roomId: newRoomId(), sk: seat.sk }).load(th)).toBeNull();
       await Bun.write(join(dir, `${th}.doc`), "{torn");

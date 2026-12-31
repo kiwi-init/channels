@@ -18,6 +18,12 @@ pub trait Procs: Sync {
     fn args(&self, pid: u32) -> Option<Vec<String>>;
     fn start(&self, pid: u32) -> Option<String>;
     fn alive(&self, pid: u32) -> bool;
+    fn state(&self, pid: u32) -> crate::lock::Alive {
+        match self.alive(pid) {
+            true => crate::lock::Alive::Runs,
+            false => crate::lock::Alive::Gone,
+        }
+    }
     /// Environment variable names of a process (Linux only; None elsewhere).
     fn env_names(&self, pid: u32) -> Option<Vec<String>>;
 }
@@ -133,6 +139,13 @@ pub fn start_now(pid: u32) -> Option<String> {
     start_by(pid, ps_now)
 }
 
+pub fn ended(pid: u32) -> bool {
+    if linux() || cfg!(windows) {
+        return crate::lock::zombie(pid);
+    }
+    ps_now(pid, "state=").is_some_and(|s| s.trim().starts_with('Z'))
+}
+
 impl Procs for System {
     fn info(&self, pid: u32) -> Option<ProcInfo> {
         if cfg!(target_os = "linux") {
@@ -183,6 +196,10 @@ impl Procs for System {
 
     fn alive(&self, pid: u32) -> bool {
         crate::lock::running(pid)
+    }
+
+    fn state(&self, pid: u32) -> crate::lock::Alive {
+        crate::lock::alive(pid)
     }
 
     fn env_names(&self, pid: u32) -> Option<Vec<String>> {

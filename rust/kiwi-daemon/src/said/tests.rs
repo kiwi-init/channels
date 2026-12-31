@@ -84,6 +84,41 @@ done
     bin
 }
 
+fn fake_kimi(dir: &Path) -> PathBuf {
+    let bin = fake_claude(dir);
+    let script = r#"#!/bin/sh
+says() {
+  echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"a-1\",\"update\":$1}}"
+}
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"method":"initialize"'*) echo "{$id,\"result\":{}}" ;;
+    *'"method":"session/new"'*) echo "{$id,\"result\":{\"sessionId\":\"a-1\"}}" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      asks=no
+      case "$line" in *"what's left"*) asks=yes ;; esac
+      if [ $asks = yes ] && [ -e DIR/refuses ]; then
+        rm DIR/refuses
+        echo "{$id,\"error\":{\"message\":\"Invalid request: another turn is already in progress\"}}"
+        says '{"sessionUpdate":"tool_call","toolCallId":"t","title":"make","kind":"execute"}'
+        if [ -e DIR/dies ]; then rm DIR/dies; exit 3; fi
+        says '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The build is stopped."}}'
+        says '{"sessionUpdate":"usage_update","used":1,"size":2}'
+        continue
+      fi
+      text="the closing text"
+      if [ $asks = yes ] && [ -e DIR/limit ]; then rm DIR/limit; text="Usage limit reached"; fi
+      says "{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"$text\"}}"
+      echo "{$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+  esac
+done
+"#;
+    std::fs::write(&bin, script.replace("DIR", &dir.to_string_lossy())).unwrap();
+    bin
+}
+
 struct World {
     owner: Identity,
     ann: Identity,
@@ -169,7 +204,10 @@ impl World {
         }))
         .unwrap();
         let mut spec = crate::builtin::spec_of(&row);
-        spec.bin = Some(fake_claude(w.work.path()));
+        spec.bin = Some(match harness {
+            "kimi" => fake_kimi(w.work.path()),
+            _ => fake_claude(w.work.path()),
+        });
         w.daemon.shared.host_spec(&row, spec);
         w
     }
@@ -248,7 +286,9 @@ impl World {
     }
 
     async fn run(&self, name: &str, p: &Value) -> Result<Value, &'static str> {
-        verb(self.shared(), name, p).await.map_err(|no| no.code)
+        verb(self.shared(), name, p, None)
+            .await
+            .map_err(|no| no.code)
     }
 
     async fn submit(&self, payload: &Value) -> Result<Value, &'static str> {
@@ -563,6 +603,40 @@ async fn a_message_sent_mid_turn_goes_in_and_a_failed_turn_goes_on() {
         w.until(id, published).await;
     }
     assert_eq!(w.times_told("second of two"), 1, "{}", w.told());
+}
+
+#[tokio::test]
+async fn what_kimi_says_on_a_turn_of_its_own_never_answers_a_waiting_message() {
+    only_its_answer_counts(false).await;
+}
+
+#[tokio::test]
+async fn what_kimi_did_on_its_own_before_it_exited_never_answers_a_waiting_message() {
+    only_its_answer_counts(true).await;
+}
+
+async fn only_its_answer_counts(dies: bool) {
+    let w = World::start_with("kimi").await;
+    if dies {
+        w.mark("dies", true);
+    }
+    w.mark("refuses", true);
+    w.mark("limit", true);
+    w.submit(&w.message(&w.owner, "gggggggggggggggg", "what's left?"))
+        .await
+        .unwrap();
+    let t = w.until("gggggggggggggggg", published).await;
+    assert_eq!(t["reply"]["body"], "the closing text");
+    assert_eq!(w.times_told("what's left?"), 3, "{}", w.told());
+    let log = w.log().await;
+    let stray = |m: &Message| m.body.contains("build is stopped") || m.body.contains("limit");
+    let by_bee = |m: &&Message| m.from == "bee" && m.kind == "msg" && stray(m);
+    let wrong: Vec<_> = log
+        .iter()
+        .filter(by_bee)
+        .filter(|m| m.re.is_some())
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]

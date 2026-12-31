@@ -4,6 +4,8 @@
 
 use crate::Shared;
 use crate::agent::Ctl;
+use crate::session::people::{Forgot, PRIVATE_LEFT, SeatKey, forget_gone};
+use crate::session::relay_api::noting_gone;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -218,6 +220,13 @@ async fn handle(
 ) -> Option<Value> {
     let r = match verb {
         "hello" => Ok(hello(shared)),
+        kiwi_ipc::PRINTED => match text(p, "token") {
+            Some(token) => {
+                shared.store.reads.printed(token);
+                Ok(Map::new())
+            }
+            None => Err(r#"printed needs {"token"}"#.to_string()),
+        },
         "admit" => match crate::admitter::room_of(p) {
             Some((relay, room, owner)) => {
                 crate::admitter::watch(&relay, &room, &owner, crate::admitter::GRACE_MS);
@@ -369,7 +378,7 @@ async fn handle(
             ));
         }
         "turn-app" | "turn-reach" | "turn-submit" | "turn-withdraw" | "turns" => {
-            return Some(match crate::said::verb(shared, verb, p).await {
+            return Some(match crate::said::verb(shared, verb, p, None).await {
                 Ok(v) => ok(id, obj(v)),
                 Err(no) => {
                     let mut v = fail(id, no.why, None);
@@ -387,6 +396,12 @@ async fn handle(
         "unpair" => crate::pairing::unpair_here(shared.home.clone())
             .await
             .map(|()| Map::new()),
+        "remote" => match p.get("on").and_then(Value::as_bool) {
+            Some(on) => crate::remote::set(shared, on)
+                .await
+                .map(|()| obj(crate::remote::status(shared))),
+            None => Ok(obj(crate::remote::status(shared))),
+        },
         "cmd" => return Some(cmd(shared, id, p).await),
         "hook" => {
             let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone())
@@ -463,6 +478,7 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         "certified": certified,
         "runtime": "rust",
     }));
+    said.insert(kiwi_ipc::CHECKS_SEEN.into(), true.into());
     if crate::pairing::list_split(&shared.home) {
         said.insert("listNotes".into(), json!(["split"]));
     }
@@ -561,7 +577,10 @@ fn in_room(shared: &Shared, room: &str) -> Vec<crate::agent::AgentHandle> {
 
 /// A hosted agent's own session: its newest rows, or with `row` what one tool call was given and
 /// gave back. `hosted` is false for an agent this computer didn't start.
-async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
+pub(crate) async fn agent_session(
+    shared: &Arc<Shared>,
+    p: &Value,
+) -> Result<Map<String, Value>, String> {
     let (Some(room), Some(agent)) = (text(p, "room"), text(p, "agent")) else {
         return Err(r#"session needs {"room", "agent", "limit"?, "seen"?, "row"?}"#.into());
     };
@@ -600,7 +619,7 @@ async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Va
 }
 
 /// What each agent hosted here for a room is doing: whether it is in a turn, and its newest step.
-async fn doing(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
+pub(crate) async fn doing(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
     let Some(room) = text(p, "room") else {
         return Err(r#"doing needs {"room"}"#.into());
     };
@@ -757,20 +776,12 @@ fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<Strin
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
-fn with_private_left(why: &str, said: String, kept: Result<bool, String>) -> String {
-    match kept {
-        Ok(true) => format!("{said}\n{}", crate::session::people::PRIVATE_LEFT),
-        Ok(false) => said,
-        Err(e) => format!("{why}. {e}"),
-    }
-}
-
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
 pub(crate) async fn gone_text(
     shared: &Shared,
     c: &kiwi_ipc::CmdParams,
-    r: Result<Value, crate::Failure>,
+    (r, gone): (Result<Value, crate::Failure>, Option<SeatKey>),
 ) -> Result<Value, crate::Failure> {
     let Err(f) = r else { return r };
     let closed = f.error == "the owner closed this channel";
@@ -786,23 +797,57 @@ pub(crate) async fn gone_text(
     let seat = crate::session::seat_for_read_off_thread(&shared.home, c)
         .await
         .ok();
-    let text = match &seat {
-        Some((alias, _)) if closed => {
-            let kept = crate::session::people::wipe_channel(&shared.home, &shared.store, alias);
-            let said = format!("{}; forgot it on this machine", f.error);
-            with_private_left(&f.error, said, kept)
-        }
-        Some((alias, name)) => {
-            let kept =
-                crate::session::people::forget_member(&shared.home, &shared.store, alias, name);
-            let said = format!(
-                "{} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
-                f.error,
-                kiwi_core::wake::as_option(name)
+    let why = &f.error;
+    let text = match seat.zip(gone) {
+        None => why.clone(),
+        Some(((alias, name), gone)) => {
+            let flags = format!(
+                "{} {}",
+                kiwi_core::wake::channel_option(&alias),
+                kiwi_core::wake::as_option(&name)
             );
-            with_private_left(&f.error, said, kept)
+            let with_private = |said: String, kept: bool| match kept {
+                true => format!("{said}\n{PRIVATE_LEFT}"),
+                false => said,
+            };
+            let forgot = forget_gone(&shared.home, &shared.store, &alias, &name, &gone, closed);
+            let after = crate::session::key_files::key_after(&shared.home, &name, &gone);
+            let key = match &after {
+                Some(after) => format!("{name}'s key {after}"),
+                None => format!("forgot {name}'s key on this machine"),
+            };
+            match forgot {
+                Err(e) => format!("{why}. {e}"),
+                Ok(Forgot::OwnerStays) => format!(
+                    "the relay doesn't know \"{alias}\" any more. {name}'s key owns the channel, so nothing was deleted here. `kiwi leave --here {flags}` sets it aside on this computer and keeps the key"
+                ),
+                Ok(Forgot::UnreadStays) => format!(
+                    "{why}. A key of \"{alias}\" on this computer can't be read, and it may be the owner's, so nothing was deleted here"
+                ),
+                Ok(Forgot::OthersStay(keys)) => {
+                    let stay = format!(
+                        "{name} is no longer in it on this machine; the other keys of \"{alias}\" stay"
+                    );
+                    let said: Vec<String> = [why.clone(), stay].into_iter().chain(keys).collect();
+                    said.join(". ")
+                }
+                Ok(Forgot::Agent(kept)) => with_private(
+                    format!("{why}; {key}. The owner's key of \"{alias}\" stays"),
+                    kept,
+                ),
+                Ok(Forgot::Channel(kept)) if closed => {
+                    let stays = after.map(|_| format!(". {key}")).unwrap_or_default();
+                    with_private(format!("{why}; forgot it on this machine{stays}"), kept)
+                }
+                Ok(Forgot::Channel(kept)) => with_private(
+                    format!(
+                        "{why} ({alias}); {key}. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
+                        kiwi_core::wake::as_option(&name)
+                    ),
+                    kept,
+                ),
+            }
         }
-        None => format!("{}; forgot it on this machine", f.error),
     };
     Err(crate::Failure {
         error: text,
@@ -820,9 +865,22 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         return fail(id, e, None);
     }
     let caller = crate::session::holds::Caller::of(&c);
-    let ran = crate::session::holds::called_by(caller, crate::builtin::cmd(shared, &c)).await;
+    let work = Box::pin(crate::builtin::cmd(shared, &c));
+    let (ran, gone) = noting_gone(crate::session::holds::called_by(caller.clone(), work)).await;
     if let Some(r) = ran {
-        return reply_of(id, gone_text(shared, &c, r).await);
+        let mut reply = reply_of(id, gone_text(shared, &c, (r, gone)).await);
+        if reply["ok"] == false
+            && let Some(q) = caller.question()
+        {
+            reply[kiwi_ipc::QUESTION] = json!(q);
+        }
+        if reply["ok"] == true
+            && reply["exit"].as_i64().unwrap_or(0) == 0
+            && let Some(token) = caller.looked().and_then(|l| shared.store.reads.hand_out(l))
+        {
+            reply[kiwi_ipc::PRINTED] = json!(token);
+        }
+        return reply;
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

@@ -1,5 +1,5 @@
 import type { Frozen } from "./state/types.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { isFullPath, sameFolder } from "./task-place.ts";
 
 export const SNAPSHOT_DIRTY_SHOWN = 20;

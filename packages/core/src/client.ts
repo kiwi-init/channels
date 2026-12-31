@@ -12,7 +12,8 @@ import type { Frozen } from "./state/types.ts";
 
 import type { Persona, Personality } from "./personality.ts";
 import type { InviteFor } from "./invite.ts";
-import { b64url, fromBase64, newRoomId, toBase64, type ChannelAccess } from "./crypto.ts";
+import { fromBase64, newRoomId, toBase64, type ChannelAccess } from "./crypto.ts";
+import { b64url } from "./bytes.ts";
 import type { Identity } from "./identity.ts";
 import type { JoinClaims, JoinRequest, Member, MemberInfo, PersonPowers } from "./membership.ts";
 import { isPerson, personOf, sentTo, withSeats, type RoomMember } from "./room-rules.ts";
@@ -134,6 +135,10 @@ export class Channel {
 
   get unopened(): Map<number, number> {
     return this.core.unopened;
+  }
+
+  get skipped(): Set<number> {
+    return this.core.skipped;
   }
 
   get keyless(): ReadonlySet<number> {
@@ -263,8 +268,8 @@ export class Channel {
    * the same key, e.g. after the config was lost): nothing new is granted.
    * Throws a RelayError 403 when the key isn't a member.
    */
-  static resume(relay: string, code: string, id: Identity): Promise<ChannelAccess> {
-    return run(Channel.fx.resume(relay, code, id));
+  static resume(relay: string, code: string, id: Identity, signal?: AbortSignal): Promise<ChannelAccess> {
+    return run(Channel.fx.resume(relay, code, id), signal);
   }
 
   /** Fetch this member's wrapped keys (after a rotation) and unwrap them. */
@@ -622,7 +627,7 @@ export class Channel {
     return null;
   }
 
-  async changeRoom(id: string, change: { name?: string; members?: readonly RoomPick[] }): Promise<boolean> {
+  async changeRoom(id: string, change: { name?: string; members?: readonly RoomPick[] }): Promise<number | null> {
     const now =
       this.core.memberRooms.get(id) ??
       (() => {
@@ -630,10 +635,9 @@ export class Channel {
         return sealed ? { members: sealed.members, ...(sealed.dm ? { dm: true as const } : {}), ...(sealed.self ? { self: true as const } : {}) } : undefined;
       })();
     if (!now) throw new Error("you're not in that members-only room");
-    let changed = false;
+    let sent: number | null = null;
     if (change.name) {
-      await this.send("renamed a room", { kind: "event", ev: { op: "room.rename", id, name: change.name } });
-      changed = true;
+      sent = await this.send("renamed a room", { kind: "event", ev: { op: "room.rename", id, name: change.name } });
     }
     if (change.members) {
       const roster = await this.members();
@@ -645,13 +649,12 @@ export class Channel {
       if (!same) {
         const name = this.core.roomNow.get(id)?.meta?.name ?? "";
         const kind = { ...(now.dm ? { dm: true as const } : {}), ...(now.self ? { self: true as const } : {}) };
-        await this.send("changed who a room is for", { kind: "event", ev: { op: "room.members", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
+        sent = await this.send("changed who a room is for", { kind: "event", ev: { op: "room.members", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
         const seq = this.core.memberRooms.get(id)?.seq;
         this.core.memberRooms.set(id, { members, ...kind, ...(seq === undefined ? {} : { seq }) });
-        changed = true;
       }
     }
-    return changed;
+    return sent;
   }
 
   async sentRooms(): Promise<string[]> {

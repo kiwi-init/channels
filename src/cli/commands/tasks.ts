@@ -3,8 +3,8 @@ import * as Option from "effect/Option";
 import { oneLook, openSession } from "../../agent.ts";
 import { contextLineOn, Keystore, loadConfig } from "../../config.ts";
 import { runPin, wellFormedRunId } from "@kiwi/core/checks.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
-import { requestLines, taskWords } from "@kiwi/core/request.ts";
+import { inlineText } from "@kiwi/core/names.ts";
+import { linkedLine, requestLines, taskWords } from "@kiwi/core/request.ts";
 import { formatTask, formatTasks, issueLinkText, looksLikeLine, taskStateWord } from "@kiwi/core/format.ts";
 import { reviewCheckOf, type TaskState } from "@kiwi/core/protocol.ts";
 import { linkedPr } from "@kiwi/core/stage.ts";
@@ -209,6 +209,13 @@ export const taskCommands: Record<string, Command> = {
             lines.push(`goal of #${t.ask}: ${(yield* s.nameGoal(t.ask, opt.goal)).goal}`);
           }
           return out(lines.join("\n"));
+        }
+        if (sub === "link") {
+          const seq = Number(
+            /^#?([1-9]\d{0,15})$/.exec(args[3] ?? "")?.[1] ?? (yield* die("usage: kiwi task link T7 N (N is the number of a person's message; the owner of T7 is told and reads it in full)")),
+          );
+          const { state, linked } = yield* s.taskLink(id, seq);
+          return out(linkedLine(state, state.tasks.get(id)!, s.me, linked));
         }
         if (sub === "landed") return yield* taskLanded(s, id);
         if (sub === "steps") return yield* taskSteps(s, id);

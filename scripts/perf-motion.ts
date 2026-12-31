@@ -9,6 +9,7 @@ import { startLocalRelay } from "./local-relay.ts";
 import { approveSpec, firstRun, letIn, newChannel, unfold, writeBlock } from "./perf-ui.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`Frames while each of the app's animations runs: a thread and a task opening and closing in the panel, a task moving on the board,
@@ -43,7 +44,7 @@ for (const opener of ["open", "xdg-open"]) {
 }
 const running: ChildProcess[] = [];
 function kiwi(argv: string[]): Promise<string> {
-  const env = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+  const env = ownHome({ KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
   const p = spawn("bun", ["src/cli/main.ts", ...argv], { cwd: ROOT, env });
   running.push(p);
   let out = "";

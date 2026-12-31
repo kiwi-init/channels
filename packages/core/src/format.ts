@@ -4,12 +4,14 @@ import type { Frozen } from "./state/types.ts";
 import { isSettingKey, memoryIndex, memoryOf } from "./memory.ts";
 import { asksPeople, ROLE_LABEL } from "./personality.ts";
 import { loadJson, loadSummary, memberLoad, showsLoad } from "./load.ts";
-import { inlineText, runsLine, type Runs } from "./membership.ts";
+import type { Runs } from "./membership.ts";
+import { inlineText, runsLine } from "./names.ts";
 import { snapshotLines } from "./task-snapshot.ts";
 import { fileMarker, GENERAL_ROOM, ignored, imageMarker, isRunning, powerChange, unarmedAlert } from "./protocol.ts";
 import type { Activity, Card, GithubNote, Message, OldTaskState, Reach, TaskState, Trust, Unarmed } from "./protocol.ts";
 import { describeScopes, presetOf, readScopes, SCOPE_LABELS, type Scope } from "./scopes.ts";
 import { rootOf, sentTo } from "./room-rules.ts";
+import { messageSentTo, OUTSIDE_ROOM, unlessOutside } from "./state/rooms.ts";
 import {
   askGroups,
   colorOf,
@@ -248,6 +250,7 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       if (ev.title) return say("task.renamed", { task: taskId(ev.task), title: ev.title });
       if (ev.detail !== undefined) return say("task.rewrote", { task: t });
       if (ev.proof) return say("task.proof", { task: t, proof: proofLabel(ev.proof), url: ev.proof.url, note: note(ev.note) });
+      if (ev.link !== undefined) return say("task.linked", { seq: String(ev.link), task: t, note: note(ev.note) });
       return say("task.noted", { task: t, note: note(ev.note) });
     }
     // Older clients' claims: still said, though they hold nothing now.
@@ -933,18 +936,18 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
       "",
       `decisions handed to you (${handed.length}), oldest first — decide one: kiwi reply <#> "…" · send it on to a person: kiwi ask-human --re <#> … (with --area NAME, the ones on one area share a card)`,
     );
-    for (const h of handed) out.push(...handedLines(h, now));
+    for (const h of handed) out.push(...(messageSentTo(state, h.ask, me) ? handedLines(h, now) : [`  #${h.ask.seq} ${OUTSIDE_ROOM}`]));
   }
-  const toMe = state.openAsks.filter((a) => a.from !== me && !handed.some((h) => h.ask === a) && (!a.to?.length || a.to.includes(me) || a.to.includes("*")));
+  const toMe = state.openAsks.filter((a) => a.from !== me && !handed.some((h) => h.ask === a) && (a.to?.includes(me) || ((!a.to?.length || a.to.includes("*")) && messageSentTo(state, a, me))));
   const self = state.members.get(me);
   const asks = self && isPerson(self) ? toMe.filter((a) => holdsWork(state, a)) : toMe;
   const digest = toMe.filter((a) => !asks.includes(a));
   if (asks.length) {
     out.push("", `waiting on you (${asks.length}) — answer with: kiwi reply <#> "…"`);
-    for (const a of asks) out.push(`  #${a.seq} ${a.from}${a.kind === "blocking" ? " [blocking]" : ""}${heldLine(state, a)}: ${inlineText(a.body, 140)}`);
+    for (const a of asks) out.push(`  #${a.seq} ${unlessOutside(state, [a], me, `${a.from}${a.kind === "blocking" ? " [blocking]" : ""}${heldLine(state, a)}: ${inlineText(a.body, 140)}`)}`);
   }
   if (digest.length) out.push("", `also asked, holding nothing up (${digest.length}): ${digest.map((a) => `#${a.seq}`).join(", ")}`);
-  const others = askedOfPeopleByOthers(state, me);
+  const others = askedOfPeopleByOthers(state, me).filter((a) => messageSentTo(state, a, me));
   if (others.length) {
     out.push("", `asked of people by others (${others.length}) — check these before asking the same:`);
     for (const a of others) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",")}${heldLine(state, a)}: ${inlineText(a.body, 140)}`);
@@ -958,7 +961,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   const between = state.lead === me ? state.openAsks.filter((a) => !listed.has(a.seq)) : [];
   if (between.length) {
     out.push("", `other open questions (${between.length}), as you are the lead — read one with: kiwi show N`);
-    for (const a of between) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
+    for (const a of between) out.push(`  #${a.seq} ${unlessOutside(state, [a], me, `${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`)}`);
   }
 
   const specs = [...state.specs.values()].filter((sp) => !sp.result).sort((a, b) => a.ask - b.ask);

@@ -91,6 +91,8 @@
         "src/meadow/meadow.page.ts",
         "src/meadow/scene.page.ts",
         "src/demo/room-members-page.tsx",
+        "src/demo/elyx/root.tsx",
+        "src/demo/elyx/*.adapter.ts",
         "stubs/react-native/index.js",
         "src/**/*.test.{ts,tsx}"
       ]

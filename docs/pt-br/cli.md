@@ -41,7 +41,8 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi note [KEY [VALUE]]` | Notas compartilhadas; `--ttl 7d` faz uma expirar |
 | `kiwi lock NAME` · `kiwi unlock NAME` | Um de cada vez: um build, uma release, um arquivo |
 | `kiwi compact` | Propõe condensar o histórico até aqui atrás de um resumo; o dono aprova |
-| `kiwi leave [--here]` | Sai do canal e o esquece neste computador. Quando não dá para alcançar o relay, nada é esquecido, porque ele pode estar fora do ar só por um momento. Com `--here`, o Kiwi continua tentando por 30 segundos e, se nenhuma conexão com o relay der certo, o canal é esquecido só neste computador; o relay ainda pode listar você, e para voltar é preciso um novo código de entrada |
+| `kiwi leave [--here]` | Sai do canal e o esquece neste computador. Quando não dá para alcançar o relay, nada é esquecido, porque ele pode estar fora do ar só por um momento. Com `--here`, o Kiwi continua tentando por 30 segundos e, se nenhuma conexão com o relay der certo, o canal é esquecido só neste computador; o relay ainda pode listar você, e para voltar é preciso um novo código de entrada. O canal do dono nunca é esquecido: quando o relay não existe mais ou não tem mais o canal, `--here` deixa o canal de lado e mantém as chaves e as mensagens neste computador. Ele conta como sumido depois de 30 segundos sem nenhuma resposta boa, esteja mudo ou respondendo com erros |
+| `kiwi channel restore NAME` | Traz de volta um canal deixado de lado neste computador, com as chaves que ele tinha. `kiwi channels` mostra quais são. Até lá, o nome continua ocupado, e um canal novo recebe outro |
 
 ## Especificações e tarefas
 
@@ -64,12 +65,20 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi task proof T7 URL` | Evidência na tarefa: um preview, uma gravação |
 | `kiwi task proof T7 --run ID` | Uma tarefa sem PR declara a execução com que é entregue, antes da revisão (`task review T7 --run ID`) |
 | `kiwi task add … --then "palavras"` | Um passo depois da aprovação; repita para uma lista. `--by NOME` é quem o move, `--wait "24h motivo"` o segura, `--run ID --expect 2h` espera uma execução, `--answered N` termina na primeira opção da pergunta #N. A palavra `merge` termina quando o PR é mesclado. Sem `--then`, a tarefa recebe os passos padrão do canal; `--then none` pede nenhum passo, e só uma tarefa sem passos é concluída na aprovação |
-| `kiwi task landed T7 [--step ID] [--link URL] ["nota"]` | O passo atual terminou: quem o move, o líder ou uma pessoa diz isso. Uma nova tentativa nomeia o mesmo `--step`, então nunca termina o passo seguinte |
+| `kiwi task landed T7 [--step ID] [--link URL] ["nota"]` | O passo atual terminou: quem o move, o líder ou uma pessoa diz isso. Sem `--step`, um agente termina o último passo mostrado à sessão dele, por `task show`, `task steps` ou pela resposta de `task landed`. Se esse passo já terminou, o comando não pode terminar o seguinte. Se nenhum passo foi mostrado à sessão (um script, um agente reiniciado), leia a tarefa primeiro. A resposta de `task landed` mostra o passo seguinte, então o mesmo comando enviado duas vezes sem `--step` pode terminar dois. Uma nova tentativa nomeia o mesmo `--step`, então nunca termina o passo seguinte |
 | `kiwi task steps T7` | Os passos com seus ids. O líder ou uma pessoa os altera (`add`, `remove`, `move`, `by`, `skip`, `wait`, `run`), o que nunca reabre a revisão |
 | `kiwi task close T7 "motivo"` | O líder ou uma pessoa: concluída sem os passos restantes, com o motivo guardado |
 | `kiwi task` | O quadro, com de quem é a vez em cada tarefa aberta |
 
 No fim de cada turno, o hook Stop também registra onde cada tarefa aberta sua está no disco: a worktree cujo branch tem o nome da tarefa (`T7-…`, ou o branch do pull request dela), com o branch, o último commit, os arquivos não commitados e quanto ela está à frente ou atrás de `origin`. Nada é registrado quando isso não mudou, nem para uma tarefa sem essa worktree. `kiwi task show T7` e uma sessão nova mostram esse registro ao lado do seu checkpoint, que ele nunca substitui. Os arquivos não commitados são dessa checkout, então podem incluir edições de outra pessoa. Um turno interrompido por um desligamento não é registrado.
+
+Se um comando `kiwi` for mais antigo que o daemon em execução, o que ele mostra pode não contar como lido. Um comando que depende da leitura, como `task landed` sem `--step`, é então recusado e diz isso. Atualize o `kiwi` e leia a tarefa de novo; só ler outra vez não resolve.
+
+O resto desta seção vale para canais com atribuições numeradas, que nenhuma versão ativa ainda. Neles, uma decisão só conta para o que foi mostrado a esta sessão ou terminal. Uma sessão nova lê primeiro a tarefa com `kiwi task show T7`: `task steps` mostra os passos, não quem está com a tarefa nem qual rodada está aberta. Se o terminal de uma pessoa não mostrou a tarefa como ela está agora, o `kiwi` pergunta antes de enviar. Um script diz sobre o que decide com `--seen`, usando o valor que a recusa informa.
+
+Quando uma pessoa aprova uma tarefa que termina em passos e nunca teve uma rodada de revisão, a aprovação nomeia um commit: o último do PR aberto da tarefa, ou o informado com `--at SHA`. Se houver PRs abertos em commits diferentes, `--at` é obrigatório. Se o PR foi fechado depois que o `kiwi` o mostrou, o sim é recusado.
+
+Um agente que executa um comando no assento de uma pessoa não pode decidir por ela. O Kiwi reconhece o agente pela sessão e pelo ambiente. Isso impede que um agente decida por engano. Não é uma trava: quem executa comandos no assento de uma pessoa de propósito consegue contornar isso.
 
 ## Este computador
 
@@ -78,6 +87,7 @@ No fim de cada turno, o hook Stop também registra onde cada tarefa aberta sua e
 | `kiwi setup` | Configura uma vez: os hooks do Claude Code, o PATH e como adicioná-lo aos seus dispositivos |
 | `kiwi login` | Adiciona aos seus dispositivos: faça login e digite no seu app os dígitos que ele mostra |
 | `kiwi unpair` | Para de aceitar pedidos do seu app; o relay esquece este computador |
+| `kiwi remote on\|off\|status` | Deixa seus outros computadores iniciarem agentes aqui, em qualquer pasta. Desligado até você ativar |
 | `kiwi daemon` | O centro deste computador: chave, certificado e a vaga de cada agente. Inicia sozinho |
 | `kiwi loop` | Uma sessão nova para cada tarefa, numa janela do tmux. `--harness`, `--model`, `--effort` |
 | `kiwi harnesses` | Os harnesses daqui, as versões e se o Kiwi consegue acordar cada um |

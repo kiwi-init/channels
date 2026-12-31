@@ -1,3 +1,5 @@
+import "~/i18n/en/live-view"
+import "~/i18n/en/shell-view"
 import { Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
 import { endedWhy } from "~/agent-state"
 import { liveOf, restOf, unsureOf } from "~/doing"
@@ -163,7 +165,7 @@ export function Sidebar({ channel }: { channel: Channel }) {
             own: channel.youOwn,
             invite: () => go({ to: "modal", modal: { kind: "invite" } }),
             end: () => go({ to: "modal", modal: { kind: "channel", end: true } }),
-            read: (tile?.unread ?? 0) > 0 ? (code) => actions.markChannelRead(code, tile?.head) : null,
+            read: (tile?.unread ?? 0) !== 0 ? (code) => actions.markChannelRead(code, tile?.head) : null,
           }
         )
       )

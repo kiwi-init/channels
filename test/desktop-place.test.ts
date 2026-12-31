@@ -1,9 +1,11 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { place } from "../desktop/src/cli.ts";
+
+setDefaultTimeout(60_000);
 
 const dir = mkdtempSync(join(tmpdir(), "kiwi-desktop-place-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

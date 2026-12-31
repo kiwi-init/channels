@@ -1,6 +1,8 @@
-import { decodeJoinCode, keepSeen, type ChannelAccess, type Seen } from "@kiwi/core/crypto.ts";
+import { keepSeen, type ChannelAccess, type Seen } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
-import { publicAccess } from "./public-channel.ts";
+import { asideEntries, asideSeats, publicAccess, wellFormedEntry } from "./public-channel.ts";
 
 export { publicChannel } from "./public-channel.ts";
 
@@ -73,20 +75,41 @@ function keepChannel(old: ChannelIdentityView, next: ChannelIdentityView): void 
 }
 
 export const REQUEST_GONE = "this join request was cancelled or replaced";
+export const STILL_MAKING = "you made this channel in this app and it isn't finished yet, so its key stays: you can't ask to join it";
+
+export const isMaking = (c: ChannelIdentityView): boolean => !!c.creating && !c.access;
+
+export type Settled =
+  | { kind: "made"; pk: string; relay: string; access: ChannelAccess }
+  | { kind: "unmade"; pk: string; relay: string }
+  | { kind: "unanswered"; pk: string; relay: string }
+  | { kind: "drop" };
+
+export function settleSeat(stored: ChannelIdentityView[], code: string, how: Settled, relay: string): ChannelIdentityView[] | null {
+  const seat = stored.find((c) => c.code === code && isMaking(c));
+  if (!seat) return null;
+  if (how.kind === "drop") return seat.unmade ? stored.filter((c) => c !== seat) : null;
+  if (seat.pk !== how.pk || (seat.relay ?? relay) !== how.relay) return null;
+  if (how.kind === "unanswered") return seat.unmade ? null : stored.map((c) => (c === seat ? { ...seat, unanswered: true } : c));
+  if (how.kind === "unmade") return stored.map((c) => (c === seat ? { ...omit(seat, "unanswered"), unmade: true } : c));
+  return acceptSeat(stored, { ...omit(seat, "creating", "unmade", "unanswered"), access: how.access });
+}
 
 export function acceptSeat(stored: ChannelIdentityView[], entry: ChannelIdentityView, approvedRequest?: string): ChannelIdentityView[] {
   const code = entry.code;
   if (approvedRequest !== undefined && !stored.some((c) => c.code === code && c.pk === entry.pk && !c.access && (c.requestId ?? "") === approvedRequest)) throw new Error(REQUEST_GONE);
   const other = code ? stored.find((c) => c.code === code && c.access && c.pk !== entry.pk) : undefined;
   if (other) throw new Error(`this app is already in this channel as ${other.idName ?? other.label}`);
-  const same = stored.find((c) => c.pk === entry.pk && c.code === code);
-  if (same) {
+  const making = code ? stored.find((c) => c.code === code && isMaking(c)) : undefined;
+  if (making && (making.pk !== entry.pk || (!entry.access && !entry.creating))) throw new Error(STILL_MAKING);
+  const replaced = stored.filter((c) => c.pk === entry.pk && c.code === code);
+  for (const same of replaced) {
     if (same.sk !== entry.sk || (same.xsk !== undefined && same.xsk !== entry.xsk)) throw new Error(`the keys of a saved channel can't change (${entry.label})`);
     const now = epochKeys(entry.access);
     if ([...epochKeys(same.access)].some(([e, k]) => now.get(e) !== k)) throw new Error(`the keys of a saved channel can't change (${entry.label})`);
     keepChannel(same, entry);
   }
-  return [...stored.filter((c) => c !== same && !(code && c.code === code)), entry];
+  return [...stored.filter((c) => !replaced.includes(c) && !(code && c.code === code)), entry];
 }
 
 export function withAccess(stored: ChannelIdentityView[], code: string, pk: string, access: ChannelAccess): ChannelIdentityView[] {
@@ -98,18 +121,35 @@ export function withAccess(stored: ChannelIdentityView[], code: string, pk: stri
   return stored.map((c) => (c === seat ? next : c));
 }
 
-function wellFormedEntry(v: unknown): v is ChannelIdentityView {
-  if (!v || typeof v !== "object") return false;
-  const c = v as Record<string, unknown>;
-  if (!str(c.label) || !str(c.pk) || !str(c.sk) || !str(c.code)) return false;
-  for (const k of ["xpk", "xsk", "roomId", "idName", "name", "requestId"]) if (c[k] !== undefined && !str(c[k])) return false;
-  if (c.at !== undefined && typeof c.at !== "number") return false;
-  if (c.access !== undefined) {
-    if (!publicAccess(c.access)) return false;
-    const keys = (c.access as { keys?: unknown }).keys;
-    if (!keys || typeof keys !== "object" || Object.values(keys).some((k) => !str(k))) return false;
-  } else if (!str(c.requestId)) return false;
-  return true;
+export interface HeldSeats {
+  channels: ChannelIdentityView[];
+  aside: unknown;
+}
+
+export function putAside({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
+  const seat = channels.find((c) => c.code === code && c.access);
+  if (!seat) throw new Error("this app isn't in that channel");
+  const before = asideSeats(aside).filter((c) => c.code === code);
+  if (before.some((c) => c.pk !== seat.pk)) throw new Error("another key for this channel is already set aside in this app, so nothing was moved");
+  const entry = { ...omit(seat, "closing"), relay: seat.relay ?? relay };
+  acceptSeat(before, entry);
+  const replaced = new Set<unknown>(before);
+  return { channels: channels.filter((c) => c !== seat), aside: [...asideEntries(aside).filter((c) => !replaced.has(c)), entry] };
+}
+
+export function withClosing(stored: ChannelIdentityView[], code: string, on: boolean): ChannelIdentityView[] {
+  return stored.map((c) => {
+    if (c.code !== code || !c.access || !!c.closing === on) return c;
+    const open = omit(c, "closing");
+    return on ? { ...open, closing: true } : open;
+  });
+}
+
+export function takeBack({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
+  const seat = asideSeats(aside).find((c) => c.code === code);
+  if (!seat) throw new Error("that channel isn't set aside in this app");
+  const open = omit(seat, "closing");
+  return { channels: acceptSeat(channels, seat.relay === relay ? omit(open, "relay") : open), aside: asideEntries(aside).filter((c) => c !== seat) };
 }
 
 function cleanEntry(e: ChannelIdentityView): ChannelIdentityView | null {

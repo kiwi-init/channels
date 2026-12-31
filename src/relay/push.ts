@@ -1,4 +1,4 @@
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import type { LiveBlob } from "@kiwi/core/live.ts";
 import type { PushPlatform, PushWake } from "@kiwi/core/push.ts";
 import { pkcs8Of } from "./github-app.ts";

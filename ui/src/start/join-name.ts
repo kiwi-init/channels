@@ -1,4 +1,4 @@
-import { handleFor, NAME_RE, RESERVED_NAMES } from "@kiwi/core/membership.ts"
+import { handleFor, NAME_RE, RESERVED_NAMES } from "@kiwi/core/names.ts"
 
 export type NameProblem = "allowed" | "reserved" | null
 

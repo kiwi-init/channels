@@ -14,9 +14,11 @@
 // Run from the repo root: bun rust/kiwi-core/vectors/session_h.ts
 import { readFileSync } from "node:fs";
 import { received } from "../../../packages/core/src/client/history.ts";
-import { b64url, fromB64url, newChannelKey, newRoomId, seal, sealTo } from "../../../packages/core/src/crypto.ts";
+import { newChannelKey, newRoomId, seal, sealTo } from "../../../packages/core/src/crypto.ts";
+import { b64url, fromB64url } from "../../../packages/core/src/bytes.ts";
 import { generateIdentity, verify, type Identity } from "../../../packages/core/src/identity.ts";
-import { decodedWhole, fileAttachment, isEvent, rasterAttachment, wellFormed, wellFormedEvent, type Message } from "../../../packages/core/src/protocol.ts";
+import { decodedWhole, type Message } from "../../../packages/core/src/protocol.ts";
+import { fileAttachment, isEvent, rasterAttachment, wellFormed, wellFormedEvent } from "../../../packages/core/src/protocol-checks.ts";
 import { keptSeals, openBaseRooms, openLetter, settleSeal, type RoomCache } from "../../../packages/core/src/private-room.ts";
 import type { RoomMeta, RoomSeal } from "../../../packages/core/src/room-rules.ts";
 import { fold, rosterOf, type FoldBase, type Roster } from "../../../packages/core/src/state.ts";

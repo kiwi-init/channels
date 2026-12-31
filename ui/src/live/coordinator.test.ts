@@ -3,7 +3,7 @@ import { certUntil, mergeLists, nextLink, readDeviceList, rootLink, type DeviceL
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts"
 import { keepLists } from "@kiwi/app/forgotten-computers.ts"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
-import { leadKey, spawnedByLead } from "~/live/coordinator"
+import { computerOf, leadKey, spawnedByLead } from "~/live/coordinator"
 import { forkStarted, noteFork } from "~/live/fork-starts"
 import { startingLead } from "~/live/lead-start"
 
@@ -56,5 +56,25 @@ describe("agents the coordinator starts are let in on their own", () => {
     } finally {
       keepLists(new Map())
     }
+  })
+})
+
+describe("Stop goes to the computer the agent runs on", () => {
+  const computers = [{ machinePk: "MINE", own: true }, { machinePk: "STUDIO" }]
+
+  test("any of the person's apps reads it from the agent's own record", () => {
+    expect(computerOf({ from: { pk: "STUDIO", label: "studio" } }, computers)).toEqual({ on: "STUDIO" })
+    expect(computerOf({ device: { pk: "STUDIO", label: "studio", as: "computer" } }, computers)).toEqual({ on: "STUDIO" })
+  })
+
+  test("an agent on this computer is known to be here, so an old note about another one doesn't count", () => {
+    expect(computerOf({ from: { pk: "MINE", label: "laptop" } }, computers)).toEqual({ on: null })
+  })
+
+  test("somebody else's computer, or none, is not known", () => {
+    expect(computerOf({ from: { pk: "THEIRS", label: "box" } }, computers)).toBeNull()
+    expect(computerOf({ device: { pk: "STUDIO", label: "studio", as: "desktop" } }, computers)).toBeNull()
+    expect(computerOf({}, computers)).toBeNull()
+    expect(computerOf(undefined, computers)).toBeNull()
   })
 })

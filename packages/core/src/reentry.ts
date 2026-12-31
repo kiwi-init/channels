@@ -1,9 +1,10 @@
 import type { Frozen } from "./state/types.ts";
 import { ago, markedText, taskStateWord } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { CHECKPOINT_MAX_LENGTH, type Message } from "./protocol.ts";
 import { startWords } from "./request.ts";
 import { commentsLine, commentsWaiting, quotedTitle } from "./spec-lines.ts";
+import { unlessOutside } from "./state/rooms.ts";
 import { snapshotLines } from "./task-snapshot.ts";
 import { leadCheckpointKey, openRound, taskId, unnamedAsks, unnamedTasks, type ChannelState, type Fact, type Task } from "./state.ts";
 
@@ -117,7 +118,7 @@ function boardItems(state: ChannelState, me: string): Item[] {
     })),
     ...asks.map((a): Item => ({
       id: `#${a.seq}`,
-      line: `#${a.seq} question from ${inlineText(a.from, 40)} to ${a.to?.length ? inlineText(a.to.join(", "), 80) : "everyone"}: ${inlineText(a.body, 120)}`,
+      line: `#${a.seq} question ${unlessOutside(state, [a], me, `from ${inlineText(a.from, 40)} to ${a.to?.length ? inlineText(a.to.join(", "), 80) : "everyone"}: ${inlineText(a.body, 120)}`)}`,
       kind: "question",
     })),
   ];

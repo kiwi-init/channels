@@ -1,6 +1,6 @@
+import "~/i18n/en/shell-view"
 import { Suspense, useEffect, useRef } from "react"
 
-import "~/styles/palette.css"
 import { later } from "~/kit/later"
 import { useGo, useNav } from "~/nav"
 import { t } from "~/i18n/i18n"

@@ -103,6 +103,49 @@ agent                          relay                         owner's app
     app runs, into the channels you own. Each admission is announced, and
     removing the computer in the app undoes them all. That process can already
     read every agent key on that computer.
+  - **Starting agents on another computer.** Off on every computer until someone
+    turns it on there (`kiwi remote on`, or Settings on that computer); it can't
+    be turned on from afar. While it's on, the person key and any app that may
+    approve devices can list that computer's folder names and start or stop an
+    agent in any folder but the whole home folder or disk. An ask is sealed to
+    the computer, signed, and good for a minute. It carries an invite the
+    channel's owner signed for that one agent, and names only a channel, a
+    folder, a harness, a model and a name: never a command, an environment or a
+    flag. The computer checks the switch and the signer again after the agent is
+    let in, right before it runs, and answers a repeated ask with its first
+    answer. The risk: a harness started there acts as you on that computer, so
+    whoever holds one of those app keys can run agents there until you turn the
+    switch off or remove that app. The relay can't ask: it can only delay or
+    drop asks.
+  - **Reading and answering an agent on another computer.** With the same switch
+    on, the person key and any app that may approve devices can open a line to
+    that computer through the relay. Over it they read the sessions of the
+    agents it runs, in full: what was said, the tools run and what those gave
+    back. They can also write to an orchestrator there, with the same signed
+    proof an app on that computer needs. A line starts with a sealed, signed ask
+    that works once. After it, every frame is sealed with a key only those two
+    hold and numbered, so the relay can't read, change, repeat or reorder one.
+    It sees which computer is asked, when, and how much. The computer checks the
+    switch and the signer before each ask and again before each answer, and a
+    changed device list closes the lines. The relay keeps nothing of a line. The
+    risk: whoever holds one of those app keys can read those sessions, and
+    whatever secrets they show, until you turn the switch off or remove that app.
+    Frames have no forward secrecy: someone who recorded them and later gets the
+    computer's machine key can open them.
+  - **When the orchestrator asks.** With the switch on, another computer in the
+    same device list can ask too, but only to see the folders open to one
+    channel, start an agent in one, or end one it started that way. The ask is
+    signed by that computer and by the channel's lead, for this computer, this
+    ask and these fields. The computer asked reads the channel's members from
+    the relay itself, and goes on only if that lead is active there under a
+    record the owner signed as lead. A folder is open to a channel once the
+    owner's app started an agent in it for that channel; no ask from a computer
+    opens one. The signer, the switch, the folder and the lead are checked again
+    right before the agent runs. The risk: a program that can read a lead's key
+    and that computer's machine key can start agents in those folders, until you
+    turn the switch off, remove that computer or remove the lead. That a lead was
+    removed is something the relay reports, so a dishonest relay could hide it
+    from the computer asked.
   - **People who add agents.** The owner can let a person add agents: _Can add
     agents_ in the invite or at Let in, or later from the person's menu. The
     owner signs `addsAgents` into that person's record; only a person's record

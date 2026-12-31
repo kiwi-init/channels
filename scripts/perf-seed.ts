@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { RelayError } from "@kiwi/core/client.ts";
 import { chooseThread } from "@kiwi/core/state.ts";
 import { AgentSession, oneLook, runAgent } from "../src/agent.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 export const PERF_BASE_SMALL = { tasks: 100, messages: 2000, taskNotes: 0 };
 export const PERF_BASE_LARGE = { tasks: 600, messages: 4000, taskNotes: 7 };
@@ -42,7 +43,7 @@ export function cliIn(dir: string, channel: string): Cli {
   }
   const running: ChildProcess[] = [];
   const kiwi = (argv: string[]): Promise<string> => {
-    const env = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: home, CLAUDE_CONFIG_DIR: join(dir, "no-claude"), PATH: `${join(dir, "bin")}:${process.env.PATH}` };
+    const env = ownHome({ KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: home, CLAUDE_CONFIG_DIR: join(dir, "no-claude"), PATH: `${join(dir, "bin")}:${process.env.PATH}` });
     const p = spawn("bun", ["src/cli/main.ts", ...argv], { cwd: ROOT, env });
     running.push(p);
     let out = "";
@@ -104,6 +105,7 @@ export interface SeedPlan {
   tasks: number;
   taskNotes: number;
   tasksFirst?: boolean;
+  led?: boolean;
   sent?: (count: number) => Promise<void> | void;
   tasksAdded?: (count: number) => Promise<void> | void;
 }
@@ -119,7 +121,8 @@ export async function seedChannel(seats: AgentSession[], human: Human, plan: See
         for (let i = from; i < to; i++) {
           const n = a * perSender + i;
           if (n >= plan.messages) return;
-          await say(s, `M${n}: ${TEXTS[n % TEXTS.length]}`, n % 4 === 0 && tasks.length ? tasks[n % tasks.length] : undefined);
+          const task = n % 4 === 0 && tasks.length ? tasks[n % tasks.length] : undefined;
+          await say(plan.led && task === undefined ? seats[0]! : s, `M${n}: ${TEXTS[n % TEXTS.length]}`, task);
           sent++;
           await plan.sent?.(sent);
         }

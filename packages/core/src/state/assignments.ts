@@ -1,6 +1,8 @@
 import type { Event } from "../protocol.ts";
+import { currentStep, stepText, type LandingStep } from "../steps.ts";
 import type { TaskPlace } from "../task-place.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
+import { hasOpenSteps } from "./landing-steps.ts";
 import { openRound, revisedOut, taskId } from "./tasks.ts";
 import type { Frozen, Task } from "./types.ts";
 
@@ -40,8 +42,52 @@ function outsiderMay(task: Frozen<Task>, ev: NumberedEvent, from: string): boole
   return ev.state === "cancelled" && ev.round !== undefined && revisedOut(task, from, openRound(task)) === ev.round && only(ev, WAY_OUT_FIELDS);
 }
 
-export function holderRefusal(numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
-  if (numbered === null || from.person) return null;
+const ENDING_STATES = new Set(["landing", "done", "cancelled"]);
+
+function decides(ev: NumberedEvent): boolean {
+  if (ev.op === "task.delete") return true;
+  if (ev.op === "task.landed") return !("step" in ev && ev.artifact);
+  return ev.op === "task.update" && (ev.verdict !== undefined || (ev.state !== undefined && ENDING_STATES.has(ev.state)));
+}
+
+function decisionRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent): string | null {
+  if (!decides(ev)) return null;
+  const open = openRound(task);
+  const sameRound = (ev.op !== "task.update" && ev.op !== "task.delete") || (open ? ev.round === open.n && (ev.at?.trim() || undefined) === open.at : ev.round === undefined);
+  if (ev.seen === seenBy(numbered, task) && sameRound) return null;
+  const round = open ? `, with round ${open.n} open ${open.at ? `at ${open.at}` : "at no commit"}` : "";
+  return `${withWhom(numbered, task)}${round}: nothing changed, look at it again and decide`;
+}
+
+export const landingStep = (task: Frozen<Task>): Frozen<LandingStep> | undefined => (task.state === "landing" ? currentStep(task) : undefined);
+
+function stepRefusal(task: Frozen<Task>, ev: NumberedEvent): string | null {
+  if (ev.op !== "task.delete" && !(ev.op === "task.update" && (ev.state === "done" || ev.state === "cancelled"))) return null;
+  const open = landingStep(task);
+  if (ev.step === open?.id) return null;
+  const id = taskId(task.id);
+  if (!open) return `${id} was at step ${ev.step} and has no step open now: nothing changed, look at it again and decide`;
+  const now = `${id} is at step ${stepText(open)} now`;
+  return ev.step === undefined
+    ? `${now}, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back`
+    : `${now}, not at ${ev.step}: nothing changed, look at it again and decide`;
+}
+
+export function firstApprovalRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, person: boolean, openHeads: () => string[]): string | null {
+  if (numbered === null || !person || ev.verdict !== "approved" || openRound(task) || !hasOpenSteps(task)) return null;
+  const at = ev.at?.trim() || undefined;
+  const heads = openHeads();
+  if (at !== undefined && (!heads.length || heads.includes(at))) return null;
+  if (heads.length > 1) return `${withWhom(numbered, task)}, with open pull requests at ${heads.join(" and ")}: nothing changed, name the commit you approve`;
+  if (heads.length) return `${withWhom(numbered, task)}, with its pull request at ${heads[0]}: nothing changed, look at it again and decide`;
+  return `${taskId(task.id)} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first`;
+}
+
+export const holderRefusal = (numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null =>
+  numbered === null ? null : (assignmentRefusal(numbered, task, ev, from) ?? stepRefusal(task, ev));
+
+function assignmentRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
+  if (from.person) return decisionRefusal(numbered, task, ev);
   if (ev.op === "task.update" && ev.note !== undefined && only(ev, NOTE_FIELDS)) return null;
   const current = assignmentOf(numbered, task);
   if (task.owner === from.name) return ev.on === current ? null : `${withWhom(numbered, task)}, held by another session or none yet`;

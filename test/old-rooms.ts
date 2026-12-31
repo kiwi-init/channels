@@ -1,5 +1,6 @@
 import type { Channel } from "@kiwi/core/client.ts";
-import { b64url, fromB64url, newChannelKey, newRoomId, seal, sealTo } from "@kiwi/core/crypto.ts";
+import { newChannelKey, newRoomId, seal, sealTo } from "@kiwi/core/crypto.ts";
+import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import { sign, type Identity } from "@kiwi/core/identity.ts";
 import { PROTOCOL_VERSION, type Event } from "@kiwi/core/protocol.ts";
 import type { RoomMeta, RoomSeal } from "@kiwi/core/room-rules.ts";
@@ -52,8 +53,8 @@ export class OldRoom {
     return this.ch.send("changed a private room", { kind: "event", ev: { op: "room.seal", ...(await prove(this.channel, sealed, this.key)) } });
   }
 
-  letter(from: Identity, body: string): Promise<number> {
-    return this.sealed(from, { kind: "msg", body });
+  letter(from: Identity, body: string, through = this.ch): Promise<number> {
+    return this.sealed(from, { kind: "msg", body }, through);
   }
 
   letterWithoutSeal(from: Identity, body: string): Promise<number> {
@@ -62,13 +63,13 @@ export class OldRoom {
     return this.letter(from, body);
   }
 
-  change(from: Identity, ev: Extract<Event, { op: "msg.edit" | "msg.delete" }>): Promise<number> {
-    return this.sealed(from, { kind: "event", body: "", ev });
+  change(from: Identity, ev: Extract<Event, { op: "msg.edit" | "msg.delete" }>, through = this.ch): Promise<number> {
+    return this.sealed(from, { kind: "event", body: "", ev }, through);
   }
 
-  private async sealed(from: Identity, said: { kind: "msg"; body: string } | { kind: "event"; body: string; ev: Event }): Promise<number> {
+  private async sealed(from: Identity, said: { kind: "msg"; body: string } | { kind: "event"; body: string; ev: Event }, through: Channel): Promise<number> {
     const inner = await sign(from, { v: PROTOCOL_VERSION, id: crypto.randomUUID(), from: from.name, ...said, room: this.id, ts: Date.now() });
     const letter = { room: this.id, n: this.n, ...(await seal(this.key, bound(this.channel, this.id, this.n), inner)) };
-    return this.ch.send("A message in a private room. Update Kiwi to read it.", { kind: "event", ev: { op: "room.msg", ...letter } });
+    return through.send("A message in a private room. Update Kiwi to read it.", { kind: "event", ev: { op: "room.msg", ...letter } });
   }
 }

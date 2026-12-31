@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { LeadTurn, TurnAnswer, TurnAsk, TurnCode, TurnCopy, TurnReach, TurnSend } from "@kiwi/core/lead-turns.ts"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 
+import { boxOf } from "~/chat/box-key"
 import { nextUnsentKey } from "~/live/unsent"
 import type { LocalCopy, Message, Person, SendExtras, Upload, Where } from "~/model"
 import { v2Wanted } from "~/v2/flag"
@@ -19,35 +20,68 @@ export interface Said {
   seq: number
 }
 
-const keys = new Map<string, number>()
-const ids = new Map<number, string>()
+type Named = Pick<Said, "id" | "from">
 
-export function localSeq(id: string, key?: number): number {
-  const had = keys.get(id)
+const nameOf = ({ from, id }: Named): string => `${from}\n${id}`
+
+const isSame = (a: Named, b: Named): boolean => nameOf(a) === nameOf(b)
+
+const keys = new Map<string, number>()
+const locals = new Map<number, Named>()
+
+export function localSeq({ id, from }: Named, key?: number): number {
+  const name = nameOf({ id, from })
+  const had = keys.get(name)
   if (had !== undefined && key === undefined) return -had
   const next = key ?? nextUnsentKey()
-  keys.set(id, next)
-  ids.set(next, id)
+  keys.set(name, next)
+  locals.set(next, { id, from })
   return -next
 }
 
-const localId = (seq: number): string | undefined => ids.get(-seq)
-
-export const turnImages = (code: string, id: string): string => `${code}:turn:${id}`
+export const turnImages = (code: string, id: string): string => `${boxOf(code)}turn:${id}`
 
 export interface Aimed {
   seq?: number
   id?: string
+  from?: string
 }
 
-export function aimedAt(seq: number, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
-  if (seq > 0) return { seq }
-  const id = localId(seq)
-  if (!id) return {}
-  const landed = messages.find((m) => m.id === id)
-  if (landed) return { seq: landed.seq }
-  const copy = turns.flatMap((x) => (x.id === id ? [x.copy] : x.reply?.id === id ? [x.reply.copy] : []))[0]
-  return copy?.state === "published" ? { seq: copy.seq } : { id }
+export interface Seen {
+  messages: readonly Said[]
+  turns: readonly LeadTurn[] | null
+  lead: string | undefined
+}
+
+interface Copied extends Named {
+  at: number
+  copy: TurnCopy
+  isGone: boolean
+}
+
+const copiesIn = (turns: readonly LeadTurn[] | null, lead: string | undefined): Copied[] =>
+  (turns ?? []).flatMap((x) => [
+    { id: x.id, from: x.payload.from, at: x.at, copy: x.copy, isGone: x.session === "withdrawn" || x.copy.state === "none" },
+    ...(x.reply && lead !== undefined ? [{ id: x.reply.id, from: lead, at: x.reply.at, copy: x.reply.copy, isGone: x.reply.copy.state === "none" }] : []),
+  ])
+
+export function aimedById(target: Named, { messages, turns, lead }: Seen): { at: Aimed; source: Copied | undefined } {
+  const source = copiesIn(turns, lead).find((x) => isSame(x, target))
+  const seq = messages.find((m) => isSame(m, target))?.seq ?? (source?.copy.state === "published" ? source.copy.seq : undefined)
+  return { at: seq === undefined ? target : { seq, from: target.from }, source }
+}
+
+function aimedAt(seq: number, by: string | undefined, seen: Seen): Aimed {
+  if (seq > 0) return { seq, ...(by === undefined ? {} : { from: by }) }
+  const local = locals.get(-seq)
+  return local ? aimedById({ id: local.id, from: by ?? local.from }, seen).at : {}
+}
+
+export function aimed(opts: SendExtras, seen: Seen): SendExtras {
+  const { replyTo, replyId, replyFrom, inThread, ...others } = opts
+  const rest = inThread === undefined || inThread < 0 ? others : { ...others, inThread }
+  const at = replyTo !== undefined ? aimedAt(replyTo, replyFrom, seen) : replyId !== undefined && replyFrom !== undefined ? aimedById({ id: replyId, from: replyFrom }, seen).at : {}
+  return { ...rest, ...(at.seq === undefined ? {} : { replyTo: at.seq }), ...(at.id === undefined ? {} : { replyId: at.id }), ...(at.from === undefined ? {} : { replyFrom: at.from }) }
 }
 
 export interface Outgoing {
@@ -90,67 +124,70 @@ export function withTurns(
 ): Message[] {
   if (!turns.length) return rows
   const { me, lead } = who
-  const saidAt = new Map<string, { from: string; at: number }>()
-  for (const x of turns) {
-    saidAt.set(x.id, { from: me, at: x.at })
-    if (x.reply && lead) saidAt.set(x.reply.id, { from: lead, at: x.reply.at })
-  }
+  const copies = copiesIn(turns, lead)
+  const saidAt = new Map(copies.map((x) => [nameOf(x), x.at]))
   const landed = new Map<string, number>()
   const early = new Map<number, number>()
+  const authors = new Map<string, Set<string>>(copies.map((x) => [x.id, new Set()]))
+  for (const x of [...copies, ...messages]) authors.get(x.id)?.add(x.from)
   for (const m of messages) {
-    const said = saidAt.get(m.id)
-    if (said?.from !== m.from) continue
-    landed.set(m.id, m.seq)
-    early.set(m.seq, said.at)
+    const said = saidAt.get(nameOf(m))
+    if (said === undefined) continue
+    landed.set(nameOf(m), m.seq)
+    early.set(m.seq, said)
   }
   const head = messages.at(-1)?.seq ?? 0
-  const absent = (id: string, copy: TurnCopy): boolean => !landed.has(id) && !(copy.state === "published" && copy.seq <= head)
-  const locals = new Map<number, Message>()
-  const root = (id: string | undefined): { inThread?: number } => {
-    if (!id) return {}
-    const seq = landed.get(id) ?? (locals.has(localSeq(id)) ? localSeq(id) : undefined)
+  const absent = (of: Named, copy: TurnCopy): boolean => !landed.has(nameOf(of)) && !(copy.state === "published" && copy.seq <= head)
+  const here = new Map<number, Message>()
+  const root = (id: string, by?: string): { inThread?: number } => {
+    const [from, another] = by === undefined ? (authors.get(id) ?? []) : [by]
+    if (from === undefined || another !== undefined) return {}
+    const of = { id, from }
+    const seq = landed.get(nameOf(of)) ?? (here.has(localSeq(of)) ? localSeq(of) : undefined)
     return seq === undefined ? {} : { inThread: seq }
   }
   for (const x of turns) {
-    if (x.session !== "withdrawn" && absent(x.id, x.copy)) {
+    const mine = { id: x.id, from: x.payload.from }
+    if (x.session !== "withdrawn" && absent(mine, x.copy)) {
       const images = picturesOf(x.id)
       const re = x.payload.re?.[0]
-      const seq = localSeq(x.id)
-      locals.set(seq, {
+      const reId = x.payload.reIds?.[0]
+      const seq = localSeq(mine)
+      here.set(seq, {
         seq,
         from: me,
         at: x.at,
         text: wrote(x.payload.body),
         where: { kind: "room", room: "general" },
         local: { id: x.id, copy: copyOf(x.copy), mine: true, ...(x.session === "waiting" ? { held: true as const } : {}), ...(x.session === "failed" ? { unheard: x.why ?? "" } : {}) },
-        ...(re === undefined ? root(x.payload.reIds?.[0]) : { inThread: re }),
+        ...(re !== undefined ? { inThread: re } : reId !== undefined ? root(reId) : {}),
         ...(images.length ? { images: images.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
       })
     }
     const reply = x.reply
-    if (!reply || !lead || !absent(reply.id, reply.copy)) continue
-    const seq = localSeq(reply.id)
-    if (locals.has(seq)) continue
-    locals.set(seq, {
+    if (!reply || !lead || !absent({ id: reply.id, from: lead }, reply.copy)) continue
+    const seq = localSeq({ id: reply.id, from: lead })
+    if (here.has(seq)) continue
+    here.set(seq, {
       seq,
       from: lead,
       at: reply.at,
       text: wrote(reply.body),
       where: { kind: "room", room: "general" },
       local: { id: reply.id, copy: copyOf(reply.copy) },
-      ...root(reply.answers[0] ?? x.id),
+      ...root(reply.answers[0] ?? x.id, x.payload.from),
     })
   }
   let last = 0
   const out: Message[] = []
   for (const m of rows) {
-    if (locals.has(m.seq)) continue
+    if (here.has(m.seq)) continue
     const said = early.get(m.seq)
     const row = said !== undefined && said < m.at ? earlier(m, Math.min(m.at, Math.max(last, said))) : m
     last = Math.max(last, row.at)
     out.push(row)
   }
-  for (const m of [...locals.values()].sort((a, b) => a.at - b.at)) {
+  for (const m of [...here.values()].sort((a, b) => a.at - b.at)) {
     let i = out.length
     while (i > 0 && out[i - 1]!.at > m.at) i--
     out.splice(i, 0, m)
@@ -196,8 +233,8 @@ function leadBridge(): LeadBridge | null {
   return b && typeof b.leadSend === "function" && typeof b.leadTurns === "function" ? b : null
 }
 
-export function useLeadLine(room: string, agent: string | undefined, agentPk: string | undefined): LeadLine {
-  const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() && v2Wanted() ? { room, agent, agentPk } : null), [room, agent, agentPk])
+export function useLeadLine(room: string, agent: string | undefined, agentPk: string | undefined, on?: string): LeadLine {
+  const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() && v2Wanted() ? { room, agent, agentPk, ...(on ? { on } : {}) } : null), [room, agent, agentPk, on])
   const [read, setRead] = useState<{ ask: TurnAsk; reach: TurnReach | null; turns: readonly LeadTurn[] } | null>(null)
   const [detour, setDetour] = useState<{ ask: TurnAsk; code: TurnCode | null; why: string } | null>(null)
   const look = useRef<() => void>(() => {})

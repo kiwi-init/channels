@@ -1,17 +1,18 @@
+import "~/i18n/en/kit-later"
 import "~/i18n/en/settings"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { Details, failure, type Failure } from "~/kit/failed"
+import { Details, failedToast, failure, type Failure } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago, useNow } from "~/kit/time"
 import { copyText } from "~/kit/toasts"
 import type { Account, Computer, Device, LaunchedAgent } from "~/model"
 import { useApp } from "~/nav"
-import { acts, card, code, esc, field, join, note, row, say, Sheet, words, type Acts } from "~/settings/sheet"
+import { acts, card, code, esc, field, join, note, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
 import { useStartOver } from "~/settings/start-over"
 import type { Held } from "~/v2/held"
 import { LiveMark, SettingsHeld } from "~/v2/settings-controls"
@@ -282,6 +283,30 @@ function PairStatus({ kind, error }: { kind: Kind; error: string | undefined }) 
   )
 }
 
+function useRemoteHere(): { on: boolean | null; set: (on: boolean) => void } {
+  const { app } = useApp()
+  const { remoteHere } = app.actions
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    remoteHere().then(
+      (here) => live && setOn(here.on),
+      () => {
+        // A browser, or an app or daemon from before this setting: the row stays away.
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [remoteHere])
+  const set = (next: boolean) =>
+    void remoteHere(next).then(
+      (here) => setOn(here.on),
+      (err: unknown) => failedToast(t("settings.computers.remote.failed"), err)
+    )
+  return { on, set }
+}
+
 export function ComputersPage() {
   const { app } = useApp()
   const now = useNow(60_000)
@@ -294,6 +319,7 @@ export function ComputersPage() {
   const [renewed, setRenewed] = useState<ReadonlySet<string>>(() => new Set())
   const presetRan = useRef(false)
   const over = useStartOver()
+  const remote = useRemoteHere()
   const asked = app.account?.enrollAsk?.id
   const [seen, setSeen] = useState(asked)
   if (asked !== seen) {
@@ -403,6 +429,17 @@ export function ComputersPage() {
       ? join([field("signed-in-head"), notices(account), deviceRows(devices, now, heldById, renewed, forgetting?.row.id ?? null, a, hooks), `## ${esc(t("settings.computers.paired"))}`])
       : "",
     computers.map((c) => computerRow(c, shown, heldById.has(settingsHoldId("forget-computer", c.id)), askingPhone === c.id, a, hooks)).join("\n"),
+    remote.on === null
+      ? ""
+      : toggle(
+          remote.on,
+          a.act(t("settings.computers.remote"), () => {
+            haptic("alignment")
+            remote.set(!remote.on)
+          }),
+          say("settings.computers.remote.hint"),
+          "*"
+        ),
     pairing(linking, a, hooks, !app.channels.length && !devices.length, !!account.startOver && account.startOver.kind !== "asked"),
   ])
 

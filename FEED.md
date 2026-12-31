@@ -14,7 +14,7 @@ The conversation stays where you left it. Each line below is one promise, the ch
 | Sending keeps the view where it was: at the bottom, scrolled up, and with a long line | `scripts/ui-send-scroll.ts` | `sending moved the view` |
 | Reading a little above the bottom, lines that arrive never move the view | `scripts/ui-doc-still.ts` | `the doc stays put while you read a little above the bottom and lines arrive` |
 | The composer you type in stays put while lines arrive | `scripts/ui-doc-still.ts` | `the composer you type in stays put while lines arrive` |
-| Held, or reading an older stretch, the bottom does not pull you along | `ui/src/chat/stick.test.tsx` | `held, or reading an older window, the bottom does not pull you along` |
+| Reading an older stretch, the bottom does not pull you along | `ui/src/chat/stick.test.tsx` | `reading an older window, the bottom does not pull you along` |
 | A sent line with an image stays above the lines sent after it | `scripts/ui-doc-image-order.ts` | `doc lines with images are drawn wrong` |
 | Your line's picture, once shown, stays where it is while the line lands | `scripts/ui-doc-image-order.ts` | `once shown, stays where it is while the line lands` |
 | A line of yours that changes is laid out once, also while markdown is still loading: its row keeps the size the feed read | `scripts/ui-msg-edit.ts` | `no resize observer resizes its row from inside its own callback` |
@@ -79,9 +79,9 @@ The conversation stays where you left it. Each line below is one promise, the ch
 
 | The feed promises | The check that fails | Words in that check |
 | --- | --- | --- |
-| Lines posted in a room while you sit in another count on its row | `scripts/ui-feed-unread.ts` | `lines posted in #general show as` |
+| Lines posted in a room while you sit in another count on its row | `scripts/ui-feed-unread.ts` | `lines posted in the chat show as` |
 | Opening that room puts the New line in view, right above the first unread line | `scripts/ui-feed-unread.ts` | `puts the New line in view, right above the first unread line` |
-| Reading them clears the count | `scripts/ui-feed-unread.ts` | `reading them clears the count on #general's row` |
+| Reading them clears the count | `scripts/ui-feed-unread.ts` | `reading them clears the count on the channel's row` |
 | Scrolled up, lines that arrive leave the row you read on its pixel and the button counts them | `scripts/ui-feed-unread.ts` | `lines arrive and the button reads` |
 | A click on that button ends at the bottom with nothing unread | `scripts/ui-feed-unread.ts` | `ends at the bottom with the button gone and nothing unread` |
 | Each room has its own unread count and read mark | `packages/app/src/rooms.test.ts` | `each room has its own unread count and read mark` |

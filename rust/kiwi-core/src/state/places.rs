@@ -1,11 +1,14 @@
 //! Port of packages/core/src/state/places.ts.
 
 use indexmap::{IndexMap, IndexSet};
+use serde_json::Value;
 
 use crate::changes::mentions_of;
 use crate::js;
 use crate::js::digits_number as js_number;
+use crate::room_rules::root_of;
 use crate::serde_util::OMap;
+use crate::state::authors::{Authors, pack_authors, unpack_authors};
 use crate::state::tasks::task_id;
 use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
 use crate::wire::{GENERAL_ROOM, TaskState, Trust, ignored};
@@ -46,6 +49,69 @@ pub fn dm_place(a: &str, b: &str) -> Place {
     Place::Dm {
         with: with.map(str::to_owned),
     }
+}
+
+const UNKNOWN_ROOM: &str = "?";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RoomThen {
+    None,
+    Unknown,
+    Known(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Whereabouts {
+    pub place: Place,
+    pub room: RoomThen,
+    pub root: Option<i64>,
+}
+
+impl Whereabouts {
+    pub fn known_room(&self) -> Option<&String> {
+        match &self.room {
+            RoomThen::Known(room) => Some(room),
+            RoomThen::None | RoomThen::Unknown => None,
+        }
+    }
+
+    fn key(&self) -> String {
+        let room = match &self.room {
+            RoomThen::None => "",
+            RoomThen::Unknown => UNKNOWN_ROOM,
+            RoomThen::Known(room) => room,
+        };
+        let root = self.root.map(|r| r.to_string()).unwrap_or_default();
+        format!("{room} {root} {}", place_key(&self.place))
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        let mut parts = key.splitn(3, ' ');
+        let (room, root, place) = (parts.next()?, parts.next()?, parts.next()?);
+        if !root.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Whereabouts {
+            place: place_from_key(place)?,
+            room: match room {
+                "" => RoomThen::None,
+                UNKNOWN_ROOM => RoomThen::Unknown,
+                room => RoomThen::Known(room.to_owned()),
+            },
+            root: Some(root).filter(|r| !r.is_empty()).map(js_number),
+        })
+    }
+}
+
+pub fn pack_places(at: &OMap<i64, Whereabouts>) -> Authors {
+    pack_authors(&at.iter().map(|(seq, w)| (*seq, w.key())).collect())
+}
+
+pub fn unpack_places(packed: &Value) -> OMap<i64, Whereabouts> {
+    let keyed = unpack_authors(packed).unwrap_or_default().into_iter();
+    keyed
+        .filter_map(|(seq, key)| Some((seq, Whereabouts::from_key(&key)?)))
+        .collect()
 }
 
 /// `threadMembers`: reads the state's members, tasks and lead.
@@ -139,6 +205,7 @@ pub struct ThreadAsk<'a> {
     pub main: bool,
     pub room: Option<&'a str>,
     pub dm: Option<&'a str>,
+    pub direct: bool,
     pub reply: bool,
     pub body: Option<&'a str>,
 }
@@ -154,6 +221,7 @@ pub struct ThreadChoice {
     pub several: Option<Vec<i64>>,
     pub briefs: Option<i64>,
     pub undm: bool,
+    pub about: Option<i64>,
 }
 
 fn work_of(state: &ChannelState, me: &str, to: &str, body: &str) -> Option<i64> {
@@ -176,7 +244,10 @@ fn work_of(state: &ChannelState, me: &str, to: &str, body: &str) -> Option<i64> 
         .values()
         .filter(|t| t.owner.as_deref() == Some(me) && t.state == TaskState::Doing)
         .collect();
-    (doing.len() == 1).then(|| doing[0].id)
+    if doing.len() != 1 {
+        return None;
+    }
+    other_task_named(state, body, doing[0].id).or(Some(doing[0].id))
 }
 
 fn word(c: char) -> bool {
@@ -206,6 +277,25 @@ fn tasks_named(body: &str) -> Vec<i64> {
     out
 }
 
+fn open_tasks_named(state: &ChannelState, body: &str) -> Vec<i64> {
+    let mut named = tasks_named(body);
+    named.retain(|id| {
+        state
+            .tasks
+            .get(id)
+            .is_some_and(|t| t.state != TaskState::Done)
+    });
+    named
+}
+
+fn other_task_named(state: &ChannelState, body: &str, doing: i64) -> Option<i64> {
+    let named = open_tasks_named(state, body);
+    if named.contains(&doing) {
+        return None;
+    }
+    named.first().copied()
+}
+
 pub fn leads_task_of(state: &ChannelState, body: &str) -> Option<i64> {
     let to = mentions_of(body);
     let kinds: Vec<Option<MemberKind>> = state
@@ -217,14 +307,8 @@ pub fn leads_task_of(state: &ChannelState, body: &str) -> Option<i64> {
     if kinds.is_empty() || kinds.contains(&Some(MemberKind::Human)) {
         return None;
     }
-    let open = |id: i64| {
-        state
-            .tasks
-            .get(&id)
-            .is_some_and(|t| t.state != TaskState::Done)
-    };
-    if let Some(named) = tasks_named(body).into_iter().find(|id| open(*id)) {
-        return Some(named);
+    if let Some(named) = open_tasks_named(state, body).first() {
+        return Some(*named);
     }
     if to.len() != 1 {
         return None;
@@ -263,17 +347,25 @@ pub fn choose_thread(
         return Err("say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)".to_owned());
     }
     if let Some(dm) = dm {
+        if a.reply {
+            return Ok(ThreadChoice {
+                to: Some(vec![dm.to_owned()]),
+                dm: a.direct,
+                ..Default::default()
+            });
+        }
         let work = work_of(state, me, dm, a.body.unwrap_or(""));
         return Ok(match work {
-            None => ThreadChoice {
-                to: Some(vec![dm.to_owned()]),
-                dm: true,
-                ..Default::default()
-            },
-            Some(work) => ThreadChoice {
+            Some(work) if !a.direct => ThreadChoice {
                 task: Some(work),
                 to: Some(vec![dm.to_owned()]),
                 undm: true,
+                ..Default::default()
+            },
+            about => ThreadChoice {
+                to: Some(vec![dm.to_owned()]),
+                dm: true,
+                about,
                 ..Default::default()
             },
         });
@@ -314,6 +406,13 @@ pub fn choose_thread(
         .map(|t| t.id)
         .collect();
     if doing.len() == 1 {
+        if let Some(other) = other_task_named(state, a.body.unwrap_or(""), doing[0]) {
+            return Ok(ThreadChoice {
+                task: Some(other),
+                briefs: Some(other),
+                ..Default::default()
+            });
+        }
         return Ok(ThreadChoice {
             task: Some(doing[0]),
             doing: Some(doing[0]),
@@ -332,8 +431,12 @@ pub fn choose_thread(
 
 pub fn went_to(c: &ThreadChoice) -> String {
     if let (true, Some(to)) = (c.dm, &c.to) {
+        let about = c.about.map_or(String::new(), |id| {
+            let t = task_id(id);
+            format!("; to say it in {t}'s thread: --to {t}")
+        });
         return format!(
-            " to {} (direct)",
+            " to {} (direct{about})",
             to.first().map_or("undefined", String::as_str)
         );
     }
@@ -345,7 +448,7 @@ pub fn went_to(c: &ThreadChoice) -> String {
                     .and_then(|t| t.first())
                     .map_or("them", String::as_str);
             return format!(
-                " in {t}'s thread, for {who} (agents talk about the work in its task's thread, not by DM)"
+                " in {t}'s thread, for {who} (agents talk about the work in its task's thread, not by DM; --dm stays direct)"
             );
         }
         if c.briefs.is_some() {
@@ -371,6 +474,83 @@ pub fn went_to(c: &ThreadChoice) -> String {
         );
     }
     String::new()
+}
+
+fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
+    Some(match state.place_of.get(&seq)? {
+        Place::Task { task } => format!("in {}'s thread", task_id(*task)),
+        Place::Main => match state.room_of.get(&seq).filter(|r| *r != GENERAL_ROOM) {
+            None => "in the main conversation".to_owned(),
+            Some(room) => format!(
+                "in #{}",
+                state
+                    .rooms
+                    .get(room)
+                    .map_or(room.as_str(), |r| r.name.as_str())
+            ),
+        },
+        Place::Dm { with: [a, b] } => {
+            let mine = root_of(me, &state.members);
+            if *a != mine && *b != mine {
+                format!("in the direct thread of {a} and {b}")
+            } else {
+                format!(
+                    "in your direct thread with {}",
+                    if *a == mine { b } else { a }
+                )
+            }
+        }
+    })
+}
+
+pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
+    match place_name(state, me, seq) {
+        Some(place) => format!(" {place}"),
+        None => format!(" under #{seq}"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outgoing<'a> {
+    pub to: Option<&'a [String]>,
+    pub re: &'a [i64],
+    pub room: Option<&'a str>,
+    pub task: Option<i64>,
+    pub dm: bool,
+}
+
+pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> Option<String> {
+    if name == me || !state.members.get(name).is_some_and(|x| x.active) {
+        return Some("a direct message goes to exactly one other member: --to @name".to_owned());
+    }
+    let mine = root_of(me, &state.members);
+    let theirs = root_of(name, &state.members);
+    if mine == theirs {
+        return Some(format!(
+            "you and {name} are the same person here, so there is no direct thread between you: nothing was sent"
+        ));
+    }
+    let for_them = matches!(m.to, Some([one]) if one == name);
+    let thread = dm_place(&mine, &theirs);
+    let elsewhere =
+        m.re.iter()
+            .find(|seq| !for_them || state.place_of.get(*seq) != Some(&thread));
+    if let Some(re) = elsewhere {
+        let at = place_name(state, me, *re)
+            .unwrap_or_else(|| "a message whose place isn't known here".to_owned());
+        return Some(format!(
+            "#{re} is {at}, and an answer goes where its message is, not to your direct thread with {name}: leave out --dm to answer there, or leave out --re to write to {name} directly; nothing was sent"
+        ));
+    }
+    if !m.re.is_empty() {
+        return None;
+    }
+    if for_them && m.dm && m.task.is_none() && m.room.unwrap_or(GENERAL_ROOM) == GENERAL_ROOM {
+        return None;
+    }
+    Some(format!(
+        "this wouldn't go to your direct thread with {name}, and you asked for that: nothing was sent"
+    ))
 }
 
 const GENERAL_LINES: usize = 6;
@@ -574,7 +754,7 @@ mod tests {
             choice(|c| c.task = Some(62))
         );
         assert_eq!(
-            choose_thread(&b, "coder-2", &ask("@coder look at T37")),
+            choose_thread(&b, "coder-2", &ask("@coder look at this")),
             choice(|c| {
                 c.task = Some(62);
                 c.doing = Some(62);
@@ -607,6 +787,76 @@ mod tests {
             })
         );
         assert!(went_to(&c.unwrap()).contains("in its task's thread"));
+    }
+
+    #[test]
+    fn a_message_naming_another_open_task_stays_out_of_the_one_its_sender_is_doing() {
+        let b = b();
+        let other = choice(|c| {
+            c.task = Some(37);
+            c.briefs = Some(37);
+        });
+        let own = choice(|c| {
+            c.task = Some(62);
+            c.doing = Some(62);
+        });
+        let send = |body: &'static str| choose_thread(&b, "coder-2", &ask(body));
+        assert_eq!(send("@coder look at T37"), other);
+        assert_eq!(send("T62 waits for T37"), own);
+        assert_eq!(send("like in T42"), own);
+        assert_eq!(send("see #37 and XT37"), own);
+        let to = |body: &'static str| ThreadAsk {
+            dm: Some("coordinator"),
+            ..ask(body)
+        };
+        let thread = |id: i64| {
+            choice(|c| {
+                c.task = Some(id);
+                c.to = Some(vec!["coordinator".into()]);
+                c.undm = true;
+            })
+        };
+        assert_eq!(
+            choose_thread(&b, "coder-2", &to("T37 looks stuck")),
+            thread(37)
+        );
+        assert_eq!(
+            choose_thread(&b, "coder-2", &to("T62 waits for T37")),
+            thread(62)
+        );
+    }
+
+    #[test]
+    fn an_explicit_direct_message_stays_direct_and_names_the_thread() {
+        let b = b();
+        let direct = |me: &str, to: &'static str, body: &'static str| {
+            let a = ThreadAsk {
+                dm: Some(to),
+                direct: true,
+                ..ask(body)
+            };
+            choose_thread(&b, me, &a)
+        };
+        let stays = |to: &str, about: Option<i64>| {
+            choice(|c| {
+                c.to = Some(vec![to.into()]);
+                c.dm = true;
+                c.about = about;
+            })
+        };
+        let c = direct("coder", "coordinator", "done with the slice");
+        assert_eq!(c, stays("coordinator", Some(37)));
+        assert_eq!(
+            went_to(&c.unwrap()),
+            " to coordinator (direct; to say it in T37's thread: --to T37)"
+        );
+        assert_eq!(
+            direct("coordinator", "coder-2", "rebase first"),
+            stays("coder-2", Some(62))
+        );
+        let c = direct("coder", "jow", "a question");
+        assert_eq!(c, stays("jow", None));
+        assert_eq!(went_to(&c.unwrap()), " to jow (direct)");
     }
 
     #[test]

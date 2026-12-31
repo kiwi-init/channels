@@ -9,7 +9,7 @@ use crate::{Failure, Shared};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type Out = Result<Value, Failure>;
 
@@ -357,6 +357,9 @@ async fn redeem(
     }
     let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
     let room_before = room_of_alias(&cfg, channel);
+    if room_before.is_none() && crate::session::people::is_aside(&cfg, channel) {
+        return Err(fail(crate::cmds::join::aside_name(channel)));
+    }
     let ch = crate::hooks::config::channel(&cfg, channel)
         .filter(|c| c.get("roomId").and_then(Value::as_str) == Some(invite.room.as_str()));
     let s = |k: &str| ch.and_then(|c| c.get(k)).and_then(Value::as_str);
@@ -403,6 +406,7 @@ async fn redeem(
             wait: JOIN_WAIT,
             store: Some(&shared.store),
             say: &|line| crate::log(format!("{agent} in {channel}: {line}")),
+            made: &OnceLock::new(),
         },
     )
     .await
@@ -419,6 +423,9 @@ async fn redeem(
         crate::codex_queue::on_blocking_pool(move || {
             crate::hooks::config::update(&home, |cfg| {
                 let now = room_of_alias(cfg, &channel);
+                if now.is_none() && crate::session::people::is_aside(cfg, &channel) {
+                    return Err(crate::cmds::join::aside_name(&channel));
+                }
                 if now.as_ref().is_some_and(|r| *r != room) && now != room_before {
                     return Err(format!(
                         "{channel} became another channel on this computer while {agent} joined; pick a different channel name"

@@ -20,6 +20,16 @@ import { useAct } from "~/nav"
 import { PanelHead } from "~/panels/frame"
 
 const KEPT = new Map<string, { seq: number; offset: number }>()
+const KEPT_LIMIT = 50
+
+function keep(key: string, spot: { seq: number; offset: number }): void {
+  KEPT.delete(key)
+  KEPT.set(key, spot)
+  if (KEPT.size > KEPT_LIMIT) {
+    const oldest = KEPT.keys().next().value
+    if (oldest !== undefined) KEPT.delete(oldest)
+  }
+}
 
 export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: Channel; seq: number; focus?: number | undefined }) {
   const { seq, focus } = threadRoot(channel.messages, opened, asked)
@@ -34,6 +44,7 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
     const to = (here && (here.to === seq ? root : replies.find((m) => m.seq === here.to))) ?? null
     return {
       quoting: to ? replyTo(to, here?.excerpt ?? null) : null,
+      chosen: to ? here : null,
       set: (quoting) => threadReply.set(quoting?.kind === "message" ? { code: channel.code, root: seq, to: quoting.to.seq, excerpt: quoting.excerpt } : null),
     }
   }, [reply, channel.code, seq, root, replies])
@@ -57,7 +68,7 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
       live = false
     }
   }, [early, code, seq, loadKey, earlierTo])
-  const { scroller, content, remember, toBottom, unstick, toRow, stuck } = useStick()
+  const { scroller, content, spacer, remember, toBottom, unstick, toRow, stuck } = useStick()
   const keepKey = `${code}\n${seq}`
   const last = replies.at(-1)?.seq
   const shown = useRef({ seq, last })
@@ -86,10 +97,10 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
     return () => {
       if (stuck.current) return void KEPT.delete(keepKey)
       const was = restored.current
-      if (was && Math.abs(box.scrollTop - was.at) < 1) return void KEPT.set(keepKey, was.kept)
+      if (was && Math.abs(box.scrollTop - was.at) < 1) return void keep(keepKey, was.kept)
       const top = box.getBoundingClientRect().top
       const row = [...list.querySelectorAll<HTMLElement>("[data-seq]")].find((r) => r.getBoundingClientRect().bottom > top)
-      if (row) KEPT.set(keepKey, { seq: Number(row.dataset.seq), offset: row.getBoundingClientRect().top - top })
+      if (row) keep(keepKey, { seq: Number(row.dataset.seq), offset: row.getBoundingClientRect().top - top })
     }
   }, [waiting, keepKey, scroller, content, stuck])
   useLayoutEffect(() => {
@@ -153,6 +164,7 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
               <MessageRow key={m.seq} channel={channel} m={m} compact={compactAt(replies, i)} names={names} tasks={tasks} inThread quote={quoteOf(replies, i, bySeq, seq)} onQuote={onQuote} />
             ))}
           </div>
+          <div className="feed-room" ref={spacer} aria-hidden="true" />
         </div>
         {root.where.kind === "theirs" ? (
           <ReadOnly channel={channel} between={root.where.between} />

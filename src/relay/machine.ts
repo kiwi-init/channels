@@ -1,7 +1,8 @@
 import { verifyRequest } from "@kiwi/core/auth.ts";
-import { b64url } from "@kiwi/core/crypto.ts";
+import { b64url } from "@kiwi/core/bytes.ts";
 import { continuesList, honouredList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { ASK_MAX_BYTES } from "@kiwi/core/machine-ask.ts";
+import { LINE_FRAME_MAX } from "@kiwi/core/machine-line.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, TooLarge, TooMany, Unauthorized, UpdateRequired } from "./failures.ts";
 import { readCapped } from "./http.ts";
@@ -14,6 +15,9 @@ export const MACHINE_UNSEEN_MS = 30 * 24 * 3_600_000;
 export const MACHINE_ASKS_PER_MINUTE = 20;
 export const MACHINE_WRITES_PER_ADDRESS = 60;
 const MACHINE_PENDING_MAX = 20;
+export const LINES_MAX = 8;
+const LINE_FRAMES_PER_MINUTE = 1_200;
+const LINE_CHARS_PER_MINUTE = 96 * 1024 * 1024;
 const REGISTER_MAX_BYTES = 8_192;
 const INBOX_MAX_BYTES = ASK_MAX_BYTES + 256;
 
@@ -48,6 +52,8 @@ export interface MachineStore {
   online(mpk: string): number | null;
   push(mpk: string, b: MachineBox): void;
   close(mpk: string): void;
+  lines(mpk: string): number;
+  dropLines(mpk: string): void;
 }
 
 export interface PersonMachine {
@@ -65,9 +71,9 @@ export interface PersonMachinesStore {
   vouched(person: string): Promise<DeviceLink[][]>;
 }
 
-export type MachineOutcome = Response | { upgrade: string } | null;
+export type MachineOutcome = Response | { upgrade: string } | { line: string; id: string } | null;
 
-const PATH = /^\/v1\/machine\/([A-Za-z0-9_-]{43})(?:\/(inbox|ws)(?:\/([A-Za-z0-9_-]{22}))?)?$/;
+const PATH = /^\/v1\/machine\/([A-Za-z0-9_-]{43})(?:\/(inbox|ws|line)(?:\/([A-Za-z0-9_-]{22}))?)?$/;
 
 const PERSON_PATH = /^\/v1\/person\/([A-Za-z0-9_-]{43})\/machines$/;
 
@@ -116,12 +122,22 @@ async function decidingList(list: DeviceList, kept: DeviceLink[], vouched: reado
   return own?.person === list.person ? honouredList(own, links, branches) : list;
 }
 
+async function honouredFor(store: MachineStore, mpk: string, person: string): Promise<DeviceList | null> {
+  const list = await keptList(store, mpk, person);
+  return list ? decidingList(list, (await store.links(mpk)) as DeviceLink[], await store.vouched(person)) : null;
+}
+
 async function speaksForMachine(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
   const bound = await store.binding(mpk);
   if (!bound) return false;
-  const list = await keptList(store, mpk, bound.person);
-  if (!list) return signer === bound.person;
-  return speaksForPerson(await decidingList(list, (await store.links(mpk)) as DeviceLink[], await store.vouched(bound.person)), signer, now);
+  const list = await honouredFor(store, mpk, bound.person);
+  return list ? speaksForPerson(list, signer, now) : signer === bound.person;
+}
+
+async function siblingOf(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
+  const bound = signer === mpk || (await store.revoked(signer)) ? null : await store.binding(mpk);
+  const list = bound ? await honouredFor(store, mpk, bound.person) : null;
+  return !!list && !!listedComputer(list, mpk, now) && !!listedComputer(list, signer, now);
 }
 
 export async function takeNewerList(store: MachineStore, mpk: string, links: DeviceLink[], now: number): Promise<void> {
@@ -133,10 +149,12 @@ export async function takeNewerList(store: MachineStore, mpk: string, links: Dev
   if (!listedComputer(next, mpk, now)) {
     if (!kept) return;
     await store.unbind(mpk);
+    store.dropLines(mpk);
     store.close(mpk);
     return;
   }
   await store.keepLinks(mpk, links);
+  store.dropLines(mpk);
   if (!kept) store.close(mpk);
 }
 
@@ -155,6 +173,7 @@ async function register(store: MachineStore, mpk: string, body: Record<string, u
     if (!kept && (bound ? certAt < bound.certAt : floor > 0 && certAt <= floor)) return refuse(new Conflict({ message: "a newer cert was registered for this machine" }));
     await store.bind(mpk, { person: list.person, mxpk: computer.dxpk, label: computer.label, certAt: Math.max(certAt, kept ? bound!.certAt : 0), seenAt: now });
     await store.keepLinks(mpk, links);
+    store.dropLines(mpk);
     return done();
   }
   const cert = await readMachineCert(body?.["cert"]);
@@ -164,6 +183,7 @@ async function register(store: MachineStore, mpk: string, body: Record<string, u
   const listed = kept && listedComputer(kept, mpk, now) ? await store.links(mpk) : null;
   await store.bind(mpk, { person: cert.pk, mxpk: cert.mxpk, label: cert.label, certAt: cert.at, seenAt: now });
   await store.keepLinks(mpk, listed);
+  store.dropLines(mpk);
   return listed ? answer({ links: listed }) : done();
 }
 
@@ -216,6 +236,7 @@ export async function onMachineHttp(
   if (!sub && req.method === "DELETE") {
     if (!isMachine && !isPerson) return refuse(new Forbidden({ message: "only the machine or its person unpairs it" }));
     await store.unbind(mpk);
+    store.dropLines(mpk);
     store.close(mpk);
     return done();
   }
@@ -225,7 +246,7 @@ export async function onMachineHttp(
     return answer(since === null ? { online: false } : { online: true, since });
   }
   if (sub === "inbox" && !boxId && req.method === "POST") {
-    if (!isPerson) return refuse(new Forbidden({ message: "only the machine's person writes to its inbox" }));
+    if (!isPerson && !(await siblingOf(store, mpk, signer, now))) return refuse(new Forbidden({ message: "only the machine's person and their other computers write to its inbox" }));
     const box = parse(body)?.box;
     if (typeof box !== "string" || !box || box.length > ASK_MAX_BYTES) return refuse(new BadRequest({ message: "an inbox takes {box}, at most 4096 bytes" }));
     if (opts.perMachine && !(await opts.perMachine(machineScope(mpk)))) return refuse(new TooMany({ message: "too many asks for this machine; try again in a minute" }));
@@ -250,7 +271,43 @@ export async function onMachineHttp(
     await store.seen(mpk, now);
     return { upgrade: mpk };
   }
+  if (sub === "line" && !boxId && req.method === "GET") {
+    if (!isPerson) return refuse(new Forbidden({ message: "only the machine's person opens a line to it" }));
+    if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return refuse(new UpdateRequired({ message: "expected websocket" }));
+    if (store.online(mpk) === null) return refuse(new Conflict({ message: "that computer isn't connected now" }));
+    if (store.lines(mpk) >= LINES_MAX) return refuse(new TooMany({ message: "that computer already has 8 lines open" }));
+    if (opts.perMachine && !(await opts.perMachine(`${machineScope(mpk)}:line`))) return refuse(new TooMany({ message: "too many lines opened to this machine; try again in a minute" }));
+    return { line: mpk, id: b64url(crypto.getRandomValues(new Uint8Array(16))) };
+  }
   return refuse(new NotFound({ message: "not found" }));
+}
+
+export class LineMeter {
+  private from = 0;
+  private frames = 0;
+  private chars = 0;
+
+  takes(raw: string, now: number): boolean {
+    if (now - this.from >= 60_000) [this.from, this.frames, this.chars] = [now, 0, 0];
+    this.frames += 1;
+    this.chars += raw.length;
+    return raw.length <= LINE_FRAME_MAX + 256 && this.frames <= LINE_FRAMES_PER_MINUTE && this.chars <= LINE_CHARS_PER_MINUTE;
+  }
+}
+
+export function frameFromApp(raw: string, id: string): string | null {
+  const box = parse(raw)?.["box"];
+  return typeof box === "string" && box ? JSON.stringify({ line: id, box }) : null;
+}
+
+export const lineGone = (id: string): string => JSON.stringify({ line: id, gone: true });
+
+export function frameFromMachine(raw: string): { id: string; frame: string | null } | null {
+  const v = parse(raw);
+  const [id, box] = [v?.["line"], v?.["box"]];
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(id)) return null;
+  if (v?.["gone"] === true) return { id, frame: null };
+  return typeof box === "string" && box ? { id, frame: JSON.stringify({ box }) } : null;
 }
 
 export async function signedPersonRequest(req: Request, now: number): Promise<{ pk: string; signer: string } | Response | null> {

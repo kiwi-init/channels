@@ -55,6 +55,11 @@ import {
   MACHINE_ASKS_PER_MINUTE,
   MACHINE_BOX_TTL_MS,
   MACHINE_UNSEEN_MS,
+  frameFromApp,
+  frameFromMachine,
+  LineMeter,
+  lineGone,
+  LINES_MAX,
   machineAlarmAt,
   onMachineHttp,
   onPersonHttp,
@@ -533,6 +538,8 @@ function writeBranches(sql: SqlStorage, branches: readonly DeviceLink[][]): void
 
 /** One paired computer: the person bound to it, its sealed asks for a few minutes, and its daemon's socket. */
 export class MachineInbox extends DurableObject<Env> {
+  private readonly meters = new WeakMap<WebSocket, { up: LineMeter; down: LineMeter }>();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS binding (k INTEGER PRIMARY KEY CHECK (k = 1), person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
@@ -547,6 +554,20 @@ export class MachineInbox extends DurableObject<Env> {
 
   private live(): WebSocket[] {
     return this.ctx.getWebSockets("machine");
+  }
+
+  private lines(id?: string): WebSocket[] {
+    return this.ctx.getWebSockets(id === undefined ? "line" : `line:${id}`).filter((ws) => ws.readyState === WebSocket.OPEN);
+  }
+
+  private dropLines(): void {
+    for (const ws of this.lines()) close(ws, 4002, "that computer went away");
+  }
+
+  private meter(ws: WebSocket): { up: LineMeter; down: LineMeter } {
+    const had = this.meters.get(ws) ?? { up: new LineMeter(), down: new LineMeter() };
+    this.meters.set(ws, had);
+    return had;
   }
 
   private async schedule(): Promise<void> {
@@ -610,6 +631,8 @@ export class MachineInbox extends DurableObject<Env> {
       close: () => {
         for (const ws of this.live()) close(ws, 4000, "unpaired");
       },
+      lines: () => this.lines().length,
+      dropLines: () => this.dropLines(),
     };
   }
 
@@ -619,6 +642,7 @@ export class MachineInbox extends DurableObject<Env> {
     sql.exec("DELETE FROM binding");
     sql.exec("DELETE FROM boxes");
     sql.exec("DELETE FROM links");
+    this.dropLines();
     for (const ws of this.live()) close(ws, 4000, "unpaired");
     await this.schedule();
   }
@@ -639,8 +663,15 @@ export class MachineInbox extends DurableObject<Env> {
       const out = await onMachineHttp(req, store, { perMachine: (key) => allowPerMinute(key, MACHINE_ASKS_PER_MINUTE) });
       if (out instanceof Response) return out;
       if (!out) return withCors(errorResponse(new NotFound({ message: "not found" })));
-      for (const old of this.live()) close(old, 4001, "replaced by a newer connection");
       const { 0: client, 1: server } = new WebSocketPair();
+      if ("line" in out) {
+        if (!this.live().length || this.lines().length >= LINES_MAX) return withCors(errorResponse(new TooMany({ message: "that computer can't take another line now" })));
+        this.ctx.acceptWebSocket(server, ["line", `line:${out.id}`]);
+        server.serializeAttachment({ line: out.id });
+        return new Response(null, { status: 101, webSocket: client, headers: wsHeaders(req) });
+      }
+      this.dropLines();
+      for (const old of this.live()) close(old, 4001, "replaced by a newer connection");
       this.ctx.acceptWebSocket(server, ["machine"]);
       server.serializeAttachment({ since: Date.now() });
       for (const b of await store.boxes(out.upgrade, Date.now() - MACHINE_BOX_TTL_MS)) send(server, JSON.stringify({ box: b }));
@@ -650,9 +681,41 @@ export class MachineInbox extends DurableObject<Env> {
     }
   }
 
+  private newest(): WebSocket | undefined {
+    const since = (ws: WebSocket): number => (ws.deserializeAttachment() as { since?: number } | null)?.since ?? 0;
+    return this.live()
+      .filter((ws) => ws.readyState === WebSocket.OPEN)
+      .sort((a, b) => since(b) - since(a))[0];
+  }
+
+  override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const raw = typeof data === "string" ? data : new TextDecoder().decode(data);
+    const { line } = (ws.deserializeAttachment() ?? {}) as { line?: string };
+    if (line !== undefined) {
+      const frame = this.meter(ws).up.takes(raw, Date.now()) ? frameFromApp(raw, line) : null;
+      const machine = this.newest();
+      if (frame === null) close(ws, 4003, "that isn't a frame a line takes");
+      else if (machine) send(machine, frame);
+      return;
+    }
+    const said = ws === this.newest() ? frameFromMachine(raw) : null;
+    const to = said ? this.lines(said.id)[0] : undefined;
+    if (!said || !to) return;
+    if (said.frame === null) close(to, 4002, "that computer closed the line");
+    else if (this.meter(to).down.takes(said.frame, Date.now())) send(to, said.frame);
+    else close(to, 4003, "too much on one line");
+  }
+
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
     close(ws, code === 1005 ? 1000 : code, "");
+    const { line } = (ws.deserializeAttachment() ?? {}) as { line?: string };
+    if (line !== undefined) {
+      const machine = this.newest();
+      if (machine) send(machine, lineGone(line));
+      return;
+    }
     if (this.live().some((x) => x !== ws)) return;
+    this.dropLines();
     this.ctx.storage.sql.exec("UPDATE binding SET seen_at = ?", Date.now());
     await this.schedule();
   }

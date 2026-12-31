@@ -141,6 +141,7 @@ pub struct ImportReport {
 pub struct Store {
     db: Arc<Mutex<Connection>>,
     pub(crate) waits: Arc<Mutex<crate::waits::Waits>>,
+    pub(crate) cleaning: Arc<std::sync::atomic::AtomicBool>,
     pub path: PathBuf,
     pub(crate) reads: Arc<crate::session::shown::Reads>,
     forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
@@ -217,6 +218,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             waits: Arc::default(),
+            cleaning: Arc::default(),
             path: path.to_owned(),
             reads: Arc::default(),
             forgotten: Arc::default(),
@@ -232,6 +234,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             waits: Arc::default(),
+            cleaning: Arc::default(),
             path: PathBuf::from(":memory:"),
             reads: Arc::default(),
             forgotten: Arc::default(),
@@ -323,6 +326,15 @@ impl Store {
 
     pub fn put_doc(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
         self.with(|db| write_doc(db, ns, key, value))
+    }
+
+    pub(crate) fn put_receipt(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
+        self.with(|db| {
+            db.execute_batch("PRAGMA synchronous = FULL")?;
+            let written = write_doc(db, ns, key, value);
+            db.execute_batch("PRAGMA synchronous = NORMAL")?;
+            written
+        })
     }
 
     pub(crate) fn put_doc_of(&self, room: &str, ns: &str, key: &str, value: &Value) -> Result<()> {

@@ -5,7 +5,7 @@ import type { Frozen } from "./state/types.ts";
 // coordinator-only mode (an agent's chat with another agent) stays out of every part of it.
 
 import { cleanBody, describeEvent, proofLabel, reviewBody, roundTag } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { ignored, type IssueRef, type Message } from "./protocol.ts";
 import type { OldTaskState, TaskState } from "./protocol.ts";
 import { currentState, holdsWork, isPerson, issueOf, prKey, taskId, type ChannelState, type GithubPr, type Task } from "./state.ts";
@@ -275,6 +275,7 @@ function onTask(m: Message, state: ChannelState): { text: string; mark: EventMar
       if (ev.title) return { text: `renamed it to “${inlineText(ev.title, 200)}”`, mark: "other", ...note };
       if (ev.proof) return { text: `added proof: ${inlineText(proofLabel(ev.proof), 80)}`, mark: "note", ...note };
       if (ev.run) return { text: ev.run.started === undefined ? `declared run ${ev.run.id}` : `reported run ${ev.run.id}'s start, ${new Date(ev.run.started).toISOString()}`, mark: "note", ...note };
+      if (ev.link !== undefined) return { text: `linked #${ev.link}`, mark: "note", ...note };
       return { text: "added a note", mark: "note", ...note };
     default:
       return { text: describeEvent(m, state), mark: "other" };

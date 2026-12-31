@@ -8,9 +8,10 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { wants } from "../src/agent.ts";
 import { charterLines, formatMessage, formatStatus, holdLine, who } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { wellFormed, type Event, type Handoff, type Kind, type Message, type Step } from "@kiwi/core/protocol.ts";
+import type { Event, Handoff, Kind, Message, Step } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { answersAsk, decidersOf, escalationTargets, fold, fullyTrusted, humanOf, ownerOf, seatsOf, trustedOf, type Roster } from "@kiwi/core/state.ts";
-import { answersAsHuman } from "@kiwi/core/permission.ts";
+import { answersAsHuman } from "@kiwi/core/permission-answers.ts";
 
 const ids: Record<string, Identity> = {};
 let seq = 0;

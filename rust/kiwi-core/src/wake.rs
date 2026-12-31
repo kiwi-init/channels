@@ -211,7 +211,7 @@ pub fn wakes_in_session(via: Option<&str>) -> bool {
 }
 
 /// `TYPED_IN_TMUX`.
-fn typed_in_tmux(h: Option<WakeHarness>) -> bool {
+pub fn typed_in_tmux(h: Option<WakeHarness>) -> bool {
     matches!(
         h,
         Some(WakeHarness::Agy | WakeHarness::Gemini | WakeHarness::Deepcode | WakeHarness::Mcode)
@@ -461,7 +461,7 @@ pub fn wake_path(
 }
 
 /// `shellWord`: the word as is when the shell leaves it alone, else single-quoted.
-fn shell_word(s: &str) -> String {
+pub fn shell_word(s: &str) -> String {
     let plain = !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "_.@%+=:,/-".contains(c));

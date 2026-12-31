@@ -1,10 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ownHome } from "../../test/kiwi-home.ts";
 
 type Reply = { id: number; ok: boolean; value?: unknown; error?: unknown };
-type Seat = { code?: string };
-type HostAsk = { type: string; id: number; entry?: Seat; code?: string };
+type Seat = { code?: string; creating?: true; access?: unknown };
+type HostAsk = { type: string; id: number; entry?: Seat; code?: string; how?: { access?: unknown } };
 
 const USAGE =
   "usage: bun desktop/scripts/package-probe.ts RUNTIME KIWI_JS KEYS_JS (RUNTIME: the app's MacOS/bun, or MacOS/main on the JavaScriptCore host, which runs PACKAGE_PROBE_SELF: this file bundled for it)";
@@ -28,8 +29,13 @@ async function drive(keysJs: string, relay: string): Promise<string> {
         else seats.push(m.entry);
       }
       if (m.type === "forget") seats.splice(0, seats.length, ...seats.filter((s) => s.code !== m.code));
-      say({ to: "host", m: { type: "done", id: m.id } });
-      if (m.type === "save" || m.type === "forget") say({ to: "host", m: { type: "seats", seats, person: null, mine: [] } });
+      const made = m.type === "settle" ? seats.find((s) => s.code === m.code) : undefined;
+      if (made) {
+        delete made.creating;
+        made.access = m.how?.access;
+      }
+      say({ to: "host", m: { type: "done", id: m.id, settled: !!made } });
+      if (m.type === "save" || m.type === "forget" || m.type === "settle") say({ to: "host", m: { type: "seats", relay, seats, person: null, mine: [], signedOut: false } });
       return;
     }
     if (d.from === "port" && d.data && "id" in d.data) waiting.get(d.data.id)?.answer(d.data);
@@ -55,7 +61,7 @@ async function drive(keysJs: string, relay: string): Promise<string> {
       });
       say({ to: "port", port: 1, data: { id, ...data } });
     });
-  say({ to: "host", m: { type: "init", relay, dir, seats: [], person: null, mine: [] } });
+  say({ to: "host", m: { type: "init", relay, dir, seats: [], person: null, mine: [], signedOut: false } });
   say({ to: "host", m: { type: "port" }, port: 1 });
   try {
     const made = await ask<{ code: string }>({ op: "create", name: "probe", token: null, me: { name: "Probe" } });
@@ -83,7 +89,7 @@ async function probe(bun: string, kiwiJs: string, keysJs: string): Promise<void>
   const home = mkdtempSync(join(tmpdir(), "kiwi-probe-home-"));
   const data = join(home, "relay");
   const port = await freePort();
-  const env = { ...process.env, KIWI_HOME: home };
+  const env = ownHome({ ...process.env, KIWI_HOME: home });
   const onBun = bun.endsWith("/bun");
   const relayCmd = onBun ? [bun, kiwiJs, "relay"] : [process.execPath, join(import.meta.dir, "..", "..", "src", "relay", "bun.ts")];
   const relay = Bun.spawn([...relayCmd, "--port", String(port), "--hostname", "127.0.0.1", "--data", data, "--no-web"], { env, stdout: "pipe", stderr: "pipe" });

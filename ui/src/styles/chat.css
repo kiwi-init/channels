@@ -204,6 +204,10 @@ html .day.is-members {
   font: var(--t-meta) var(--ui);
 }
 
+.msg-failed.is-preparing {
+  color: var(--ink-2);
+}
+
 .msg-failed-act {
   padding: 0;
   border: 0;
@@ -872,6 +876,17 @@ button.msg-image-spot:hover {
 .ask-state {
   color: var(--ink-2);
   font: var(--t-meta) var(--ui);
+}
+
+.ask-note {
+  color: var(--ink-2);
+  font: var(--t-meta) var(--ui);
+}
+
+.ask-until {
+  color: var(--ink-3);
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
 }
 
 .ask-earlier {

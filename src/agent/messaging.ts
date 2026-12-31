@@ -23,7 +23,6 @@ import {
   LEASE_NAME_RE,
   MAX_LEASE_SECONDS,
   MAX_SUMMARY,
-  wellFormedReaction,
   type Card,
   type Color,
   type DecisionKind,
@@ -36,6 +35,7 @@ import {
   type Step,
   type ForkedFrom,
 } from "@kiwi/core/protocol.ts";
+import { wellFormedReaction } from "@kiwi/core/protocol-checks.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { canPost, describeScopes, refusal } from "@kiwi/core/scopes.ts";
 import {
@@ -49,6 +49,7 @@ import {
   landingTouchedByClose,
   leadForAsk,
   nextIn,
+  notDirect,
   MAIN_LEAD_ONLY,
   ON_HOLD,
   ownerOf,
@@ -62,7 +63,7 @@ import {
   wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { addressed, blockMedia, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
+import { addressed, blockMedia, docKeepsMessage, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, notShown, oneLook, type Agent } from "./shared.ts";
 
@@ -101,6 +102,9 @@ const unconfirmed = (name: string) => new Rejected(`the renewal of ${name} is se
 
 const answeringKey = (seq: number): string => `answering #${seq}`;
 
+export const NOT_DIRECT_ASK =
+  "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
+
 interface Placed {
   seq: number;
   under?: { answer: number; by: string };
@@ -134,6 +138,9 @@ export class SessionMessaging extends SessionListen {
       const room = opts.ev ? undefined : (parent ?? (yield* this.roomId(opts.room)));
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
+      const only = opts.direct ?? (opts.dm ? to?.[0] : undefined);
+      const open = only === undefined ? null : opts.esc || opts.ev ? NOT_DIRECT_ASK : notDirect(state, this.me, only, { ...opts, to });
+      if (open) return yield* new Rejected(open);
       const inThread = !!opts.re?.length;
       const me = state.members.get(this.me);
       const wire = wireRoom(state, room);
@@ -153,6 +160,7 @@ export class SessionMessaging extends SessionListen {
   readonly sendToDoc = Effect.fn("AgentSession.sendToDoc")(
     { self: this },
     function* (this: SessionMessaging, text: string, at: DocPlace, opts: SendOptions = {}) {
+      if (opts.direct !== undefined || opts.dm) return yield* new Rejected("a direct message never goes into a shared doc: nothing was sent");
       yield* this.mayI({ kind: "msg", to: yield* this.resolveTo(opts.to) });
       const body = opts.re?.length ? text : addressed(text, opts.to);
       const id = yield* this.postedBlock(body, at, opts.imgs, opts.files);
@@ -373,7 +381,9 @@ export class SessionMessaging extends SessionListen {
       const at = docPlaceOfMessage(state, original);
       if (at && original.block) {
         const id = original.block.id;
-        yield* Effect.tryPromise(() => (body === null ? dropBlock(this.ch, state.head, at, id) : editBlock(this.ch, state.head, at, id, body))).pipe(Effect.ignore);
+        yield* Effect.tryPromise(() => (body === null || !docKeepsMessage(state, at, original) ? dropBlock(this.ch, state.head, at, id) : editBlock(this.ch, state.head, at, id, body))).pipe(
+          Effect.ignore,
+        );
       }
       return done;
     },
@@ -409,8 +419,9 @@ export class SessionMessaging extends SessionListen {
         decision?: DecisionKind;
         area?: string;
         step?: Step;
-      } & Pick<SendOptions, "id" | "permission"> = {},
+      } & Pick<SendOptions, "id" | "permission" | "direct"> = {},
     ) {
+      if (ask.direct !== undefined) return yield* new Rejected(NOT_DIRECT_ASK);
       if (!body.trim()) return yield* new Rejected(`say what needs ${ask.step ? "doing" : "deciding"}: the text is empty`);
       const { messages, state } = yield* this.state();
       const me = state.members.get(this.me);

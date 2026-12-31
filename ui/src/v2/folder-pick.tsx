@@ -1,3 +1,4 @@
+import "~/i18n/en/v2"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 import { useId, useState, type Ref } from "react"
 
@@ -89,6 +90,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
         <span>{label}</span>
         <input
           ref={focus as Ref<HTMLInputElement>}
+          className="v2-new-mono"
           autoComplete="off"
           spellCheck={false}
           placeholder={t("v2.new.folder.placeholder")}
@@ -97,7 +99,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
           onChange={(e) => onChange(e.target.value)}
         />
         <Recent value={value} onChange={onChange} />
-        <Note note={note} folder={value} />
+        <FolderNote note={note} folder={value} />
       </label>
     )
   const choose = async () => {
@@ -131,12 +133,12 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
         {chosen && <span className="v2-folder-change">{t("v2.new.folder.change")}</span>}
       </button>
       <Recent value={chosen} onChange={onChange} />
-      <Note note={note} folder={chosen} />
+      <FolderNote note={note} folder={chosen} />
     </div>
   )
 }
 
-function Note({ note, folder }: { note: string; folder: string }) {
+export function FolderNote({ note, folder }: { note: string; folder: string }) {
   if (!note && !wholeFolder(folder)) return null
   return wholeFolder(folder) ? (
     <small className="is-alert" role="alert">
