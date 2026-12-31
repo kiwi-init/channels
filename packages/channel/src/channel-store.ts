@@ -908,6 +908,7 @@ export class ChannelStore {
           if (cached?.unread.length) {
             const seen = cached.unread;
             for (const seq of seen) earlyUnread.add(seq);
+            noteUnopened(ch.roomId, seen);
             this.unread.value = [...new Set([...this.unread.peek(), ...seen])].slice(-REACH);
           }
           if (cached?.messages.length) {
@@ -925,6 +926,7 @@ export class ChannelStore {
         batch(() => {
           if (cached?.unread.length || earlyUnread.size) {
             const seen = cached?.unread ?? [];
+            noteUnopened(ch.roomId, seen);
             this.unread.value = handOver(
               this.unread.peek().map((seq) => ({ seq })),
               earlyUnread,

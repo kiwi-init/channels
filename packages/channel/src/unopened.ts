@@ -2,12 +2,12 @@ import { dropWrite, writeLater } from "./write-behind.ts";
 
 export type Stretch = readonly [from: number, upTo: number];
 
-const KINDS = ["waiting", "passed", "threads"] as const;
+const KINDS = ["waiting", "passed", "threads", "settled"] as const;
 type Unopened = Readonly<Record<(typeof KINDS)[number], readonly Stretch[]>>;
 export type ShownIn = "place" | "thread";
 
 const KEEP = 2_000;
-const NONE: Unopened = { waiting: [], passed: [], threads: [] };
+const NONE: Unopened = { waiting: [], passed: [], threads: [], settled: [] };
 const keyOf = (room: string): string => `kiwi:unopened:${room}`;
 const known = new Map<string, Unopened>();
 const fresh = new Map<string, number[]>();
@@ -47,7 +47,7 @@ function without(list: readonly Stretch[], seqs: readonly number[]): readonly St
     (seq) => indexIn(list, seq),
   );
   if (!gone.size) return list;
-  return list.flatMap(([from, upTo], i) => {
+  const left = list.flatMap(([from, upTo], i) => {
     const out: Stretch[] = [];
     let next = from;
     for (const seq of gone.get(i) ?? []) {
@@ -56,6 +56,7 @@ function without(list: readonly Stretch[], seqs: readonly number[]): readonly St
     }
     return next <= upTo ? [...out, [next, upTo] as const] : out;
   });
+  return left.slice(-KEEP);
 }
 
 const upToOnly = (list: readonly Stretch[], end: number): readonly Stretch[] => list.flatMap(([from, upTo]) => (from > end ? [] : [[from, Math.min(upTo, end)] as const]));
@@ -70,7 +71,7 @@ const listOf = (kept: object, kind: string): readonly Stretch[] => {
 function stored(room: string): Unopened {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(keyOf(room)) ?? "null");
-    return typeof kept === "object" && kept !== null ? { waiting: listOf(kept, "waiting"), passed: listOf(kept, "passed"), threads: listOf(kept, "threads") } : NONE;
+    return typeof kept === "object" && kept !== null ? { waiting: listOf(kept, "waiting"), passed: listOf(kept, "passed"), threads: listOf(kept, "threads"), settled: listOf(kept, "settled") } : NONE;
   } catch {
     // Without storage, or with something unreadable in it, the numbers last until the page reloads.
     return NONE;
@@ -100,8 +101,9 @@ function now(room: string): Unopened {
   const seqs = fresh.get(room);
   if (seqs) {
     fresh.delete(room);
-    const { waiting, passed, threads } = held(room);
-    keep(room, { waiting: joined([...waiting, ...seqs.flatMap((seq) => (holds(passed, seq) && holds(threads, seq) ? [] : [[seq, seq] as const]))]) });
+    const { waiting, passed, threads, settled } = held(room);
+    const isKnown = (seq: number) => holds(settled, seq) || (holds(passed, seq) && holds(threads, seq));
+    keep(room, { waiting: joined([...waiting, ...seqs.flatMap((seq) => (isKnown(seq) ? [] : [[seq, seq] as const]))]) });
   }
   return held(room);
 }
@@ -132,8 +134,8 @@ export function notePassed(room: string, upTo: number, floor: number, shownIn: S
 }
 
 export function settleUnopened(room: string, upTo: number): void {
-  const { waiting, passed, threads } = now(room);
-  keep(room, { waiting: after(waiting, upTo), passed: after(passed, upTo), threads: after(threads, upTo) });
+  const { waiting, passed, threads, settled } = now(room);
+  keep(room, { waiting: after(waiting, upTo), passed: after(passed, upTo), threads: after(threads, upTo), settled: joined([...settled, [0, upTo]]) });
 }
 
 export const lateIn = (room: string, where: ShownIn): readonly Stretch[] => now(room)[where === "thread" ? "threads" : "passed"];

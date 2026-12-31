@@ -29,7 +29,10 @@ async function restart() {
 }
 
 test("5,000 in many small pieces are one stretch, and all of them are known after a restart, also when nothing was read before it", async () => {
-  for (const seq of run(5_000)) noteUnopened(room, [seq]);
+  for (const at of run(50, 0, 100)) {
+    for (const seq of run(100, at + 1)) noteUnopened(room, [seq]);
+    lateIn(room, "place");
+  }
   await restart();
   pass(6_000);
   expect(lateIn(room, "place")).toEqual([[1, 5_000]]);
@@ -41,6 +44,15 @@ test("between readable ones each is known by itself, and beyond 2,000 stretches 
   noteUnopened(room, run(2_500, 1, 2));
   pass(5_000);
   expect([lateIn(room, "place").length, holds(lateIn(room, "place"), 999), holds(lateIn(room, "place"), 1_001), holds(lateIn(room, "place"), 1_002)]).toEqual([2_000, false, true, false]);
+});
+
+test("showing every other one of a long stretch keeps to the same 2,000, before a restart and after it", async () => {
+  noteUnopened(room, run(5_000));
+  pass(6_000, 0, () => run(2_500, 2, 2));
+  const before = lateIn(room, "place");
+  await restart();
+  expect([before.length, holds(before, 999), holds(before, 1_001)]).toEqual([2_000, false, true]);
+  expect(lateIn(room, "place")).toEqual(before);
 });
 
 test("one that opens before anything was read past it isn't late, one that opens after it is", () => {
@@ -86,6 +98,15 @@ test("the floor of Mark all as read and a first visit clear everything up to the
   settleUnopened(room, 9);
   pass(20);
   expect(lateIn(room, "place")).toEqual([[10, 10]]);
+});
+
+test("what a first visit settled doesn't come back from the history on the disk", async () => {
+  noteUnopened(room, run(10));
+  settleUnopened(room, 8);
+  await restart();
+  noteUnopened(room, run(10));
+  pass(20);
+  expect(lateIn(room, "place")).toEqual([[9, 10]]);
 });
 
 test("something else on the disk counts as nothing", () => {

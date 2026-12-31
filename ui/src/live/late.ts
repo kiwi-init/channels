@@ -13,7 +13,7 @@ export const byMark: IsNew = (seq, readTo) => seq > readTo
 export function useIsNew(room: string, where: ShownIn, seen: Seen, deleted: { has(seq: number): boolean }): IsNew {
   const late = useSyncExternalStore(watchPassed, () => lateIn(room, where))
   const floor = seen[READ_FLOOR] ?? 0
-  return useMemo(() => (late.length ? (seq, readTo) => seq > readTo || (seq > floor && holds(late, seq) && !deleted.has(seq)) : byMark), [late, floor, deleted])
+  return useMemo(() => (seq, readTo) => (seq > readTo || (seq > floor && holds(late, seq))) && !deleted.has(seq), [late, floor, deleted])
 }
 
 function firstFrom(messages: readonly Wire[], seq: number): number {

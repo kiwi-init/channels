@@ -507,6 +507,14 @@ test("a deleted one has no badge", async () => {
   expect(ch.one()?.unread).toBe(0)
 })
 
+test("a deleted one has no badge above the mark of its own chat either, in a direct chat and in a room", async () => {
+  const room = "split-late-deleted-above"
+  markSeenIn(room, { main: 10, [placeKey(dmPlace("jow", "win"))]: 10 })
+  const deletes = (seq: number, gone: number) => ({ ...said(seq, "win"), kind: "event", body: "", ev: { op: "msg.delete", seq: gone } }) as Wire
+  const ch = await opened(room, { messages: [said(10, "win"), direct(20), said(21, "win"), deletes(22, 20), deletes(23, 21), said(30, "jow")], lead: null })
+  expect([ch.win()?.unread ?? 0, ch.one()?.unread]).toEqual([0, 0])
+})
+
 test.each(["here, before the message opens", "on another device"])("Mark all as read clears it when it was pressed %s", async (at) => {
   const room = `split-late-all-${at}`
   markSeenIn(room, { main: 10 })
