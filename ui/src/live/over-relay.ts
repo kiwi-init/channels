@@ -3,11 +3,12 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 
 import { takeOutBlock } from "~/chat/doc/give-back"
 import { arrived, backWords, boxIsFree, composerKey, giveBack, giveBackAs, isBack } from "~/chat/drafts"
+import { meantBy } from "~/chat/returned"
 import { stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { aimAt, type dmsOnce } from "~/live/dm"
-import { lineToBox, type FilesFrom } from "~/live/line-back"
+import { lineToBox, type BackFrom } from "~/live/line-back"
 import type { Pending } from "~/live/map"
 import { BackInBox, DmNotYet, refusal } from "~/live/refused"
 import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn } from "~/live/unsent"
@@ -76,15 +77,10 @@ async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
 }
 
 export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
-  const { id, box, replyTo, replyId, replyFrom } = row
+  const { id, box } = row
   if (await onRecord(owner, id)) return
   if (!box || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
-  giveBackAs(
-    { id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }), ...(replyFrom === undefined ? {} : { replyFrom }) },
-    box.key,
-    row.text,
-    row.images ?? []
-  )
+  giveBackAs(meantBy(row), box.key, row.text, row.images ?? [])
   announce(t("live.unsent.not.kept"), "error")
 }
 
@@ -100,7 +96,7 @@ export function staysInBox(owner: Owner, { id, box }: Pending): boolean {
 interface Way {
   held: boolean
   byItself: boolean
-  line: { back: "writer" | "gone" } | { back: "box"; from: FilesFrom }
+  line: { back: "writer" | "gone" } | { back: "box"; from: BackFrom }
   send: (stillGoes: () => void) => Promise<number>
   refused: (words: string) => string
   failed: (err: unknown, why: string, inBox: boolean) => void
@@ -134,12 +130,12 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
       throw err
     }
     if (block && !inBox && way.line.back === "box") {
-      const back = await lineToBox(member, row, way.line.from, why).catch((stays: unknown) => {
+      const back = await lineToBox(member, id, way.line.from, why).catch((stays: unknown) => {
         // The files can't come along right now, so the line keeps its place with both of its buttons.
         change({ failed: stays instanceof Error ? stays.message : why, byHand: true })
-        return null
+        return false
       })
-      if (back) announce(way.refused(backWords(why, back.placed, back.lost)), "error")
+      if (back) announce(way.refused(backWords(why, "composer", 0)), "error")
       throw err
     }
     if (block || inBox) announce(way.refused(t("live.channel.not.sent", { why })), "error")

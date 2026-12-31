@@ -289,7 +289,7 @@ export function owedLater(member: Pick<StoredMember, "access" | "identity">, id:
   changeUnsent(ownerOf(member.access.roomId, member.identity.pk), (list) => list.map((p) => (p.id === id ? { ...p, resend: true } : p)))
 }
 
-export async function returnUnsent(owner: Owner, id: string, why: string, place?: () => void): Promise<"returned" | "gone" | "kept"> {
+export async function returnUnsent(owner: Owner, id: string, why: string, place?: () => void, first?: () => Promise<boolean>): Promise<"returned" | "gone" | "kept"> {
   const markFirst = unsentIn(owner).some((p) => p.id === id && p.lostImages && !p.byHand)
   changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why, ...(markFirst ? {} : { byHand: true }) } : p)))
   if (markFirst) void onlyByHand(owner, id)
@@ -298,7 +298,10 @@ export async function returnUnsent(owner: Owner, id: string, why: string, place?
   const key = keyOf(owner, id)
   const standing = stoppedBy(owner, id)
   if (!holds(owner, id)) return "gone"
-  if (standing !== null || (isOnDisk(key) && !(marked && kept.marks.mark(id)))) return "kept"
+  if (standing !== null || (isOnDisk(key) && !marked)) return "kept"
+  if (first && !(await inTime(first().catch(() => false)))) return "kept"
+  if (!holds(owner, id)) return "gone"
+  if (isOnDisk(key) && !kept.marks.mark(id)) return "kept"
   place?.()
   changeUnsent(owner, (list) => list.filter((p) => p.id !== id))
   return "returned"

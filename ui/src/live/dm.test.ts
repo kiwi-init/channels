@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ChannelState } from "@kiwi/core/state.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
-import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
+import { dmInRoom, dmRoomOf, dmsOnce, stillNamed } from "~/live/dm"
 import type { Person } from "~/model"
 
 type Seat = { name: string; pk: string; kind: "human" | "agent"; active: boolean; owner: boolean; sponsor?: { user: string; name: string; handle: string } }
@@ -21,6 +21,20 @@ describe("a DM with a person is a members-only room of the two of them (T703)", 
   test("the DM room is found by person, whichever device writes, and a group room never counts", () => {
     const s = state([room("group", ["jow", "tia"], false), room("ours", ["jow", "jow-2", "tia"])])
     expect([dmRoomOf(s, "jow", "tia"), dmRoomOf(s, "jow-2", "tia"), dmRoomOf(s, "jow", "ana")]).toEqual(["ours", "ours", undefined])
+  })
+
+  test("a name still means the same person on another device of theirs, and nobody once someone else has it or it is gone", () => {
+    const s = state([])
+    const aim = (pk: string, person = true) => ({ pk, person })
+    expect([stillNamed(s, "tia", aim("pk-tia")), stillNamed(s, "ana", aim("pk-ana", false))]).toEqual([true, true])
+    expect([stillNamed(s, "tia", aim("pk-jow")), stillNamed(s, "tia", aim("pk-gone")), stillNamed(s, "ana", aim("pk-tia")), stillNamed(s, "nobody", aim("pk-tia"))]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
+    const again = new Map([...members, seat("tia-2", { sponsor: { user: "p-tia", name: "tia", handle: "tia" } })])
+    expect(stillNamed({ members: again } as unknown as typeof s, "tia-2", aim("pk-tia"))).toBe(true)
   })
 
   test("a DM with a person goes in a room of its own; a DM with an agent stays a thread", () => {

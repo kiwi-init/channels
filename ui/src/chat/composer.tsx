@@ -10,7 +10,7 @@ import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
 import { justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
-import { attached, composerKey, drafts, giveBack, replyBack, takeReplyBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { attached, choosesReply, composerKey, drafts, edited, giveBack, replyBack, takeReplyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -66,14 +66,15 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const picker = useRef<HTMLInputElement>(null)
   const [files, setFilesNow] = useState<Upload[]>(() => attached.get(key) ?? [])
   const setFiles = (next: Upload[] | ((now: Upload[]) => Upload[])) => {
-    takeReturned(key)
     setFilesNow((now) => {
       const list = typeof next === "function" ? next(now) : next
       if (list.length) attached.set(key, list)
       else attached.delete(key)
+      edited(key)
       return list
     })
   }
+  useEffect(() => choosesReply(key, !!quoting), [key, quoting])
   const back = useGivenBack(key)
   const seenBack = useRef(back)
   useEffect(() => {
@@ -171,10 +172,10 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const list = listId(s) ?? (listed.length > 0 ? `${key}-commands` : undefined)
 
   function update(value: string, at = value.length) {
-    takeReturned(key)
     setText(value)
     s.moved(at)
     drafts.set(key, value)
+    edited(key)
   }
   const lend = (): Loan => {
     drafts.set(key, text)

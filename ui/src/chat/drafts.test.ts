@@ -400,3 +400,48 @@ describe("what a message takes along when it goes out (#3603)", () => {
     expect([drafts.get(key), ...stashed]).toEqual(["see the board", "and the notes"])
   })
 })
+
+describe("whether a box is free", () => {
+  test("words another window saved count, without showing here", () => {
+    const disk = new Map<string, string>()
+    const on = {
+      get length() {
+        return disk.size
+      },
+      key: (i: number) => [...disk.keys()][i] ?? null,
+      getItem: (k: string) => disk.get(k) ?? null,
+      setItem: (k: string, v: string) => void disk.set(k, v),
+      removeItem: (k: string) => void disk.delete(k),
+    }
+    const [here, there] = [keptDrafts(on, 0), keptDrafts(on, 0)]
+    expect(here.isFree("box")).toBe(true)
+    there.set("box", "written there")
+    there.flush()
+    expect([here.isFree("box"), here.get("box")]).toEqual([false, undefined])
+    there.set("box", "")
+    expect(here.isFree("box")).toBe(true)
+  })
+
+  test("files another window saved count, and a write the disk refused is no saved file", async () => {
+    const rows = new Map<string, unknown>()
+    let isFull = false
+    const on: FileShelf = {
+      all: async () => [...rows],
+      put: async (key, kept) => {
+        if (isFull) throw new Error("full")
+        rows.set(key, kept)
+      },
+      drop: async (key) => void rows.delete(key),
+    }
+    const [here, there] = [keptAttached(on), keptAttached(on)]
+    const file = { name: "a.png", mime: "image/png", data: "cG5n" }
+    await here.settled()
+    expect(await here.isFree("box")).toBe(true)
+    there.set("box", [file])
+    expect(await there.isSaved("box")).toBe(true)
+    expect([await here.isFree("box"), here.has("box")]).toEqual([false, false])
+    isFull = true
+    here.set("other", [file])
+    expect(await here.isSaved("other")).toBe(false)
+  })
+})

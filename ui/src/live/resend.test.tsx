@@ -12,7 +12,8 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { attached, composerKey, drafts, replyBack, takeReturned } from "~/chat/drafts"
+import { attached, choosesReply, composerKey, drafts, edited, replyBack, takeReturned } from "~/chat/drafts"
+import { returnedOnDisk } from "~/chat/returned"
 import { linesNow } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
@@ -1032,6 +1033,7 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     taken.length = 0
     said.length = 0
     stored.image = () => "cG5n"
+    void restoreUnsent(null, storage)
     drafts.delete(box)
     attached.delete(box)
     takeReturned(box)
@@ -1065,8 +1067,8 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect([drafts.get(box), attached.get(box), replyBack(box)]).toEqual(["ship it", files, 7])
     expect(taken).toEqual(["b1"])
     ch.answers(ch.land)
-    await ch.say("ship it", { box: { key: box } })
-    expect(ch.tried.map((x) => x.id)).toEqual([id, id])
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(new Set(ch.tried.map((x) => x.id))).toEqual(new Set([id]))
     expect(ch.relay.size).toBe(1)
   })
 
@@ -1090,17 +1092,135 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(said.at(-1)).toBe(t("chat.drafts.back.composer", { why: "too long" }))
   })
 
-  test("what is in the box stays: words alone go to the stash, and a line with files waits until the box is empty", async () => {
+  test("words, a file or a chosen reply in the box: the line stays and says so, also without files of its own", async () => {
     const ch = await failedLine({ block: { th: "th1", id: "b1" } })
+    const stays = async () => {
+      expect(await ch.toDraft()).toBe(t("live.unsent.box.in.use"))
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it" }])
+      expect(taken).toEqual([])
+    }
     drafts.set(box, "something new")
+    await stays()
+    expect([drafts.get(box), linesNow(box)]).toEqual(["something new", []])
+    drafts.set(box, "")
+    attached.set(box, files)
+    await stays()
+    expect(attached.get(box)).toEqual(files)
+    attached.delete(box)
+    choosesReply(box, true)
+    await stays()
+    choosesReply(box, false)
     expect(await ch.toDraft()).toBeNull()
-    expect(drafts.get(box)).toBe("something new")
-    expect(linesNow(box).map((l) => l.text)).toEqual(["ship it"])
-    await ch.say("with files", line)
-    expect(await ch.toDraft()).toBe(t("live.unsent.box.in.use"))
-    expect(unsentIn(me)).toMatchObject([{ text: "with files" }])
-    expect(drafts.get(box)).toBe("something new")
-    expect(taken).toEqual(["b1"])
+    expect(drafts.get(box)).toBe("ship it")
+  })
+
+  test("words typed while the line is being taken out stay, and so does the line with its files", async () => {
+    const ch = await failedLine()
+    const slow = Promise.withResolvers<boolean>()
+    spies.push(spyOn(attached, "isFree").mockImplementation(() => slow.promise))
+    const back = ch.toDraft()
+    drafts.set(box, "typed meanwhile")
+    slow.resolve(true)
+    await back
+    await ch.pass(0)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
+    expect([drafts.get(box), attached.has(box)]).toEqual(["typed meanwhile", false])
+  })
+
+  test("the line goes only once words and files are saved", async () => {
+    const ch = await failedLine()
+    const saves = Promise.withResolvers<boolean>()
+    const saving = spyOn(attached, "isSaved").mockImplementation(() => saves.promise)
+    spies.push(saving)
+    await ch.toDraft()
+    expect([drafts.get(box), unsentIn(me).length, taken]).toEqual(["ship it", 1, []])
+    await act(async () => saves.resolve(false))
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
+    expect([drafts.get(box), attached.has(box), taken]).toEqual(["", false, []])
+    saving.mockImplementation(async () => true)
+    expect(await ch.toDraft()).toBeNull()
+    expect(unsentIn(me)).toEqual([])
+  })
+
+  const typed = (text: string) => {
+    drafts.set(box, text)
+    edited(box)
+  }
+
+  test("a first try that did arrive isn't sent twice after a character came and went, and its identity is on the disk", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 7 }]])
+    typed("ship it!")
+    typed("ship it")
+    ch.answers(ch.land)
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(new Set(ch.tried.map((x) => x.id))).toEqual(new Set([id]))
+    expect(ch.relay.size).toBe(1)
+    expect(returnedOnDisk()).toEqual([])
+  })
+
+  test("changed words go as a message of their own, so they show even when the first try did arrive", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    typed("ship it tomorrow")
+    ch.answers(ch.land)
+    await ch.say("ship it tomorrow", { box: { key: box }, images: files })
+    expect([...ch.relay.values()]).toEqual(["ship it", "ship it tomorrow"])
+  })
+
+  test("a reply chosen after that wins over the one the line had, and an emptied box forgets the line", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { block: { th: "th1", id: "b1" }, replyId: "m9", replyFrom: "atlas" })
+    await ch.pass(61_000)
+    expect(await ch.toDraft()).toBeNull()
+    await ch.say("ship it", { box: { key: box }, replyTo: 4 })
+    expect(unsentIn(me)).toMatchObject([{ replyTo: 4 }])
+    expect([unsentIn(me)[0]?.replyId, unsentIn(me)[0]?.replyFrom]).toEqual([undefined, undefined])
+    await act(async () => void changeUnsent(me, () => []))
+    drafts.set(box, "")
+    await ch.say("again", { block: { th: "th1", id: "b1" }, replyTo: 7 })
+    expect(await ch.toDraft()).toBeNull()
+    typed("")
+    expect(takeReturned(box)).toBeUndefined()
+  })
+
+  test("with files, the reply to a message that hasn't landed is still there after the upload", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { block: { th: "th1", id: "b1" }, media, replyId: "m9", replyFrom: "atlas" })
+    await ch.pass(61_000)
+    expect(await ch.toDraft()).toBeNull()
+    let held = ""
+    await act(async () => {
+      held = openedRun("kiwi")?.hold?.(general, "ship it", { box: { key: box }, images: files, block: { th: "", id: "b2" } }).id ?? ""
+    })
+    expect(unsentIn(me)).toMatchObject([{ id: held, replyId: "m9", replyFrom: "atlas" }])
+    await ch.say("ship it", { held, box: { key: box }, media, block: { th: "th1", id: "b2" } })
+    expect(unsentIn(me)).toMatchObject([{ id: held, replyId: "m9", replyFrom: "atlas" }])
+  })
+
+  test("a direct line keeps its person: when the name isn't theirs any more it says so, and it goes to nobody else", async () => {
+    const tia: Where = { kind: "dm", with: "tia" }
+    const dmBox = composerKey("kiwi", tia)
+    const ch = await opened()
+    await ch.live(offline)
+    const aim = { pk: "pk-first-tia", person: true }
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, aim }, tia)
+    expect(unsentIn(me)).toMatchObject([{ failed: expect.any(String), aim }])
+    expect(await ch.toDraft()).toBeNull()
+    expect(drafts.get(dmBox)).toBe("just for you")
+    expect(said.at(-1)).toBe(t("live.unsent.not.theirs", { name: "tia" }))
+    ch.answers(ch.land)
+    drafts.set(dmBox, "")
+    await ch.say("just for you, tia", { box: { key: dmBox } }, tia)
+    expect(unsentIn(me)).toMatchObject([{ text: "just for you, tia", failed: expect.any(String), aim }])
+    expect(ch.relay.size).toBe(0)
   })
 
   test("a file that is gone is left out and said; one that can't be read right now keeps the line", async () => {

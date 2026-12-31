@@ -8,6 +8,7 @@ import { noteSaved } from "~/chat/older"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
+import { dropReturned, forgetReturnedOnDisk, hasFiles, keepReturned, returnedOnDisk, sameness } from "~/chat/returned"
 import { type Lent, type SendExtras, type Upload, type Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
@@ -95,6 +96,11 @@ class Kept extends Map<string, string> {
     return this.on !== null
   }
 
+  isFree(key: string): boolean {
+    this.flush()
+    return !this.get(key)?.trim() && !this.onDisk().some((saved) => saved.key === key && saved.text.trim())
+  }
+
   isTouched(key: string): boolean {
     return this.touched.has(key)
   }
@@ -168,7 +174,7 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isTouched" | "takeIn" | "showSaved">
+export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isFree" | "isTouched" | "takeIn" | "showSaved">
 
 export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 
@@ -212,6 +218,7 @@ class Attached extends Map<string, Upload[]> {
   readonly loaded: Promise<void>
   private readonly touched = new Set<string>()
   private readonly stamps = new Map<string, number>()
+  private readonly unsaved = new Set<string>()
   private queue: Promise<void> = Promise.resolve()
 
   constructor(
@@ -231,7 +238,10 @@ class Attached extends Map<string, Upload[]> {
     const at = Math.max(Date.now(), ...[...this.stamps.values()].map((had) => had + 1))
     this.stamps.set(key, at)
     const owner = this.whose(key)?.owner
-    this.write((on) => on.put(key, { files, at, ...(owner === undefined ? {} : { owner }) }))
+    this.write(
+      (on) => on.put(key, { files, at, ...(owner === undefined ? {} : { owner }) }).then(() => void this.unsaved.delete(key)),
+      () => void this.unsaved.add(key)
+    )
     const oldest = this.size > KEEP_FILES ? this.keys().next().value : undefined
     if (oldest !== undefined) this.delete(oldest)
     return this
@@ -255,6 +265,16 @@ class Attached extends Map<string, Upload[]> {
 
   settled(): Promise<void> {
     return this.loaded.then(() => this.queue)
+  }
+
+  isSaved(key: string): Promise<boolean> {
+    return this.settled().then(() => !this.unsaved.has(key))
+  }
+
+  async isFree(key: string): Promise<boolean> {
+    await this.settled()
+    const saved = (await this.on?.all())?.find(([name]) => name === key)?.[1]
+    return !this.get(key)?.length && !(isKeptFiles(saved) && isTheirs(saved, this.whose(key)))
   }
 
   private write(act: (on: FileShelf) => Promise<void>, refused: () => void = () => {}): void {
@@ -292,7 +312,7 @@ class Attached extends Map<string, Upload[]> {
   }
 }
 
-export type KeptAttached = Map<string, Upload[]> & { lend: (key: string) => Lent; sent: (key: string) => void; settled: () => Promise<void> }
+export type KeptAttached = Map<string, Upload[]> & Pick<Attached, "lend" | "sent" | "settled" | "isSaved" | "isFree">
 
 export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}, first: Promise<boolean> = Promise.resolve(true), whose: Whose = () => null): KeptAttached =>
   new Attached(on, onLoad, first, whose)
@@ -301,10 +321,16 @@ export function forgetDrafts(mine: (key: string) => boolean = () => true, kept: 
   const empty = () => [...files.keys()].filter(mine).map((key) => files.delete(key))
   kept.forget(mine)
   empty()
+  forgetReturned(mine)
   return files.settled().then(() => {
     empty()
     return files.settled()
   })
+}
+
+function forgetReturned(mine: (key: string) => boolean): void {
+  for (const key of [...returned.keys()].filter(mine)) returned.delete(key)
+  forgetReturnedOnDisk(mine)
 }
 
 let restored = 0
@@ -328,9 +354,15 @@ export function giveBack(key: string, text: string, images: readonly Upload[], s
   return busy ? "stash" : "composer"
 }
 
-export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "replyFrom" | "direct"> & { id: string }
+export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "replyFrom" | "direct" | "aim" | "dmRoom"> & { id: string; same?: string }
 
-const returned = new Map<string, Returned>()
+const returned = new Map(returnedOnDisk().filter(([key, { same }]) => !drafts.isFree(key) || hasFiles(same)))
+
+const replying = new Set<string>()
+
+export const choosesReply = (key: string, isChosen: boolean): void => void (isChosen ? replying.add(key) : replying.delete(key))
+
+export const isBoxEmpty = async (key: string): Promise<boolean> => (await attached.isFree(key)) && !attached.get(key)?.length && drafts.isFree(key) && !replying.has(key)
 
 export const boxIsFree = (key: string): boolean => !drafts.get(key)?.trim() && !attached.get(key)?.length
 
@@ -344,6 +376,12 @@ export function giveBackAs(message: Returned, key: string, text: string, images:
   noteBack(key)
 }
 
+export async function lineGivenBack(message: Returned, key: string, text: string, images: readonly Upload[]): Promise<boolean> {
+  const line = { ...message, same: sameness(text, images) }
+  giveBackAs(line, key, text, images)
+  return keepReturned(key, line) && (drafts.isSaved(key) || !drafts.hasDisk()) && (await attached.isSaved(key))
+}
+
 export function onlyDirect(key: string, id: string): void {
   const message = returned.get(key)
   if (message && message.id === id) returned.set(key, { ...message, direct: true })
@@ -352,7 +390,11 @@ export function onlyDirect(key: string, id: string): void {
 export function takeReplyBack(key: string): number | undefined {
   const message = returned.get(key)
   if (message?.replyTo === undefined) return undefined
-  returned.set(key, { id: message.id, ...(message.direct ? { direct: true as const } : {}) })
+  const rest = { ...message }
+  delete rest.replyTo
+  delete rest.replyId
+  delete rest.replyFrom
+  returned.set(key, rest)
   return message.replyTo
 }
 
@@ -361,12 +403,20 @@ export const replyBack = (key: string): number | undefined => returned.get(key)?
 export function takeReturned(key: string): Returned | undefined {
   const message = returned.get(key)
   returned.delete(key)
+  dropReturned(key)
   return message
+}
+
+export function edited(key: string): void {
+  const isLine = returned.get(key)?.same !== undefined
+  if (!isLine || (!drafts.get(key)?.trim() && !attached.get(key)?.length)) takeReturned(key)
 }
 
 export function arrived(key: string, id: string): void {
   if (!isBack(key, id)) return
-  returned.delete(key)
+  const same = returned.get(key)?.same
+  if (same !== undefined && same !== sameness(drafts.get(key) ?? "", attached.get(key))) return
+  takeReturned(key)
   drafts.set(key, "")
   attached.delete(key)
   noteBack(key)

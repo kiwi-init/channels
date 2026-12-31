@@ -39,6 +39,14 @@ export function aimAt(state: Pick<ChannelState, "members">, other: string): DmAi
   return m && { pk: m.pk, person: isPerson(m) }
 }
 
+export function stillNamed(state: Pick<ChannelState, "members">, name: string, { pk, person }: DmAim): boolean {
+  const now = state.members.get(name)
+  if (!now) return false
+  const seats = [...state.members.values()]
+  const meant = seats.find((x) => x.pk === pk)
+  return now.pk === pk || (person && isPerson(now) && !!meant && personOf(now, seats) === personOf(meant, seats))
+}
+
 export function dmRoomFor(state: Pick<ChannelState, "rooms" | "members">, seat: string, pk: string): string | undefined {
   const mine = rootOf(seat, state.members)
   const seats = [...state.members.values()]

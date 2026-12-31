@@ -99,7 +99,8 @@ import { useMarksSync } from "~/live/read-sync"
 import { BackInBox, dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
-import { arrived, attached, composerKey, giveBack, onlyDirect, takeReturned, useRestored, type Returned } from "~/chat/drafts"
+import { arrived, attached, composerKey, giveBack, onlyDirect, takeReturned, useRestored } from "~/chat/drafts"
+import { sameness, withReply } from "~/chat/returned"
 import { takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
@@ -470,11 +471,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => landing.opens(), [landing])
 
   const comesBack = useCallback(
-    (extras: SendExtras): Returned | undefined => {
-      if (extras.id !== undefined || extras.held !== undefined || !extras.box) return undefined
+    (text: string, extras: SendExtras): SendExtras => {
+      if (extras.id !== undefined || extras.held !== undefined || !extras.box) return extras
       const before = takeReturned(extras.box.key)
-      if (before) setPending((list) => list.filter((p) => p.id !== before.id))
-      return before
+      if (!before) return extras
+      setPending((list) => list.filter((p) => p.id !== before.id))
+      const { id, aim, dmRoom, direct, same } = before
+      const isSame = same === undefined || same === sameness(text, extras.images)
+      return withReply({ ...(isSame ? { id } : {}), ...(aim ? { aim } : {}), ...(dmRoom === undefined ? {} : { dmRoom }), ...(direct ? { direct } : {}), ...extras }, before)
     },
     [setPending]
   )
@@ -485,10 +489,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       if (extras.held !== undefined && !holds(extras.held)) throw new Error(t("live.channel.message.gone"))
       const body = text.trim()
       const again = typedAgain(landedOut(unsentIn(owner), mine), Date.now(), where, body, extras)
-      const before = comesBack(extras)
+      const mineAgain = withReply(comesBack(body, extras), extras.held === undefined ? undefined : unsentIn(owner).find((p) => p.id === extras.held))
       const typed = extras.block?.id
       if (again && typed) queueMicrotask(() => takeOutBlock(typed, code))
-      const meant = inDoc(state, me, where, again ? resendOf(again) : { ...before, ...extras })
+      const meant = inDoc(state, me, where, again ? resendOf(again) : mineAgain)
       const id = meant.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
       const key = had?.key ?? nextUnsentKey()
@@ -545,7 +549,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       return overRelay(member, next, {
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
-        line: again && typed ? { back: "gone" } : extras.id !== undefined || again ? { back: "box", from: ch } : { back: "writer" },
+        line: again && typed ? { back: "gone" } : extras.id !== undefined || again ? { back: "box", from: { files: ch, state } } : { back: "writer" },
         send: (stillGoes) => {
           const { replyId, replyFrom } = opts
           if (replyId === undefined || replyFrom === undefined) return inTurn(() => sendRow(dmFrom, owner, next, opts, plain, stillGoes))
@@ -561,16 +565,16 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         },
       })
     },
-    [state, messages, me, mine, inTurn, setPending, holds, comesBack, dmFrom, landing, leadSeat?.name, code, owner, line, member]
+    [ch, state, messages, me, mine, inTurn, setPending, holds, comesBack, dmFrom, landing, leadSeat?.name, code, owner, line, member]
   )
 
-  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, ch), [member, ch])
+  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, { files: ch, state }), [member, ch, state])
   const holdLine = useCallback(
     (where: Where, text: string, extras: SendExtras): Held => {
-      const before = comesBack(extras)
-      const id = extras.held ?? before?.id ?? newSendId()
+      const meant = comesBack(text, extras)
+      const id = extras.held ?? meant.id ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
-      const row = rowOf(where, text.trim(), id, had?.key ?? nextUnsentKey(), withDmRoom(aimed({ ...before, ...extras }, { messages, turns: line.turns, lead: leadSeat?.name }), had, state, me, where))
+      const row = rowOf(where, text.trim(), id, had?.key ?? nextUnsentKey(), withDmRoom(aimed(meant, { messages, turns: line.turns, lead: leadSeat?.name }), had, state, me, where))
       const picturesOnly = (row.images ?? []).every((f) => isRasterMime(f.mime))
       setPending((list) => withRow(list, picturesOnly ? row : { ...row, images: [], lostImages: true }))
       void keptOrBoxed(owner, row)

@@ -6,6 +6,7 @@ import { loadMember, type StoredMember } from "@kiwi/channel/store.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { useSecrets } from "@kiwi/secrets/secrets.ts"
+import { withReply } from "~/chat/returned"
 import { homeOf } from "~/home"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
@@ -110,7 +111,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const body = text.trim()
       const id = extras.id ?? extras.held ?? newSendId()
       const had = unsentIn(owner).find((p) => p.id === id)
-      const opts = withDmRoom(aimed(inDoc(state, me, where, extras), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
+      const opts = withDmRoom(aimed(inDoc(state, me, where, withReply(extras, extras.held === undefined ? undefined : had)), { messages, turns: null, lead: lead ?? undefined }), had, state, me, where)
       const row = rowOf(where, body, id, had?.key ?? nextUnsentKey(), opts)
       if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }
@@ -136,7 +137,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
-  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, ch), [member, ch])
+  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, { files: ch, state }), [member, ch, state])
 
   const takeBack = useCallback(async (): Promise<void> => {
     throw new Error(t("live.home.open.to.retry"))
