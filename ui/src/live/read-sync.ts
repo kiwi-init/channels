@@ -21,7 +21,7 @@ export function useMarksSync(ch: ChannelLink, reader: Reader, caughtUp: boolean)
     }
     const pull = () => {
       pulledAt.set(reader, Date.now())
-      ch.syncMarks(seenIn(reader), { write: false })
+      ch.syncMarks(seenIn(reader), { write: false, as: ch.pk })
         .then(take)
         .catch(() => {
           // Reading the note is a nicety: an app without it, or offline, keeps this device's own marks.
@@ -31,7 +31,7 @@ export function useMarksSync(ch: ChannelLink, reader: Reader, caughtUp: boolean)
       const now = seenIn(reader)
       if (now === sending || isSent(reader, now)) return
       sending = now
-      ch.syncMarks(now, { make: whole.current })
+      ch.syncMarks(now, { make: whole.current, as: ch.pk })
         .then((marks) => {
           if (sending === now) sending = null
           if (live && marks) noteSent(reader, now)

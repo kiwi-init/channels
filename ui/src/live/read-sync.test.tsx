@@ -65,7 +65,8 @@ function noteOf() {
   const note: Marks = {}
   const wrote: Marks[] = []
   const relay = { isUp: true }
-  const syncMarks = async (local: Marks, { write = true }: { write?: boolean } = {}) => {
+  const syncMarks = async (local: Marks, { write = true, as }: { write?: boolean; as?: string } = {}) => {
+    if (as !== "pk-jow") throw new Error(`marks for ${as}`)
     if (!relay.isUp) throw new Error("offline")
     const merged = { ...note }
     for (const [key, at] of Object.entries(local)) merged[key] = Math.max(merged[key] ?? 0, at)
@@ -75,7 +76,7 @@ function noteOf() {
     }
     return merged
   }
-  return { note, wrote, relay, ch: { syncMarks } as unknown as ChannelLink }
+  return { note, wrote, relay, ch: { pk: "pk-jow", syncMarks } as unknown as ChannelLink }
 }
 
 function Synced({ ch }: { ch: ChannelLink }) {

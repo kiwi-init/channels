@@ -5,7 +5,7 @@ import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { readerOf } from "@kiwi/channel/reader.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { bringBack, canSetAside, deleteUnmade, finishCreating, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { bringBack, canSetAside, deleteUnmade, finishCreating, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, seatsIn, setAside } from "@kiwi/channel/store.ts"
 import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -129,6 +129,21 @@ const HELD_WAIT_MS = 5_000
 
 const readerIn = (run: Run) => readerOf(run.roomId, run.ch.pk)
 
+function wholeRead(code: string, head = 0): { pk: string; run: () => void } | null {
+  const run = openedRun(code)
+  const member = loadMember(code)
+  const seat = run ? { room: run.roomId, pk: run.ch.pk } : member && { room: member.access.roomId, pk: member.identity.pk }
+  const upTo = Math.max(head, run?.messages.at(-1)?.seq ?? 0)
+  if (!seat || upTo <= 0) return null
+  return {
+    pk: seat.pk,
+    run: () => {
+      markSeenIn(readerOf(seat.room, seat.pk), { [READ_FLOOR]: upTo })
+      if ((loadMember(code)?.identity.pk ?? seat.pk) === seat.pk) markSeenTo(seat.room, upTo)
+    },
+  }
+}
+
 export function makeActions(): Actions {
   return {
     send: async (code, where, text, opts) => {
@@ -185,14 +200,12 @@ export function makeActions(): Actions {
       readPlace(reader, run.state, where, run.me, last, run.messages, split ? writtenAside(run.state, run.messages) : undefined)
       if (!split && isGeneral(where)) readTogether(reader, last)
     },
-    markChannelRead: (code, head) => {
-      const run = openedRun(code)
-      const member = run ? null : loadMember(code)
-      const seat = run ? { room: run.roomId, reader: readerIn(run) } : member && { room: member.access.roomId, reader: readerOf(member.access.roomId, member.identity.pk) }
-      const upTo = Math.max(head ?? 0, run?.messages.at(-1)?.seq ?? 0)
-      if (!seat || upTo <= 0) return
-      markSeenIn(seat.reader, { [READ_FLOOR]: upTo })
-      markSeenTo(seat.room, upTo)
+    markChannelRead: (code, head) => wholeRead(code, head)?.run(),
+    channelReadLater: (code, head) => {
+      const read = wholeRead(code, head)
+      return () => {
+        if (read && seatsIn(code).includes(read.pk)) read.run()
+      }
     },
     openDoc: (code, thread, th, on) => link(code).doc(thread, th, on),
     keepDocLines: (code, thread, lines, how) => openedRun(code)?.keepDocLines(thread, lines, how),

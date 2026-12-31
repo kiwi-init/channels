@@ -146,13 +146,9 @@ function forgetBoxes({ code, identity }: Pick<StoredMember, "code" | "identity">
 whenOut(forgetBoxes)
 whenForgotten((member) => {
   forgetBoxes(member)
-  forgetNews(member.access.roomId)
   const { pk } = member.identity
-  const reader = readerLeaving(
-    member.access.roomId,
-    pk,
-    seatsIn(member.code).every((other) => other === pk)
-  )
+  if (seatsIn(member.code).every((other) => other === pk)) forgetNews(member.access.roomId)
+  const reader = readerLeaving(member.access.roomId, pk)
   forgetSeen(reader)
   forgetUnopened(reader)
   forgetAsides(reader)

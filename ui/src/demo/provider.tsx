@@ -1223,6 +1223,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     const editTask = (code: string, id: number, f: (t: Task) => Task) => edit(code, (c) => ({ ...c, tasks: c.tasks.map((t) => (t.id === id ? f(t) : t)) }))
     const went = (done: void): boolean => done === undefined
     const post = (c: Channel, seq: number, m: Omit<Message, "seq" | "at">): Channel => ({ ...c, messages: [...c.messages, { ...m, seq, at: Date.now() }] })
+    const allRead = (code: string) => {
+      edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => ({ ...r, unread: 0, mentions: 0 })), directs: c.directs.map((d) => ({ ...d, unread: 0 })) }))
+      setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, unread: 0 } : t)) }))
+    }
     const built: Actions = {
       send: (code, where, text, opts) => {
         if (opts?.box !== undefined) attached.sent(opts.box.key)
@@ -1276,10 +1280,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         edit(code, (c) => ({ ...c, rooms: c.rooms.filter((r) => r.id !== room) }))
         return true
       },
-      markChannelRead: (code) => {
-        edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => ({ ...r, unread: 0, mentions: 0 })), directs: c.directs.map((d) => ({ ...d, unread: 0 })) }))
-        setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, unread: 0 } : t)) }))
-      },
+      markChannelRead: allRead,
+      channelReadLater: (code) => () => allRead(code),
       markRead: (code, where) =>
         edit(code, (c) => ({
           ...c,

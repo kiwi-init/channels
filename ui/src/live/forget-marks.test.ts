@@ -21,14 +21,18 @@ Object.defineProperty(globalThis, "window", {
   value: { kiwi: { getSnapshot: () => snapshot, onStore: (on: typeof publish) => void (publish = on) }, dispatchEvent: () => true, addEventListener() {}, localStorage },
 })
 
-const { markSeen, needsNow } = await import("@kiwi/channel/news.ts")
-const { flushWrites } = await import("@kiwi/channel/write-behind.ts")
-const { markSeenIn, roomsFrom, seenIn } = await import("@kiwi/app/threads.ts")
+const { markSeen, needsNow, rowNews } = await import("@kiwi/channel/news.ts")
+const { flushWrites, pendingWrite } = await import("@kiwi/channel/write-behind.ts")
+const { markSeenIn, READ_FLOOR, roomsFrom, seenIn } = await import("@kiwi/app/threads.ts")
 const { asidesFrom, noteShown, readTogether, shownHere, splitAsides, togetherAt } = await import("~/live/asides-from")
 const { forgetChannel } = await import("@kiwi/channel/store.ts")
 await import("~/live/unsent")
 const { readerOf } = await import("@kiwi/channel/reader.ts")
 const { finishExits } = await import("~/live/unsent-exit")
+const { makeActions } = await import("~/live/actions")
+const { flushReads, readLater } = await import("~/v2/read-later")
+
+const startsUnread = (room: string, head: number): boolean => rowNews({ room, head }, JSON.parse(pendingWrite("mc.news") ?? disk.get("mc.news") ?? "{}"), null).fresh
 
 afterAll(() => {
   for (const [name, had] of was) {
@@ -72,19 +76,50 @@ test("who joins a channel after somebody left it on this device starts with no c
   expect([needsNow(OTHER, 0, false), ...left(readerOf(OTHER, "pk-maya"))]).toEqual([2, 9, expect.any(Number), 9, [7]])
 })
 
-test("leaving with one of two accounts on this device keeps what the other one read, and its unmoved older marks (#3808)", async () => {
+const twoSeats = (room: string) => {
+  const [first, second] = [
+    { ...sam, at: 1 },
+    { ...maya, at: 2 },
+  ].map((c) => ({ ...c, access: { roomId: room } }) as unknown as ChannelView)
+  if (!first || !second) throw new Error("two seats")
+  return { first, second }
+}
+const keysOf = (room: string) => [...disk.keys()].filter((key) => key.includes(room) && !key.startsWith("kiwi:unsent:out:"))
+
+test("leaving with one of two accounts on this device keeps what the other one read, its older marks and its dot (#3808)", async () => {
   const room = "room-two"
-  const here = { ...maya, access: { roomId: room } } as unknown as ChannelView
-  const other = { ...sam, access: { roomId: room } } as unknown as ChannelView
-  publish({ ...snapshot, channels: [here, other] })
+  const { first, second } = twoSeats(room)
+  publish({ ...snapshot, channels: [second, first] })
+  markSeen(room, 9, 2)
   readAll(readerOf(room, "pk-maya"), 9)
-  readAll(readerOf(room, "pk-sam"), 5)
   disk.set(`mc.places-sent.${room}`, "2:1")
   await leave()
   expect(left(readerOf(room, "pk-maya"))).toEqual([undefined, undefined, 0, []])
-  expect(left(readerOf(room, "pk-sam"))).toEqual([5, expect.any(Number), 5, [7]])
-  expect(disk.get(`mc.places-sent.${room}`)).toBe("2:1")
-  publish({ ...snapshot, channels: [other] })
+  expect([needsNow(room, 0, false), disk.get(`mc.places-sent.${room}`)]).toEqual([2, "2:1"])
+  publish({ ...snapshot, channels: [first] })
+  readAll(readerOf(room, "pk-sam"), 5)
+  expect(disk.get(`mc.places-sent.${room}:pk-sam`)).toBe("2:1")
   await leave()
-  expect([...disk.keys()].filter((key) => key.includes(room) && !key.startsWith("kiwi:unsent:out:"))).toEqual([])
+  expect([needsNow(room, 0, false), ...left(readerOf(room, "pk-sam"))]).toEqual([0, undefined, undefined, 0, []])
+  expect(keysOf(room)).toEqual([])
+})
+
+test("Mark all as read counts for the account it was pressed with, also when another one is open by then, and for nobody once that one left (#3808)", async () => {
+  const room = "room-later"
+  const { first, second } = twoSeats(room)
+  const floors = () => ["pk-maya", "pk-sam"].map((pk) => seenIn(readerOf(room, pk))[READ_FLOOR])
+  const press = () => readLater([{ code: CODE, run: makeActions().channelReadLater(CODE, 30) }], 60_000)
+  publish({ ...snapshot, channels: [second, first] })
+  markSeen(room, 4, 0)
+  press()
+  publish({ ...snapshot, channels: [first, second] })
+  flushReads()
+  expect([floors(), startsUnread(room, 30)]).toEqual([[30, undefined], true])
+  press()
+  await leave()
+  publish({ ...snapshot, channels: [second] })
+  flushReads()
+  expect(floors()).toEqual([30, undefined])
+  makeActions().channelReadLater(CODE, 40)()
+  expect([floors(), startsUnread(room, 40)]).toEqual([[40, undefined], false])
 })
