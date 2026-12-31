@@ -284,13 +284,11 @@ mod tests {
     }
 
     fn fake_claude(dir: &Path, rows: &Value) -> Env {
-        use std::os::unix::fs::PermissionsExt;
         let bin = dir.join("claude");
         std::fs::write(dir.join("rows.json"), rows.to_string()).unwrap();
         let script =
             "#!/bin/sh\necho \"$*\" >> \"${0%/*}/asked\"\n/bin/cat \"${0%/*}/rows.json\"\n";
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::put_program(&bin, script);
         [("PATH".to_owned(), dir.to_string_lossy().into_owned())].into()
     }
 

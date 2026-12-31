@@ -546,23 +546,39 @@ fn ensure_kiwi_shim(home: &std::path::Path) -> Option<String> {
     let dir = home.join("agents").join("bin");
     std::fs::create_dir_all(&dir).ok()?;
     let exe_str = exe.to_string_lossy();
-    let sh_path = dir.join("kiwi");
     let quoted = kiwi_core::claude_hooks::shell_quote(&exe_str);
     let sh = format!("#!/bin/sh\nexec {quoted} \"$@\"\n");
-    let _ = std::fs::write(&sh_path, sh);
+    put_shim(&dir.join("kiwi"), &sh);
+    #[cfg(windows)]
+    {
+        let escaped = exe_str.replace('"', "\"\"");
+        let cmd = format!("@echo off\r\n\"{escaped}\" %*\r\n");
+        put_shim(&dir.join("kiwi.cmd"), &cmd);
+    }
+    Some(dir.to_string_lossy().into_owned())
+}
+
+static ONE_SHIM: Mutex<()> = Mutex::new(());
+
+fn put_shim(path: &std::path::Path, text: &str) {
+    let _one = ONE_SHIM.lock();
+    if starts_as(path, text) {
+        return;
+    }
+    if let Err(e) = crate::paths::write_program(path, text.as_bytes()) {
+        crate::log(format!("couldn't write {}: {e}", path.display()));
+    }
+}
+
+fn starts_as(path: &std::path::Path, text: &str) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755));
+        if !std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o100 != 0) {
+            return false;
+        }
     }
-    #[cfg(windows)]
-    {
-        let cmd_path = dir.join("kiwi.cmd");
-        let escaped = exe_str.replace('"', "\"\"");
-        let cmd = format!("@echo off\r\n\"{escaped}\" %*\r\n");
-        let _ = std::fs::write(&cmd_path, cmd);
-    }
-    Some(dir.to_string_lossy().into_owned())
+    std::fs::read(path).is_ok_and(|now| now == text.as_bytes())
 }
 
 fn append_agent_log(home: &std::path::Path, agent: &str, line: &str) {
@@ -1094,6 +1110,53 @@ async fn keep_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_start_leaves_the_kiwi_that_agents_call_alone() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let home = tempfile::tempdir().unwrap();
+        let dir = PathBuf::from(ensure_kiwi_shim(home.path()).unwrap());
+        let kiwi = dir.join("kiwi");
+        let file = || std::fs::metadata(&kiwi).unwrap();
+        let first = file();
+        assert_eq!(first.mode() & 0o100, 0o100);
+        ensure_kiwi_shim(home.path()).unwrap();
+        assert_eq!(
+            (file().ino(), file().mtime_nsec()),
+            (first.ino(), first.mtime_nsec())
+        );
+        std::fs::set_permissions(&kiwi, std::fs::Permissions::from_mode(0o600)).unwrap();
+        ensure_kiwi_shim(home.path()).unwrap();
+        assert_eq!(file().mode() & 0o100, 0o100);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kiwi_somebody_is_calling_is_replaced_and_never_emptied() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let kiwi = dir.path().join("kiwi");
+        put_shim(&kiwi, "old");
+        let mut called = std::fs::File::open(&kiwi).unwrap();
+        put_shim(&kiwi, "new");
+        let mut read = String::new();
+        called.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "old");
+        assert!(starts_as(&kiwi, "new"));
+    }
+
+    #[test]
+    fn a_kiwi_that_cannot_be_written_leaves_the_one_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let kiwi = dir.path().join("kiwi");
+        put_shim(&kiwi, "old");
+        let beside = kiwi.with_extension(format!("tmp{}", std::process::id()));
+        std::fs::create_dir(beside).unwrap();
+        put_shim(&kiwi, "new");
+        assert!(starts_as(&kiwi, "old"));
+    }
 
     #[test]
     fn a_restart_a_compaction_or_a_lost_session_calls_for_the_whole_picture() {
