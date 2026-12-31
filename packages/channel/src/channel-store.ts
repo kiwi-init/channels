@@ -12,6 +12,7 @@ import { fold, nextExpiry, type ChannelState, type FoldBase, type GuardFloor, ty
 import type { Folded } from "@kiwi/core/state/fold-on.ts";
 import { errorOf, linkOf, watches, type ChannelLink, type FollowEvent } from "./channel-ops.ts";
 import type { Reach } from "./history-fill.ts";
+import { noteOpened, noteUnopened } from "./unopened.ts";
 import { planCached, reopenCached, readKept, rememberKept, rememberRow, rememberRows } from "./history.ts";
 import { markOnce } from "./marks.ts";
 import { ICON_LIVE } from "./icon-event.ts";
@@ -740,9 +741,15 @@ export class ChannelStore {
       answeredAt = Date.now();
       void ch.presence({ client: "app" }).catch(() => {});
     };
+    const opened = (messages: readonly Message[]) =>
+      noteOpened(
+        ch.roomId,
+        messages.map((m) => m.seq),
+      );
     const landUnopened = () => {
       if (!unopened.length) return;
       this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
+      noteUnopened(ch.roomId, unopened);
       unopened = [];
     };
     const landed = () =>
@@ -761,6 +768,7 @@ export class ChannelStore {
             this.messages.peek(),
             batched.map((b) => holdImages(b.message)),
           );
+          opened(batched.map((b) => b.message));
           landUnopened();
         });
         landed();
@@ -900,11 +908,13 @@ export class ChannelStore {
           if (cached?.unread.length) {
             const seen = cached.unread;
             for (const seq of seen) earlyUnread.add(seq);
+            noteUnopened(ch.roomId, seen);
             this.unread.value = [...new Set([...this.unread.peek(), ...seen])].slice(-REACH);
           }
           if (cached?.messages.length) {
             const shown = holdAll(cached.messages);
             for (const m of shown) early.add(m.seq);
+            opened(shown);
             this.messages.value = merged(this.messages.peek(), shown);
           }
           this.ready.value = true;
@@ -916,6 +926,7 @@ export class ChannelStore {
         batch(() => {
           if (cached?.unread.length || earlyUnread.size) {
             const seen = cached?.unread ?? [];
+            noteUnopened(ch.roomId, seen);
             this.unread.value = handOver(
               this.unread.peek().map((seq) => ({ seq })),
               earlyUnread,
@@ -927,6 +938,7 @@ export class ChannelStore {
           if (cached?.messages.length || early.size) {
             const kept = holdAll(cached?.messages ?? []);
             this.messages.value = handOver(this.messages.peek(), early, kept);
+            opened(kept);
             if (kept.some((m) => m.kind === "event" && m.ev?.op === "card")) noteAgentWorked();
           }
           if (base || earlyBase) this.base.value = base;

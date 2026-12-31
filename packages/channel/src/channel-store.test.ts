@@ -1,3 +1,4 @@
+import { forgetUnopened, lateIn, notePassed } from "./unopened.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { Member } from "@kiwi/core/membership.ts";
@@ -1035,6 +1036,45 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     expect(store.handle.value.arrived).toBe(true);
     stop();
     close();
+  });
+
+  test("a message that can't be opened is remembered until it can, for the reading that goes past it", async () => {
+    const r = relay(4);
+    const { store, close } = await opened(r);
+    for (const seq of [1, 4]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    for (const seq of [2, 3]) r.say({ _tag: "Unread", seq, row: null });
+    await until(() => store.handle.value.messages.length === 2);
+    r.say({ _tag: "Message", message: msg(3), row: null });
+    await until(() => store.handle.value.messages.length === 3);
+    const { roomId } = member.access;
+    notePassed(roomId, 4, 0, "place", () => []);
+    expect(lateIn(roomId, "place")).toEqual([[2, 2]]);
+    forgetUnopened(roomId);
+    close();
+  });
+
+  test.each(["before the channel is reached", "once it is planned"])("one that only the history on the disk knows is remembered too, read %s", async (at) => {
+    const isEarly = at === "before the channel is reached";
+    useHistoryDb({ ...archive(1, 30), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const kept = isEarly ? toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} }) : null;
+      const r = relay(30, {
+        ...(kept ? { kept, answers: { head: () => new Promise(() => {}) } } : {}),
+        open: (rows) => rows.map((x) => (x.seq === 20 ? { seq: 20, unread: true } : msg(x.seq))),
+      });
+      const store = new ChannelStore(member, undefined, { link: r.link, lend: r.lend });
+      const close = opening(store);
+      await until(() => store.handle.value.messages.length === 29);
+      const since = isEarly ? 30 : r.live().since;
+      const { roomId } = member.access;
+      notePassed(roomId, 30, 0, "place", () => []);
+      const late = lateIn(roomId, "place");
+      forgetUnopened(roomId);
+      close();
+      expect([since, late]).toEqual([30, [[20, 20]]]);
+    } finally {
+      useHistoryDb(null);
+    }
   });
 
   test("a channel read again from its first message has not arrived because of an unreadable one seen before", async () => {
