@@ -35,9 +35,9 @@ pub fn set(room: &str, what: &str, etag: &str, data: &Value) {
     set_in(&crate::paths::kiwi_home(), room, what, etag, data);
 }
 
-fn set_in(home: &Path, room: &str, what: &str, etag: &str, data: &Value) {
+pub(super) fn set_in(home: &Path, room: &str, what: &str, etag: &str, data: &Value) {
     let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
-    if !super::people::identity_dir(home, room).exists() {
+    if !super::people::still_here(home, room) {
         return;
     }
     let file = dir(home, room).join(format!("{what}.json"));
@@ -57,14 +57,20 @@ mod tests {
         let keys = super::super::people::identity_dir(h, "ROOM");
         let kept = || dir(h, "ROOM").join("info.json").exists();
         let answers = || set_in(h, "ROOM", "info", "1", &json!({}));
-        std::fs::create_dir_all(&keys).unwrap();
+        let channels = json!({ "channels": { "main": { "roomId": "ROOM" } } }).to_string();
+        std::fs::write(h.join("config.json"), channels).unwrap();
+        let joins = || {
+            std::fs::create_dir_all(&keys).unwrap();
+            std::fs::write(keys.join("ash.json"), r#"{"name":"ash"}"#).unwrap();
+        };
+        joins();
         answers();
         assert!(kept());
         std::fs::remove_dir_all(&keys).unwrap();
         forget(h, "ROOM").unwrap();
         answers();
         assert!(!kept());
-        std::fs::create_dir_all(&keys).unwrap();
+        joins();
         answers();
         assert!(kept(), "back in the channel");
     }

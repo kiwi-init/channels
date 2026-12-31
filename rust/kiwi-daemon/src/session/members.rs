@@ -16,6 +16,10 @@ pub(super) fn ns(room: &str) -> String {
     format!("records:{room}")
 }
 
+pub(super) fn roster_ns(room: &str) -> String {
+    format!("roster:{room}")
+}
+
 impl Store {
     /// cache.ts fileRecordMemory.get: the newest record this machine saw for `pk`.
     pub fn record_get(&self, home: &Path, room: &str, pk: &str) -> Result<Option<RecordMember>> {
@@ -27,11 +31,11 @@ impl Store {
 
     pub(crate) fn roster_keep(&self, room: &str, roster: &[RecordMember]) -> Result<()> {
         let v = serde_json::to_value(roster).unwrap_or(Value::Null);
-        self.put_doc_of(room, &format!("roster:{room}"), room, &v)
+        self.put_doc_of(room, &roster_ns(room), room, &v)
     }
 
     pub(crate) fn roster_kept(&self, room: &str) -> Result<Option<Vec<RecordMember>>> {
-        let kept = self.doc(&format!("roster:{room}"), room)?;
+        let kept = self.doc(&roster_ns(room), room)?;
         Ok(kept.and_then(|v| serde_json::from_value(v).ok()))
     }
 

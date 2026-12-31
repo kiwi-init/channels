@@ -234,9 +234,8 @@ impl Store {
     }
 
     pub(crate) fn forgets(&self, home: &Path, room: &str) {
-        let keys = crate::session::people::identity_dir(home, room);
         let mut forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
-        forgotten.insert(room.to_owned(), keys);
+        forgotten.insert(room.to_owned(), home.to_owned());
     }
 
     pub(crate) fn history(&self, room: &str) -> u64 {
@@ -277,11 +276,11 @@ impl Store {
             }
         }
         let forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
-        forgotten.get(room).is_some_and(|keys| match &self.writer {
-            Writer::Anyone => !keys.exists(),
+        forgotten.get(room).is_some_and(|home| match &self.writer {
+            Writer::Anyone => !crate::session::people::still_here(home, room),
             Writer::Agent { name, pk, .. } => {
-                crate::keys::pk_in(&keys.join(format!("{}.json", crate::keys::safe(name)))).as_ref()
-                    != Some(pk)
+                let key = crate::session::key_files::identity_path(home, room, name);
+                crate::keys::pk_in(&key).as_ref() != Some(pk)
             }
         })
     }

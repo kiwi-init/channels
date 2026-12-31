@@ -587,7 +587,7 @@ fn history_room(name: &str) -> Option<&str> {
     is_history(end).then_some(room)
 }
 
-fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
+pub(super) fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
     let text = std::fs::read(crate::hooks::config::config_path(home)).ok()?;
     let cfg: Value = serde_json::from_slice(&text).ok()?;
     let channels = cfg.get("channels")?.as_object()?;
@@ -600,7 +600,7 @@ fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
         .collect()
 }
 
-fn seat_here(home: &Path, room: &str) -> bool {
+pub(super) fn seat_here(home: &Path, room: &str) -> bool {
     match std::fs::read_dir(crate::session::people::identity_dir(home, room)) {
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         Ok(mut keys) => {
@@ -1465,8 +1465,8 @@ impl Store {
     pub fn forget_members(&self, room: &str) -> Result<()> {
         self.with(|db| {
             db.execute(
-                "DELETE FROM docs WHERE ns = ?1",
-                params![super::members::ns(room)],
+                "DELETE FROM docs WHERE ns IN (?1, ?2)",
+                params![super::members::ns(room), super::members::roster_ns(room)],
             )
             .map(|_| ())
         })
