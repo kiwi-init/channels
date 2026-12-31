@@ -915,7 +915,7 @@ export interface Folder {
 }
 
 export interface Actions {
-  keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
+  keepDocLines(code: string, thread: string, lines: readonly DocLine[], how: "replace" | "add"): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
   holdLine?(code: string, where: Where, text: string, opts: SendExtras): Held | undefined
   retry(code: string, seq: number): void

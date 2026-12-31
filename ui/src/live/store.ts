@@ -30,7 +30,7 @@ export interface Run {
   refreshRoster: () => Promise<void>
   foldFrom: (messages: Wire[], base: FoldBase | null) => ChannelState
   older: OlderHistory
-  keepDocLines: (thread: string, lines: readonly DocLine[]) => void
+  keepDocLines: (thread: string, lines: readonly DocLine[], how?: "replace" | "add") => void
 }
 
 interface Opened {

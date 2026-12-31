@@ -27,7 +27,7 @@ import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts";
 import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
 import { trimmed } from "./trim.ts";
 import { foldRoster } from "./fold-roster.ts";
-import { asKept, toKept, withDocLines, type DocLine, type DocLines } from "./kept.ts";
+import { addedDocLines, asKept, toKept, withDocLines, type DocLine, type DocLines } from "./kept.ts";
 import { handOver, onceEach, openChannel, warmUp } from "./open.ts";
 import type { Scrollback } from "./back.ts";
 import { dropWarm, foldedFor, keepWarm, LEAN, leanLoaded, leanNow, LIGHT, warmOf, type Warm } from "./warm.ts";
@@ -100,7 +100,7 @@ export interface ChannelHandle {
   synced: boolean;
   older: OlderHistory;
   docLines: DocLines;
-  keepDocLines: (thread: string, lines: readonly DocLine[]) => void;
+  keepDocLines: (thread: string, lines: readonly DocLine[], how?: "replace" | "add") => void;
 }
 
 export interface ChannelStoreDeps {
@@ -230,6 +230,8 @@ export class ChannelStore {
   private readonly githubSynced = new Map<string, number>();
   private readonly githubHealth = signal<GithubHealth>({ status: null, errors: [], syncing: null });
   private readonly docLines = signal<DocLines>({});
+  private readonly openedLines = signal<DocLines>({});
+  private readonly replaced = new Set<string>();
 
   constructor(member: StoredMember, human?: HumanSession | null, deps?: ChannelStoreDeps, light = false) {
     this.ch = deps?.link ?? linkOf(member);
@@ -348,7 +350,7 @@ export class ChannelStore {
       arrived: this.arrived.value,
       synced: this.connection.value === "live" && this.replayed.value && this.rosterFresh.value && this.rosterIn.value,
       older: this.older,
-      docLines: this.docLines.value,
+      docLines: this.openedLines.value,
       keepDocLines: this.keepDocLines,
     }));
   }
@@ -363,9 +365,10 @@ export class ChannelStore {
 
   snapshot = (): ChannelHandle => this.handle.value;
 
-  keepDocLines = (thread: string, lines: readonly DocLine[]): void => {
+  keepDocLines = (thread: string, lines: readonly DocLine[], how: "replace" | "add" = "replace"): void => {
     const now = this.docLines.peek();
-    const next = withDocLines(now, thread, lines);
+    if (how === "replace") this.replaced.add(thread);
+    const next = withDocLines(now, thread, how === "add" ? addedDocLines(now[thread], lines) : lines);
     if (next !== now) this.docLines.value = next;
   };
 
@@ -884,7 +887,11 @@ export class ChannelStore {
           }
           if (!this.guardIn) this.guardFloor.value = kept.guardFloor;
           if (!this.roomsIn) this.roomsFloor.value = kept.roomsFloor;
-          this.docLines.value = Object.entries(this.docLines.peek()).reduceRight((all, [thread, lines]) => withDocLines(all, thread, lines), kept.docLines);
+          this.docLines.value = Object.entries(this.docLines.peek()).reduceRight(
+            (all, [thread, lines]) => withDocLines(all, thread, this.replaced.has(thread) ? lines : addedDocLines(kept.docLines[thread], lines)),
+            kept.docLines,
+          );
+          this.openedLines.value = this.docLines.peek();
           if (cached?.unread.length) {
             const seen = cached.unread;
             for (const seq of seen) earlyUnread.add(seq);

@@ -12,6 +12,7 @@ const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slic
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const OFFLINE = "written while the relay was away";
 const AGAIN = "written in a second outage";
+const IN_DOC = "a line only the document has";
 const UNSURE = "stored, but every answer was lost";
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-send-once-"));
@@ -19,6 +20,8 @@ mkdirSync(join(data, "relay"));
 const first = await startLocalRelay(join(data, "relay"), DIST, { rateLimits: false });
 const port = first.port;
 let relay = first.relay;
+const SAVED_BY_MS = 4_000;
+const OPENS_WITHOUT_RELAY_BY_MS = 6_000;
 const BASE = `http://127.0.0.1:${port}/`;
 const browser = await (
   ENGINE === "webkit" ? webkit.launch() : chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined, args: ["--disable-features=LocalNetworkAccessChecks"] })
@@ -56,6 +59,41 @@ async function settled(page: Page, text: string, ms: number): Promise<{ rows: nu
     await page.waitForTimeout(250);
   }
   return last;
+}
+
+async function onlyInDocument(page: Page, text: string): Promise<void> {
+  await page.evaluate((line) => {
+    interface Words {
+      length: number;
+      toArray?: () => Words[];
+      delete: (at: number, count: number) => void;
+      insert: (at: number, text: string) => void;
+    }
+    interface Block {
+      clone: () => Block;
+      setAttribute: (name: string, value: string) => void;
+      toArray: () => Words[];
+    }
+    interface Fiber {
+      memoizedProps: { shared?: { doc?: { getXmlFragment: (name: string) => { length: number; toArray: () => Block[]; insert: (at: number, blocks: Block[]) => void } } } } | null;
+      return: Fiber | null;
+    }
+    const host = document.querySelector(".v2-main .thread-doc") as unknown as Record<string, Fiber | undefined> | null;
+    const key = Object.keys(host ?? {}).find((k) => k.startsWith("__reactFiber$"));
+    let fiber = host && key ? host[key] : null;
+    while (fiber && !fiber.memoizedProps?.shared?.doc) fiber = fiber.return;
+    const lines = fiber?.memoizedProps?.shared?.doc?.getXmlFragment("thread");
+    const like = lines?.toArray()[0];
+    if (!lines || !like) throw new Error("the chat's document has no line to write another one like it");
+    const block = like.clone();
+    block.setAttribute("id", "only-in-the-document");
+    lines.insert(lines.length, [block]);
+    let words = block.toArray()[0];
+    while (words?.toArray) words = words.toArray()[0];
+    if (!words) throw new Error("the line has no text to replace");
+    words.delete(0, words.length);
+    words.insert(0, line);
+  }, text);
 }
 
 interface Lost {
@@ -153,6 +191,9 @@ try {
   const left = await page.locator(".v2-main .composer textarea").first().inputValue();
   check("nothing came back into the composer", left === "" ? null : `it holds "${left}"`);
 
+  await onlyInDocument(page, IN_DOC);
+  await rows(page, IN_DOC).first().waitFor({ timeout: 10_000 });
+  await page.waitForTimeout(SAVED_BY_MS);
   down = true;
   relay.kill();
   await new Promise((done) => relay.once("exit", done));
@@ -170,6 +211,17 @@ try {
       () => false,
     );
   check("after a reload with the relay still away the failed message is still there", kept ? null : "it was gone");
+  for (const time of ["", " a second time"]) {
+    if (time) {
+      await page.reload();
+      await chatOpen(page);
+      await rows(page, "sent while all was well").first().waitFor({ timeout: 30_000 });
+    }
+    await page.waitForTimeout(OPENS_WITHOUT_RELAY_BY_MS);
+    const saved = await rows(page, IN_DOC).count();
+    check(`a line only the document has stays after the reload${time}`, saved === 1 ? null : `${saved} rows`);
+    await page.waitForTimeout(SAVED_BY_MS);
+  }
 
   ({ relay } = await startLocalRelay(join(data, "relay"), DIST, { rateLimits: false, port }));
   down = false;
@@ -177,6 +229,8 @@ try {
   const back = await settled(page, OFFLINE, 180_000);
   console.log(`  ${Math.round((Date.now() - backAt) / 1000)} s after the relay came back`);
   check("when the relay is back the message sends itself, once", back.rows === 1 && back.failed === 0 ? null : `${back.rows} rows, ${back.failed} failed`);
+  const line = await settled(page, IN_DOC, 30_000);
+  check("and the document's own line shows once", line.rows === 1 ? null : `${line.rows} rows`);
 
   down = true;
   relay.kill();
