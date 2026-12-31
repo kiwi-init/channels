@@ -2,7 +2,8 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addBranch, certUntil, listedComputer, nextLink, readDeviceList, rootLink, speaksForPerson, standingIn, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { addBranch, certUntil, listedComputer, nextLink, readDeviceList, rootLink, speaksForPerson, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { standingIn } from "@kiwi/core/device-standings.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { adoptedDevice, computerClaimFor, keepProof, listSplit, loadMachine, saveMachine, takeDeviceList, trustedList } from "../src/machine.ts";
 

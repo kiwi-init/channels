@@ -13,7 +13,8 @@ import { Cursor, isAside, Keystore, loadConfig, type Config } from "../../config
 import { dropKey, keyFileHere, keyOfFile, keyStill, loadOrMakeIdentity, savedIdentityKey, saveIdentity, swapKey } from "../../config/identities.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, ownerFingerprint, type ChannelAccess } from "@kiwi/core/crypto.ts";
-import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
+import type { Member } from "@kiwi/core/membership.ts";
+import { freeAgentName, handleFor, inlineText } from "@kiwi/core/names.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
 import { canonicalHarness, baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
 import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";

@@ -4,7 +4,7 @@ import type { Event, Message } from "./protocol.ts";
 import { sentHere } from "./room-rules.ts";
 import { fullyTrusted } from "./state/people.ts";
 import { ago } from "./format.ts";
-import { inlineText } from "./membership.ts";
+import { inlineText } from "./names.ts";
 import { handedTo } from "./state/asks.ts";
 import { HANDOVER_OPEN } from "./state/compact.ts";
 import { OUTSIDE_ROOM } from "./state/rooms.ts";

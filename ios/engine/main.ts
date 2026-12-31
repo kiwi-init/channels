@@ -1,10 +1,11 @@
 import { bookClient, BookRefused, followBooks, openBook, type BookAnswer, type ChannelBook } from "@kiwi/core/book.ts";
 import { Channel, ChannelGone, RelayError } from "@kiwi/core/client.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
-import { claimDevice, continuesList, deniedIn, joinList, readDeviceList, readListSet, standingIn, type DeviceLink, type ListSet } from "@kiwi/core/devices.ts";
+import { claimDevice, continuesList, joinList, readDeviceList, readListSet, type DeviceLink, type ListSet } from "@kiwi/core/devices.ts";
+import { deniedIn, standingIn } from "@kiwi/core/device-standings.ts";
 import type { EnrollGrant } from "@kiwi/core/enroll.ts";
 import type { Signed, SigningBudget } from "@kiwi/core/sas.ts";
-import { handleFor } from "@kiwi/core/membership.ts";
+import { handleFor } from "@kiwi/core/names.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { pollToken, startDevice, type SignInFetch } from "@kiwi/core/github-device.ts";
 

@@ -8,21 +8,8 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { home, writePrivate } from "./config.ts";
 import { canonical, generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import {
-  addBranch,
-  claimDevice,
-  continuesList,
-  heldIn,
-  honouredList,
-  listedComputer,
-  readDeviceList,
-  standingIn,
-  standingsIn,
-  vouchKeep,
-  type DeviceClaim,
-  type DeviceLink,
-  type DeviceList,
-} from "@kiwi/core/devices.ts";
+import { addBranch, claimDevice, continuesList, honouredList, listedComputer, readDeviceList, vouchKeep, type DeviceClaim, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { heldIn, standingIn, standingsIn } from "@kiwi/core/device-standings.ts";
 import type { DeviceKeep } from "@kiwi/core/protocol.ts";
 import { claimComputer, type ComputerClaim, type MachineCert } from "@kiwi/core/person.ts";
 

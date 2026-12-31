@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "@kiwi/core/client.ts";
 import { fromB64url, MAX_UNPACKED, newChannelKey, newRoomId, open, b64url } from "@kiwi/core/crypto.ts";
-import { type Event } from "@kiwi/core/protocol.ts";
+import type { Event } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 

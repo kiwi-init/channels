@@ -6,7 +6,7 @@ import { home } from "../../config.ts";
 import { alsoAnswers, formatShown, missingImages, parseDuration, presenceAnswers } from "@kiwi/core/format.ts";
 import { mentionsOf } from "@kiwi/core/changes.ts";
 import { offDutyHint } from "@kiwi/core/duty.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { messageAt } from "@kiwi/core/message-link.ts";
 import reactionPack from "../../../site/reactions/index.json";
 import {

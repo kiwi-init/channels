@@ -1,5 +1,5 @@
 import type { Frozen } from "./types.ts";
-import { type Landing, type OldTaskState, type TaskState, type Verdict } from "../protocol.ts";
+import type { Landing, OldTaskState, TaskState, Verdict } from "../protocol.ts";
 import type { CheckAsk, CheckPhase } from "../checks.ts";
 import type { CheckState } from "./checks.ts";
 import type { StepMark } from "./landing-steps.ts";

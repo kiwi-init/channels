@@ -1,4 +1,4 @@
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { areasOfRoles, briefsOfRoles, readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { dueSchedules, scheduledText, schedulesOf, whenText } from "@kiwi/core/schedules.ts";
 import { peoplesSchedules } from "@kiwi/core/schedule-trust.ts";

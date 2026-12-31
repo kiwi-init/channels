@@ -1,6 +1,6 @@
 import type { Frozen } from "@kiwi/core/state.ts";
 import { currentStep, type LandingStep } from "@kiwi/core/steps.ts";
-import { inlineText } from "@kiwi/core/membership.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";

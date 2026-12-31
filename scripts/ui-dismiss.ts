@@ -344,11 +344,12 @@ const pressWhenThere = async (page: Page, find: () => HTMLElement | undefined): 
 };
 
 async function signOut(page: Page): Promise<void> {
+  const rail = await page.locator(".rail").elementHandle();
   await click(".rail-gear")(page);
   await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("button, a")].find((b) => b.textContent?.trim() === "Account" && !b.closest(".usage-card")));
   await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("button, a")].find((b) => b.textContent?.trim() === "Sign out" && !b.closest("dialog")));
   await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((b) => b.textContent?.trim() === "Sign out"));
-  await page.locator(".rail").waitFor({ state: "detached", timeout: 10_000 });
+  await page.waitForFunction((was) => !was?.isConnected, rail, { timeout: 10_000 });
   await page.locator(".set").waitFor({ timeout: 10_000 });
 }
 
