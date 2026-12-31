@@ -5,19 +5,19 @@
 // daemon (test/parity-cli.ts). The tests' own expectations on text and --json output are the diff.
 // The report lists the tests that pass on TS and fail on Rust, and every command the Rust daemon
 // answered with "isn't in the Rust daemon yet". It exits 1 when a test that isn't in
-// test/parity-known.ts fails twice, when Rust refuses a call of the app, or when a file gave no result.
+// test/parity-known.ts fails twice, when Rust doesn't answer a call of the app, or when a file gave no complete result twice.
 //
 //   bun scripts/rust-parity.ts [--bin rust/target/release/channels] [--out DIR] [--jobs N] [--only a,b]
 //
 // Without --bin it builds rust/ (cargo build --release -p channels). The owner's verbs (create,
 // approve, ...) stay on test/owner-cli.ts in both runs: they are the app's, not the CLI's.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ownHome } from "../test/kiwi-home.ts";
 import { KNOWN } from "../test/parity-known.ts";
-import { type AppCall, type Case, casesIn, type FileRun, isRed, judge, wantsRepeat } from "./parity-rule.ts";
+import { type AppCall, comparedNothing, type FileRun, isRed, judge, measure, readRun, type Run, verdictOf, wantsRepeat, wholeNumber } from "./parity-rule.ts";
 
 const root = resolve(import.meta.dir, "..");
 const { values } = parseArgs({
@@ -29,7 +29,11 @@ const { values } = parseArgs({
     timeout: { type: "string", default: "600" },
   },
 });
-const out = resolve(values.out!);
+const jobs = wholeNumber("jobs", values.jobs);
+const timeoutMs = wholeNumber("timeout", values.timeout) * 1000;
+const out = resolve(values.out);
+rmSync(join(out, "junit"), { recursive: true, force: true });
+rmSync(join(out, "calls.jsonl"), { force: true });
 mkdirSync(out, { recursive: true });
 
 function rustBin(): string {
@@ -49,42 +53,45 @@ const files = readdirSync(join(root, "test"))
   .sort();
 if (!files.length) throw new Error("rust-parity: no test file to compare");
 
-function runFile(file: string, mode: "ts" | "rust", again = false): Promise<{ cases: Case[]; code: number | null; tail: string }> {
-  const report = join(out, "junit", `${file}.${mode}${again ? ".again" : ""}.xml`);
+function runFile(file: string, mode: "ts" | "rust", nth: string): Promise<Run> {
+  const report = join(out, "junit", `${file}.${mode}${nth}.xml`);
   mkdirSync(join(out, "junit"), { recursive: true });
+  rmSync(report, { force: true });
   const env: NodeJS.ProcessEnv = { ...process.env, KIWI_PARITY_TEST: file };
   if (mode === "rust") Object.assign(env, { KIWI_PARITY_BIN: bin, KIWI_PARITY_LOG: join(out, "calls.jsonl") });
   else delete env["KIWI_PARITY_BIN"];
   return new Promise((done) => {
     const p = spawn(process.execPath, ["test", `test/${file}`, "--reporter=junit", `--reporter-outfile=${report}`, "--timeout", "60000"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     let tail = "";
+    let error: string | undefined;
     const keep = (b: Buffer) => (tail = (tail + b.toString()).slice(-3000));
     p.stdout.on("data", keep);
     p.stderr.on("data", keep);
-    const timer = setTimeout(() => p.kill("SIGKILL"), Number(values.timeout) * 1000);
-    p.on("close", (code) => {
+    p.on("error", (err) => (error = err.message));
+    const timer = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
+    p.on("close", (code, signal) => {
       clearTimeout(timer);
-      done({ cases: existsSync(report) ? casesIn(readFileSync(report, "utf8")) : [], code, tail });
+      const run = readRun({ xml: existsSync(report) ? readFileSync(report, "utf8") : null, code, signal, error });
+      const last = tail.trim().split("\n").slice(-3).join(" / ").slice(0, 400);
+      done(run.kind === "measured" || !last ? run : { ...run, why: `${run.why} (${last})` });
     });
   });
 }
 
-type FileResult = FileRun & { rustCode: number | null; rustTail: string };
-const results: FileResult[] = [];
+const results: FileRun[] = [];
 let next = 0;
 async function worker(): Promise<void> {
   for (let i; (i = next++) < files.length;) {
     const file = files[i]!;
-    const first = await runFile(file, "ts");
-    const ts = first.cases.length ? first : await runFile(file, "ts", true);
-    const rust = await runFile(file, "rust");
-    const again = wantsRepeat({ file, ts: ts.cases, rust: rust.cases }, KNOWN) ? await runFile(file, "rust", true) : null;
-    results.push({ file, ts: ts.cases, rust: rust.cases, rustAgain: again?.cases ?? null, rustCode: rust.code, rustTail: rust.tail });
-    const passed = (cases: Case[]) => `${cases.filter((c) => c.outcome === "passed").length}/${cases.length}`;
-    console.log(`${file}: ts ${passed(ts.cases)}, rust ${passed(rust.cases)}${again ? `, again ${passed(again.cases)}` : ""}`);
+    const ts = await measure((again) => runFile(file, "ts", again ? ".retry" : ""));
+    const rust = await measure((again) => runFile(file, "rust", again ? ".retry" : ""));
+    const rustAgain = wantsRepeat({ file, ts, rust }, KNOWN) ? await measure((again) => runFile(file, "rust", again ? ".again.retry" : ".again")) : null;
+    results.push({ file, ts, rust, rustAgain });
+    const passed = (run: Run) => (run.kind === "measured" ? `${run.cases.filter((c) => c.outcome === "passed").length}/${run.cases.length}` : "not measured");
+    console.log(`${file}: ts ${passed(ts)}, rust ${passed(rust)}${rustAgain ? `, again ${passed(rustAgain)}` : ""}`);
   }
 }
-await Promise.all(Array.from({ length: Math.max(1, Number(values.jobs)) }, worker));
+await Promise.all(Array.from({ length: jobs }, worker));
 results.sort((a, b) => a.file.localeCompare(b.file));
 
 // Commands the Rust daemon doesn't answer yet, from the calls the tests made.
@@ -123,7 +130,7 @@ for (const c of calls) {
 
 // The calls the Electron app itself makes (desktop/src/ipc, packages/core/src/agent-start.ts), asked
 // of the Rust CLI in a throwaway home: the shapes it must accept once the app carries it. Whether the
-// reply is right is the tests' part; this only catches a refused flag or command.
+// reply is right is the tests' part; this only catches a refused flag or command, or no reply at all.
 const APP_CALLS: string[][] = [
   ["doctor", "--json"],
   ["up", "--json"],
@@ -140,20 +147,15 @@ const appCalls: AppCall[] = [];
   mkdirSync(home, { recursive: true });
   // HOME too: nothing here may touch this computer's own ~/.claude or shell profile.
   const env = ownHome({ ...process.env, KIWI_HOME: home, HOME: home, USERPROFILE: home });
-  spawnSync(bin, ["daemon", "start"], { env, encoding: "utf8" });
-  for (const args of APP_CALLS) {
+  for (const args of [["daemon", "start"], ...APP_CALLS]) {
     const r = spawnSync(bin, args, { env, encoding: "utf8", timeout: 20_000 });
-    const text = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-    const said = text.split("\n").find((l) => l.trim() && !/ is now `/.test(l)) ?? "";
-    const verdict = /isn't in the Rust daemon yet/.test(text) ? "not yet" : /^error: (unexpected argument|unrecognized subcommand)/m.test(text) ? "refused" : "answered";
-    appCalls.push({ args, verdict, said: said.trim().slice(0, 200) });
+    appCalls.push(verdictOf(args, { stdout: r.stdout ?? "", stderr: r.stderr ?? "", code: r.status, signal: r.signal, error: r.error?.message }));
   }
   spawnSync(bin, ["daemon", "stop"], { env, encoding: "utf8" });
 }
 
-const v = judge(results, KNOWN, appCalls);
+const v = judge({ files, whole: !only, runs: results, known: KNOWN, calls: appCalls });
 const red = isRed(v);
-const broken = results.filter((r) => r.ts.length && !r.rust.length).map((r) => ({ file: r.file, why: `exit ${r.rustCode}: ${r.rustTail.trim().split("\n").slice(-3).join(" / ")}` }));
 const said = (message: string) => `  - ${message.split("\n").slice(0, 4).join(" / ").slice(0, 400)}`;
 const md: string[] = [];
 const section = (title: string, lines: string[]): void => {
@@ -175,9 +177,10 @@ section(
   v.refused.map((c) => `- ${c.verdict}: \`kiwi ${c.args.join(" ")}\`: ${c.said}`),
 );
 section(
-  "Red: files that gave no result on TS, so nothing was compared",
-  v.unmeasured.map((file) => `- ${file}`),
+  "Red: files without a complete result, tried twice",
+  v.unmeasured.map((u) => `- ${u.file}: ${u.why.replaceAll("\n", " / ")}`),
 );
+section("Red: nothing was compared", comparedNothing(v) ? ["- no test passed on TS and ran on Rust"] : []);
 section(
   "Take these off the list: they pass on Rust",
   v.passesAgain.map((k) => `- ${k.file}: ${k.test}`),
@@ -187,8 +190,8 @@ section(
   v.gone.map((k) => `- ${k.file}: ${k.test}`),
 );
 section(
-  "Failed once on Rust and passed the second time",
-  v.onlyOnce.flatMap((d) => [`- ${d.file}: ${d.test}`, said(d.message)]),
+  "Differ in one of two Rust runs",
+  v.onlyOnce.flatMap((d) => [`- ${d.file}: ${d.test}: first ${d.first}, then ${d.second}`, said(d.message)]),
 );
 section(
   "Known differences",
@@ -199,10 +202,6 @@ section(
   v.failsOnTs.flatMap((d) => [`- ${d.file}: ${d.test}`, said(d.message)]),
 );
 section(
-  "Files whose Rust run didn't finish",
-  broken.map((b) => `- ${b.file}: ${b.why.slice(0, 400)}`),
-);
-section(
   "Left out on Rust: tests of the TS kiwi's own insides",
   v.leftOut.map((l) => `- ${l.file}: ${l.test}`),
 );
@@ -210,6 +209,6 @@ section("Commands the Rust daemon doesn't answer yet", mostFirst(notYet));
 section("Other commands that failed on Rust", mostFirst(failedCalls));
 writeFileSync(join(out, "report.md"), md.join("\n") + "\n");
 const plain = (all: typeof notYet) => Object.fromEntries([...all].map(([k, e]) => [k, { ...e, tests: [...e.tests] }]));
-writeFileSync(join(out, "report.json"), JSON.stringify({ red, bin, ...v, appCalls, broken, notYet: plain(notYet), failedCalls: plain(failedCalls) }, null, 2));
+writeFileSync(join(out, "report.json"), JSON.stringify({ red, bin, ...v, appCalls, notYet: plain(notYet), failedCalls: plain(failedCalls) }, null, 2));
 console.log(`\n${join(out, "report.md")}: ${red ? "RED" : "green"}, ${v.rustPassed}/${v.tsPassed} TS-passing tests pass on Rust, ${v.known.length} known differences, ${v.unknown.length} new`);
 process.exitCode = red ? 1 : 0;

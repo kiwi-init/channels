@@ -1,21 +1,28 @@
 export type Outcome = "passed" | "failed" | "skipped";
 export type Case = { name: string; outcome: Outcome; message: string };
-export type Difference = { file: string; test: string; message: string };
+export type Measured = { kind: "measured"; cases: Case[] };
+export type Unmeasured = { kind: "unmeasured"; why: string };
+export type Run = Measured | Unmeasured;
 export type Known = { file: string; test: string; wrong: "program" | "test"; why: string };
-export type AppCall = { args: readonly string[]; verdict: "refused" | "not yet" | "answered"; said: string };
-export type FileRun = { file: string; ts: Case[]; rust: Case[]; rustAgain: Case[] | null };
+export type Difference = { file: string; test: string; message: string };
+export type Once = Difference & { first: Seen; second: Seen };
+export type AppCall = { args: readonly string[]; verdict: "answered" | "refused" | "not yet" | "failed"; said: string };
+export type FileRun = { file: string; ts: Run; rust: Run; rustAgain: Run | null };
+export type Input = { files: readonly string[]; whole: boolean; runs: readonly FileRun[]; known: readonly Known[]; calls: readonly AppCall[] };
+
+type Seen = Outcome | "missing";
 
 export type Verdict = {
   tsPassed: number;
   rustPassed: number;
   unknown: Difference[];
-  onlyOnce: Difference[];
+  onlyOnce: Once[];
   known: (Known & { message: string })[];
   passesAgain: Known[];
   gone: Known[];
   leftOut: { file: string; test: string }[];
   failsOnTs: Difference[];
-  unmeasured: string[];
+  unmeasured: { file: string; why: string }[];
   refused: AppCall[];
 };
 
@@ -43,32 +50,92 @@ export function casesIn(xml: string): Case[] {
   });
 }
 
-const RANK: Record<Outcome, number> = { skipped: 0, passed: 1, failed: 2 };
+export function readRun({ xml, code, signal, error }: { xml: string | null; code: number | null; signal: string | null; error?: string | undefined }): Run {
+  const no = (why: string): Unmeasured => ({ kind: "unmeasured", why });
+  if (error) return no(`it didn't start: ${error}`);
+  if (signal || code === null) return no(`it was stopped by ${signal ?? "something unknown"}`);
+  if (xml === null) return no(`exit ${code} and no report`);
+  const declared = /<testsuites\b[^>]*\btests="(\d+)"/.exec(xml)?.[1];
+  const cases = casesIn(xml);
+  if (!declared || !xml.trimEnd().endsWith("</testsuites>")) return no("its report is cut off");
+  if (Number(declared) !== cases.length) return no(`its report names ${cases.length} of ${declared} tests`);
+  if (!cases.length) return no("no test ran");
+  const failed = cases.some((c) => c.outcome === "failed");
+  if (failed !== (code !== 0)) return no(failed ? "exit 0 with a failed test" : `exit ${code} with no failed test`);
+  return { kind: "measured", cases };
+}
 
-function byName(cases: readonly Case[]): Map<string, Case> {
-  const all = new Map<string, Case>();
-  for (const c of cases) {
-    const other = all.get(c.name);
-    if (!other || RANK[c.outcome] > RANK[other.outcome]) all.set(c.name, c);
+export function verdictOf(args: readonly string[], r: { stdout: string; stderr: string; code: number | null; signal: string | null; error?: string | undefined }): AppCall {
+  const text = `${r.stdout}\n${r.stderr}`;
+  const line = text.split("\n").find((l) => l.trim() && !/ is now `/.test(l)) ?? "";
+  const as = (verdict: AppCall["verdict"], said = line): AppCall => ({ args, verdict, said: said.trim().slice(0, 200) });
+  if (r.error || r.signal || r.code === null) return as("failed", r.error ?? `stopped by ${r.signal ?? "something unknown"}`);
+  if (/isn't in the Rust daemon yet/.test(text)) return as("not yet");
+  if (/^error: (unexpected argument|unrecognized subcommand)/m.test(text)) return as("refused");
+  if (args.includes("--json") && !text.split("\n").some(isJsonObject)) return as("failed", `exit ${r.code} without a JSON answer: ${line}`);
+  return as("answered");
+}
+
+function isJsonObject(line: string): boolean {
+  if (!line.startsWith("{")) return false;
+  try {
+    JSON.parse(line);
+    return true;
+  } catch {
+    // Not JSON, which is the answer itself.
+    return false;
   }
-  return all;
 }
 
-const same = (file: string, test: string) => (k: Known) => k.file === file && k.test === test;
-
-function differences(file: string, ts: readonly Case[], rust: readonly Case[]): Difference[] {
-  const onTs = byName(ts);
-  const onRust = byName(rust);
-  return [...new Set([...onTs.keys(), ...onRust.keys()])].flatMap((name) => {
-    const [was, is] = [onTs.get(name)?.outcome, onRust.get(name)];
-    const differs = is?.outcome === "failed" ? was !== "failed" : !is && was === "passed";
-    return differs ? [{ file, test: name, message: is?.message ?? MISSING }] : [];
-  });
+export function wholeNumber(option: string, value: string): number {
+  if (!/^[1-9]\d{0,5}$/.test(value)) throw new Error(`rust-parity: --${option} takes a whole number from 1, not "${value}"`);
+  return Number(value);
 }
 
-export const wantsRepeat = (run: Pick<FileRun, "file" | "ts" | "rust">, known: readonly Known[]): boolean => differences(run.file, run.ts, run.rust).some((d) => !known.some(same(d.file, d.test)));
+export async function measure(run: (again: boolean) => Promise<Run>): Promise<Run> {
+  const first = await run(false);
+  if (first.kind === "measured") return first;
+  const second = await run(true);
+  return second.kind === "measured" ? second : { kind: "unmeasured", why: `${first.why}; the second time: ${second.why}` };
+}
 
-export function judge(runs: readonly FileRun[], known: readonly Known[], calls: readonly AppCall[]): Verdict {
+const casesOf = (run: Run | null): readonly Case[] => (run?.kind === "measured" ? run.cases : []);
+
+function repeatedNames(runs: readonly (Run | null)[]): Set<string> {
+  return new Set(runs.flatMap((r) => casesOf(r).flatMap((c, i, all) => (all.findIndex((o) => o.name === c.name) < i ? [c.name] : []))));
+}
+
+function byTest(run: Run | null, repeated: ReadonlySet<string>): Map<string, Case> {
+  const count = new Map<string, number>();
+  return new Map(
+    casesOf(run).map((c) => {
+      const nth = (count.get(c.name) ?? 0) + 1;
+      count.set(c.name, nth);
+      return [repeated.has(c.name) ? `${c.name} (no. ${nth} of this name)` : c.name, c];
+    }),
+  );
+}
+
+type Tests = ReadonlyMap<string, Case>;
+
+function differs(ts: Tests, rust: Tests, test: string): boolean {
+  const was = ts.get(test)?.outcome;
+  const is = rust.get(test)?.outcome;
+  return is === "failed" ? was !== "failed" : !is && was === "passed";
+}
+
+const entryFor = (known: readonly Known[], file: string, test: string): Known | undefined => known.find((k) => k.file === file && k.test === test);
+
+const expected = (known: readonly Known[], file: string, rust: Tests, test: string): Known | undefined => (rust.get(test)?.outcome === "failed" ? entryFor(known, file, test) : undefined);
+
+export function wantsRepeat({ file, ts, rust }: Pick<FileRun, "file" | "ts" | "rust">, known: readonly Known[]): boolean {
+  if (ts.kind !== "measured" || rust.kind !== "measured") return false;
+  const repeated = repeatedNames([ts, rust]);
+  const [onTs, onRust] = [byTest(ts, repeated), byTest(rust, repeated)];
+  return [...new Set([...onTs.keys(), ...onRust.keys()])].some((test) => differs(onTs, onRust, test) && !expected(known, file, onRust, test));
+}
+
+export function judge({ files, whole, runs, known, calls }: Input): Verdict {
   const v: Verdict = {
     tsPassed: 0,
     rustPassed: 0,
@@ -76,36 +143,44 @@ export function judge(runs: readonly FileRun[], known: readonly Known[], calls: 
     onlyOnce: [],
     known: [],
     passesAgain: [],
-    gone: [],
+    gone: whole ? known.filter((k) => !files.includes(k.file)) : [],
     leftOut: [],
     failsOnTs: [],
-    unmeasured: [],
+    unmeasured: files.filter((f) => !runs.some((r) => r.file === f)).map((file) => ({ file, why: "it never ran" })),
     refused: calls.filter((c) => c.verdict !== "answered"),
   };
   for (const { file, ts, rust, rustAgain } of runs) {
-    const onTs = byName(ts);
-    const onRust = byName(rust);
-    if (onTs.size === 0) v.unmeasured.push(file);
-    for (const { name, outcome, message } of onTs.values()) {
-      if (outcome === "failed") v.failsOnTs.push({ file, test: name, message });
+    const without = [
+      { on: "TypeScript", run: ts },
+      { on: "Rust", run: rust },
+      { on: "Rust, repeated for a failure", run: rustAgain },
+    ].flatMap(({ on, run }) => (run?.kind === "unmeasured" ? [{ file, why: `${on}: ${run.why}` }] : []));
+    v.unmeasured.push(...without);
+    if (without.length) continue;
+    const repeated = repeatedNames([ts, rust, rustAgain]);
+    const [onTs, onRust, onSecond] = [byTest(ts, repeated), byTest(rust, repeated), byTest(rustAgain ?? rust, repeated)];
+    for (const [test, { outcome, message }] of onTs) {
+      if (outcome === "failed") v.failsOnTs.push({ file, test, message });
       if (outcome !== "passed") continue;
-      if (onRust.get(name)?.outcome === "skipped") {
-        v.leftOut.push({ file, test: name });
+      if (onRust.get(test)?.outcome === "skipped") {
+        v.leftOut.push({ file, test });
         continue;
       }
       v.tsPassed++;
-      if (onRust.get(name)?.outcome === "passed") v.rustPassed++;
+      if (onRust.get(test)?.outcome === "passed") v.rustPassed++;
     }
-    const first = differences(file, ts, rust);
-    const second = differences(file, ts, rustAgain ?? rust);
-    for (const d of first) {
-      const entry = known.find(same(d.file, d.test));
-      if (entry) v.known.push({ ...entry, message: d.message });
-      else if (second.some((s) => s.test === d.test)) v.unknown.push(d);
-      else v.onlyOnce.push(d);
+    for (const test of new Set([...onTs.keys(), ...onRust.keys(), ...onSecond.keys()])) {
+      const [first, second] = [differs(onTs, onRust, test), differs(onTs, onSecond, test)];
+      const bad = first ? onRust : onSecond;
+      if (!first && !second) continue;
+      const message = bad.get(test)?.message ?? MISSING;
+      const entry = expected(known, file, onRust, test) ?? expected(known, file, onSecond, test);
+      const missing = (first && !onRust.has(test)) || (second && !onSecond.has(test));
+      if (entry && !missing) v.known.push({ ...entry, message });
+      else if (first && second) v.unknown.push({ file, test, message });
+      else v.onlyOnce.push({ file, test, message, first: onRust.get(test)?.outcome ?? "missing", second: onSecond.get(test)?.outcome ?? "missing" });
     }
-    if (onTs.size === 0) continue;
-    for (const entry of known.filter((k) => k.file === file)) {
+    for (const entry of known.filter((k) => k.file === file && !v.known.some((d) => d.file === k.file && d.test === k.test))) {
       const outcome = onRust.get(entry.test)?.outcome;
       if (outcome === "skipped" || (!outcome && onTs.get(entry.test)?.outcome !== "passed")) v.gone.push(entry);
       else if (outcome === "passed") v.passesAgain.push(entry);
@@ -114,4 +189,6 @@ export function judge(runs: readonly FileRun[], known: readonly Known[], calls: 
   return v;
 }
 
-export const isRed = (v: Verdict): boolean => v.unknown.length > 0 || v.unmeasured.length > 0 || v.refused.length > 0;
+export const comparedNothing = (v: Verdict): boolean => v.tsPassed === 0;
+
+export const isRed = (v: Verdict): boolean => comparedNothing(v) || v.unknown.length > 0 || v.unmeasured.length > 0 || v.refused.length > 0;

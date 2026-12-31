@@ -175,7 +175,7 @@ for await (const chunk of Bun.stdin.stream()) {
       process.stdout.write(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: ["stub turn failure"] }) + "\\n");
       continue;
     }
-    const handed = typeof content === "string" ? [...content.matchAll(/^[^\\n(]+ \\(#(\\d+)\\): /gm)].at(-1) : undefined;
+    const handed = typeof content === "string" ? [...content.matchAll(/^[^\\n(]+ \\(#(\\d+)\\): (?=\\S)/gm)].at(-1) : undefined;
     if (ctl.autoListen !== false && typeof content === "string" && (handed || content.includes("listen --now"))) {
       const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
       const r = handed ? null : Bun.spawnSync(cmd, { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
