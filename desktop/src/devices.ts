@@ -26,7 +26,7 @@ import { standingIn } from "@kiwi/core/device-standings.ts";
 import { askToEnroll, enrollDigits, enrollMailbox, enrollNonce, readEnrollGrant, revealMatches, type EnrollGrant, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical, generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
-import type { Mailbox } from "@kiwi/core/mailbox.ts";
+import { MailboxError, type Mailbox } from "@kiwi/core/mailbox.ts";
 import { inlineText } from "@kiwi/core/names.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
 import type {
@@ -360,7 +360,7 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
   const shareBook = async (s: { device: Identity }): Promise<UnsentList | null> => {
     const list = await honoured(held());
     if (!approvingDevice(list, s.device.pk, now())) return "expired";
-    const client = bookClient(deps.relayUrl(), s.device, list.person, through(deps.fetchImpl ?? fetch));
+    const client = bookClient(deps.relayUrl(), s.device, list.person, through(deps.fetchImpl ?? timedFetch));
     if (!shared) {
       const slots = await client.slots().catch((err: unknown) => {
         // A new computer the relay's device list doesn't name yet has no book to read back: the one sent now brings the newer list. A renewed one may have, so it waits.
@@ -587,6 +587,7 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
     if (!set) throw new Error("this app was removed from your devices");
     const list = await honoured(set);
     if (!list.devices.some((d) => d.device === device.pk && d.approve)) throw new Error("this app can't change your devices any more");
+    if (body.op === "add" && (await readList(set.links)).devices.some((d) => d.device === body.device && d.dxpk === body.dxpk)) return { links: set.links, list };
     const links = [...set.links, await nextLink(list, device, body, now())];
     const put = await client.publish(links).catch((err: unknown) => {
       if (body.op !== "revoke" || !(err instanceof AccountError) || err.status !== 409) throw err;
@@ -642,10 +643,11 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
 
     async answer(id) {
       const { client, device, e } = await live(id);
+      const ours = answered.get(id) ?? { nonce: enrollNonce(), tries: 0 };
+      if (e.answer?.device === device.pk && e.answer.nonce === ours.nonce) return;
       if (e.answer) throw new Error("another app already answered this device");
-      const nonce = enrollNonce();
-      await client.answer(id, { device: device.pk, dxpk: device.xpk!, nonce });
-      answered.set(id, { nonce, tries: 0 });
+      answered.set(id, ours);
+      await client.answer(id, { device: device.pk, dxpk: device.xpk!, nonce: ours.nonce });
     },
 
     async confirm(id, digits) {
@@ -688,8 +690,8 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
         channels: deps.channels(),
         ...(cert ? { cert } : {}),
       };
-      const mailbox = await enrollMailbox(deps.relayUrl(), device, { ...e, answer: { ...answer, at: e.answer.at } }, through(deps.fetchImpl ?? fetch));
-      await mailbox.put("b", grant);
+      const mailbox = await enrollMailbox(deps.relayUrl(), device, { ...e, answer: { ...answer, at: e.answer.at } }, through(deps.fetchImpl ?? timedFetch));
+      await putGrant(mailbox, grant, e.ask.device);
       if (e.ask.as === "computer") deps.computer?.({ label: e.ask.label, os: e.ask.os, machinePk: e.ask.device, machineXpk: e.ask.dxpk, personPk: who.pk, at: now() });
       answered.delete(id);
       await client.drop(id).catch(() => {});
@@ -799,6 +801,16 @@ interface Asking {
   check: { grant: EnrollGrant; mailbox: Mailbox; person: EnrollPersonView } | null;
 }
 
+async function putGrant(mailbox: Mailbox, grant: EnrollGrant, device: string): Promise<void> {
+  try {
+    await mailbox.put("b", grant);
+  } catch (err) {
+    if (!(err instanceof MailboxError) || err.status !== 409) throw err;
+    const there = await mailbox.get("b");
+    if (there !== null && (await readEnrollGrant(there, device))?.person.pk !== grant.person.pk) throw err;
+  }
+}
+
 const someone = (name: string): string => inlineText(name, 60) || "someone";
 
 export function createEnrollee(deps: EnrolleeDeps): Enrollee {
@@ -828,7 +840,7 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
       if (over()) throw new Error(SIGN_IN_CHANGED);
       const relay = deps.relayUrl();
       const device = await withExchangeKey(await generateIdentity(deps.label()));
-      const send = deps.fetchImpl ?? fetch;
+      const send = deps.fetchImpl ?? timedFetch;
       const whileMine = Object.assign(
         async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
           if (init?.method === "POST" && over()) throw new Error(SIGN_IN_CHANGED);
@@ -866,7 +878,7 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
         a.seen = { ...e, reveal: { nonce: a.nonce, at: e.reveal?.at ?? Date.now() } };
       }
       const e = a.seen;
-      const mailbox = await enrollMailbox(a.relay, a.device, e, deps.fetchImpl);
+      const mailbox = await enrollMailbox(a.relay, a.device, e, deps.fetchImpl ?? timedFetch);
       let raw = await mailbox.get("b");
       if (!current(a)) return null;
       if (raw === null) {

@@ -296,7 +296,127 @@ describe("Settings → Devices: the signed list, forget and renew (T836)", () =>
   });
 });
 
-function newDesktop(a: App) {
+describe("a request that got no answer in time can be pressed again (#3335)", () => {
+  let shared = "";
+  let own: ReturnType<typeof startRelay>;
+  beforeAll(() => {
+    own = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(dataDir, "own"), human: devHumanAuth() });
+    shared = relay;
+    relay = own.url.origin;
+  });
+  afterAll(() => {
+    own.stop(true);
+    relay = shared;
+  });
+
+  const losing = () => {
+    let next: ((method: string, path: string) => boolean) | null = null;
+    const fetchImpl = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
+        const path = new URL(input instanceof Request ? input.url : input).pathname;
+        const lost = next?.(init?.method ?? "GET", path) ?? false;
+        const res = await fetch(input, init);
+        if (!lost) return res;
+        next = null;
+        await res.arrayBuffer();
+        throw new Error("no answer within 15 seconds");
+      },
+      { preconnect: fetch.preconnect },
+    );
+    return { fetchImpl, lose: (method: string, path: RegExp) => void (next = (m, p) => m === method && path.test(p)), left: () => next !== null };
+  };
+
+  test("the approving app: the answer, the list and the grant each arrive once", async () => {
+    const net = losing();
+    const a = await app({ fetchImpl: net.fetchImpl });
+    await a.host.poll();
+    const d = await newDevice(a);
+    const { id } = (await a.host.poll())!;
+
+    net.lose("PUT", /\/answer$/);
+    await expect(a.host.answer(id)).rejects.toThrow("no answer within 15 seconds");
+    await a.host.answer(id);
+    expect((await a.host.poll())?.stage).toBe("waiting");
+    const digits = await d.reveal();
+    const seen = await d.read();
+
+    net.lose("PUT", /^\/v1\/account$/);
+    await expect(a.host.confirm(id, digits)).rejects.toThrow("no answer within 15 seconds");
+    net.lose("PUT", /^\/v1\/mailbox\//);
+    await expect(a.host.confirm(id, digits)).rejects.toThrow("no answer within 15 seconds");
+    expect(net.left()).toBe(false);
+    expect(await a.host.confirm(id, digits)).toEqual({ ok: true, label: "laptop" });
+
+    expect(a.held.links.filter((l) => l.op === "add" && l.device === d.laptop.pk)).toHaveLength(1);
+    const grant = await readEnrollGrant(await (await enrollMailbox(relay, d.laptop, seen)).get("b"), d.laptop.pk);
+    expect(grant?.person.pk).toBe(a.who.pk);
+    expect(await a.host.poll()).toBeNull();
+  });
+
+  test("a mailbox that holds something else is no grant that arrived", async () => {
+    const a = await app();
+    await a.host.poll();
+    const d = await newDevice(a);
+    const { id } = (await a.host.poll())!;
+    await a.host.answer(id);
+    const digits = await d.reveal();
+    await (await enrollMailbox(relay, d.laptop, await d.read())).put("b", { kind: "something else" });
+    await expect(a.host.confirm(id, digits)).rejects.toThrow("already written");
+  });
+
+  test("the new device: asking again after a lost answer leaves one ask, and it gets in", async () => {
+    const net = losing();
+    const a = await app();
+    await a.host.poll();
+    const b = newDesktop(a, net.fetchImpl);
+    net.lose("POST", /\/ask$/);
+    await expect(b.enrollee.begin()).rejects.toThrow("no answer within 15 seconds");
+    const lost = (await a.host.poll())!.id;
+    await b.enrollee.begin();
+    const { id } = (await a.host.poll())!;
+    expect(id).not.toBe(lost);
+    await a.host.answer(id);
+    net.lose("PUT", /\/reveal$/);
+    await expect(b.enrollee.status()).rejects.toThrow("no answer within 15 seconds");
+    const shown = await b.enrollee.status();
+    expect(await a.host.confirm(id, shown?.stage === "digits" ? shown.digits : "")).toEqual({ ok: true, label: "studio" });
+    expect((await b.enrollee.status())?.stage).toBe("check");
+    expect((await b.enrollee.keep()).stage).toBe("done");
+  });
+
+  test("every request of adding a device and of the channel list has a time limit", async () => {
+    const real = globalThis.fetch;
+    const unlimited: string[] = [];
+    const asked = new Set<string>();
+    globalThis.fetch = Object.assign(
+      (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const path = new URL(input instanceof Request ? input.url : input).pathname;
+        asked.add(path.split("/")[2] ?? "");
+        if (!init?.signal) unlimited.push(`${init?.method ?? "GET"} ${path}`);
+        return real(input, init);
+      },
+      { preconnect: real.preconnect },
+    );
+    try {
+      const a = await app();
+      await a.host.poll();
+      const b = newDesktop(a);
+      await b.enrollee.begin();
+      const { id } = (await a.host.poll())!;
+      await a.host.answer(id);
+      const shown = await b.enrollee.status();
+      await a.host.confirm(id, shown?.stage === "digits" ? shown.digits : "");
+      await b.enrollee.status();
+      await b.enrollee.keep();
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect([...asked].sort()).toEqual(["account", "mailbox", "person"]);
+    expect(unlimited).toEqual([]);
+  });
+});
+
+function newDesktop(a: App, fetchImpl?: typeof fetch) {
   const held: { device: Identity | null; enrolled: Enrolled | null; writes: number } = { device: null, enrolled: null, writes: 0 };
   const enrollee = createEnrollee({
     relayUrl: () => relay,
@@ -309,6 +429,7 @@ function newDesktop(a: App) {
     },
     label: () => "studio",
     os: () => "Linux",
+    ...(fetchImpl ? { fetchImpl } : {}),
   });
   return { enrollee, held };
 }
