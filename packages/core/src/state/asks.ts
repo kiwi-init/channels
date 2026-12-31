@@ -14,7 +14,7 @@ interface Whereabouts {
   placeOf: { get(seq: number): Frozen<Place> | undefined };
 }
 
-type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Whereabouts;
+export type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
 type Filing = Pick<ChannelStateDraft, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
@@ -70,11 +70,12 @@ export function askRefusal(
   me: string,
   anchors: { re?: number; from?: number; issue?: boolean },
   fix: string,
+  look: Lookup = state,
 ): string | null {
   const member = state.members.get(me);
   if ((member && isPerson(member)) || anchors.from !== undefined || anchors.issue) return null;
   if (anchors.re === undefined) return `a task is filed under the ask it serves: ${fix}`;
-  if (!state.placeOf.has(anchors.re) || askOfMessage(state, anchors.re) !== undefined) return null;
+  if (!state.placeOf.has(anchors.re) || askOfMessage(look, anchors.re) !== undefined) return null;
   return `#${anchors.re} isn't a person's message or a reply under one, so no ask holds it: ${fix}`;
 }
 

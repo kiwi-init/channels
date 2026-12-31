@@ -4,7 +4,7 @@ import { GENERAL_ROOM, ignored, type Message, type Trust } from "../protocol.ts"
 import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { rootOf } from "../room-rules.ts";
 import { taskId } from "./tasks.ts";
-import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
+import type { ChannelState, Place, PlaceSummary, Spec, Task } from "./types.ts";
 
 export const MAIN: Place = { kind: "main" };
 
@@ -87,6 +87,37 @@ function fromKey(key: string): Whereabouts | null {
   const [, room, root, where] = /^(\S*) (\d*) (.+)$/.exec(key) ?? [];
   const place = where === undefined ? null : placeFromKey(where);
   return place && { place, ...(room ? { room: room === UNKNOWN_ROOM ? null : room } : {}), ...(root ? { root: Number(root) } : {}) };
+}
+
+interface Recent<P> {
+  placeOf: At<P> & { has(seq: number): boolean };
+  roomOf: At<string>;
+  threadOf: At<number>;
+  specs: Frozen<ReadonlyMap<number, Spec>>;
+}
+
+export function lookupIn<P extends Frozen<Place>>(recent: Recent<P>, older: () => ReadonlyMap<number, Whereabouts>) {
+  const talkOf = (seq: number): number | undefined => (recent.specs.has(seq) ? seq : [...recent.specs.values()].find((s) => s.comments?.some((c) => c.seq === seq))?.ask);
+  const placeAt = (seq: number): P | Place | undefined => recent.placeOf.get(seq) ?? older().get(seq)?.place ?? (talkOf(seq) === undefined ? undefined : MAIN);
+  const roomAt = (seq: number): string | undefined => recent.roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
+  const topOf = (seq: number): number => recent.threadOf.get(seq) ?? older().get(seq)?.root ?? (holds(seq) ? undefined : talkOf(seq)) ?? seq;
+  const holds = (seq: number): boolean => recent.placeOf.has(seq) || older().has(seq);
+  return { placeAt, roomAt, topOf, holds };
+}
+
+export type Filed = Pick<ChannelState, "askHeads" | "members" | "rooms" | "specs" | "tasks" | "trust"> & {
+  placeOf: At<Frozen<Place>>;
+  roomOf: At<string>;
+  threadOf: At<number>;
+  isRecent: (seq: number) => boolean;
+  holds: (seq: number) => boolean;
+};
+
+export function filedIn(state: ChannelState, saved: unknown): Filed {
+  let unpacked: ReadonlyMap<number, Whereabouts> | undefined;
+  const { placeAt, roomAt, topOf, holds } = lookupIn(state, () => (unpacked ??= unpackPlaces(saved)));
+  const { askHeads, members, rooms, specs, tasks, trust } = state;
+  return { askHeads, members, rooms, specs, tasks, trust, placeOf: { get: placeAt }, roomOf: { get: roomAt }, threadOf: { get: topOf }, isRecent: (seq) => state.placeOf.has(seq), holds };
 }
 
 export const packPlaces = (at: ReadonlyMap<number, Whereabouts>): Authors => packAuthors(new Map([...at].map(([seq, where]) => [seq, keyOf(where)])));
@@ -223,7 +254,7 @@ export function wentTo(c: ThreadChoice): string {
   return "";
 }
 
-type Placed = Pick<ChannelState, "placeOf" | "roomOf" | "rooms" | "members">;
+type Placed = Pick<Filed, "placeOf" | "roomOf" | "rooms" | "members">;
 
 function placeName(state: Placed, me: string, seq: number): string | null {
   const place = state.placeOf.get(seq);

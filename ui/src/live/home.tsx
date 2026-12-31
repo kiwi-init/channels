@@ -54,6 +54,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     refreshRequests,
     refreshRoster,
     foldFrom,
+    savedPlaces,
     older,
     keepDocLines,
     synced,
@@ -99,8 +100,8 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
 
   const [dmOnce] = useState(dmsOnce)
   const dmFrom = useMemo(
-    (): DmFrom => ({ ch, me, messages, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }),
-    [ch, me, messages, send, state, roster, ready, rosterIn, caughtUp, dmOnce]
+    (): DmFrom => ({ ch, me, messages, send, state, savedPlaces, roster, settled: ready && rosterIn && caughtUp, dmOnce }),
+    [ch, me, messages, send, state, savedPlaces, roster, ready, rosterIn, caughtUp, dmOnce]
   )
   const [landing] = useState(() => new Landing())
   useEffect(() => landing.saw({ messages, turns: null, lead: lead ?? undefined, from: dmFrom }), [landing, messages, lead, dmFrom])
@@ -151,8 +152,30 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   }, [])
 
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({
+      code,
+      roomId,
+      me,
+      isOwner,
+      synced,
+      ch,
+      state,
+      savedPlaces,
+      messages,
+      roster,
+      requests,
+      send,
+      post,
+      retry,
+      discard,
+      takeBack,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    }),
+    [code, roomId, me, isOwner, synced, ch, state, savedPlaces, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => publishHome(code, gone ? null : { channel: summary, run }), [code, summary, run, gone])

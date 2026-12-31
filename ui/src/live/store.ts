@@ -17,12 +17,14 @@ export interface Run {
   synced: boolean
   ch: ChannelLink
   state: ChannelState
+  savedPlaces: FoldBase["olderPlaces"]
   messages: readonly Wire[]
   roster: readonly RosterMember[]
   requests: readonly JoinRequest[]
   send: (body: string, opts: SendOptions) => Promise<number>
   post: (where: Where, text: string, opts: SendExtras) => Promise<number>
   hold?: (where: Where, text: string, opts: SendExtras) => Held
+  landsAt?: (where: Where, re: number, held: string | undefined) => Promise<number | undefined>
   retry: (key: number) => Promise<number>
   discard: (key: number) => Promise<void>
   takeBack: (id: string) => Promise<void>

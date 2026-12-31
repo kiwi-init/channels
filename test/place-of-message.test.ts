@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
 import { knownOp } from "@kiwi/core/protocol-checks.ts";
 import { fold, ownPlace, placeParent, type ChannelState, type Place } from "@kiwi/core/state.ts";
+import { filedIn } from "@kiwi/core/state/places.ts";
 import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { roster, stream, T0 } from "./fold-stream.ts";
 
@@ -67,7 +68,7 @@ test("and for whole channels", () => {
 
 function walked(state: ChannelState, seq: number, stored: readonly Message[]): { at: Whereabouts | null; read: number[] } {
   const read: number[] = [];
-  const walk = whereabouts(state, seq);
+  const walk = whereabouts(filedIn(state, undefined), seq);
   let step = walk.next();
   while (!step.done) {
     read.push(step.value);

@@ -565,3 +565,54 @@ describe("a line whose files are still uploading (#3603)", () => {
     live.destroy()
   })
 })
+
+describe("a file for a line that answers a message still on its way", () => {
+  const file: Upload = { name: "a.pdf", mime: "application/pdf", data: "AAAA" } as unknown as Upload
+
+  function answering() {
+    const { live, posts, open } = liveFor("jow")
+    const uploads: string[] = []
+    const back: string[] = []
+    const lands: { resolve: (seq: number | undefined) => void; reject: (e: Error) => void }[] = []
+    const target = () => new Promise<number | undefined>((resolve, reject) => void lands.push({ resolve, reject }))
+    const put = async () => {
+      uploads.push(file.name)
+      return putAll([file], media)
+    }
+    live.say("here it is", { re: -3, quote: "the file?" }, (text) => back.push(text), put, { uploads: [file], target })
+    open()
+    return { live, posts, uploads, back, lands }
+  }
+
+  test("goes up only when that message has landed, and the line answers it", async () => {
+    const { live, posts, uploads, lands } = answering()
+    await wait(5)
+    expect([uploads, posts]).toEqual([[], []])
+    lands[0]!.resolve(40)
+    await wait(5)
+    expect(uploads).toEqual(["a.pdf"])
+    expect(posts).toMatchObject([{ re: 40, media: { files: [{ name: "a.pdf" }] } }])
+    live.destroy()
+  })
+
+  test("goes without a target and with the quoted words when that message never lands", async () => {
+    const { live, posts, uploads, lands } = answering()
+    lands[0]!.resolve(undefined)
+    await wait(5)
+    expect(uploads).toEqual(["a.pdf"])
+    expect(posts).toHaveLength(1)
+    expect(posts[0]!.re).toBeUndefined()
+    expect(posts[0]!.text).toContain("> the file?")
+    expect(posts[0]!.text).toContain("here it is")
+    live.destroy()
+  })
+
+  test("stays here, and the line comes back, when that message landed somewhere else", async () => {
+    const { live, posts, uploads, back, lands } = answering()
+    lands[0]!.reject(new Error("elsewhere"))
+    await wait(5)
+    expect([uploads, posts, back]).toEqual([[], [], ["here it is"]])
+    expect(blocksOf(live.doc)).toEqual([])
+    live.destroy()
+  })
+})

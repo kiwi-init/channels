@@ -67,7 +67,8 @@ import {
   wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { partnerIn, straysTo, threadRoute, type Whereabouts } from "@kiwi/core/state/where-is.ts";
+import type { Filed } from "@kiwi/core/state/places.ts";
+import { partnerIn, shutOut, straysTo, threadRoute, type Unsent, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
 import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
@@ -111,12 +112,12 @@ const answeringKey = (seq: number): string => `answering #${seq}`;
 export const NOT_DIRECT_ASK =
   "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
 
-function inMainChat(state: ChannelState, seq: number): boolean {
+function inMainChat(state: Pick<Filed, "placeOf">, seq: number): boolean {
   const kind = state.placeOf.get(seq)?.kind;
   return kind !== "task" && kind !== "dm";
 }
 
-function samePlace(state: ChannelState, answer: number, asked: number): boolean {
+function samePlace(state: Pick<Filed, "placeOf">, answer: number, asked: number): boolean {
   const [at, wanted] = [state.placeOf.get(answer), state.placeOf.get(asked)];
   return !!at && !!wanted && placeKey(at) === placeKey(wanted);
 }
@@ -125,6 +126,8 @@ function mainChatClosedTo(state: ChannelState, name: string): boolean {
   const member = state.members.get(name);
   return state.mainLeadOnly && !!member && !isPerson(member) && name !== state.lead;
 }
+
+type Sending = Pick<SendOptions, "re" | "room" | "task" | "dm"> & { to?: readonly string[] | undefined };
 
 interface Attaching {
   attach?: readonly LocalFile[];
@@ -163,9 +166,27 @@ export class SessionMessaging extends SessionListen {
     return "refused" in route ? Effect.fail(new Rejected(route.refused)) : Effect.succeed(route);
   }
 
-  private staysThere(at: Pick<Whereabouts, "place" | "room">, sending: Pick<SendOptions, "re" | "room" | "task" | "dm"> & { to?: readonly string[] }, state: ChannelState) {
-    const { re, room, task, dm, to } = sending;
-    const stray = straysTo(state, { from: this.me, re, room, task, ...(to ? { to: [...to] } : {}), ...(dm ? { dm } : {}) }, at);
+  private unsent({ re, room, task, dm, to }: Sending): Unsent {
+    return { from: this.me, re, room, task, ...(to ? { to: [...to] } : {}), ...(dm ? { dm } : {}) };
+  }
+
+  private openTo(sending: Sending, state: ChannelState) {
+    const shut = shutOut(this.filed(state), this.unsent(sending));
+    if (!shut) return Effect.void;
+    const name = `#${findRoom(state, shut.room)?.name ?? shut.room}`;
+    if (shut.why === "unknown") return Effect.fail(new Rejected(`there is no room ${name} here: nothing was sent`));
+    return Effect.fail(
+      new Rejected(
+        shut.why === "members"
+          ? `only the members of ${name} can write there, and you aren't one of them: nothing was sent`
+          : `${name} is a person's own room, and it carries no messages: nothing was sent`,
+      ),
+    );
+  }
+
+  private staysThere(at: Pick<Whereabouts, "place" | "room">, sending: Sending, state: ChannelState) {
+    const { re } = sending;
+    const stray = straysTo(this.filed(state), this.unsent(sending), at);
     if (stray === undefined) return Effect.void;
     const name = (id: string | undefined) => `#${findRoom(state, id ?? GENERAL_ROOM)?.name ?? id}`;
     return Effect.fail(
@@ -196,7 +217,6 @@ export class SessionMessaging extends SessionListen {
   private cleared(opts: SendOptions) {
     return Effect.gen({ self: this }, function* () {
       const to = yield* this.resolveTo(opts.to);
-      yield* this.mayI({ kind: opts.kind ?? "msg", ev: opts.ev, to });
       const { messages, state } = yield* this.state();
       const named = opts.ev ? undefined : yield* this.roomId(opts.room, state);
       const parent = !opts.ev && opts.re?.length ? yield* this.whereAll(opts.re, messages, state) : undefined;
@@ -206,7 +226,7 @@ export class SessionMessaging extends SessionListen {
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const only = opts.direct ?? (opts.dm && !opts.esc ? to?.[0] : undefined);
-      const open = only === undefined ? null : opts.esc || opts.ev ? NOT_DIRECT_ASK : notDirect(state, this.me, only, { ...opts, to });
+      const open = only === undefined ? null : opts.esc || opts.ev ? NOT_DIRECT_ASK : notDirect(this.filed(state), this.me, only, { ...opts, to });
       if (open) return yield* new Rejected(open);
       const inThread = !!opts.re?.length;
       const wire = wireRoom(state, room);
@@ -214,12 +234,14 @@ export class SessionMessaging extends SessionListen {
       const toMain =
         !opts.ev &&
         (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM &&
-        (parent ? parent.place.kind === "main" : aboutSpec !== undefined ? inMainChat(state, aboutSpec) : opts.task === undefined && !opts.dm);
+        (parent ? parent.place.kind === "main" : aboutSpec !== undefined ? inMainChat(this.filed(state), aboutSpec) : opts.task === undefined && !opts.dm);
       if (toMain && mainChatClosedTo(state, this.me) && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
       const thread = parent ? yield* this.inPlace(parent, to, state) : {};
       const about = aboutSpec === undefined ? {} : { re: [aboutSpec] };
       const sending = { ...opts, to, room: wire.room, ...about, ...(parent ? { re: parent.re } : {}), ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) };
       if (parent) yield* this.staysThere({ place: parent.place, room: parent.room ?? (opts.room === undefined ? undefined : named) }, sending, state);
+      if (!opts.ev) yield* this.openTo(sending, state);
+      yield* this.mayI({ kind: opts.kind ?? "msg", ev: opts.ev, to: sending.to });
       return { state, parent, sending };
     });
   }
@@ -380,13 +402,15 @@ export class SessionMessaging extends SessionListen {
       if (lead !== null && handedToLead(state, seq))
         return yield* new Rejected(`#${seq} is handed to ${lead}, the Lead: only the Lead or a person answers it, so tell @${lead} what you know in a message instead`);
       const to = orig.from === this.me ? orig.to : [orig.from];
-      yield* this.mayI({ kind, to });
       const parent = yield* this.whereIs(seq, messages, state);
       const { room } = wireRoom(state, parent.room);
       if ((room ?? GENERAL_ROOM) === GENERAL_ROOM && parent.place.kind === "main" && mainChatClosedTo(state, this.me))
         return yield* new Rejected(mainChatReplyRefusal(orig.from === this.me ? null : orig.from));
       const thread = yield* this.inPlace(parent, to, state);
-      yield* this.staysThere(parent, { re: [seq], to, room, ...thread }, state);
+      const going = { re: [seq], to, room, ...thread };
+      yield* this.staysThere(parent, going, state);
+      yield* this.openTo(going, state);
+      yield* this.mayI({ kind, to: going.to });
       const at = intoDoc && kind === "msg" ? docPlaceOf(state, { parent }) : null;
       const files = yield* this.uploaded({ ...extra, attach });
       const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, files.files) } : undefined;
@@ -404,7 +428,8 @@ export class SessionMessaging extends SessionListen {
             Effect.gen({ self: this }, function* () {
               const holds = Number(/#(\d+)/.exec(err.message)?.[1] ?? 0);
               const held = holds ? (yield* this.ch.fx.page(holds - 1, 1).pipe(Effect.orElseSucceed((): Message[] => []))).find((m) => m.seq === holds) : undefined;
-              const answers = (m: Message) => m.kind !== "event" && m.re?.[0] === seq && samePlace(state, m.seq, seq);
+              const filed = this.filed(state);
+              const answers = (m: Message) => m.kind !== "event" && m.re?.[0] === seq && samePlace(filed, m.seq, seq);
               const first = held && held.from !== this.me ? (messages.find((m) => m.from === held.from && answers(m)) ?? (answers(held) ? held : undefined)) : undefined;
               const under = first && (yield* this.whereIs(first.seq, [...messages, first], state).pipe(Effect.orElseSucceed(() => undefined)));
               if (!first || !under?.agrees || under.room !== parent.room || placeKey(under.place) !== placeKey(parent.place)) return { seq: yield* post(seq, false) };

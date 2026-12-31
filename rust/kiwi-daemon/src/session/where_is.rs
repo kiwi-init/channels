@@ -1,10 +1,13 @@
 use super::send::SendError;
 use super::state::Session;
 use kiwi_core::ChannelState;
-use kiwi_core::room_rules::root_of;
+use kiwi_core::room_rules::{Shut, root_of, shut_to};
 use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::places::{
-    MAIN, own_place, place_of_message, place_parent, room_of_new, spec_room_of,
+    MAIN, NewRoom, Whereabouts as SavedPlace, own_place, place_of_message, place_parent,
+    room_of_new, spec_room_of, unpack_places,
 };
 use kiwi_core::state::rooms::{find_room, wire_room};
 use kiwi_core::state::types::Place;
@@ -48,6 +51,7 @@ fn spec_room(state: &ChannelState, ask: i64) -> Option<&String> {
 
 fn found(
     state: &ChannelState,
+    look: &AskLookup,
     seq: i64,
     start: i64,
     asked: Option<&String>,
@@ -55,8 +59,8 @@ fn found(
     top: Place,
 ) -> Whereabouts {
     let place = real(state, top);
-    let at = state.place_of.get(&seq);
-    let at_room = state.room_of.get(&seq);
+    let at = look.place_at(seq);
+    let at_room = look.room_at(seq);
     let same_place = at.is_none_or(|at| real(state, at.clone()) == place);
     let same_room = match (at_room, &room) {
         (Some(kept), Some(room)) => wired(state, kept) == wired(state, room),
@@ -83,22 +87,16 @@ fn found(
         lands,
         place,
         start,
-        kept: at.is_some(),
+        kept: look.place_of.contains_key(&seq),
         agrees: same_place && same_room,
     }
 }
 
-fn strays_to(
-    state: &ChannelState,
-    me: &str,
-    sending: &SendOptions,
-    place: &Place,
-    room: Option<&str>,
-) -> Option<String> {
+fn unsent(me: &str, sending: &SendOptions) -> Message {
     let mut next = serde_json::json!({
         "v": 1, "id": "", "from": me, "kind": "msg", "body": "", "ts": 0, "sigOk": true, "seq": i64::MAX
     });
-    let fields = next.as_object_mut()?;
+    let fields = next.as_object_mut().expect("an object");
     fields.extend(
         [
             ("re", sending.re.as_ref().map(|re| serde_json::json!(re))),
@@ -110,25 +108,61 @@ fn strays_to(
         .into_iter()
         .filter_map(|(k, v)| Some((k.to_owned(), v?))),
     );
-    let next: Message = serde_json::from_value(next).expect("an unsent message");
+    serde_json::from_value(next).expect("an unsent message")
+}
+
+fn room_got(state: &ChannelState, look: &AskLookup, next: &Message) -> NewRoom {
+    room_of_new(
+        |p| look.place_at(p).cloned(),
+        |p| look.room_at(p).cloned(),
+        &state.rooms,
+        &state.tasks,
+        &state.specs,
+        next,
+    )
+}
+
+pub fn open_to(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    sending: &SendOptions,
+) -> Result<(), SendError> {
+    let said = room_got(state, look, &unsent(me, sending)).said;
+    let Some(shut) = shut_to(&state.rooms, &said, me, &state.members) else {
+        return Ok(());
+    };
+    let name = find_room(state, &said).map_or(said.as_str(), |r| r.name.as_str());
+    Err(rejected(match shut {
+        Shut::Unknown => format!("there is no room #{name} here: nothing was sent"),
+        Shut::Members => format!(
+            "only the members of #{name} can write there, and you aren't one of them: nothing was sent"
+        ),
+        Shut::Own => {
+            format!("#{name} is a person's own room, and it carries no messages: nothing was sent")
+        }
+    }))
+}
+
+fn strays_to(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    sending: &SendOptions,
+    place: &Place,
+    room: Option<&str>,
+) -> Option<String> {
+    let next = unsent(me, sending);
     let lands = real(
         state,
         place_of_message(
-            |p| state.place_of.get(&p).cloned(),
+            |p| look.place_at(p).cloned(),
             &state.tasks,
             &state.members,
             &next,
         ),
     );
-    let gets = room_of_new(
-        |p| state.place_of.get(&p).cloned(),
-        |p| state.room_of.get(&p).cloned(),
-        &state.rooms,
-        &state.tasks,
-        &state.specs,
-        &next,
-    )
-    .room;
+    let gets = room_got(state, look, &next).room;
     let same_room = room.is_none_or(|room| match lands {
         Place::Main => gets == room,
         _ => wired(state, &gets) == wired(state, room),
@@ -140,12 +174,13 @@ impl Whereabouts {
     pub fn stays_there(
         &self,
         state: &ChannelState,
+        look: &AskLookup,
         me: &str,
         sending: &SendOptions,
         named: Option<&str>,
     ) -> Result<(), SendError> {
         let room = self.room.as_deref().or(named);
-        let Some(stray) = strays_to(state, me, sending, &self.place, room) else {
+        let Some(stray) = strays_to(state, look, me, sending, &self.place, room) else {
             return Ok(());
         };
         let name = |id: &str| {
@@ -215,27 +250,42 @@ impl Whereabouts {
 }
 
 impl Session {
+    pub fn saved_places(&self) -> OMap<i64, SavedPlace> {
+        let saved = self.base.as_ref().and_then(|b| b.older_places.as_ref());
+        saved.map(unpack_places).unwrap_or_default()
+    }
+
     pub async fn where_is(
         &mut self,
         seq: i64,
         messages: &[Message],
         state: &ChannelState,
+        look: &AskLookup<'_>,
     ) -> Result<Whereabouts, SendError> {
         let mut up = seq;
         let mut asked = None;
         for _ in 0..THREAD_STEPS {
             asked = asked.or_else(|| spec_room(state, up));
-            let place = state.place_of.get(&up);
-            let root = state.thread_of.get(&up).copied();
-            if let (Some(place), Some(root)) = (place, root)
-                && state.thread_of.get(&root) == Some(&root)
+            let place = look.place_at(up);
+            let root = look.top_of(up);
+            if let Some(place) = place
+                && look.holds(root)
+                && look.top_of(root) == root
             {
-                let room = state.room_of.get(&up).or_else(|| state.room_of.get(&root));
+                let room = look.room_at(up).or_else(|| look.room_at(root));
                 if room.is_some() || *place != Place::Main {
-                    return Ok(found(state, seq, root, asked, room.cloned(), place.clone()));
+                    return Ok(found(
+                        state,
+                        look,
+                        seq,
+                        root,
+                        asked,
+                        room.cloned(),
+                        place.clone(),
+                    ));
                 }
             }
-            if let Some(root) = root.filter(|r| *r < up) {
+            if root < up {
                 up = root;
                 continue;
             }
@@ -247,17 +297,24 @@ impl Session {
             }
             if let Some(room) = m.room.as_ref().filter(|r| *r != GENERAL_ROOM) {
                 let place = place.cloned().unwrap_or(MAIN);
-                return Ok(found(state, seq, up, asked, Some(room.clone()), place));
+                return Ok(found(
+                    state,
+                    look,
+                    seq,
+                    up,
+                    asked,
+                    Some(room.clone()),
+                    place,
+                ));
             }
             let Some(parent) = place_parent(&m) else {
-                let room = state
-                    .room_of
-                    .get(&up)
+                let room = look
+                    .room_at(up)
                     .cloned()
                     .or_else(|| (m.kind != "event").then(|| GENERAL_ROOM.to_owned()));
                 let own = || own_place(&state.tasks, &state.members, &m);
                 let place = place.cloned().unwrap_or_else(own);
-                return Ok(found(state, seq, up, asked, room, place));
+                return Ok(found(state, look, seq, up, asked, room, place));
             };
             up = parent;
         }
@@ -271,10 +328,11 @@ impl Session {
         re: &[i64],
         messages: &[Message],
         state: &ChannelState,
+        look: &AskLookup<'_>,
     ) -> Result<Option<(Whereabouts, Vec<i64>)>, SendError> {
         let mut all = Vec::with_capacity(re.len());
         for seq in re {
-            all.push(self.where_is(*seq, messages, state).await?);
+            all.push(self.where_is(*seq, messages, state, look).await?);
         }
         let Some(first) = all.first() else {
             return Ok(None);

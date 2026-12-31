@@ -30,7 +30,7 @@ const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
   }
 }
 
-export interface DmFrom extends Pick<Run, "ch" | "me" | "messages" | "roster" | "send" | "state"> {
+export interface DmFrom extends Pick<Run, "ch" | "me" | "messages" | "roster" | "savedPlaces" | "send" | "state"> {
   settled: boolean
   dmOnce: ReturnType<typeof dmsOnce>
 }
@@ -54,7 +54,10 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
   const saved = isTaken ? undefined : row.dmRoom
   const re = opts.replyTo ?? opts.inThread
   const stays = async () => {
-    if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn(from, re, where)
+    if (re === undefined && plain.room === undefined && plain.re === undefined) return
+    const { opensTo, staysIn } = await import("~/live/where-is")
+    if (re !== undefined && re > 0) await staysIn(from, re, where, other === null ? plain : undefined)
+    else if (other === null) opensTo(from, plain)
   }
   await (saved === undefined ? stays() : toRoom(from, saved, stays))
   const made = other === null || isToAgent || saved !== undefined ? undefined : await (await import("~/live/dm-room")).roomMadeFor(from, other, row)

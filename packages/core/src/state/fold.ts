@@ -27,8 +27,8 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
-import { rootOf, sentTo } from "../room-rules.ts";
+import { lookupIn, MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
+import { rootOf, SHUT, shutTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
@@ -489,7 +489,6 @@ export function cursor(
   const roomOf = shown<number, string>(from?.roomOf);
   let unpacked: Map<number, Whereabouts> | undefined;
   const older = (): Map<number, Whereabouts> => (unpacked ??= unpackPlaces(from?.olderPlaces));
-  const roomAt = (seq: number): string | undefined => roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
@@ -517,9 +516,8 @@ export function cursor(
   }
   for (const [id, r] of known) if (!rooms.has(id)) rooms.set(id, namedByNumber(r));
   const nameTaken = (name: string, except?: string) => [...rooms.values()].some((r) => r.id !== except && !r.members && r.spec === undefined && r.name.toLowerCase() === name.toLowerCase());
-  const talkOf = (seq: number): number | undefined => (specs.has(seq) ? seq : [...specs.values()].find((s) => s.comments?.some((c) => c.seq === seq))?.ask);
-  const placeAt = (seq: number): Place | undefined => placeOf.get(seq) ?? older().get(seq)?.place ?? (talkOf(seq) === undefined ? undefined : MAIN);
-  const topOf = (seq: number): number => threadOf.get(seq) ?? older().get(seq)?.root ?? (placeOf.has(seq) || older().has(seq) ? undefined : talkOf(seq)) ?? seq;
+  const placeOf = shown<number, Place>(from?.placeOf);
+  const { placeAt, roomAt, topOf } = lookupIn<Place>({ placeOf, roomOf, threadOf, specs }, older);
   const filed = { askHeads, threadOf: { get: topOf }, placeOf: { get: placeAt }, tasks, specs };
   const openSpecRoom = (ask: number, by: string, at: number) => {
     const spec = specs.get(ask);
@@ -528,7 +526,6 @@ export function cursor(
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
   };
-  const placeOf = shown<number, Place>(from?.placeOf);
   const lineLeft: [number, number][] = [];
   const lastEnds = (ends: [number, number][]): Map<number, number> => {
     const last = new Map<number, number>();
@@ -798,19 +795,10 @@ export function cursor(
       if (m.kind !== "event") {
         const parent = earlierParent(m);
         const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomAt } }, m);
-        if (!rooms.has(said)) {
+        const shut = shutTo({ rooms, members }, said, m.from);
+        if (shut !== null) {
           trust.set(m.seq, "refused");
-          rejected.set(m.seq, `no room ${said}`);
-          return;
-        }
-        if (!sentTo(rooms.get(said), m.from, members) && said !== GENERAL_ROOM) {
-          trust.set(m.seq, "refused");
-          rejected.set(m.seq, "only its members post in a members-only room");
-          return;
-        }
-        if (rooms.get(said)?.self) {
-          trust.set(m.seq, "refused");
-          rejected.set(m.seq, "a person's own room carries no messages");
+          rejected.set(m.seq, shut === "unknown" ? `no room ${said}` : SHUT[shut]);
           return;
         }
         if (ctx.mainLeadOnly && said === GENERAL_ROOM && !isPerson(member) && !m.esc && !m.permission && m.from !== leadNow()) {

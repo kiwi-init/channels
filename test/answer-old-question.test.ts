@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { personaOf, type Persona } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
+import { fold, rosterOf, type FoldBase } from "@kiwi/core/state.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
 import { daemonSock, stopDaemon } from "../src/daemon.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -28,7 +29,7 @@ let s: OwnerSetup;
 let start = 0;
 let task = 0;
 let phone = "";
-const old = { direct: 0, question: 0, closed: 0, waits: 0 };
+const old = { direct: 0, question: 0, closed: 0, waits: 0, ask: 0, underAsk: 0, request: 0, comment: 0, under: 0, listed: 0 };
 
 beforeAll(async () => {
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, devNoRateLimits: true });
@@ -44,6 +45,15 @@ beforeAll(async () => {
   old.direct = await s.ownerCh.send("which one do you need?", { dm: true, to: ["worker"] });
   old.question = await s.ownerCh.send("ready?", { kind: "ask", dm: true, to: ["worker"] });
   old.closed = await s.ownerCh.send("closed", { kind: "event", ev: { op: "ask.close", ask: old.question } });
+  old.ask = await s.ownerCh.send("tidy the board, please");
+  await s.ownerCh.send("a task", { kind: "event", re: [old.ask], ev: { op: "task.add", title: "tidy the board" } });
+  old.underAsk = await worker.ch.send("on it", { re: [old.ask] });
+  old.request = await s.ownerCh.send("a list, please");
+  const v = await s.ownerCh.send("", { kind: "event", ev: { op: "spec.set", ask: old.request, text: "# A list\n\n## Done when\n- [ ] it is there" } });
+  await s.ownerCh.send("", { kind: "event", ev: { op: "spec.approve", ask: old.request, v } });
+  old.comment = await s.ownerCh.send("flat ones only", { re: [old.request] });
+  old.under = await s.ownerCh.send("and round ones?", { re: [old.comment] });
+  for (let i = 0; i < 100; i++) old.listed = await s.ownerCh.send(`more ${i}`, { re: [old.request] });
   for (let i = 0; i < FILLERS; i += AT_ONCE) await Promise.all(Array.from({ length: AT_ONCE }, (_, k) => s.ownerCh.send(`line ${i + k}`)));
   start = await s.ownerCh.send("now");
   saveConfig({ channels: { test: { ...worker.ch.access, relay, code: s.code, as: "worker" } } });
@@ -96,4 +106,48 @@ test("an answer to a recent event goes to the room named too", async () => {
   const waits = await s.ownerCh.send("it waits again", { kind: "event", ev: { op: "task.wait", task, reason: "a lock" } });
   expect((await kiwi("send", "the lock is drawn", "--re", String(waits), "--to", "#design")).code).toBe(0);
   expect(await sent("the lock is drawn")).toMatchObject({ room: "design", re: [waits] });
+});
+
+type Landed = [unknown, string | undefined, string | undefined];
+
+async function landed(words: string): Promise<Landed[]> {
+  const { messages } = await s.ownerCh.history(0);
+  const { seq } = messages.findLast((m) => m.body.includes(words))!;
+  const roster = rosterOf(await s.ownerCh.members());
+  const kept: { base?: FoldBase } = {};
+  const early = messages.filter((m) => m.seq <= start);
+  fold(early, roster, Date.now(), null, null, null, (base) => void (kept.base = base));
+  const packed = fold(messages.slice(early.length), roster, Date.now(), null, null, kept.base);
+  expect(packed.placeOf.has(old.request)).toBe(false);
+  return [fold(messages, roster, Date.now()), packed].map((state) => [state.placeOf.get(seq), state.roomOf.get(seq), state.rejected.get(seq)]);
+}
+
+test("an answer to an old request of a spec or a comment on it, listed or not, lands in the spec's room", async () => {
+  const there: Landed = [{ kind: "main" }, `spec:${old.request}`, undefined];
+  for (const seq of [old.request, old.comment, old.under, old.listed]) {
+    for (const way of [
+      ["send", "--re", String(seq)],
+      ["reply", String(seq)],
+      ["ask-human", "--re", String(seq)],
+    ]) {
+      const words = `${way.join(" ")} yes`;
+      expect(await kiwi(...way, words)).toMatchObject({ code: 0 });
+      expect([words, await landed(words)]).toEqual([words, [there, there]]);
+    }
+  }
+});
+
+test("an answer that says where it went names the room of the old message", async () => {
+  expect((await kiwi("send", "--re", String(old.comment), "said")).said).toContain(` in #spec-${old.request}`);
+});
+
+test("a task is filed under an old answer to an old request, as the saved places know the request above it", async () => {
+  const { said, code } = await kiwi("task", "add", "follow up", "--ask", String(old.underAsk));
+  expect(said).toContain("added T");
+  expect(code).toBe(0);
+  const { messages } = await s.ownerCh.history(0);
+  const filed = fold(messages, rosterOf(await s.ownerCh.members()), Date.now()).tasks;
+  expect([...filed.values()].find((t) => t.title === "follow up")?.ask).toBe(old.ask);
+  const plain = await kiwi("task", "add", "nothing above it", "--ask", String(old.closed));
+  expect(plain.code).not.toBe(0);
 });

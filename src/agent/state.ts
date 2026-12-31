@@ -15,6 +15,7 @@ import { GENERAL_ROOM, ignored, olderRules, PAGE_LIMIT, type Message } from "@ki
 import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-base.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
+import { filedIn, type Filed } from "@kiwi/core/state/places.ts";
 import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
 import { linkedSeqs, startSeqs, wordSeqs } from "@kiwi/core/request.ts";
@@ -591,8 +592,12 @@ export class SessionState {
     return (yield* this.older(state, seq - 1, 1)).find((m) => m.seq === seq) ?? null;
   });
 
+  filed(state: ChannelState): Filed {
+    return filedIn(state, this.base?.olderPlaces);
+  }
+
   readonly whereIs = Effect.fn("AgentSession.whereIs")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {
-    const walk = whereabouts(state, seq);
+    const walk = whereabouts(this.filed(state), seq);
     let step = walk.next();
     while (!step.done) step = walk.next(yield* this.message(step.value, messages, state));
     if (step.value) return step.value;

@@ -108,7 +108,7 @@ export class SessionTasks extends SessionMessaging {
       const { messages, state } = yield* this.state();
       if (opts.re !== undefined) {
         if (ignored(state.trust.get(opts.re))) return yield* new Rejected(notShown(opts.re));
-        if (!state.placeOf.has(opts.re) && askOfMessage(state, opts.re) === undefined) {
+        if (!state.placeOf.has(opts.re) && askOfMessage(this.filed(state), opts.re) === undefined) {
           const old = yield* this.message(opts.re, messages, state);
           return yield* new Rejected(old && old.kind !== "event" ? tooOldToFileUnder(opts.re) : notShown(opts.re));
         }

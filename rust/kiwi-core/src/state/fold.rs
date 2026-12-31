@@ -17,7 +17,7 @@ use crate::membership::{inline_text, inline_value};
 use crate::permission::permission_answer_in;
 use crate::personality::carried_persona;
 use crate::prs::{pr_links, task_of_pr};
-use crate::room_rules::{in_room, root_of, sent_to};
+use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
@@ -1706,9 +1706,7 @@ impl Cursor {
     }
 
     fn room_at(&self, seq: i64) -> Option<&String> {
-        self.room_of
-            .get(&seq)
-            .or_else(|| self.older.get(&seq)?.known_room())
+        self.ask_lookup().room_at(seq)
     }
 
     fn place_at(&self, seq: i64) -> Option<Place> {
@@ -2003,19 +2001,8 @@ impl Cursor {
                 &self.specs,
                 m,
             );
-            if !self.rooms.contains_key(&said) {
-                self.refuse(m.seq, format!("no room {said}"));
-                return Ok(());
-            }
-            if !sent_to(self.rooms.get(&said), &m.from, &self.members) && said != GENERAL_ROOM {
-                self.refuse(
-                    m.seq,
-                    "only its members post in a members-only room".to_owned(),
-                );
-                return Ok(());
-            }
-            if self.rooms.get(&said).is_some_and(|r| r.self_) {
-                self.refuse(m.seq, "a person's own room carries no messages".to_owned());
+            if let Some(shut) = shut_to(&self.rooms, &said, &m.from, &self.members) {
+                self.refuse(m.seq, shut.why(&said));
                 return Ok(());
             }
             if self.main_lead_only
@@ -2994,6 +2981,7 @@ impl Cursor {
             ask_heads: &self.ask_heads,
             thread_of: &self.thread_of,
             place_of: &self.place_of,
+            room_of: &self.room_of,
             older: Some(&self.older),
             tasks: &self.tasks,
             specs: &self.specs,

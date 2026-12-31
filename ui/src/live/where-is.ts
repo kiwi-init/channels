@@ -2,8 +2,9 @@ import "~/i18n/en/live-later"
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
-import { placeKey, wireRoom } from "@kiwi/core/state.ts"
-import { partnerIn, straysTo, threadRoute, whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts"
+import { findRoom, placeKey, wireRoom } from "@kiwi/core/state.ts"
+import { filedIn } from "@kiwi/core/state/places.ts"
+import { partnerIn, shutOut, straysTo, threadRoute, whereabouts, type Unsent, type Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { t } from "~/i18n/i18n"
 import { roomOnly } from "~/live/answer"
 import { dmOther } from "~/live/dm"
@@ -11,7 +12,18 @@ import type { Run } from "~/live/store"
 import type { Where } from "~/model"
 import { sameWhere } from "~/nav"
 
-type Reader = Pick<Run, "ch" | "me" | "messages" | "state">
+type Reader = Pick<Run, "ch" | "me" | "messages" | "savedPlaces" | "state">
+type Sending = Pick<SendOptions, "room" | "task" | "to" | "dm" | "re">
+
+const filed = (run: Pick<Run, "savedPlaces" | "state">) => filedIn(run.state, run.savedPlaces)
+
+const unsent = (from: string, { room, task, to, dm, re }: Sending): Unsent => ({ from, room, task, to, re, ...(dm ? { dm } : {}) })
+
+export function opensTo(run: Pick<Run, "me" | "savedPlaces" | "state">, sending: Sending): void {
+  const shut = shutOut(filed(run), unsent(run.me, sending))
+  if (shut?.why === "unknown") throw new Rejected(t("live.rare.place.unknown"))
+  if (shut) throw new Rejected(t("live.rare.members.only", { room: findRoom(run.state, shut.room)?.name ?? shut.room }))
+}
 
 async function opened(run: Reader, seq: number): Promise<Wire | undefined> {
   const { rows } = await run.ch.olderRows(seq + 1, 1)
@@ -20,7 +32,7 @@ async function opened(run: Reader, seq: number): Promise<Wire | undefined> {
 }
 
 export async function whereIs(run: Reader, seq: number): Promise<Whereabouts> {
-  const walk = whereabouts(run.state, seq)
+  const walk = whereabouts(filed(run), seq)
   let step = walk.next()
   while (!step.done) {
     const up = step.value
@@ -41,7 +53,7 @@ async function beside(run: Reader, at: Whereabouts, room: string | undefined, se
   }
 }
 
-export async function answerAt(run: Reader, m: Wire, also: readonly number[] = []): Promise<Pick<SendOptions, "room" | "task" | "to" | "dm" | "re">> {
+export async function answerAt(run: Reader, m: Wire, also: readonly number[] = []): Promise<Sending> {
   const at = await whereIs(run, m.seq)
   if (!at.agrees) throw new Rejected(t("live.rare.place.unknown"))
   const route = threadRoute(run.state, run.me, at, [m.from])
@@ -55,7 +67,8 @@ export async function answerAt(run: Reader, m: Wire, also: readonly number[] = [
     room ??= other.room
   }
   const sending = { ...roomOnly(run.state, room), ...route, re }
-  if (straysTo(run.state, { from: run.me, ...sending }, { place: at.place, room }) !== undefined) throw new Rejected(t("live.rare.place.unknown"))
+  if (straysTo(filed(run), { from: run.me, ...sending }, { place: at.place, room }) !== undefined) throw new Rejected(t("live.rare.place.unknown"))
+  opensTo(run, sending)
   return sending
 }
 
@@ -73,13 +86,14 @@ export async function placeOf(run: Reader, seq: number): Promise<Where> {
   return other === undefined ? { kind: "room", room: room ?? GENERAL_ROOM } : { kind: "dm", with: other }
 }
 
-export async function staysIn(run: Reader, seq: number, where: Where): Promise<void> {
+export async function staysIn(run: Reader, seq: number, where: Where, sending: Sending = {}): Promise<void> {
   const { place, room, agrees } = await whereIs(run, seq)
   const specOf = (at: Where) => (at.kind === "room" ? wireRoom(run.state, at.room).spec : undefined)
-  if (agrees && place.kind === "main" && room === undefined && where.kind === "room" && specOf(where) === undefined) return
+  if (agrees && place.kind === "main" && room === undefined && where.kind === "room" && specOf(where) === undefined) return opensTo(run, { ...roomOnly(run.state, where.room), ...sending, re: [seq] })
   const real = await placeOf(run, seq)
   const shown: Where = where.kind === "task" && !run.state.tasks.has(where.task) ? { kind: "room", room: GENERAL_ROOM } : where
   const inMainChat = shown.kind === "room" && shown.room === GENERAL_ROOM && specOf(real) !== undefined
-  const strays = specOf(real) !== undefined && straysTo(run.state, { from: run.me, re: [seq] }, { place, room }) !== undefined
+  const strays = (specOf(real) !== undefined || Object.keys(sending).length > 0) && straysTo(filed(run), unsent(run.me, { ...sending, re: [seq] }), { place, room }) !== undefined
   if (strays || (!inMainChat && !sameWhere(real, shown))) throw new Rejected(t("live.rare.place.unknown"))
+  opensTo(run, { ...roomOnly(run.state, room), re: [seq] })
 }

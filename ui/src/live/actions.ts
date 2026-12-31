@@ -146,6 +146,10 @@ export function makeActions(): Actions {
       return true
     },
     holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts),
+    landsAt: async (code, where, re, held) => {
+      const run = need(code)
+      return run.landsAt ? run.landsAt(where, re, held) : re
+    },
     answersIn: async (code, where, seq) => (await tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).staysIn(need(code), seq, where).then(() => true))) ?? false,
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {

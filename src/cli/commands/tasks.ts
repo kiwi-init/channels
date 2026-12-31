@@ -93,9 +93,9 @@ export const taskCommands: Record<string, Command> = {
           const re = opt.re === undefined ? undefined : Number(opt.re.replace(/^#/, "")) || (yield* die("--ask takes a message number: --ask 18"));
           const from = opt.from === undefined ? undefined : (parseTaskId(opt.from) ?? (yield* die("--from takes a task: --from T72")));
           const now = (yield* s.state()).state;
-          const unfiled = askRefusal(now, s.me, { re, from, issue: opt.issue !== undefined }, ANCHORS);
+          const unfiled = askRefusal(now, s.me, { re, from, issue: opt.issue !== undefined }, ANCHORS, s.filed(now));
           if (unfiled) return yield* die(unfiled);
-          const unspecced = taskSpecRefusal(now, { re, from });
+          const unspecced = taskSpecRefusal(now, { re, from }, s.filed(now));
           if (unspecced) return yield* die(unspecced);
           if (opt.start && opt.owner !== undefined && opt.owner.trim() !== s.me) return yield* die("--start takes the task yourself: leave out --owner");
           const started = (id: number) => (opt.start ? s.taskClaim(id).pipe(Effect.map((st) => `, ${taskStateWord(st.tasks.get(id)!)} @${s.me}`)) : Effect.succeed(""));

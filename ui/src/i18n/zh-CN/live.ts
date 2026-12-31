@@ -275,6 +275,7 @@ export default {
   "live.rare.accepted": "已接受",
   "live.rare.sent.back": "已退回：有空闲的智能体时重新开始",
   "live.rare.dropped": "已放弃",
+  "live.rare.members.only": "只有 #{room} 的成员才能在那里发言，因此没有发送任何内容",
   "live.rare.place.unknown": "无法确定该消息所在的位置，因此没有发送任何内容",
   "live.rare.message.not.loaded": "该消息尚未加载",
   "live.rare.step.gone": "该步骤已不存在",

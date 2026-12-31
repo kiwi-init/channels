@@ -28,7 +28,8 @@ const general: Where = { kind: "room", room: "general" }
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" }]
 const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
 const answered = { v: 1, id: "m7", seq: 7, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "msg", body: "the plan" } as Wire
-const state = fold([answered], roster, NOW)
+const ops = { v: 1, id: "ops", seq: 1, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "event", body: "", ev: { op: "room.create", id: "ops", name: "ops" } } as Wire
+const state = fold([ops, answered], roster, NOW)
 const me = ownerOf("room", "pk-jow")
 const ROWS = "kiwi:unsent:notes"
 const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)

@@ -2,12 +2,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:te
 
 import type { SendOptions } from "@kiwi/core/client.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
-import { fold, type Roster } from "@kiwi/core/state.ts"
+import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts"
 import { t } from "~/i18n/i18n"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { openedRun, publish, type Run } from "~/live/store"
-import { answerAt, placeOf, staysIn } from "~/live/where-is"
+import { answerAt, opensTo, placeOf, staysIn, whereIs } from "~/live/where-is"
 import type { Channel } from "~/model"
 
 const roster: Roster = [
@@ -298,19 +298,92 @@ test("a message in one spec's room can't be answered from another spec's room", 
   expect(await answerAt(run, event, [20])).toEqual({ re: [21] })
 })
 
-test("the old request of a spec takes no answer once its place is gone", async () => {
+test("an answer to an old message lands where the app says, read from the saved places", async () => {
+  const first = [
+    ...base,
+    wire(3, "jow", { body: "a list, please" }),
+    wire(4, "lead", { kind: "event", ev: { op: "spec.set", ask: 3, text: "# A list\n\n## Done when\n- [ ] it is there" } }),
+    wire(5, "jow", { kind: "event", ev: { op: "spec.approve", ask: 3, v: 4 } }),
+    wire(6, "lead", { re: [3] }),
+    wire(7, "lead", { room: "design" }),
+    wire(8, "wren", { re: [7] }),
+    wire(9, "wren", { task: 2 }),
+    wire(10, "lead", { dm: true, to: ["jow"] }),
+    wire(11, "wren", { body: "for all" }),
+    ...Array.from({ length: 5_100 }, (_, i) => wire(20 + i, "lead", {})),
+  ]
+  const kept: { base?: FoldBase } = {}
+  fold(first, roster, 0, null, null, null, (b) => void (kept.base = b))
+  const after = (more: readonly Wire[]) => fold([wire(6_000, "lead", {}), ...more], roster, 0, null, null, kept.base)
+  open([], [], first, [])
+  const run: Run = { ...openedRun("c")!, state: after([]), savedPlaces: kept.base!.olderPlaces, messages: [] }
+  expect(run.state.placeOf.has(11)).toBe(false)
+  const wheres = new Map([
+    [3, { kind: "room", room: "spec:3" }],
+    [6, { kind: "room", room: "spec:3" }],
+    [7, { kind: "room", room: "design" }],
+    [8, { kind: "room", room: "design" }],
+    [9, { kind: "task", task: 2 }],
+    [10, { kind: "dm", with: "lead" }],
+    [11, { kind: "room", room: "general" }],
+  ] as const)
+  for (const [seq, where] of wheres) {
+    const at = await whereIs(run, seq)
+    await staysIn(run, seq, where)
+    const answer = wire(
+      6_001,
+      "jow",
+      (await answerAt(
+        run,
+        first.find((m) => m.seq === seq)!
+      )) as Partial<Wire>
+    )
+    const { placeOf: places, roomOf: rooms, rejected } = after([answer])
+    expect([seq, rejected.get(6_001), places.get(6_001), rooms.get(6_001) ?? "general"]).toEqual([seq, undefined, at.place, at.room ?? "general"])
+  }
+}, 60_000)
+
+test("nothing goes to a members-only room you aren't in, as an answer or a new line, and the app names the room", async () => {
+  const inside = wire(20, "lead", { room: "r1" })
+  open([
+    wire(19, "jow", {
+      kind: "event",
+      ev: {
+        op: "room.create",
+        id: "r1",
+        name: "quiet-corner",
+        members: [
+          { name: "jow", pk: "pk-jow" },
+          { name: "lead", pk: "pk-lead" },
+        ],
+      },
+    }),
+    inside,
+  ])
+  const run = { ...openedRun("c")!, me: "wren" }
+  expect(run.state.rooms.get("r1")?.members).toHaveLength(2)
+  const words = t("live.rare.members.only", { room: "quiet-corner" })
+  await expect(answerAt(run, inside)).rejects.toThrow(words)
+  await expect(staysIn(run, 20, { kind: "room", room: "r1" })).rejects.toThrow(words)
+  expect(() => opensTo(run, { room: "r1" })).toThrow(words)
+  expect(() => opensTo(run, { room: "design" })).not.toThrow()
+  expect(() => opensTo(run, { room: "gone" })).toThrow(t("live.rare.place.unknown"))
+  expect(() => opensTo({ ...run, me: "jow" }, { room: "r1" })).not.toThrow()
+})
+
+test("the old request of a spec is answered in the spec's room once its place is gone", async () => {
   const specs = [
     wire(3, "jow", { body: "a list, please" }),
     wire(4, "lead", { kind: "event", ev: { op: "spec.set", ask: 3, text: "# A list\n\n## Done when\n- [ ] it is there" } }),
     wire(5, "jow", { kind: "event", ev: { op: "spec.approve", ask: 3, v: 4 } }),
   ]
   open(specs)
-  const run = openedRun("c")!
+  const run = { ...openedRun("c")!, me: "wren" }
   expect(await answerAt(run, specs[0]!)).toEqual({ re: [3] })
   const gone = { ...run, state: { ...run.state, placeOf: new Map(), roomOf: new Map(), threadOf: new Map() } }
-  const words = t("live.rare.place.unknown")
-  await expect(answerAt(gone, specs[0]!)).rejects.toThrow(words)
-  await expect(staysIn(gone, 3, { kind: "room", room: "general" })).rejects.toThrow(words)
+  expect(await answerAt(gone, specs[0]!)).toEqual({ re: [3] })
+  await staysIn(gone, 3, { kind: "room", room: "general" })
+  await staysIn(gone, 3, { kind: "room", room: "spec:3" })
 })
 
 test("a comment the spec no longer lists takes no answer once its place is gone", async () => {

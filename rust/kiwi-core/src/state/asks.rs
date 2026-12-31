@@ -50,6 +50,7 @@ pub struct AskLookup<'a> {
     pub ask_heads: &'a OMap<i64, AskHead>,
     pub thread_of: &'a OMap<i64, i64>,
     pub place_of: &'a OMap<i64, Place>,
+    pub room_of: &'a OMap<i64, String>,
     pub older: Option<&'a OMap<i64, Whereabouts>>,
     pub tasks: &'a OMap<i64, Task>,
     pub specs: &'a OMap<i64, Spec>,
@@ -58,11 +59,20 @@ pub struct AskLookup<'a> {
 impl<'a> AskLookup<'a> {
     /// The lookup over a whole channel state.
     pub fn of(state: &'a ChannelState) -> Self {
+        Self::with(state, None)
+    }
+
+    pub fn over(state: &'a ChannelState, older: &'a OMap<i64, Whereabouts>) -> Self {
+        Self::with(state, Some(older))
+    }
+
+    fn with(state: &'a ChannelState, older: Option<&'a OMap<i64, Whereabouts>>) -> Self {
         AskLookup {
             ask_heads: &state.ask_heads,
             thread_of: &state.thread_of,
             place_of: &state.place_of,
-            older: None,
+            room_of: &state.room_of,
+            older,
             tasks: &state.tasks,
             specs: &state.specs,
         }
@@ -79,6 +89,16 @@ impl<'a> AskLookup<'a> {
             return seq;
         }
         talk_of(self.specs, seq).unwrap_or(seq)
+    }
+
+    pub fn holds(&self, seq: i64) -> bool {
+        self.place_of.contains_key(&seq) || self.older.is_some_and(|o| o.contains_key(&seq))
+    }
+
+    pub fn room_at(&self, seq: i64) -> Option<&'a String> {
+        self.room_of
+            .get(&seq)
+            .or_else(|| self.older?.get(&seq)?.known_room())
     }
 
     pub fn place_at(&self, seq: i64) -> Option<&'a Place> {
@@ -162,7 +182,13 @@ pub struct Anchors {
     pub issue: bool,
 }
 
-pub fn ask_refusal(state: &ChannelState, me: &str, anchors: Anchors, fix: &str) -> Option<String> {
+pub fn ask_refusal(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    anchors: Anchors,
+    fix: &str,
+) -> Option<String> {
     let member = state.members.get(me);
     if member.is_some_and(is_person) || anchors.from.is_some() || anchors.issue {
         return None;
@@ -170,7 +196,7 @@ pub fn ask_refusal(state: &ChannelState, me: &str, anchors: Anchors, fix: &str) 
     let Some(re) = anchors.re else {
         return Some(format!("a task is filed under the ask it serves: {fix}"));
     };
-    if !state.place_of.contains_key(&re) || ask_of_message(&AskLookup::of(state), re).is_some() {
+    if !state.place_of.contains_key(&re) || ask_of_message(look, re).is_some() {
         return None;
     }
     Some(format!(

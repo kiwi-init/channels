@@ -75,7 +75,7 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
-import { Landing, sendReply, type LiveView } from "~/live/landing"
+import { landedAt, Landing, sendReply, type LiveView } from "~/live/landing"
 import { aimed, localSeq, reachableHere, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
 import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
@@ -191,6 +191,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     refreshRequests,
     refreshRoster,
     foldFrom,
+    savedPlaces,
     marks,
     pkOf,
     github,
@@ -464,8 +465,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
 
   const dmFrom = useMemo(
-    (): DmFrom => ({ ch, me, messages, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }),
-    [ch, me, messages, send, state, roster, ready, rosterIn, caughtUp, dmOnce]
+    (): DmFrom => ({ ch, me, messages, send, state, savedPlaces, roster, settled: ready && rosterIn && caughtUp, dmOnce }),
+    [ch, me, messages, send, state, savedPlaces, roster, ready, rosterIn, caughtUp, dmOnce]
   )
   const [landing] = useState(() => new Landing())
   useEffect(() => landing.saw({ messages, turns: line.turns, lead: leadSeat?.name, from: dmFrom }), [landing, messages, line.turns, leadSeat?.name, dmFrom])
@@ -589,6 +590,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     },
     [setPending, comesBack, owner, messages, line, leadSeat?.name, state, me]
   )
+  const landsAt = useCallback((where: Where, re: number, held: string | undefined) => landedAt(landing, owner, where, re, held), [landing, owner])
   const [pace] = useState(() => new Pace())
   const goAgain = useCallback(
     async (key: number, byItself: boolean): Promise<number> => {
@@ -673,12 +675,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       synced,
       ch,
       state,
+      savedPlaces,
       messages,
       roster,
       requests,
       send,
       post,
       hold: holdLine,
+      landsAt,
       retry,
       discard,
       takeBack,
@@ -688,7 +692,31 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       older,
       keepDocLines,
     }),
-    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, holdLine, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    [
+      code,
+      roomId,
+      me,
+      isOwner,
+      synced,
+      ch,
+      state,
+      savedPlaces,
+      messages,
+      roster,
+      requests,
+      send,
+      post,
+      holdLine,
+      landsAt,
+      retry,
+      discard,
+      takeBack,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    ]
   )
 
   useLayoutEffect(() => staying(code), [code])

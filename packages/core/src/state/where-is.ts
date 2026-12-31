@@ -1,7 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { GENERAL_ROOM, ignored, type Message } from "../protocol.ts";
-import { rootOf } from "../room-rules.ts";
-import { MAIN, ownPlace, placeKey, placeOfMessage, placeParent, roomOfNew, specRoomOf } from "./places.ts";
+import { rootOf, shutTo, type Shut } from "../room-rules.ts";
+import { MAIN, ownPlace, placeKey, placeOfMessage, placeParent, roomOfNew, specRoomOf, type Filed } from "./places.ts";
 import { wireRoom } from "./rooms.ts";
 import type { ChannelState, Place } from "./types.ts";
 
@@ -16,7 +16,7 @@ export interface Whereabouts {
   agrees: boolean;
 }
 
-type Known = Pick<ChannelState, "placeOf" | "roomOf" | "threadOf" | "tasks" | "members" | "trust" | "specs" | "rooms">;
+type Known = Omit<Filed, "askHeads">;
 
 const realPlace = (state: Pick<ChannelState, "tasks">, place: Frozen<Place>): Frozen<Place> => (place.kind === "task" && !state.tasks.has(place.task) ? MAIN : place);
 
@@ -24,8 +24,16 @@ const wired = (state: Pick<ChannelState, "rooms">, room: string): string => wire
 
 export type Unsent = Pick<Message, "from"> & Partial<Pick<Message, "re" | "room" | "task" | "to" | "dm">>;
 
+const unsent = (m: Unsent) => ({ ...m, kind: "msg" as const, seq: Number.MAX_SAFE_INTEGER });
+
+export function shutOut(state: Known, m: Unsent): { room: string; why: Shut } | undefined {
+  const { said } = roomOfNew(state, unsent(m));
+  const why = shutTo(state, said, m.from);
+  return why === null ? undefined : { room: said, why };
+}
+
 export function straysTo(state: Known, m: Unsent, at: Pick<Whereabouts, "place" | "room">): string | undefined {
-  const next = { ...m, kind: "msg" as const, seq: Number.MAX_SAFE_INTEGER };
+  const next = unsent(m);
   const place = realPlace(state, placeOfMessage(state, next));
   const { room } = roomOfNew(state, next);
   const samePlace = placeKey(place) === placeKey(at.place);
@@ -47,14 +55,14 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
     const ofSpec = (said ?? GENERAL_ROOM) === GENERAL_ROOM ? specRoomOf({ tasks: state.tasks, specs: state.specs, placeOf: new Map([[seq, place]]) }, seq, undefined) : undefined;
     const above = atRoom === undefined && place.kind === "main" && (said ?? GENERAL_ROOM) === GENERAL_ROOM ? (asked ?? state.specs.get(start)?.room) : undefined;
     const lands = ofSpec ?? above ?? said;
-    return { room: said === undefined ? undefined : lands, lands, place, start, kept: at !== undefined, agrees: samePlace && sameRoom };
+    return { room: said === undefined ? undefined : lands, lands, place, start, kept: state.isRecent(seq), agrees: samePlace && sameRoom };
   };
   let up = seq;
   for (let step = 0; step < THREAD_STEPS; step++) {
     asked ??= state.specs.get(up)?.room;
     const place = state.placeOf.get(up);
     const root = state.threadOf.get(up);
-    if (place && root !== undefined && state.threadOf.get(root) === root) {
+    if (place && root !== undefined && state.holds(root) && state.threadOf.get(root) === root) {
       const room = state.roomOf.get(up) ?? state.roomOf.get(root);
       if (room !== undefined || place.kind !== "main") return found(root, room, place);
     }

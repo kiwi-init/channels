@@ -274,9 +274,9 @@ describe("an answer reaches the room of a spec, or isn't sent", () => {
     await refused(plover.send("alone", { re: [event], room }), `would land in #general, not in #spec-${ask}`);
   });
 
-  test("once the request's place is gone, nothing goes out, by send, reply or ask-human, and no file is uploaded", async () => {
+  test("once the request's place is gone, answers to it and to a listed comment still land in its room, and a line for general's doc is refused", async () => {
     const teal = await seat("teal");
-    const { ask } = await approved();
+    const { ask, room } = await approved();
     const comment = await s.ownerCh.send("flat ones only", { re: [ask] });
     const last = await s.ownerCh.send("something else");
     await savedAt(teal, last, last);
@@ -285,13 +285,15 @@ describe("an answer reaches the room of a spec, or isn't sent", () => {
     teal.ch.fx.putFile = (...given) => (uploads++, put.apply(teal.ch.fx, given));
     const attach = [{ name: "a.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) }];
     for (const seq of [ask, comment]) {
-      const words = `an answer to #${seq} would land in #general, not in #spec-${ask}`;
-      await refused(teal.send("ok", { re: [seq], attach }), words);
-      await refused(teal.replyPlaced(seq, "ok", "msg", undefined, { attach }, true), words);
-      await refused(teal.sendToDoc("ok", { key: "main", th: "th" }, { re: [seq], attach }), words);
-      await refused(teal.escalate("ok?", seq), words);
+      await refused(teal.sendToDoc("ok", { key: "main", th: "th" }, { re: [seq], attach }), "in another conversation than this shared doc");
+      expect(uploads).toBe(0);
+      const answers = [teal.send("ok", { re: [seq] }), Effect.map(teal.replyPlaced(seq, "ok", "msg", undefined, {}, true), (p) => p.seq), Effect.map(teal.escalate("ok?", seq), (p) => p.seq)];
+      for (const answer of answers) {
+        const sent = await run(answer);
+        expect((await run(teal.state())).state.roomOf.get(sent)).toBe(room);
+        expect(await landed()).toEqual({ re: [seq], room });
+      }
     }
-    expect(uploads).toBe(0);
   });
 
   test("a comment the spec no longer lists takes no answer either, once its place is gone", async () => {

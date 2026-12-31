@@ -384,6 +384,26 @@ describe("a reply to a message that isn't in the channel yet, while the orchestr
     expect(drafts.get(composerKey("kiwi", general))).toBe("thanks")
   })
 
+  test("with a file in a shared doc, is told where its target landed before the file goes up", async () => {
+    const { ch, id, reply } = await answered()
+    const asked = () => openedRun("kiwi")!.landsAt!(general, reply, undefined).catch((e: Error) => e.message)
+    const [here, there] = [asked(), asked()]
+    await ch.lands(wire(`${id}-r`, 5, "atlas", "Shipped."))
+    await ch.pass(1_000)
+    expect(await Promise.all([here, there])).toEqual([5, 5])
+  })
+
+  test("with a file in a shared doc, stops when its target landed in another conversation, and goes without a target that never lands", async () => {
+    const { ch, id, reply } = await answered()
+    const never = openedRun("kiwi")!.landsAt!(general, reply, undefined)
+    await ch.pass(70_000)
+    expect(await never).toBeUndefined()
+    const elsewhere = openedRun("kiwi")!.landsAt!(general, reply, undefined).catch((e: Error) => e.message)
+    await ch.lands({ ...wire(`${id}-r`, 5, "atlas", "Shipped."), room: "design" })
+    await ch.pass(1_000)
+    expect(await elsewhere).toBe("Channels can't tell where that message is, so nothing was sent")
+  })
+
   test("says what it waits for after five seconds", async () => {
     const { ch, id, reply } = await answered()
     const waits = () => ch.messages().find((m) => wordsRaw(m.text) === "thanks")?.awaits

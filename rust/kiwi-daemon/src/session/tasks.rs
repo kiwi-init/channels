@@ -461,7 +461,8 @@ impl Session {
         let view = self.state(store, crate::store::now_ms()).await?;
         let (messages, state) = (view.messages, view.state);
         if let Some(re) = opts.re {
-            let lookup = kiwi_core::state::asks::AskLookup::of(&state);
+            let older = self.saved_places();
+            let lookup = kiwi_core::state::asks::AskLookup::over(&state, &older);
             let placed = state.place_of.contains_key(&re)
                 || kiwi_core::state::asks::ask_of_message(&lookup, re).is_some();
             if ignored(state.trust.get(&re).copied()) {

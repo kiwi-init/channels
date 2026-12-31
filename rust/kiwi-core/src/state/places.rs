@@ -8,6 +8,7 @@ use crate::js;
 use crate::js::digits_number as js_number;
 use crate::room_rules::root_of;
 use crate::serde_util::OMap;
+use crate::state::asks::AskLookup;
 use crate::state::authors::{Authors, pack_authors, unpack_authors};
 use crate::state::specs::talk_of;
 use crate::state::tasks::task_id;
@@ -592,10 +593,10 @@ pub fn went_to(c: &ThreadChoice) -> String {
     String::new()
 }
 
-fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
-    Some(match state.place_of.get(&seq)? {
+fn place_name(state: &ChannelState, look: &AskLookup, me: &str, seq: i64) -> Option<String> {
+    Some(match look.place_at(seq)? {
         Place::Task { task } => format!("in {}'s thread", task_id(*task)),
-        Place::Main => match state.room_of.get(&seq).filter(|r| *r != GENERAL_ROOM) {
+        Place::Main => match look.room_at(seq).filter(|r| *r != GENERAL_ROOM) {
             None => "in the main conversation".to_owned(),
             Some(room) => format!(
                 "in #{}",
@@ -619,8 +620,8 @@ fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
     })
 }
 
-pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
-    match place_name(state, me, seq) {
+pub fn replied_at(state: &ChannelState, look: &AskLookup, me: &str, seq: i64) -> String {
+    match place_name(state, look, me, seq) {
         Some(place) => format!(" {place}"),
         None => format!(" under #{seq}"),
     }
@@ -635,7 +636,13 @@ pub struct Outgoing<'a> {
     pub dm: bool,
 }
 
-pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> Option<String> {
+pub fn not_direct(
+    state: &ChannelState,
+    look: &AskLookup,
+    me: &str,
+    name: &str,
+    m: &Outgoing,
+) -> Option<String> {
     if name == me || !state.members.get(name).is_some_and(|x| x.active) {
         return Some("a direct message goes to exactly one other member: --to @name".to_owned());
     }
@@ -650,9 +657,9 @@ pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> O
     let thread = dm_place(&mine, &theirs);
     let elsewhere =
         m.re.iter()
-            .find(|seq| !for_them || state.place_of.get(*seq) != Some(&thread));
+            .find(|seq| !for_them || look.place_at(**seq) != Some(&thread));
     if let Some(re) = elsewhere {
-        let at = place_name(state, me, *re)
+        let at = place_name(state, look, me, *re)
             .unwrap_or_else(|| "a message whose place isn't known here".to_owned());
         return Some(format!(
             "#{re} is {at}, and an answer goes where its message is, not to your direct thread with {name}: leave out --dm to answer there, or leave out --re to write to {name} directly; nothing was sent"

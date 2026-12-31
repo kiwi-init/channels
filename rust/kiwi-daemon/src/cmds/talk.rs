@@ -18,6 +18,7 @@ use kiwi_core::query::{
 use kiwi_core::send::SendOptions;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::places::{
     Outgoing, ThreadAsk, choose_thread, not_direct, replied_at, went_to,
 };
@@ -867,6 +868,8 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
         let me = s.me().to_string();
+        let older = s.saved_places();
+        let look = AskLookup::over(&view.state, &older);
         let thread = choose_thread(
             &view.state,
             &me,
@@ -890,13 +893,13 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 task: thread.task,
                 dm: thread.dm,
             };
-            if let Some(why) = not_direct(&view.state, &me, name, &out) {
+            if let Some(why) = not_direct(&view.state, &look, &me, name, &out) {
                 return Err(fail(why));
             }
         }
         let re = opts.re.clone().unwrap_or_default();
         let parent = s
-            .where_all(&re, &view.messages, &view.state)
+            .where_all(&re, &view.messages, &view.state, &look)
             .await
             .map_err(|e| fail(e.text()))?
             .map(|(at, _)| at);
@@ -930,7 +933,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
         let went = match first_re {
-            Some(re) => replied_at(&view.state, &me, re),
+            Some(re) => replied_at(&view.state, &look, &me, re),
             None => went_to(&thread),
         };
         (thread, parent, went)

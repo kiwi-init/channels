@@ -8,12 +8,13 @@ use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
 use super::state::Session;
-use super::where_is::Whereabouts;
+use super::where_is::{Whereabouts, open_to};
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
 use kiwi_core::room_rules::{is_person, person_of, root_of};
 use kiwi_core::send::SendOptions;
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::people::answers_decisions;
 use kiwi_core::state::places::{Outgoing, not_direct};
 use kiwi_core::state::types::{Member, Place};
@@ -24,9 +25,9 @@ pub const MAX_WAKE: usize = 32;
 /// messaging.ts ANSWERING_TTL: how long a reply holds `re:N`, in milliseconds.
 pub const ANSWERING_TTL: i64 = 600_000;
 
-fn in_main_chat(state: &ChannelState, seq: i64) -> bool {
+fn in_main_chat(look: &AskLookup, seq: i64) -> bool {
     !matches!(
-        state.place_of.get(&seq),
+        look.place_at(seq),
         Some(Place::Task { .. }) | Some(Place::Dm { .. })
     )
 }
@@ -317,21 +318,16 @@ impl Session {
             .kind
             .clone()
             .unwrap_or_else(|| if opts.ev.is_some() { "event" } else { "msg" }.into());
-        if let Some(why) = kiwi_core::send::may_i(
-            &state,
-            &me,
-            &kind,
-            opts.ev.as_ref(),
-            to.as_deref().unwrap_or(&[]),
-        ) {
-            return Err(rejected(why));
-        }
+        let older = self.saved_places();
+        let look = AskLookup::over(&state, &older);
         let re = opts.re.clone().unwrap_or_default();
         let named_room = opts.room.as_deref().filter(|r| !r.is_empty());
         let (parent, ordered) = if opts.ev.is_some() {
             (None, None)
         } else {
-            self.where_all(&re, &view.messages, &state).await?.unzip()
+            self.where_all(&re, &view.messages, &state, &look)
+                .await?
+                .unzip()
         };
         let mut said_room = None;
         let room: Option<String> = if opts.ev.is_some() {
@@ -384,7 +380,7 @@ impl Session {
                     task: opts.task,
                     dm: opts.dm,
                 };
-                not_direct(&state, &me, name, &out)
+                not_direct(&state, &look, &me, name, &out)
             };
             if let Some(why) = why {
                 return Err(rejected(why));
@@ -397,7 +393,7 @@ impl Session {
             && wire.room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
             && match (&parent, about_spec) {
                 (Some(p), _) => p.place == Place::Main,
-                (None, Some(spec)) => in_main_chat(&state, spec),
+                (None, Some(spec)) => in_main_chat(&look, spec),
                 (None, None) => opts.task.is_none() && !opts.dm,
             };
         if to_main && main_chat_closed_to(&state, &me) && !opts.esc && opts.permission.is_none() {
@@ -424,7 +420,14 @@ impl Session {
         sending.on = self.speaks_on(store, &state, about).await;
         if let Some(parent) = &parent {
             parent.stay(&state, &me, &mut sending)?;
-            parent.stays_there(&state, &me, &sending, said_room.as_deref())?;
+            parent.stays_there(&state, &look, &me, &sending, said_room.as_deref())?;
+        }
+        if sending.ev.is_none() {
+            open_to(&state, &look, &me, &sending)?;
+        }
+        let to = sending.to.as_deref().unwrap_or(&[]);
+        if let Some(why) = kiwi_core::send::may_i(&state, &me, &kind, sending.ev.as_ref(), to) {
+            return Err(rejected(why));
         }
         sending.wake = Some(wake_list(&state, &me, &sending));
         Ok(Cleared {
@@ -486,12 +489,9 @@ impl Session {
         } else {
             Some(vec![orig.from.clone()])
         };
-        if let Some(why) =
-            kiwi_core::send::may_i(&state, &me, kind, None, to.as_deref().unwrap_or(&[]))
-        {
-            return Err(rejected(why));
-        }
-        let parent = self.where_is(seq, &messages, &state).await?;
+        let older = self.saved_places();
+        let look = AskLookup::over(&state, &older);
+        let parent = self.where_is(seq, &messages, &state, &look).await?;
         let room = kiwi_core::state::rooms::wire_room(&state, parent.room.as_deref()).room;
         if parent.place == Place::Main
             && room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
@@ -514,7 +514,12 @@ impl Session {
         replying.on = self.speaks_on(store, &state, about).await;
         replying.room = room;
         parent.stay(&state, &me, &mut replying)?;
-        parent.stays_there(&state, &me, &replying, None)?;
+        parent.stays_there(&state, &look, &me, &replying, None)?;
+        open_to(&state, &look, &me, &replying)?;
+        let to = replying.to.as_deref().unwrap_or(&[]);
+        if let Some(why) = kiwi_core::send::may_i(&state, &me, kind, None, to) {
+            return Err(rejected(why));
+        }
         Ok(Replying {
             messages,
             state,
@@ -603,13 +608,15 @@ general,
                             .ok()
                     })
                     .unwrap_or(0);
+                let older = self.saved_places();
+                let look = AskLookup::over(&state, &older);
                 let answers = |m: &Message| {
                     let first_re = m.re.as_deref().and_then(|r| r.first());
-                    let place = state.place_of.get(&m.seq);
+                    let place = look.place_at(m.seq);
                     m.kind != "event"
                         && first_re == Some(&seq)
                         && place.is_some()
-                        && place == state.place_of.get(&seq)
+                        && place == look.place_at(seq)
                 };
                 let held = self
                     .message(holds, &messages, &state)
@@ -625,7 +632,7 @@ general,
                     Some(first) => {
                         let mut near = messages.clone();
                         near.push(first.clone());
-                        self.where_is(first.seq, &near, &state)
+                        self.where_is(first.seq, &near, &state, &look)
                             .await
                             .is_ok_and(|under| under.agrees && under.same_conversation(&parent))
                             .then_some(first)
@@ -721,7 +728,11 @@ general,
             None => None,
         };
         let parent = match re {
-            Some(r) => Some(self.where_is(r, &messages, &state).await?),
+            Some(r) => {
+                let older = self.saved_places();
+                let look = AskLookup::over(&state, &older);
+                Some(self.where_is(r, &messages, &state, &look).await?)
+            }
             None => None,
         };
         let people = kiwi_core::state::people::escalation_targets(&state.members, &me);

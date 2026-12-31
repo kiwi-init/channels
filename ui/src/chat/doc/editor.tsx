@@ -1,7 +1,7 @@
 import "~/i18n/en/chat-later"
 import "~/styles/thread-doc.css"
 
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react"
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import type { Node } from "prosemirror-model"
 import { EditorState, Plugin, type Transaction } from "prosemirror-state"
@@ -687,6 +687,18 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
 
   useEffect(() => live?.want(th), [live, th])
 
+  const landsAt = useCallback(
+    (re: number) => async (held: string | undefined) => {
+      try {
+        return await actions.landsAt?.(code, here.current, re, held)
+      } catch (e) {
+        announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.message.not.sent") }), "error")
+        throw e
+      }
+    },
+    [actions, code]
+  )
+
   useEffect(
     () =>
       live?.isReady
@@ -704,12 +716,12 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
                         throw e
                       })
                   : undefined,
-                { uploads: files, box }
+                { uploads: files, box, ...(files.length && reply && reply.re <= 0 && actions.landsAt ? { target: landsAt(reply.re) } : {}) }
               ),
             () => live.takes
           )
         : undefined,
-    [live, live?.isReady, code, thread, media, actions]
+    [live, live?.isReady, code, thread, media, actions, landsAt]
   )
 
   return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} media={media} /> : null
