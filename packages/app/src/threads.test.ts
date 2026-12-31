@@ -37,9 +37,9 @@ test("what's been seen where keeps the newest 500 places, dropping the ones seen
 });
 
 test("#general keeps its mark however many places were read after it", () => {
-  const room = "seen-general-room";
-  markSeenIn(room, { main: 1, ...Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`task:${i}`, 10 + i])) });
-  expect(seenIn(room).main).toBe(1);
+  const reader = readerOf("seen-general-room", "pk-jow");
+  markSeenIn(reader, { main: 1, ...Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`task:${i}`, 10 + i])) });
+  expect(seenIn(reader).main).toBe(1);
 });
 
 test("reading an old chat of an agent sticks beside 499 newer marks, however often it's opened", () => {
