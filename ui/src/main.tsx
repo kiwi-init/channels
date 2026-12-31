@@ -17,7 +17,6 @@ import { LiveDuties, useLive } from "~/live/live"
 import { storedMode } from "~/live/prefs"
 import { navigate, startNav, useKeepPlace, type Go, type Nav } from "~/nav"
 import { Root } from "~/shell/root"
-import { bootSideWidth } from "~/shell/side-width"
 import { markWindowManager } from "~/shell/window-manager"
 import type { Prefs } from "~/model"
 import { showMode } from "~/theme/mode"
@@ -77,7 +76,6 @@ if (hasBridge()) void import("~/kit/desktop").then((m) => m.bootDesktop())
 
 if (!demo) {
   applyStoredAppearance()
-  bootSideWidth()
   initAccessibility()
   bridge()?.onTextStep(stepTextSize)
   const menus = bridge()

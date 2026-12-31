@@ -2,7 +2,7 @@ import "~/i18n/en/shell-later"
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { inviteCode } from "~/start/join"
+import { inviteCode } from "~/start/invite-code"
 import { plainWhy } from "~/v2/why"
 
 describe("v2 joins a project with its own sheet", () => {

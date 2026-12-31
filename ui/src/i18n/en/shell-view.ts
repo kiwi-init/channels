@@ -25,7 +25,6 @@ const words = {
   "shell.sidebar.you": "you",
   "shell.sidebar.mark.read": "Mark as read",
   "shell.rail.close.window": "Close window",
-  "panes.now": "Now",
   "shell.rail.close": "Close",
   "shell.rail.minimize.window": "Minimize window",
   "shell.rail.minimize": "Minimize",

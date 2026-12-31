@@ -10,7 +10,7 @@ const flag = (name: string): string | undefined => {
 
 if (process.argv.includes("--help")) {
   console.log(`Holds the markdown parser's async parse for some painted frames while a page that draws its own controls re-renders (#2423):
-Channel settings and the task pane. They make new action links on every render, so a parse that lands late must never leave
+Channel settings. It makes new action links on every render, so a parse that lands late must never leave
 the old tree drawn with the new controls: no native checkboxes, no empty body, no missing controls, and a control pressed in
 that window runs its current action.
 
@@ -77,7 +77,6 @@ const SCENES: Scene[] = [
     least: 3,
     frame: '[role="dialog"]',
   },
-  { name: "the task pane", shot: "task-working", root: ".page-text", control: "button.btn", first: "Mark done", again: "Reopen", least: 4, frame: ".page-text" },
 ];
 
 const PRESS = async ({ hold, scene }: { hold: number; scene: Scene }): Promise<Run> => {
@@ -134,7 +133,7 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
     await page.addInitScript(HOLD);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene.shot}`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene.shot}&v2=1`);
     await page.waitForFunction(
       ({ root, control, name }) => [...document.querySelectorAll(root)].some((r) => [...r.querySelectorAll(control)].some((e) => (e.getAttribute("aria-label") ?? e.textContent?.trim()) === name)),
       { root: scene.root, control: scene.control, name: scene.first },

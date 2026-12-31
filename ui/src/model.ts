@@ -859,8 +859,6 @@ export interface Prefs {
   darkTheme: string
   lightTheme: string
   customThemes: CustomTheme[]
-  folders: Folder[]
-  tabOrder: string[]
 }
 
 export interface Sign {
@@ -905,13 +903,6 @@ export interface SendExtras {
   direct?: true
   inChannel?: true
   byItself?: true
-}
-
-export interface Folder {
-  id: string
-  name: string
-  codes: string[]
-  open: boolean
 }
 
 export interface Actions {

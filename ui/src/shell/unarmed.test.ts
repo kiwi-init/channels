@@ -3,7 +3,7 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { hear, sharedOnline, type Online } from "@kiwi/channel/online.ts"
 import { UNARMED_ALERT_MS, type Presence } from "@kiwi/core/protocol.ts"
 import type { Channel, Person } from "~/model"
-import { statusOf } from "~/shell/sidebar"
+import { statusOf } from "~/shell/status-of"
 
 const channel = { tasks: [] } as unknown as Channel
 const agent = (more: Partial<Person>): Person => ({ name: "lead", kind: "agent", presence: "online", lastSeen: 0, reach: "wakes", ...more }) as Person

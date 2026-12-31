@@ -355,13 +355,11 @@ describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => 
     expect([nav.page, nav.section, nav.modal, nav.dialog, nav.invite]).toEqual(["settings", "agents", null, null, undefined])
   })
 
-  test("opening bring-back or join from settings keeps settings open and returns to it on close", () => {
-    for (const dialog of ["bring-back", "join"] as const) {
-      const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog })
-      expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", dialog, null])
-      const closed = navigate(opened, { to: "dialog", dialog: null })
-      expect([closed.page, closed.section, closed.dialog]).toEqual(["settings", "agents", null])
-    }
+  test("opening bring-back from settings keeps settings open and returns to it on close", () => {
+    const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog: "bring-back" })
+    expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", "bring-back", null])
+    const closed = navigate(opened, { to: "dialog", dialog: null })
+    expect([closed.page, closed.section, closed.dialog]).toEqual(["settings", "agents", null])
   })
 
   test("closing a dialog or modal does not disturb the rest of navigation", () => {

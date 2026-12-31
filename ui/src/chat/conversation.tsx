@@ -6,8 +6,7 @@ import { Composer, type Draft } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
 import { FlatFeed, replyNextAt } from "~/chat/flat"
-import { showActivity } from "~/chat/activity"
-import { splitUpdates } from "~/chat/split-updates"
+import { talkOf } from "~/chat/talk-of"
 import { foldText, leftOutRun, runFirst, withLeftOut } from "~/chat/left-out"
 import { docFeeds, EMPTY_FEED, keptFeed, withDocMedia, withLines } from "~/chat/doc/finished"
 import { arrivals, docLines, inFeed, postedBlocks } from "~/chat/doc/posted"
@@ -338,11 +337,7 @@ function Feed({
     () => since !== undefined && channel.messages.some((m) => m.seq > 0 && m.seq < since && shows(where, also, m) && inFeed(m, !!doc)),
     [channel.messages, since, where, also, doc]
   )
-  const { talk: all, runs } = useMemo(() => splitUpdates(raw), [raw])
-  const task = where.kind === "task" ? where.task : null
-  const logged = jump && runs.some((r) => r.some((m) => m.seq === jump.m.seq)) ? jump.m.seq : null
-  useLayoutEffect(() => showActivity(runs.length ? { runs, here: task, target: logged } : null), [runs, task, logged])
-  useLayoutEffect(() => () => showActivity(null), [])
+  const all = useMemo(() => talkOf(raw), [raw])
   const anyRow = raw.length > 0
   useEffect(() => {
     if (!anyRow) return

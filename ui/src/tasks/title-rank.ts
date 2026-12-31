@@ -1,6 +1,6 @@
-export const SEP = /[\s#@/._:-]/
+const SEP = /[\s#@/._:-]/
 
-export function matchAt(text: string, q: string): number {
+function matchAt(text: string, q: string): number {
   let first = -1
   for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) {
     if (i === 0 || SEP.test(text.charAt(i - 1))) return i

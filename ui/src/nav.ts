@@ -11,7 +11,7 @@ export type SpecPart = "spec" | "inside" | "result"
 
 type GithubView = "prs" | "issues"
 
-export type Panel = { kind: "task"; task: number } | { kind: "pr"; repo: string; number: number } | { kind: "issue"; repo: string; number: number } | { kind: "thread"; seq: number; focus?: number }
+type Panel = { kind: "task"; task: number } | { kind: "pr"; repo: string; number: number } | { kind: "issue"; repo: string; number: number } | { kind: "thread"; seq: number; focus?: number }
 
 export type ChannelTab = "overview" | "general" | "routing" | "memory" | "schedules" | "rooms" | "tasks" | "github" | "notes"
 
@@ -257,10 +257,6 @@ export const OpenContext = createContext<Channel | null | undefined>(undefined)
 
 export function useNav(): Nav {
   return use(NavContext) ?? whole(use(AppContext)).nav
-}
-
-export function useTiles(): ChannelTile[] {
-  return use(TilesContext) ?? whole(use(AppContext)).app.channels
 }
 
 export function useAppPrefs(): Prefs {
