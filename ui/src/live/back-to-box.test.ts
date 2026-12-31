@@ -33,7 +33,8 @@ function refusedAgain(): Promise<number> {
   return overRelay(member, row, {
     held: false,
     byItself: false,
-    line: { back: "box", from },
+    from,
+    line: { back: "box" },
     send: () => Promise.reject(new Rejected("too long")),
     refused: (words) => words,
     failed() {},
@@ -118,6 +119,30 @@ test("the part that moves a line loads only once the disk says that it goes out 
   full.reject(new Error("the disk is full"))
   expect(await refused).toBe(`Error: ${t("live.unsent.not.removed")}`)
   expect([isAsked, unsentIn(me).map((p) => p.id)]).toEqual([false, ["id2"]])
+})
+
+test("a message refused on its way waits for the disk in the same way, and stays a red line when the disk refuses", async () => {
+  const row = rowOf(general, "ship it", "id5", 5, {})
+  changeUnsent(me, () => [row])
+  await Bun.sleep(5)
+  const full = Promise.withResolvers<void>()
+  const sent = overRelay(member, row, {
+    held: false,
+    byItself: false,
+    from,
+    line: { back: "gone" },
+    send: () => {
+      disk.free = full.promise
+      return Promise.reject(new Rejected("too long"))
+    },
+    refused: (words) => words,
+    failed() {},
+  }).catch(String)
+  await Bun.sleep(20)
+  expect(isAsked).toBe(false)
+  full.reject(new Error("the disk is full"))
+  expect(await sent).toBe("Error: too long")
+  expect([isAsked, unsentIn(me)]).toMatchObject([false, [{ id: "id5", text: "ship it", failed: "too long", byHand: true }]])
 })
 
 test("a line that turns red loads the part early, but only once the disk has the line as it is now", async () => {
