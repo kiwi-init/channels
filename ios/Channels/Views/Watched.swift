@@ -8,15 +8,29 @@ final class Covers {
 }
 
 @MainActor
-private enum Overlay {
-    static var window: UIWindow? {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+private final class Place {
+    weak var view: UIView?
+
+    var covered: Bool {
+        guard let view, let window = view.window, let app = window.rootViewController?.view else { return true }
+        let middle = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+        guard let top = window.hitTest(middle, with: nil) else { return true }
+        return !top.isDescendant(of: app)
+    }
+}
+
+private struct Marking: UIViewRepresentable {
+    let place: Place
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        place.view = view
+        return view
     }
 
-    static func covers(_ window: UIWindow) -> Bool {
-        let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        guard let app = window.rootViewController?.view, let top = window.hitTest(middle, with: nil) else { return true }
-        return !top.isDescendant(of: app)
+    func updateUIView(_ view: UIView, context: Context) {
+        place.view = view
     }
 }
 
@@ -89,6 +103,7 @@ private struct Pressing: ViewModifier {
 final class Sight {
     fileprivate var whole = false
     fileprivate var told: WatchedCard?
+    fileprivate var clearAt = 0
     fileprivate var bring: () -> Void = {}
     private var down: PressView?
 
@@ -108,7 +123,7 @@ final class Sight {
             if !whole {
                 bring()
             } else if let told, told.on == changed.shown {
-                model.card(told, visible: true)
+                model.card(told, visible: true, at: clearAt)
             }
             throw EngineError.changed(changed)
         }
@@ -126,6 +141,7 @@ private struct Watching: ViewModifier {
     @State private var present = false
     @State private var line = CGRect.null
     @State private var clear = false
+    @State private var place = Place()
 
     private var whole: Bool {
         !line.isEmpty && (uncovered.map { CGRect(origin: .zero, size: $0).insetBy(dx: -1, dy: -1).contains(line) } ?? true)
@@ -135,6 +151,7 @@ private struct Watching: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .background { Marking(place: place) }
             .onGeometryChange(for: CGRect.self) { text in
                 text.frame(in: .named(Framing.space))
             } action: { now in
@@ -156,16 +173,15 @@ private struct Watching: ViewModifier {
     private func look() async {
         clear = false
         guard shows else { return }
-        var window: UIWindow?
         var wait = 0
         while !Task.isCancelled {
-            window = window ?? Overlay.window
-            if window.map(Overlay.covers) ?? true {
+            if place.covered {
                 clear = false
                 wait = 2
             } else if wait > 0 {
                 wait -= 1
             } else {
+                sight.clearAt = PressView.now
                 clear = true
             }
             guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
@@ -174,8 +190,8 @@ private struct Watching: ViewModifier {
 
     private func tell(_ now: WatchedCard?) {
         guard now != sight.told else { return }
-        if let told = sight.told { model.card(told, visible: false) }
-        if let now { model.card(now, visible: true) }
+        if let told = sight.told { model.card(told, visible: false, at: sight.clearAt) }
+        if let now { model.card(now, visible: true, at: PressView.now) }
         sight.told = now
     }
 }

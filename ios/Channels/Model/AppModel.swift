@@ -497,8 +497,8 @@ final class AppModel {
         try await engine.ask(["op": "answerStep", "code": code, "seq": seq, "reply": reply])
     }
 
-    func card(_ card: WatchedCard, visible: Bool) {
-        let request: [String: Any] = ["op": "card", "code": card.code, "card": card.card, "task": card.task, "on": card.on.asked, "visible": visible, "at": PressView.now]
+    func card(_ card: WatchedCard, visible: Bool, at: Int) {
+        let request: [String: Any] = ["op": "card", "code": card.code, "card": card.card, "task": card.task, "on": card.on.asked, "visible": visible, "at": at]
         Task {
             do {
                 try await engine.ask(request)

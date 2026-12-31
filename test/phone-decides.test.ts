@@ -97,7 +97,7 @@ async function phone(numbered: boolean) {
     card,
     shows,
     finger,
-    hides: (name = "thread") => room.card({ card: name, task: TASK, on: card()!.on, visible: false, at: clock }),
+    hides: (name = "thread", noticedAfter = 0) => room.card({ card: name, task: TASK, on: card()!.on, visible: false, at: clock - noticedAfter }),
     passes: (ms: number) => void (clock += ms),
     movedToMac: async () => {
       given();
@@ -385,6 +385,14 @@ describe("a phone's decision counts for what the phone showed (T1450)", () => {
     p.passes(60_000);
     p.shows();
     p.passes(LONG_ENOUGH - 1);
+    expect((await changed(p.room.approve(TASK, p.finger()))).changed.news).toEqual(NEW_AT_WIN);
+  });
+
+  test("a menu noticed late doesn't fill up the second: the card counts as covered from the last clear look", async () => {
+    const p = await phone(true);
+    p.passes(LONG_ENOUGH + 10);
+    p.hides("thread", 200);
+    p.passes(100);
     expect((await changed(p.room.approve(TASK, p.finger()))).changed.news).toEqual(NEW_AT_WIN);
   });
 
