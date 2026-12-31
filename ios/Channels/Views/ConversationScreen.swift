@@ -24,6 +24,11 @@ struct ConversationScreen: View {
         nonmutating set { model.sendingBack[spot] = newValue }
     }
 
+    private var comesBack: UUID? {
+        guard answering == nil, sendingBack == nil, replyTo == nil, !typing else { return nil }
+        return model.refused(spot).first?.id
+    }
+
     var body: some View {
         Group {
             if let room = model.shown(spot) {
@@ -126,6 +131,9 @@ struct ConversationScreen: View {
         .onChange(of: replyTo?.seq) { _, _ in model.stay() }
         .onChange(of: answering?.seq) { _, _ in model.stay() }
         .onChange(of: scene) { _, _ in seen() }
+        .onChange(of: comesBack, initial: true) { _, id in
+            if let back = model.refused(spot).first(where: { $0.id == id }) { answering = back.ask }
+        }
         .onChange(of: lock.locked) { _, _ in seen() }
         .task(id: spot) {
             follow = Follow()

@@ -76,8 +76,9 @@ struct Dock: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var choosing = false
     @State private var attached: [Attached] = []
-    @State private var sent: (text: String, at: Date)?
+    @State private var sent: (text: String, at: Date, rest: String)?
     @State private var sight = Sight()
+    @Environment(\.scenePhase) private var scene
 
     private var here: PlaceView? { room.placeView(spot.place) }
     private var asked: AskView? { answering.map { a in room.asks.first { $0.seq == a.seq } ?? a } }
@@ -88,10 +89,29 @@ struct Dock: View {
         return room.member(other)?.isPerson == true
     }
     private var sendingBack: ReviewView? { model.sendingBack[spot].map { model.about($0, in: spot.code) } }
+    private var given: Pending? {
+        guard sendingBack == nil, let answering else { return nil }
+        return model.answers[spot.id]?.first { $0.ask?.seq == answering.seq }
+    }
+    private var refused: Pending? { given.flatMap { $0.failed ? $0 : nil } }
+    private var waiting: Pending? { model.refused(spot).first { $0.id != given?.id } }
+    private var busy: Bool { sending || given?.failed == false }
     private var words: String {
-        get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? draft }
+        get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? refused?.body ?? draft }
         nonmutating set {
-            if let sendingBack { model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code) } else { draft = newValue }
+            if let sendingBack {
+                model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code)
+            } else if let refused {
+                model.rewrite(refused, spot) { $0.body = newValue }
+            } else {
+                draft = newValue
+            }
+        }
+    }
+    private var photos: [Attached] {
+        get { refused?.attached ?? attached }
+        nonmutating set {
+            if let refused { model.rewrite(refused, spot) { $0.attached = newValue } } else { attached = newValue }
         }
     }
     private var typed: Binding<String> {
@@ -105,7 +125,7 @@ struct Dock: View {
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
     private var loading: Bool { room.stillLoading(spot.place) }
-    private var canSend: Bool { !sending && !loading && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
+    private var canSend: Bool { !busy && !loading && room.connection == .live && (hasText || (!deciding && !photos.isEmpty)) }
 
     private var mention: String? {
         guard let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
@@ -119,7 +139,12 @@ struct Dock: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if let error {
+            if let refused, refused.why == nil {
+                Text("The app was closed before it was clear whether this answer arrived.").type(.meta).foregroundStyle(Tone.alert)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }
+            if let waiting, let ask = waiting.ask { another(ask) }
+            if let error = refused?.why ?? error {
                 Text("Not sent: \(error)").type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             if let answered {
@@ -131,7 +156,10 @@ struct Dock: View {
                     model.sendingBack[spot] = nil
                 }
             } else if let asked {
-                bar("hand.raised.fill", Tone.decide, room.display(asked.from), asked.plain) { self.answering = nil }
+                bar("hand.raised.fill", Tone.decide, room.display(asked.from), asked.plain) {
+                    if let refused { model.throwAway(refused, spot) }
+                    self.answering = nil
+                }
             } else if let replyTo {
                 bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), replyTo.plain) { self.replyTo = nil }
             }
@@ -150,15 +178,19 @@ struct Dock: View {
         .photosPicker(isPresented: $choosing, selection: $picked, maxSelectionCount: 4, matching: .images)
         .onAppear { restore(spot) }
         .covering(choosing)
-        .onDisappear { model.keep(Draft(text: draft, attached: attached), spot.code, spot.place) }
+        .onDisappear {
+            model.keep(Draft(text: draft, attached: attached), spot.code, spot.place)
+            model.saveRefused(spot)
+        }
+        .onChange(of: scene) { _, now in
+            if now != .active { model.saveRefused(spot) }
+        }
         .onChange(of: spot) { old, new in
             model.keep(Draft(text: draft, attached: attached), old.code, old.place)
+            model.saveRefused(old)
             error = nil
             answered = nil
             restore(new)
-        }
-        .onChange(of: model.returned[spot.id] != nil) { _, back in
-            if back { takeBack() }
         }
         .onChange(of: draft) { _, now in
             guard let sent else { return }
@@ -167,7 +199,7 @@ struct Dock: View {
                 return
             }
             let back = now.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !back.isEmpty && sent.text.contains(back) { draft = "" }
+            if !back.isEmpty && sent.text.contains(back) { draft = sent.rest }
         }
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -194,7 +226,7 @@ struct Dock: View {
 
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !attached.isEmpty && sendingBack == nil { tray }
+            if !photos.isEmpty && sendingBack == nil { tray }
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(placeholder, text: typed, axis: .vertical)
                     .type(.body)
@@ -204,7 +236,7 @@ struct Dock: View {
                     .accessibilityIdentifier("composer")
                     .padding(.leading, 15)
                     .padding(.vertical, 11)
-                if canSend || sending { sendButton }
+                if canSend || busy { sendButton }
             }
         }
         .frame(minHeight: 44)
@@ -267,7 +299,7 @@ struct Dock: View {
     private var tray: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(attached) { a in
+                ForEach(photos) { a in
                     Image(uiImage: a.image)
                         .resizable()
                         .scaledToFill()
@@ -276,7 +308,7 @@ struct Dock: View {
                         .accessibilityIdentifier("attached")
                         .overlay(alignment: .topTrailing) {
                             Button {
-                                attached.removeAll { $0.id == a.id }
+                                photos.removeAll { $0.id == a.id }
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.system(size: 18))
@@ -298,7 +330,7 @@ struct Dock: View {
     private var sendButton: some View {
         Button(action: send) {
             ZStack {
-                if sending {
+                if busy {
                     ProgressView().tint(.white).controlSize(.mini)
                 } else {
                     Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
@@ -331,17 +363,22 @@ struct Dock: View {
         let kept = model.draft(key.code, key.place)
         draft = kept.text
         attached = kept.attached
-        takeBack()
     }
 
-    private func takeBack() {
-        guard let back = model.returned.removeValue(forKey: spot.id) else { return }
-        let now = back.draft.before(Draft(text: draft, attached: attached))
-        sent = nil
-        draft = now.text
-        attached = now.attached
-        error = back.why
-        if replyTo == nil && answering == nil && sendingBack == nil { replyTo = back.quoting }
+    private func another(_ ask: AskView) -> some View {
+        let question = "\(room.display(ask.from)): \(ask.plain)"
+        return Button {
+            replyTo = nil
+            model.sendingBack[spot] = nil
+            answering = ask
+        } label: {
+            Text("Not sent: \(question)")
+                .type(.meta).foregroundStyle(Tone.alert).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+        .accessibilityIdentifier("answerNotSent")
     }
 
     private func complete(_ name: String) {
@@ -361,7 +398,7 @@ struct Dock: View {
                     lost += 1
                     continue
                 }
-                attached.append(Attached(image: image, data: jpeg))
+                photos.append(Attached(image: image, data: jpeg))
             } catch {
                 Trouble.note("photo picker", error)
                 lost += 1
@@ -372,7 +409,7 @@ struct Dock: View {
 
     private func clear(sent text: String, _ key: Spot) {
         draft = ""
-        sent = (text, .now)
+        sent = (text, .now, "")
         model.keep(Draft(), key.code, key.place)
     }
 
@@ -395,17 +432,20 @@ struct Dock: View {
             return
         }
         guard let ask = asked else { return }
-        sending = true
         error = nil
         answered = nil
         Haptic.tap()
-        let out = model.answer(spot, seq: ask.seq, given: Draft(text: draft, attached: attached), quoting: replyTo, saidOpen: readByAll)
-        clear(sent: text, spot)
-        attached = []
+        let again = refused
+        let out = model.answer(spot, ask, given: Draft(text: words, attached: photos), re: again?.re ?? replyTo?.seq, saidOpen: readByAll)
+        if again == nil {
+            clear(sent: text, spot)
+            attached = []
+        } else {
+            sent = (text, .now, draft)
+        }
         replyTo = nil
         Task {
             if await out.value, answering?.seq == ask.seq { answering = nil }
-            sending = false
         }
     }
 

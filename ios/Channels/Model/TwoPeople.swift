@@ -20,7 +20,9 @@
             let inside = [
                 line(903, room.me, "I'll read the notes first.", membersOnly: true), line(904, "ana", "Take your time.", membersOnly: true),
             ]
-            let messages = [line(901, "ana", "The release notes are ready."), question] + (made ? inside : [])
+            let away = UserDefaults.standard.string(forKey: "answerWhileAway")
+            let second = line(903, "ana", "Who writes the post?", choices: ["Me", "You"])
+            let messages = [line(901, "ana", "The release notes are ready."), question] + (made ? inside : []) + (away == nil ? [] : [second])
             room.members.append(
                 MemberView(
                     name: "ana", display: "Ana", kind: "human", role: nil, owner: false, lead: false, color: nil, here: true, activity: nil, sponsor: nil,
@@ -29,22 +31,38 @@
                 PlaceView(
                     key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: messages.last?.seq ?? 0, last: messages.last,
                     membersOnly: made, to: Aim(pk: "ana-key", person: true)))
-            room.asks.append(
-                AskView(
-                    seq: question.seq, from: question.from, body: question.body, at: question.at, label: "Question for you", choices: question.choices, task: nil,
-                    place: place, shown: question.shown, plain: question.plain, readByAll: made))
+            let questions = away == nil ? [question] : [question, second]
+            for asked in questions {
+                room.asks.append(
+                    AskView(
+                        seq: asked.seq, from: asked.from, body: asked.body, at: asked.at, label: "Question for you", choices: asked.choices, task: nil,
+                        place: place, shown: asked.shown, plain: asked.plain, readByAll: made))
+            }
             model.rooms[room.code] = room
             model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
             if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
-            if UserDefaults.standard.bool(forKey: "answerWhileAway") { leave(model, engine, Spot(code: room.code, place: place)) }
+            if let away { leave(model, engine, Spot(code: room.code, place: place), hangs: away == "hangs") }
         }
 
-        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot) {
+        private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot, hangs: Bool) {
+            model.demoSends = true
+            model.unsent = Unsent(name: "unsent-sample") { _ in SymmetricKey(data: Data(repeating: 7, count: 32)) }
+            if UserDefaults.standard.bool(forKey: "openAgain") {
+                model.hold(model.unsent.claim("jow") ?? [:])
+                engine.standIn = { request in
+                    MovingReview.note(request)
+                    return Data("905".utf8)
+                }
+                return
+            }
+            model.unsent.wipe()
+            _ = model.unsent.claim("jow")
             let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }
             model.keep(Draft(attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())]), spot.code, spot.place)
             engine.standIn = { request in
                 guard request["op"] as? String == "answer" else { throw EngineError.refused(Demo.refusal) }
                 model.path = []
+                if hangs { try await Task.sleep(for: .seconds(600)) }
                 try await Task.sleep(for: .seconds(2))
                 model.path = [.place(spot)]
                 try await Task.sleep(for: .seconds(2))
@@ -69,7 +87,7 @@
             }
             if UserDefaults.standard.bool(forKey: "openAgain") {
                 tries = 1
-                model.pending = model.unsent.claim(start == "otherAccount" ? "maya" : "jow") ?? [:]
+                model.hold(model.unsent.claim(start == "otherAccount" ? "maya" : "jow") ?? [:])
                 if start == "hidden" { engine.onPush(.gone(room.code)) }
                 if start == "left" { engine.onPush(.left(room.code)) }
                 model.rooms[room.code] = room

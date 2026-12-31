@@ -43,6 +43,9 @@ struct Pending: Identifiable, Equatable {
     var seq: Int?
     var failed = false
     var why: String?
+    var ask: AskView?
+
+    var blank: Bool { Draft(text: body, attached: attached).isEmpty }
 }
 
 struct Feed {
@@ -161,22 +164,65 @@ extension RoomView {
 }
 
 extension AppModel {
-    func answer(_ spot: Spot, seq: Int, given: Draft, quoting: MessageView?, saidOpen: Bool) -> Task<Bool, Never> {
+    func hold(_ kept: [String: [Pending]]) {
+        pending = kept.mapValues { $0.filter { $0.ask == nil } }
+        answers = kept.mapValues { $0.filter { $0.ask != nil } }
+    }
+
+    func answer(_ spot: Spot, _ ask: AskView, given: Draft, re: Int?, saidOpen: Bool) -> Task<Bool, Never> {
         let account = unsent.owner
-        let beside = given.attached.isEmpty ? nil : kept(spot, "", re: quoting?.seq, attached: given.attached)
+        let before = answers[spot.id]?.first { $0.ask?.seq == ask.seq }
+        let item = Pending(
+            id: before?.id ?? UUID(), body: given.text, re: re, at: before?.at ?? .now, to: rooms[spot.code]?.placeView(spot.place)?.to,
+            attached: given.attached, ask: ask)
+        answers[spot.id] = (answers[spot.id] ?? []).filter { $0.id != item.id } + [item]
+        store(item, spot)
         return Task {
             do {
-                try await answer(spot.code, seq: seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen)
+                try await answer(spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen)
             } catch {
                 Trouble.note("send from the composer", error)
-                guard unsent.owner == account else { return false }
-                if let beside { drop(beside, spot) }
-                returned[spot.id] = Returned(draft: given.before(returned[spot.id]?.draft ?? Draft()), quoting: quoting, why: error.localizedDescription)
+                guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return false }
+                var back = item
+                back.failed = true
+                back.why = error.localizedDescription
+                answers[spot.id]?[at] = back
+                store(back, spot)
                 return false
             }
-            if let beside, unsent.owner == account { post(spot, beside) }
+            guard unsent.owner == account, answers[spot.id]?.contains(where: { $0.id == item.id }) == true else { return true }
+            answers[spot.id]?.removeAll { $0.id == item.id }
+            if item.attached.isEmpty {
+                unsent.drop(item.id, spot.code)
+            } else {
+                let beside = Pending(id: item.id, body: "", re: re, at: item.at, to: item.to, attached: item.attached)
+                store(beside, spot)
+                post(spot, beside)
+            }
             return true
         }
+    }
+
+    func refused(_ spot: Spot) -> [Pending] {
+        answers[spot.id]?.filter { $0.failed && !$0.blank } ?? []
+    }
+
+    func rewrite(_ item: Pending, _ spot: Spot, _ change: (inout Pending) -> Void) {
+        guard let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id && $0.failed }) else { return }
+        var now = answers[spot.id]?[at] ?? item
+        change(&now)
+        answers[spot.id]?[at] = now
+    }
+
+    func saveRefused(_ spot: Spot) {
+        for item in answers[spot.id] ?? [] where item.failed {
+            if item.blank { throwAway(item, spot) } else { store(item, spot) }
+        }
+    }
+
+    func throwAway(_ item: Pending, _ spot: Spot) {
+        unsent.drop(item.id, spot.code)
+        answers[spot.id]?.removeAll { $0.id == item.id }
     }
 
     func rows(_ filter: Filter = .all) -> [Row] {
@@ -263,8 +309,12 @@ extension AppModel {
 
     func kept(_ spot: Spot, _ body: String, re: Int?, attached: [Attached]) -> Pending {
         let item = Pending(id: UUID(), body: body, re: re, at: .now, to: rooms[spot.code]?.placeView(spot.place)?.to, attached: attached)
-        if !demo || demoSends { unsent.save(item, spot) }
+        store(item, spot)
         return item
+    }
+
+    private func store(_ item: Pending, _ spot: Spot) {
+        if !demo || demoSends { unsent.save(item, spot) }
     }
 
     func post(_ spot: Spot, _ item: Pending) {

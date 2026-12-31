@@ -5465,6 +5465,34 @@
         }
       }
     },
+    "The app was closed before it was clear whether this answer arrived." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この回答が届いたか確認できる前に、アプリが閉じられました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 답변이 도착했는지 확인되기 전에 앱이 닫혔습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O app foi fechado antes de confirmar se esta resposta chegou."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在确认此回答是否送达之前，应用已关闭。"
+          }
+        }
+      }
+    },
     "The conversation with %@ couldn't be started, so nothing was sent." : {
       "localizations" : {
         "ja" : {
