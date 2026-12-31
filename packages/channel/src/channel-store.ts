@@ -925,13 +925,14 @@ export class ChannelStore {
     )
       .then((opened) => {
         if (closed) return;
-        if (opened.fresh)
-          batch(() => {
+        batch(() => {
+          if (opened.fresh) {
             this.messages.value = [];
-            this.unread.value = [];
             this.base.value = null;
-          });
-        this.start.value = { head: opened.head, whole: opened.whole };
+          }
+          this.unread.value = this.unread.peek().filter((seq) => seq <= opened.since);
+          this.start.value = { head: opened.head, whole: opened.whole };
+        });
         stopLive = ch.follow(opened.since, onEvent);
       })
       .catch((err: unknown) => {

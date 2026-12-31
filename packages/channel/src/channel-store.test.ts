@@ -36,7 +36,7 @@ function relay(
     owner?: boolean;
     answers?: Record<string, Answer>;
     older?: (before: number, limit: number) => { rows: CachedRow[]; done: boolean };
-    open?: (rows: CachedRow[]) => (Message | null)[];
+    open?: (rows: CachedRow[]) => (Message | { seq: number; unread: true } | null)[];
     index?: (rows: CachedRow[], from: number) => number | null;
     kept?: object;
   } = {},
@@ -968,6 +968,33 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
       expect([store.handle.value.messages.length, store.handle.value.arrived]).toEqual([0, false]);
       for (let seq = 1; seq < head; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
       r.say({ _tag: "Unread", seq: head, row: null });
+      await until(() => store.handle.value.arrived);
+      close();
+    } finally {
+      useHistoryDb(null);
+    }
+  });
+
+  test("a channel left while only an unreadable message was seen, then opened without its cache, has not arrived before its messages are in", async () => {
+    useHistoryDb({ ...archive(3, 3), kept: async () => ({ e: 1, iv: "iv", ct: "ct" }) });
+    try {
+      const kept = toKept({ roster: [person("atlas", "pk-atlas")], base: null, guardFloor: null, roomsFloor: null, docLines: {} });
+      const early = relay(3, { kept, open: (rows) => rows.map((x) => ({ seq: x.seq, unread: true })), answers: { head: () => new Promise(() => {}) } });
+      const first = new ChannelStore(member, undefined, { link: early.link, lend: early.lend });
+      const leave = opening(first);
+      await until(() => first.handle.value.ready);
+      leave();
+      expect([warmOf(CODE)?.messages, warmOf(CODE)?.unread]).toEqual([[], [3]]);
+
+      useHistoryDb({ ...archive(3, 3), newest: () => Promise.reject(new Error("the disk can't be read")) });
+      const r = relay(3);
+      const { store, close } = await opened(r);
+      expect(r.live().since).toBe(0);
+      expect(store.handle.value.arrived).toBe(false);
+      for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
+      await until(() => store.handle.value.messages.length === 2);
+      expect(store.handle.value.arrived).toBe(false);
+      r.say({ _tag: "Unread", seq: 3, row: null });
       await until(() => store.handle.value.arrived);
       close();
     } finally {
