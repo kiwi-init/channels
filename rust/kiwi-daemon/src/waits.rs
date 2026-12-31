@@ -81,6 +81,11 @@ impl Store {
         held.closed.iter().any(|(of, _)| *of == seat)
     }
 
+    #[cfg(test)]
+    pub(crate) fn closed_panes(&self) -> usize {
+        self.waits.lock().unwrap().closed.len()
+    }
+
     fn forget_closed(&self, alias: &str, agent: Option<&str>) {
         let mut held = self.waits.lock().unwrap_or_else(|p| p.into_inner());
         held.closed
@@ -204,14 +209,13 @@ mod tests {
     #[test]
     fn a_closed_pane_is_forgotten_when_its_agent_joins_anew_or_its_seat_goes() {
         let store = Store::memory().unwrap();
-        let held = || store.waits.lock().unwrap().closed.len();
         let (first, again) = (paned("main", "gone", 1), paned("main", "gone", 2));
         store.note_closed(&first, 0);
         let mut seen = first.clone();
         seen["seen"] = json!(9);
         assert!(store.is_closed(&seen));
         assert!(!store.is_closed(&again));
-        assert_eq!(held(), 0);
+        assert_eq!(store.closed_panes(), 0);
         for agent in [Some("gone"), None] {
             store.note_closed(&paned("main", "gone", 1), store.wait_clock());
             store.note_closed(&paned("other", "gone", 1), store.wait_clock());
@@ -222,7 +226,7 @@ mod tests {
             store.note_closed(&first, under_way);
             assert!(!store.is_closed(&first));
         }
-        assert_eq!(held(), 1);
+        assert_eq!(store.closed_panes(), 1);
     }
 
     #[test]
@@ -230,7 +234,7 @@ mod tests {
         let store = Store::memory().unwrap();
         let of = |n: usize| paned("main", &format!("a{n}"), 1);
         (0..=CLOSED_MAX).for_each(|n| store.note_closed(&of(n), 0));
-        assert_eq!(store.waits.lock().unwrap().closed.len(), CLOSED_MAX);
+        assert_eq!(store.closed_panes(), CLOSED_MAX);
         assert!(!store.is_closed(&of(0)));
         assert!(store.is_closed(&of(1)) && store.is_closed(&of(CLOSED_MAX)));
     }

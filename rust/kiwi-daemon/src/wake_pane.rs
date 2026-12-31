@@ -301,6 +301,7 @@ pub enum Next {
     GiveUp,
     Again,
     PaneGone,
+    SessionEnded,
     Unanswered,
 }
 
@@ -323,6 +324,15 @@ pub(crate) fn gone() -> Typed {
     Err(Untyped {
         why: PromptState::Gone.why().into(),
         next: Next::PaneGone,
+    })
+}
+
+pub(crate) const PANE_ENDED: &str = "the session it ran in has ended";
+
+pub(crate) fn ended() -> Typed {
+    Err(Untyped {
+        why: PANE_ENDED.into(),
+        next: Next::SessionEnded,
     })
 }
 
@@ -430,7 +440,7 @@ async fn still_own<P: Pane>(pane: &P, server: &str) -> Typed {
         Answer::NoPane(_) => gone(),
         Answer::Holds(_) => match pane.process().await {
             Life::Runs => Ok(()),
-            Life::Ended => gone(),
+            Life::Ended => ended(),
             Life::Unknown => unclear(LIFE_UNKNOWN),
         },
     }
@@ -879,7 +889,7 @@ mod tests {
         let (ours, other) = (|| "17".to_owned(), || "99".to_owned());
         for (server, life, want) in [
             (Answer::NoPane(ours()), Life::Runs, gone()),
-            (Answer::Holds(ours()), Life::Ended, gone()),
+            (Answer::Holds(ours()), Life::Ended, ended()),
             (Answer::Holds(ours()), Life::Unknown, unclear(LIFE_UNKNOWN)),
             (Answer::Holds(other()), Life::Runs, unclear(OTHER_SERVER)),
             (Answer::NoPane(other()), Life::Runs, unclear(OTHER_SERVER)),
@@ -897,7 +907,7 @@ mod tests {
         left.0.lock().unwrap().ends_after_paste = true;
         assert_eq!(
             type_seat_pane(&left, &agy_seat(), PROMPT, QUICK).await,
-            gone()
+            ended()
         );
         assert_eq!(left.did(), [PROMPT]);
         let older = idle();

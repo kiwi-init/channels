@@ -2298,6 +2298,21 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_session_that_ends_before_the_typing_leaves_its_pane_open_and_the_message_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        agy(home);
+        let fake = Fake::new(home);
+        fake.set(|s| s.panes = [crate::wake_pane::ended()].into());
+        assert!(!crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
+        assert_eq!(
+            rows(home)[0][5..7],
+            ["failed", "the session it ran in has ended"]
+        );
+        assert_eq!(fake.store.closed_panes(), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_tmux_that_doesnt_answer_is_asked_again_less_and_less_often() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();

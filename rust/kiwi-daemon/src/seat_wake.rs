@@ -12,7 +12,7 @@ use crate::hooks::procs::{Env, System};
 use crate::hooks::reach::kimi_server;
 use crate::joined_activity::{ReadConfig, Reads};
 use crate::store::Store;
-use crate::wake_pane::{Life, Next, Typed, life, older_pane, server_of, untyped};
+use crate::wake_pane::{Life, Next, PANE_ENDED, Typed, life, older_pane, server_of, untyped};
 use kiwi_core::wake::{
     WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, typed_in_tmux, wake_argv, wake_key,
     wake_path, wake_prompt, wake_words,
@@ -533,6 +533,7 @@ async fn attempt<W: World>(
                     }
                     return Attempt::NoWay;
                 }
+                Next::SessionEnded => return Attempt::NoWay,
                 Next::GiveUp => {}
             }
         }
@@ -572,7 +573,6 @@ struct Prepared {
     hook: Option<Value>,
 }
 
-const PANE_ENDED: &str = "the session it ran in has ended";
 const PANE_CLOSED: &str = "its tmux pane is closed";
 
 fn pane_over(
@@ -580,6 +580,7 @@ fn pane_over(
     procs: &dyn crate::hooks::procs::Procs,
     store: Option<&Store>,
 ) -> Option<String> {
+    let closed = store.is_some_and(|s| s.is_closed(record));
     let harness = record.get("harness").and_then(Value::as_str);
     if !typed_in_tmux(harness.and_then(WakeHarness::parse)) || pane_in(record).is_none() {
         return None;
@@ -592,7 +593,7 @@ fn pane_over(
     if server_of(record).is_none() {
         return Some(older_pane());
     }
-    store?.is_closed(record).then(|| PANE_CLOSED.into())
+    closed.then(|| PANE_CLOSED.into())
 }
 
 fn pane_in(record: &Value) -> Option<String> {
@@ -621,6 +622,7 @@ fn prepared(
     env: impl Fn() -> Env,
     store: Option<&Store>,
 ) -> Option<Prepared> {
+    let over = pane_over(&rec, &System, store);
     if !crate::hooks::reach::wake_on(cfg, alias, agent) {
         return None;
     }
@@ -639,7 +641,7 @@ fn prepared(
         served: kimi.is_some(),
         held: false,
         asleep: crate::claude_bg::asleep(&rec, look, &env, &System),
-        tmux_pane: pane_in(&rec).filter(|_| pane_over(&rec, &System, store).is_none()),
+        tmux_pane: pane_in(&rec).filter(|_| over.is_none()),
     };
     let hook = cfg
         .get("wakeHooks")
@@ -680,10 +682,10 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
     let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
     let rec = record_for(&cfg, alias, agent);
     let env = daemon_env();
-    let over = rec
-        .as_ref()
-        .filter(|r| r.get("hold").is_none())
-        .and_then(|r| pane_over(r, &System, Some(&shared.store)));
+    let over = rec.as_ref().and_then(|r| {
+        let over = pane_over(r, &System, Some(&shared.store));
+        over.filter(|_| r.get("hold").is_none())
+    });
     let record = rec.as_ref().map(|r| {
         let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
         let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
@@ -927,6 +929,42 @@ mod tests {
                     false => "can't be woken: the session it ran in has ended",
                 };
                 assert_eq!(said, want, "{record}");
+            }
+        }
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_pane_is_forgotten_whatever_way_its_agent_joins_anew() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let store = &d.shared.store;
+        let (pid, started) = this_process();
+        let closed = paned("agy", pid, started);
+        let mut serverless = closed.clone();
+        serverless["at"] = json!(3);
+        serverless["tmux"].as_object_mut().unwrap().remove("where");
+        let mut held = closed.clone();
+        held["at"] = json!(3);
+        held["hold"] = json!({ "pid": 1 });
+        let paneless = json!({ "alias": "main", "as": "gone", "harness": "agy", "at": 3 });
+        let webhook = json!({ "alias": "main", "as": "gone", "harness": "grok-bot", "at": 3 });
+        for record in [serverless, held, paneless, webhook] {
+            for reads_way in [true, false] {
+                store.note_closed(&closed, 0);
+                bound(home.path(), closed.clone());
+                joined_how(&d.shared, "main", "gone");
+                assert_eq!(store.closed_panes(), 1);
+                bound(home.path(), record.clone());
+                if reads_way {
+                    prepare(home.path(), "main", "gone", &Env::default(), Some(store));
+                } else {
+                    joined_how(&d.shared, "main", "gone");
+                }
+                assert_eq!(store.closed_panes(), 0, "{record}");
             }
         }
         d.shared.stop();
@@ -1326,9 +1364,11 @@ mod tests {
             joined_how(&seats.daemon.shared, "main", "gone"),
             "can't be woken: its tmux pane is closed"
         );
+        assert_eq!(seats.daemon.shared.store.closed_panes(), 1);
         seats.gets_a_way("gone", &url);
         seats.beacon("gone");
         woken_once(&posts).await;
+        assert_eq!(seats.daemon.shared.store.closed_panes(), 0);
         seats.end().await;
     }
 
