@@ -4,6 +4,7 @@ import { whileShown } from "~/live/shown"
 import type { Usage } from "~/model"
 
 const FRESH_MS = 5 * 60_000
+const AGAIN_MS = 30_000
 
 type Get = () => Promise<Usage | null>
 
@@ -27,7 +28,8 @@ export function loadUsage(get: Get, force = false): void {
       for (const f of usageSubs) f()
     })
     .catch(() => {
-      // Account and the rail show the last numbers until the next try.
+      // Account and the dialog at the limit keep the last numbers, and the next look asks again soon.
+      if (mine === generation) fetchedAt = Date.now() - FRESH_MS + AGAIN_MS
     })
     .finally(() => {
       if (mine === generation) loading = false
@@ -54,7 +56,7 @@ export function useUsage(get: Get): SeenUsage | null {
   useEffect(() => {
     const again = () => loadUsage(get)
     again()
-    const stop = whileShown(again, FRESH_MS)
+    const stop = whileShown(again, AGAIN_MS)
     window.addEventListener("focus", again)
     return () => {
       stop()
