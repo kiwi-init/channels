@@ -73,6 +73,7 @@ export default {
   "live.actions.agent.stopped": "Stopped {name}",
   "live.actions.agent.stopping": "Stopping {name}",
   "live.actions.agent.not.here": "{name} isn't running on this computer",
+  "kit.failed.line": "{what} {next}",
   "live.computer.pair.failed": "Couldn't add this computer to your devices.",
   "live.computer.pair.again": "Channels tries again the next time it opens.",
   "live.actions.agent.not.switched": "Agent not switched",

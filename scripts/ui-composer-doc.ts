@@ -15,7 +15,8 @@ refused into an empty composer comes back with its image; a PDF goes out as a fi
 line in the composer, Esc or leaving puts the draft back and saving changes the line in place; a pasted image goes out with its
 line while uploads are slow, also when you switch channels before they end; the / menu stays on screen at every width;
 ⌘/Ctrl+Enter sends with a suggestion open; and a refused answer comes back with what it answers, also after a character
-is changed and when this computer can't save anything, or stays a line. The relay refuses on cue: the check answers the app's message posts.
+is changed and when this computer can't save anything, or stays a line; and a saved reply to a message that can't be found
+after a restart goes nowhere, above all not into the doc. The relay refuses on cue: the check answers the app's message posts.
 
   bun scripts/ui-composer-doc.ts [--webkit] [--dist=ui/dist-harness]
 
@@ -386,6 +387,57 @@ async function refusedAnswers(page: Page): Promise<void> {
   check("and Retry sends it as that answer", (await quoted("or red")).includes("which colour") ? null : "it lost what it answers");
 }
 
+async function unseenAnswer(page: Page): Promise<void> {
+  const lost = "an answer from before the restart";
+  await newChat(page, "unseen-answer", data);
+  const area = composer(page);
+  const writer = page.locator(".v2-main .thread-doc").first();
+  const inDoc = (text: string) =>
+    page.evaluate(async (w) => {
+      const asked = <T>(req: IDBRequest<T>) =>
+        new Promise<T>((done, fail) => {
+          req.onsuccess = () => done(req.result);
+          req.onerror = () => fail(req.error);
+        });
+      const db = await asked(indexedDB.open("kiwi-drafts"));
+      const tables = db.transaction([...db.objectStoreNames]);
+      const kept = (await Promise.all([...db.objectStoreNames].map((name) => asked(tables.objectStore(name).getAll())))).flat().map((row) => JSON.stringify(row));
+      db.close();
+      return kept.some((row) => row.includes(w) && row.includes('"block":'));
+    }, text);
+  await area.fill(lost);
+  await page.waitForTimeout(1500);
+  const isKept = await page.evaluate((words) => {
+    const name = Object.keys(localStorage).find((k) => k.startsWith("kiwi:draft:") && (localStorage.getItem(k) ?? "").includes(words));
+    if (name) localStorage.setItem(name.replace("kiwi:draft:", "kiwi:back:"), JSON.stringify({ id: "a".repeat(32), same: "[]", replyTo: 9999 }));
+    return !!name;
+  }, lost);
+  await page.reload();
+  await area.waitFor({ timeout: 30000 });
+  await writer.waitFor({ state: "attached", timeout: 15000 });
+  await page.waitForTimeout(1500);
+  const box = await area.inputValue();
+  check("after a restart the draft with its saved reply is there", isKept && box === lost ? null : `kept ${isKept}, the box holds ${JSON.stringify(box)}`);
+  refusing.on = true;
+  await area.press(SEND);
+  await page.waitForTimeout(1500);
+  const after = { inDoc: await inDoc(lost), posts: refusing.held.length, box: await area.inputValue() };
+  check(
+    "an answer to a message that can't be found goes nowhere: not into the doc, not out, and its words stay in the box",
+    !after.inDoc && after.posts === 0 && after.box === lost ? null : JSON.stringify(after),
+  );
+  for (const go of refusing.held.splice(0)) go();
+  await page.waitForTimeout(500);
+  await area.fill("");
+  const own = "a line of its own";
+  await say(page, own);
+  await until("the post of a line of its own", () => refusing.held.length >= 1);
+  check("while a line of its own does go into the doc", (await inDoc(own)) ? null : "the doc's writer wasn't ready, so the check above proves nothing");
+  refusing.on = false;
+  for (const go of refusing.held.splice(0)) go();
+  await page.waitForTimeout(500);
+}
+
 async function sendOverMenu(): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   try {
@@ -445,6 +497,8 @@ try {
   await pasted(page);
   await slashMenu(page);
   await refusedAnswers(page);
+  await page.reload();
+  await unseenAnswer(page);
   check("no page errors", errors.length ? errors.slice(0, 3).join("; ") : null);
   await sendOverMenu();
 } finally {

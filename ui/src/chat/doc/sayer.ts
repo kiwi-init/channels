@@ -20,4 +20,6 @@ export function sayerAt(key: string): Say | null {
   return sayer?.takes() ? sayer.say : null
 }
 
-export const sayerFor = (code: string, doc: string | null | undefined, answered: Pick<Message, "apart"> | null): Say | null => (doc && !answered?.apart ? sayerAt(`${code}\n${doc}`) : null)
+export type Answered = Pick<Message, "apart"> | "unseen" | null
+
+export const sayerFor = (code: string, doc: string | null | undefined, answered: Answered): Say | null => (doc && answered !== "unseen" && !answered?.apart ? sayerAt(`${code}\n${doc}`) : null)

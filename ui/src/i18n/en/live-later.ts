@@ -134,6 +134,9 @@ const words = {
   "live.channel.dm.old": "{name}'s app is too old for direct messages like this, it has to be updated first",
   "live.channel.dm.other": "the name {name} now belongs to someone else",
   "live.channel.dm.unclear": "more than one member here has been called {name}, so it isn't clear who this was for",
+  "live.unsent.box.in.use": "the message box must be empty first: no words, files or chosen reply, in any window",
+  "live.unsent.not.theirs": "{name} is someone else now, or gone. The words are back in the box, but can't be sent from there: copy them to where they should go.",
+  "live.unsent.files.left.out": "Some files of that message can't be read any more, so they were left out.",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

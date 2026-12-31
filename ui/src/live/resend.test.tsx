@@ -9,10 +9,13 @@ import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
 import type { LeadTurn } from "@kiwi/core/lead-turns.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
+import { attached, choosesReply, composerKey, drafts, edited, keepsReply, replyBack, takeReturned } from "~/chat/drafts"
 import { givenReplies } from "~/chat/reply"
-import { attached, composerKey, drafts, takeReturned } from "~/chat/drafts"
+import { returnedOnDisk } from "~/chat/returned"
+import { linesNow } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import * as toasts from "~/kit/toasts"
@@ -35,12 +38,19 @@ const me = ownerOf("room", "pk-jow")
 const ROWS = "kiwi:unsent:notes"
 const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)
 
+const stored: { image: () => string | null } = { image: () => "cG5n" }
+
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
 function handleOf(connection: "live" | "reconnecting", send: Answer): channels.ChannelHandle {
   const none = async () => {}
   return {
-    ch: { syncMarks: () => new Promise(() => {}) },
+    ch: {
+      syncMarks: () => new Promise(() => {}),
+      image: async () => stored.image(),
+      fileData: async () => "cGRm",
+      putFileData: async (name: string, mime: string) => ({ name, mime, size: 3, pieces: [] }),
+    },
     connection,
     gone: null,
     messages: [answered],
@@ -168,6 +178,16 @@ async function opened() {
             .catch(() => {})
       ),
     discard: (key: number) => act(async () => void openedRun("kiwi")?.discard(key)),
+    toDraft: async () => {
+      let why: unknown = null
+      await act(
+        async () =>
+          void openedRun("kiwi")
+            ?.discard(unsentIn(me)[0]?.key ?? 0)
+            .catch((err: unknown) => (why = err))
+      )
+      return why instanceof Error ? why.message : null
+    },
     retry: () =>
       act(
         async () =>
@@ -620,6 +640,8 @@ describe("one message, one record (#3603)", () => {
 
   test("a held line whose record is gone is not posted", async () => {
     const { shelf, saved } = slow()
+    spies.push(spyOn(drafts, "isSaved").mockImplementation(() => true))
+    spies.push(spyOn(attached, "isSaved").mockImplementation(async () => true))
     await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live()
@@ -1022,6 +1044,363 @@ describe("one message, one record (#3603)", () => {
     await saved()
     expect(drafts.get(box)).toBeUndefined()
     expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: expect.any(String) }])
+  })
+})
+
+describe("a line of a doc that was not sent goes back into the message box", () => {
+  const box = composerKey("kiwi", general)
+  const ref = { id: "b".repeat(32), key: "k".repeat(43), size: 4 }
+  const media = { imgs: [{ name: "board.png", mime: "image/png", ref }], files: [{ name: "plan.pdf", mime: "application/pdf", size: 3, pieces: [ref] }] }
+  const line = { block: { th: "th1", id: "b1" }, replyTo: 7, media }
+  const refused: Answer = () => Promise.reject(new Rejected("too long"))
+  const taken: string[] = []
+  const said: string[] = []
+  let off = () => {}
+
+  beforeEach(() => {
+    taken.length = 0
+    said.length = 0
+    stored.image = () => "cG5n"
+    void restoreUnsent(null, storage)
+    drafts.delete(box)
+    attached.delete(box)
+    takeReturned(box)
+    off = onTakeOut((id) => void taken.push(id), "kiwi")
+    spies.push(spyOn(toasts, "announce").mockImplementation((text: string) => void said.push(text)))
+    spies.push(spyOn(drafts, "isSaved").mockImplementation(() => true))
+    spies.push(spyOn(attached, "isSaved").mockImplementation(async () => true))
+  })
+  afterEach(() => {
+    off()
+    drafts.delete(box)
+    attached.delete(box)
+    takeReturned(box)
+  })
+
+  const failedLine = async (extras: SendExtras = line) => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", extras)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "offline" }])
+    return ch
+  }
+  const files = [
+    { name: "board.png", mime: "image/png", data: "cG5n" },
+    { name: "plan.pdf", mime: "application/pdf", data: "cGRm" },
+  ]
+
+  test("with Back to draft: words, files and reply are in the box, and sending it again is the same message", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    expect(await ch.toDraft()).toBeNull()
+    expect(unsentIn(me)).toEqual([])
+    expect([drafts.get(box), attached.get(box), replyBack(box)]).toEqual(["ship it", files, 7])
+    expect(taken).toEqual(["b1"])
+    ch.answers(ch.land)
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(new Set(ch.tried.map((x) => x.id))).toEqual(new Set([id]))
+    expect(ch.relay.size).toBe(1)
+  })
+
+  test("a reply to a message that never landed keeps its id and its author, so it is found when it lands later", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { block: { th: "th1", id: "b1" }, replyId: "m9", replyFrom: "atlas" })
+    await ch.pass(61_000)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "offline", replyId: "m9" }])
+    expect(await ch.toDraft()).toBeNull()
+    expect(takeReturned(box)).toMatchObject({ replyId: "m9", replyFrom: "atlas" })
+  })
+
+  test("a refused Retry does the same and says why", async () => {
+    const ch = await failedLine()
+    ch.answers(refused)
+    await ch.retry()
+    expect(unsentIn(me)).toEqual([])
+    expect([drafts.get(box), attached.get(box), replyBack(box)]).toEqual(["ship it", files, 7])
+    expect(taken).toEqual(["b1"])
+    expect(said.at(-1)).toBe(t("chat.drafts.back.composer", { why: "too long" }))
+  })
+
+  test("words, a file or a chosen reply in the box: the line stays and says so, also without files of its own", async () => {
+    const ch = await failedLine({ block: { th: "th1", id: "b1" } })
+    const stays = async () => {
+      expect(await ch.toDraft()).toBe(t("live.unsent.box.in.use"))
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it" }])
+      expect(taken).toEqual([])
+    }
+    drafts.set(box, "something new")
+    await stays()
+    expect([drafts.get(box), linesNow(box)]).toEqual(["something new", []])
+    drafts.set(box, "")
+    attached.set(box, files)
+    await stays()
+    expect(attached.get(box)).toEqual(files)
+    attached.delete(box)
+    choosesReply(box, true)
+    await stays()
+    choosesReply(box, false)
+    expect(await ch.toDraft()).toBeNull()
+    expect(drafts.get(box)).toBe("ship it")
+  })
+
+  test("words typed while the line is being written down stay, and so does the line with its files", async () => {
+    let gate = Promise.resolve()
+    const shelf: RecordShelf = { all: async () => [], put: () => gate, drop: async () => {}, tidy: async () => {}, clear: async () => {} }
+    await restoreUnsent(shelf, storage)
+    const ch = await failedLine()
+    const written = Promise.withResolvers<void>()
+    gate = written.promise
+    await ch.toDraft()
+    expect([drafts.get(box) ?? "", unsentIn(me).length]).toEqual(["", 1])
+    drafts.set(box, "typed meanwhile")
+    await act(async () => written.resolve())
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
+    expect([drafts.get(box), attached.has(box), linesNow(box), taken]).toEqual(["typed meanwhile", false, [], []])
+  })
+
+  test("the line goes only once words and files are saved", async () => {
+    const ch = await failedLine()
+    const saves = Promise.withResolvers<boolean>()
+    const saving = spyOn(attached, "isSaved").mockImplementation(() => saves.promise)
+    await ch.toDraft()
+    expect([drafts.get(box), unsentIn(me).length, taken]).toEqual(["ship it", 1, []])
+    await act(async () => saves.resolve(false))
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", media }])
+    expect([drafts.get(box), attached.has(box), taken]).toEqual(["", false, []])
+    saving.mockImplementation(async () => true)
+    expect(await ch.toDraft()).toBeNull()
+    expect(unsentIn(me)).toEqual([])
+  })
+
+  const typed = (text: string) => {
+    drafts.set(box, text)
+    edited(box)
+  }
+
+  test("a first try that did arrive isn't sent twice after a character came and went, and its identity is on the disk", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 7 }]])
+    typed("ship it!")
+    typed("ship it")
+    ch.answers(ch.land)
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(new Set(ch.tried.map((x) => x.id))).toEqual(new Set([id]))
+    expect(ch.relay.size).toBe(1)
+    expect(returnedOnDisk()).toEqual([])
+  })
+
+  test("changed words go as a message of their own, so they show even when the first try did arrive", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    typed("ship it tomorrow")
+    ch.answers(ch.land)
+    await ch.say("ship it tomorrow", { box: { key: box }, images: files })
+    expect([...ch.relay.values()]).toEqual(["ship it", "ship it tomorrow"])
+  })
+
+  test("a reply chosen after that wins over the one the line had, and an emptied box forgets the line", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { block: { th: "th1", id: "b1" }, replyId: "m9", replyFrom: "atlas" })
+    await ch.pass(61_000)
+    expect(await ch.toDraft()).toBeNull()
+    await ch.say("ship it", { box: { key: box }, replyTo: 4 })
+    expect(unsentIn(me)).toMatchObject([{ replyTo: 4 }])
+    expect([unsentIn(me)[0]?.replyId, unsentIn(me)[0]?.replyFrom]).toEqual([undefined, undefined])
+    await act(async () => void changeUnsent(me, () => []))
+    drafts.set(box, "")
+    await ch.say("again", { block: { th: "th1", id: "b1" }, replyTo: 7 })
+    expect(await ch.toDraft()).toBeNull()
+    typed("")
+    expect(takeReturned(box)).toBeUndefined()
+  })
+
+  test("with files, the reply to a message that hasn't landed is still there after the upload", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { block: { th: "th1", id: "b1" }, media, replyId: "m9", replyFrom: "atlas" })
+    await ch.pass(61_000)
+    expect(await ch.toDraft()).toBeNull()
+    let held = ""
+    await act(async () => {
+      held = openedRun("kiwi")?.hold?.(general, "ship it", { box: { key: box }, images: files, block: { th: "", id: "b2" } }).id ?? ""
+    })
+    expect(unsentIn(me)).toMatchObject([{ id: held, replyId: "m9", replyFrom: "atlas" }])
+    await ch.say("ship it", { held, box: { key: box }, media, block: { th: "th1", id: "b2" } })
+    expect(unsentIn(me)).toMatchObject([{ id: held, replyId: "m9", replyFrom: "atlas" }])
+  })
+
+  const tia: Where = { kind: "dm", with: "tia" }
+  const dmBox = composerKey("kiwi", tia)
+  const emptied = () => {
+    drafts.delete(dmBox)
+    attached.delete(dmBox)
+    takeReturned(dmBox)
+  }
+
+  test("a direct line keeps its person: when the name isn't theirs any more it says so, and it goes to nobody else", async () => {
+    emptied()
+    const ch = await opened()
+    await ch.live(offline)
+    const aim = { pk: "pk-first-tia", person: true }
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, aim }, tia)
+    expect(unsentIn(me)).toMatchObject([{ failed: expect.any(String), aim }])
+    expect(await ch.toDraft()).toBeNull()
+    expect(drafts.get(dmBox)).toBe("just for you")
+    expect(said.at(-1)).toBe(t("live.unsent.not.theirs", { name: "tia" }))
+    ch.answers(ch.land)
+    await ch.say("just for you, tia", { box: { key: dmBox } }, tia)
+    expect(unsentIn(me)).toMatchObject([{ text: "just for you, tia", failed: expect.any(String), aim }])
+    expect(ch.relay.size).toBe(0)
+  })
+
+  test("the notice about that person goes when the box is emptied, and what is typed next is for whoever the chat is with", async () => {
+    emptied()
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, aim: { pk: "pk-first-tia", person: true } }, tia)
+    expect(await ch.toDraft()).toBeNull()
+    const lasts = spyOn(toasts, "announce").mock.calls.at(-1)?.[2]?.lasts
+    let isOver = false
+    lasts?.until(() => (isOver = true))
+    drafts.set(dmBox, "just for")
+    edited(dmBox)
+    expect(isOver).toBe(false)
+    drafts.set(dmBox, "")
+    edited(dmBox)
+    expect(isOver).toBe(true)
+    await ch.say("hello", { box: { key: dmBox } }, tia)
+    expect(unsentIn(me).map((p) => [p.text, p.aim])).toEqual([["hello", undefined]])
+  })
+
+  const uploading = async () => {
+    const aside = { ...answered, id: "m6", seq: 6, body: "between us", to: ["tia"], dm: true } as Wire
+    const left = { name: "tia", pk: "pk-first-tia", owner: false, at: 0, active: false, kind: "human" } as const
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.holding({ messages: [aside, answered], state: fold([ops, aside, answered], [...roster, left], NOW) })
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, media, replyTo: 6, aim: { pk: "pk-first-tia", person: true } }, tia)
+    const id = unsentIn(me)[0]?.id ?? ""
+    expect(await ch.toDraft()).toBeNull()
+    const line = { box: { key: dmBox }, images: files, replyTo: 6, block: { th: "", id: "b2" } }
+    const upload = async () => {
+      let held: ReturnType<NonNullable<NonNullable<ReturnType<typeof openedRun>>["hold"]>> | undefined
+      await act(async () => void (held = openedRun("kiwi")?.hold?.(tia, "just for you", line)))
+      drafts.set(dmBox, "")
+      attached.delete(dmBox)
+      return () => act(async () => void (await held?.giveBack("offline", () => said.push("the old way"))))
+    }
+    return { ch, id, upload }
+  }
+
+  test("an upload that fails twice brings person, reply and identity back with the files both times", async () => {
+    emptied()
+    const { ch, id, upload } = await uploading()
+    const failsOnce = async () => {
+      const fails = await upload()
+      expect(unsentIn(me)).toMatchObject([{ id, replyTo: 6, aim: { pk: "pk-first-tia" } }])
+      await fails()
+      expect(said).not.toContain("the old way")
+      expect(unsentIn(me)).toEqual([])
+      expect([drafts.get(dmBox), attached.get(dmBox), replyBack(dmBox)]).toEqual(["just for you", files, 6])
+    }
+    await failsOnce()
+    await failsOnce()
+    await upload()
+    expect(unsentIn(me)).toMatchObject([{ id, replyTo: 6, aim: { pk: "pk-first-tia" } }])
+    expect(ch.relay.size).toBe(0)
+  })
+
+  test("with something new in the box by then, the line stays with all its files", async () => {
+    emptied()
+    const { ch, id, upload } = await uploading()
+    const fails = await upload()
+    drafts.set(dmBox, "typed meanwhile")
+    await fails()
+    expect(said.at(-1)).toBe(t("live.unsent.box.in.use"))
+    expect(unsentIn(me)).toMatchObject([{ id, text: "just for you", images: files, byHand: true, replyTo: 6, aim: { pk: "pk-first-tia" } }])
+    expect([drafts.get(dmBox), linesNow(dmBox)]).toEqual(["typed meanwhile", []])
+    drafts.set(dmBox, "")
+    expect(await ch.toDraft()).toBeNull()
+    expect(attached.get(dmBox)).toEqual(files)
+    attached.delete(dmBox)
+  })
+
+  test("a refused send of a returned line brings its reply and identity back too", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    expect(await ch.toDraft()).toBeNull()
+    ch.answers(refused)
+    drafts.set(box, "")
+    attached.delete(box)
+    await ch.say("ship it", { box: { key: box }, images: files, replyTo: 7 })
+    expect(unsentIn(me)).toEqual([])
+    expect([drafts.get(box), attached.get(box)]).toEqual(["ship it", files])
+    expect(takeReturned(box)).toMatchObject({ id, replyTo: 7 })
+  })
+
+  test("a reply that was cancelled or changed stays so after a restart, and then it is a message of its own", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    keepsReply(box, { seq: 9, from: "jow" })
+    expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 9 }]])
+    keepsReply(box, null)
+    expect(returnedOnDisk()[0]?.[1].replyTo).toBeUndefined()
+    ch.answers(ch.land)
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(ch.relay.size).toBe(2)
+  })
+
+  test("a reply changed to a message still on its way is saved as that message, and after a restart it answers it once it has landed", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id ?? ""
+    ch.relay.set(id, "ship it")
+    expect(await ch.toDraft()).toBeNull()
+    keepsReply(box, { seq: -5, from: "atlas", local: { id: "lead-b", copy: { state: "waiting" } } })
+    const [, saved] = returnedOnDisk()[0] ?? []
+    expect(saved).toMatchObject({ id, replyId: "lead-b", replyFrom: "atlas" })
+    expect(saved?.replyTo).toBeUndefined()
+    const wired: SendOptions[] = []
+    await ch.arrived({ v: 1, id: "lead-b", seq: 12, from: "atlas", pk: "pk-atlas", sigOk: true, kind: "msg", body: "Shipped.", ts: NOW, rts: NOW } as Wire)
+    ch.answers(async (body, opts) => (wired.push(opts), ch.land(body, opts)))
+    await ch.say("ship it", { box: { key: box }, images: files })
+    expect(wired).toMatchObject([{ re: [12] }])
+    expect(wired[0]?.cid).not.toBe(id)
+  })
+
+  test("when the changed reply can't be saved, the draft keeps its id and person rather than losing them with the reply", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    expect(await ch.toDraft()).toBeNull()
+    const full = spyOn(storage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    spies.push(full)
+    keepsReply(box, { seq: 9, from: "jow" })
+    expect(returnedOnDisk()).toMatchObject([[box, { id, replyTo: 7 }]])
+    expect(replyBack(box)).toBe(9)
+  })
+
+  test("a file that is gone is left out and said; one that can't be read right now keeps the line", async () => {
+    const ch = await failedLine()
+    stored.image = () => {
+      throw new Error("no connection")
+    }
+    expect(await ch.toDraft()).toBe("no connection")
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it" }])
+    expect(drafts.get(box) ?? "").toBe("")
+    stored.image = () => null
+    expect(await ch.toDraft()).toBeNull()
+    expect(attached.get(box)).toEqual(files.slice(1))
+    expect(said.at(-1)).toBe(t("live.unsent.files.left.out"))
   })
 })
 
