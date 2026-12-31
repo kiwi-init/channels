@@ -1,19 +1,25 @@
 import { afterAll, expect, test } from "bun:test"
 
+import type { Reader } from "@kiwi/channel/reader.ts"
 import type { ChannelView, StoreSnapshot } from "@kiwi/secrets/secrets.ts"
 
 const CODE = `mc2-${"a".repeat(22)}-${"b".repeat(16)}`
 const ROOM = "room-shared"
 const OTHER = "room-other"
 
+let publish: (next: StoreSnapshot) => void = () => {}
 const disk = new Map<string, string>()
 const localStorage = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v), removeItem: (k: string) => void disk.delete(k) }
 const maya = { code: CODE, label: "maya", pk: "pk-maya", at: 1, access: { roomId: ROOM } } as unknown as ChannelView
+const sam = { ...maya, label: "sam", pk: "pk-sam" }
 const snapshot = { relayUrl: "", person: null, channels: [maya], aside: [], computers: [], phones: [], pending: [], personalities: [] } as unknown as StoreSnapshot
 
 const was = (["window", "localStorage"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage })
-Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi: { getSnapshot: () => snapshot, onStore() {} }, dispatchEvent: () => true, addEventListener() {}, localStorage } })
+Object.defineProperty(globalThis, "window", {
+  configurable: true,
+  value: { kiwi: { getSnapshot: () => snapshot, onStore: (on: typeof publish) => void (publish = on) }, dispatchEvent: () => true, addEventListener() {}, localStorage },
+})
 
 const { markSeen, needsNow } = await import("@kiwi/channel/news.ts")
 const { flushWrites } = await import("@kiwi/channel/write-behind.ts")
@@ -21,6 +27,7 @@ const { markSeenIn, roomsFrom, seenIn } = await import("@kiwi/app/threads.ts")
 const { asidesFrom, noteShown, readTogether, shownHere, splitAsides, togetherAt } = await import("~/live/asides-from")
 const { forgetChannel } = await import("@kiwi/channel/store.ts")
 await import("~/live/unsent")
+const { readerOf } = await import("@kiwi/channel/reader.ts")
 const { finishExits } = await import("~/live/unsent-exit")
 
 afterAll(() => {
@@ -30,27 +37,54 @@ afterAll(() => {
   }
 })
 
-test("who joins a channel after somebody left it on this device starts with no count and no read positions of theirs", async () => {
-  for (const room of [ROOM, OTHER]) {
-    markSeen(room, 9, 2)
-    markSeenIn(room, { main: 9 })
-    roomsFrom(room)
-    splitAsides(room)
-    readTogether(room, 9)
-    noteShown(room, [7])
-  }
+function readAll(reader: Reader, upTo: number): void {
+  markSeenIn(reader, { main: upTo })
+  roomsFrom(reader)
+  splitAsides(reader)
+  readTogether(reader, upTo)
+  noteShown(reader, [7])
+}
+
+const left = (reader: Reader) => [seenIn(reader).main, asidesFrom(reader), togetherAt(reader), [...shownHere(reader)]]
+
+async function leave(): Promise<void> {
   flushWrites()
-  markSeenIn(ROOM, { main: 12 })
   await forgetChannel(CODE).catch(() => {
     // This bridge can't forget a key: only what the page keeps is looked at here.
   })
   await finishExits()
   flushWrites()
-  const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room), [...shownHere(room)]]
-  expect(left(ROOM)).toEqual([0, undefined, undefined, 0, []])
+}
+
+test("who joins a channel after somebody left it on this device starts with no count and no read positions of theirs", async () => {
+  for (const room of [ROOM, OTHER]) {
+    markSeen(room, 9, 2)
+    readAll(readerOf(room, "pk-maya"), 9)
+  }
+  flushWrites()
+  markSeenIn(readerOf(ROOM, "pk-maya"), { main: 12 })
+  await leave()
+  expect([needsNow(ROOM, 0, false), ...left(readerOf(ROOM, "pk-maya"))]).toEqual([0, undefined, undefined, 0, []])
   const kept = [...disk].filter(([key, value]) => `${key}${value}`.includes(ROOM))
   const exits = kept.filter(([key]) => key.startsWith("kiwi:unsent:out:")).map(([, value]) => JSON.parse(value))
   expect(exits).toEqual([{ id: expect.any(String), at: expect.any(Number), who: `${ROOM}\npk-maya` }])
   expect(kept).toHaveLength(exits.length)
-  expect(left(OTHER)).toEqual([2, 9, expect.any(Number), 9, [7]])
+  expect([needsNow(OTHER, 0, false), ...left(readerOf(OTHER, "pk-maya"))]).toEqual([2, 9, expect.any(Number), 9, [7]])
+})
+
+test("leaving with one of two accounts on this device keeps what the other one read, and its unmoved older marks (#3808)", async () => {
+  const room = "room-two"
+  const here = { ...maya, access: { roomId: room } } as unknown as ChannelView
+  const other = { ...sam, access: { roomId: room } } as unknown as ChannelView
+  publish({ ...snapshot, channels: [here, other] })
+  readAll(readerOf(room, "pk-maya"), 9)
+  readAll(readerOf(room, "pk-sam"), 5)
+  disk.set(`mc.places-sent.${room}`, "2:1")
+  await leave()
+  expect(left(readerOf(room, "pk-maya"))).toEqual([undefined, undefined, 0, []])
+  expect(left(readerOf(room, "pk-sam"))).toEqual([5, expect.any(Number), 5, [7]])
+  expect(disk.get(`mc.places-sent.${room}`)).toBe("2:1")
+  publish({ ...snapshot, channels: [other] })
+  await leave()
+  expect([...disk.keys()].filter((key) => key.includes(room) && !key.startsWith("kiwi:unsent:out:"))).toEqual([])
 })

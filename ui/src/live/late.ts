@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react"
 
 import { READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
+import type { Reader } from "@kiwi/channel/reader.ts"
 import { holds, lateIn, notePassed, watchPassed, type ShownIn, type Stretch } from "@kiwi/channel/unopened.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 
@@ -10,8 +11,8 @@ export type IsNew = (seq: number, readTo: number) => boolean
 
 export const byMark: IsNew = (seq, readTo) => seq > readTo
 
-export function useIsNew(room: string, where: ShownIn, seen: Seen, deleted: { has(seq: number): boolean }): IsNew {
-  const late = useSyncExternalStore(watchPassed, () => lateIn(room, where))
+export function useIsNew(reader: Reader, where: ShownIn, seen: Seen, deleted: { has(seq: number): boolean }): IsNew {
+  const late = useSyncExternalStore(watchPassed, () => lateIn(reader, where))
   const floor = seen[READ_FLOOR] ?? 0
   return useMemo(() => (seq, readTo) => (seq > readTo || (seq > floor && holds(late, seq))) && !deleted.has(seq), [late, floor, deleted])
 }
@@ -38,6 +39,6 @@ function openIn(messages: readonly Wire[], late: readonly Stretch[], isShown: (m
   return out
 }
 
-export function passed(room: string, messages: readonly Wire[], upTo: number, shownIn: ShownIn, isShown: (m: Wire) => boolean): void {
-  notePassed(room, upTo, seenIn(room)[READ_FLOOR] ?? 0, shownIn, (late) => openIn(messages, late, isShown))
+export function passed(reader: Reader, messages: readonly Wire[], upTo: number, shownIn: ShownIn, isShown: (m: Wire) => boolean): void {
+  notePassed(reader, upTo, seenIn(reader)[READ_FLOOR] ?? 0, shownIn, (late) => openIn(messages, late, isShown))
 }

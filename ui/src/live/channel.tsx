@@ -7,6 +7,7 @@ import { reviewStillRequired } from "@kiwi/core/prs.ts"
 import { docTakesRoom, docThread } from "@kiwi/core/doc/threads.ts"
 import { surelyIn } from "@kiwi/core/state/places.ts"
 import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@kiwi/core/state.ts"
+import { readerOf } from "@kiwi/channel/reader.ts"
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
@@ -216,13 +217,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const me = member.identity.name
   const roomId = member.access.roomId
   const code = member.code
-  const seen = useSeen(roomId)
+  const reader = readerOf(roomId, member.identity.pk)
+  const seen = useSeen(reader)
   const wakes = useWakes(roomId)
   const elsewhere = useSharedHere(roomId)
   const newMembers = useNewMembers(roomId)
   const newPowers = useNewPowers(roomId)
   const pictures = usePictures(code, ch, shownWire)
-  useMarksSync(ch, roomId, caughtUp)
+  useMarksSync(ch, reader, caughtUp)
   const known = useKnownChannels()
   const icon = iconUrl(useIcons().get(roomId) ?? null)
   const owner = ownerOf(roomId, member.identity.pk)
@@ -295,17 +297,17 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     idOf
   )
   const settled = useKept(asks.settled, idOf)
-  const from = roomsFrom(roomId)
+  const from = roomsFrom(reader)
   const { muted } = usePrefs()
   const split = !!state.lead
-  const asidesAt = useAsidesFrom(roomId)
-  const together = useTogetherAt(roomId)
-  const here = useShownHere(roomId)
+  const asidesAt = useAsidesFrom(reader)
+  const together = useTogetherAt(reader)
+  const here = useShownHere(reader)
   const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
   const asideOf = useMemo(() => (split && writer ? apartFrom(state.lead, state, writer) : undefined), [split, writer, state])
   const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together, here)), [writer, asidesAt, together, here, seen])
-  const isNew = useIsNew(roomId, "place", seen, state.deleted)
-  const isNewReply = useIsNew(roomId, "thread", seen, state.deleted)
+  const isNew = useIsNew(reader, "place", seen, state.deleted)
+  const isNewReply = useIsNew(reader, "thread", seen, state.deleted)
   const rooms = useKept(
     useMemo(
       () => roomsOf(state, messages, me, seen, from, asideOf, asideRead, isNew).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
@@ -768,23 +770,23 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       })
   }, [isOwner, ready, connection, code])
 
-  const firstVisit = useRef(Object.keys(seenIn(roomId)).length === 0)
+  const firstVisit = useRef(Object.keys(seenIn(reader)).length === 0)
   useEffect(() => {
     if (!firstVisit.current || !messages.length) return
     firstVisit.current = false
-    markSeenIn(roomId, firstMarks(state, messages, me))
-    settleUnopened(roomId, messages.at(-1)?.seq ?? 0)
-  }, [firstVisit, messages, state, roomId, me])
+    markSeenIn(reader, firstMarks(state, messages, me))
+    settleUnopened(reader, messages.at(-1)?.seq ?? 0)
+  }, [firstVisit, messages, state, reader, me])
 
   useEffect(() => {
-    if (!firstVisit.current) splitAsides(roomId)
-  }, [messages, roomId])
+    if (!firstVisit.current) splitAsides(reader)
+  }, [messages, reader])
   const takenOver = useRef(false)
   useEffect(() => {
     if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return
     takenOver.current = true
-    markRead(roomId, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt), messages)
-  }, [caughtUp, writer, asidesAt, messages, state, me, roomId, ch])
+    markRead(reader, asidesRead(messages, state, me, seenIn(reader), writer, asidesAt), messages)
+  }, [caughtUp, writer, asidesAt, messages, state, me, reader, ch])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))
@@ -797,21 +799,21 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    readPlace(roomId, state, where, me, lastHere, messages, split ? writer : undefined)
-    if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
-  }, [where, lastHere, roomId, ch, me, shown, messages, state, writer, split, caughtUp])
+    readPlace(reader, state, where, me, lastHere, messages, split ? writer : undefined)
+    if (!split && caughtUp && isGeneral(where)) readTogether(reader, lastHere)
+  }, [where, lastHere, reader, ch, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])
   useEffect(() => {
     if (openThread === null || !lastInThread || !shown) return
-    markSeenIn(roomId, { ...seenByThread(messages, state, me, openThread, seenIn(roomId)), [threadSeenKey(openThread)]: lastInThread })
-    passed(roomId, messages, lastInThread, "thread", (m) => m.seq === openThread || state.threadOf.get(m.seq) === openThread)
-  }, [openThread, lastInThread, roomId, shown, messages, state, me])
+    markSeenIn(reader, { ...seenByThread(messages, state, me, openThread, seenIn(reader)), [threadSeenKey(openThread)]: lastInThread })
+    passed(reader, messages, lastInThread, "thread", (m) => m.seq === openThread || state.threadOf.get(m.seq) === openThread)
+  }, [openThread, lastInThread, reader, shown, messages, state, me])
   const task = view.task
   const lastInTask = useMemo(() => (task === null ? 0 : (state.places.get(placeKey({ kind: "task", task }))?.last ?? 0)), [task, state.places])
   useEffect(() => {
-    if (task !== null && lastInTask && shown) readPlace(roomId, state, { kind: "task", task }, me, lastInTask, messages)
-  }, [task, lastInTask, roomId, shown, state, me, messages])
+    if (task !== null && lastInTask && shown) readPlace(reader, state, { kind: "task", task }, me, lastInTask, messages)
+  }, [task, lastInTask, reader, shown, state, me, messages])
 
   const needs = useMemo(() => openAsks({ asks: everyAsk }).length, [everyAsk])
   const top = Math.max(live.head, messages.at(-1)?.seq ?? 0)

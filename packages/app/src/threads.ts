@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import type { SendOptions } from "@kiwi/core/client.ts";
 import { chooseThread, MAIN, placeKey, type ChannelState, type Place } from "@kiwi/core/state.ts";
+import type { Reader } from "@kiwi/channel/reader.ts";
 import { dropWrite, writeLater } from "@kiwi/channel/write-behind.ts";
 
 export { MAIN, dmPlace, placeFromKey, placeKey, type Place } from "@kiwi/core/state.ts";
@@ -23,19 +24,19 @@ export function sendFrom(state: Pick<ChannelState, "tasks" | "lead" | "members">
 
 // ---------- what's been read where ----------
 //
-// Per channel, the newest message this browser has seen in each place, kept in localStorage (best
+// Per channel and account, the newest message this browser has seen in each place, kept in localStorage (best
 // effort) and shared with every view through a tiny store, so marking a place read is an update to
 // the outside world, not a render.
 
-const seenKey = (room: string) => `mc.places-seen.${room}`;
+const seenKey = (reader: Reader) => `mc.places-seen.${reader}`;
 const SEEN_KEEP = 500;
 const MAIN_KEY = placeKey(MAIN);
-const seenCache = new Map<string, Record<string, number>>();
+const seenCache = new Map<Reader, Record<string, number>>();
 const seenListeners = new Set<() => void>();
 
-function loadSeen(room: string): Record<string, number> {
+function loadSeen(reader: Reader): Record<string, number> {
   try {
-    const v = JSON.parse(localStorage.getItem(seenKey(room)) ?? "{}") as unknown;
+    const v = JSON.parse(localStorage.getItem(seenKey(reader)) ?? "{}") as unknown;
     return v && typeof v === "object" ? (v as Record<string, number>) : {};
   } catch {
     return {};
@@ -43,15 +44,15 @@ function loadSeen(room: string): Record<string, number> {
 }
 
 /** What this browser has seen where in a channel (the same object until it changes). */
-export function seenIn(room: string): Record<string, number> {
-  let v = seenCache.get(room);
-  if (!v) seenCache.set(room, (v = loadSeen(room)));
+export function seenIn(reader: Reader): Record<string, number> {
+  let v = seenCache.get(reader);
+  if (!v) seenCache.set(reader, (v = loadSeen(reader)));
   return v;
 }
 
 /** Raise what's been seen in some places of a channel; never lowers anything. */
-export function markSeenIn(room: string, updates: Record<string, number>): void {
-  const was = seenIn(room);
+export function markSeenIn(reader: Reader, updates: Record<string, number>): void {
+  const was = seenIn(reader);
   if (Object.entries(updates).every(([k, v]) => (was[k] ?? 0) >= v)) return;
   const next = { ...was };
   for (const [k, v] of Object.entries(updates)) next[k] = Math.max(next[k] ?? 0, v);
@@ -63,13 +64,13 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
         .sort((a, b) => a[1] - b[1])
         .slice(0, entries.length - SEEN_KEEP))
         delete next[k];
-  seenCache.set(room, next);
-  writeLater(seenKey(room), JSON.stringify(next));
+  seenCache.set(reader, next);
+  writeLater(seenKey(reader), JSON.stringify(next));
   for (const l of seenListeners) l();
 }
 
-const sentKey = (room: string) => `mc.places-sent.${room}`;
-const sentCache = new Map<string, string>();
+const sentKey = (reader: Reader) => `mc.places-sent.${reader}`;
+const sentCache = new Map<Reader, string>();
 
 function printOf(marks: Readonly<Record<string, number>>): string {
   const text = JSON.stringify(marks);
@@ -78,22 +79,22 @@ function printOf(marks: Readonly<Record<string, number>>): string {
   return `${text.length}:${sum}`;
 }
 
-export function isSent(room: string, marks: Readonly<Record<string, number>>): boolean {
+export function isSent(reader: Reader, marks: Readonly<Record<string, number>>): boolean {
   if (!Object.keys(marks).length) return true;
-  let sent = sentCache.get(room);
+  let sent = sentCache.get(reader);
   try {
-    sent ??= localStorage.getItem(sentKey(room)) ?? undefined;
+    sent ??= localStorage.getItem(sentKey(reader)) ?? undefined;
   } catch {
     // Without storage, what was sent is known until the page reloads.
   }
   return sent === printOf(marks);
 }
 
-export function noteSent(room: string, marks: Readonly<Record<string, number>>): void {
+export function noteSent(reader: Reader, marks: Readonly<Record<string, number>>): void {
   const print = printOf(marks);
-  sentCache.set(room, print);
+  sentCache.set(reader, print);
   try {
-    localStorage.setItem(sentKey(room), print);
+    localStorage.setItem(sentKey(reader), print);
   } catch {
     // Not kept: after a restart these marks are sent once more.
   }
@@ -123,42 +124,42 @@ export function shownPart(seen: Readonly<Record<string, number>>, agent: string)
 
 export const seenAt = (seen: Readonly<Record<string, number>>, key: string, unseen = 0): number => Math.max(seen[key] ?? unseen, seen[READ_FLOOR] ?? 0);
 
-const roomsFromKey = (room: string) => `mc.rooms-from.${room}`;
-const roomsFromCache = new Map<string, number>();
+const roomsFromKey = (reader: Reader) => `mc.rooms-from.${reader}`;
+const roomsFromCache = new Map<Reader, number>();
 
-export function roomsFrom(room: string): number {
-  const known = roomsFromCache.get(room);
+export function roomsFrom(reader: Reader): number {
+  const known = roomsFromCache.get(reader);
   if (known !== undefined) return known;
-  let from = seenIn(room).main ?? 0;
+  let from = seenIn(reader).main ?? 0;
   try {
-    const kept = localStorage.getItem(roomsFromKey(room));
+    const kept = localStorage.getItem(roomsFromKey(reader));
     if (kept !== null && Number.isSafeInteger(Number(kept))) from = Number(kept);
-    else localStorage.setItem(roomsFromKey(room), String(from));
+    else localStorage.setItem(roomsFromKey(reader), String(from));
   } catch {
     // Without storage, the main mark stands in for every room until the page reloads.
   }
-  roomsFromCache.set(room, from);
+  roomsFromCache.set(reader, from);
   return from;
 }
 
-export function forgetSeen(room: string): void {
-  seenCache.delete(room);
-  roomsFromCache.delete(room);
-  sentCache.delete(room);
-  dropWrite(seenKey(room));
+export function forgetSeen(reader: Reader): void {
+  seenCache.delete(reader);
+  roomsFromCache.delete(reader);
+  sentCache.delete(reader);
+  dropWrite(seenKey(reader));
   try {
-    localStorage.removeItem(seenKey(room));
-    localStorage.removeItem(roomsFromKey(room));
-    localStorage.removeItem(sentKey(room));
+    localStorage.removeItem(seenKey(reader));
+    localStorage.removeItem(roomsFromKey(reader));
+    localStorage.removeItem(sentKey(reader));
   } catch {
     // Without storage there is nothing on the disk to forget.
   }
   for (const l of seenListeners) l();
 }
 
-export function useSeen(room: string): Record<string, number> {
+export function useSeen(reader: Reader): Record<string, number> {
   return useSyncExternalStore(
     (l) => (seenListeners.add(l), () => void seenListeners.delete(l)),
-    () => seenIn(room),
+    () => seenIn(reader),
   );
 }
