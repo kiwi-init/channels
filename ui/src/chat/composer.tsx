@@ -11,7 +11,7 @@ import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
 import { justChosen, preview, replyTo as replyingTo, resolved, useReplying } from "~/chat/reply"
-import { attached, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { attached, boxWaits, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { linesNow, STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -202,6 +202,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     toast,
     anyFile: !!doc,
     locked: busy,
+    onReading: () => boxWaits(key, true),
   })
   const queued = useRef<string | null>(null)
   const at = useContext(EditHere)
@@ -235,6 +236,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       else if (quoting) chooseReply(key, quoting)
     }
     const go = () => {
+      boxWaits(key, false)
       const say = sayer()
       if (had && !say) return toast(t("chat.composer.doc.closed"), "error")
       const opts = {
@@ -253,6 +255,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     }
     if (answered === undefined || answered <= 0) return go()
     area.current?.focus()
+    boxWaits(key, true)
     look(async () => (await actions.answersIn(channel.code, where, answered)) || null, go)
   }
   const sendQueued = useEffectEvent(() => {
@@ -261,8 +264,11 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     if (value !== null) send(value)
   })
   useEffect(() => {
-    if (!reading) sendQueued()
-  }, [reading])
+    if (reading || busy) return
+    boxWaits(key, false)
+    sendQueued()
+  }, [reading, busy, key])
+  useEffect(() => () => boxWaits(key, false), [key])
   const ready = !busy && (!!text.trim() || files.length > 0)
 
   const stopOnEscape = (e: KeyboardEvent) => {

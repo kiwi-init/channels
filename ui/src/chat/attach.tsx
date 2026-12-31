@@ -87,6 +87,7 @@ export function useAttach({
   anyFile = false,
   locked = false,
   refused,
+  onReading,
 }: {
   files: readonly Upload[]
   setFiles: (next: (now: Upload[]) => Upload[]) => void
@@ -95,11 +96,13 @@ export function useAttach({
   anyFile?: boolean
   locked?: boolean
   refused?: () => string | null
+  onReading?: () => void
 }) {
   const [reading, setReading] = useState(0)
   const [dropping, setDropping] = useState(false)
   const add = (upload: Upload) => setFiles((now) => (now.length < MAX_FILES ? [...now, upload] : now))
   const track = (job: Promise<unknown>): void => {
+    onReading?.()
     setReading((n) => n + 1)
     void job.finally(() => setReading((n) => n - 1))
   }
@@ -114,10 +117,12 @@ export function useAttach({
   const takeIn = (dt: DataTransfer) => {
     setDropping(false)
     if (dt.files.length) return attach([...dt.files])
-    void takeDropped(dt).then(({ files: dropped, refused: why }) => {
-      for (const w of why) toast(w, "error")
-      attach(dropped)
-    })
+    track(
+      takeDropped(dt).then(({ files: dropped, refused: why }) => {
+        for (const w of why) toast(w, "error")
+        attach(dropped)
+      })
+    )
   }
 
   const dropped = useEffectEvent((dt: DataTransfer) => takeIn(dt))

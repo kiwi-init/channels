@@ -26,7 +26,7 @@ void mock.module("~/chat/kept-db", () => ({
   oneIn: async () => undefined,
   change: async (act: (s: typeof stores) => void) => act(stores),
 }))
-const { attached, chooseReply, composerKey, drafts, replyIn } = await import("~/chat/drafts")
+const { attached, boxWaits, chooseReply, composerKey, drafts, giveBackAs, isBoxEmpty, replyBack, replyIn } = await import("~/chat/drafts")
 const { linesNow, park } = await import("~/chat/stash")
 const { takeLine } = await import("~/chat/take-line")
 
@@ -114,4 +114,58 @@ test("the same id in another chat's stash stays where it is", async () => {
   park(other, { id: "l", text: "of the other chat", at: 1 })
   expect(await takeLine(box, other, "l")).toBe("taken")
   expect([now(), linesNow(other)]).toEqual([["of the other chat", ["from the stash"]], []])
+})
+
+test("words typed here and not saved yet stay in the box, and what the other window saved is not written over by taking", async () => {
+  drafts.set(box, "typed here")
+  elsewhere("saved there")
+  expect(await takeLine(box, box, "l")).toBe("changed")
+  expect(now()).toEqual(["typed here", ["from the stash"]])
+  expect(disk.get(`kiwi:draft:${box}`)).toContain("saved there")
+})
+
+test("words the other window saves while the files are looked up count as well", async () => {
+  drafts.set(box, "typed here")
+  drafts.flush()
+  const taking = takeLine(box, box, "l")
+  elsewhere("saved there")
+  expect(await taking).toBe("changed")
+  expect(now()).toEqual(["saved there", ["from the stash"]])
+})
+
+test("words and a file the other window cleared go here too, and aren't stashed again", async () => {
+  drafts.set(box, "typed here")
+  drafts.flush()
+  attached.set(box, [picture])
+  await attached.settled()
+  disk.delete(`kiwi:draft:${box}`)
+  files.delete(box)
+  expect(await takeLine(box, box, "l")).toBe("changed")
+  expect([drafts.get(box), attached.get(box), words()]).toEqual(["", undefined, ["from the stash"]])
+  expect(await takeLine(box, box, "l")).toBe("taken")
+  expect(now()).toEqual(["from the stash", []])
+})
+
+test("a file that was sent from here is no change of another window", async () => {
+  attached.set(box, [picture])
+  const lent = attached.lend(box)
+  expect(await takeLine(box, box, "l")).toBe("taken")
+  attached.sent(lent.key)
+  await attached.settled()
+  park(box, { id: "m", text: "another", at: 2 })
+  expect(await takeLine(box, box, "m")).toBe("taken")
+})
+
+test("a saved reply counts, also when the message it answers isn't loaded", async () => {
+  giveBackAs({ id: "m", same: "s", replyTo: 7 }, box, "my answer", [])
+  expect(await takeLine(box, box, "l")).toBe("busy")
+  expect([now(), replyBack(box)]).toEqual([["my answer", ["from the stash"]], 7])
+})
+
+test("while a file is read or a message waits to go out, nothing is taken, also when that starts in between", async () => {
+  const taking = takeLine(box, box, "l")
+  boxWaits(box, true)
+  expect([await taking, await isBoxEmpty(box)]).toEqual(["busy", false])
+  boxWaits(box, false)
+  expect(await takeLine(box, box, "l")).toBe("taken")
 })

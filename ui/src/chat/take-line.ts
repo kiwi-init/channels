@@ -1,14 +1,14 @@
 import "~/i18n/en/chat-box"
 import "~/i18n/en/chat-later"
-import { attached, drafts, edited, noteBack, replyIn } from "~/chat/drafts"
+import { attached, boxHolds, drafts, edited, noteBack } from "~/chat/drafts"
 import { t } from "~/i18n/i18n"
 import { dropLine, lineOf, linesNow, park, showSavedLines } from "~/chat/stash"
 
 export type Took = "taken" | "busy" | "unsaved" | "changed" | "gone"
 
 async function takeNow(key: string, from: string, id: string): Promise<Took> {
-  const [words, files] = [drafts.reread(key), await attached.reread(key)]
-  if (words || files) {
+  const isOtherFile = await attached.reread(key)
+  if (drafts.reread(key) || isOtherFile) {
     noteBack(key)
     return "changed"
   }
@@ -17,9 +17,9 @@ async function takeNow(key: string, from: string, id: string): Promise<Took> {
     showSavedLines()
     return "gone"
   }
-  if (attached.get(key)?.length || replyIn(key)) return "busy"
-  const text = drafts.get(key) ?? ""
-  if (text.trim() && !park(key, lineOf(key, text))) return "unsaved"
+  const holds = boxHolds(key)
+  if (holds === "more") return "busy"
+  if (holds === "words" && !park(key, lineOf(key, drafts.get(key) ?? ""))) return "unsaved"
   drafts.set(key, line.text)
   edited(key)
   if (drafts.isSaved(key) || !drafts.hasDisk()) dropLine(from, id)
