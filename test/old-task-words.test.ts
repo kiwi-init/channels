@@ -17,7 +17,7 @@ import { kiwiCmd } from "./owner.ts";
 setDefaultTimeout(240_000);
 
 const POSTERS = 55;
-const EACH = 100;
+const EACH = 110;
 const IN_THREAD = 10;
 const home = mkdtempSync(join(tmpdir(), "kiwi-old-task-"));
 const dataDir = mkdtempSync(join(tmpdir(), "kiwi-old-task-relay-"));
