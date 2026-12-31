@@ -209,7 +209,7 @@
   color: var(--live);
 }
 
-.ctl-chip:active {
+.ctl-chip:active:not(:where(.v2 button)) {
   transform: scale(0.96);
 }
 

@@ -495,16 +495,12 @@
   color: rgb(250 249 245);
   transition:
     background var(--quick),
-    transform var(--settle);
+    scale var(--settle);
 }
 
 .v2 .send:disabled {
   background: var(--bg-3);
   color: var(--ink-3);
-}
-
-.v2 .send:not(:disabled):active {
-  transform: scale(0.96);
 }
 
 .v2 .compose-hint {
@@ -1020,8 +1016,8 @@ button.v2-step-line:hover,
 }
 
 .v2 .compose textarea:focus-visible,
-.v2-palette-search input:focus-visible,
-.v2-find input:focus-visible {
+.v2 .v2-palette-search input:focus-visible,
+.v2 .v2-find input:focus-visible {
   outline: none;
 }
 
@@ -1959,7 +1955,7 @@ button.v2-step-line:hover,
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  font: 400 var(--t-ui) var(--mono);
+  font: 400 var(--t-ui) var(--code);
   letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1994,7 +1990,7 @@ button.v2-step-line:hover,
 }
 
 .v2-new-field input.v2-new-mono {
-  font: 400 var(--t-ui) var(--mono);
+  font: 400 var(--t-ui) var(--code);
   letter-spacing: -0.01em;
 }
 
@@ -2244,15 +2240,11 @@ button.v2-step-line:hover,
   font: 500 var(--t-stamp) var(--ui);
   transition:
     background var(--quick),
-    transform var(--settle);
+    scale var(--settle);
 }
 
 .v2-pulse-act:hover {
   background: var(--live-grey);
-}
-
-.v2-pulse-act:active {
-  transform: scale(var(--press));
 }
 
 .v2-decide {
@@ -2283,16 +2275,12 @@ button.v2-step-line:hover,
   font: 500 var(--t-stamp) var(--mono);
   transition:
     background var(--quick),
-    transform var(--settle);
+    scale var(--settle);
 }
 
 .v2-decide-count:hover {
   background: var(--wash-2);
   color: var(--ink);
-}
-
-.v2-decide-count:active {
-  transform: scale(var(--press));
 }
 
 .v2-decide-q {
@@ -2327,16 +2315,12 @@ button.v2-step-line:hover,
   font: 400 var(--t-meta) var(--ui);
   transition:
     background var(--quick),
-    transform var(--settle);
+    scale var(--settle);
 }
 
 .v2-chip:hover {
   background: var(--live-grey);
   box-shadow: var(--live-edge);
-}
-
-.v2-chip:active {
-  transform: scale(var(--press));
 }
 
 .v2-chip:disabled {
@@ -2404,11 +2388,7 @@ button.v2-step-line:hover,
   background: var(--ground);
   color: var(--ink);
   font: 500 var(--t-meta) var(--ui);
-  transition: transform var(--settle);
-}
-
-.v2-decide-undo:active {
-  transform: scale(var(--press));
+  transition: scale var(--settle);
 }
 
 .v2 .msg.is-leaving > :not(.msg-leaving) {
@@ -2456,11 +2436,7 @@ button.v2-step-line:hover,
   background: var(--ground);
   color: var(--ink);
   font: 500 var(--t-meta) var(--ui);
-  transition: transform var(--settle);
-}
-
-.v2 .msg-leaving-undo:active {
-  transform: scale(var(--press));
+  transition: scale var(--settle);
 }
 
 .v2 .held-strip {
@@ -2505,11 +2481,7 @@ button.v2-step-line:hover,
   background: var(--ground);
   color: var(--ink);
   font: 500 var(--t-meta) var(--ui);
-  transition: transform var(--settle);
-}
-
-.v2 .held-strip-undo:active {
-  transform: scale(var(--press));
+  transition: scale var(--settle);
 }
 
 .v2-quiet {
@@ -3859,6 +3831,10 @@ button.v2-step-line:hover,
   font: 400 var(--t-stamp) / 1.45 var(--mono);
 }
 
+.v2 .input.is-code {
+  font-family: var(--code);
+}
+
 .v2 :is(code, pre, kbd, samp),
 .v2 .md :is(code, pre, pre *, kbd) {
   font-family: var(--code) !important;
@@ -3985,7 +3961,7 @@ button.v2-step-line:hover,
   color: var(--ink);
   font: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--ink-4);
+  text-decoration-color: var(--faint);
   text-underline-offset: 3px;
   cursor: pointer;
 }
@@ -4307,7 +4283,7 @@ button.v2-step-line:hover,
 }
 
 .v2 .spec-page .spec-doc [data-anchor] {
-  text-decoration: underline dotted var(--ink-4);
+  text-decoration: underline dotted var(--faint);
   text-decoration-thickness: 1px;
   text-underline-offset: 5px;
   cursor: pointer;
@@ -5107,12 +5083,12 @@ button.v2-step-line:hover,
 }
 
 .v2-lead-dot.is-moved {
-  animation: v2-lead-dot-pop 0.35s var(--glide);
+  animation: v2-lead-dot-pop 0.35s ease-out;
 }
 
 .is-working > .v2-lead-dot.is-moved {
   animation:
-    v2-lead-dot-pop 0.35s var(--glide),
+    v2-lead-dot-pop 0.35s ease-out,
     v2-breathe 2.4s steps(4, end) 0.35s 3;
 }
 
@@ -5847,15 +5823,11 @@ button.v2-step-line:hover,
   cursor: pointer;
   transition:
     background var(--quick),
-    transform var(--quick);
+    scale var(--quick);
 }
 
 .v2-set-undo-btn:hover {
   background: var(--wash-2);
-}
-
-.v2-set-undo-btn:active {
-  transform: scale(0.96);
 }
 
 .v2-set-undo-line {
@@ -5889,16 +5861,12 @@ button.v2-step-line:hover,
   font-weight: 500;
   transition:
     background var(--quick),
-    transform var(--quick);
+    scale var(--quick);
 }
 
 .v2-set-batch:hover {
   background: var(--decide);
   color: var(--white);
-}
-
-.v2-set-batch:active {
-  transform: scale(0.96);
 }
 
 .v2-set-row-acts {
@@ -7955,8 +7923,8 @@ button.v2-step-line:hover,
   }
 
   .v2 .compose textarea:focus-visible,
-  .v2-palette-search input:focus-visible,
-  .v2-find input:focus-visible {
+  .v2 .v2-palette-search input:focus-visible,
+  .v2 .v2-find input:focus-visible {
     outline: 2px solid Highlight;
   }
 }
