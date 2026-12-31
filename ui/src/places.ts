@@ -16,7 +16,7 @@ const PLACES = "mc.places"
 const KEEP = 200
 const WRITE_MS = 500
 
-const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
+export const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
 
 export const isSpecRoom = (id: string): boolean => /^spec:\d+$/.test(id)
 
@@ -57,14 +57,14 @@ function read<T>(key: string, parse: (x: unknown) => T | null): Map<string, T> {
   return out
 }
 
-function store<T>(key: string, parse: (x: unknown) => T | null) {
+export function store<T>(key: string, parse: (x: unknown) => T | null, keep = KEEP) {
   let all: Map<string, T> | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   const loaded = (): Map<string, T> => (all ??= read(key, parse))
   const write = () => {
     timer = null
     try {
-      localStorage.setItem(key, JSON.stringify([...loaded()].slice(-KEEP)))
+      localStorage.setItem(key, JSON.stringify([...loaded()].slice(-keep)))
     } catch {
       // Blocked storage or a full disk: this launch still remembers it in memory.
     }
