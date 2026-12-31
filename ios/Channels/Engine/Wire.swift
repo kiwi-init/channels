@@ -351,19 +351,19 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let hold: String?
     let charter: String?
     let lead: String?
-    let members: [MemberView]
+    var members: [MemberView]
     var messages: [MessageView]
     let side: [MessageView]?
     let sideKey: String?
     let tasks: [TaskView]
-    let asks: [AskView]
+    var asks: [AskView]
     var reviews: [ReviewView]
     var needs: [NeedView]? = nil
     let last: MessageView?
     let latest: MessageView?
     let latestIn: String
     let place: String
-    let places: [PlaceView]
+    var places: [PlaceView]
     var stand: StandView? = nil
 
     var id: String { code }

@@ -84,6 +84,31 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testAConversationForTwo() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-demo", "YES", "-twoPeople", "YES", "-shot", "conversation", "-place", "dm:ana~jow", "-lockOff", "YES", "-language", "system", "-AppleLanguages",
+            "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        XCTAssertTrue(
+            app.staticTexts["From here on, new messages are sent to you and Ana alone"].waitForExistence(timeout: 15), "the line between open and closed messages")
+        let everyone = app.staticTexts.matching(NSPredicate(format: "label == 'Everyone in the channel can read this'"))
+        XCTAssertEqual(everyone.count, 1, "the open question's card says who reads the answer")
+        add(shot(app, "two people"))
+
+        app.buttons["Something else…"].firstMatch.tap()
+        let composer = NSPredicate(format: "placeholderValue == 'Answer Ana'")
+        let view = app.textViews.matching(composer).firstMatch
+        XCTAssertTrue(view.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "the box answers the question")
+        let last = app.staticTexts["Take your time."].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "the last message")
+        let lowest = everyone.allElementsBoundByIndex.map(\.frame.minY).max() ?? 0
+        XCTAssertGreaterThan(lowest, last.frame.maxY, "the line above the box says who reads the answer")
+        add(shot(app, "two people answer"))
+    }
+
+    @MainActor
     func testLongGeneralOpens() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-demoLong", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

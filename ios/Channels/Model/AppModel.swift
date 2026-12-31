@@ -721,6 +721,7 @@ final class AppModel {
             phase = .ready
             #if DEBUG
                 if UserDefaults.standard.bool(forKey: "reviewMoves") { MovingReview.start(self, engine) }
+                if UserDefaults.standard.bool(forKey: "twoPeople") { TwoPeople.start(self) }
             #endif
         } catch {
             Trouble.note("open the sample channel", error)
