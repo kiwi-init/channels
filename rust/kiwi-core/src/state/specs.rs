@@ -507,13 +507,13 @@ pub fn spec_title_of(text: &str) -> Option<String> {
     Some(js::trim(line).to_owned())
 }
 
-fn without_cr(line: &str) -> &str {
-    line.strip_suffix('\r').unwrap_or(line)
+fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
 }
 
 /// A `- [ ] words` line: (lead, mark, rest).
 fn box_line(line: &str) -> Option<(&str, char, &str)> {
-    let line = without_cr(line);
     let lead_ws = line.trim_start_matches(js::is_space);
     let bullet = lead_ws
         .chars()
@@ -546,8 +546,7 @@ fn box_line(line: &str) -> Option<(&str, char, &str)> {
 }
 
 fn unticked(text: &str) -> String {
-    let lines: Vec<String> = text
-        .split('\n')
+    let lines: Vec<String> = lines_of(text)
         .map(|l| {
             let l = match box_line(l) {
                 Some((lead, _, rest)) => format!("{lead}[ ] {rest}"),
@@ -561,8 +560,7 @@ fn unticked(text: &str) -> String {
 
 fn moved_on(before: &str, after: &str) -> bool {
     let done_at = |text: &str| -> Vec<bool> {
-        js::trim_start(text)
-            .split('\n')
+        lines_of(js::trim_start(text))
             .map(|l| box_line(l).is_some_and(|(_, mark, _)| mark != ' '))
             .collect()
     };
@@ -617,7 +615,7 @@ fn done_heading(line: &str) -> bool {
 pub fn done_when(text: &str) -> Vec<DoneWhen> {
     let mut under = false;
     let mut all: Vec<(DoneWhen, bool)> = Vec::new();
-    for line in text.split('\n').map(without_cr) {
+    for line in lines_of(text) {
         if heading(line).is_some() {
             under = done_heading(line);
             continue;
@@ -750,9 +748,7 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
     if want.is_empty() {
         return Err("say which box: a few words of its line".to_owned());
     }
-    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-    let hits: Vec<usize> = lines
-        .iter()
+    let hits: Vec<usize> = lines_of(text)
         .enumerate()
         .filter(|(_, l)| box_line(l).is_some_and(|(_, _, rest)| js::lower(rest).contains(&want)))
         .map(|(i, _)| i)
@@ -768,7 +764,8 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
         ));
     }
     let at = hits[0];
-    if let Some((lead, _, rest)) = box_line(&lines[at]) {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    if let Some((lead, _, rest)) = lines_of(text).nth(at).and_then(box_line) {
         let mark = if done { 'x' } else { ' ' };
         let end = if lines[at].ends_with('\r') { "\r" } else { "" };
         lines[at] = format!("{lead}[{mark}] {rest}{end}");
