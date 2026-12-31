@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { acpArgv, permissionAnswer, settingsFor, startAcp } from "../src/headless/acp.ts";
+import { acpArgv, BUSY_TOO_LONG, permissionAnswer, settingsFor, startAcp } from "../src/headless/acp.ts";
 import { codexArgv, codexItemEvent, codexThreadParams, startCodex } from "../src/headless/codex.ts";
 import { Inbox } from "../src/headless/process.ts";
 import { startAgent } from "../src/headless/start.ts";
@@ -242,6 +242,127 @@ describe("kiwi runs agy, opencode, kimi, grok, cursor and mimo over the Agent Cl
     const got = await until(session.events, (e) => e.type === "turn-end");
     expect(got[0]).toEqual({ type: "started", sessionId: "a-1" });
     expect(got[1]).toEqual({ type: "text", text: "couldn't resume a-gone (session/resume: session not found): started a fresh session" });
+  });
+
+  const REFUSAL = "Invalid request: another turn is already in progress";
+  const refusing = (times: number, message = REFUSAL) => {
+    let prompts = 0;
+    return acpServer((row, say) => {
+      if (row.method !== "session/prompt" || ++prompts === 1 || prompts > times + 1) return false;
+      say({ jsonrpc: "2.0", id: row.id, error: { code: -32600, message, data: { code: "turn.agent_busy" } } });
+      return true;
+    });
+  };
+  const promptsOf = (s: ReturnType<typeof refusing>) => s.seen.filter((r) => r.method === "session/prompt").map((r) => JSON.stringify(r.params?.prompt).slice(24, -3));
+  const update = (update: Row) => ({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "a-1", update } });
+  const ended = (e: AgentEvent) => e.type === "turn-end";
+
+  test("a message refused while the agent runs a turn of its own waits for that turn (#3498)", async () => {
+    const s = refusing(1);
+    const session = startAcp("kimi", spec("kimi"), () => s.proc);
+    await until(session.events, ended);
+    session.send("look at #12");
+    session.send("and #13");
+    await Bun.sleep(20);
+    expect(promptsOf(s)).toEqual(["read the channel", "look at #12"]);
+    s.say(update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The build is stopped." } }));
+    s.say(update({ sessionUpdate: "usage_update", used: 1, size: 2 }));
+    const turn = (n: number) => [
+      { type: "tool", id: "t1", name: "execute", summary: "kiwi status" },
+      { type: "text", text: `Hello ${n}` },
+      { type: "turn-end", ok: true },
+    ];
+    expect(await until(session.events, ended)).toEqual([{ type: "text", text: "The build is stopped." }, { type: "own-turn" }, ...turn(2)] as AgentEvent[]);
+    expect(await until(session.events, ended)).toEqual(turn(3) as AgentEvent[]);
+    expect(promptsOf(s)).toEqual(["read the channel", "look at #12", "look at #12", "and #13"]);
+    await session.stop();
+  });
+
+  test("a refused message is tried again when the agent never says its turn is over (#3498)", async () => {
+    const s = refusing(2);
+    const session = startAcp("kimi", spec("kimi"), () => s.proc, { retryMs: 5, limitMs: 60_000 });
+    await until(session.events, ended);
+    session.send("look at #12");
+    expect((await until(session.events, ended)).at(-1)).toEqual({ type: "turn-end", ok: true });
+    expect(promptsOf(s)).toHaveLength(4);
+    await session.stop();
+  });
+
+  test("a message refused for too long, or for any other reason, is a failed turn (#3498)", async () => {
+    for (const [provider, message, limitMs, tries, error] of [
+      ["kimi", REFUSAL, 0, 2, BUSY_TOO_LONG],
+      ["kimi", "not signed in", 60_000, 2, "session/prompt: not signed in"],
+      ["grok", REFUSAL, 60_000, 2, `session/prompt: ${REFUSAL}`],
+    ] as const) {
+      const s = refusing(1, message);
+      const session = startAcp(provider, spec(provider), () => s.proc, { retryMs: 5, limitMs });
+      await until(session.events, ended);
+      session.send("look at #12");
+      expect(await until(session.events, ended)).toEqual([{ type: "turn-end", ok: false, error }]);
+      expect(promptsOf(s)).toHaveLength(tries);
+      await session.stop();
+    }
+  });
+
+  test("an exit while a message waits is a failed turn, and the next process keeps the clock (#3498)", async () => {
+    let since: number | undefined;
+    const busy = { retryMs: 5, limitMs: 60_000 };
+    for (let run = 0; run < 2; run++) {
+      const s = refusing(9);
+      const session = startAcp("kimi", spec("kimi", since ? { waitingSince: since } : {}), () => s.proc, busy);
+      if (run === 0) await until(session.events, ended);
+      session.send("look at #12");
+      if (run === 1) await until(session.events, ended);
+      await Bun.sleep(30);
+      s.end(1);
+      expect(await until(session.events, (e) => e.type === "exit")).toEqual([
+        { type: "turn-end", ok: false, error: "session/prompt: the agent exited" },
+        { type: "exit", code: 1 },
+      ]);
+      const sent = promptsOf(s).length;
+      expect(sent).toBeGreaterThan(2);
+      await Bun.sleep(20);
+      expect(promptsOf(s)).toHaveLength(sent);
+      since = session.waitingSince?.();
+      expect(since).toBeNumber();
+    }
+    const s = acpServer((row, say) => {
+      if (row.method !== "session/prompt") return false;
+      say({ jsonrpc: "2.0", id: row.id, error: { code: -32600, message: REFUSAL } });
+      return true;
+    });
+    const late = startAcp("kimi", spec("kimi", { waitingSince: Date.now() - 60_000 }), () => s.proc, busy);
+    expect((await until(late.events, ended)).at(-1)).toEqual({ type: "turn-end", ok: false, error: BUSY_TOO_LONG });
+    expect(promptsOf(s)).toHaveLength(1);
+    await late.stop();
+  });
+
+  test("what the agent said on its own turn is no part of the answer (#3498)", async () => {
+    let prompts = 0;
+    const s = acpServer((row, say) => {
+      if (row.method !== "session/prompt" || ++prompts === 1) return false;
+      if (prompts === 2) say({ jsonrpc: "2.0", id: row.id, error: { code: -32600, message: REFUSAL } });
+      else {
+        say(update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Usage limit reached" } }));
+        say({ jsonrpc: "2.0", id: row.id, result: { stopReason: "end_turn" } });
+      }
+      return true;
+    });
+    const session = startAcp("kimi", spec("kimi"), () => s.proc);
+    await until(session.events, ended);
+    session.send("look at #12");
+    await Bun.sleep(20);
+    s.say(update({ sessionUpdate: "tool_call", toolCallId: "t9", title: "make", kind: "execute" }));
+    s.say(update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The build is stopped." } }));
+    s.say(update({ sessionUpdate: "usage_update", used: 1, size: 2 }));
+    expect(await until(session.events, ended)).toEqual([
+      { type: "tool", id: "t9", name: "execute", summary: "make" },
+      { type: "text", text: "The build is stopped." },
+      { type: "own-turn" },
+      { type: "text", text: "Usage limit reached" },
+      { type: "turn-end", ok: true },
+    ]);
+    await session.stop();
   });
 
   test("a failed handshake ends the turn with the error", async () => {

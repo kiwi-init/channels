@@ -16,7 +16,7 @@ interface StubControl {
   autoListen?: boolean;
   replyPrefix?: string;
   failResume?: boolean;
-  failTurn?: boolean;
+  failTurn?: boolean | string;
   hangTurn?: boolean;
   ignoreEof?: boolean;
   model?: string;
@@ -157,7 +157,7 @@ for await (const chunk of Bun.stdin.stream()) {
       await new Promise(() => {});
     }
     if (ctl.failTurn) {
-      process.stdout.write(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: ["stub turn failure"] }) + "\\n");
+      process.stdout.write(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: [typeof ctl.failTurn === "string" ? ctl.failTurn : "stub turn failure"] }) + "\\n");
       continue;
     }
     if (ctl.autoListen !== false && typeof content === "string" && content.includes("listen --now")) {

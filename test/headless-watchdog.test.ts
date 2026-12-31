@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { BUSY_TOO_LONG } from "../src/headless/acp.ts";
 import { createHeadlessE2e, type HeadlessE2e } from "./headless-e2e.ts";
 
 setDefaultTimeout(90_000);
@@ -86,6 +87,23 @@ describe("T119: a headless coordinator never goes silent", () => {
     expect(sent - before).toBe(6);
     await Bun.sleep(3_000);
     expect(inputs(env, coord.handle)).toBe(sent);
+  });
+
+  test("an agent that takes no message for a long time is reported once, with why, and tried again (#3498)", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true, replyPrefix: "free" }, env: { KIWI_RENUDGE_MS: "1000" } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+    await Bun.sleep(500);
+    env.setStub({ failTurn: BUSY_TOO_LONG });
+    const askSeq = await env.owner.ownerCh.send("are you there?", { kind: "msg" });
+    const notices = async () => (await env!.owner.ownerCh.history(0)).messages.filter((m) => m.from === coord.handle && m.body.includes("can't work"));
+    const [said] = await env.until(async () => ((await notices()).length ? notices() : null), "the notice", 60_000);
+    expect(said!.body).toContain("busy for a long time with work it started itself, and it takes no messages meanwhile");
+    const sent = inputs(env, coord.handle);
+    await env.until(() => inputs(env!, coord.handle) > sent, "another try");
+    expect(await notices()).toHaveLength(1);
+    env.setStub({ failTurn: false });
+    await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.some((m) => m.from === coord.handle && m.body.includes(`free #${askSeq}`)), "answer once it is free");
   });
 
   test("a harness out of quota is reported once, with what it said, and not nudged again (T686)", async () => {
