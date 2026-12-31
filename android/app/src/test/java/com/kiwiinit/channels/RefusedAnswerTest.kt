@@ -33,6 +33,7 @@ import androidx.core.app.ActivityOptionsCompat
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kiwiinit.channels.engine.AskView
+import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.model.AppModel
@@ -531,6 +532,38 @@ class RefusedAnswerTest {
     }
 
     @Test
+    fun aPictureForAQuestionAnsweredWithATapGoesNowhere() {
+        relay = {}
+        val model = start()
+        open(FIRST)
+        val ready = pick(model).single()
+        slots(1)
+        compose.onNodeWithText("Tuesday").performClick()
+        compose.waitForIdle()
+        assertEquals(1, sent.size)
+        slots(0)
+        finish(ready, late())
+        pictures(0)
+        noPictureAnywhere(model)
+    }
+
+    @Test
+    fun aPictureForAQuestionSettledElsewhereGoesNowhere() {
+        val model = start(second = true)
+        open(FIRST)
+        val ready = pick(model).single()
+        settledElsewhere(model, SECOND, Connection.Live)
+        slots(1)
+        settledElsewhere(model, FIRST, Connection.Reconnecting)
+        slots(1)
+        settledElsewhere(model, FIRST, Connection.Live)
+        slots(0)
+        finish(ready, late())
+        pictures(0)
+        noPictureAnywhere(model)
+    }
+
+    @Test
     fun aPictureThatIsReadyInAnotherConversationGoesToTheAnswerItWasPickedFor() {
         val model = start()
         answer(FIRST, "this one")
@@ -648,6 +681,15 @@ class RefusedAnswerTest {
             val mine = MessageView(60, "jow", System.currentTimeMillis().toDouble(), "msg", "this one", mine = true, line = lineOf(0))
             model.feeds[spot.id] = Feed(feed.messages + mine, whole = true)
             if (settles) model.settle(DEV)
+        }
+        compose.waitForIdle()
+    }
+
+    private fun settledElsewhere(model: AppModel, seq: Int, connection: Connection) {
+        compose.runOnIdle {
+            val room = model.rooms.getValue(DEV)
+            model.rooms[DEV] = room.copy(asks = room.asks.filter { it.seq != seq }, connection = connection)
+            model.settle(DEV)
         }
         compose.waitForIdle()
     }
