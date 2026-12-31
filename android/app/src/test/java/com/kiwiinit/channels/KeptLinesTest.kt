@@ -43,6 +43,7 @@ class KeptLinesTest {
     private val spot = Spot(DEV, TWO_PEOPLE)
     private val secret: SecretKey = SecretKeySpec(ByteArray(32) { 7 }, "AES")
     private val sent = mutableListOf<JsonObject>()
+    private val ana = Aim("ana-key", person = true)
 
     private fun lines(key: (Boolean) -> SecretKey? = { secret }) = Unsent(dir, key = key)
 
@@ -79,7 +80,7 @@ class KeptLinesTest {
         val kept = later.pending.getValue(spot.id).single()
         assertEquals("Tuesday is fine", kept.body)
         assertTrue(kept.failed)
-        assertEquals(Aim("ana-key", person = true), kept.to)
+        assertEquals(ana, kept.to)
         assertArrayEquals(photo, kept.attached.single().data)
         assertEquals(1, sent.size)
 
@@ -110,7 +111,7 @@ class KeptLinesTest {
         val lines = lines()
         lines.claim("jow-key")
         val bodies = (1..12).map { "line $it" }
-        for (body in bodies) lines.save(Pending(id = "id-${body.hashCode()}", body = body, re = null, at = 5L), spot)
+        for (body in bodies) lines.save(Pending(id = "id-${body.hashCode()}", body = body, re = null, at = 5L, to = ana), spot)
         assertEquals(bodies, lines().claim("jow-key")!!.getValue(spot.id).map { it.body })
     }
 
@@ -144,7 +145,7 @@ class KeptLinesTest {
             throw VaultException("the file can't be read", IOException("busy"))
         }
         assertEquals(emptyMap<String, List<Pending>>(), shut.claim("jow-key"))
-        shut.save(Pending(id = "p2", body = "Thursday", re = null, at = 6L), spot)
+        shut.save(Pending(id = "p2", body = "Thursday", re = null, at = 6L, to = ana), spot)
         assertEquals(listOf(false, false), asked)
         assertEquals("Tuesday is fine", opened().pending.getValue(spot.id).single().body)
     }
@@ -158,8 +159,8 @@ class KeptLinesTest {
         }
         lines.claim("jow-key")
         assertEquals(emptyList<Boolean>(), asked)
-        lines.save(Pending(id = "p1", body = "one", re = null, at = 1L), spot)
-        lines.save(Pending(id = "p2", body = "two", re = null, at = 2L), spot)
+        lines.save(Pending(id = "p1", body = "one", re = null, at = 1L, to = ana), spot)
+        lines.save(Pending(id = "p2", body = "two", re = null, at = 2L, to = ana), spot)
         assertEquals(listOf(true, false), asked)
     }
 

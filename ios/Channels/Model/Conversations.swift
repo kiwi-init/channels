@@ -49,7 +49,7 @@ struct Answering: Codable, Equatable {
 
 struct Pending: Identifiable, Equatable {
     let id: UUID
-    let body: String
+    var body: String
     let re: Int?
     let at: Date
     var to: Aim?
