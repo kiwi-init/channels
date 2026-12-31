@@ -96,7 +96,7 @@ try {
   relay.kill();
   await new Promise((done) => relay.once("exit", done));
   await rows(page, LINES[0]!).first().hover();
-  await rows(page, LINES[0]!).first().locator('button[aria-label="Reply"]').click();
+  await rows(page, LINES[0]!).first().locator('button[aria-label="Reply"]').dispatchEvent("click");
   await say(page, LOST);
   const failed = rows(page, LOST).locator(".msg-failed");
   await failed.first().waitFor({ timeout: 90_000 });
