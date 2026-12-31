@@ -656,8 +656,12 @@ export function cursor(
   endDuty();
   const shownDuty = (): Duty | null => (duty?.pk !== undefined && recordOf.get(duty.pk)?.active ? duty : null);
   const leadSeats = seats.filter((r) => signed.has(r.name));
-  const homeLeadAmong = (byRole: string | null, counts: (name: string) => boolean): string | null =>
-    leadSeats.find((r) => signedLeads(r) && seatHere(r.name) === r && counts(r.name))?.name ?? (byRole && !signed.has(byRole) && seatHere(byRole) && counts(byRole) ? byRole : null);
+  const homeLeadAmong = (byRole: string | null, counts: (seat: Roster[number]) => boolean): string | null => {
+    const signedLead = leadSeats.find((r) => signedLeads(r) && seatHere(r.name) === r && counts(r));
+    if (signedLead || !byRole || signed.has(byRole)) return signedLead?.name ?? null;
+    const seat = seatHere(byRole);
+    return seat && counts(seat) ? byRole : null;
+  };
   const homeLead = (): string | null => homeLeadAmong(lead, () => true);
   const leadNow = (): string | null => duty?.lead ?? homeLead();
   const isLeadNow = (member: FoldMember): boolean => member.name === leadNow() && (duty ? leads(member) : !signed.has(member.name) || homeLeads(member));
@@ -1349,7 +1353,7 @@ export function cursor(
       member.active = listed.get(member.name) === true && (member.owner || !gone.has(member.pk));
       empower(member, member.pk);
     }
-    const theLead = homeLeadAmong(v.lead, (name) => v.members.get(name)?.active === true);
+    const theLead = homeLeadAmong(v.lead, (seat) => seat.active);
     for (const m of v.members.values()) {
       if (!signed.has(m.name)) {
         const leads = m.name === theLead;

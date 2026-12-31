@@ -1561,14 +1561,13 @@ impl Cursor {
         r.owner || !self.gone.contains_key(&r.pk)
     }
 
-    fn heard(&self, r: &RosterMember) -> bool {
-        self.members
-            .get(&r.name)
-            .and_then(|m| m.ops.as_ref())
-            .is_some_and(|ops| ops.contains_key(&r.pk))
+    fn seat_here(&self, name: &str) -> Option<&RosterMember> {
+        self.seat_among(&self.members, name)
     }
 
-    fn seat_here(&self, name: &str) -> Option<&RosterMember> {
+    fn seat_among(&self, members: &OMap<String, Member>, name: &str) -> Option<&RosterMember> {
+        let ops = members.get(name).and_then(|m| m.ops.as_ref());
+        let heard = |r: &&RosterMember| ops.is_some_and(|ops| ops.contains_key(&r.pk));
         let here = || {
             self.seats_of
                 .get(name)
@@ -1576,7 +1575,7 @@ impl Cursor {
                 .flatten()
                 .filter(|r| self.present(r))
         };
-        here().rfind(|r| self.heard(r)).or_else(|| here().next())
+        here().rfind(heard).or_else(|| here().next())
     }
 
     fn agent_here(&self, name: &str) -> bool {
@@ -1603,26 +1602,29 @@ impl Cursor {
     }
 
     pub(crate) fn home_lead(&self) -> Option<String> {
-        self.home_lead_among(self.lead.as_deref(), |_| true)
+        self.home_lead_among(&self.members, self.lead.as_deref(), |_| true)
     }
 
     fn home_lead_among(
         &self,
+        members: &OMap<String, Member>,
         by_role: Option<&str>,
-        counts: impl Fn(&str) -> bool,
+        counts: impl Fn(&RosterMember) -> bool,
     ) -> Option<String> {
         self.lead_seats
             .iter()
             .find(|r| {
                 self.signed_leads(&r.pk, &r.name, r.persona.as_ref())
-                    && self.seat_here(&r.name).is_some_and(|x| x.pk == r.pk)
-                    && counts(&r.name)
+                    && self
+                        .seat_among(members, &r.name)
+                        .is_some_and(|x| x.pk == r.pk)
+                    && counts(r)
             })
             .map(|r| r.name.clone())
             .or_else(|| {
                 by_role
                     .filter(|l| !l.is_empty() && !self.signed.contains(*l))
-                    .filter(|l| self.seat_here(l).is_some() && counts(l))
+                    .filter(|l| self.seat_among(members, l).is_some_and(&counts))
                     .map(str::to_owned)
             })
     }
@@ -3292,9 +3294,7 @@ impl Cursor {
                 && (member.owner || !self.gone.contains_key(&member.pk));
             empower(member, self.powers_of(&member.pk));
         }
-        let the_lead = self.home_lead_among(v.lead.as_deref(), |name| {
-            v.members.get(name).is_some_and(|m| m.active)
-        });
+        let the_lead = self.home_lead_among(&v.members, v.lead.as_deref(), |seat| seat.active);
         for m in v.members.values_mut() {
             if !self.signed.contains(&m.name) {
                 let leads = Some(m.name.as_str()) == the_lead.as_deref();
