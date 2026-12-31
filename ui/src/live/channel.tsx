@@ -19,7 +19,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
-import { readTogether, splitAsides, useAsidesFrom, usePartsHere, useTogetherAt } from "~/live/asides-from"
+import { readTogether, splitAsides, useAsidesFrom, useShownHere, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import {
@@ -90,7 +90,7 @@ import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
-import { asidesRead, firstMarks, isGeneral, lastIn, markRead, marksOf, seenByThread } from "~/live/seen-place"
+import { asidesRead, firstMarks, isGeneral, lastIn, markRead, readPlace, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
 import { useRolesWait } from "~/live/role-seats"
 import { closeOpened, markGone, publish, staying, type Run } from "~/live/store"
@@ -298,10 +298,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const split = apart && !!state.lead
   const asidesAt = useAsidesFrom(roomId)
   const together = useTogetherAt(roomId)
-  const here = usePartsHere(roomId, ch.pk)
+  const here = useShownHere(roomId)
   const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
   const asideOf = useMemo(() => (split && writer ? apartFrom(state.lead, state, writer) : undefined), [split, writer, state])
-  const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(messages, writer, seen, asidesAt, together, here)), [messages, writer, asidesAt, together, here, seen])
+  const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together, here)), [writer, asidesAt, together, here, seen])
   const rooms = useKept(
     useMemo(
       () => roomsOf(state, messages, me, seen, from, asideOf, asideRead).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
@@ -778,7 +778,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return
     takenOver.current = true
-    markRead(roomId, ch.pk, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt), messages)
+    markRead(roomId, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt), messages)
   }, [caughtUp, writer, asidesAt, messages, state, me, roomId, ch])
 
   useEffect(() => {
@@ -792,7 +792,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markRead(roomId, ch.pk, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined), messages)
+    readPlace(roomId, state, where, me, lastHere, messages, split ? writer : undefined)
     if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
   }, [where, lastHere, roomId, ch, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
