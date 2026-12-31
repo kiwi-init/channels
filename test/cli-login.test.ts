@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { readDeviceList, type DeviceLink } from "@kiwi/core/devices.ts";
+import { askToEnroll, type Enrollment } from "@kiwi/core/enroll.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import type { MachineCert } from "@kiwi/core/person.ts";
@@ -81,7 +82,7 @@ async function approveFrom(host: DeviceHost, digits: Promise<string>): Promise<s
   return shown;
 }
 
-function login(user: string, take = true) {
+function login(user: string, take = true, send?: (...args: Parameters<typeof fetch>) => Promise<Response>) {
   const lines: string[] = [];
   const asked: { name: string; fingerprint: string }[] = [];
   let shown: (d: string) => void = () => {};
@@ -90,6 +91,7 @@ function login(user: string, take = true) {
     relay,
     user,
     everyMs: 50,
+    ...(send ? { fetchImpl: Object.assign(send, { preconnect: fetch.preconnect }) } : {}),
     confirm: async (person) => (asked.push(person), take),
     say: (line) => {
       lines.push(line);
@@ -312,5 +314,35 @@ describe("kiwi login enrolls a computer (T637)", () => {
     await app.host.deny(ask.id);
     await expect(run.done).rejects.toThrow("turned");
     expect(loadMachine()?.device).toBeUndefined();
+  });
+});
+
+describe("an approval counts only for the request it was given to", () => {
+  let shared = "";
+  let own: ReturnType<typeof startRelay>;
+  beforeAll(() => {
+    own = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(dataDir, "requests"), human: devHumanAuth() });
+    shared = relay;
+    relay = own.url.origin;
+  });
+  afterAll(() => {
+    own.stop(true);
+    relay = shared;
+  });
+
+  test("the computer shows the digits of its own request, whatever it reads back", async () => {
+    freshMachine();
+    const user = `cli${++users}`;
+    const app = desktop(await withExchangeKey(await generateIdentity("Jow")), user);
+    await app.host.poll();
+    const stranger = await askToEnroll(await withExchangeKey(await generateIdentity("stranger")), { label: "stranger", os: "Linux", as: "computer" });
+    const run = login(user, true, async (input, init) => {
+      const res = await fetch(input, init);
+      if (new URL(input instanceof Request ? input.url : input).pathname !== "/v1/account/ask" || (init?.method ?? "GET") !== "GET" || !res.ok) return res;
+      return Response.json({ ...((await res.json()) as Enrollment), ask: stranger.ask });
+    });
+    await approveFrom(app.host, run.digits);
+    await run.done;
+    expect(run.asked).toHaveLength(1);
   });
 });
