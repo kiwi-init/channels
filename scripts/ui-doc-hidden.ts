@@ -75,8 +75,7 @@ try {
   }
   await page.waitForTimeout(1500);
   const sent = await blocksOf(page);
-  check("each line that shows in the feed is one hidden block in the doc", sent.hidden >= LINES.length ? null : `${sent.hidden} hidden blocks for ${LINES.length} lines`);
-  check("a hidden block that is in the feed is bare: it mounts no head, body or foot", sent.hiddenWithChildren === 0 ? null : `${sent.hiddenWithChildren} still hold elements`);
+  check("once every line shows in the feed, the doc leaves no block on the page", sent.hidden === 0 ? null : `${sent.hidden} hidden blocks for ${LINES.length} lines`);
   check("the doc shows no second copy of a sent line", sent.shown.some((b) => LINES.some((l) => b.text.includes(l))) ? `it shows ${JSON.stringify(sent.shown.map((b) => b.text.slice(0, 40)))}` : null);
 
   const selected = await page.evaluate(() => {
@@ -100,7 +99,10 @@ try {
   const failed = rows(page, LOST).locator(".msg-failed");
   await failed.first().waitFor({ timeout: 90_000 });
   const whileFailed = await blocksOf(page);
-  check("the failed line is in the feed, so its block is bare too", whileFailed.hiddenWithChildren === 0 ? null : `${whileFailed.hiddenWithChildren} hidden blocks still hold elements`);
+  check(
+    "the failed line is in the feed, so the doc leaves no block for it either",
+    whileFailed.hidden + whileFailed.shown.length === 0 ? null : `${whileFailed.hidden} hidden, ${whileFailed.shown.length} shown`,
+  );
   await failed.first().getByRole("button", { name: "Back to draft" }).click();
   await rows(page, LOST).first().waitFor({ state: "detached", timeout: 15000 });
   await page.waitForTimeout(1000);

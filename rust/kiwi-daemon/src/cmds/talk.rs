@@ -159,7 +159,7 @@ async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     s.look_again();
     let now = now_ms();
     let view = s
-        .state(&shared.store, now)
+        .state_to_read(&shared.store, now)
         .await
         .map_err(|e| fail(e.text()))?;
     let from = match named {
@@ -304,7 +304,7 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     let view = s
-        .state(&shared.store, now_ms())
+        .state_to_read(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
     let mut said = s
@@ -1769,7 +1769,7 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let mut s = seat.lock().await;
         s.look_again();
         let view = s
-            .state(&shared.store, now_ms())
+            .state_to_read(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
         let state = &view.state;
@@ -1894,7 +1894,7 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         // an unreachable relay keeps the roster the seat already has.
         let _ = s.members(&shared.store, true).await;
         let view = s
-            .state(&shared.store, now)
+            .state_to_read(&shared.store, now)
             .await
             .map_err(|e| fail(e.text()))?;
         let unread = s
@@ -2011,7 +2011,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     let view = s
-        .state(&shared.store, now_ms())
+        .state_to_read(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
