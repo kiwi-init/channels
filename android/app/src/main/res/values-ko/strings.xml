@@ -77,6 +77,7 @@
     <string name="not_delivered">전달되지 않음</string>
     <string name="not_known_yet">이 휴대전화는 나와 %1$s만의 대화가 있는지 아직 알 수 없어서 아무것도 보내지 않았습니다. 잠시 후 다시 시도하세요.</string>
     <string name="not_sent">보내지 못함: %1$s</string>
+    <string name="answer_unclear">이 답변이 도착했는지 확인되기 전에 앱이 닫혔습니다.</string>
     <string name="nothing_needs_you">확인할 일이 없습니다</string>
     <string name="nothing_needs_you_lead">질문, 결정, 리뷰가 여기에 표시됩니다.</string>
     <string name="nothing_open">열린 작업 없음</string>

@@ -138,6 +138,14 @@ fun ConversationScreen(
         model.open(spot)
     }
 
+    LaunchedEffect(spot) {
+        if (answering == null && spot !in model.sendingBack) answering = model.refused(spot).firstOrNull()?.answer?.ask
+    }
+    val comesBack = if (answering == null && replyTo == null && !composing && spot !in model.sendingBack) model.refused(spot).firstOrNull() else null
+    LaunchedEffect(comesBack?.id) {
+        comesBack?.answer?.let { answering = it.ask }
+    }
+
     val room = model.shown(spot)
     if (room == null) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -215,6 +223,11 @@ fun ConversationScreen(
             clearReply = { replyTo = null },
             clearAnswer = { answering = null },
             modifier = Modifier.onFocusChanged { composing = it.hasFocus },
+            takeUp = { ask ->
+                replyTo = null
+                model.sendingBack.remove(spot)
+                answering = ask
+            },
         )
     }
     if (updates) UpdatesSheet(room) { updates = false }

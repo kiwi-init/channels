@@ -35,6 +35,8 @@ class Unsent(private val dir: File, private val forget: () -> Unit = {}, private
         val at: Long,
         val n: Int,
         val photos: List<Photo>,
+        val answer: Answering? = null,
+        val why: String? = null,
     )
 
     var owner: String? = null
@@ -83,7 +85,7 @@ class Unsent(private val dir: File, private val forget: () -> Unit = {}, private
         next = found.maxOfOrNull { it.n } ?: 0
         return found.groupBy(
             { Spot(it.code, it.place).id },
-            { Pending(it.id, it.body, it.re, it.at, failed = true, attached = it.photos.map(::photo), to = it.to) },
+            { Pending(it.id, it.body, it.re, it.at, failed = true, why = it.why, attached = it.photos.map(::photo), to = it.to, answer = it.answer) },
         )
     }
 
@@ -117,7 +119,7 @@ class Unsent(private val dir: File, private val forget: () -> Unit = {}, private
         try {
             val secret = key(rows(mine).isEmpty()) ?: throw IOException("the lines on this phone have no key")
             next += 1
-            val row = Row(mine, item.id, spot.code, spot.place, item.to, item.body, item.re, item.at, next, photos)
+            val row = Row(mine, item.id, spot.code, spot.place, item.to, item.body, item.re, item.at, next, photos, item.answer, item.why)
             val data = seal(secret, wire.encodeToString(Row.serializer(), row).encodeToByteArray())
             channel(mine, spot.code).mkdirs()
             val file = file(mine, spot.code, item.id)

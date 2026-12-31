@@ -77,6 +77,7 @@
     <string name="not_delivered">Not delivered</string>
     <string name="not_known_yet">This phone doesn\'t know yet if you and %1$s have a conversation of your own, so nothing was sent. Try again in a moment.</string>
     <string name="not_sent">Not sent: %1$s</string>
+    <string name="answer_unclear">The app was closed before it was clear whether this answer arrived.</string>
     <string name="nothing_needs_you">Nothing needs you</string>
     <string name="nothing_needs_you_lead">Questions, decisions and reviews show up here.</string>
     <string name="nothing_open">Nothing open</string>

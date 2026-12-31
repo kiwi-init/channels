@@ -77,6 +77,7 @@
     <string name="not_delivered">未配信</string>
     <string name="not_known_yet">この端末は、あなたと %1$s だけの会話があるかどうかをまだ確認できていないため、何も送信していません。少し待ってからもう一度お試しください。</string>
     <string name="not_sent">送信できませんでした: %1$s</string>
+    <string name="answer_unclear">この回答が届いたか確認できる前に、アプリが閉じられました。</string>
     <string name="nothing_needs_you">対応待ちはありません</string>
     <string name="nothing_needs_you_lead">質問、判断、レビューがここに表示されます。</string>
     <string name="nothing_open">未完了のタスクはありません</string>

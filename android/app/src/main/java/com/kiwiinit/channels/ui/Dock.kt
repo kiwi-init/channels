@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -53,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,6 +153,7 @@ fun Dock(
     clearReply: () -> Unit,
     clearAnswer: () -> Unit,
     modifier: Modifier = Modifier,
+    takeUp: (AskView) -> Unit = {},
 ) {
     val tone = Tone.current
     val view = LocalView.current
@@ -163,14 +164,28 @@ fun Dock(
     var attached by remember { mutableStateOf<List<Attached>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val current by rememberUpdatedState(spot)
+    var heldFor by remember(spot) { mutableStateOf<Int?>(null) }
     val say = words()
     val sendingBack = model.sendingBack[spot]?.let { model.about(it, spot.code) }
     val reason = sendingBack?.let { model.reasons[reasonKey(spot.code, it.task)] }?.text.orEmpty()
     var reasoning by remember(spot, sendingBack?.task) { mutableStateOf(TextFieldValue("")) }
-    val typed = if (sendingBack == null) value else reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
+    val given = if (sendingBack == null && answering != null) model.answers[spot.id].orEmpty().find { it.answer?.ask?.seq == answering.seq } else null
+    val refused = given?.takeIf { it.failed }
+    val another = model.refused(spot).firstOrNull { it.id != given?.id }?.answer?.ask
+    var rewording by remember(spot, refused?.id) { mutableStateOf(TextFieldValue("")) }
+    val typed = when {
+        sendingBack != null -> reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
+        refused != null -> rewording.takeIf { it.text == refused.body } ?: TextFieldValue(refused.body, TextRange(refused.body.length))
+        else -> value
+    }
+    val photos = refused?.attached ?: attached
 
     fun type(now: TextFieldValue) {
+        if (sendingBack == null && refused != null) {
+            rewording = now
+            model.rewrite(refused, spot) { it.copy(body = now.text) }
+            return
+        }
         if (sendingBack == null) {
             value = now
             return
@@ -180,34 +195,46 @@ fun Dock(
         if (now.text.isEmpty()) model.reasons.remove(key) else model.reasons[key] = Reason(now.text, sendingBack.on)
     }
 
+    fun changePhotos(change: (List<Attached>) -> List<Attached>) {
+        val moved = refused != null && model.rewrite(refused, spot) { it.copy(attached = change(it.attached)) }
+        if (!moved) attached = change(attached)
+    }
+
     DisposableEffect(spot) {
         val kept = model.draft(spot)
         value = TextFieldValue(kept.text, TextRange(kept.text.length))
         attached = kept.attached
         error = null
-        onDispose { model.keep(Draft(value.text, attached), spot) }
+        onDispose {
+            model.keep(Draft(value.text, attached), spot)
+            model.saveRefused(spot)
+        }
     }
-    LaunchedEffect(spot, model.returned[spot.id]) {
-        val back = model.returned.remove(spot.id) ?: return@LaunchedEffect
-        val now = back.draft.before(Draft(value.text, attached))
-        value = TextFieldValue(now.text, TextRange(now.text.length))
-        attached = now.attached
-        error = say(R.string.not_sent, back.why)
+    val seq = answering?.seq
+    val held = seq != null && model.answers[spot.id].orEmpty().any { it.answer?.ask?.seq == seq }
+    LaunchedEffect(spot, seq, held, heldFor) {
+        if (held) {
+            heldFor = seq
+        } else {
+            if (seq != null && heldFor == seq) clearAnswer()
+            heldFor = null
+        }
     }
     val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         scope.launch {
-            for (uri in uris) shrink(context, uri)?.let { attached = attached + it }
+            for (uri in uris) shrink(context, uri)?.let { photo -> changePhotos { it + photo } }
         }
     }
 
     val hasText = typed.text.isNotBlank()
     val deciding = answering != null || sendingBack != null
-    val loading = room.stillLoading(spot.place)
-    val canSend = !sending && !loading && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
+    val loading = room.stillLoading(spot.place) || room.stillLoading(asked?.place ?: spot.place)
+    val busy = sending || given?.failed == false
+    val canSend = !busy && !loading && room.connection == Connection.Live && (hasText || (!deciding && photos.isNotEmpty()))
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
     val readByAll = asked != null && (asked.readByAll || (person?.isPerson == true && here?.membersOnly != true))
     val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
@@ -246,24 +273,21 @@ fun Dock(
             return
         }
         val press = watched?.press()
-        sending = true
         error = null
         view.buzz(Buzz.Tap)
-        val from = spot
         val ask = asked
         if (sendingBack == null && ask != null) {
-            val out = model.answer(from, ask.seq, Draft(value.text, attached), readByAll)
-            value = TextFieldValue("")
-            attached = emptyList()
-            scope.launch {
-                if (out.await() && current == from) {
-                    clearAnswer()
-                    clearReply()
-                }
-                sending = false
+            model.answer(spot, ask, Draft(typed.text, photos), readByAll)
+            if (refused == null) {
+                value = TextFieldValue("")
+                attached = emptyList()
             }
+            heldFor = ask.seq
+            clearReply()
             return
         }
+        val from = spot
+        sending = true
         scope.launch {
             try {
                 if (sendingBack != null && press != null) model.sendReason(from, sendingBack, press)
@@ -280,7 +304,18 @@ fun Dock(
     }
 
     Column(modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        error?.let {
+        if (another != null) {
+            Text(
+                stringResource(R.string.not_sent, "${room.display(another.from)}: ${another.plain.oneLine()}"),
+                style = MaterialTheme.typography.labelMedium,
+                color = tone.alert,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clickable { takeUp(another) }.heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 8.dp),
+            )
+        }
+        val trouble = if (refused == null || refused.given.isEmpty) error else refused.why?.let { stringResource(R.string.not_sent, it) } ?: stringResource(R.string.answer_unclear)
+        trouble?.let {
             Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
         }
         if (mentionable.isNotEmpty()) Mentions(mentionable) { complete(it) }
@@ -293,7 +328,10 @@ fun Dock(
                 under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
             ) { model.sendingBack.remove(spot) }
         } else if (asked != null) {
-            Bar(Icons.Filled.PanTool, tone.decide, room.display(asked.from), asked.plain, cancel = clearAnswer)
+            Bar(Icons.Filled.PanTool, tone.decide, room.display(asked.from), asked.plain) {
+                if (refused != null) model.throwAway(refused, spot)
+                clearAnswer()
+            }
         } else if (replyTo != null) {
             Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
         }
@@ -312,9 +350,9 @@ fun Dock(
             Column(
                 Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                if (attached.isNotEmpty() && sendingBack == null) {
+                if (photos.isNotEmpty() && sendingBack == null) {
                     LazyRow(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(attached, key = { it.id }) { a ->
+                        items(photos, key = { it.id }) { a ->
                             Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
                                 Image(a.image, contentDescription = stringResource(R.string.attached_photo), contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp))
                                 Box(
@@ -323,7 +361,7 @@ fun Dock(
                                         .size(20.dp)
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { attached = attached.filter { it.id != a.id } },
+                                        .clickable { changePhotos { all -> all.filter { it.id != a.id } } },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.remove), tint = Color.White, modifier = Modifier.size(16.dp))
@@ -343,19 +381,19 @@ fun Dock(
                         maxLines = 6,
                         decorationBox = { inner ->
                             Box {
-                                if (value.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = tone.ink3, maxLines = 1)
+                                if (typed.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = tone.ink3, maxLines = 1)
                                 inner()
                             }
                         },
                     )
-                    AnimatedVisibility(visible = canSend || sending, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                    AnimatedVisibility(visible = canSend || busy, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                         FilledIconButton(
                             onClick = { send() },
                             enabled = canSend,
                             modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(36.dp).then(watched?.finger ?: Modifier),
                             colors = IconButtonDefaults.filledIconButtonColors(),
                         ) {
-                            if (sending) {
+                            if (busy) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             } else {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send), modifier = Modifier.size(18.dp))
