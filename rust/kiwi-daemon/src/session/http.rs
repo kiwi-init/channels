@@ -187,15 +187,26 @@ pub async fn request(
 
 const READ_BYTES: usize = 8192;
 
+#[cfg(test)]
+fn stopped_clock_stands_still() -> std::sync::mpsc::Sender<()> {
+    let (until_dropped, waits) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || waits.recv());
+    until_dropped
+}
+
 async fn exchange(
     u: &Url,
     method: &str,
     headers: &[(&str, &str)],
     body: Option<&[u8]>,
 ) -> Result<Response, (String, bool)> {
+    #[cfg(test)]
+    let connects = stopped_clock_stands_still();
     let tcp = TcpStream::connect((u.host.as_str(), u.port))
         .await
         .map_err(|e| (e.to_string(), false))?;
+    #[cfg(test)]
+    drop(connects);
     let _ = tcp.set_nodelay(true);
     if u.tls {
         let name = rustls::pki_types::ServerName::try_from(u.host.clone())
@@ -230,11 +241,15 @@ async fn over<S: AsyncRead + AsyncWrite + Unpin>(
     }
     head.push_str("\r\n");
     let w = |e: std::io::Error| (e.to_string(), false);
+    #[cfg(test)]
+    let sends = stopped_clock_stands_still();
     s.write_all(head.as_bytes()).await.map_err(w)?;
     if let Some(b) = body {
         s.write_all(b).await.map_err(w)?;
     }
     s.flush().await.map_err(w)?;
+    #[cfg(test)]
+    drop(sends);
     let mut raw = Vec::new();
     let broke = |_| {
         (
