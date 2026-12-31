@@ -2,7 +2,6 @@ import "~/i18n/en/v2"
 import "~/i18n/en/shell-view"
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { prefFor, ROLE_NAMES, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
@@ -329,16 +328,4 @@ function SpawnTray({
       </button>
     </div>
   )
-}
-
-export function gateOf(needs: readonly string[], agents: readonly Pick<Person, "name" | "has">[]): { fit: string[]; missing: string[] } {
-  const fit = agents.filter((a) => fits({ tools: a.has ?? [] }, needs).ok).map((a) => a.name)
-  return { fit, missing: fit.length ? [] : missingAcross(needs, agents) }
-}
-
-function missingAcross(needs: readonly string[], agents: readonly Pick<Person, "has">[]): string[] {
-  return agents.reduce<string[]>((best, a) => {
-    const { missing } = fits({ tools: a.has ?? [] }, needs)
-    return missing.length < best.length ? missing : best
-  }, cleanNeeds(needs))
 }

@@ -146,47 +146,8 @@ export function scoresOf(outcomes: readonly Outcome[]): Score[] {
 }
 
 const REWIRE_MIN = 5;
-const REWIRE_GAP = 0.15;
 
-export interface Rewire {
-  role: string;
-  area: string;
-  from: string;
-  to: string;
-  better: number;
-  worse: number;
-  n: number;
-}
-
-const judged = (s: Score | undefined): s is Score & { firstPass: number } => !!s && s.firstPass !== null && s.reviewed >= REWIRE_MIN;
-
-function worseElsewhere(scores: readonly Score[], to: string, from: string): boolean {
-  return scores.some((t) => {
-    if (t.harness !== to || !judged(t)) return false;
-    const f = scores.find((s) => s.harness === from && s.area === t.area);
-    return judged(f) && f.firstPass - t.firstPass >= REWIRE_GAP;
-  });
-}
-
-export function suggest(scores: readonly Score[], roles: ReadonlyMap<string, { harness: string }>, fallback = "claude"): Rewire[] {
-  const named = new Map(roles);
-  if (!named.has("default")) named.set("default", { harness: fallback });
-  const out: Rewire[] = [];
-  for (const [role, { harness }] of named) {
-    let best: Rewire | null = null;
-    for (const mine of scores.filter((s) => s.harness === harness)) {
-      if (!judged(mine)) continue;
-      for (const other of scores) {
-        if (other.area !== mine.area || other.harness === harness || !judged(other)) continue;
-        const gap = other.firstPass - mine.firstPass;
-        if (gap >= REWIRE_GAP && !worseElsewhere(scores, other.harness, harness) && (!best || gap > best.better - best.worse))
-          best = { role, area: mine.area, from: harness, to: other.harness, better: other.firstPass, worse: mine.firstPass, n: other.reviewed };
-      }
-    }
-    if (best) out.push(best);
-  }
-  return out.sort((a, b) => b.better - b.worse - (a.better - a.worse) || a.role.localeCompare(b.role));
-}
+const judged = (s: Score): boolean => s.firstPass !== null && s.reviewed >= REWIRE_MIN;
 
 export function outcomesLine(scores: readonly Score[], areas: readonly string[]): string {
   const parts = areas.flatMap((area) => {
