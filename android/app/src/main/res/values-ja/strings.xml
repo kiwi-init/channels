@@ -26,6 +26,7 @@
     <string name="updates">更新</string>
     <string name="connecting">接続中…</string>
     <string name="connecting_lower">接続中…</string>
+    <string name="loading_conversation">この会話を読み込み中…</string>
     <string name="copy">コピー</string>
     <string name="decided">決定済み</string>
     <string name="delete">削除</string>

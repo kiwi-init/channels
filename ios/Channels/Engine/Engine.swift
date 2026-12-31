@@ -26,6 +26,7 @@ enum Push {
     case saved(Data)
     case room(RoomView)
     case gone(String)
+    case left(String)
     case log(String)
     case removed(String)
     case twoLists(Bool)
@@ -170,6 +171,9 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "gone":
             guard let code = object["code"] as? String else { return dropped("a gone push without a code") }
             onPush(.gone(code))
+        case "left":
+            guard let code = object["code"] as? String else { return dropped("a left push without a code") }
+            onPush(.left(code))
         case "log":
             guard let line = object["line"] as? String else { return dropped("a log push without a line") }
             logger.info("\(line, privacy: .public)")

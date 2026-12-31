@@ -19,9 +19,9 @@ enum Vault {
     }
 
     private static let service = "com.kiwiinit.channels"
-    private static let account = "linked"
+    static let linked = "linked"
 
-    private static var query: [String: Any] {
+    private static func query(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -29,8 +29,8 @@ enum Vault {
         ]
     }
 
-    static func load() -> Read {
-        var q = query
+    static func load(_ account: String = linked) -> Read {
+        var q = query(account)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
@@ -41,21 +41,47 @@ enum Vault {
         return .found(data)
     }
 
-    static func save(_ data: Data) throws {
+    static func save(_ data: Data, _ account: String = linked) throws {
         let update: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        let status = SecItemUpdate(query(account) as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw VaultError(status: status) }
-        var add = query
+        var add = query(account)
         add.merge(update) { _, new in new }
         let added = SecItemAdd(add as CFDictionary, nil)
         guard added == errSecSuccess else { throw VaultError(status: added) }
     }
 
-    static func wipe() {
-        SecItemDelete(query as CFDictionary)
+    @discardableResult
+    static func wipe(_ account: String = linked) -> Bool {
+        let status = SecItemDelete(query(account) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+}
+
+enum SignOut {
+    private static let mark = URL.applicationSupportDirectory.appendingPathComponent("signing-out")
+
+    static var unfinished: Bool { FileManager.default.fileExists(atPath: mark.path) }
+
+    static func begin() {
+        do {
+            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            try Data().write(to: mark)
+        } catch {
+            Trouble.note("sign out: couldn't leave a mark", error)
+        }
+    }
+
+    static func end() {
+        guard unfinished else { return }
+        do {
+            try FileManager.default.removeItem(at: mark)
+        } catch {
+            Trouble.note("sign out: couldn't take the mark away", error)
+        }
     }
 }

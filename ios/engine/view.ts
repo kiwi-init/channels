@@ -206,6 +206,7 @@ export function roomView(r: RoomInput): RoomView {
     const place = state.placeOf.get(m.seq);
     return {
       seq: m.seq,
+      line: m.from === me ? m.id : null,
       from: m.from,
       at: m.rts ?? m.ts,
       kind: m.kind,
@@ -268,6 +269,7 @@ export function roomView(r: RoomInput): RoomView {
       count: countIn.get(key) ?? 0,
       done: false,
       membersOnly: room.members !== undefined,
+      to: null,
     };
   };
   const placeView = (key: string): PlaceView | null => {
@@ -277,14 +279,9 @@ export function roomView(r: RoomInput): RoomView {
     const last = lastIn.get(key);
     const summary = p.kind === "main" ? undefined : state.places.get(key);
     const withMe = p.kind !== "dm" || p.with.includes(root);
+    const other = p.kind === "dm" && withMe ? (p.with.find((n) => n !== root) ?? root) : null;
     const title =
-      p.kind === "main"
-        ? r.title
-        : p.kind === "task"
-          ? `${taskId(p.task)} ${state.tasks.get(p.task)?.title ?? ""}`.trim()
-          : withMe
-            ? nameOf(p.with.find((n) => n !== root) ?? root)
-            : p.with.map(nameOf).join(" & ");
+      p.kind === "main" ? r.title : p.kind === "task" ? `${taskId(p.task)} ${state.tasks.get(p.task)?.title ?? ""}`.trim() : other !== null ? nameOf(other) : p.with.map(nameOf).join(" & ");
     return {
       key,
       kind: p.kind,
@@ -297,6 +294,7 @@ export function roomView(r: RoomInput): RoomView {
       count: summary ? summary.count + (apart.get(key) ?? 0) : (countIn.get(key) ?? 0),
       done: p.kind === "task" && (!!summary?.done || state.tasks.get(p.task)?.state === "done"),
       membersOnly: membersOnly(state, me, p),
+      to: other === null ? null : (aimAt(state, other) ?? null),
     };
   };
   const others = [...state.places.keys(), ...lastIn.keys()].filter((k) => k !== "main" && k !== sideKey);

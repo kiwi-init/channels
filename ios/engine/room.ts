@@ -20,6 +20,7 @@ import { approveTask, sendBackTask, type TaskSend } from "@kiwi/channel/task-act
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
+import type { Aim } from "@kiwi/app/dm.ts";
 import { dmPlan } from "@kiwi/app/dm-plan.ts";
 import { downWhy } from "@kiwi/core/client/relay.ts";
 import { quotedAbove } from "@kiwi/app/quoted.ts";
@@ -27,7 +28,7 @@ import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
-import type { CardView, Connection, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
+import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
 const KEEP = 1_500;
@@ -39,6 +40,7 @@ const UNPROVEN_VERSION = 1;
 const CONFIRM_MS = 10_000;
 const PLACE_MS = 8_000;
 const PLACE_LOOK_MS = 100;
+const RELAY_KNOWS_MS = 50 * 60_000;
 
 const merged = (prev: readonly Message[], more: readonly Message[]): Message[] => {
   const seen = new Set(prev.map((p) => p.seq));
@@ -132,6 +134,7 @@ type NeedsOf = (state: ChannelState, messages: readonly Message[], me: string, o
 interface Answered {
   ask: Message;
   saidOpen: boolean;
+  to?: Aim | null;
 }
 
 interface RoomHooks {
@@ -333,7 +336,10 @@ export class Room {
     this.flush();
   }
 
-  async send(body: string, re: number | null, imgs: readonly Picture[], at: string | null): Promise<number> {
+  async send(body: string, re: number | null, imgs: readonly Picture[], at: string | null, line?: Line): Promise<number> {
+    const landed = this.landed(line);
+    if (landed) return landed.seq;
+    const same = line ? { id: line.id, cid: line.id } : {};
     const names = this.roster.filter((m) => m.active && !m.unverified).map((m) => m.name);
     const named = [...body.matchAll(/(^|\s)@([A-Za-z0-9_.-]+)/g)].map((x) => x[2]!).filter((n) => names.includes(n) && n !== this.me);
     const replyTo = re === null ? undefined : this.messages.find((m) => m.seq === re);
@@ -343,14 +349,14 @@ export class Room {
       if (!room) throw new Error("that room isn't open to you here any more");
       const to = named.length ? named : replyTo && replyTo.from !== this.me ? [replyTo.from] : undefined;
       const { words, ...link } = this.state && room.members ? this.inside(this.state, room.id, body, re) : { words: body, ...(re !== null ? { re: [re] } : {}) };
-      return this.sendWoken(words, { kind: "msg", room: room.id, ...(to ? { to } : {}), ...link, ...(imgs.length ? { imgs: [...imgs] } : {}) });
+      return this.sendWoken(words, { kind: "msg", room: room.id, ...(to ? { to } : {}), ...link, ...(imgs.length ? { imgs: [...imgs] } : {}), ...same });
     }
     const where = placeFromKey(key) ?? MAIN;
     if (where.kind === "dm") {
       if (!this.state) throw new Error("this channel is still loading");
       const root = rootOf(this.me, this.state.members);
       if (!where.with.includes(root)) throw new Error("this conversation is between two others: you can read along");
-      return this.direct(where.with[0] === root ? where.with[1] : where.with[0], body, re, imgs);
+      return this.direct(where.with[0] === root ? where.with[1] : where.with[0], body, re, imgs, same, line && (line.to ?? null));
     }
     const to = named.length ? named : replyTo && replyTo.from !== this.me ? [replyTo.from] : undefined;
     return this.sendWoken(body, {
@@ -359,17 +365,47 @@ export class Room {
       ...(where.kind === "task" ? { task: where.task } : {}),
       ...(re !== null ? { re: [re] } : {}),
       ...(imgs.length ? { imgs: [...imgs] } : {}),
+      ...same,
     });
   }
 
-  private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[]): Promise<number> {
-    const pictures = imgs.length ? { imgs: [...imgs] } : {};
+  private landed(line: Line | undefined): Message | undefined {
+    if (!line) return undefined;
+    const found = this.messages.find((m) => m.id === line.id && m.from === this.me);
+    if (!found && Date.now() - line.at > RELAY_KNOWS_MS && !this.complete()) throw new Error("this channel is still loading");
+    return found;
+  }
+
+  private async direct(name: string, body: string, re: number | null, imgs: readonly Picture[], same: Pick<SendOptions, "id" | "cid"> = {}, to?: Aim | null): Promise<number> {
+    const more = { ...(imgs.length ? { imgs: [...imgs] } : {}), ...same };
     if (this.roomShown(name) === undefined) await this.gather(name);
+    else if (to !== undefined && !this.listed) await this.refreshRoster();
     this.flush();
-    const room = this.roomShown(name) ?? (await this.madeFor(name));
-    if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...pictures });
+    if (to !== undefined) this.stillMeant(name, to);
+    let room = this.roomShown(name);
+    if (room === undefined) {
+      room = await this.madeFor(name);
+      this.flush();
+      if (to !== undefined) this.stillMeant(name, to);
+    }
+    if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...more });
     const { words, ...link } = this.inside(this.state, room, body, re);
-    return this.sendWoken(words, { kind: "msg", room, ...link, ...pictures });
+    return this.sendWoken(words, { kind: "msg", room, ...link, ...more });
+  }
+
+  private stillMeant(name: string, to: Aim | null): void {
+    if (!to || !this.state || !this.listed) throw this.notYet(name);
+    if (!to.person) {
+      if (!this.namesAgent(name)) throw this.notYet(name, "other");
+      return;
+    }
+    const plan = dmPlan({ me: this.me, state: this.state, roster: this.verified() }, name, { aim: to });
+    if (plan.kind === "hold" && (plan.why === "other" || plan.why === "left")) throw this.notYet(name, plan.why);
+    if (this.roomShown(name) !== (plan.kind === "room" ? plan.room : undefined)) throw this.notYet(name, "other");
+  }
+
+  private verified(): Member[] {
+    return this.roster.filter((m) => !m.unverified);
   }
 
   private notYet(name: string, waits: keyof typeof WAITS = "soon", why?: string): LaterError {
@@ -380,7 +416,7 @@ export class Room {
     if (this.namesAgent(name)) return undefined;
     const proven = this.provenRoom(name);
     if (proven !== undefined || !this.state) return proven;
-    const plan = dmPlan({ me: this.me, state: this.state, roster: this.roster.filter((m) => !m.unverified) }, name);
+    const plan = dmPlan({ me: this.me, state: this.state, roster: this.verified() }, name);
     if (plan.kind === "room") return plan.room;
     if (plan.kind !== "make") throw this.notYet(name, plan.kind === "hold" ? plan.why : "soon");
     try {
@@ -523,11 +559,13 @@ export class Room {
     return img ? this.keyring.call(this.code, "image", img) : null;
   }
 
-  async answer(seq: number, text: string, saidOpen: boolean): Promise<number> {
+  async answer(seq: number, text: string, saidOpen: boolean, imgs: readonly Picture[] = [], line?: Line): Promise<number> {
+    const landed = this.landed(line);
+    if (landed) return landed.seq;
     const ask = this.messages.find((m) => m.seq === seq);
     if (!ask) throw new Error("that question isn't here any more");
     const { to, re } = answerAddress(ask, (s) => this.messages.find((m) => m.seq === s));
-    return this.reply(text, { to, re, kind: "msg", pick: true }, { ask, saidOpen });
+    return this.reply(text, { to, re, kind: "msg", pick: true, ...(imgs.length ? { imgs: [...imgs] } : {}), ...(line ? { id: line.id, cid: line.id } : {}) }, { ask, saidOpen, to: line?.to });
   }
 
   async answerStep(seq: number, reply: StepReply): Promise<number> {
@@ -549,6 +587,7 @@ export class Room {
     const open = opts.room === undefined && (opts.dm || (answered && !this.staysInRoom(answered.ask)));
     for (const name of open ? (opts.to ?? []) : []) {
       const room = this.provenRoom(name);
+      if (answered?.to && name === answered.ask.from) this.stillMeant(name, answered.to);
       if (answered ? room !== undefined && !answered.saidOpen : !this.namesAgent(name)) throw this.notYet(name);
     }
     const state = this.state;

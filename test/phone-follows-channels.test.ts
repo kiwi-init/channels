@@ -832,9 +832,50 @@ describe("a signed-in phone follows the desktop's channels", () => {
     await signInPhone(desk, "left");
     const owner = () => maya.ownerCh.autoApprove(maya.person.pk, [], []).catch(() => []);
     expect(await settle([desk], () => has(mine)() && has(maya.code)(), owner)).toBe(true);
+    const left = () => pushes.some((p) => p.type === "left" && p.code === maya.code);
+    expect(left()).toBe(false);
     await link(desk, maya.code).leave();
     await desk.ring.forget(maya.code);
     expect(await settle([desk], lacks(maya.code))).toBe(true);
+    expect(await settle([desk], left)).toBe(true);
+    expect(pushes.some((p) => p.type === "left" && p.code === mine)).toBe(false);
+  });
+
+  test("a channel that is only hidden on the phone doesn't count as left", async () => {
+    const desk = await personDesk("tucked");
+    const maya = await setupChannel(relay, { ownerName: "maya", personName: "Maya", human: "dev:maya" });
+    const mine = await joinPerson(maya, "jow", desk.key);
+    const second = maya.code;
+    mutate((s) => s.channels.push({ label: "mayas", code: second, idName: "jow", pk: mine.id.pk, sk: mine.id.sk, roomId: maya.roomId, access: mine.ch.access }));
+    await signInPhone(desk, "tucked");
+    const owner = () => maya.ownerCh.autoApprove(maya.person.pk, [], []).catch(() => []);
+    expect(await settle([desk], has(second), owner)).toBe(true);
+    const seat = saved().seats.find((s) => s.code === second)!;
+    const asleep: Saved = { ...saved(), seats: saved().seats.filter((s) => s.code !== second), hidden: [{ at: Date.now() + 60_000, seat }] };
+    const room = decodeJoinCode(second).roomId;
+    const real = globalThis.fetch;
+    let checks = 0;
+    const counted = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      if (path.includes(room) && path.endsWith("/members")) checks += 1;
+      return real(input, init);
+    };
+    pushes.length = 0;
+    pushes.push({ type: "saved", saved: asleep });
+    globalThis.fetch = Object.assign(counted, { preconnect: real.preconnect });
+    try {
+      await phone({ op: "start", saved: asleep });
+      const until = Date.now() + 10_000;
+      while (checks < 2 && Date.now() < until) {
+        await phone({ op: "nudge" });
+        await Bun.sleep(100);
+      }
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(checks).toBeGreaterThanOrEqual(2);
+    expect(saved().hidden?.map((h) => h.seat.code)).toEqual([second]);
+    expect(pushes.filter((p) => p.type === "left")).toEqual([]);
   });
 
   test("a desktop added while the phone was closed counts on the phone, however much was said meanwhile", async () => {

@@ -917,13 +917,22 @@ private fun PendingBubble(model: AppModel, item: Pending, spot: Spot) {
             }
         }
         Column(Modifier.widthIn(max = widest), horizontalAlignment = Alignment.End) {
-            Box(
-                Modifier.alpha(if (item.seq == null && !item.failed) 0.85f else 1f)
-                    .clip(bubbleShape(mine = true, first = true, last = true))
-                    .background(tone.mine)
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-            ) {
-                Markdown(item.body, Inks(tone.onMine, tone.onMine, tone.onMine.copy(alpha = 0.12f), true))
+            if (item.attached.isNotEmpty()) {
+                Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (a in item.attached) {
+                        Image(a.image, contentDescription = stringResource(R.string.attached_photo), contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)))
+                    }
+                }
+            }
+            if (item.body.isNotEmpty()) {
+                Box(
+                    Modifier.alpha(if (item.seq == null && !item.failed) 0.85f else 1f)
+                        .clip(bubbleShape(mine = true, first = true, last = true))
+                        .background(tone.mine)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                ) {
+                    Markdown(item.body, Inks(tone.onMine, tone.onMine, tone.onMine.copy(alpha = 0.12f), true))
+                }
             }
             if (item.failed) {
                 Text(stringResource(R.string.not_delivered), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = tone.alert, modifier = Modifier.padding(top = 3.dp))

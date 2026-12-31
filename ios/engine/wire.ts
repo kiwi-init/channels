@@ -1,6 +1,7 @@
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Step, StepReply } from "@kiwi/core/protocol.ts";
+import type { Aim } from "@kiwi/app/dm.ts";
 import type { ChannelIdentityView, PersonView, PublicPerson } from "../../desktop/src/bridge.ts";
 
 export interface Saved {
@@ -39,9 +40,9 @@ export type Ask =
   | { op: "enrollCheck" }
   | { op: "enrollFinish" }
   | { op: "enrollCancel" }
-  | { op: "send"; code: string; body: string; re: number | null; imgs: Picture[]; place?: string }
+  | { op: "send"; code: string; body: string; re: number | null; imgs: Picture[]; place?: string; line?: Line }
   | { op: "image"; code: string; seq: number; index: number }
-  | { op: "answer"; code: string; seq: number; text: string; saidOpen: boolean }
+  | { op: "answer"; code: string; seq: number; text: string; saidOpen: boolean; imgs?: Picture[]; line?: Line }
   | { op: "answerStep"; code: string; seq: number; reply: StepReply }
   | { op: "react"; code: string; seq: number; emoji: string | null }
   | ({ op: "card"; code: string } & CardView)
@@ -78,6 +79,7 @@ export type Push =
   | { type: "saved"; saved: Saved }
   | { type: "room"; room: RoomView }
   | { type: "gone"; code: string }
+  | { type: "left"; code: string }
   | { type: "log"; line: string }
   | { type: "removed"; by: string }
   | { type: "twoLists"; on: boolean }
@@ -112,8 +114,15 @@ interface QuoteView {
   words: string;
 }
 
+export interface Line {
+  id: string;
+  at: number;
+  to?: Aim | null;
+}
+
 export interface MessageView {
   seq: number;
+  line: string | null;
   from: string;
   at: number;
   kind: string;
@@ -256,6 +265,7 @@ export interface PlaceView {
   count: number;
   done: boolean;
   membersOnly: boolean;
+  to: Aim | null;
 }
 
 export type IconView = { kind: "robot"; robot: string } | { kind: "emoji"; emoji: string } | { kind: "image"; mime: string; data: string };

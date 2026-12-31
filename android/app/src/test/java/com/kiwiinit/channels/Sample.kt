@@ -2,6 +2,7 @@ package com.kiwiinit.channels
 
 import android.app.Application
 import com.kiwiinit.channels.engine.ActivityView
+import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.AskView
 import com.kiwiinit.channels.engine.Chosen
 import com.kiwiinit.channels.engine.Connection
@@ -17,6 +18,7 @@ import com.kiwiinit.channels.engine.StepView
 import com.kiwiinit.channels.engine.TaskView
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Feed
+import com.kiwiinit.channels.model.Unsent
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -28,8 +30,8 @@ private const val MINUTE = 60_000.0
 
 private const val PICTURE = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCABgAGADASIAAhEBAxEB/8QAGgABAQADAQEAAAAAAAAAAAAAAAMFBgcCBP/EADEQAAEEAQIDBgUDBQAAAAAAAAEAAgMSBAURBiFhMUFRcYGhEyJykcEjUrEHJDIzQ//EABoBAAIDAQEAAAAAAAAAAAAAAAABAwQFAgb/xAAiEQACAwACAQQDAAAAAAAAAAAAAQIDEQQSBRNBQpEhMVH/2gAMAwEAAhEDEQA/AOxW6pbqo2Sy8sekwtbqluqjZLIDC1uqW6qNksgMLW6pbqo2SyAwtbqluqjZLIDC1uqW6qNksgMIWSyjZLJkmFrJZRslkBhay+vHwMvIAMOPI5p7HbbA+pWb4e0ZjImZOW0Oe4bsYeYaPE9VsKuVcTstkUbeWovrBaaLPpubACZMaTYdpb8232XxWXR1h9b0ZmZG6XHaGZI58uQf0PXqnZw8WwYquZryaNQsllEkgkHcEJZUi/hayWUbJZAYQsllCyWTJcL2X2aNCMrU8aFw3a54sPEDmfYLGWWQ0DJGPrGJI47C9ST3A8vyuoJdlpxYn0efvDpaIi2jzoREQBoXFMIx9YlqNmyASD17fcFYiyynGGSJdakaCCImNZuPv+VhLLHtS7vDfoT9OO/wvZLKFksoybCNksoWSyZJheyWULJZAsOk8L67HqEDcedwbmMG3M/7AO8dfFZ9cYDy0gtJBHMELNYfFWqYzQ0zNmaO6Vu/v2+6u1crFkzMv8e2+1f0dNWK1/WYdKxzuQ/JcP04/wAnotKyuLtUnaQ2SOEEbfps/J3WDlmfLI58r3Pe47lzjuSnZylmQFT457tj/BeSZ8sj5JHFz3EucT3krzZQsllRNTqXsllCyWQPCFkso2SyeEmFrJZRBJIA5krd+HeDHStZkavZjTsRA07OP1Hu8hz8l3CuU3kSG66FK2bNRiY+Z4ZExz3nsa0bkrJwcP6tN/hgTD6wGfzsupYeHjYUXw8SCOFngwbb+firq1HiL5MzJ+Tfwj9nJ5uHNXhG78GQ/QQ7+CVjciGbHfTIikif+17S0+67Up5EEOTEY8iJksZ7WvaCPdOXEXswh5OXyicUsllvWv8ABUb2um0g0kHP4Dj8p8iez15eS0KVr4ZXxyscyRh2c1w2IKqTqlW8ZpU3wvWwPdkso2Sy4wnwhZLKNuq+nTcd2bqGNitdsZpGx7+G523TS07eJazfv6e6A34TdVzGbuJ/t2nuH7vPw+/gt7XiGJkEMcUTQ2NjQ1rR3AcgF7WrXBQjiPK33O6bmwiIpCEIiIALU+O9Abn4b87GZtmQt3dt/wBGDt9R3fbwW2IuJwU1jJKrZVTU4nA7JZZDivCGm8QZuNHsIw+zAOwNcNwPTfb0WJt1WU448Z6uDU4qS9z/2Q=="
 
-fun sample(app: Application, calls: (suspend (JsonObject) -> JsonElement)? = null): AppModel {
-    val model = AppModel(app, calls)
+fun sample(app: Application, unsent: Unsent = Unsent.onPhone(app), calls: (suspend (JsonObject) -> JsonElement)? = null): AppModel {
+    val model = AppModel(app, unsent, calls)
     model.rooms[DEV] = dev()
     model.rooms["site"] = site()
     model.feeds["$DEV|$DESIGN_ROOM"] = Feed(design(), whole = true)
@@ -103,7 +105,7 @@ private fun dev(): RoomView {
         place = "main",
         places = listOf(
             PlaceView("main", "main", "channels-dev", lastSeq = 8, last = messages.last()),
-            PlaceView(LEAD_CHAT, "dm", "lively-swan", with = listOf("jow", "lively-swan"), lastSeq = 23, last = side.last()),
+            PlaceView(LEAD_CHAT, "dm", "lively-swan", with = listOf("jow", "lively-swan"), lastSeq = 23, last = side.last(), to = Aim("swan-key", person = false)),
             PlaceView(DESIGN_ROOM, "room", "design", lastSeq = 41, last = design().last()),
             PlaceView("task:24", "task", "T24", task = 24, lastSeq = 30),
         ),
@@ -206,7 +208,7 @@ fun twoPeople(model: AppModel, room: Boolean = true) {
     ) + inside
     model.rooms[DEV] = dev.copy(
         members = dev.members + MemberView("ana", "Ana", "human", here = true),
-        places = dev.places + PlaceView(TWO_PEOPLE, "dm", "Ana", with = listOf("ana", "jow"), lastSeq = messages.last().seq, last = messages.last(), membersOnly = room),
+        places = dev.places + PlaceView(TWO_PEOPLE, "dm", "Ana", with = listOf("ana", "jow"), lastSeq = messages.last().seq, last = messages.last(), membersOnly = room, to = Aim("ana-key", person = true)),
         asks = dev.asks + AskView(question.seq, question.from, question.body, question.at, "Question for you", question.choices, place = TWO_PEOPLE, readByAll = room),
     )
     model.feeds["$DEV|$TWO_PEOPLE"] = Feed(messages, whole = true)

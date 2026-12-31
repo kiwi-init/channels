@@ -26,6 +26,7 @@
     <string name="updates">Updates</string>
     <string name="connecting">Connecting…</string>
     <string name="connecting_lower">connecting…</string>
+    <string name="loading_conversation">Loading this conversation…</string>
     <string name="copy">Copy</string>
     <string name="decided">Decided</string>
     <string name="delete">Delete</string>

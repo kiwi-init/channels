@@ -17,6 +17,7 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kiwiinit.channels.engine.LaterException
 import com.kiwiinit.channels.model.Spot
+import com.kiwiinit.channels.model.spotTitle
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
 import kotlinx.serialization.json.JsonNull
@@ -56,6 +57,17 @@ class TwoPeopleTest {
         compose.waitForIdle()
         compose.onAllNodesWithText(NOTICE).assertCountEquals(2)
         compose.onRoot().captureRoboImage("build/screens/two-people-answer.png")
+    }
+
+    @Test
+    fun theTitleNamesThePersonTheConversationIsWith() {
+        val model = sample(RuntimeEnvironment.getApplication())
+        twoPeople(model)
+        val room = model.rooms.getValue(DEV)
+        assertEquals("Ana", room.spotTitle(TWO_PEOPLE))
+        assertEquals("Codex Builder", room.spotTitle("dm:gentle-jaguar~jow"))
+        assertEquals("Teamlead Channels", room.spotTitle(LEAD_CHAT))
+        assertEquals("channels-dev", room.spotTitle("main"))
     }
 
     @Test

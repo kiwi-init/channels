@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.kiwiinit.channels.R
+import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
@@ -37,10 +38,13 @@ import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.engine.StepOutcome
 import com.kiwiinit.channels.engine.wire
 import java.io.File
+import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -62,7 +66,6 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 sealed interface Phase {
@@ -98,20 +101,32 @@ class Attached(val id: String, val image: ImageBitmap, val data: ByteArray, val 
 data class Draft(val text: String = "", val attached: List<Attached> = emptyList()) {
     val isEmpty: Boolean get() = text.isBlank() && attached.isEmpty()
 
+    fun before(later: Draft): Draft = Draft(listOf(text, later.text).filter { it.isNotBlank() }.joinToString("\n"), attached + later.attached)
+
     fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text })
 }
+
+class Returned(val draft: Draft, val why: String)
 
 data class Reason(val text: String, val on: ShownView)
 
 fun reasonKey(code: String, task: Int): String = "$code/$task"
 
-class Outgoing(val name: String, val mime: String, val data: String)
-
-data class Pending(val id: String, val body: String, val re: Int?, val at: Long, val seq: Int? = null, val failed: Boolean = false, val why: String? = null)
+data class Pending(
+    val id: String,
+    val body: String,
+    val re: Int?,
+    val at: Long,
+    val seq: Int? = null,
+    val failed: Boolean = false,
+    val why: String? = null,
+    val attached: List<Attached> = emptyList(),
+    val to: Aim? = null,
+)
 
 data class Feed(val messages: List<MessageView>, val whole: Boolean)
 
-class AppModel(private val app: Application, private val calls: (suspend (JsonObject) -> JsonElement)? = null) {
+class AppModel(private val app: Application, private val unsent: Unsent = Unsent.onPhone(app), private val calls: (suspend (JsonObject) -> JsonElement)? = null) {
     private val scope = MainScope()
     private val prefs = app.getSharedPreferences("channels", Context.MODE_PRIVATE)
     private val pictures = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
@@ -121,6 +136,12 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
 
     var words = Words(app.resources)
     val vault = Vault(app)
+    private val signingOut = File(app.noBackupFilesDir, "signing-out")
+
+    init {
+        if (signingOut.exists()) wipeStored()
+    }
+
     val lock = Lock(app, vault.exists(), { phase != Phase.Unlinked }) { words }
     val buzz = MutableSharedFlow<Buzz>(extraBufferCapacity = 8)
 
@@ -152,6 +173,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
+    val returned = mutableStateMapOf<String, Returned>()
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
@@ -171,7 +193,11 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         scope.launch {
             if (!startEngine()) return@launch
             val saved = opened() ?: return@launch
-            if (saved.isEmpty()) phase = Phase.Unlinked else begin(saved)
+            if (saved.isEmpty()) {
+                phase = Phase.Unlinked
+            } else {
+                begin(saved)
+            }
         }
         scope.launch {
             while (true) {
@@ -179,6 +205,14 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
                 if (front) syncMarks(write = true)
             }
         }
+    }
+
+    fun claim(account: String?) {
+        val kept = unsent.claim(account) ?: return
+        pending.clear()
+        pending.putAll(kept)
+        sentAs.clear()
+        returned.clear()
     }
 
     private suspend fun startEngine(): Boolean {
@@ -242,6 +276,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         val device = saved["device"] as? JsonObject
         val owner = (saved["person"] as? JsonObject) ?: (device?.get("person") as? JsonObject)
         person = (owner?.get("name") as? JsonPrimitive)?.contentOrNull ?: ""
+        claim((owner?.get("pk") as? JsonPrimitive)?.contentOrNull)
         enrolled = device != null
         waiting = (saved["seats"] as? JsonArray).orEmpty().count { seat ->
             val o = seat as? JsonObject
@@ -271,6 +306,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
                 if (room.connection == Connection.Live) pullOnce(room.code)
             }
             is Push.Gone -> rooms.remove(push.code)
+            is Push.Left -> left(push.code)
             is Push.Log, is Push.Fetch -> Unit
             is Push.TwoLists -> twoLists = push.on
             is Push.Removed -> {
@@ -278,6 +314,12 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
                 linking = Linking.Failed(words(R.string.removed_by, push.by))
             }
         }
+    }
+
+    fun left(code: String) {
+        unsent.leave(code)
+        for (id in pending.keys.toList()) if (id.startsWith("$code|")) pending.remove(id)
+        for (id in returned.keys.toList()) if (id.startsWith("$code|")) returned.remove(id)
     }
 
     fun fresh(room: RoomView, key: String): Boolean {
@@ -355,6 +397,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         scope.launch {
             try {
                 val data = ask(buildJsonObject { put("op", "enrollFinish") }).toString().toByteArray()
+                signingOut.delete()
                 store(data)
                 linking = Linking.Idle
                 relinkAsked = false
@@ -399,26 +442,33 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         }
     }
 
-    suspend fun send(spot: Spot, body: String, re: Int?, pictures: List<Outgoing> = emptyList()): Int {
+    private suspend fun send(spot: Spot, item: Pending): Int {
         val value = ask(
             buildJsonObject {
                 put("op", "send")
                 put("code", spot.code)
                 put("place", spot.place)
-                put("body", body)
-                put("re", re?.let { JsonPrimitive(it) } ?: JsonNull)
-                putJsonArray("imgs") {
-                    for (p in pictures) {
-                        addJsonObject {
-                            put("name", p.name)
-                            put("mime", p.mime)
-                            put("data", p.data)
-                        }
-                    }
+                put("body", item.body)
+                put("re", item.re?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("imgs", outgoing(item.attached))
+                putJsonObject("line") {
+                    put("id", item.id)
+                    put("at", item.at)
+                    put("to", item.to?.let { wire.encodeToJsonElement(Aim.serializer(), it) } ?: JsonNull)
                 }
             },
         )
         return (value as? JsonPrimitive)?.intOrNull ?: 0
+    }
+
+    private fun outgoing(attached: List<Attached>) = buildJsonArray {
+        attached.forEachIndexed { i, a ->
+            addJsonObject {
+                put("name", "photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}")
+                put("mime", a.mime)
+                put("data", Base64.encodeToString(a.data, Base64.NO_WRAP))
+            }
+        }
     }
 
     suspend fun image(code: String, seq: Int, index: Int): ImageBitmap? {
@@ -454,7 +504,23 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
-    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean) {
+    fun answer(spot: Spot, seq: Int, given: Draft, saidOpen: Boolean): Deferred<Boolean> {
+        val account = unsent.owner
+        return scope.async {
+            try {
+                answer(spot.code, seq, given.text.trim(), saidOpen, given.attached)
+            } catch (e: EngineException) {
+                if (unsent.owner == account) {
+                    returned[spot.id] = Returned(given.before(returned[spot.id]?.draft ?: Draft()), e.message.orEmpty())
+                    buzz.tryEmit(Buzz.Fail)
+                }
+                return@async false
+            }
+            true
+        }
+    }
+
+    suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean, attached: List<Attached> = emptyList()) {
         ask(
             buildJsonObject {
                 put("op", "answer")
@@ -462,6 +528,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
                 put("seq", seq)
                 put("text", text)
                 put("saidOpen", saidOpen)
+                put("imgs", outgoing(attached))
             },
         )
     }
@@ -701,13 +768,27 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         }
     }
 
-    fun unlink() {
+    private fun wipeStored() {
+        try {
+            signingOut.createNewFile()
+        } catch (e: IOException) {
+            // Without the mark the wipe still runs now; only a wipe cut short wouldn't be finished at the next start.
+        }
+        unsent.wipe()
+        prefs.edit(commit = true) { clear() }
+        File(app.cacheDir, "shared").deleteRecursively()
         vault.wipe()
+        if (!vault.exists()) signingOut.delete()
+    }
+
+    fun unlink() {
+        wipeStored()
         keeping = null
         unsaved = null
         rooms.clear()
         feeds.clear()
         drafts.clear()
+        returned.clear()
         sendingBack.clear()
         reasons.clear()
         pending.clear()
@@ -719,8 +800,6 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         heldUnread.clear()
         wroteMarks.clear()
         pulledMarks.clear()
-        prefs.edit { clear() }
-        File(app.cacheDir, "shared").deleteRecursively()
         person = ""
         enrolled = false
         waiting = 0
@@ -795,32 +874,45 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         while (visited.size > 12) visited.removeAt(visited.size - 1)
     }
 
-    fun post(spot: Spot, body: String, re: Int?) {
-        val item = Pending(id = UUID.randomUUID().toString(), body = body, re = re, at = System.currentTimeMillis())
+    fun post(spot: Spot, body: String, re: Int?, attached: List<Attached> = emptyList()) = post(spot, kept(spot, body, re, attached))
+
+    fun kept(spot: Spot, body: String, re: Int?, attached: List<Attached>): Pending {
+        val to = rooms[spot.code]?.placeView(spot.place)?.to
+        val item = Pending(id = UUID.randomUUID().toString(), body = body, re = re, at = System.currentTimeMillis(), attached = attached, to = to)
+        unsent.save(item, spot)
+        return item
+    }
+
+    fun post(spot: Spot, item: Pending) {
         pending[spot.id] = (pending[spot.id] ?: emptyList()) + item
         deliver(item, spot)
     }
 
     fun retry(item: Pending, spot: Spot) {
         val list = pending[spot.id] ?: return
-        if (list.none { it.id == item.id }) return
+        if (list.none { it.id == item.id && it.failed }) return
         pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = false, why = null) else it }
         deliver(item, spot)
     }
 
     fun drop(item: Pending, spot: Spot) {
+        unsent.drop(item.id, spot.code)
         pending[spot.id] = (pending[spot.id] ?: emptyList()).filter { it.id != item.id }
     }
 
     private fun deliver(item: Pending, spot: Spot) {
         scope.launch {
             try {
-                val seq = send(spot, item.body, item.re)
+                val seq = send(spot, item)
+                unsent.drop(item.id, spot.code)
                 sentAs[spot.code] = (sentAs[spot.code] ?: emptyMap()) + (seq to item.id)
                 pending[spot.id] = (pending[spot.id] ?: emptyList()).map { if (it.id == item.id) it.copy(seq = seq) else it }
                 settle(spot.code)
             } catch (e: EngineException) {
-                pending[spot.id] = (pending[spot.id] ?: emptyList()).map { if (it.id == item.id) it.copy(failed = true, why = (e as? LaterException)?.message) else it }
+                val list = pending[spot.id] ?: return@launch
+                if (list.none { it.id == item.id }) return@launch
+                val why = if (e is LaterException || item.attached.isNotEmpty()) e.message else null
+                pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = true, why = why) else it }
                 buzz.tryEmit(Buzz.Fail)
             }
         }
@@ -828,6 +920,9 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
 
     fun settle(code: String) {
         val room = rooms[code] ?: return
+        val landed = landedLines(code, room.sideKey, room.side, pending.toMap(), feeds.toMap())
+        for (id in landed.values) unsent.drop(id, code)
+        if (landed.isNotEmpty()) sentAs[code] = (sentAs[code] ?: emptyMap()) + landed
         pending.putAll(settledPending(code, room.sideKey, room.side, pending.toMap(), feeds.toMap()))
     }
 

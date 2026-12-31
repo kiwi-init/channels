@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,12 +95,12 @@ import com.kiwiinit.channels.model.dmWith
 import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
-import com.kiwiinit.channels.model.Outgoing
 import com.kiwiinit.channels.model.Reason
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
 import com.kiwiinit.channels.model.reasonKey
 import com.kiwiinit.channels.model.shownWords
+import com.kiwiinit.channels.model.stillLoading
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
 import java.io.ByteArrayOutputStream
@@ -187,6 +187,13 @@ fun Dock(
         error = null
         onDispose { model.keep(Draft(value.text, attached), spot) }
     }
+    LaunchedEffect(spot, model.returned[spot.id]) {
+        val back = model.returned.remove(spot.id) ?: return@LaunchedEffect
+        val now = back.draft.before(Draft(value.text, attached))
+        value = TextFieldValue(now.text, TextRange(now.text.length))
+        attached = now.attached
+        error = say(R.string.not_sent, back.why)
+    }
     val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
@@ -197,7 +204,8 @@ fun Dock(
 
     val hasText = typed.text.isNotBlank()
     val deciding = answering != null || sendingBack != null
-    val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
+    val loading = room.stillLoading(spot.place)
+    val canSend = !sending && !loading && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
     val asked = answering?.let { a -> room.asks.find { it.seq == a.seq } ?: a }
     val person = (here?.let(room::other) ?: room.dmWith(spot.place))?.let(room::member)
@@ -210,6 +218,7 @@ fun Dock(
     }
     val placeholder = when {
         room.connection != Connection.Live -> stringResource(R.string.connecting)
+        loading -> stringResource(R.string.loading_conversation)
         sendingBack != null -> stringResource(R.string.what_to_change)
         replyTo != null -> stringResource(R.string.reply_to, room.display(replyTo.from))
         answering != null -> stringResource(R.string.answer_who, room.display(answering.from))
@@ -227,9 +236,10 @@ fun Dock(
     fun send() {
         val text = typed.text.trim()
         if (!canSend) return
-        if (attached.isEmpty() && answering == null && sendingBack == null) {
-            model.post(spot, text, replyTo?.seq)
+        if (answering == null && sendingBack == null) {
+            model.post(spot, text, replyTo?.seq, attached)
             value = TextFieldValue("")
+            attached = emptyList()
             clearReply()
             error = null
             view.buzz(Buzz.Tap)
@@ -241,32 +251,22 @@ fun Dock(
         view.buzz(Buzz.Tap)
         val from = spot
         val ask = asked
-        val saidOpen = readByAll
-        val review = sendingBack
-        val re = replyTo?.seq
-        val pictures = attached.mapIndexed { i, a -> Outgoing("photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}", a.mime, Base64.encodeToString(a.data, Base64.NO_WRAP)) }
+        if (sendingBack == null && ask != null) {
+            val out = model.answer(from, ask.seq, Draft(value.text, attached), readByAll)
+            value = TextFieldValue("")
+            attached = emptyList()
+            scope.launch {
+                if (out.await() && current == from) {
+                    clearAnswer()
+                    clearReply()
+                }
+                sending = false
+            }
+            return
+        }
         scope.launch {
             try {
-                if (review != null) {
-                    if (press != null) model.sendReason(from, review, press)
-                    sending = false
-                    return@launch
-                }
-                var body = text
-                if (ask != null) {
-                    model.answer(from.code, ask.seq, text, saidOpen)
-                    clearAnswer()
-                    body = ""
-                }
-                if (body.isEmpty() && current == from && value.text.trim() == text) value = TextFieldValue("")
-                if (pictures.isNotEmpty()) model.send(from, body, re, pictures)
-                if (current == from) {
-                    if (value.text.trim() == text) value = TextFieldValue("")
-                    attached = emptyList()
-                    clearReply()
-                } else {
-                    model.keep(Draft(), from)
-                }
+                if (sendingBack != null && press != null) model.sendReason(from, sendingBack, press)
             } catch (e: EngineException) {
                 error = if (e is SentException || e is ChangedException) e.message else say(R.string.not_sent, e.message.orEmpty())
                 view.buzz(Buzz.Fail)

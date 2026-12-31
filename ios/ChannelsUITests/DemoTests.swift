@@ -111,19 +111,234 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testARefusedFirstLineSaysWhyAndCanBeTriedAgain() throws {
-        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES"])
+    func testARefusedLineIsKeptAndEveryTryIsTheSameLine() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        let refused = ["-noRoom", "YES", "-firstLineRefused", "YES", "-cardLog", log.path]
+        let app = try twoPeople(refused)
         let why = app.staticTexts["Ana's app is too old for direct messages like this and has to be updated first, so nothing was sent."]
         XCTAssertTrue(why.waitForExistence(timeout: 15), "the reason stands at the line")
         XCTAssertTrue(app.staticTexts["Not Delivered"].exists)
         add(shot(app, "two people refused"))
+        app.terminate()
 
-        app.buttons["Not delivered"].firstMatch.tap()
-        let again = app.buttons["Try Again"].firstMatch
+        let later = try twoPeople(refused + ["-openAgain", "YES"])
+        XCTAssertTrue(later.staticTexts["Tuesday is fine"].waitForExistence(timeout: 15), "the line is still there after the app was closed")
+        XCTAssertTrue(later.images["unsentPhoto"].firstMatch.exists, "with its picture")
+        XCTAssertEqual(try sends(log).count, 1, "nothing goes out by itself")
+        add(shot(later, "line kept"))
+        later.buttons["Not delivered"].firstMatch.tap()
+        let again = later.buttons["Try Again"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 5), "the line can be tried again")
         again.tap()
-        XCTAssertTrue(why.waitForNonExistence(timeout: 5), "the second try goes out")
-        XCTAssertTrue(app.staticTexts["Tuesday is fine"].exists, "the line is still there")
+        XCTAssertTrue(later.staticTexts["Not Delivered"].waitForNonExistence(timeout: 5), "the second try goes out")
+        let tries = try sends(log)
+        XCTAssertEqual(tries.map { $0["body"] as? String }, ["Tuesday is fine", "Tuesday is fine"])
+        let photos = tries.map { ($0["imgs"] as? [[String: Any]])?.map { $0["data"] as? String } }
+        XCTAssertEqual(photos[0]?.count, 1, "the picture goes with the line")
+        XCTAssertEqual(photos[0], photos[1], "both tries carry the same picture")
+        let people = tries.map { (($0["line"] as? [String: Any])?["to"] as? [String: Any])?["pk"] as? String }
+        XCTAssertEqual(people, ["ana-key", "ana-key"], "both tries are meant for the same person")
+        let ids = tries.map { ($0["line"] as? [String: Any])?["id"] as? String }
+        XCTAssertNotNil(ids[0])
+        XCTAssertEqual(ids[0], ids[1], "both tries are the same line")
+        later.terminate()
+
+        let last = try twoPeople(refused + ["-openAgain", "YES"])
+        XCTAssertTrue(last.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15))
+        XCTAssertFalse(last.staticTexts["Tuesday is fine"].exists, "a line that went out isn't kept")
+    }
+
+    @MainActor
+    func testARefusedAnswerStaysWithItsQuestion() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        let app = try answerAndLeave("refused", ["-cardLog", log.path])
+        XCTAssertTrue(app.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason stands above the box")
+        try holdsTheAnswer(app)
+        add(shot(app, "two people answer back"))
+
+        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        let waiting = app.buttons["answerNotSent"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5), "the refused answer waits beside another question")
+        XCTAssertNotEqual(box(app).value as? String, "Tuesday", "its words aren't under the other question")
+        XCTAssertEqual(app.images.matching(identifier: "attached").count, 0, "nor is its picture")
+        waiting.tap()
+        try holdsTheAnswer(app)
+        app.terminate()
+
+        let later = try whileAway("refused", ["-openAgain", "YES", "-cardLog", log.path])
+        XCTAssertTrue(later.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason is still there after the app was closed")
+        try holdsTheAnswer(later)
+        later.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(box(later).waitForNonExistence(timeout: 5), "the second try goes out")
+        later.terminate()
+        let tries = try sends(log)
+        XCTAssertEqual(tries.map { $0["op"] as? String }, ["answer", "answer"], "the picture goes inside the answer")
+        XCTAssertEqual(tries.map { $0["seq"] as? Int }, [902, 902], "to its own question")
+        XCTAssertEqual(tries.map { $0["text"] as? String }, ["Tuesday", "Tuesday"])
+        let photos = tries.map { ($0["imgs"] as? [[String: Any]])?.map { $0["data"] as? String } }
+        XCTAssertEqual(photos[0]?.count, 1)
+        XCTAssertEqual(photos[0], photos[1], "both tries carry the same picture")
+        let ids = tries.map { ($0["line"] as? [String: Any])?["id"] as? String }
+        XCTAssertNotNil(ids[0])
+        XCTAssertEqual(ids[0], ids[1], "both tries are the same answer")
+        let people = tries.map { (($0["line"] as? [String: Any])?["to"] as? [String: Any])?["pk"] as? String }
+        XCTAssertEqual(people, ["ana-key", "ana-key"], "both are meant for the person who asked, whoever has the name now")
+        try nothingIsKept()
+    }
+
+    @MainActor
+    func testAnAnswerThatIsStillOutWhenTheAppClosesIsKept() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        try answerAndLeave("hangs", ["-cardLog", log.path]).terminate()
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-cardLog", log.path])
+        let unclear = later.staticTexts["The app was closed before it was clear whether this answer arrived."]
+        XCTAssertTrue(unclear.waitForExistence(timeout: 15), "the box says what isn't known")
+        try holdsTheAnswer(later)
+        typeAtTheEnd(later, " or later")
+        later.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(box(later).waitForNonExistence(timeout: 5))
+        later.terminate()
+        let tries = try sends(log)
+        XCTAssertEqual(tries.map { $0["text"] as? String }, ["Tuesday", "Tuesday or later"])
+        let ids = Set(tries.compactMap { ($0["line"] as? [String: Any])?["id"] as? String })
+        XCTAssertEqual(ids.count, 2, "other words are another answer, so they can't be taken for the first")
+        try nothingIsKept()
+    }
+
+    @MainActor
+    func testAnAnswerThatTurnsUpInTheChannelLeavesTheBox() throws {
+        try answerAndLeave("hangs").terminate()
+        let sign = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-arrivesWith", sign.path])
+        try holdsTheAnswer(later)
+        try Data().write(to: sign)
+        XCTAssertTrue(box(later).waitForNonExistence(timeout: 20), "it arrived, so its question is let go")
+        later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(box(later).waitForExistence(timeout: 5))
+        XCTAssertEqual(box(later).value as? String, "my own line", "the ordinary draft is as it was")
+        later.terminate()
+        try nothingIsKept()
+    }
+
+    @MainActor
+    func testAnotherQuestionStaysOpenWhenAnAnswerTurnsUp() throws {
+        try answerAndLeave("hangs").terminate()
+        let sign = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-arrivesWith", sign.path])
+        later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        let waiting = later.buttons["answerNotSent"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5), "the uncertain answer waits beside the other question")
+        try Data().write(to: sign)
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 20), "it arrived")
+        XCTAssertTrue(later.staticTexts["Ana: Who writes the post?"].exists, "the other question stays open")
+        XCTAssertEqual(box(later).value as? String, "my own line", "with what was written")
+        later.terminate()
+        try nothingIsKept()
+    }
+
+    @MainActor
+    func testAnAnswerThrownAwayOrClearedByHandIsGone() throws {
+        try answerAndLeave("hangs").terminate()
+        let thrown = try whileAway("hangs", ["-openAgain", "YES"])
+        try holdsTheAnswer(thrown)
+        thrown.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(box(thrown).waitForNonExistence(timeout: 5), "thrown away")
+        thrown.terminate()
+        try nothingIsKept()
+
+        try answerAndLeave("hangs").terminate()
+        let cleared = try whileAway("hangs", ["-openAgain", "YES"])
+        try holdsTheAnswer(cleared)
+        cleared.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(cleared.images["attached"].waitForNonExistence(timeout: 5), "the picture is taken out")
+        typeAtTheEnd(cleared, String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
+        XCTAssertNotEqual(box(cleared).value as? String, "Tuesday")
+        cleared.terminate()
+        try nothingIsKept()
+    }
+
+    @MainActor
+    private func whileAway(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
+        let app = try twoPeople(["-noRoom", "YES", "-answerWhileAway", how] + more)
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].firstMatch.waitForExistence(timeout: 15), "the question")
+        return app
+    }
+
+    @MainActor
+    private func answerAndLeave(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
+        let app = try whileAway(how, more)
+        answerAna(app)
+        box(app).tap()
+        box(app).typeText("Tuesday")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(box(app).waitForNonExistence(timeout: 5), "the conversation is closed while the answer is out")
+        return app
+    }
+
+    @MainActor
+    private func box(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+    }
+
+    @MainActor
+    private func typeAtTheEnd(_ app: XCUIApplication, _ text: String) {
+        box(app).tap()
+        box(app).coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        box(app).typeText(text)
+    }
+
+    @MainActor
+    private func holdsTheAnswer(_ app: XCUIApplication) throws {
+        XCTAssertTrue(app.staticTexts["Ana: Which day do we ship?"].waitForExistence(timeout: 15), "the box shows the question")
+        XCTAssertEqual(box(app).value as? String, "Tuesday", "the words are back")
+        XCTAssertEqual(app.images.matching(identifier: "attached").count, 1, "the picture is back once")
+        XCTAssertFalse(app.staticTexts["Not Delivered"].exists, "and stands nowhere else")
+    }
+
+    @MainActor
+    private func nothingIsKept() throws {
+        let last = try whileAway("refused", ["-openAgain", "YES"])
+        XCTAssertFalse(box(last).waitForExistence(timeout: 3), "nothing is kept any more")
+        XCTAssertFalse(last.staticTexts["Not Delivered"].exists)
+        last.terminate()
+    }
+
+    @MainActor
+    func testKeptLinesStayWithTheirAccountAndChannel() throws {
+        try keepALine("oddPhoto")
+        XCTAssertFalse(try keptLine("keyShut"), "a key that can't be read now shows nothing")
+        XCTAssertTrue(try keptLine("hidden"), "the line is back at the next start, also when its channel was hidden")
+        XCTAssertFalse(try keptLine("left"), "a channel left for good takes its lines")
+        XCTAssertFalse(try keptLine("again"), "and they are gone")
+
+        try keepALine("photo")
+        XCTAssertFalse(try keptLine("otherAccount"), "another account never sees the line")
+        XCTAssertFalse(try keptLine("again"), "and it is gone")
+
+        try keepALine("photo")
+        XCTAssertFalse(try keptLine("keyGone"), "a sign-out cut short after its first step leaves nothing to read")
+        XCTAssertFalse(try keptLine("again"), "and the line is gone")
+    }
+
+    @MainActor
+    private func keepALine(_ start: String) throws {
+        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-keptStart", start])
+        XCTAssertTrue(app.staticTexts["Not Delivered"].waitForExistence(timeout: 15), "the line was refused")
+        app.terminate()
+    }
+
+    @MainActor
+    private func keptLine(_ start: String) throws -> Bool {
+        let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-openAgain", "YES", "-keptStart", start])
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15), "the conversation")
+        let line = app.staticTexts["Tuesday is fine"].exists
+        XCTAssertEqual(app.images["unsentPhoto"].firstMatch.exists, line, "a line and its picture stay together")
+        app.terminate()
+        return line
+    }
+
+    private func sends(_ log: URL) throws -> [[String: Any]] {
+        try String(contentsOf: log, encoding: .utf8).split(separator: "\n").compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     }
 
     @MainActor

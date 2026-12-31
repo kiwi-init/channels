@@ -3,12 +3,6 @@ import Observation
 import SwiftUI
 import UIKit
 
-struct Outgoing: Sendable {
-    let name: String
-    let mime: String
-    let data: String
-}
-
 enum Phase: Equatable {
     case starting
     case unlinked
@@ -81,6 +75,7 @@ final class AppModel {
     var seen: [String: Int] = UserDefaults.standard.dictionary(forKey: "seen") as? [String: Int] ?? [:]
     var placeSeen: [String: Int] = UserDefaults.standard.dictionary(forKey: "placeSeen") as? [String: Int] ?? [:]
     var drafts: [String: Draft] = [:]
+    var answers: [String: [Pending]] = [:]
     var sendingBack: [Spot: ReviewView] = [:]
     var reasons: [String: Reason] = [:]
     let covers = Covers()
@@ -94,6 +89,7 @@ final class AppModel {
     var sentAs: [String: [Int: UUID]] = [:]
 
     @ObservationIgnored let engine = Engine()
+    @ObservationIgnored var unsent = Unsent()
     @ObservationIgnored private var booted = false
     @ObservationIgnored private var shut = false
     @ObservationIgnored private var keeping: Data?
@@ -197,6 +193,7 @@ final class AppModel {
     }
 
     private func resume() async {
+        if SignOut.unfinished { wipeStored() }
         switch Vault.load() {
         case .empty:
             shut = false
@@ -262,6 +259,10 @@ final class AppModel {
         let device = saved["device"] as? [String: Any]
         let owner = saved["person"] as? [String: Any] ?? device?["person"] as? [String: Any]
         person = owner?["name"] as? String ?? ""
+        if let kept = unsent.claim(owner?["pk"] as? String) {
+            hold(kept)
+            sentAs = [:]
+        }
         relay = saved["relay"] as? String ?? relay
         enrolled = device != nil
         joining = (saved["seats"] as? [[String: Any]] ?? []).count { $0["requestId"] != nil && ($0["access"] == nil || $0["access"] is NSNull) }
@@ -313,6 +314,10 @@ final class AppModel {
             pushSoon()
             liveSoon()
             if !demo { live.follow(rooms) }
+        case .left(let code):
+            unsent.leave(code)
+            pending = pending.filter { !$0.key.hasPrefix("\(code)|") }
+            answers = answers.filter { !$0.key.hasPrefix("\(code)|") }
         case .kept(let code, let sealed):
             Kept.save(code, sealed)
         case .log:
@@ -356,6 +361,7 @@ final class AppModel {
     func keepLink() async {
         do {
             let data = try await engine.ask(["op": "enrollFinish"])
+            SignOut.end()
             store(data)
             linking = .idle
             relinkAsked = false
@@ -486,11 +492,12 @@ final class AppModel {
     }
 
     @discardableResult
-    func send(_ spot: Spot, _ body: String, re: Int?, pictures: [Outgoing] = []) async throws -> Int? {
+    func send(_ spot: Spot, _ item: Pending) async throws -> Int? {
         var ask: [String: Any] = [
-            "op": "send", "code": spot.code, "place": spot.place, "body": body, "imgs": pictures.map { ["name": $0.name, "mime": $0.mime, "data": $0.data] },
+            "op": "send", "code": spot.code, "place": spot.place, "body": item.body, "imgs": outgoing(item.attached),
+            "line": line(item, item.id),
         ]
-        ask["re"] = re ?? NSNull()
+        ask["re"] = item.re ?? NSNull()
         let data = try await engine.ask(ask)
         do {
             return try JSONDecoder().decode(Int.self, from: data)
@@ -522,8 +529,21 @@ final class AppModel {
         try await engine.ask(["op": "react", "code": code, "seq": seq, "emoji": emoji ?? NSNull()])
     }
 
-    func answer(_ code: String, seq: Int, text: String, saidOpen: Bool) async throws {
-        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen])
+    private func line(_ item: Pending, _ id: UUID) -> [String: Any] {
+        ["id": id.uuidString, "at": (item.at.timeIntervalSince1970 * 1000).rounded(), "to": item.to?.asked ?? NSNull()]
+    }
+
+    private func outgoing(_ attached: [Attached]) -> [[String: String]] {
+        attached.enumerated().map { i, a in ["name": "photo-\(i + 1).jpg", "mime": "image/jpeg", "data": a.data.base64EncodedString()] }
+    }
+
+    func answer(_ code: String, seq: Int, text: String, saidOpen: Bool, item: Pending? = nil) async throws {
+        var request: [String: Any] = ["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen]
+        if let item, let answer = item.answer {
+            request["imgs"] = outgoing(item.attached)
+            request["line"] = line(item, answer.id)
+        }
+        try await engine.ask(request)
     }
 
     func answerStep(_ code: String, seq: Int, outcome: StepOutcome, note: String) async throws {
@@ -744,21 +764,28 @@ final class AppModel {
         phase = .unlinked
     }
 
+    private func wipeStored() {
+        SignOut.begin()
+        unsent.wipe()
+        Kept.wipe()
+        push.forget()
+        LiveOpen.wipe()
+        if Vault.wipe() { SignOut.end() }
+    }
+
     func unlink() {
         if demo {
             endDemo()
             return
         }
-        Vault.wipe()
-        Kept.wipe()
-        push.forget()
+        wipeStored()
         live.stop()
-        LiveOpen.wipe()
         keeping = nil
         unsaved = nil
         rooms = [:]
         feeds = [:]
         drafts = [:]
+        answers = [:]
         sendingBack = [:]
         reasons = [:]
         pending = [:]

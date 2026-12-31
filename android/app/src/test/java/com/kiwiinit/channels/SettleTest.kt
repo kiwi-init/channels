@@ -3,6 +3,7 @@ package com.kiwiinit.channels
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.model.Feed
 import com.kiwiinit.channels.model.Pending
+import com.kiwiinit.channels.model.landedLines
 import com.kiwiinit.channels.model.settledPending
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,6 +19,15 @@ class SettleTest {
         val got = settledPending("dev", LEAD_CHAT, null, pending, feeds)
         assertEquals(listOf(sent(null)), got["dev|$DESIGN_ROOM"])
         assertEquals(emptyList<Pending>(), got["dev|task:3"])
+    }
+
+    @Test
+    fun aLineThatArrivedClearsAlsoWhenThePhoneNeverHeardSo() {
+        val pending = mapOf("dev|main" to listOf(sent(null), sent(4)), "site|main" to listOf(sent(null)))
+        val arrived = MessageView(seq = 8, from = "jow", at = 0.0, kind = "msg", body = "hi", mine = true, line = "pnull")
+        val feeds = mapOf("dev|main" to Feed(listOf(arrived), whole = false))
+        assertEquals(mapOf(8 to "pnull"), landedLines("dev", LEAD_CHAT, null, pending, feeds))
+        assertEquals(mapOf("dev|main" to listOf(sent(4))), settledPending("dev", LEAD_CHAT, null, pending, feeds))
     }
 
     @Test

@@ -67,7 +67,7 @@
             }
         }
 
-        private static func note(_ request: [String: Any]) {
+        static func note(_ request: [String: Any]) {
             guard let path = UserDefaults.standard.string(forKey: "cardLog") else { return }
             do {
                 let line = try JSONSerialization.data(withJSONObject: request) + Data("\n".utf8)

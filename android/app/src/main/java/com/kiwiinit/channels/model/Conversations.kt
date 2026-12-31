@@ -122,6 +122,8 @@ fun RoomView.dmWith(key: String): String? {
     return pair.firstOrNull { it != self }
 }
 
+fun RoomView.stillLoading(key: String): Boolean = dmWith(key) != null && placeView(key)?.to == null
+
 fun RoomView.reviewsIn(key: String): List<ReviewView> = if (key == "main") reviews else taskIn(key)?.let { task -> reviews.filter { it.task == task } } ?: emptyList()
 
 fun RoomView.needsIn(key: String): List<NeedView> {
@@ -136,9 +138,9 @@ fun RoomView.showing(key: String, feed: Feed?): RoomView = copy(place = key, mes
 fun RoomView.spotTitle(key: String): String {
     if (isRoomKey(key)) return "# ${placeView(key)?.title ?: "room"}"
     if (key.startsWith("task:")) return placeView(key)?.title ?: key.removePrefix("task:").let { "T$it" }
-    val head = lead
-    if (key == "main" || head == null) return title
-    return display(head)
+    if (key == "main") return title
+    val other = dmWith(key)
+    return other?.let(::member)?.display ?: placeView(key)?.title ?: other ?: title
 }
 
 fun AppModel.section(room: RoomView, many: Boolean): List<Row> {

@@ -121,6 +121,14 @@ class DockTest {
     }
 
     @Test
+    fun aConversationThatIsStillLoadingTakesNoLine() {
+        dock("dm:ana~jow", MemberView("ana", "Ana", "human"))
+        compose.onNodeWithText("Loading this conversation…").assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("hello")
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
+    }
+
+    @Test
     fun theChannelItselfHasNoNotice() {
         dock("main", MemberView("ana", "Ana", "human"))
         compose.onNodeWithText(NOTICE).assertDoesNotExist()

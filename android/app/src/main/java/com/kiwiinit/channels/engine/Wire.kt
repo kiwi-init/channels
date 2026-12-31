@@ -102,6 +102,7 @@ data class MessageView(
     val step: StepView? = null,
     val stepAnswer: StepAnswer? = null,
     val membersOnly: Boolean = false,
+    val line: String? = null,
 ) {
     val myReaction: String? get() = reactions.firstOrNull { it.mine }?.emoji
     val millis: Long get() = at.toLong()
@@ -215,6 +216,9 @@ data class NeedView(
 }
 
 @Serializable
+data class Aim(val pk: String, val person: Boolean)
+
+@Serializable
 data class PlaceView(
     val key: String,
     val kind: String,
@@ -225,6 +229,7 @@ data class PlaceView(
     val lastSeq: Int = 0,
     val last: MessageView? = null,
     val membersOnly: Boolean = false,
+    val to: Aim? = null,
 )
 
 @Serializable
@@ -299,6 +304,10 @@ sealed interface Push {
     @Serializable
     @SerialName("gone")
     data class Gone(val code: String) : Push
+
+    @Serializable
+    @SerialName("left")
+    data class Left(val code: String) : Push
 
     @Serializable
     @SerialName("log")
