@@ -282,9 +282,7 @@ pub(crate) async fn hand(
     let mut failed = false;
     if let Some(note) = u.gone.map(crate::session::behind::gone_note) {
         match hook {
-            None => {
-                f.line(&note);
-            }
+            None => failed = !f.line(&note),
             Some(h) => {
                 let body = json!({ "channel": alias, "kind": "notice", "text": note });
                 failed = !h.send(f, &body, "a notice").await;
@@ -304,7 +302,11 @@ pub(crate) async fn hand(
                     now: now_ms(),
                     mc: "channels",
                 };
-                f.line(&kiwi_core::request::handed_message(m, &u.linked, &to, None));
+                let line = kiwi_core::request::handed_message(m, &u.linked, &to, None);
+                if !f.line(&line) {
+                    failed = true;
+                    break;
+                }
             }
             Some(h) => {
                 if !h.post(f, alias, m, &u.state).await {
@@ -318,17 +320,17 @@ pub(crate) async fn hand(
     }
     if hook.is_none() {
         let wakes = DocWakes::new(&shared.home, alias, agent);
-        let docs = wakes.pending();
-        for w in &docs {
-            f.line(&doc_wake_line(w, mc));
-        }
+        let mut docs = wakes.pending();
+        let told = docs.iter().take_while(|w| f.line(&doc_wake_line(w, mc)));
+        let told = told.count();
+        docs.truncate(told);
         if !docs.is_empty() {
             n += docs.len();
             let blocks: Vec<String> = docs.iter().map(|w| w.block.clone()).collect();
             let _ = wakes.tell(&blocks);
         }
     }
-    // A message the webhook didn't take stays unread, and so do those after it.
+    // A message the reader or the webhook didn't take stays unread, and so do those after it.
     let shown_to = if failed {
         Some(last_ok.unwrap_or(0))
     } else {
@@ -585,6 +587,60 @@ mod tests {
             }
         });
         (url, posts)
+    }
+
+    #[tokio::test]
+    async fn a_message_the_reader_had_no_room_for_stays_unread() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(20, |seq| ("ash", format!("@wren note {seq}"))).await;
+        let (home, d) = ch.daemon().await;
+        let shared = d.shared.clone();
+        let c = CmdParams {
+            args: json!({ "chat": true }).as_object().unwrap().clone(),
+            ..Default::default()
+        };
+        let seat = shared.session("main", "wren").unwrap();
+        let wakes = DocWakes::new(home.path(), "main", "wren");
+        let page = kiwi_core::hook_text::docs::DocWakeItem {
+            key: "main".into(),
+            th: "th".into(),
+            block: "b1".into(),
+            author: "ash".into(),
+            text: "look at this page".into(),
+            context: String::new(),
+            selection: None,
+            at: 5,
+            clock: None,
+        };
+        assert!(wakes.add(&page).unwrap());
+        let mut heard = vec![];
+        for (room, cursor, waiting) in [(4, 14, 1), (64, 20, 0)] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(room);
+            let (_hang_up, gone) = tokio::sync::watch::channel(false);
+            let f = Frames {
+                out: crate::sock::Out::to(tx),
+                id: 1,
+                conn: 1,
+                gone,
+                ticket: None,
+            };
+            let n = hand(&shared, &seat, "main", "wren", "kiwi", &c, &f, None).await;
+            assert!(n.is_ok());
+            let read = shared.store.cursor_read(home.path(), "main", "wren");
+            assert_eq!(read.unwrap(), Some(cursor));
+            assert_eq!(wakes.pending().len(), waiting);
+            while let Ok(line) = rx.try_recv() {
+                heard.push(line);
+            }
+        }
+        let page = heard.pop().unwrap();
+        assert!(page.contains("look at this page"), "{page}");
+        assert_eq!(heard.len(), 10, "{heard:?}");
+        for (line, seq) in heard.iter().zip(11..) {
+            assert!(line.contains(&format!("@wren note {seq}")), "{line}");
+        }
+        shared.stop();
+        d.wait().await;
     }
 
     #[tokio::test]
