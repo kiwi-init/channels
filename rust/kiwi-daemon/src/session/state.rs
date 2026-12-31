@@ -7,9 +7,11 @@ use super::behind::{Behind, Handed, Older, Range};
 use super::cache::Change;
 use super::folds::{Inputs, Shared};
 use super::history::{self, Access};
+use super::http;
 use super::receive::Reader;
 use super::relay_api::Refusal;
 use super::rows::{self, Pool, Row};
+use super::turns::{End, Place, Turn, WAITS};
 use super::unopened::{Owed, Rest, Unopened};
 use super::unsaved::Unsaved;
 use crate::store::Store;
@@ -33,6 +35,13 @@ const UNREAD_KEPT: usize = 800;
 
 const ENDED_RESTS: Duration = Duration::from_secs(60);
 const QUIET_RESTS: Duration = Duration::from_secs(15 * 60);
+const WAITS_AGAIN: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhenLate {
+    Downloads,
+    GoesOn,
+}
 
 const PRIVATE_KEPT: &str =
     "Some older private messages could not be loaded. They are still on this computer, set aside.";
@@ -128,6 +137,7 @@ pub struct Session {
     pub(super) kept: Option<Shared>,
     ended: (i64, Vec<String>),
     used: tokio::time::Instant,
+    waits_from: Option<tokio::time::Instant>,
     pub(super) person: bool,
 }
 
@@ -219,6 +229,7 @@ impl Session {
             kept: None,
             ended: (0, Vec::new()),
             used: tokio::time::Instant::now(),
+            waits_from: None,
         }
     }
 
@@ -238,6 +249,10 @@ impl Session {
         if self.log.is_none() || self.used.elapsed() < wait {
             return false;
         }
+        self.let_go(store)
+    }
+
+    fn let_go(&mut self, store: &Store) -> bool {
         match self.rests_with(store) {
             Rest::Stays => return false,
             Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
@@ -456,22 +471,26 @@ impl Session {
     }
 
     /// The whole log from seq 1, when the relay still has it all (wholeLog).
-    async fn whole_log(&mut self, base: i64, now: i64) -> Option<(Vec<Message>, i64)> {
+    async fn whole_log(
+        &mut self,
+        base: i64,
+        now: i64,
+    ) -> Result<Option<(Vec<Message>, i64)>, Refusal> {
         if self.not_whole == Some(base) {
-            return None;
+            return Ok(None);
         }
-        if history::oldest(&self.access).await.ok()? != Some(1) {
+        if history::oldest(&self.access).await? != Some(1) {
             self.not_whole = Some(base);
-            return None;
+            return Ok(None);
         }
-        let page = history::history(&mut self.access, 0, now).await.ok()?;
+        let page = history::history(&mut self.access, 0, now).await?;
         self.head = Some(page.head);
         let messages = self.read_page(&page);
         if !page.whole() {
             self.not_whole = Some(base);
-            return None;
+            return Ok(None);
         }
-        Some((messages, page.head))
+        Ok(Some((messages, page.head)))
     }
 
     async fn replay_private(&mut self, store: &Store, now: i64) {
@@ -510,34 +529,96 @@ impl Session {
         self.log = Some(self.pool.rows(messages));
     }
 
-    /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
-    pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
-        self.cached(store)?;
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
-        self.replay_private(store, now).await;
-        let room = self.room();
-        let based = self.base.as_ref().map_or(0, |b| b.n);
-        if (self.outgrown || self.base.as_ref().is_some_and(|b| older_rules(b.rules)))
+    fn stale(&self) -> bool {
+        let base = self.base.as_ref();
+        (self.outgrown || base.is_some_and(|b| older_rules(b.rules)))
             && !self.covers_sealed()
             && !self.refused
-            && let Some((whole, head)) = self.whole_log(based, now).await
-        {
-            let before = self.held;
-            self.took(&whole, head);
-            let rows = self.shared_form(&whole, 0);
-            let change = Change::Replay { head, rows: &rows };
-            if store.log_change(&room, change).unwrap_or(false) {
-                self.base = None;
-                self.behind.rebuilt();
-                self.outgrown = false;
-                self.saved = self.held;
-                self.start_missing = false;
-                self.log = Some(self.pool.rows(whole));
-            } else {
-                self.held = before;
-                self.refused = true;
+            && self.not_whole != Some(base.map_or(0, |b| b.n))
+    }
+
+    async fn replay_whole(&mut self, store: &Store, now: i64) -> End {
+        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let based = self.base.as_ref().map_or(0, |b| b.n);
+        let (whole, head) = match self.whole_log(based, now).await {
+            Ok(Some(whole)) => whole,
+            Err(e) if e.stops_everybody() => return End::Failed,
+            Ok(None) | Err(_) => return End::OnlyMine,
+        };
+        let before = self.held;
+        self.took(&whole, head);
+        let rows = self.shared_form(&whole, 0);
+        let change = Change::Replay { head, rows: &rows };
+        if !store.log_change(&self.room(), change).unwrap_or(false) {
+            self.held = before;
+            self.refused = true;
+            return End::OnlyMine;
+        }
+        self.base = None;
+        self.behind.rebuilt();
+        self.outgrown = false;
+        self.saved = self.held;
+        self.start_missing = false;
+        self.log = Some(self.pool.rows(whole));
+        End::Saved
+    }
+
+    fn waits_until(&mut self) -> tokio::time::Instant {
+        let from = self.waits_from.filter(|t| t.elapsed() < WAITS_AGAIN);
+        let from = from.unwrap_or_else(tokio::time::Instant::now);
+        self.waits_from = Some(from);
+        from + WAITS
+    }
+
+    async fn renew(
+        &mut self,
+        store: &Store,
+        now: i64,
+        when_late: WhenLate,
+    ) -> Result<Option<Turn>, Refusal> {
+        self.cached(store)?;
+        let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        self.replay_private(&ours, now).await;
+        if !self.stale() {
+            return Ok(None);
+        }
+        let pool = self.pool.clone();
+        let until = self.waits_until();
+        let (turn, saved, late) = match pool.turns.place(until).await {
+            Place::First { turn, saved_before } => (Some(turn), saved_before, false),
+            Place::Saved => (None, true, false),
+            Place::Late { saved } => (None, saved, true),
+            Place::Failed => return Ok(None),
+        };
+        if saved {
+            let load = || match self.let_go(store) {
+                true => self.cached(store),
+                false => Ok(()),
+            };
+            pool.turns.one_by_one(until, load).await?;
+            if !self.stale() {
+                return Ok(None);
             }
         }
+        if late && when_late == WhenLate::GoesOn {
+            return Ok(None);
+        }
+        let end = http::until_silent(self.replay_whole(store, now)).await;
+        let turn = pool.turns.end(turn, end.unwrap_or(End::Failed));
+        if end.is_none() {
+            http::pass_silence_on().await;
+        }
+        Ok(turn)
+    }
+
+    /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
+    pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
+        let _turn = self.renew(store, now, WhenLate::Downloads).await?;
+        self.read_on(store, now).await
+    }
+
+    async fn read_on(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
+        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.read_again(store, now).await;
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
@@ -577,7 +658,7 @@ impl Session {
             };
             let whole = match &offered {
                 Some(o) if older_rules(o.rules) || covers_sealed(o) => {
-                    self.whole_log(o.n, now).await
+                    self.whole_log(o.n, now).await.ok().flatten()
                 }
                 _ => None,
             };
@@ -793,7 +874,21 @@ impl Session {
     /// newer roster shows was poisoned is dropped once and the log read again; a fold that
     /// meets rooms or members it doesn't know asks the relay again and folds once more.
     pub async fn state(&mut self, store: &Store, now: i64) -> Result<View, Refusal> {
-        let mut messages = self.sync(store, now).await?;
+        self.view(store, now, WhenLate::Downloads).await
+    }
+
+    pub(crate) async fn state_to_read(&mut self, store: &Store, now: i64) -> Result<View, Refusal> {
+        self.view(store, now, WhenLate::GoesOn).await
+    }
+
+    async fn view(
+        &mut self,
+        store: &Store,
+        now: i64,
+        when_late: WhenLate,
+    ) -> Result<View, Refusal> {
+        let mut turn = self.renew(store, now, when_late).await?;
+        let mut messages = self.read_on(store, now).await?;
         // state.ts: the daemon's rows are kept while its stream heard no roster, info or
         // epoch frame; once it has, the roster and the floors are read again.
         let changed = match (self.seen, self.changes_at) {
@@ -838,6 +933,7 @@ impl Session {
                 .is_some_and(|b| kiwi_core::agent_state::poisoned(b, &roster))
         {
             self.healed = true;
+            turn = None;
             let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
             let wrong = |base: &Value| {
                 kiwi_core::base_wire::base_from_wire(base)
@@ -874,6 +970,7 @@ impl Session {
         if let Some(trimmed) = self.trim(store, &messages, &roster, since, now) {
             messages = trimmed;
         }
+        drop(turn);
         self.numbering = Some(state.numbered);
         self.ended = (state.head, kiwi_core::finished::all_ended(&state));
         self.person = state
@@ -992,7 +1089,7 @@ impl Session {
     ) -> Result<Unread, Refusal> {
         use kiwi_core::agent_state::{narrows, wants};
         let since = self.cursor(store).await?;
-        let View { messages, state } = self.state(store, now).await?;
+        let View { messages, state } = self.state_to_read(store, now).await?;
         let Older {
             messages: older,
             held: held_below,
@@ -1133,6 +1230,7 @@ pub(super) fn to_values(ms: &[Message]) -> Vec<Value> {
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1349,6 +1447,253 @@ pub(crate) mod tests {
         (s, store, dir, asked)
     }
 
+    fn keep_older_base(store: &Store) {
+        let mut base = None;
+        let mut keep = |b: FoldBase| base = Some(b);
+        let roster = Roster::default();
+        fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
+        let mut base: FoldBase = base.unwrap();
+        base.n = 3;
+        base.rules = Some(36);
+        let wire = kiwi_core::base_wire::to_wire(&base);
+        store
+            .log_change("ROOM", Change::KeepBase { base: &wire })
+            .unwrap();
+    }
+
+    fn crew(id: &kiwi_proto::Identity, key: &str, relay: String, dir: &Path) -> Vec<Session> {
+        let access = Access {
+            relay,
+            room: "ROOM".into(),
+            owner_pk: id.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: id.clone(),
+        };
+        let pool: Arc<Pool> = Arc::default();
+        let session = |_| {
+            let mut s = Session::without_key_file("ch", dir.to_path_buf(), access.clone());
+            s.pool = pool.clone();
+            s
+        };
+        (0..5).map(session).collect()
+    }
+
+    #[tokio::test]
+    async fn sessions_with_an_older_base_download_the_channel_once_between_them() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let envs = (1..=6).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let members = json!([record(&id, &key, &id)]);
+        let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        keep_older_base(&store);
+        let mut crew = crew(&id, &key, relay, dir.path());
+        let looks = crew.iter_mut().map(|s| s.state(&store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            let seqs: Vec<i64> = look.unwrap().messages.iter().map(|m| m.seq).collect();
+            assert_eq!(seqs, (1..=6).collect::<Vec<_>>());
+        }
+        let asked = asked.lock().unwrap();
+        let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
+        assert_eq!(from_start, 2);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn sessions_with_an_older_base_do_not_queue_for_a_relay_that_is_gone() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let (relay, asked, server) = stand_in(Some((0, ""))).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        keep_older_base(&store);
+        let mut crew = crew(&id, &key, relay, dir.path());
+        let from_start = || {
+            let asked = std::mem::take(&mut *asked.lock().unwrap());
+            asked.iter().filter(|a| a.contains("since=0&")).count()
+        };
+        let alone = crew[0].renew(&store, 5_000, WhenLate::Downloads).await;
+        assert!(alone.is_ok_and(|turn| turn.is_none()));
+        let once = from_start();
+        assert!(once > 0);
+        let looks = crew
+            .iter_mut()
+            .map(|s| s.renew(&store, 5_000, WhenLate::Downloads));
+        for look in futures_util::future::join_all(looks).await {
+            assert!(look.is_ok_and(|turn| turn.is_none()));
+        }
+        assert_eq!(from_start(), once);
+        assert!(
+            crew.iter()
+                .all(|s| s.base.as_ref().is_some_and(|b| b.n == 3))
+        );
+        server.abort();
+    }
+
+    async fn stand_in(
+        answer: Option<(u64, &'static str)>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}", l.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n]).into_owned();
+                heard.lock().unwrap().push(line);
+                if let Some((after, answer)) = answer {
+                    tokio::time::sleep(Duration::from_secs(after)).await;
+                    let _ = s.write_all(answer.as_bytes()).await;
+                } else {
+                    open.push(s);
+                }
+            }
+        });
+        (relay, asked, server)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_relay_costs_everybody_one_wait_at_most() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let (relay, asked, server) = stand_in(None).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        keep_older_base(&store);
+        let from_start = || {
+            let asked = std::mem::take(&mut *asked.lock().unwrap());
+            asked.iter().filter(|a| a.contains("since=0&")).count()
+        };
+
+        let mut single = crew(&id, &key, relay.clone(), dir.path());
+        let began = tokio::time::Instant::now();
+        let _ = single[0].state(&store, 5_000).await;
+        let alone = began.elapsed().as_secs();
+        assert_eq!(from_start(), 1);
+
+        let mut crew = crew(&id, &key, relay, dir.path());
+        let [first, wakes, wakes_too, writes, comes_late] = &mut crew[..] else {
+            panic!("a crew of five");
+        };
+        let began = tokio::time::Instant::now();
+        let wake = async |s: &mut Session| {
+            let look = s.renew(&store, 5_000, WhenLate::GoesOn);
+            let renewed = http::until_silent(look).await;
+            (renewed.is_some(), began.elapsed().as_secs())
+        };
+        let write = async |s: &mut Session, starts: u64| {
+            tokio::time::sleep(Duration::from_secs(starts)).await;
+            let _ = s.state(&store, 5_000).await;
+            began.elapsed().as_secs() - starts
+        };
+        let ends = tokio::join!(
+            wake(first),
+            wake(wakes),
+            wake(wakes_too),
+            write(writes, 1),
+            write(comes_late, 28),
+        );
+        let (cut_off, went_on) = ((false, 30), (true, 5));
+        let without_its_own = alone - 30;
+        let wrote = (alone + 5, without_its_own + 2);
+        assert_eq!(ends, (cut_off, went_on, went_on, wrote.0, wrote.1));
+        assert_eq!(from_start(), 2);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_removed_seat_that_goes_first_holds_nobody_back() {
+        let refusal = "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
+                       content-length: 42\r\nconnection: close\r\n\r\n\
+                       {\"error\":\"not a member\",\"tag\":\"NotMember\"}";
+        for after in [0, 7] {
+            let id = kiwi_proto::Identity::generate("wren");
+            let key = kiwi_proto::crypto::new_channel_key();
+            let envs = (1..=6).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let members = json!([record(&id, &key, &id)]);
+            let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
+            let (refuses, refused, refusing) = stand_in(Some((after, refusal))).await;
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+            keep_older_base(&store);
+            let mut crew = crew(&id, &key, relay, dir.path());
+            crew[0].access.relay = refuses;
+            let began = tokio::time::Instant::now();
+            let looks = crew.iter_mut().take(if after == 0 { 5 } else { 2 });
+            let looks = looks.map(|s| async {
+                let turn = s.renew(&store, 5_000, WhenLate::Downloads).await;
+                assert!(turn.is_ok());
+                drop(turn);
+                (s.base.is_none(), began.elapsed().as_secs())
+            });
+            let ends = futures_util::future::join_all(looks).await;
+            assert_eq!(refused.lock().unwrap().len(), 1);
+            let (first, others) = ends.split_first().unwrap();
+            assert!(!first.0);
+            assert!(others.iter().all(|(renewed, took)| *renewed && *took < 7));
+            let asked = asked.lock().unwrap();
+            let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
+            assert_eq!(from_start, 2);
+            server.abort();
+            refusing.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_download_holds_a_writer_and_a_reader_for_a_moment_only() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let envs = (1..=6).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let members = json!([record(&id, &key, &id)]);
+        let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        keep_older_base(&store);
+        let mut crew = crew(&id, &key, relay, dir.path());
+        let pool = crew[0].pool.clone();
+        let place = pool.turns.place(tokio::time::Instant::now()).await;
+        let Place::First { turn, .. } = place else {
+            panic!("somebody else is first");
+        };
+        let [reads, writes, later, ..] = &mut crew[..] else {
+            panic!("a crew of five");
+        };
+        let from_start = || {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|a| a.contains("since=0&")).count()
+        };
+        {
+            let began = tokio::time::Instant::now();
+            assert!(reads.state_to_read(&store, 5_000).await.is_ok());
+            assert!(reads.state_to_read(&store, 5_000).await.is_ok());
+            let took = began.elapsed();
+            assert!(took >= WAITS && took < WAITS * 2, "{took:?}");
+            assert!(reads.base.is_some());
+            assert_eq!(from_start(), 0);
+
+            let began = tokio::time::Instant::now();
+            let written = writes.state(&store, 5_000).await.unwrap();
+            let took = began.elapsed();
+            assert!(took >= WAITS && took < WAITS * 2, "{took:?}");
+            assert_eq!(written.messages.len(), 6);
+            assert_eq!(from_start(), 2);
+
+            let read = later.state_to_read(&store, 5_000).await.unwrap();
+            assert_eq!(read.messages.len(), 6);
+            assert_eq!(from_start(), 2);
+        }
+        drop(turn);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn an_older_base_asks_once_for_a_history_the_relay_no_longer_has() {
         let id = kiwi_proto::Identity::generate("wren");
@@ -1373,18 +1718,9 @@ pub(crate) mod tests {
                 keys: json!({"0": key}).as_object().cloned().unwrap(),
                 id: id.clone(),
             };
-            let mut base = None;
-            let mut keep = |b: FoldBase| base = Some(b);
-            let roster = Roster::default();
-            fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
-            let mut base: FoldBase = base.unwrap();
-            base.n = 3;
-            base.rules = Some(36);
-            let wire = kiwi_core::base_wire::to_wire(&base);
             let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
-            store
-                .log_change("ROOM", Change::KeepBase { base: &wire })
-                .unwrap();
+            s.pool = Arc::default();
+            keep_older_base(&store);
             let from_start = || {
                 let asked = std::mem::take(&mut *asked.lock().unwrap());
                 asked.iter().filter(|a| a.contains("since=0&")).count()

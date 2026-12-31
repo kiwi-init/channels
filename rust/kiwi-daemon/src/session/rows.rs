@@ -1,4 +1,5 @@
 use super::folds::Folds;
+use super::turns::Turns;
 use kiwi_core::wire::Message;
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ struct Held {
 pub(super) struct Pool {
     held: Mutex<Held>,
     pub(super) folds: Folds,
+    pub(super) turns: Turns,
 }
 
 const TIDY_FROM: usize = 4_096;
