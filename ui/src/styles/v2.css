@@ -3366,15 +3366,18 @@ button.v2-step-line:hover,
   }
 }
 
-.v2 {
+:root[data-ui="v2"] {
   --side-ground: var(--ground);
   --t-index: 2.75rem;
   --code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, var(--cjk), monospace;
-  --mono: var(--ui);
-  font-variant-numeric: tabular-nums;
   --ring: light-dark(rgb(20 20 19 / 0.1), rgb(250 249 245 / 0.08));
   --ring-2: light-dark(rgb(20 20 19 / 0.2), rgb(250 249 245 / 0.16));
   --scrim: light-dark(rgb(61 57 41 / 0.24), rgb(10 10 9 / 0.6));
+}
+
+.v2 {
+  --mono: var(--ui);
+  font-variant-numeric: tabular-nums;
 }
 
 .v2-rail-panel {
@@ -5011,6 +5014,7 @@ button.v2-step-line:hover,
 }
 
 .v2-lead {
+  anchor-name: --v2-lead;
   gap: 4px;
   min-width: 0;
 }
@@ -5134,8 +5138,12 @@ button.v2-step-line:hover,
 }
 
 .v2-lead-pop {
-  left: 0;
+  position: fixed;
+  top: calc(anchor(bottom) + 6px);
+  left: max(8px, min(anchor(left), calc(100vw - 17rem - 8px)));
   width: 17rem;
+  max-width: calc(100vw - 16px);
+  position-anchor: --v2-lead;
   gap: 10px;
   padding: 12px;
   transform-origin: top left;
