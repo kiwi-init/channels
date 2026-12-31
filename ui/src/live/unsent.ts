@@ -4,6 +4,7 @@ import { forgetNews } from "@kiwi/channel/news.ts"
 import { readerLeaving } from "@kiwi/channel/reader.ts"
 import { whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import { pictureSizeOf } from "@kiwi/core/picture-size.ts"
 
 import { boxesOf, takeUnkept } from "~/chat/box-key"
 import { attached, drafts, forgetDrafts, wordsBack, type Loan } from "~/chat/drafts"
@@ -459,7 +460,7 @@ export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending
 
 export function ownMedia(media: BlockFiles | undefined): Pick<SendOptions, "imgs" | "files"> {
   return {
-    ...(media?.imgs.length ? { imgs: media.imgs.map((i) => ({ name: i.name, mime: i.mime, ref: i.ref })) } : {}),
+    ...(media?.imgs.length ? { imgs: media.imgs.map((i) => ({ name: i.name, mime: i.mime, ref: i.ref, ...pictureSizeOf(i) })) } : {}),
     ...(media?.files.length ? { files: media.files.map((f) => ({ name: f.name, mime: f.mime, size: f.size, pieces: [...f.pieces] })) } : {}),
   }
 }

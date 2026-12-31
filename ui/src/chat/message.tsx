@@ -9,6 +9,7 @@ import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
 import { earlierAnswer } from "~/chat/earlier"
+import { dropUnused, type KeptPictures } from "~/chat/kept-pictures"
 import { pictureBox } from "~/chat/picture-box"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
@@ -115,33 +116,40 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   )
 }
 
-function Spot({ code, img }: { code: string; img: ImageSpot }) {
+function Picture({ code, img, kept, open }: { code: string; img: Image | ImageSpot; kept: Image | undefined; open: (url: string, alt: string) => void }) {
   const { actions } = useAct()
   const at = useRef<HTMLSpanElement>(null)
+  const spot = "spot" in img ? img : null
+  const waiting = spot?.state === "waiting" ? spot.spot : null
+  const image = "spot" in img ? (img.state === "waiting" ? kept : undefined) : img
+  const near = !!image
   useEffect(() => {
+    if (waiting === null) return
     const el = at.current
-    if (img.state !== "waiting" || !el) return
-    if (typeof IntersectionObserver === "undefined") return void actions.loadImage(code, img.spot)
+    if (near || typeof IntersectionObserver === "undefined") return void actions.loadImage(code, waiting)
+    if (!el) return
     const watch = new IntersectionObserver(
       (seen) => {
         if (!seen.some((e) => e.isIntersecting)) return
         watch.disconnect()
-        actions.loadImage(code, img.spot)
+        actions.loadImage(code, waiting)
       },
       { rootMargin: "400px 0px" }
     )
     watch.observe(el)
     return () => watch.disconnect()
-  }, [actions, code, img.spot, img.state])
-  if (img.state === "failed")
+  }, [actions, code, waiting, near])
+  if (image) return <ShownImage image={image} open={open} />
+  if (!spot) return null
+  if (spot.state === "failed")
     return (
-      <button type="button" className="msg-image-spot is-failed" title={img.alt} onClick={() => actions.loadImage(code, img.spot)}>
+      <button type="button" className="msg-image-spot is-failed" title={spot.alt} onClick={() => actions.loadImage(code, spot.spot)}>
         {t("chat.message.image.failed")}
       </button>
     )
   return (
-    <span ref={at} {...pictureBox(img.state === "waiting" ? img.size : undefined)} title={img.alt} role="status">
-      {img.state === "gone" ? t("chat.message.image.gone") : t("chat.message.image.loading")}
+    <span ref={at} {...pictureBox(spot.state === "waiting" ? spot.size : undefined)} title={spot.alt} role="status">
+      {spot.state === "gone" ? t("chat.message.image.gone") : t("chat.message.image.loading")}
     </span>
   )
 }
@@ -187,8 +195,30 @@ function AskLead({ channel, m, ask }: { channel: Channel; m: Message; ask: NonNu
   )
 }
 
-function MessageImages({ code, images, open }: { code: string; images: readonly (Image | ImageSpot)[]; open: (url: string, alt: string) => void }) {
-  return <div className="msg-images">{images.map((img) => ("spot" in img ? <Spot key={img.spot} code={code} img={img} /> : <ShownImage key={img.url} image={img} open={open} />))}</div>
+function MessageImages({ code, images, kept, open }: { code: string; images: readonly (Image | ImageSpot)[]; kept: KeptPictures; open: (url: string, alt: string) => void }) {
+  return (
+    <div className="msg-images">
+      {images.map((img, i) => (
+        <Picture key={`${i} ${img.alt}`} code={code} img={img} kept={"twin" in img && img.twin ? kept.get(img.twin) : undefined} open={open} />
+      ))}
+    </div>
+  )
+}
+
+function Media({ code, m, open }: { code: string; m: Message; open: (url: string, alt: string) => void }) {
+  const [kept] = useState((): KeptPictures => new Map())
+  const { images, docMedia, docRead } = m
+  useEffect(() => dropUnused(kept, { ...(images ? { images } : {}), ...(docMedia ? { docMedia } : {}) }), [kept, images, docMedia])
+  return (
+    <>
+      {images && <MessageImages code={code} images={images} kept={kept} open={open} />}
+      {docMedia && (
+        <Suspense fallback={<BlockFilesSpots media={docMedia} read={docRead} open={open} />}>
+          <BlockFilesView code={code} media={docMedia} read={docRead} kept={kept} open={open} />
+        </Suspense>
+      )}
+    </>
+  )
 }
 
 function Quote({ quoted, who, names, excerpt, onClick }: { quoted: Message; who: string; names: ReadonlyMap<string, string>; excerpt: string | null; onClick?: () => void }) {
@@ -383,12 +413,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             {t("chat.message.edited")}
           </span>
         )}
-        {m.images && <MessageImages code={channel.code} images={m.images} open={openImage} />}
-        {m.docMedia && (
-          <Suspense fallback={<BlockFilesSpots media={m.docMedia} />}>
-            <BlockFilesView code={channel.code} media={m.docMedia} open={openImage} />
-          </Suspense>
-        )}
+        {(m.images || m.docMedia) && <Media code={channel.code} m={m} open={openImage} />}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
         <Unsent channel={channel} m={m} />
         {m.local && (

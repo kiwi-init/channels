@@ -181,7 +181,17 @@ pub fn media_of_block(doc: &Doc, id: &str) -> (Vec<Value>, Vec<Value>) {
             if !mime.starts_with("image/") || rid.is_empty() || key.is_empty() {
                 return;
             }
-            imgs.push(json!({ "name": name, "mime": mime, "ref": { "id": rid, "key": key, "size": size as i64 } }));
+            let mut img = json!({ "name": name, "mime": mime, "ref": { "id": rid, "key": key, "size": size as i64 } });
+            let side = |k: &str| {
+                attr(el, txn, k)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| (1..=crate::cmds::picture_size::MAX_SIDE).contains(n))
+            };
+            if let (Some(width), Some(height)) = (side("width"), side("height")) {
+                img["width"] = width.into();
+                img["height"] = height.into();
+            }
+            imgs.push(img);
         } else {
             let Some(pieces) = attr(el, txn, "pieces")
                 .and_then(|p| serde_json::from_str::<Value>(&p).ok())
@@ -626,6 +636,43 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_in_a_doc_keeps_its_size_and_a_size_that_cannot_be_one_is_left_out() {
+        use kiwi_proto::doc::yrs::types::xml::XmlElementPrelim;
+        use kiwi_proto::doc::yrs::{Xml, XmlFragment};
+        let doc = Doc::new();
+        let frag = doc.get_or_insert_xml_fragment("thread");
+        let mut txn = doc.transact_mut();
+        let block = frag.insert(&mut txn, 0, XmlElementPrelim::empty("block"));
+        block.insert_attribute(&mut txn, "id", "b1");
+        for (i, (width, height)) in [("1200", "750"), ("0", "750"), ("1200", "65536"), ("x", "1")]
+            .into_iter()
+            .enumerate()
+        {
+            let img = block.insert(&mut txn, i as u32, XmlElementPrelim::empty("image"));
+            for (k, v) in [
+                ("name", "a.png"),
+                ("mime", "image/png"),
+                ("size", "10"),
+                ("id", "i"),
+                ("key", "k"),
+                ("width", width),
+                ("height", height),
+            ] {
+                img.insert_attribute(&mut txn, k, v);
+            }
+        }
+        drop(txn);
+        let plain = json!({ "name": "a.png", "mime": "image/png", "ref": { "id": "i", "key": "k", "size": 10 } });
+        let mut sized = plain.clone();
+        sized["width"] = 1200.into();
+        sized["height"] = 750.into();
+        assert_eq!(
+            media_of_block(&doc, "b1").0,
+            [sized, plain.clone(), plain.clone(), plain]
+        );
+    }
 
     #[test]
     fn addressed_adds_names_not_yet_said() {

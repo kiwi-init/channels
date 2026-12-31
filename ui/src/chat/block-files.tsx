@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 
 import { bytesOf, sizeText } from "~/chat/doc/bytes"
 import { ImageButton, warmFeed } from "~/chat/image-button"
+import { inPlaceOf, type KeptPictures, type Shot } from "~/chat/kept-pictures"
 import { keyedFiles, keyedImages } from "~/chat/media-keys"
 import { pictureBox } from "~/chat/picture-box"
 import { keepPictureSize, pictureSize } from "~/live/picture-sizes"
@@ -10,9 +11,7 @@ import type { BlockFiles, DocFile, DocImage, Image } from "~/model"
 import { t } from "~/i18n/i18n"
 import { useAct } from "~/nav"
 
-type Shot = { state: "loading" } | { state: "gone"; why: string } | { state: "shown"; image: Image }
-
-function DocShot({ code, img, open }: { code: string; img: DocImage; open: (url: string, alt: string) => void }) {
+function DocShot({ code, img, read, kept, open }: { code: string; img: DocImage; read: Image | undefined; kept: KeptPictures; open: (url: string, alt: string) => void }) {
   const { actions } = useAct()
   const [shot, setShot] = useState<Shot>({ state: "loading" })
   useEffect(() => {
@@ -34,9 +33,14 @@ function DocShot({ code, img, open }: { code: string; img: DocImage; open: (url:
       live = false
     }
   }, [actions, code, img])
-  if (shot.state === "shown") return <ImageButton image={shot.image} onOpen={open} />
+  const own = shot.state === "shown" ? shot.image : undefined
+  useEffect(() => {
+    if (own) kept.set(img.ref.id, own)
+  }, [kept, img, own])
+  const image = inPlaceOf(shot, read)
+  if (image) return <ImageButton image={image} onOpen={open} />
   return (
-    <span {...pictureBox(shot.state === "loading" ? pictureSize(img.ref.id) : undefined)} title={img.name} role="status">
+    <span {...pictureBox(shot.state === "loading" ? pictureSize(img.ref.id, img) : undefined)} title={img.name} role="status">
       {shot.state === "gone" ? shot.why : t("chat.block.files.loading")}
     </span>
   )
@@ -69,13 +73,25 @@ function DocFileChip({ code, file }: { code: string; file: DocFile }) {
   )
 }
 
-export function BlockFilesView({ code, media, open }: { code: string; media: BlockFiles; open: (url: string, alt: string) => void }) {
+export function BlockFilesView({
+  code,
+  media,
+  read,
+  kept,
+  open,
+}: {
+  code: string
+  media: BlockFiles
+  read: ReadonlyMap<string, Image> | undefined
+  kept: KeptPictures
+  open: (url: string, alt: string) => void
+}) {
   return (
     <>
       {media.imgs.length > 0 && (
         <div className="msg-images">
           {keyedImages(media.imgs).map(({ key, item: img }) => (
-            <DocShot key={key} code={code} img={img} open={open} />
+            <DocShot key={key} code={code} img={img} read={read?.get(img.ref.id)} kept={kept} open={open} />
           ))}
         </div>
       )}

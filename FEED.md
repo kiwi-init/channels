@@ -33,6 +33,9 @@ The conversation stays where you left it. Each line below is one promise, the ch
 | --- | --- | --- |
 | At the bottom, a picture that arrives after its line leaves the last line at the bottom of the view | `scripts/ui-feed-late-image.ts` | `a late picture leaves the last line at the bottom of the view` |
 | Scrolled up, a picture that arrives above the view leaves the row you read on its pixel | `scripts/ui-feed-late-image.ts` | `a late picture above the view leaves the row at the top on its pixel` |
+| A picture that says its size keeps its place free from its line's first frame | `scripts/ui-feed-late-image.ts` | `a picture that says its size has its place` |
+| A picture with extreme proportions takes at most 1,600 px of height, the same before and after it is read | `scripts/ui-feed-late-image.ts` | `takes at most 1,600 px, before and after it is read` |
+| Once a picture shows, it never turns back into a box while the message takes over from the room's doc | `scripts/ui-feed-late-image.ts` | `once it shows it stays` |
 | At the bottom, a row that collapses to its placeholder while a line lands in the same breath keeps the view at the bottom | `scripts/ui-feed-late-image.ts` | `a row that collapses to its placeholder while a line lands in the same breath keeps the view at the bottom` |
 | At the bottom, a burst of lines is still followed at its end | `scripts/ui-feed-late-image.ts` | `the view still follows the newest line` |
 | At the bottom, a font that arrives late and wraps the lines again leaves the last line at the bottom of the view | `scripts/ui-feed-late-font.ts` | `a late font leaves the last line at the bottom of the view` |

@@ -1,14 +1,10 @@
-import type { PictureSize } from "~/model"
-import { isRecord, store } from "~/places"
+import { pictureSizeOf, type PictureSize } from "@kiwi/core/picture-size.ts"
+import { store } from "~/places"
 
 const KEEP = 500
 
-const isLength = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0
+const sizes = store("mc.picture.sizes", pictureSizeOf, KEEP)
 
-export const sizeOf = (x: unknown): PictureSize | null => (isRecord(x) && isLength(x.width) && isLength(x.height) ? { width: x.width, height: x.height } : null)
+export const pictureSize = (id: string, sent?: unknown): PictureSize | undefined => sizes.get(id) ?? pictureSizeOf(sent) ?? undefined
 
-const sizes = store("mc.picture.sizes", sizeOf, KEEP)
-
-export const pictureSize = (id: string): PictureSize | undefined => sizes.get(id)
-
-export const keepPictureSize = (id: string, size: PictureSize): void => sizes.set(id, sizeOf(size))
+export const keepPictureSize = (id: string, size: PictureSize): void => sizes.set(id, pictureSizeOf(size))
