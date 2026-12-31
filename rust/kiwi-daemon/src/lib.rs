@@ -31,6 +31,7 @@ pub mod host;
 mod inflight;
 pub mod invite;
 mod joined_activity;
+mod keep;
 pub mod keys;
 pub mod kits;
 pub mod live;

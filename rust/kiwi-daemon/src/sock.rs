@@ -402,6 +402,7 @@ async fn handle(
         "unpair" => crate::pairing::unpair_here(shared.home.clone())
             .await
             .map(|()| Map::new()),
+        "keep" => crate::keep::keep_here(shared.home.clone(), p.clone()).await,
         "remote" => match p.get("on").and_then(Value::as_bool) {
             Some(on) => crate::remote::set(shared, on)
                 .await
