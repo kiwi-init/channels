@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test"
 
 import * as auth from "@kiwi/app/auth.ts"
-import * as join from "@kiwi/channel/join.ts"
+import * as join from "@kiwi/channel/join-ask.ts"
 import * as channelOps from "@kiwi/channel/channel-ops.ts"
 import type { StoredMember } from "@kiwi/channel/store.ts"
 
@@ -9,7 +9,7 @@ const member: StoredMember = { code: "mc2-new", identity: { name: "jow", pk: "pk
 let iconAsked = 0
 
 mock.module("@kiwi/app/auth.ts", () => ({ ...auth, tokenForCreate: async () => null }))
-mock.module("@kiwi/channel/join.ts", () => ({ ...join, createChannel: async () => member }))
+mock.module("@kiwi/channel/join-ask.ts", () => ({ ...join, createChannel: async () => member }))
 mock.module("@kiwi/channel/channel-ops.ts", () => ({
   ...channelOps,
   linkOf: () => ({
