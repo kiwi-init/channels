@@ -68,7 +68,7 @@ describe("a message for a room with its own members stays out of its task's shar
   test("the message box writes into the open doc, but not a reply to a message from the room", () => {
     const [open, room] = messagesOf(state, log, "jow", new Map(), pictures, []).filter((m) => !m.system)
     const say = () => true
-    const off = letSay("c\ntask:2", say)
+    const off = letSay("c\ntask:2", say, () => true)
     expect([null, open!, room!].map((answered) => sayerFor("c", "task:2", answered))).toEqual([say, say, null])
     expect(sayerFor("c", null, null)).toBeNull()
     off()
