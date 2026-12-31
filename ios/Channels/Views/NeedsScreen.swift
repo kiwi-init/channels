@@ -40,18 +40,15 @@ struct NeedsScreen: View {
                         }
                     }
                     .contextMenu {
-                        Group {
-                            if need.kind == "permission" && need.canAllow == true {
-                                Button("Allow Once", systemImage: "checkmark") { quick { try await model.allow(room.code, id: need.id, allow: true) } }
-                            }
-                            if need.kind == "permission" {
-                                Button("Deny", systemImage: "xmark", role: .destructive) { quick { try await model.allow(room.code, id: need.id, allow: false) } }
-                            }
-                            Button("Open the Conversation", systemImage: "bubble.left") {
-                                open(Spot(code: room.code, place: need.task.map { "task:\($0)" } ?? "main"))
-                            }
+                        if need.kind == "permission" && need.canAllow == true {
+                            Button("Allow Once", systemImage: "checkmark") { quick { try await model.allow(room.code, id: need.id, allow: true) } }
                         }
-                        .menuCovers(model.covers)
+                        if need.kind == "permission" {
+                            Button("Deny", systemImage: "xmark", role: .destructive) { quick { try await model.allow(room.code, id: need.id, allow: false) } }
+                        }
+                        Button("Open the Conversation", systemImage: "bubble.left") {
+                            open(Spot(code: room.code, place: need.task.map { "task:\($0)" } ?? "main"))
+                        }
                     }
                 }
                 ForEach(room.asks) { ask in
@@ -62,10 +59,7 @@ struct NeedsScreen: View {
                     }
                     .bare()
                     .contextMenu {
-                        Group {
-                            Button("Open the Conversation", systemImage: "bubble.left") { open(Spot(code: room.code, place: ask.place ?? "main")) }
-                        }
-                        .menuCovers(model.covers)
+                        Button("Open the Conversation", systemImage: "bubble.left") { open(Spot(code: room.code, place: ask.place ?? "main")) }
                     }
                 }
                 ForEach(room.reviews) { review in
@@ -139,11 +133,8 @@ private struct ReviewNeed: View {
                 .tint(.green)
         }
         .contextMenu {
-            Group {
-                Button("Approve", systemImage: "checkmark", action: press)
-                Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
-            }
-            .menuCovers(model.covers)
+            Button("Approve", systemImage: "checkmark", action: press)
+            Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
         }
     }
 

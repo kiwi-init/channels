@@ -5,45 +5,18 @@ import UIKit.UIGestureRecognizerSubclass
 @Observable
 final class Covers {
     var count = 0
-    var menu = false
-    @ObservationIgnored private var watch: Task<Void, Never>?
-    @ObservationIgnored private var watching = false
+}
 
-    fileprivate func menuOpened() {
-        menu = true
-        watch?.cancel()
-        watching = false
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard let window else { return }
-        watching = true
-        let start = ContinuousClock.now
-        watch = Task {
-            var seen = false
-            var clear = 0
-            while menu {
-                guard (try? await Task.sleep(for: .milliseconds(100))) != nil, !Task.isCancelled else { return }
-                guard ContinuousClock.now - start < .seconds(seen ? 30 : 3) else { break }
-                switch Self.overlaid(window) {
-                case true?:
-                    seen = true
-                    clear = 0
-                case false?: clear += 1
-                case nil: clear = 0
-                }
-                if seen && clear == 5 { menu = false }
-            }
-            watching = false
-        }
+@MainActor
+private enum Overlay {
+    static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
 
-    fileprivate func pressed() {
-        if !watching { menu = false }
-    }
-
-    private static func overlaid(_ window: UIWindow) -> Bool? {
-        guard let app = window.rootViewController?.view else { return nil }
+    static func covers(_ window: UIWindow) -> Bool {
         let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        return window.hitTest(middle, with: nil).map { !$0.isDescendant(of: app) }
+        guard let app = window.rootViewController?.view, let top = window.hitTest(middle, with: nil) else { return true }
+        return !top.isDescendant(of: app)
     }
 }
 
@@ -102,15 +75,10 @@ struct WatchedCard: Equatable {
 private struct Pressing: ViewModifier {
     let sight: Sight
     let card: WatchedCard?
-    @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
         if let card {
-            content.gesture(
-                TouchDown {
-                    model.covers.menu = false
-                    sight.put(card.press)
-                })
+            content.gesture(TouchDown { sight.put(card.press) })
         } else {
             content
         }
@@ -134,7 +102,6 @@ final class Sight {
     }
 
     func decide(_ model: AppModel, _ go: () async throws -> Void) async throws {
-        model.covers.pressed()
         do {
             try await go()
         } catch EngineError.changed(let changed) {
@@ -158,12 +125,13 @@ private struct Watching: ViewModifier {
     @Environment(\.uncovered) private var uncovered
     @State private var present = false
     @State private var line = CGRect.null
+    @State private var clear = false
 
     private var whole: Bool {
         !line.isEmpty && (uncovered.map { CGRect(origin: .zero, size: $0).insetBy(dx: -1, dy: -1).contains(line) } ?? true)
     }
 
-    private var visible: Bool { present && whole && scene == .active && !lock.hides && model.covers.count == 0 && !model.covers.menu }
+    private var shows: Bool { present && whole && scene == .active && !lock.hides && model.covers.count == 0 }
 
     func body(content: Content) -> some View {
         content
@@ -181,7 +149,27 @@ private struct Watching: ViewModifier {
                 present = false
                 tell(nil)
             }
-            .onChange(of: visible ? card : nil, initial: true) { _, now in tell(now) }
+            .task(id: shows) { await look() }
+            .onChange(of: shows && clear ? card : nil, initial: true) { _, now in tell(now) }
+    }
+
+    private func look() async {
+        clear = false
+        guard shows else { return }
+        var window: UIWindow?
+        var wait = 0
+        while !Task.isCancelled {
+            window = window ?? Overlay.window
+            if window.map(Overlay.covers) ?? true {
+                clear = false
+                wait = 2
+            } else if wait > 0 {
+                wait -= 1
+            } else {
+                clear = true
+            }
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
     }
 
     private func tell(_ now: WatchedCard?) {
@@ -231,10 +219,6 @@ extension View {
 
     func framesCards() -> some View {
         modifier(Framing())
-    }
-
-    func menuCovers(_ covers: Covers) -> some View {
-        onAppear { covers.menuOpened() }
     }
 
     func pressed(_ sight: Sight, on card: WatchedCard?) -> some View {

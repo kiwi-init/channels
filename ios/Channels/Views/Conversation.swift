@@ -306,19 +306,16 @@ struct PendingBubble: View {
             Spacer(minLength: 56)
             if item.failed {
                 Menu {
-                    Group {
-                        Button {
-                            model.retry(item, spot)
-                        } label: {
-                            Label("Try Again", systemImage: "arrow.clockwise")
-                        }
-                        Button(role: .destructive) {
-                            withAnimation(Motion.ease) { model.drop(item, spot) }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                    Button {
+                        model.retry(item, spot)
+                    } label: {
+                        Label("Try Again", systemImage: "arrow.clockwise")
                     }
-                    .menuCovers(model.covers)
+                    Button(role: .destructive) {
+                        withAnimation(Motion.ease) { model.drop(item, spot) }
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
                 } label: {
                     Image(systemName: "exclamationmark.circle.fill").font(.system(size: 22)).foregroundStyle(Tone.alert)
                 }
@@ -492,20 +489,17 @@ struct Bubble: View {
                         tapback = true
                     }
                     .contextMenu {
-                        Group {
-                            Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                            Button {
-                                tapback = true
-                            } label: {
-                                Label("Tapback", systemImage: "heart")
-                            }
-                            Button {
-                                UIPasteboard.general.string = message.body
-                            } label: {
-                                Label("Copy", systemImage: "doc.on.doc")
-                            }
+                        Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                        Button {
+                            tapback = true
+                        } label: {
+                            Label("Tapback", systemImage: "heart")
                         }
-                        .menuCovers(model.covers)
+                        Button {
+                            UIPasteboard.general.string = message.body
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
                     }
                     .popover(isPresented: $tapback, arrowEdge: .bottom) {
                         Tapbacks(current: message.myReaction) { emoji in
