@@ -323,13 +323,13 @@ export class ChannelMembers {
   private saysItLeaves(name: string, pk: string): Effect.Effect<boolean, ChannelGone | NotRemoved, Relay> {
     const stays = (err: MemberRefusal | Refused) => (err instanceof ChannelGone ? err : new NotRemoved({ message: `${name} is still in the channel: ${reasonOf(err)}. Try again in a moment` }));
     return Effect.gen({ self: this }, function* () {
-      if (yield* this.isLoggedGone(pk, 0)) return true;
+      if (yield* this.isLoggedGone(name, pk, 0)) return true;
       const mine = (yield* this.ch.fx.members()).find((m) => m.pk === pk);
       if (mine?.readOnly) return false;
       const before = yield* this.ch.fx.head();
       yield* this.ch.fx.send("left", { kind: "event", ev: { op: "member.gone", member: name, pk } }).pipe(
         Effect.catch((err) =>
-          this.isLoggedGone(pk, before).pipe(
+          this.isLoggedGone(name, pk, before).pipe(
             Effect.catch(() => Effect.fail(err)),
             Effect.flatMap((gone) => (gone ? Effect.void : Effect.fail(err))),
           ),
@@ -339,11 +339,13 @@ export class ChannelMembers {
     }).pipe(Effect.mapError(stays));
   }
 
-  private isLoggedGone(pk: string, since: number): Effect.Effect<boolean, MemberRefusal | Refused, Relay> {
+  private isLoggedGone(name: string, pk: string, since: number): Effect.Effect<boolean, MemberRefusal | Refused, Relay> {
     return this.ch.fx.history(since).pipe(
       Effect.map(({ messages }) => {
         const byOwnerOrSelf = (m: { pk?: string }) => m.pk === pk || m.pk === this.ch.access.ownerPk;
-        const last = messages.findLast((m) => m.sigOk && ((m.ev?.op === "member.gone" && m.ev.pk === pk && byOwnerOrSelf(m)) || (m.ev?.op === "member.back" && m.ev.pk === pk)));
+        const last = messages.findLast(
+          (m) => m.sigOk && ((m.ev?.op === "member.gone" && m.ev.pk === pk && m.ev.member === name && byOwnerOrSelf(m)) || (m.ev?.op === "member.back" && m.ev.pk === pk)),
+        );
         return last?.ev?.op === "member.gone";
       }),
     );
