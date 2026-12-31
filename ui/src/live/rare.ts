@@ -1,5 +1,6 @@
 import { cutText, wholeText } from "@kiwi/core/whole-text.ts"
 import "~/i18n/en/live-later"
+import "~/i18n/en/specs"
 import {
   ANYONE,
   approveTask as approving,
@@ -20,7 +21,7 @@ import { permissionReply } from "@kiwi/core/permission.ts"
 import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type StepReply } from "@kiwi/core/protocol.ts"
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
 import { roomOfMessage } from "@kiwi/core/state/rooms.ts"
-import { taskId, type ChannelState } from "@kiwi/core/state.ts"
+import { taskId, type ChannelState, type Frozen, type Spec } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
@@ -34,10 +35,13 @@ import { nameIn } from "~/live/map"
 import { muteKey } from "~/live/mute"
 import { goneWords, unlessChanged, unlessRefused } from "~/live/decide"
 import { event, memberOf, need, owner } from "~/live/run"
-import type { Run } from "~/live/store"
-import type { Seen, UpdateCheck } from "~/model"
+import { waits } from "~/live/answering"
+import { landedIn, whenLanded, whenLandedOrClosed, type Run } from "~/live/store"
+import type { Seen, SpecRead, SpecSent, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
 import { reasonKey, reasonTaken } from "~/tasks/drafts"
+import { boxesIn, carryBoxes, evenLines, placeMark, sameWords, type BoxMark } from "~/specs/boxes"
+import { wordsRaw } from "~/words"
 
 async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
   for (const { body, opts } of all) await run.send(body, opts)
@@ -115,9 +119,29 @@ export async function deleteTask(code: string, id: number, on: Seen): Promise<vo
   announce(t("live.rare.deleted", { task: taskId(id) }))
 }
 
-export async function deleteSpec(code: string, ask: number): Promise<void> {
+type Which = Pick<SpecRead, "ask" | "born">
+
+function specOf(run: Run, { ask, born }: Which): Frozen<Spec> {
+  const spec = run.state.specs.get(ask)
+  if (spec?.started.seq === born) return spec
+  throw new Error(`${t("live.decide.unsent")} ${spec ? t("live.rare.spec.replaced") : t("live.rare.no.spec", { ask: String(ask) })}`)
+}
+
+async function specSent(code: string, seq: number): Promise<SpecSent> {
+  await whenLandedOrClosed(code, seq, waits.land)
+  const run = landedIn(code, seq)
+  if (!run) {
+    announce(t("live.rare.spec.unsure"))
+    return { kind: "unsure", known: whenLanded(code, seq).then((later) => !later.state.rejected.has(seq)) }
+  }
+  const refused = run.state.rejected.get(seq)
+  if (refused !== undefined) throw new Error(`${t("live.decide.refused")} ${refused}`)
+  return { kind: "landed" }
+}
+
+export async function deleteSpec(code: string, on: Which): Promise<void> {
   const run = need(code)
-  if (!run.state.specs.has(ask)) throw new Error(t("live.rare.no.spec", { ask: String(ask) }))
+  const { ask } = specOf(run, on)
   await event(run, `deleted #${ask}'s spec`, { op: "spec.delete", ask })
   announce(t("live.rare.spec.deleted", { ask: String(ask) }))
 }
@@ -145,13 +169,37 @@ export async function newSpec(code: string, words: string, text: string): Promis
   return ask
 }
 
-export async function writeSpec(code: string, ask: number, text: string): Promise<void> {
+async function writeSpec(code: string, ask: number, text: string, v?: number): Promise<number | null> {
   const run = need(code)
   const clean = wholeText(text.trim())
   if (!clean) throw new Error(t("live.rare.spec.empty"))
   if (clean.length > MAX_SPEC) throw new Error(t("live.rare.spec.too.long", { max: String(MAX_SPEC) }))
-  if (run.state.specs.get(ask)?.text.trim() === clean) return
-  await event(run, `spec of #${ask}`, { op: "spec.set", ask, text: clean })
+  if (run.state.specs.get(ask)?.text.trim() === clean) return null
+  return event(run, `spec of #${ask}`, { op: "spec.set", ask, text: clean, ...(v === undefined ? {} : { v }) })
+}
+
+async function changeSpec(code: string, on: Which, change: (text: string) => string): Promise<SpecSent> {
+  const spec = specOf(need(code), on)
+  const seq = await writeSpec(code, spec.ask, change(spec.text), spec.v)
+  return seq === null ? { kind: "landed" } : specSent(code, seq)
+}
+
+export function saveSpec(code: string, read: SpecRead, text: string): Promise<SpecSent> {
+  return changeSpec(code, read, (now) => {
+    const joined = carryBoxes(wordsRaw(read.text), now, text)
+    if (joined === null) throw new Error(`${t("live.decide.unsent")} ${t("live.rare.spec.edit.kept")}`)
+    return joined
+  })
+}
+
+export function tickSpec(code: string, on: Which, marks: readonly BoxMark[]): Promise<SpecSent> {
+  return changeSpec(code, on, (now) =>
+    marks.reduce((text, mark) => {
+      const placed = placeMark(text, mark)
+      if ("text" in placed) return placed.text
+      throw new Error(`${t("live.decide.unsent")} ${t(placed.why === "gone" ? "live.rare.spec.box.gone" : "live.rare.spec.box.twice", { box: placed.box })}`)
+    }, now)
+  )
 }
 
 export async function approveSpec(code: string, ask: number, v: number): Promise<void> {
@@ -164,12 +212,32 @@ export async function approveSpec(code: string, ask: number, v: number): Promise
   announce(t("live.rare.approved"))
 }
 
-export async function judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", note?: string): Promise<void> {
+function specMoved(seen: string, now: string): "text" | "box" | null {
+  if (!sameWords(seen, now)) return "text"
+  const is = boxesIn(evenLines(now))
+  return boxesIn(evenLines(seen)).some((box) => box.done && !is[box.at]?.done) ? "box" : null
+}
+
+export async function judgeSpec(code: string, read: SpecRead, verdict: "accepted" | "back" | "dropped", note?: string): Promise<SpecSent> {
   const run = need(code)
-  const clean = cutText(note?.trim() ?? "", MAX_SPEC_NOTE)
+  const clean = wholeText(note?.trim() ?? "")
   if (verdict === "back" && !clean) throw new Error(t("live.rare.say.missing"))
-  await event(run, verdict === "accepted" ? `accepted #${ask}` : verdict === "back" ? `sent #${ask} back` : `dropped #${ask}`, { op: "spec.result", ask, verdict, ...(clean ? { note: clean } : {}) })
-  announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))
+  if (clean.length > MAX_SPEC_NOTE) throw new Error(t("specs.result.back.too.long", { count: clean.length, max: MAX_SPEC_NOTE }))
+  const spec = specOf(run, read)
+  const { ask } = spec
+  if (spec.result?.verdict === verdict) return { kind: "landed" }
+  if (spec.result) throw new Error(`${t("live.decide.unsent")} ${t(spec.result.verdict === "accepted" ? "live.rare.spec.was.accepted" : "live.rare.spec.was.dropped")}`)
+  const moved = specMoved(wordsRaw(read.text), spec.text)
+  if (moved) throw new Error([t("live.decide.unsent"), t(moved === "box" ? "live.rare.spec.unticked" : "live.rare.spec.text.changed"), t("live.decide.again")].join(" "))
+  const seq = await event(run, verdict === "accepted" ? `accepted #${ask}` : verdict === "back" ? `sent #${ask} back` : `dropped #${ask}`, {
+    op: "spec.result",
+    ask,
+    verdict,
+    ...(clean ? { note: clean } : {}),
+  })
+  const sent = await specSent(code, seq)
+  if (sent.kind === "landed") announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))
+  return sent
 }
 
 function keepsLine(state: ChannelState, m: Message): boolean {

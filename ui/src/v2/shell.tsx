@@ -950,7 +950,7 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
           <SpecsPage channel={channel} />
         ) : view.kind === "spec" ? (
           spec ? (
-            <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} tactile />
+            <SpecPage key={`${channel.code}:${spec.born}`} channel={channel} spec={spec} tactile />
           ) : (
             <SpecsPage channel={channel} />
           )

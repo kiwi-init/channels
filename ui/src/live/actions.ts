@@ -47,7 +47,7 @@ import { asideIn, keepsApart, writtenAside } from "~/live/aside"
 import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
-import type { Actions, Ended } from "~/model"
+import type { Actions, Ended, SpecSent } from "~/model"
 
 async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -60,6 +60,8 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
 }
 
 const worked = async (what: string, run: () => Promise<unknown>): Promise<boolean> => (await tried(what, async () => (await run(), true))) ?? false
+
+const sentSpec = async (what: string, run: () => Promise<SpecSent>): Promise<SpecSent> => (await tried(what, run)) ?? { kind: "unsent" }
 
 function forgetTyped(code: string): void {
   forgetKeptWords(code)
@@ -261,13 +263,14 @@ export function makeActions(): Actions {
     setReviewer: (code, id, reviewer) => attempt(t("live.actions.reviewer.not.changed"), async () => (await rare()).setReviewer(code, id, reviewer)),
     nameGoal: (code, ask, name) => attempt(t("live.actions.goal.not.named"), async () => (await rare()).nameGoal(code, ask, name)),
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
-    writeSpec: (code, ask, text) => attempt(t("live.actions.spec.not.saved"), async () => (await rare()).writeSpec(code, ask, text)),
+    writeSpec: (code, read, text) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).saveSpec(code, read, text)),
+    tickSpec: (code, spec, marks) => sentSpec(t("live.actions.spec.not.saved"), async () => (await rare()).tickSpec(code, spec, marks)),
     approveSpec: (code, ask, v) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSpec(code, ask, v)),
-    judgeSpec: (code, ask, verdict, note) =>
-      attempt(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
-        (await rare()).judgeSpec(code, ask, verdict, note)
+    judgeSpec: (code, read, verdict, note) =>
+      sentSpec(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
+        (await rare()).judgeSpec(code, read, verdict, note)
       ),
-    deleteSpec: (code, ask) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteSpec(code, ask)),
+    deleteSpec: (code, spec) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteSpec(code, spec)),
     setRole: (code, name, role) => attempt(t("live.actions.role.not.changed"), async () => (await manage()).setRole(code, name, role)),
     removeMember: (code, name) => void manage().then((m) => m.removeMemberSaying(code, name)),
     setPersona: (code, name, id) => attempt(t("live.actions.personality.not.changed"), async () => (await manage()).setPersona(code, name, id)),
