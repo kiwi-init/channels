@@ -37,6 +37,7 @@ function handleOf(connection: "live" | "reconnecting", send: Answer): channels.C
     gone: null,
     messages: [],
     reach: [],
+    unbrokenFrom: 1,
     roster,
     rosterIn: true,
     state,

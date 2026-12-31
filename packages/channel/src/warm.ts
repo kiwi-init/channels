@@ -4,6 +4,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState, FoldBase, GuardFloor } from "@kiwi/core/state.ts";
 import { planReload } from "./history-plan.ts";
 import type { Marks } from "@kiwi/core/receipts.ts";
+import type { Trimmed } from "./unbroken.ts";
 
 export interface Folded {
   state: ChannelState;
@@ -32,6 +33,7 @@ export interface Warm {
   guardFloor: GuardFloor | null;
   roomsFloor: RoomsSetting | null;
   base: FoldBase | null;
+  trimmed: Trimmed | null;
   partial: boolean;
   folded?: Folded | undefined;
 }

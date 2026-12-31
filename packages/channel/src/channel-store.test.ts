@@ -512,6 +512,7 @@ describe("a channel store", () => {
       guardFloor: null,
       roomsFloor: null,
       base: null,
+      trimmed: null,
       partial: false,
       folded: { state, messages, roster, guardFloor: null, roomsFloor: null, base: null, until: 1_000 },
       ...over,
@@ -573,6 +574,7 @@ describe("a channel store", () => {
     expect(reach).toHaveLength(LEAN);
     expect(reach.at(-1)?.seq).toBe(2_200);
     expect(reach[0]?.seq).toBe(2_600 - WINDOW - LEAN + 1);
+    expect(store.handle.value.unbrokenFrom).toBe(2_600 - WINDOW - LEAN + 1);
     expect(state.head).toBe(2_600);
     close();
   });
@@ -595,6 +597,7 @@ describe("a channel store", () => {
     for (let seq = 1; seq <= 300; seq++) r.say({ _tag: "Message", message: msg(seq), row: null });
     await until(() => store.handle.value.messages.length === LIGHT);
     expect(store.handle.value.reach.map((m) => m.seq)).toEqual(Array.from({ length: 250 }, (_, i) => i + 1));
+    expect(store.handle.value.unbrokenFrom).toBe(1);
     expect(warmOf(CODE)?.messages).toHaveLength(LIGHT);
     close();
   });
@@ -1255,6 +1258,7 @@ describe("a channel longer than the window, opened with no base under it (T1759)
       guardFloor: null,
       roomsFloor: null,
       base: null,
+      trimmed: null,
       partial: true,
     });
   const replay = (r: ReturnType<typeof relay>, last: number) => {
@@ -1302,6 +1306,7 @@ describe("a channel longer than the window, opened with no base under it (T1759)
       guardFloor: null,
       roomsFloor: null,
       base: made.base!,
+      trimmed: null,
       partial: true,
     });
     const r = relay(HEAD);

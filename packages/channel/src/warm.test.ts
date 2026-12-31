@@ -17,6 +17,7 @@ const held = (seqs: number[], unread: number[] = []): Warm => ({
   guardFloor: null,
   roomsFloor: null,
   base: null,
+  trimmed: null,
   partial: false,
 });
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -88,6 +89,7 @@ test("dropping to a light copy folds what it lets go into the base, so the state
   expect(light.messages.map((m) => m.seq)).toEqual(range(351, 400));
   expect(light.base?.n).toBe(350);
   expect(light.reach.map((m) => m.seq)).toEqual(range(1, 350));
+  expect(light.trimmed).toEqual({ from: 1, upTo: 350 });
   const before = fold(log, roster, 10_000);
   const after = fold(light.messages, roster, 10_000, null, null, light.base);
   expect([...after.tasks.values()].map((t) => t.title)).toEqual([...before.tasks.values()].map((t) => t.title));

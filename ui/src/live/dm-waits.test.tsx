@@ -54,6 +54,7 @@ function handleOf({ state = plain, roster = everyone, settled = true, makeDm = (
     gone: null,
     messages: [],
     reach: [],
+    unbrokenFrom: 1,
     roster,
     rosterIn: settled,
     state,

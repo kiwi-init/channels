@@ -2,6 +2,7 @@ import { omit } from "@kiwi/core/omit.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { foldRoster } from "./fold-roster.ts";
 import { trimmed } from "./trim.ts";
+import { unbrokenFrom, type Trimmed } from "./unbroken.ts";
 import { LEAN, LIGHT, type Warm } from "./warm.ts";
 
 export const BODY_KEEP = 600;
@@ -29,19 +30,26 @@ export function leanTail(older: readonly Message[], more: readonly Message[], ke
   return next.length > keep ? next.slice(next.length - keep) : next;
 }
 
+export function trimmedTo(reach: readonly Message[], from: number, upTo: number): Trimmed {
+  const first = reach.length >= LEAN ? reach[0] : undefined;
+  return { from: Math.max(from, first?.seq ?? 0), upTo };
+}
+
 export function lighter(w: Warm, now = Date.now()): Warm {
   const base = trimmed(w.messages, foldRoster(w.roster.filter((m) => !m.unverified)), now, w.roomsFloor, w.guardFloor, w.base, LIGHT, 0);
   if (!base) return w;
+  const reach = leanTail(
+    w.reach,
+    w.messages.filter((m) => m.seq <= base.n),
+    LEAN,
+  );
   return {
     ...w,
     folded: undefined,
     base,
     messages: w.messages.filter((m) => m.seq > base.n),
     unread: w.unread.filter((seq) => seq > base.n),
-    reach: leanTail(
-      w.reach,
-      w.messages.filter((m) => m.seq <= base.n),
-      LEAN,
-    ),
+    reach,
+    trimmed: trimmedTo(reach, unbrokenFrom(w.messages, w.unread, w.trimmed), base.n),
   };
 }

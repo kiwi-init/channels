@@ -304,13 +304,13 @@ export function formerOf(state: ChannelState, me: string): Person[] {
 
 const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
 
-export function asideReadIn(messages: readonly Wire[], writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
+export function asideReadIn(held: readonly Wire[], writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
   const known = new Map<string, number>()
   const readOf = (agent: string): number => {
     const read = asideSeenAt(seen, agent, asidesFrom, together)
     const part = shownPart(seen, agent)
     if (!part || part.upTo <= read) return read
-    return messages.some((m) => m.seq > read && m.seq < part.from && writer(m) === agent) ? read : part.upTo
+    return held.some((m) => m.seq > read && m.seq < part.from && writer(m) === agent) ? read : part.upTo
   }
   return (m) => {
     const agent = writer(m)
@@ -360,7 +360,7 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0, held = messages): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
@@ -384,7 +384,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
-  const readAt = asideOf && asideReadIn(messages, asideOf, seen, asidesFrom, together)
+  const readAt = asideOf && asideReadIn(held, asideOf, seen, asidesFrom, together)
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     const read = readAt?.(m)

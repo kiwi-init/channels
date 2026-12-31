@@ -40,6 +40,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     state,
     messages: shown,
     reach,
+    unbrokenFrom,
     roster,
     rosterIn,
     caughtUp,
@@ -148,8 +149,30 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   }, [])
 
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({
+      code,
+      roomId,
+      me,
+      isOwner,
+      synced,
+      ch,
+      state,
+      messages,
+      unbrokenFrom,
+      roster,
+      requests,
+      send,
+      post,
+      retry,
+      discard,
+      takeBack,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    }),
+    [code, roomId, me, isOwner, synced, ch, state, messages, unbrokenFrom, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => publishHome(code, gone ? null : { channel: summary, run }), [code, summary, run, gone])

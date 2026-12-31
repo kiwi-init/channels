@@ -31,6 +31,7 @@ import { asKept, toKept, withDocLines, type DocLine, type DocLines } from "./kep
 import { handOver, onceEach, openChannel, warmUp } from "./open.ts";
 import type { Scrollback } from "./back.ts";
 import { dropWarm, foldedFor, keepWarm, LEAN, leanLoaded, leanNow, LIGHT, warmOf, type Warm } from "./warm.ts";
+import { unbrokenFrom, type Trimmed } from "./unbroken.ts";
 
 let images: typeof import("./image-bytes.ts") | null = null;
 let foldOn: typeof import("@kiwi/core/state/fold-on.ts") | null = null;
@@ -76,6 +77,7 @@ export interface ChannelHandle {
   gone: "removed" | "closed" | null;
   messages: Message[];
   reach: Message[];
+  unbrokenFrom: number;
   roster: Member[];
   rosterIn: boolean;
   state: ChannelState;
@@ -169,6 +171,7 @@ export class ChannelStore {
   private readonly gone = signal<"removed" | "closed" | null>(null);
   private readonly messages: Signal<Message[]>;
   private readonly reach: Signal<Message[]>;
+  private readonly trimmed: Signal<Trimmed | null>;
   private readonly back = signal<Message[]>([]);
   private readonly shown: ReadonlySignal<Message[]>;
   private readonly unread: Signal<number[]>;
@@ -243,12 +246,18 @@ export class ChannelStore {
     this.ready = signal(!!was);
     this.messages = signal(was?.messages ?? []);
     this.reach = signal(was?.reach ?? []);
+    this.trimmed = signal(was?.trimmed ?? null);
     this.shown = computed(() => {
       const back = this.back.value;
       const messages = this.messages.value;
       return back.length ? [...back, ...messages] : messages;
     });
     this.unread = signal(was?.unread ?? []);
+    const unbroken = computed(() => {
+      const from = unbrokenFrom(this.messages.value, this.unread.value, this.trimmed.value);
+      const back = this.back.value[0];
+      return back && from <= (this.messages.value[0]?.seq ?? 0) ? Math.min(from, back.seq) : from;
+    });
     this.roster = signal(was?.roster ?? []);
     this.marks = signal(was?.marks ?? new Map());
     this.requests = signal(was?.requests ?? []);
@@ -326,6 +335,7 @@ export class ChannelStore {
       gone: this.gone.value,
       messages: this.shown.value,
       reach: this.reach.value,
+      unbrokenFrom: unbroken.value,
       roster: this.roster.value,
       rosterIn: this.rosterIn.value,
       state: this.state.value,
@@ -561,6 +571,7 @@ export class ChannelStore {
         guardFloor,
         roomsFloor,
         base,
+        trimmed: this.trimmed.value,
         partial: this.partial.value,
         folded: { state, messages, roster, guardFloor, roomsFloor, base, until: nextExpiry(state, Date.now()) },
       },
@@ -974,11 +985,13 @@ export class ChannelStore {
     const lean = leanNow();
     if (!lean) return void leanLoaded().then(() => this.trim());
     const out = messages.filter((m) => m.seq <= next.n);
+    const from = unbrokenFrom(messages, this.unread.peek(), this.trimmed.peek());
     batch(() => {
       this.base.value = next;
       this.messages.value = messages.filter((m) => m.seq > next.n);
       this.unread.value = this.unread.peek().filter((seq) => seq > next.n);
       this.reach.value = lean.leanTail(this.reach.peek(), out, LEAN);
+      this.trimmed.value = lean.trimmedTo(this.reach.peek(), from, next.n);
       if (this.back.peek().length) this.back.value = [...this.back.peek(), ...out];
     });
   }

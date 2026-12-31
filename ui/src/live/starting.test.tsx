@@ -35,6 +35,7 @@ function handleOf(asleep: readonly string[]): channels.ChannelHandle {
     gone: null,
     messages: [asked],
     reach: [],
+    unbrokenFrom: 1,
     roster,
     rosterIn: true,
     state: fold([asked], roster, NOW),

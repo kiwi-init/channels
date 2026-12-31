@@ -56,20 +56,19 @@ function shownNow(seen: Readonly<Record<string, number>>, agent: string, from: n
   return shownMark(joins ? { from: Math.min(was.from, from), upTo: Math.max(was.upTo, upTo) } : { from, upTo })
 }
 
-export function vouchedFor(marks: Readonly<Record<string, number>>, seen: Readonly<Record<string, number>>, messages: readonly Wire[]): Record<string, number> {
+export function vouchedFor(marks: Readonly<Record<string, number>>, seen: Readonly<Record<string, number>>, first: number): Record<string, number> {
   const general = roomSeenKey(GENERAL_ROOM)
-  const first = messages[0]?.seq ?? 0
   if (first <= Math.max(seenAt(seen, general), marks[general] ?? 0) + 1) return { ...marks }
   return Object.fromEntries(
     Object.entries(marks).flatMap(([key, upTo]) => {
       const agent = asideOfKey(key)
       if (agent === undefined) return [[key, upTo]]
-      return upTo < first ? [] : [[shownKey(agent), shownNow(seen, agent, first, upTo)]]
+      return [[shownKey(agent), shownNow(seen, agent, Math.min(first, upTo), upTo)]]
     })
   )
 }
 
-export const markRead = (room: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void => markSeenIn(room, vouchedFor(marks, seenIn(room), messages))
+export const markRead = (room: string, marks: Readonly<Record<string, number>>, first: number): void => markSeenIn(room, vouchedFor(marks, seenIn(room), first))
 
 export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {
   const marks: Record<string, number> = {}

@@ -36,17 +36,20 @@ interface Now {
   lead: string | null
   caughtUp?: boolean
   roster?: Roster
+  asks?: Wire[]
+  from?: number
 }
 
-function handleOf({ messages, lead, caughtUp = true, roster = everyone }: Now): channels.ChannelHandle {
+function handleOf({ messages, lead, caughtUp = true, roster = everyone, asks = [], from = messages[0]?.seq ?? Infinity }: Now): channels.ChannelHandle {
   const none = async () => {}
-  const state = { ...fold(messages, roster, NOW), lead }
+  const state = { ...fold([...asks, ...messages], roster, NOW), lead }
   return {
     ch: { pk: "pk-jow", syncMarks: () => new Promise(() => {}) },
     connection: "live",
     gone: null,
     messages,
     reach: [],
+    unbrokenFrom: from,
     roster,
     rosterIn: true,
     state,
@@ -431,6 +434,62 @@ test("a post of the agent that loads only after the shown part was told is unrea
   expect(owl()?.unread).toBe(0)
 })
 
+const question = (seq: number, from: string): Wire => ({ ...said(seq, from), kind: "ask", to: ["jow"] }) as Wire
+const roled: Roster = everyone.map((r) => ({ ...r, role: r.name === "win" ? "lead" : undefined }))
+
+test.each(["win", "owl"])("an older open question of %s shown above a gap makes nothing in the gap read on the other device", async (asker) => {
+  const [phone, laptop] = [`split-gap-phone-${asker}`, `split-gap-laptop-${asker}`]
+  for (const room of [phone, laptop]) markSeenIn(room, { main: 5 })
+  const asks = [question(10, asker)]
+  const end = [said(10_000, "jow"), said(10_010, "owl")]
+  const ch = await opened(phone, { messages: end, lead: "win", roster: roled, asks })
+  expect(owl()?.unread).toBe(asker === "owl" ? 2 : 1)
+  await ch.show(owlChat)
+  expect(owl()?.unread).toBe(0)
+  expect(seenIn(phone)[shownKey("owl")]).toBe(shownMark({ from: 10_000, upTo: 10_010 }))
+  await act(async () => root?.unmount())
+  spy?.mockRestore()
+  const other = await opened(laptop, { messages: [...asks, said(500, "owl"), ...end], lead: "win", roster: roled })
+  const before = owl()?.unread
+  await act(async () => markSeenIn(laptop, { ...seenIn(phone) }))
+  expect(owl()?.unread).toBe(before)
+  await other.show(owlChat)
+  expect(owl()?.unread).toBe(0)
+})
+
+test("a chat with only an older open question above a gap can be read, and the other device keeps what came before and after it", async () => {
+  const [phone, laptop] = ["split-ask-phone", "split-ask-laptop"]
+  for (const room of [phone, laptop]) markSeenIn(room, { main: 5 })
+  const asks = [question(10, "owl")]
+  const end = [said(10_000, "jow")]
+  const ch = await opened(phone, { messages: end, lead: "win", roster: roled, asks })
+  expect(owl()?.unread).toBe(1)
+  await ch.show(owlChat)
+  expect(owl()?.unread).toBe(0)
+  await act(async () => root?.unmount())
+  spy?.mockRestore()
+  const other = await opened(laptop, { messages: [...asks, said(500, "owl"), ...end], lead: "win", roster: roled })
+  await act(async () => markSeenIn(laptop, { ...seenIn(phone) }))
+  expect(owl()?.unread).toBe(1)
+  await other.now({ messages: [said(8, "owl"), ...asks, said(500, "owl"), ...end], lead: "win", roster: roled }, null)
+  expect(owl()?.unread).toBe(3)
+})
+
+test("a gap inside the loaded history splits it too: only what follows the gap is told", async () => {
+  const [phone, laptop] = ["split-island-phone", "split-island-laptop"]
+  for (const room of [phone, laptop]) markSeenIn(room, { main: 5 })
+  const island = [said(7, "jow"), said(8, "jow")]
+  const end = [said(10_000, "jow"), said(10_010, "owl")]
+  const ch = await opened(phone, { messages: [...island, ...end], lead: "win", roster: roled, from: 10_000 })
+  await ch.show(owlChat)
+  expect(owl()?.unread).toBe(0)
+  await act(async () => root?.unmount())
+  spy?.mockRestore()
+  await opened(laptop, { messages: [...island, said(500, "owl"), ...end], lead: "win", roster: roled })
+  await act(async () => markSeenIn(laptop, { ...seenIn(phone) }))
+  expect(owl()?.unread).toBe(2)
+})
+
 describe("however the lead changes, a post nobody saw stays unread and never moves into the orchestrator's chat", () => {
   type Step = { from: string; ev?: Wire["ev"]; gone?: string; dm?: true }
   const post = (from: string): Step => ({ from })
@@ -467,7 +526,7 @@ describe("however the lead changes, a post nobody saw stays unread and never mov
         const upTo = lastIn(messages, state, "jow", where, asideOf)
         if (!upTo) return
         const apart = state.lead ? { messages, seen: seenIn(room), writer: writtenAside(state, messages) } : undefined
-        const told = vouchedFor(marksOf(state, where, "jow", upTo, apart), seenIn(room), messages)
+        const told = vouchedFor(marksOf(state, where, "jow", upTo, apart), seenIn(room), messages[0]?.seq ?? 0)
         markSeenIn(room, told)
         const posts = messages.filter((m) => m.kind !== "event" && !m.dm)
         const there = where.kind === "dm" ? where.with : undefined
