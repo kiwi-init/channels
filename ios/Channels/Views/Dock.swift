@@ -62,12 +62,6 @@ enum Shrink {
     }
 }
 
-private struct Picking {
-    let spot: Spot
-    let seq: Int?
-    let row: UUID?
-}
-
 struct Dock: View {
     let room: RoomView
     let spot: Spot
@@ -81,9 +75,6 @@ struct Dock: View {
     @State private var answered: String?
     @State private var picked: [PhotosPickerItem] = []
     @State private var choosing = false
-    @State private var picking: Picking?
-    @State private var opened: Spot?
-    @State private var attached: [Attached] = []
     @State private var sent: (text: String, at: Date, rest: String)?
     @State private var sight = Sight()
     @Environment(\.scenePhase) private var scene
@@ -113,16 +104,17 @@ struct Dock: View {
             } else if let given {
                 model.rewrite(given, spot) { $0.body = newValue }
             } else {
+                let had = hasText
                 draft = newValue
+                if had && !hasText && attached.isEmpty { model.endPicks(spot, nil) }
             }
         }
     }
-    private var photos: [Attached] {
-        get { given?.attached ?? attached }
-        nonmutating set {
-            if let given { model.rewrite(given, spot) { $0.attached = newValue } } else { attached = newValue }
-        }
-    }
+    private var attached: [Attached] { model.draft(spot.code, spot.place).attached }
+    private var photos: [Attached] { given?.attached ?? attached }
+    private var picks: [Pick] { sendingBack == nil ? model.picksIn(spot, answering?.seq, given?.id) : [] }
+    private var loadingPhotos: [Pick] { picks.filter { $0.state == .loading } }
+    private var unread: Int { picks.filter { $0.state == .failed }.count }
     private var typed: Binding<String> {
         Binding {
             words
@@ -134,7 +126,8 @@ struct Dock: View {
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
     private var loading: Bool { room.stillLoading(spot.place) || room.stillLoading(asked?.place ?? spot.place) }
-    private var canSend: Bool { !busy && !loading && room.connection == .live && (hasText || (!deciding && !photos.isEmpty)) }
+    private var ready: Bool { !busy && !loading && room.connection == .live && (hasText || (!deciding && !(photos.isEmpty && loadingPhotos.isEmpty))) }
+    private var canSend: Bool { ready && loadingPhotos.isEmpty }
 
     private var mention: String? {
         guard !locked, let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
@@ -158,6 +151,10 @@ struct Dock: View {
             }
             if let answered {
                 Text(answered).type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }
+            if unread > 0 {
+                Text(unread == 1 ? spoken("A photo couldn't be added") : spoken("\(unread) photos couldn't be added")).type(.meta).foregroundStyle(Tone.alert)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             if !mentionable.isEmpty { mentions }
             if let sendingBack {
@@ -188,7 +185,6 @@ struct Dock: View {
         .onAppear { restore(spot) }
         .covering(choosing)
         .onDisappear {
-            opened = nil
             model.keep(Draft(text: draft, attached: attached), spot.code, spot.place)
             model.saveRefused(spot)
         }
@@ -196,7 +192,7 @@ struct Dock: View {
             if now != .active { model.saveRefused(spot) }
         }
         .onChange(of: spot) { old, new in
-            model.keep(Draft(text: draft, attached: attached), old.code, old.place)
+            model.keep(Draft(text: draft, attached: model.draft(old.code, old.place).attached), old.code, old.place)
             model.saveRefused(old)
             error = nil
             answered = nil
@@ -212,19 +208,18 @@ struct Dock: View {
             if !back.isEmpty && sent.text.contains(back) { draft = sent.rest }
         }
         .onChange(of: picked) { _, items in
-            guard !items.isEmpty, let picking else { return }
+            guard !items.isEmpty else { return }
             model.stay()
             picked = []
-            Task { await load(items.map { item in { try await item.loadTransferable(type: Data.self) } }, picking) }
+            model.chosen(items.map { item -> Picture in { try await item.loadTransferable(type: Data.self) } })
         }
     }
 
     private var plus: some View {
         Button {
             model.stay()
-            let from = Picking(spot: spot, seq: answering?.seq, row: given?.id)
-            picking = from
-            if let gallery = model.gallery { Task { await load([gallery], from) } } else { choosing = true }
+            model.openPicker(spot, answering?.seq, given?.id)
+            if let gallery = model.gallery { Task { model.chosen(try await gallery()) } } else { choosing = true }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 19, weight: .medium))
@@ -239,7 +234,7 @@ struct Dock: View {
 
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !photos.isEmpty && sendingBack == nil { tray }
+            if !(photos.isEmpty && loadingPhotos.isEmpty) && sendingBack == nil { tray }
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(placeholder, text: typed, axis: .vertical)
                     .type(.body)
@@ -250,7 +245,7 @@ struct Dock: View {
                     .accessibilityIdentifier("composer")
                     .padding(.leading, 15)
                     .padding(.vertical, 11)
-                if canSend || busy { sendButton }
+                if ready || busy { sendButton }
             }
         }
         .frame(minHeight: 44)
@@ -321,27 +316,49 @@ struct Dock: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .accessibilityIdentifier("attached")
                         .overlay(alignment: .topTrailing) {
-                            if !locked {
-                                Button {
-                                    photos.removeAll { $0.id == a.id }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 18))
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, .black.opacity(0.55))
-                                        .padding(3)
-                                        .frame(width: 44, height: 44, alignment: .topTrailing)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Remove")
-                            }
+                            if !locked { remover { takeOut(a) } }
+                        }
+                }
+                ForEach(loadingPhotos) { pick in
+                    ProgressView()
+                        .frame(width: 64, height: 64)
+                        .background(Tone.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Loading photo")
+                        .accessibilityIdentifier("loadingPhoto")
+                        .overlay(alignment: .topTrailing) {
+                            remover { model.picks.removeAll { $0 == pick } }
                         }
                 }
             }
             .padding(.horizontal, 6)
             .padding(.top, 6)
         }
+    }
+
+    private func remover(_ remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 18))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .black.opacity(0.55))
+                .padding(3)
+                .frame(width: 44, height: 44, alignment: .topTrailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove")
+    }
+
+    private func takeOut(_ photo: Attached) {
+        if let given {
+            model.rewrite(given, spot) { $0.attached.removeAll { $0.id == photo.id } }
+            return
+        }
+        var kept = model.draft(spot.code, spot.place)
+        kept.attached.removeAll { $0.id == photo.id }
+        model.keep(kept, spot.code, spot.place)
+        if kept.attached.isEmpty && !hasText { model.endPicks(spot, nil) }
     }
 
     private var sendButton: some View {
@@ -377,10 +394,7 @@ struct Dock: View {
     }
 
     private func restore(_ key: Spot) {
-        let kept = model.draft(key.code, key.place)
-        draft = kept.text
-        attached = kept.attached
-        opened = key
+        draft = model.draft(key.code, key.place).text
     }
 
     private func another(_ ask: AskView) -> some View {
@@ -408,29 +422,6 @@ struct Dock: View {
         Haptic.tap()
     }
 
-    private func land(_ photo: Attached, _ from: Picking) {
-        if let seq = from.seq, model.add(photo, seq: seq, row: from.row, from.spot) { return }
-        guard opened == from.spot, from.seq == nil || (from.row == nil && from.seq == answering?.seq) else { return }
-        attached.append(photo)
-    }
-
-    private func load(_ pictures: [@MainActor () async throws -> Data?], _ from: Picking) async {
-        var lost = 0
-        for picture in pictures {
-            do {
-                guard let data = try await picture(), let jpeg = await Shrink.attach(data), let image = UIImage(data: jpeg) else {
-                    lost += 1
-                    continue
-                }
-                land(Attached(image: image, data: jpeg), from)
-            } catch {
-                Trouble.note("photo picker", error)
-                lost += 1
-            }
-        }
-        if lost > 0, opened == from.spot { error = lost == 1 ? spoken("a photo couldn't be added") : spoken("\(lost) photos couldn't be added") }
-    }
-
     private func clear(sent text: String, _ key: Spot) {
         draft = ""
         sent = (text, .now, "")
@@ -442,8 +433,8 @@ struct Dock: View {
         guard canSend else { return }
         if answering == nil && sendingBack == nil {
             model.post(spot, text, re: replyTo?.seq, attached: attached)
+            model.endPicks(spot, nil)
             clear(sent: text, spot)
-            attached = []
             replyTo = nil
             error = nil
             answered = nil
@@ -460,10 +451,10 @@ struct Dock: View {
         answered = nil
         Haptic.tap()
         let again = refused
+        model.endPicks(spot, given?.id)
         model.answer(spot, ask, given: Draft(text: words, attached: photos), saidOpen: readByAll)
         if again == nil {
             clear(sent: text, spot)
-            attached = []
         } else {
             sent = (text, .now, draft)
         }

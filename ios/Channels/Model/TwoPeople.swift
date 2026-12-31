@@ -60,10 +60,17 @@
                 }
                 if let sign = UserDefaults.standard.string(forKey: "photoWith") {
                     model.keep(Draft(text: "my own line"), spot.code, spot.place)
+                    let count = max(1, UserDefaults.standard.integer(forKey: "photos"))
+                    let choice = UserDefaults.standard.string(forKey: "choiceWith")
                     model.gallery = {
-                        _ = try await said(sign)
-                        return UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
-                            .jpegData(compressionQuality: 0.8)
+                        if let choice { _ = try await said(choice) }
+                        return (0..<count).map { n -> Picture in
+                            {
+                                if try await said(sign + (n == 0 ? "" : "-\(n)")) == "unreadable" { return nil }
+                                return UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
+                                    .jpegData(compressionQuality: 0.8)
+                            }
+                        }
                     }
                 }
                 let sign = UserDefaults.standard.string(forKey: "retryWith")

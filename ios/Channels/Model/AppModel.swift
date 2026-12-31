@@ -76,6 +76,7 @@ final class AppModel {
     var placeSeen: [String: Int] = UserDefaults.standard.dictionary(forKey: "placeSeen") as? [String: Int] ?? [:]
     var drafts: [String: Draft] = [:]
     var answers: [String: [Pending]] = [:]
+    var picks: [Pick] = []
     var sendingBack: [Spot: ReviewView] = [:]
     var reasons: [String: Reason] = [:]
     let covers = Covers()
@@ -102,7 +103,7 @@ final class AppModel {
     @ObservationIgnored private var liveing: Task<Void, Never>?
     @ObservationIgnored private var pushing: Task<Void, Never>?
     @ObservationIgnored var resting: Task<Void, Never>?
-    @ObservationIgnored var gallery: (@MainActor () async throws -> Data?)?
+    @ObservationIgnored var gallery: (@MainActor () async throws -> [Picture])?
 
     var channels: [RoomView] {
         rooms.values.filter { $0.gone == nil }.sorted { (($0.latest ?? $0.last)?.at ?? 0) > (($1.latest ?? $1.last)?.at ?? 0) }
@@ -312,6 +313,7 @@ final class AppModel {
             if !demo { live.follow(rooms) }
         case .gone(let code):
             rooms[code] = nil
+            picks.removeAll { $0.spot.code == code }
             Kept.drop(code)
             pushSoon()
             liveSoon()
@@ -320,6 +322,7 @@ final class AppModel {
             unsent.leave(code)
             pending = pending.filter { !$0.key.hasPrefix("\(code)|") }
             answers = answers.filter { !$0.key.hasPrefix("\(code)|") }
+            picks.removeAll { $0.spot.code == code }
         case .kept(let code, let sealed):
             Kept.save(code, sealed)
         case .log:
@@ -788,6 +791,7 @@ final class AppModel {
         feeds = [:]
         drafts = [:]
         answers = [:]
+        picks = []
         sendingBack = [:]
         reasons = [:]
         pending = [:]

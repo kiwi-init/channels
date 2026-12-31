@@ -48,7 +48,7 @@ struct Answering: Codable, Equatable {
 }
 
 struct Pending: Identifiable, Equatable {
-    let id: UUID
+    var id: UUID
     var body: String
     let re: Int?
     let at: Date
@@ -58,7 +58,6 @@ struct Pending: Identifiable, Equatable {
     var failed = false
     var why: String?
     var answer: Answering?
-    var late: [Attached] = []
 
     var given: Draft { Draft(text: body, attached: attached) }
     var blank: Bool { given.isEmpty }
@@ -184,6 +183,7 @@ extension AppModel {
     func hold(_ kept: [String: [Pending]]) {
         pending = kept.mapValues { $0.filter { $0.ask == nil } }
         answers = kept.mapValues { $0.filter { $0.ask != nil } }
+        picks = []
     }
 
     func answer(_ spot: Spot, _ ask: AskView, given: Draft, saidOpen: Bool) {
@@ -206,8 +206,6 @@ extension AppModel {
                 guard unsent.owner == account else { return }
                 settle(spot.code)
                 guard let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }), var back = answers[spot.id]?[at] else { return }
-                back.attached += back.late
-                back.late = []
                 back.failed = true
                 back.why = error.localizedDescription
                 answers[spot.id]?[at] = back
@@ -227,9 +225,14 @@ extension AppModel {
         let before = answers[spot.id]?[at] ?? item
         var now = before
         change(&now)
+        let cleared = now.blank && !before.blank
+        if cleared { now.id = UUID() }
         answers[spot.id]?[at] = now
-        if now.blank {
-            unsent.drop(now.id, spot.code)
+        if cleared {
+            unsent.drop(before.id, spot.code)
+            endPicks(spot, before.id)
+        } else if now.blank {
+            return
         } else if before.blank || now.attached != before.attached {
             store(now, spot)
         } else {
@@ -244,17 +247,12 @@ extension AppModel {
         }
     }
 
-    func add(_ photo: Attached, seq: Int, row: UUID?, _ spot: Spot) -> Bool {
-        guard let at = answers[spot.id]?.firstIndex(where: { $0.ask?.seq == seq && (row == nil || $0.id == row) }), let item = answers[spot.id]?[at] else { return false }
-        if item.failed { rewrite(item, spot) { $0.attached.append(photo) } } else { answers[spot.id]?[at].late.append(photo) }
-        return true
-    }
-
     func saveRefused(_ spot: Spot) {
         for item in refused(spot) { store(item, spot) }
     }
 
     func throwAway(_ item: Pending, _ spot: Spot) {
+        endPicks(spot, item.id)
         unsent.drop(item.id, spot.code)
         answers[spot.id]?.removeAll { $0.id == item.id }
     }

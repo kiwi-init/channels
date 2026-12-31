@@ -29,6 +29,14 @@ struct ConversationScreen: View {
         nonmutating set { model.sendingBack[spot] = newValue }
     }
 
+    private var question: AskView? {
+        get { answering }
+        nonmutating set {
+            if newValue?.seq != answering?.seq { model.leaveBox(spot) }
+            answering = newValue
+        }
+    }
+
     private var held: Held {
         let seq = answering?.seq
         return Held(seq: seq, id: model.answers[spot.id]?.first { seq != nil && $0.ask?.seq == seq }?.id)
@@ -36,6 +44,7 @@ struct ConversationScreen: View {
 
     private var comesBack: UUID? {
         guard answering == nil, sendingBack == nil, replyTo == nil, !typing else { return nil }
+        guard !model.picks.contains(where: { $0.spot == spot && $0.row == nil && $0.state != .failed }) else { return nil }
         return model.refused(spot).first?.id
     }
 
@@ -91,7 +100,7 @@ struct ConversationScreen: View {
                 }
                 .bar(.bottom) {
                     if !zoom.zoomed && (talks(room) || answering != nil || sendingBack != nil) {
-                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: $answering, typing: $typing)
+                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: Binding { question } set: { question = $0 }, typing: $typing)
                             .modifier(ZoomAway(zoom: zoom))
                     }
                 }
@@ -102,12 +111,13 @@ struct ConversationScreen: View {
                             guard next != spot else { return }
                             model.stay()
                             replyTo = nil
-                            answering = nil
+                            question = nil
+                            model.leaveBox(spot)
                             withAnimation(Motion.ease) { spot = next }
                         } answer: { ask in
                             replyTo = nil
                             sendingBack = nil
-                            answering = ask
+                            question = ask
                             typing = true
                         }
                     }
@@ -136,16 +146,19 @@ struct ConversationScreen: View {
                 }
             }
         }
-        .onDisappear { visible = false }
+        .onDisappear {
+            visible = false
+            model.leaveBox(spot)
+        }
         .onChange(of: typing) { _, now in if now { model.stay() } }
         .onChange(of: replyTo?.seq) { _, _ in model.stay() }
         .onChange(of: answering?.seq) { _, _ in model.stay() }
         .onChange(of: scene) { _, _ in seen() }
         .onChange(of: held) { old, now in
-            if old.seq == now.seq, old.id != nil, now.id == nil { answering = nil }
+            if old.seq == now.seq, old.id != nil, now.id == nil { question = nil }
         }
         .onChange(of: comesBack, initial: true) { _, id in
-            if let back = model.refused(spot).first(where: { $0.id == id }) { answering = back.ask }
+            if let back = model.refused(spot).first(where: { $0.id == id }) { question = back.ask }
         }
         .onChange(of: lock.locked) { _, _ in seen() }
         .task(id: spot) {
@@ -161,13 +174,13 @@ struct ConversationScreen: View {
     private func answer(_ ask: AskView) {
         replyTo = nil
         sendingBack = nil
-        answering = ask
+        question = ask
         typing = true
     }
 
     private func sendBack(_ review: ReviewView) {
         replyTo = nil
-        answering = nil
+        question = nil
         sendingBack = review
         typing = true
     }

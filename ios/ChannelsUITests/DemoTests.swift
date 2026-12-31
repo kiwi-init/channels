@@ -258,13 +258,11 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testARetryShowsItsOwnAnswerAndALatePictureFindsIt() throws {
+    func testARetryShowsItsOwnAnswerAndTakesNoChanges() throws {
         try answerAndLeave("hangs").terminate()
-        let photo = sign()
         let retry = sign()
-        let later = try whileAway("hangs", ["-openAgain", "YES", "-photoWith", photo.path, "-retryWith", retry.path])
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-photoWith", sign().path, "-retryWith", retry.path])
         try holdsTheAnswer(later)
-        later.buttons["Add photos"].firstMatch.tap()
         later.buttons["Send"].firstMatch.tap()
         XCTAssertTrue(later.buttons["Remove"].firstMatch.waitForNonExistence(timeout: 5), "no picture can be taken out while the answer is out")
         XCTAssertEqual(box(later).value as? String, "Tuesday", "the box shows the answer that is out, not the ordinary draft")
@@ -272,24 +270,98 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(later.buttons["Add photos"].firstMatch.isEnabled, "nor pictures")
         XCTAssertEqual(pictures(later).count, 1)
         add(shot(later, "two people retry"))
-        try Data().write(to: photo)
-        sleep(1)
-        XCTAssertEqual(pictures(later).count, 1, "a late picture waits until the answer is back")
         try Data("refused".utf8).write(to: retry)
         XCTAssertTrue(later.staticTexts["Not sent: still no connection"].waitForExistence(timeout: 10), "refused again")
-        XCTAssertTrue(pictures(later).element(boundBy: 1).waitForExistence(timeout: 5), "the late picture is with its answer")
         XCTAssertTrue(box(later).isEnabled, "the answer can be changed again")
-        XCTAssertEqual(box(later).value as? String, "Tuesday")
-        later.terminate()
-
-        let last = try whileAway("hangs", ["-openAgain", "YES", "-retryWith", retry.path])
-        XCTAssertTrue(pictures(last).element(boundBy: 1).waitForExistence(timeout: 5), "both pictures are kept")
+        try holdsTheAnswer(later)
         try FileManager.default.removeItem(at: retry)
         try Data("goes".utf8).write(to: retry)
-        last.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(last).waitForNonExistence(timeout: 10), "it went out")
-        last.terminate()
+        later.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(question(later).waitForNonExistence(timeout: 10), "it went out")
+        later.terminate()
         try nothingIsKept()
+    }
+
+    @MainActor
+    func testSendWaitsForEveryPictureThatIsNotReady() throws {
+        try answerAndLeave("hangs").terminate()
+        let photo = sign()
+        let app = try whileAway("hangs", ["-openAgain", "YES", "-photoWith", photo.path, "-photos", "2"])
+        try holdsTheAnswer(app)
+        app.buttons["Add photos"].firstMatch.tap()
+        XCTAssertTrue(slots(app).element(boundBy: 1).waitForExistence(timeout: 5), "each picture has its own place")
+        XCTAssertFalse(app.buttons["Send"].firstMatch.isEnabled, "sending waits for them")
+        add(shot(app, "two people photo loading"))
+        app.buttons.matching(identifier: "Remove").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(slots(app).element(boundBy: 1).waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Send"].firstMatch.isEnabled, "one is still loading")
+
+        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        let waiting = app.buttons["answerNotSent"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        XCTAssertEqual(slots(app).count, 0, "another question isn't held up")
+        XCTAssertTrue(app.buttons["Send"].firstMatch.isEnabled)
+        waiting.tap()
+        XCTAssertTrue(slots(app).firstMatch.waitForExistence(timeout: 5), "the answer still waits for its picture")
+        XCTAssertFalse(app.buttons["Send"].firstMatch.isEnabled)
+        try Data().write(to: photo)
+        XCTAssertTrue(slots(app).firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(pictures(app).count, 2, "its own and the new one")
+        XCTAssertTrue(app.buttons["Send"].firstMatch.isEnabled)
+        app.terminate()
+
+        let bad = sign()
+        try Data("unreadable".utf8).write(to: bad)
+        let later = try whileAway("hangs", ["-openAgain", "YES", "-photoWith", bad.path])
+        XCTAssertTrue(pictures(later).element(boundBy: 1).waitForExistence(timeout: 15), "both are kept")
+        later.buttons["Add photos"].firstMatch.tap()
+        XCTAssertTrue(later.staticTexts["A photo couldn't be added"].waitForExistence(timeout: 5), "a picture that can't be read is said")
+        XCTAssertEqual(slots(later).count, 0, "and gives its place free")
+        XCTAssertTrue(later.buttons["Send"].firstMatch.isEnabled)
+        later.terminate()
+    }
+
+    @MainActor
+    func testAPictureForAnAnswerClearedByHandGoesNowhere() throws {
+        try answerAndLeave("hangs").terminate()
+        let photo = sign()
+        let app = try whileAway("hangs", ["-openAgain", "YES", "-photoWith", photo.path])
+        try holdsTheAnswer(app)
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(pictures(app).firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["Add photos"].firstMatch.tap()
+        XCTAssertTrue(slots(app).firstMatch.waitForExistence(timeout: 5))
+        typeAtTheEnd(app, String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
+        XCTAssertTrue(slots(app).firstMatch.waitForNonExistence(timeout: 5), "cleared by hand")
+        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(question(app).waitForNonExistence(timeout: 5), "another question is open")
+        try Data().write(to: photo)
+        sleep(2)
+        XCTAssertEqual(pictures(app).count, 0)
+        XCTAssertFalse(app.buttons["answerNotSent"].exists, "the answer doesn't come back")
+        app.terminate()
+        try nothingIsKept()
+    }
+
+    @MainActor
+    func testAChoiceMadeAfterItsAnswerSettledGoesNowhere() throws {
+        try answerAndLeave("hangs").terminate()
+        let photo = sign()
+        let choice = sign()
+        let arrives = sign()
+        try Data().write(to: photo)
+        let app = try whileAway("hangs", ["-openAgain", "YES", "-photoWith", photo.path, "-choiceWith", choice.path, "-arrivesWith", arrives.path])
+        try holdsTheAnswer(app)
+        app.buttons["Add photos"].firstMatch.tap()
+        try Data().write(to: arrives)
+        XCTAssertTrue(question(app).waitForNonExistence(timeout: 20), "it arrived while the picker was open")
+        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(box(app).waitForExistence(timeout: 5))
+        try Data().write(to: choice)
+        sleep(2)
+        XCTAssertEqual(box(app).value as? String, "my own line")
+        XCTAssertEqual(pictures(app).count + slots(app).count, 0, "the choice was made for the answer that arrived")
+        app.terminate()
     }
 
     @MainActor
@@ -300,7 +372,7 @@ final class DemoTests: XCTestCase {
         let later = try whileAway("hangs", ["-openAgain", "YES", "-retryWith", retry.path])
         try holdsTheAnswer(later)
         later.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(later).waitForNonExistence(timeout: 10), "it stands in the channel, so its question is let go")
+        XCTAssertTrue(question(later).waitForNonExistence(timeout: 10), "it stands in the channel, so its question is let go")
         XCTAssertFalse(later.staticTexts["Not sent: still no connection"].exists)
         later.terminate()
         try nothingIsKept()
@@ -314,7 +386,7 @@ final class DemoTests: XCTestCase {
         try holdsTheAnswer(app)
         app.buttons["Add photos"].firstMatch.tap()
         app.buttons["Cancel"].firstMatch.tap()
-        XCTAssertTrue(box(app).waitForNonExistence(timeout: 5), "thrown away")
+        XCTAssertTrue(question(app).waitForNonExistence(timeout: 5), "thrown away")
         app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
         XCTAssertTrue(box(app).waitForExistence(timeout: 5), "another question is open")
         try Data().write(to: thrown)
@@ -368,6 +440,16 @@ final class DemoTests: XCTestCase {
 
     private func sign() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    @MainActor
+    private func question(_ app: XCUIApplication) -> XCUIElement {
+        app.staticTexts["Ana: Which day do we ship?"].firstMatch
+    }
+
+    @MainActor
+    private func slots(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: "loadingPhoto")
     }
 
     @MainActor
