@@ -927,7 +927,7 @@ export interface Actions {
   putDocFile(code: string, upload: Upload): Promise<DocFile>
   docImage(code: string, img: DocImage): Promise<string | null>
   docFile(code: string, f: DocFile): Promise<string | null>
-  leaveRoom(code: string, room: string): void
+  leaveRoom(code: string, room: string, name: string): Promise<boolean>
   react(code: string, seq: number, emoji: string): void
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void

@@ -86,6 +86,12 @@ const words = {
   "modals.channel.settings.room.out": "Whoever you take out is no longer sent what's said here. Like anyone in the channel, they can still open the room.",
   "modals.channel.settings.room.open": "Open #{room}",
   "modals.channel.settings.room.muted": "Muted",
+  "modals.channel.settings.room.leave": "Leave",
+  "modals.channel.settings.room.leave.named": "Leave #{room}",
+  "modals.channel.settings.room.leave.ask": "Leave #{room}?",
+  "modals.channel.settings.room.leave.back":
+    "It goes from your list, and you're no longer sent what's said there. To come back, the owner or someone the owner trusts has to be in the room and add you.",
+  "modals.channel.settings.room.leave.alone": "It goes from your list. Nobody else is in it, so nobody can add you again.",
   "modals.channel.settings.repos": "Repos",
   "modals.channel.settings.repos.hint": "Pull requests and issues from these show on the channel's GitHub tab and on their tasks.",
   "modals.channel.settings.access": "Access",

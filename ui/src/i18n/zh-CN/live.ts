@@ -35,7 +35,7 @@ export default {
   "live.actions.not.sent": "未发送",
   "live.actions.remove.failed": "无法移除",
   "live.actions.leave.room.failed": "无法离开房间",
-  "live.actions.left.room": "你已离开。房间里有其他人上线后即完全关闭。",
+  "live.actions.left.room": "你已退出 #{room}",
   "live.actions.following": "已关注此讨论串",
   "live.actions.not.following": "未关注此讨论串",
   "live.actions.react.failed": "无法添加表情回应",

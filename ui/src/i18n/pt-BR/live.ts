@@ -35,7 +35,7 @@ export default {
   "live.actions.not.sent": "Não enviado",
   "live.actions.remove.failed": "Não deu para remover",
   "live.actions.leave.room.failed": "Não deu para sair da sala",
-  "live.actions.left.room": "Você saiu. A saída se completa quando mais alguém da sala estiver online.",
+  "live.actions.left.room": "Você saiu de #{room}",
   "live.actions.following": "Seguindo esta conversa",
   "live.actions.not.following": "Você deixou de seguir esta conversa",
   "live.actions.react.failed": "Não deu para reagir",

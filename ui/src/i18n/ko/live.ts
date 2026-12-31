@@ -35,7 +35,7 @@ export default {
   "live.actions.not.sent": "보내지 못했습니다",
   "live.actions.remove.failed": "제거하지 못했습니다",
   "live.actions.leave.room.failed": "방에서 나가지 못했습니다",
-  "live.actions.left.room": "방에서 나갔습니다. 방의 다른 사람이 온라인이 되면 완전히 닫힙니다.",
+  "live.actions.left.room": "#{room}에서 나갔습니다",
   "live.actions.following": "이 스레드를 팔로우합니다",
   "live.actions.not.following": "이 스레드를 팔로우하지 않습니다",
   "live.actions.react.failed": "반응하지 못했습니다",

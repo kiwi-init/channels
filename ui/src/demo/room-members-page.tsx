@@ -14,6 +14,7 @@ import { RoomsPage } from "../v2/rooms.tsx"
 import { AppContext, startNav } from "../nav.ts"
 
 const saved: string[][] = []
+const went: string[] = []
 
 function Page() {
   const demo = useDemo("full", "kiwi")
@@ -33,6 +34,8 @@ function Page() {
   useEffect(() => {
     window.roomCheck = {
       saved,
+      went,
+      powers: (youOwn, youTrusted) => setChannel((c) => ({ ...c, youOwn, youTrusted })),
       update: (members) => setChannel((c) => ({ ...c, rooms: c.rooms.map((r) => ({ ...r, members })) })),
       leave: (name, left) => setChannel((c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, left } : p)) })),
       fail: setFail,
@@ -49,10 +52,15 @@ function Page() {
         setChannel((c) => ({ ...c, rooms: c.rooms.map((r) => ({ ...r, members: ["jow", ...members] })) }))
         return true
       },
+      leaveRoom: async (_code: string, id: string) => {
+        if (fail) return false
+        setChannel((c) => ({ ...c, rooms: c.rooms.filter((r) => r.id !== id) }))
+        return true
+      },
     },
   }
   return (
-    <AppContext.Provider value={{ app, nav: startNav("kiwi"), go: () => {}, toast: () => {} }}>
+    <AppContext.Provider value={{ app, nav: { ...startNav(channel.code), where: { kind: "room", room: "probe" } }, go: (to) => went.push(JSON.stringify(to)), toast: () => {} }}>
       <LookContext value="logos">
         <main className="v2-sheet">
           <RoomsPage channel={channel} />

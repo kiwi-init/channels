@@ -35,7 +35,7 @@ export default {
   "live.actions.not.sent": "送信できませんでした",
   "live.actions.remove.failed": "削除できませんでした",
   "live.actions.leave.room.failed": "ルームから退出できませんでした",
-  "live.actions.left.room": "退出しました。ルームの他の誰かがオンラインになると、完全に閉じられます。",
+  "live.actions.left.room": "#{room} から退出しました",
   "live.actions.following": "このスレッドをフォロー中",
   "live.actions.not.following": "このスレッドをフォローしていません",
   "live.actions.react.failed": "リアクションできませんでした",

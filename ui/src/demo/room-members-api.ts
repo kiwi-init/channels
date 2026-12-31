@@ -7,6 +7,8 @@ declare global {
       leave: (name: string, left: boolean) => void
       fail: (on: boolean) => void
       saved: string[][]
+      went: string[]
+      powers: (youOwn: boolean, youTrusted: boolean) => void
     }
   }
 }

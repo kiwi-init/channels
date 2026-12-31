@@ -114,6 +114,32 @@ try {
     await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
     await page.waitForTimeout(350);
     if (shots) await page.screenshot({ path: join(shots, "after-light.png") });
+    await pick.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.evaluate(() => window.roomCheck.powers(false, false));
+    await page.waitForTimeout(50);
+    const leave = page.getByRole("button", { name: "Leave #launch-plan" });
+    const ask = page.getByRole("alertdialog", { name: "Leave #launch-plan?" });
+    const yes = ask.getByRole("button", { name: "Leave", exact: true });
+    expect((await change.count()) === 0 && (await leave.count()) === 1, "somebody who can't change the room can still leave it");
+    await leave.click();
+    expect((await ask.innerText()).includes("has to be in the room and add you"), "a click on Leave asks first and says how to come back");
+    if (shots) await page.screenshot({ path: join(shots, "leave.png") });
+    await page.keyboard.press("Escape");
+    expect((await ask.count()) === 0 && (await leave.count()) === 1, "Escape keeps the room");
+    await page.evaluate(() => window.roomCheck.update(["jow"]));
+    await leave.click();
+    expect((await ask.innerText()).includes("nobody can add you again"), "the last one in it reads that nobody can add them again");
+    await page.evaluate(() => window.roomCheck.fail(true));
+    await yes.click();
+    await page.waitForTimeout(50);
+    expect((await yes.isEnabled()) && !(await page.evaluate(() => window.roomCheck.went.length)), "a leave that fails keeps the question, and the page stays where it was");
+    await page.evaluate(() => window.roomCheck.fail(false));
+    await yes.click();
+    await page.waitForTimeout(50);
+    expect((await page.getByText("launch-plan").count()) === 0, "Leave takes the room off the list");
+    const went = await page.evaluate(() => window.roomCheck.went);
+    const chat = JSON.stringify({ to: "where", where: { kind: "room", room: "general" }, replace: true });
+    expect(went.length === 1 && went[0] === chat, "whoever had the room open lands in the orchestrator's chat, with the settings still open");
   }
 } finally {
   await browser.close();

@@ -31,7 +31,7 @@ export default {
   "live.actions.not.sent": "Not sent",
   "live.actions.remove.failed": "Couldn't remove it",
   "live.actions.leave.room.failed": "Couldn't leave the room",
-  "live.actions.left.room": "You've left. It's fully closed once someone else in the room is online.",
+  "live.actions.left.room": "You left #{room}",
   "live.actions.following": "Following this thread",
   "live.actions.not.following": "Not following this thread",
   "live.actions.react.failed": "Couldn't react",
