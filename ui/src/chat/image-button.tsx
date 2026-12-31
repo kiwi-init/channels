@@ -40,6 +40,7 @@ export function ImageButton({ image, onOpen }: { image: Image; onOpen: (url: str
   const src = useThumb(image.id, image.url, FEED_BOX)
   const width = image.width || undefined
   const height = image.height || undefined
+  const style = width && height ? { aspectRatio: `${width} / ${height}` } : undefined
   return (
     <button
       type="button"
@@ -47,8 +48,8 @@ export function ImageButton({ image, onOpen }: { image: Image; onOpen: (url: str
       aria-label={image.alt ? t("chat.image.button.open", { name: image.alt }) : t("chat.image.button.open.image")}
       onClick={() => onOpen(image.url, image.alt)}
     >
-      <img src={src} alt={image.alt} width={width} height={height} draggable={src === image.url ? undefined : false} />
-      {src !== image.url && <img className="msg-image-full" src={image.url} alt={image.alt} width={width} height={height} />}
+      <img src={src} alt={image.alt} width={width} height={height} style={style} draggable={src === image.url ? undefined : false} />
+      {src !== image.url && <img className="msg-image-full" src={image.url} alt={image.alt} width={width} height={height} style={style} />}
     </button>
   )
 }

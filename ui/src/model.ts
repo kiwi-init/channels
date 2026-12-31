@@ -408,11 +408,12 @@ export interface Image {
   id?: string
 }
 
-export interface ImageSpot {
-  spot: string
-  alt: string
-  state: "waiting" | "failed" | "gone"
+export interface PictureSize {
+  width: number
+  height: number
 }
+
+export type ImageSpot = { spot: string; alt: string } & ({ state: "waiting"; size?: PictureSize } | { state: "failed" | "gone" })
 
 export interface Reaction {
   emoji: string

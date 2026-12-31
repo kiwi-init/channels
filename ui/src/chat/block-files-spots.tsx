@@ -1,4 +1,6 @@
 import { sizeText } from "~/chat/doc/bytes"
+import { pictureBox } from "~/chat/picture-box"
+import { pictureSize } from "~/live/picture-sizes"
 import type { BlockFiles } from "~/model"
 
 export function BlockFilesSpots({ media }: { media: BlockFiles }) {
@@ -7,7 +9,7 @@ export function BlockFilesSpots({ media }: { media: BlockFiles }) {
       {media.imgs.length > 0 && (
         <div className="msg-images">
           {media.imgs.map((img) => (
-            <span key={img.ref.id} className="msg-image-spot" title={img.name} />
+            <span key={img.ref.id} {...pictureBox(pictureSize(img.ref.id))} title={img.name} />
           ))}
         </div>
       )}

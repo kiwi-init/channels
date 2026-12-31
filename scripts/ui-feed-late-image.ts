@@ -9,6 +9,7 @@ import { say } from "./drive-app.ts";
 if (process.argv.includes("--help")) {
   console.log(`A picture arrives after its line is on screen, and its row grows from the placeholder to the picture.
 At the bottom, the feed is still at its end. Scrolled up with the picture's row just above the view, the row at the top of the view is still on its pixel.
+After a restart, the app knows the size of a picture it has read: the placeholder takes the picture's place exactly, and nothing moves when it arrives.
 
   bun scripts/ui-harness.ts && bun scripts/ui-feed-late-image.ts [--webkit]`);
   process.exit(0);
@@ -19,24 +20,27 @@ const SEEDS = 30;
 const AFTER = 34;
 const ABOVE = 80;
 
-const picture = (page: Page): Promise<string> =>
-  page.evaluate(async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1200;
-    canvas.height = 750;
-    const g = canvas.getContext("2d");
-    if (!g) throw new Error("no 2d context");
-    g.fillStyle = "#0c0c0d";
-    g.fillRect(0, 0, 1200, 750);
-    g.fillStyle = "#8ab4ff";
-    for (let i = 0; i < 12; i++) g.fillRect(60 + i * 90, 120 + ((i * 53) % 400), 60, 180);
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
-    if (!blob) throw new Error("no png");
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  });
+const picture = (page: Page, width: number, height: number): Promise<string> =>
+  page.evaluate(
+    async ([width, height]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const g = canvas.getContext("2d");
+      if (!g) throw new Error("no 2d context");
+      g.fillStyle = "#0c0c0d";
+      g.fillRect(0, 0, width, height);
+      g.fillStyle = "#8ab4ff";
+      for (let i = 0; i < 12; i++) g.fillRect(60 + i * 90, 120 + ((i * 53) % 400), 60, 180);
+      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+      if (!blob) throw new Error("no png");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(bin);
+    },
+    [width, height] as const,
+  );
 
 const spotAbove = (page: Page): Promise<number | null> =>
   page.evaluate(() => {
@@ -44,6 +48,16 @@ const spotAbove = (page: Page): Promise<number | null> =>
     const row = feed?.querySelector(".msg-image-spot")?.closest<HTMLElement>("[data-seq]");
     return feed && row ? feed.getBoundingClientRect().top - row.getBoundingClientRect().bottom : null;
   });
+
+const boxes = (page: Page, what: string): Promise<string[]> =>
+  page.evaluate(
+    (what) =>
+      [...([...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(what) ?? [])].map((el) => {
+        const box = el.getBoundingClientRect();
+        return `${Math.round(box.width)}x${Math.round(box.height)}`;
+      }),
+    what,
+  );
 
 const shown = (page: Page, pictures: number): Promise<boolean> =>
   page
@@ -73,8 +87,12 @@ interface Gate {
 const gated = async (page: Page): Promise<void> => {
   await page.addInitScript(() => {
     const read = Blob.prototype.arrayBuffer;
-    let open: Promise<void> = Promise.resolve();
     let go: () => void = () => {};
+    let open: Promise<void> = sessionStorage.getItem("hold-pictures")
+      ? new Promise<void>((let_) => {
+          go = let_;
+        })
+      : Promise.resolve();
     const gate: Gate = {
       holdPictures: () => {
         open = new Promise<void>((let_) => {
@@ -97,7 +115,7 @@ const stage = await openStage("late", ENGINE, SEEDS, gated);
 try {
   const { page } = stage;
   const shot = join(stage.dir, "shot.png");
-  writeFileSync(shot, Buffer.from(await picture(page), "base64"));
+  writeFileSync(shot, Buffer.from(await picture(page, 1200, 750), "base64"));
   const spot = page.locator(".v2-main .feed .msg-image-spot");
   const opened = await rests(page, (p) => p.pill === "");
 
@@ -174,6 +192,30 @@ try {
   const now = await topRow(page, read.seq);
   check(second && after.height - up.height > 20, `scrolled up: the picture arrives above the view and its row grows (${px(after.height - up.height)} taller)`);
   check(Math.abs(now.top - read.top) <= 2, `scrolled up: a late picture above the view leaves the row at the top on its pixel (row ${read.seq} was ${px(read.top)} from the top, now ${px(now.top)})`);
+
+  const tall = join(stage.dir, "tall.png");
+  writeFileSync(tall, Buffer.from(await picture(page, 600, 900), "base64"));
+  const tiny = join(stage.dir, "tiny.png");
+  writeFileSync(tiny, Buffer.from(await picture(page, 48, 32), "base64"));
+  await page.evaluate(() => {
+    const feed = document.querySelector<HTMLElement>(".v2-main .feed");
+    feed?.scrollTo({ top: feed.scrollHeight });
+  });
+  await page.waitForTimeout(300);
+  await stage.bot("three shots", ["--image", shot, "--image", tall, "--image", tiny]);
+  await page.waitForFunction(() => [...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(".msg-image").length === 3, undefined, { timeout: 30_000 });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => sessionStorage.setItem("hold-pictures", "1"));
+  await page.reload();
+  await page.waitForFunction(() => [...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(".msg-image-spot").length === 3, undefined, { timeout: 30_000 });
+  const kept3 = await rests(page, () => true, 10_000);
+  const free = await boxes(page, ".msg-image-spot");
+  await arrive(page);
+  await page.waitForFunction(() => [...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(".msg-image").length === 3, undefined, { timeout: 30_000 });
+  const full3 = await rests(page, () => true, 10_000);
+  const taken = await boxes(page, ".msg-image");
+  check(free.length === 3 && free.join() === taken.join(), `after a restart: pictures seen before keep their place free (${free.join(", ")}) and take exactly that (${taken.join(", ")})`);
+  check(Math.abs(full3.height - kept3.height) <= 1, `after a restart: nothing moves when they arrive (${px(full3.height - kept3.height)} taller)`);
   for (const e of stage.threw) check(false, `the page threw: ${e}`);
 } finally {
   await stage.close();

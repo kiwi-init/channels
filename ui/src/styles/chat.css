@@ -736,6 +736,13 @@ html .day.is-members {
   text-align: center;
 }
 
+.msg-image-spot.is-sized {
+  max-width: min(360px, 100%);
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+}
+
 button.msg-image-spot {
   color: var(--ink-2);
   transition: background var(--fast);

@@ -610,7 +610,7 @@ export interface Pending {
 }
 
 export interface Pictures {
-  get(seq: number, i: number, alt: string): Image | ImageSpot
+  get(seq: number, i: number, alt: string, id?: string): Image | ImageSpot
 }
 
 function whereOf(state: ChannelState, m: Wire, seat: string): Where {
@@ -776,7 +776,7 @@ export function messagesOf(
     const reactions = reactionsOf(seen, m.seq)
     const prs = prLinks(text).map((link) => prOf(seen, link))
     const said = phraseOf(m, me, (name) => (name === me ? "you" : nameIn(seen, name)), new Set((m.re ?? []).flatMap((seq) => bySeq.get(seq)?.from ?? [])))
-    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name)] : []))
+    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name, img.ref?.id)] : []))
     return {
       seq: m.seq,
       from: m.from,
