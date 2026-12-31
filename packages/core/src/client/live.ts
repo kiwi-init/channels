@@ -1,3 +1,5 @@
+import { cleanActivity, isReach } from "../activity.ts";
+import { goneHow } from "../gone.ts";
 import { whole } from "../whole-text.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -14,15 +16,11 @@ import { omit } from "../omit.ts";
 import {
   CLOSE_CLOSED,
   CLOSE_REMOVED,
-  cleanActivity,
-  goneHow,
-  isReach,
   MORE_REFUSED,
   EVENT_OPS_VERSION,
   OPS_PARAM,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
-  wellFormedRead,
   type Envelope,
   type Message,
   type Presence,
@@ -38,6 +36,12 @@ import { ChannelGone, Dropped, Unreachable } from "./errors.ts";
 import type { ChannelInfo } from "./info.ts";
 import { run, type Relay } from "./relay.ts";
 import { keepAlive, markOn, ownMessage, wireOf, wireOn, type Inbox, type Incoming, type Probe, type Wire } from "./wire.ts";
+
+/** A read mark as it came off the wire, or null. */
+function wellFormedRead(x: unknown): ReadMark | null {
+  const r = x as Partial<ReadMark> | null;
+  return r && typeof r.pk === "string" && r.pk.length <= 64 && Number.isSafeInteger(r.seq) && r.seq! > 0 && Number.isSafeInteger(r.at) ? { pk: r.pk, seq: r.seq!, at: r.at! } : null;
+}
 
 export interface StreamOptions {
   signal?: AbortSignal;

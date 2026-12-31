@@ -9,7 +9,6 @@ import {
   CHOICES_MAX,
   CHOICES_MIN,
   DECISION_KINDS,
-  decisionNeedsStep,
   GENERAL_ROOM,
   isDecisionKind,
   isRasterMime,
@@ -20,7 +19,6 @@ import {
   EVENT_OPS_VERSION,
   PROTOCOL_VERSION,
   wellFormedChoices,
-  wellFormedAfter,
   wellFormedSendId,
   type DecisionKind,
   type DocBlockRef,
@@ -38,6 +36,7 @@ import {
 import { fileAttachment, rasterAttachment, malformationOf, wellFormed, wellFormedHandoff, wellFormedHolds } from "../protocol-checks.ts";
 import type { PermissionReply, PermissionSettled, PermissionShown } from "../permission.ts";
 import { MissingKey, Rejected } from "../refusals.ts";
+import { decisionNeedsStep, wellFormedAfter } from "./send-checks.ts";
 import type { ChannelCore } from "./core.ts";
 import { RelayError, Unreachable, type Refused } from "./errors.ts";
 import { received } from "./history.ts";

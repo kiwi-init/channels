@@ -59,7 +59,8 @@ async function until(pred: () => boolean | Promise<boolean>, label: string, ms =
 }
 
 const seqOf = (out: string) => /#(\d+)/.exec(out)![1]!;
-import { decisionNeedsStep, type Payload } from "@kiwi/core/protocol.ts";
+import { decisionNeedsStep } from "@kiwi/core/client/send-checks.ts";
+import type { Payload } from "@kiwi/core/protocol.ts";
 import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 
 const LINK = "https://live.example.com/devtools/inspector.html?jwt=SECRET-TOKEN-1234";

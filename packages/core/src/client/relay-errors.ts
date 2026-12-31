@@ -1,5 +1,6 @@
 import { isErrorTag, tagForStatus, type ErrorTag } from "../errors.ts";
-import { goneHow, type GoneHow } from "../protocol.ts";
+import { goneHow } from "../gone.ts";
+import type { GoneHow } from "../protocol.ts";
 
 export class RelayError extends Error {
   readonly tag: ErrorTag;
