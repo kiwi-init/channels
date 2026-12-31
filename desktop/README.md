@@ -159,7 +159,7 @@ already asks for:
   knows the released files by their checksums (`RELEASED_SHA256`), which change together with `RELEASED_STABLE`.
   - Linux and Windows: the job `update-keeps` in `release-build.yml`. Publishing waits for it.
   - Mac: by hand, between two published versions, because only a signed app can read what the released one kept in the
-    keychain: `gh workflow run ci.yml --ref v2 -f jobs=update-keeps-mac -f release=2026.12.13-rc.2`. No release waits for it.
+    keychain: `gh workflow run ci.yml --ref v2 -f jobs=update-keeps-mac -f release=2026.12.14-rc.3`. No release waits for it.
 - **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
 - **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
 - **AppImage runtime**: the static one (`toolsets.appimage` in `scripts/el-pack.ts`), so it opens with `fuse3` alone. electron-builder's default needs `libfuse.so.2`, which Ubuntu 24.04 and others don't install.

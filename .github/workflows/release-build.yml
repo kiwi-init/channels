@@ -39,7 +39,7 @@ env:
   ELECTROBUN_LAST_RC_MAC_ARM64: v2026.12.12-rc.4
   UPSTREAM_ELECTROBUN_LAST_MAC_ARM64: v2026.10.6
   # The last stable Electrobun app: what people have when v2 reaches them.
-  RELEASED_STABLE: v2026.12.12
+  RELEASED_STABLE: v2026.12.13
 
 jobs:
   version:

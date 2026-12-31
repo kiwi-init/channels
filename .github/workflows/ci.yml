@@ -1079,7 +1079,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}
         run: |
-          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::release must name the published version to update to, like 2026.12.13-rc.2"; exit 1; }
+          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::release must name the published version to update to, like 2026.12.14-rc.3"; exit 1; }
           stable=$(sed -n 's/^  RELEASED_STABLE: //p' .github/workflows/release-build.yml)
           [ -n "$stable" ] || { echo "::error::release-build.yml has no RELEASED_STABLE"; exit 1; }
           echo "stable=$stable" >> "$GITHUB_OUTPUT"

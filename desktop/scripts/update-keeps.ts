@@ -22,9 +22,9 @@ const [oldFile, newFile, released, shots] = process.argv.slice(2).map((f) => pat
 if (!oldFile || !newFile || !released || !shots) throw new Error(USAGE);
 
 const RELEASED_SHA256: Record<string, string> = {
-  "Channels-2026.12.12-linux-x86_64.AppImage": "cc50aac5df1ec20e1d656fb00c53122d5ac0280e32d94385d0d562edc8d89fbd",
-  "Channels-2026.12.12-mac-arm64.zip": "215c8029f6a75c3420241db87a4d5ed13753b08c4a78247890420c317ac36031",
-  "Channels-2026.12.12-windows-x64-Setup.zip": "5b71e42d49c14f1f7b335b070faa3f5b2e28bc3bb37528911661ad0452d6ab64",
+  "Channels-2026.12.13-linux-x86_64.AppImage": "6a957eb3d7390560bb52708c713cbd31fc10f6f3c7adecf648dd4f45d38be153",
+  "Channels-2026.12.13-mac-arm64.zip": "c11403e39066627fa7b22817a2c90d3acd36f98572bdd3bc76edf3f5e6d00fbd",
+  "Channels-2026.12.13-windows-x64-Setup.zip": "173a6b9fe3771e377d795726702001a96769d01a6efd81e72ed6336b7c8868b3",
 };
 const NAME = "ana";
 const CHANNEL = "garden";
