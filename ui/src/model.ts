@@ -2,7 +2,6 @@ import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { BoxMark } from "./specs/boxes.ts"
-import type { Score } from "@kiwi/core/outcomes.ts"
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit, KitState } from "@kiwi/core/kits.ts"
@@ -527,6 +526,7 @@ export interface QuestionAsk {
   heads?: readonly { readonly id: number; readonly by: string; readonly words: string | null }[]
   task?: number
   idle?: true
+  openToAll?: true
   typed?: { text: Words; by: string; at: number; seq: number }
   step?: Step
   handoff?: { url: string; label: string; expiresAt: number }
@@ -544,6 +544,7 @@ export interface Settled {
   at: number
   question: Words
   answer: Words
+  openToAll?: true
   overruled?: { text: Words; at: number }
 }
 
@@ -724,7 +725,6 @@ export interface Channel {
   reviewReset?: true
   tapToAnswer?: true
   mainLeadOnly?: true
-  scores?: readonly Score[]
   checkpointDaily?: Frozen<CheckpointDaily>
   checkpoints?: CheckpointRound
   landing?: string

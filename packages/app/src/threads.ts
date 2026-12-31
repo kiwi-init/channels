@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { SendOptions } from "@kiwi/core/client.ts";
-import { chooseThread, type ChannelState, type Place } from "@kiwi/core/state.ts";
+import { chooseThread, MAIN, placeKey, type ChannelState, type Place } from "@kiwi/core/state.ts";
 import { dropWrite, writeLater } from "@kiwi/channel/write-behind.ts";
 
 export { MAIN, dmPlace, placeFromKey, placeKey, type Place } from "@kiwi/core/state.ts";
@@ -29,6 +29,7 @@ export function sendFrom(state: Pick<ChannelState, "tasks" | "lead" | "members">
 
 const seenKey = (room: string) => `mc.places-seen.${room}`;
 const SEEN_KEEP = 500;
+const MAIN_KEY = placeKey(MAIN);
 const seenCache = new Map<string, Record<string, number>>();
 const seenListeners = new Set<() => void>();
 
@@ -55,10 +56,10 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   const next = { ...was };
   for (const [k, v] of Object.entries(updates)) next[k] = Math.max(next[k] ?? 0, v);
   const all = Object.entries(next);
-  for (const entries of [all.filter(([k]) => !ofAsides(k)), all.filter(([k]) => ofAsides(k))])
+  for (const entries of [all.filter(([k]) => !ofAsides(k) && !ofShown(k)), all.filter(([k]) => ofAsides(k)), all.filter(([k]) => ofShown(k))])
     if (entries.length > SEEN_KEEP)
       for (const [k] of entries
-        .filter(([k]) => k !== READ_FLOOR)
+        .filter(([k]) => k !== READ_FLOOR && k !== MAIN_KEY)
         .sort((a, b) => a[1] - b[1])
         .slice(0, entries.length - SEEN_KEEP))
         delete next[k];
@@ -67,10 +68,58 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   for (const l of seenListeners) l();
 }
 
+const sentKey = (room: string) => `mc.places-sent.${room}`;
+const sentCache = new Map<string, string>();
+
+function printOf(marks: Readonly<Record<string, number>>): string {
+  const text = JSON.stringify(marks);
+  let sum = 0;
+  for (let i = 0; i < text.length; i++) sum = (Math.imul(sum, 31) + text.charCodeAt(i)) | 0;
+  return `${text.length}:${sum}`;
+}
+
+export function isSent(room: string, marks: Readonly<Record<string, number>>): boolean {
+  if (!Object.keys(marks).length) return true;
+  let sent = sentCache.get(room);
+  try {
+    sent ??= localStorage.getItem(sentKey(room)) ?? undefined;
+  } catch {
+    // Without storage, what was sent is known until the page reloads.
+  }
+  return sent === printOf(marks);
+}
+
+export function noteSent(room: string, marks: Readonly<Record<string, number>>): void {
+  const print = printOf(marks);
+  sentCache.set(room, print);
+  try {
+    localStorage.setItem(sentKey(room), print);
+  } catch {
+    // Not kept: after a restart these marks are sent once more.
+  }
+}
+
 export const READ_FLOOR = "floor";
 export const asideKey = (agent: string): string => `aside:${agent}`;
 const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
 export const asideOfKey = (key: string): string | undefined => (ofAsides(key) ? key.slice(asideKey("").length) : undefined);
+
+export interface ShownPart {
+  from: number;
+  upTo: number;
+}
+
+const PART_LENGTHS = 2 ** 22;
+export const shownKey = (agent: string): string => `shown:${agent}`;
+const ofShown = (key: string): boolean => key.startsWith(shownKey(""));
+export const shownMark = ({ from, upTo }: ShownPart): number => upTo * PART_LENGTHS + Math.min(upTo - from, PART_LENGTHS - 1);
+
+export function shownPart(seen: Readonly<Record<string, number>>, agent: string): ShownPart | undefined {
+  const mark = seen[shownKey(agent)];
+  if (!mark) return undefined;
+  const upTo = Math.floor(mark / PART_LENGTHS);
+  return { from: upTo - (mark % PART_LENGTHS), upTo };
+}
 
 export const seenAt = (seen: Readonly<Record<string, number>>, key: string, unseen = 0): number => Math.max(seen[key] ?? unseen, seen[READ_FLOOR] ?? 0);
 
@@ -95,10 +144,12 @@ export function roomsFrom(room: string): number {
 export function forgetSeen(room: string): void {
   seenCache.delete(room);
   roomsFromCache.delete(room);
+  sentCache.delete(room);
   dropWrite(seenKey(room));
   try {
     localStorage.removeItem(seenKey(room));
     localStorage.removeItem(roomsFromKey(room));
+    localStorage.removeItem(sentKey(room));
   } catch {
     // Without storage there is nothing on the disk to forget.
   }

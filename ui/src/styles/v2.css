@@ -2296,6 +2296,11 @@ button.v2-step-line:hover,
   white-space: nowrap;
 }
 
+.v2-decide-open {
+  color: var(--ink-3);
+  font: var(--t-meta) var(--ui);
+}
+
 .v2-decide-row {
   display: flex;
   flex-wrap: wrap;
@@ -2790,46 +2795,6 @@ button.v2-step-line:hover,
   margin: 0;
   color: var(--muted);
   font: 400 var(--t-meta) / 1.4 var(--mono);
-}
-
-.v2-role-gate {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--muted);
-  font: 400 var(--t-meta) / 1.4 var(--ui);
-}
-
-.v2-rewires {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.v2-rewire {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--r-ctl);
-  background: var(--g-wash);
-}
-
-.v2-rewire .v2-new-go {
-  height: auto;
-  min-height: var(--ctl-sm);
-  padding: 4px 12px;
-  text-align: start;
-}
-
-.v2-rewire p {
-  margin: 0;
-  color: var(--ink);
-  font: 400 var(--t-meta) / 1.45 var(--ui);
-}
-
-.v2-role-gate.is-shut {
-  color: var(--alert);
 }
 
 .v2-model-field {

@@ -9,6 +9,7 @@ import { EditHere } from "~/chat/editing"
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
 import { docOf } from "~/chat/doc-of"
+import { useDrawnWhole } from "~/chat/drawn-whole"
 import { named } from "~/chat/linked"
 import { MessageRow } from "~/chat/message"
 import { preview } from "~/chat/preview"
@@ -70,6 +71,7 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   const tasks = useTaskIds(channel)
   const bySeq = useMemo(() => new Map(channel.messages.map((m) => [m.seq, m])), [channel.messages])
   const { scroller, content, spacer, remember } = useStick()
+  useDrawnWhole(scroller, scroller, !!task)
   const onQuote = useCallback(
     (seq: number) => {
       if (!jumpTo(scroller.current, seq)) openMessage(channel.code, seq)

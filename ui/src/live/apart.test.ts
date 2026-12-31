@@ -72,6 +72,7 @@ describe("a message for a room with its own members stays out of its task's shar
     const say = () => true
     const off = letSay("c\ntask:2", say, () => true)
     expect([null, open!, room!].map((answered) => sayerFor("c", "task:2", answered))).toEqual([say, say, null])
+    expect(sayerFor("c", "task:2", "unseen")).toBeNull()
     expect(sayerFor("c", null, null)).toBeNull()
     off()
   })

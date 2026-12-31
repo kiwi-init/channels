@@ -59,6 +59,7 @@ export {
   longForGeneral,
   MAIN,
   notDirect,
+  openDirect,
   ownPlace,
   placeFromKey,
   placeKey,

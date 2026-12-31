@@ -32,7 +32,7 @@ import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { sendAnswer } from "~/live/answer"
-import { isGeneral, lastIn, markRead, marksOf } from "~/live/seen-place"
+import { isGeneral, lastIn, readPlace } from "~/live/seen-place"
 import { clearGone, closeOpened, leavingOnPurpose, openedRun, runWhenOpened, staying, type Run } from "~/live/store"
 import { owedLater } from "~/live/unsent"
 import { answerOnce, forgetAnswers, overruleOnce } from "~/live/answering"
@@ -177,8 +177,7 @@ export function makeActions(): Actions {
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
       if (!last) return
       const split = keepsApart() && !!run.state.lead
-      const apart = split ? { messages: run.messages, seen: seenIn(run.roomId), writer: writtenAside(run.state, run.messages) } : undefined
-      markRead(run.roomId, run.ch.pk, marksOf(run.state, where, run.me, last, apart), run.messages)
+      readPlace(run.roomId, run.state, where, run.me, last, run.messages, split ? writtenAside(run.state, run.messages) : undefined)
       if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {

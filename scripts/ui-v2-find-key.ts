@@ -11,7 +11,8 @@ const flag = (name: string): string | undefined => {
 if (process.argv.includes("--help")) {
   console.log(`Checks that the find-in-channel key (Ctrl+F, ⌘F on a Mac) stays out of v2's modal sheets: with Channel settings,
 Settings, New channel or the palette open it neither opens the channel's search behind them nor takes focus out of them, and
-with none open it still opens the search. Runs the demo (?demo&v2=1) in Chromium, no relay.
+with none open it still opens the search. Then that a message found by search is jumped to once: not again after a click on another
+agent, nor after a visit to another channel. Runs the demo (?demo&v2=1) in Chromium, no relay.
 
   bun scripts/ui-v2-find-key.ts [--dist ui/dist]
 
@@ -35,6 +36,9 @@ const server = Bun.serve({
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 const fails: string[] = [];
 const SEARCH = "Search this channel";
+const LEAD = "atlas";
+const WORKER = "nova";
+const HIT = "one real bug";
 
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -69,6 +73,43 @@ try {
     .getByRole("combobox", { name: SEARCH })
     .waitFor({ timeout: 5000 })
     .catch(() => fails.push("with no sheet open, the find key didn't open the channel's search"));
+
+  const side = page.getByRole("navigation", { name: "Channels" });
+  const agents = page.getByRole("complementary", { name: "Threads and agents" });
+  const chat = (name: string) => agents.locator(".v2-agent-open", { hasText: name }).first().click();
+  const found = page.locator(".v2-main article.msg", { hasText: HIT });
+  const marked = () => page.evaluate(() => CSS.highlights.has("search-hit"));
+  const jump = async () => {
+    await home();
+    await find();
+    await page.getByRole("combobox", { name: SEARCH }).fill(HIT);
+    await page.getByRole("listbox", { name: "Search results" }).getByRole("option").filter({ hasText: HIT }).first().click();
+    await found.first().waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => CSS.highlights.has("search-hit"), undefined, { timeout: 10000 });
+  };
+  await jump();
+  await chat(LEAD);
+  await found
+    .first()
+    .waitFor({ state: "detached", timeout: 5000 })
+    .catch(() => undefined);
+  await page.waitForTimeout(1000);
+  if (await found.count()) fails.push(`from a found message of ${WORKER}, a click on ${LEAD} led back to ${WORKER}`);
+  await chat(WORKER);
+  await found.first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(500);
+  if (await marked()) fails.push(`coming back to ${WORKER} jumped to the found message again`);
+  await jump();
+  await side
+    .getByRole("button", { name: /^interlinked/ })
+    .first()
+    .click();
+  await page.locator(".v2-bar-title", { hasText: "interlinked" }).waitFor({ timeout: 10000 });
+  await page.waitForTimeout(500);
+  await side.getByRole("button", { name: /^kiwi/ }).first().click();
+  await page.locator(".v2-bar-title", { hasText: "kiwi" }).waitFor({ timeout: 10000 });
+  await page.waitForTimeout(1000);
+  if (await marked()) fails.push("coming back to a channel jumped to the message found there before");
 } finally {
   await browser.close();
   void server.stop(true);
@@ -78,4 +119,4 @@ if (fails.length) {
   console.error(`v2 find key:\n${fails.map((f) => `  ${f}`).join("\n")}`);
   process.exit(1);
 }
-console.log("v2 find key: stays out of modal sheets, opens search otherwise");
+console.log("v2 find key: stays out of modal sheets, opens search otherwise, and a found message is jumped to once");

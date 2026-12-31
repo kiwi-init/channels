@@ -1,10 +1,14 @@
 import "~/i18n/en/live-later"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import { quotedAbove } from "@kiwi/app/quoted.ts"
 import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
+import { omit } from "@kiwi/core/omit.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { findRoom, placeKey, wireRoom } from "@kiwi/core/state.ts"
 import { filedIn } from "@kiwi/core/state/places.ts"
+import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { partnerIn, shutOut, straysTo, threadRoute, whereabouts, type Unsent, type Whereabouts } from "@kiwi/core/state/where-is.ts"
+import { preview } from "~/chat/preview"
 import { t } from "~/i18n/i18n"
 import { roomOnly } from "~/live/answer"
 import { dmOther } from "~/live/dm"
@@ -84,6 +88,15 @@ export async function placeOf(run: Reader, seq: number): Promise<Where> {
   const inside = room === undefined ? undefined : run.state.rooms.get(room)
   const other = inside?.dm && inside.members ? dmOther(run.state, run.me, inside.members) : undefined
   return other === undefined ? { kind: "room", room: room ?? GENERAL_ROOM } : { kind: "dm", with: other }
+}
+
+export async function answering(run: Reader, room: string, seq: number, text: string, sending: SendOptions): Promise<[string, SendOptions]> {
+  const at = await whereIs(run, seq)
+  if (at.agrees && at.place.kind === "main" && at.room === room) return [text, sending]
+  const alone = omit(sending, "re", "side")
+  if (at.room === undefined || !openToAll(run.state, at.room) || run.state.deleted.has(seq)) return [text, alone]
+  const answered = run.messages.find((m) => m.seq === seq) ?? (await opened(run, seq))
+  return [quotedAbove(preview(run.state.edits.get(seq)?.body ?? answered?.body ?? ""), text), alone]
 }
 
 export async function staysIn(run: Reader, seq: number, where: Where, sending: Sending = {}): Promise<void> {

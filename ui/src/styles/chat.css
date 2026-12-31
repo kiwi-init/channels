@@ -83,7 +83,8 @@
   padding: 24px var(--gutter-end) max(var(--compose-space), calc(var(--compose-h, 0px) + 40px)) var(--gutter);
 }
 
-.feed-list[data-unfinished] {
+.feed-list[data-unfinished],
+.panel-body[data-unfinished] {
   visibility: hidden;
 }
 

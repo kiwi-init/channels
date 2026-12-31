@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { approveSpec, docOpen, ownName, unfold, writeBlock } from "./perf-ui.ts";
+import { approveSpec, chatOpen, inviteCode, newChannel, openApp, ownName, say } from "./drive-app.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
@@ -55,8 +55,6 @@ const { relay, port } = await startLocalRelay(join(data, "relay"), DIST);
 const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
 let at = "start";
-const ICON_PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAbElEQVR4nA3JQQEAMAgDMaRUClIqpVKQwvNkIGXLN1WFii5cpJhiiyuqhEQLi4gRK04/GjXduEkzzTbXP4xMG5uYMWvOP4JCB4eECRsuPwYNPXjIMMMONz8WLb14yTLLLrc/Dh19+Mgxxx53PLzkagFHPAwGAAAAAElFTkSuQmCC";
 const step = (line: string) => console.log(`ok  ${line}`);
 const shot = async (name: string) => {
   if (process.env.SMOKE_SHOTS) await page.waitForTimeout(300).then(() => page.screenshot({ path: join(process.env.SMOKE_SHOTS ?? "", `${name}.png`) }));
@@ -75,34 +73,49 @@ page.on("console", (m) => {
 });
 
 let me = "";
-const views = page.getByRole("navigation", { name: "Views" });
-const row = (text: string) => page.locator("article.msg, .thread-doc section.blk").filter({ hasText: text });
+const rail = page.getByRole("complementary", { name: "Threads and agents" });
+const main = page.locator(".v2-main");
+const settings = page.getByRole("dialog", { name: "Channel settings" });
+const openSettings = async (section: string) => {
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await settings.getByRole("button", { name: section, exact: true }).click();
+};
+const closeSettings = async () => {
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "detached", timeout: 15000 });
+};
+const openChat = async () => {
+  const close = page.locator(".v2-rail .panel").getByRole("button", { name: "Close", exact: true });
+  if (await close.count()) await close.click();
+  await rail.locator(".v2-agent-open", { hasText: "bot" }).click();
+  await chatOpen(page);
+};
+const openProfile = async () => {
+  await page
+    .getByRole("button", { name: /^bot\b/ })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "View profile" }).click();
+};
+const row = (text: string) => main.locator("article.msg, .thread-doc section.blk").filter({ hasText: text, visible: true });
+const write = async (text: string) => {
+  await say(page, text);
+  await row(text).first().waitFor({ timeout: 15000 });
+};
 
 try {
   at = "first run";
-  await page.goto(BASE);
-  const addChannel = page.locator(".rail .tile.is-add");
-  await addChannel.waitFor({ timeout: 15000 });
+  await openApp(page, BASE);
   me = await ownName(page);
   step(at);
 
   at = "create a channel";
-  await addChannel.click();
-  const dialog = page.getByRole("dialog", { name: "New channel" });
-  await dialog.getByRole("textbox").fill("smoke");
-  await dialog.getByRole("button", { name: "Create channel" }).click();
-  await docOpen(page);
-  await writeBlock(page, "smoke test");
+  await newChannel(page, "smoke", data);
   step(at);
 
   at = "the invite carries the join code";
-  await page.getByRole("button", { name: "Invite people", exact: true }).first().click();
-  const invite = page.getByRole("dialog", { name: "Invite people" });
-  const link = invite.locator("code").filter({ hasText: "#mc2-" }).first();
-  await link.waitFor({ timeout: 15000 });
-  const code = (await link.innerText()).trim().replace(/^.*#/, "");
+  const code = await inviteCode(page);
   if (!/^mc2-[A-Za-z0-9_-]+-[A-Za-z0-9_-]+$/.test(code)) throw new Error(`the invite link carries no join code: ${code}`);
-  await page.keyboard.press("Escape");
   step(at);
 
   at = "an agent asks to join and is let in after the codes match";
@@ -113,9 +126,10 @@ try {
       cliCode = /verification code ([\d-]+)/.exec(out)?.[1]?.replace(/\D/g, "") ?? cliCode;
     },
   });
-  const needsTab = views.getByRole("button", { name: /^Needs you/ });
-  await needsTab.waitFor({ timeout: 30000 });
-  await needsTab.click();
+  await page
+    .getByRole("button", { name: /^Needs you/ })
+    .first()
+    .click({ timeout: 30000 });
   const letIn = page.getByRole("button", { name: "It matches: let bot in" });
   await letIn.waitFor({ timeout: 30000 });
   const shown = async () => ((await page.locator(".needs-pin .sr").first().textContent()) ?? "").replace(/\D/g, "");
@@ -128,13 +142,10 @@ try {
 
   at = "a note the agent sets shows in channel settings, and the owner clears it";
   await kiwi(["-c", "smoke", "--as", "bot", "note", "smoke-url", "https://example.test"]);
-  await page.getByRole("button", { name: /: channel menu$/ }).click();
-  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
-  const notes = page.getByRole("dialog", { name: "Channel settings" });
-  await notes.getByRole("button", { name: "Notes", exact: true }).click();
-  await notes.getByText("smoke-url").waitFor({ timeout: 15000 });
-  await notes.getByRole("button", { name: "Clear smoke-url" }).click();
-  await notes.getByRole("button", { name: "Clear", exact: true }).click();
+  await openSettings("Memory");
+  await settings.getByRole("button", { name: /^smoke-url/ }).click({ timeout: 15000 });
+  await settings.getByRole("button", { name: "Forget", exact: true }).click();
+  await settings.getByRole("button", { name: "Forget it", exact: true }).click();
   await poll("the agent sees the note the owner cleared go", NOTE_CLEARED_MS, 200, async (limitMs) => {
     try {
       const value = await kiwi(["-c", "smoke", "--as", "bot", "note", "smoke-url"], { limitMs });
@@ -145,7 +156,7 @@ try {
       throw e;
     }
   });
-  await page.keyboard.press("Escape");
+  await closeSettings();
   step(at);
 
   at = "the owner approves the agent as a standby lead from its profile, and withdraws it";
@@ -168,8 +179,9 @@ try {
     }
     throw new Error(`the switch sent no lead.standby op (${on ? "approve" : "withdraw"})`);
   };
-  await page.getByRole("region", { name: "Agents", exact: true }).getByRole("button", { name: /bot/ }).first().click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View profile" }).click();
+  await kiwi(["-c", "smoke", "--as", "bot", "send", "--to", `@${me}`, "ready to lead"]);
+  await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15000 });
+  await openProfile();
   const standbySwitch = page.getByRole("dialog").getByRole("switch", { name: "Standby lead" });
   const standbyTag = page.getByRole("dialog").getByText("standby lead", { exact: true });
   await standbySwitch.waitFor({ timeout: 15000 });
@@ -216,7 +228,10 @@ try {
   at = "the owner's add-agent command carries a fresh single-use invite, and the card says it works once";
   const addAgent = page.getByRole("dialog", { name: "Add an agent" });
   const mintedInvite = async () => {
-    await page.getByRole("region", { name: "Agents", exact: true }).getByRole("button", { name: "Add an agent" }).click();
+    const plus = rail.getByRole("button", { name: "Add an agent" });
+    if ((await plus.getAttribute("aria-expanded")) !== "true") await plus.click();
+    await rail.getByRole("button", { name: "With a command…" }).or(addAgent).first().waitFor();
+    if (!(await addAgent.isVisible())) await rail.getByRole("button", { name: "With a command…" }).click();
     const box = addAgent.locator(".invite-box code");
     for (let i = 0; i < 75 && ((await box.textContent()) ?? "…").trim() === "…"; i++) await page.waitForTimeout(200);
     const line = ((await box.textContent()) ?? "").replace(/\s+/g, " ");
@@ -238,28 +253,30 @@ try {
   step(at);
 
   at = "the owner turns on Tasks only from approved specs, which a new channel leaves off";
-  await page.getByRole("button", { name: /: channel menu$/ }).click();
-  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
-  const gate = page.getByRole("dialog", { name: "Channel settings" });
-  await gate.getByRole("button", { name: "General", exact: true }).click();
-  const only = gate.getByRole("switch", { name: "Tasks only from approved specs" });
+  await openSettings("General");
+  const only = settings.getByRole("switch", { name: "Tasks only from approved specs" });
   if ((await only.getAttribute("aria-checked")) !== "false") throw new Error("a new channel already asks for a spec for every task");
   await only.click();
-  await gate.locator('[role="switch"][aria-checked="true"][aria-label="Tasks only from approved specs"]').waitFor({ timeout: 15000 });
-  await page.keyboard.press("Escape");
+  await settings.locator('[role="switch"][aria-checked="true"][aria-label="Tasks only from approved specs"]').waitFor({ timeout: 15000 });
+  await closeSettings();
   step(at);
 
   at = "the agent writes a spec, no task goes in before the person approves it, then the agent posts a message and a task";
-  await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
-  const asked = (await said("bot")).find((m) => m.body === "smoke test");
+  await openChat();
+  await write("smoke test");
+  let asked: Said | undefined;
+  for (let i = 0; i < 50 && !asked; i++) {
+    asked = (await said("bot")).find((m) => m.body === "smoke test");
+    if (!asked) await page.waitForTimeout(200);
+  }
   if (asked === undefined) throw new Error("the block the person wrote never became a message in the agent's log");
   if (!asked.block?.th || !asked.block.id) throw new Error(`the message from the block doesn't say which block it came from: ${JSON.stringify(asked)}`);
-  await page.locator("article").filter({ hasText: "smoke test" }).first().waitFor({ timeout: 15000 });
-  const inFeed = await page.locator("article").filter({ hasText: "smoke test" }).count();
-  const inDoc = await page.locator(".thread-doc section.blk:not(.is-hidden)").filter({ hasText: "smoke test" }).count();
+  await main.locator("article").filter({ hasText: "smoke test" }).first().waitFor({ timeout: 15000 });
+  const inFeed = await main.locator("article").filter({ hasText: "smoke test" }).count();
+  const inDoc = await main.locator(".thread-doc section.blk:not(.is-hidden)").filter({ hasText: "smoke test" }).count();
   if (inFeed !== 1 || inDoc !== 0) throw new Error(`a posted block shows once, in the feed at its time: ${inFeed} in the feed, ${inDoc} in the doc`);
   const ask = asked.seq;
-  await writeBlock(page, "anyone around?");
+  await write("anyone around?");
   let around: number | undefined;
   for (let i = 0; i < 50 && around === undefined; i++) {
     around = (await said("bot")).find((m) => m.body === "anyone around?")?.seq;
@@ -274,40 +291,29 @@ try {
   );
   if (!early.includes("isn't approved yet")) throw new Error(`a task went in before its spec was approved: ${early || "no refusal"}`);
   await kiwi(["-c", "smoke", "--as", "bot", "spec", "ready", String(ask)]);
-  await approveSpec(page);
+  await approveSpec(page, "Smoke");
   const added = await kiwi(["-c", "smoke", "--as", "bot", "task", "add", "Smoke task", "--owner", "bot", "--ask", String(ask)]);
   const task = /\bT(\d+)\b/.exec(added)?.[1];
   if (task === undefined) throw new Error(`kiwi task add printed no task id: ${added.trim()}`);
   await row("hello from bot").first().waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: "Activity", exact: true }).click();
-  await page
-    .getByRole("region", { name: "Activity" })
-    .getByText(/added task T\d+ “Smoke task”/)
-    .first()
-    .waitFor({ timeout: 30000 });
-  if (await row("Smoke task").count()) throw new Error("the task's update stayed in the thread instead of Activity");
+  if (await row("Smoke task").count()) throw new Error("the task's update came into the chat");
   await shot("general");
-  await page.getByRole("button", { name: "Now", exact: true }).click();
-  await page.getByRole("region", { name: "Now" }).waitFor();
-  await views.getByRole("button", { name: /^Specs/ }).click();
-  await unfold(page, "Smoke");
-  await page.getByRole("main").getByText("Smoke task").first().waitFor({ timeout: 15000 });
+  await page.locator(".v2-spec-rail-item", { hasText: "Smoke" }).getByRole("button").first().click();
+  await main.getByRole("button", { name: /^The work/ }).click();
+  await main.getByText("Smoke task").first().waitFor({ timeout: 15000 });
   await shot("tasks");
-  await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
+  await openChat();
   step(at);
 
   at = "the owner turns on Write to GitHub and sets a branch prefix";
-  await page.getByRole("button", { name: /: channel menu$/ }).click();
-  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
-  const github = page.getByRole("dialog", { name: "Channel settings" });
-  await github.getByRole("button", { name: "GitHub", exact: true }).click();
-  await github.getByLabel("Add a repo").fill("kiwi-init/smoke");
-  await github.getByLabel("Add a repo").press("Enter");
-  await github.getByRole("link", { name: "kiwi-init/smoke" }).waitFor({ timeout: 15000 });
-  await github.getByLabel("Write to GitHub").click();
-  await github.getByRole("button", { name: "Set" }).first().click();
-  await github.getByRole("textbox", { name: "Branch prefix" }).fill("T");
-  await github.getByRole("textbox", { name: "Branch prefix" }).press("Enter");
+  await openSettings("GitHub");
+  await settings.getByLabel("Add a repo").fill("kiwi-init/smoke");
+  await settings.getByLabel("Add a repo").press("Enter");
+  await settings.getByRole("link", { name: "kiwi-init/smoke" }).waitFor({ timeout: 15000 });
+  await settings.getByLabel("Write to GitHub").click();
+  await settings.getByRole("button", { name: "Set" }).first().click();
+  await settings.getByRole("textbox", { name: "Branch prefix" }).fill("T");
+  await settings.getByRole("textbox", { name: "Branch prefix" }).press("Enter");
   const wanted = ["turned on Write to GitHub", "branch prefix: T"];
   let got: string[] = [];
   for (let i = 0; i < 50 && wanted.some((w) => !got.includes(w)); i++) {
@@ -315,24 +321,19 @@ try {
     if (wanted.some((w) => !got.includes(w))) await page.waitForTimeout(200);
   }
   for (const w of wanted) if (!got.includes(w)) throw new Error(`the agent never saw "${w}"`);
-  await page.keyboard.press("Escape");
-  await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
+  await closeSettings();
   step(at);
 
   at = "search lists tasks and messages, jumps to a message, and clears";
-  const openSearch = () => page.getByRole("button", { name: /^Search this channel/ }).click();
   const search = page.getByRole("combobox", { name: "Search this channel" });
   const results = page.getByRole("listbox", { name: "Search results" });
-  await openSearch();
+  await page.keyboard.press("ControlOrMeta+f");
   await search.fill("smok tas");
   await results.getByRole("option", { name: /Smoke task/ }).click();
-  await page
-    .getByRole("region", { name: /Smoke task/ })
-    .getByText("Smoke task")
-    .first()
-    .waitFor({ timeout: 15000 });
+  await page.locator(".v2-rail .panel .task-title", { hasText: "Smoke task" }).waitFor({ timeout: 15000 });
   if (await results.count()) throw new Error("picking a task left the results open");
-  await page.keyboard.press("Escape");
+  await openChat();
+  await page.keyboard.press("ControlOrMeta+f");
   await search.fill("hel bot");
   const hello = results.getByRole("option").filter({ hasText: "hello from bot" }).first();
   await hello.waitFor({ timeout: 15000 });
@@ -344,8 +345,10 @@ try {
   await shot("search-jump");
   await page.keyboard.press("ControlOrMeta+f");
   if (!(await search.evaluate((el) => el === document.activeElement))) throw new Error("the search shortcut did not focus the open search field");
-  await views.getByRole("button", { name: /^Specs/ }).click();
-  await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
+  await search.press("Escape");
+  await rail.getByRole("button", { name: "Board", exact: true }).click();
+  await openChat();
+  await page.keyboard.press("ControlOrMeta+f");
   await row("hello from bot").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(300);
   if (await page.evaluate(() => CSS.highlights.has("search-hit"))) throw new Error("coming back to the room replayed the old search jump");
@@ -365,7 +368,7 @@ try {
   step(at);
 
   at = "an answer sent from the composer reaches the agent";
-  await writeBlock(page, "@bot got it, thanks");
+  await write("@bot got it, thanks");
   let heard = false;
   for (let i = 0; i < 50 && !heard; i++) {
     heard = (await said("bot")).some((m) => m.from === me && m.body === "@bot got it, thanks");
@@ -375,17 +378,12 @@ try {
   await shot("answered");
   step(at);
 
-  at = "the v2 Board: every button works, an answer lands under Decided, and a decision opens its message";
-  const v2 = await context.newPage();
-  await pageErrors(v2, (e) => errors.push(`${at}: ${e}`));
-  await v2.goto(`${BASE}?v2=1`);
-  const rail = v2.getByRole("complementary", { name: "Threads and agents" });
-  const main = v2.locator(".v2-main");
+  at = "the Board: every button works, an answer lands under Decided, and a decision opens its message";
   const openBoard = async () => {
     await rail.getByRole("button", { name: "Board", exact: true }).click({ timeout: 30000 });
     await main.getByRole("heading", { name: "Board", exact: true }).waitFor({ timeout: 15000 });
   };
-  const section = (name: string) => main.locator("section.v2-specs-group").filter({ has: v2.getByRole("heading", { name: new RegExp(`^${name}`) }) });
+  const section = (name: string) => main.locator("section.v2-specs-group").filter({ has: page.getByRole("heading", { name: new RegExp(`^${name}`) }) });
   const line = (name: string, text: string) => section(name).locator("li").filter({ hasText: text });
   const newSpec = async (words: string, title: string): Promise<string> => {
     await openBoard();
@@ -416,7 +414,7 @@ try {
   if (saving === undefined) throw new Error("kiwi task add printed no task id for the exported list");
   await kiwi(["-c", "smoke", "--as", "bot", "ask-human", "Save it as CSV or JSON?", "--holds", `T${saving}`, "--option", "CSV", "--option", "JSON"]);
   await line("Needs you", "Save it as CSV or JSON?").getByRole("button").click();
-  await v2.getByRole("button", { name: "CSV" }).first().click({ timeout: 15000 });
+  await page.getByRole("button", { name: "CSV" }).first().click({ timeout: 15000 });
   await openBoard();
   const decision = line("Decided", "Save it as CSV or JSON?");
   await decision.filter({ hasText: "CSV" }).waitFor({ timeout: 15000 });
@@ -430,7 +428,7 @@ try {
   if (rows !== 3) throw new Error(`Decided shows ${rows} rows before Show more, not 3`);
   await decided.getByRole("button", { name: /^Show \d+ more$/ }).click();
   await line("Decided", "Approved: Smoke").waitFor({ timeout: 5000 });
-  if (process.env.SMOKE_SHOTS) await v2.screenshot({ path: join(process.env.SMOKE_SHOTS, "board.png") });
+  if (process.env.SMOKE_SHOTS) await page.screenshot({ path: join(process.env.SMOKE_SHOTS, "board.png") });
   await decided.getByRole("button", { name: "Show fewer" }).click();
   if ((await decided.locator("li").count()) !== 3) throw new Error("Show fewer left the whole list open");
   await decision.getByRole("button").click();
@@ -441,7 +439,7 @@ try {
   await openBoard();
   await line("Open", "Smoke").getByRole("button").click();
   await main.getByText("the smoke passes").first().waitFor({ timeout: 15000 });
-  await v2.close();
+  await openChat();
   step(at);
 
   at = "an agent proposes a compact, the owner approves it, and the history folds";
@@ -469,10 +467,10 @@ try {
   step(at);
 
   at = "after an agent leaves, an earlier message that mentions it still shows the mention as a link";
-  await writeBlock(page, "@bot thanks for the help");
+  await write("@bot thanks for the help");
   const mention = page.locator(".msg-text", { hasText: "thanks for the help" }).locator('a[href="kiwi-mention:bot"]');
   await mention.first().waitFor({ timeout: 15000 });
-  const botRow = page.locator(".side .side-name", { hasText: /^bot$/ });
+  const botRow = rail.locator(".v2-agent-open", { hasText: "bot" });
   await botRow.first().waitFor({ timeout: 15000 });
   await kiwi(["-c", "smoke", "--as", "bot", "leave"]);
   await botRow.first().waitFor({ state: "detached", timeout: 30000 });
@@ -482,20 +480,39 @@ try {
   }
   step(at);
 
-  at = "the owner renames a room and gives the channel an image";
-  await page.getByRole("button", { name: /: channel menu$/ }).click();
-  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
-  const details = page.getByRole("dialog", { name: "Channel settings" });
-  await details.getByRole("button", { name: "Rooms", exact: true }).click();
-  await details.getByRole("button", { name: "Rename" }).first().click();
-  const roomName = details.getByRole("textbox", { name: /^Name of #/ });
+  at = "another mode repaints the open window at once";
+  const paint = () =>
+    page.evaluate(() =>
+      [".v2-side", ".v2-main", ".v2-rail"].map((part) => {
+        const column = document.querySelector(part);
+        if (!column) throw new Error(`no ${part} in the window`);
+        return getComputedStyle(column).color;
+      }),
+    );
+  await page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: "Settings", exact: true }).click();
+  const appSettings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await appSettings.getByRole("button", { name: "Appearance", exact: true }).click();
+  await appSettings.getByRole("button", { name: "Light", exact: true }).click();
+  await page.waitForTimeout(500);
+  const light = await paint();
+  await appSettings.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.waitForTimeout(500);
+  const dark = await paint();
+  if (dark.some((color, i) => color === light[i])) throw new Error(`light paints ${light.join(" | ")}, dark paints ${dark.join(" | ")}`);
+  await page.keyboard.press("Escape");
+  await appSettings.waitFor({ state: "detached", timeout: 15000 });
+  step(at);
+
+  at = "the owner renames a room";
+  await openSettings("Rooms");
+  await settings
+    .getByRole("button", { name: /^Rename #/ })
+    .first()
+    .click();
+  const roomName = settings.getByRole("textbox", { name: /^Name of #/ });
   await roomName.fill("lobby");
   await roomName.press("Enter");
-  await page.getByText("lobby", { exact: true }).first().waitFor({ timeout: 15000 });
-  const png = join(data, "icon.png");
-  writeFileSync(png, Buffer.from(ICON_PNG, "base64"));
-  await details.locator('input[type="file"]').first().setInputFiles(png);
-  await page.locator(".rail img").first().waitFor({ timeout: 15000 });
+  await settings.getByRole("button", { name: "Open #lobby" }).waitFor({ timeout: 15000 });
   await shot("channel-settings");
   step(at);
 } catch (e) {

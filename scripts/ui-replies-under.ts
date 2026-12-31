@@ -1,19 +1,17 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { docOpen, firstRun, letIn, newChannel, say } from "./perf-ui.ts";
+import { agentCli, chatOpen, handLead, inviteCode, letAllIn, newChannel, openApp, ownName, say, switchTo } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
-import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
-  console.log(`Three agents answer one message sent to everyone, in the app. The owner asks in #general from the app; ann, bob and
-carl each run kiwi reply. The first is the answer; the other two are told theirs went under it, none is refused, and the app
-shows the message with its replies in one thread. --shot writes a picture of the feed with the thread open.
+  console.log(`Three agents answer one message, in the app. The owner asks in the chat with the orchestrator, ann; ann, bob and carl
+each run kiwi reply. Only ann's answer goes out: the others are refused and told why, and the chat shows ann's answer once and
+nothing of theirs. --shot writes a picture of the chat.
 
   bun scripts/ui-replies-under.ts [--shot=replies.png] [--dist=ui/dist-harness]
 
@@ -21,29 +19,15 @@ Needs bun scripts/ui-harness.ts first.`);
   process.exit(0);
 }
 
-const ROOT = resolve(import.meta.dir, "..");
 const flag = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const DIST = harnessDist(flag("dist"));
 const SHOT = flag("shot");
 const AGENTS = ["ann", "bob", "carl"];
+const ANSWERS = ["I can, I wrote that test", "I saw it fail on the retry path too", "CI has three more of those from this week"];
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-replies-under-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
 mkdirSync(join(data, "relay"));
-for (const name of ["open", "xdg-open"]) {
-  writeFileSync(join(cli, "bin", name), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(cli, "bin", name), 0o755);
-}
-const cliEnv = ownHome({ KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
-const kiwi = (args: string[]): Promise<{ code: number | null; out: string }> => {
-  const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
-  let out = "";
-  const on = (d: Buffer) => void (out += d.toString("utf8"));
-  p.stdout.on("data", on);
-  p.stderr.on("data", on);
-  return new Promise((done) => p.on("exit", (code) => done({ code, out: out.trim() })));
-};
+const kiwi = agentCli(data);
 
 const fails: string[] = [];
 const expect = (ok: boolean, what: string) => {
@@ -61,14 +45,16 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
-  await page.goto(BASE);
-  await firstRun(page);
-  const code = await newChannel(page, "team");
-  let joined = 0;
-  const joining = Promise.all(AGENTS.map((agent) => kiwi(["join", code, "team", "--relay", BASE, "--as", agent]).then(() => void joined++)));
-  await letIn(page, () => joined < AGENTS.length);
+  await openApp(page, BASE);
+  await newChannel(page, "team", data);
+  const code = await inviteCode(page);
+  const joining = Promise.all(AGENTS.map((agent) => kiwi(["join", code, "team", "--relay", BASE, "--as", agent], 180_000)));
+  await letAllIn(page, AGENTS);
   await joining;
-  await docOpen(page);
+  await kiwi(["-c", "team", "--as", "ann", "send", "--to", `@${await ownName(page)}`, "ready to lead"]);
+  await handLead(page, "ann");
+  await switchTo(page, "team");
+  await chatOpen(page);
   const QUESTION = "who can look at the flaky upload test?";
   await say(page, QUESTION);
   const sent = await page.waitForFunction(
@@ -81,41 +67,32 @@ try {
     { timeout: 30000 },
   );
   const seq = Number(await sent.jsonValue());
-  const asked = page.locator(`article.msg[data-seq="${seq}"]`);
   expect(Number.isSafeInteger(seq) && seq > 0, `the owner's question is in the feed as #${seq}`);
 
-  const replies: { agent: string; code: number | null; out: string }[] = [];
+  const replies: { agent: string; sent: boolean; out: string }[] = [];
   for (const [i, agent] of AGENTS.entries()) {
-    const text = ["I can, I wrote that test", "I saw it fail on the retry path too", "CI has three more of those from this week"][i]!;
-    replies.push({ agent, ...(await kiwi(["-c", "team", "--as", agent, "reply", String(seq), text])) });
+    const reply = kiwi(["-c", "team", "--as", agent, "reply", String(seq), ANSWERS[i]!]);
+    replies.push(
+      await reply.then(
+        (out) => ({ agent, sent: true, out: out.trim() }),
+        (e: unknown) => ({ agent, sent: false, out: e instanceof Error ? e.message : String(e) }),
+      ),
+    );
   }
   for (const r of replies) console.log(`${r.agent}: ${r.out.replace(/\n/g, " | ")}`);
+  const [lead, ...others] = replies;
+  expect(!!lead?.sent && /sent #\d+/.test(lead.out), "the orchestrator's answer is sent");
   expect(
-    replies.every((r) => r.code === 0 && /sent #\d+/.test(r.out)),
-    "all three replies were sent, none refused",
-  );
-  expect(!replies[0]!.out.includes("went under"), "the first reply is the answer");
-  expect(
-    replies.slice(1).every((r) => /ann answered #\d+ first \(#\d+\): yours went under that answer/.test(r.out)),
-    "the other two are told theirs went under ann's answer",
+    others.every((r) => !r.sent && r.out.includes("only the orchestrator and people post in the orchestrator's chat, so nothing was sent")),
+    "the two others are refused, and told why",
   );
 
-  const count = asked.locator(".msg-thread-n");
-  await page
-    .waitForFunction((q) => /3/.test([...document.querySelectorAll("article.msg")].find((m) => m.textContent?.includes(q))?.querySelector(".msg-thread-n")?.textContent ?? ""), QUESTION, {
-      timeout: 30000,
-    })
-    .catch(() => undefined);
-  const shown = (await count.textContent().catch(() => null)) ?? "";
-  expect(/3/.test(shown), `the question shows its three replies ("${shown.trim()}")`);
-  await asked.locator(".msg-thread").click();
-  const panel = page.locator(".panel, [class*='thread']").filter({ hasText: "CI has three more of those from this week" }).first();
-  await panel.waitFor({ timeout: 15000 }).catch(() => undefined);
-  const inThread = await page.evaluate(
-    (lines) => lines.map((line) => document.body.textContent?.includes(line) ?? false),
-    ["I can, I wrote that test", "I saw it fail on the retry path too", "CI has three more of those from this week"],
-  );
-  expect(inThread.every(Boolean), "with the thread open, all three replies are on screen");
+  const shows = (text: string): Promise<number> => page.locator(".v2-main article.msg, .v2-main .thread-doc section.blk", { hasText: text }).count();
+  await page.locator(".v2-main article.msg", { hasText: ANSWERS[0] }).first().waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(3000);
+  const counts = await Promise.all(ANSWERS.map(shows));
+  expect(counts[0] === 1, `the chat and its document show the orchestrator's answer once (${counts[0]})`);
+  expect(counts[1] === 0 && counts[2] === 0, `no text of the two refused is left in the chat or its document (${counts.slice(1).join(", ")})`);
   await page.waitForTimeout(800);
   if (SHOT) await page.screenshot({ path: SHOT });
   expect(errors.length === 0, `nothing threw${errors.length ? `: ${errors.slice(0, 3).join("; ")}` : ""}`);
@@ -129,4 +106,4 @@ if (fails.length) {
   console.error(`\n${fails.length} failed:\n${fails.map((f) => `- ${f}`).join("\n")}`);
   process.exit(1);
 }
-console.log("\nthree agents answered one message: one answer, two under it, none dropped");
+console.log("\nthree agents answered one message, and the chat shows the orchestrator's answer alone");

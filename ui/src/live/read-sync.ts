@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
+import { isSent, markSeenIn, noteSent, seenIn } from "@kiwi/app/threads.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 
 const WRITE_EVERY_MS = 45_000
@@ -14,7 +14,7 @@ export function useMarksSync(ch: ChannelLink, roomId: string, caughtUp: boolean)
   }, [caughtUp])
   useEffect(() => {
     let live = true
-    let wrote = JSON.stringify(seenIn(roomId))
+    let sending: Readonly<Record<string, number>> | null = null
     const take = (marks: Readonly<Record<string, number>> | null) => {
       if (live && marks) markSeenIn(roomId, { ...marks })
     }
@@ -28,17 +28,17 @@ export function useMarksSync(ch: ChannelLink, roomId: string, caughtUp: boolean)
     }
     const push = () => {
       const now = seenIn(roomId)
-      const text = JSON.stringify(now)
-      if (text === wrote) return
-      wrote = text
+      if (now === sending || isSent(roomId, now)) return
+      sending = now
       ch.syncMarks(now, { make: whole.current })
         .then((marks) => {
-          if (!marks) wrote = ""
+          if (sending === now) sending = null
+          if (live && marks) noteSent(roomId, now)
           take(marks)
         })
         .catch(() => {
           // A write that fails is tried again at the next blur or interval, with whatever has moved since.
-          wrote = ""
+          if (sending === now) sending = null
         })
     }
     const hidden = () => {

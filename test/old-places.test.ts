@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { baseFromWire, toWire } from "@kiwi/core/base-wire.ts";
 import { FOLD_RULES, olderRules, type Message } from "@kiwi/core/protocol.ts";
 import { publicBase } from "@kiwi/core/public-base.ts";
-import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
-import { placeKey, unpackPlaces } from "@kiwi/core/state/places.ts";
+import { fold, openDirect, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
+import { filedIn, packPlaces, placeKey, unpackPlaces } from "@kiwi/core/state/places.ts";
+import { whereabouts } from "@kiwi/core/state/where-is.ts";
 import saved from "../rust/kiwi-core/vectors/old_places.json";
 
 interface Landing {
@@ -77,6 +78,36 @@ describe("an answer to an old message lands where its message is (#3553)", () =>
       const { state } = on(next);
       const after = lands.filter((l) => l.seq > cut);
       expect(after.map((l) => landing(state, l.seq))).toEqual(after.map((l) => landing(direct, l.seq)));
+    }
+  });
+
+  test("answering an old direct message to a person says who can read it, and only there", () => {
+    const people: Roster = roster.map((r) => (r.name === "rev" ? { ...r, kind: "human" } : r));
+    const read = (who: Roster, from: FoldBase | null, after: number) => {
+      const kept: { base?: FoldBase } = {};
+      const part = messages.filter((m) => m.seq > after);
+      return { state: fold(part, who, now, null, null, from, (b) => void (kept.base = b)), base: kept.base! };
+    };
+    const first = on(null, 6000).base;
+    const { state, base } = read(people, on(first, LATER).base, LATER);
+    const sayIn = (state: ChannelState, re: number, saved: unknown) => {
+      const filed = filedIn(state, saved);
+      const walk = whereabouts(filed, re);
+      let step = walk.next();
+      while (!step.done) step = walk.next(null);
+      return step.value && openDirect(filed, "dev", { parent: { ...step.value, re: [re] } });
+    };
+    const says = (re: number, saved: unknown) => sayIn(state, re, saved);
+    expect(state.placeOf.has(207)).toBe(false);
+    expect(says(207, base.olderPlaces)).toBe("Everyone in the channel can read this.");
+    expect(says(12012, base.olderPlaces)).toBe("Everyone in the channel can read this.");
+    for (const other of [1, 200, 205, 208, 999]) expect(says(other, base.olderPlaces)).toBeNull();
+    expect(says(207, undefined)).toBeNull();
+    const agents = read(roster, first, 6000);
+    expect(sayIn(agents.state, 207, agents.base.olderPlaces)).toBeNull();
+    for (const room of [null, "design"]) {
+      const elsewhere = packPlaces(new Map([[207, { place: { kind: "dm", with: ["dev", "rev"] }, room }]]));
+      expect(says(207, elsewhere)).toBeNull();
     }
   });
 
