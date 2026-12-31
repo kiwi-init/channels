@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
+import { composer, newChat, say } from "./drive-app.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help") || !process.argv.some((a) => a.startsWith("--old="))) {
   console.log(`An older release's data opened by this build. --old is a checkout of the older release with its own harness build
-(bun scripts/ui-harness.ts there) and its own scripts/perf-ui.ts, which drives its first run. In one browser profile on one local
+(bun scripts/ui-harness.ts there) and the script that drives its first run: scripts/perf-ui.ts for a release that opens in the
+classic look, scripts/drive-app.ts for one that opens in this one. In one browser profile on one local
 relay: the old build signs in, makes a channel, sends --lines lines (60), leaves a draft in the composer and, with the relay down,
 a message that fails. Then the relay comes back on the same address serving this build, and the same profile opens it: still
 signed in, the channel's messages there from the cache, none missing, and the draft and the failed message still there when
@@ -28,14 +30,42 @@ const NEW_DIST = process.argv.includes("--control") ? OLD_DIST : harnessDist(fla
 const LINES = Number(flag("lines") ?? 60);
 if (!existsSync(join(OLD_DIST, "index.html"))) throw new Error(`no harness build in ${OLD_DIST}: run bun scripts/ui-harness.ts in ${OLD}`);
 
-interface Driver {
+interface Look {
+  address: string;
+  main: string;
+  composer(page: Page): ReturnType<Page["locator"]>;
+}
+interface Old extends Look {
+  start(page: Page, title: string, folder: string): Promise<void>;
+  say(page: Page, text: string): Promise<void>;
+}
+interface ClassicDriver {
   firstRun(page: Page, name: string): Promise<void>;
   newChannel(page: Page, title: string): Promise<string>;
   say(page: Page, text: string): Promise<void>;
   docOpen(page: Page): Promise<void>;
   composer(page: Page): ReturnType<Page["locator"]>;
 }
-const old = (await import(join(OLD, "scripts/perf-ui.ts"))) as Driver;
+const NOW: Look = { address: "?v2=1", main: ".v2-main", composer };
+
+async function classicLook(): Promise<Old> {
+  const driver = (await import(join(OLD, "scripts/perf-ui.ts"))) as ClassicDriver;
+  return {
+    address: "",
+    main: ".main",
+    composer: driver.composer,
+    say: driver.say,
+    start: async (page, title) => {
+      await driver.firstRun(page, "jow");
+      await driver.newChannel(page, title);
+      await driver.docOpen(page);
+    },
+  };
+}
+
+const old: Old = existsSync(join(OLD, "scripts/perf-ui.ts")) ? await classicLook() : { ...NOW, say, start: async (page, title, folder) => void (await newChat(page, title, folder)) };
+const CONTROL = process.argv.includes("--control");
+const then: Look = CONTROL ? old : NOW;
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-upgrade-"));
 mkdirSync(join(data, "relay"));
@@ -56,10 +86,11 @@ const open = async (): Promise<{ context: BrowserContext; page: Page }> => {
   await pageErrors(page, (e) => errors.push(e));
   return { context, page };
 };
-const rows = (page: Page): Promise<number> => page.evaluate(() => new Set([...document.querySelectorAll<HTMLElement>(".main .feed-list > [data-seq]")].map((r) => r.dataset.seq)).size);
-const shows = (page: Page, text: string, timeout = 30000): Promise<boolean> =>
+const rows = (page: Page, { main }: Look): Promise<number> =>
+  page.evaluate((feed) => new Set([...document.querySelectorAll<HTMLElement>(`${feed} .feed-list > [data-seq]`)].map((r) => r.dataset.seq)).size, main);
+const shows = (page: Page, { main }: Look, text: string, timeout = 30000): Promise<boolean> =>
   page
-    .waitForFunction((want) => document.querySelector(".main .feed-list")?.textContent?.includes(want), text, { timeout })
+    .waitForFunction(([feed, want]) => document.querySelector(`${feed} .feed-list`)?.textContent?.includes(want), [main, text] as const, { timeout })
     .then(
       () => true,
       () => false,
@@ -70,6 +101,21 @@ const kept = (page: Page): Promise<string> =>
       .map((k) => `${k}=${(localStorage.getItem(k) ?? "").length}`)
       .join(" "),
   );
+const keepsText = (page: Page, text: string): Promise<boolean> =>
+  page.evaluate(async (wanted) => {
+    if (Object.keys(localStorage).some((k) => localStorage.getItem(k)?.includes(wanted))) return true;
+    const done = <T>(req: IDBRequest<T>) =>
+      new Promise<T>((ok, fail) => {
+        req.onsuccess = () => ok(req.result);
+        req.onerror = () => fail(req.error);
+      });
+    if (!(await indexedDB.databases()).some((d) => d.name === "kiwi-drafts")) return false;
+    const db = await done(indexedDB.open("kiwi-drafts"));
+    const stores = [...db.objectStoreNames];
+    const values = stores.length ? await Promise.all(stores.map((name) => done(db.transaction(name).objectStore(name).getAll()))) : [];
+    db.close();
+    return JSON.stringify(values).includes(wanted);
+  }, text);
 const marks = (page: Page): Promise<Record<string, number>> =>
   page.evaluate(() =>
     Object.fromEntries(
@@ -85,14 +131,12 @@ const port = relay.port;
 const BASE = `http://127.0.0.1:${port}/`;
 try {
   let { context, page } = await open();
-  await page.goto(BASE);
-  await old.firstRun(page, "jow");
-  await old.newChannel(page, "kept");
-  await old.docOpen(page);
+  await page.goto(`${BASE}${old.address}`);
+  await old.start(page, "kept", data);
   for (let n = 1; n <= LINES; n++) await old.say(page, `line ${n} of ${LINES}: written by the old release`);
-  expect(await shows(page, last, 120000), `the old release sent ${LINES} lines`);
+  expect(await shows(page, old, last, 120000), `the old release sent ${LINES} lines`);
   await page.waitForTimeout(8000);
-  const before = await rows(page);
+  const before = await rows(page, old);
   relay.relay.kill();
   await page.waitForTimeout(1500);
   await old.say(page, FAILED);
@@ -107,33 +151,31 @@ try {
   expect(failed, "with the relay down, the old release marks a message as not sent");
   await old.composer(page).fill(DRAFT);
   await page.waitForTimeout(2500);
-  const left = await kept(page);
-  console.log(`local storage as the old release leaves it: ${left}`);
-  const keepsDrafts = left.includes("kiwi:drafts=");
-  const keepsUnsent = left.includes("kiwi:unsent=");
-  const control = process.argv.includes("--control");
+  console.log(`local storage as the old release leaves it: ${await kept(page)}`);
+  const keepsDrafts = await keepsText(page, DRAFT);
+  const keepsUnsent = await keepsText(page, FAILED);
   const skipped = (what: string, why: string) => console.log(`n/a  ${what}: ${why}`);
   await context.close();
 
   relay = await startLocalRelay(join(data, "relay"), NEW_DIST, { rateLimits: false, port });
   ({ context, page } = await open());
-  await page.goto(BASE);
-  const back = await shows(page, last, 30000);
+  await page.goto(`${BASE}${then.address}`);
+  const back = await shows(page, then, last, 30000);
   expect(back, "this build opens the old release's channel with its last line there");
   console.log(`local storage as this build finds it: ${await kept(page)}`);
   const first = await marks(page);
   console.log(`marks on the first open: ${JSON.stringify(first)}`);
   expect((await page.locator("dialog.onb, .onb").count()) === 0, "still signed in: no onboarding, no sign-in screen");
-  if (control) skipped("the cache marks", "the old release's own build is not asked for this build's marks");
+  if (CONTROL) skipped("the cache marks", "the old release's own build is not asked for this build's marks");
   else expect(first["cache-open"] !== undefined && first["first-message"] !== undefined, "the old cache opened and painted (no blank first open)");
   await page.waitForTimeout(6000);
-  const after = await rows(page);
+  const after = await rows(page, then);
   expect(after >= before, `no message is missing (${before} rows before, ${after} now)`);
-  if (keepsUnsent) expect(await shows(page, FAILED, 5000), "the message that failed is still there: marked not sent, or sent by itself now the relay is back");
+  if (keepsUnsent) expect(await shows(page, then, FAILED, 5000), "the message that failed is still there: marked not sent, or sent by itself now the relay is back");
   else skipped("the message that failed", "the old release kept no unsent messages across a restart");
   if (keepsDrafts)
     expect(
-      (await old
+      (await then
         .composer(page)
         .inputValue()
         .catch(() => "")) === DRAFT,
@@ -142,11 +184,11 @@ try {
   else skipped("the draft", "the old release kept no drafts across a restart");
 
   await page.reload();
-  expect(await shows(page, last, 30000), "a second open, from the cache rows this build rewrote, shows the same");
+  expect(await shows(page, then, last, 30000), "a second open, from the cache rows this build rewrote, shows the same");
   const second = await marks(page);
   console.log(`marks on the second open: ${JSON.stringify(second)}`);
   await page.waitForTimeout(4000);
-  expect((await rows(page)) >= before, "and still no message missing");
+  expect((await rows(page, then)) >= before, "and still no message missing");
   expect(errors.length === 0, `nothing threw${errors.length ? `: ${errors.slice(0, 3).join("; ")}` : ""}`);
   await context.close();
 } finally {

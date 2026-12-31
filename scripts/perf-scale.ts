@@ -26,7 +26,7 @@ import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`A busy channel, measured: PERF_AGENTS agents (10), PERF_TASKS tasks (100), PERF_MESSAGES messages (2000), then PERF_SOAK_MIN minutes (20) of agents posting.
-Reports cold load, the reload to the first screen, each view's switch at 1x and 4x CPU, key delay while agents post, and heap, DOM nodes and listeners over time.
+Reports how often the open channel is built again for each message in the soak, cold load, the reload to the first screen, each view's switch at 1x and 4x CPU, key delay while agents post, and heap, DOM nodes and listeners over time.
 PERF_TASKS_FIRST=1 makes the tasks before the messages, so a reload has to keep them from beyond the newest 2000.
 PERF_SOAK_POST=0 keeps the soak's sampling and views but has no agent post: an idle control.
 PERF_ALLOC=1 makes the soak's 8 KiB sampling heap profile keep collected objects too, so it estimates allocation per message sent.
@@ -98,6 +98,39 @@ const WATCH = () => {
       if (!t.name.startsWith("key") || written(t.target)) w.__events.push({ name: t.name, duration: t.duration, delay: t.processingStart - t.startTime });
     }),
   ).observe({ type: "event", durationThreshold: 16, buffered: true } as PerformanceObserverInit);
+};
+
+const COUNT_BUILDS = () => {
+  interface Fiber {
+    memoizedProps: Record<string, unknown> | null;
+    memoizedState: unknown;
+    child: Fiber | null;
+    sibling: Fiber | null;
+  }
+  const w = window as unknown as { __builds?: number; __REACT_DEVTOOLS_GLOBAL_HOOK__: object };
+  let last: unknown = null;
+  const openChannel = (fiber: Fiber | null): Fiber | null => {
+    for (let f = fiber; f; f = f.sibling) {
+      if (f.memoizedState && f.memoizedProps && "member" in f.memoizedProps && "view" in f.memoizedProps) return f;
+      const within = openChannel(f.child);
+      if (within) return within;
+    }
+    return null;
+  };
+  w.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true,
+    renderers: new Map(),
+    inject: () => 1,
+    onCommitFiberUnmount: () => {},
+    onPostCommitFiberRoot: () => {},
+    onCommitFiberRoot: (_: number, root: { current: Fiber }) => {
+      if (w.__builds === undefined) return;
+      const state = openChannel(root.current)?.memoizedState;
+      if (!state || state === last) return;
+      last = state;
+      w.__builds++;
+    },
+  };
 };
 
 async function sample(cdp: CDPSession): Promise<{ heapMB: number; nodes: number; listeners: number; documents: number; attached: number; rows: number }> {
@@ -179,6 +212,7 @@ const ROUND = ["Spec", "Work", "Conversation", "Board"] as const satisfies reado
 const eachPlace = <T>(of: (v: PlaceName) => T): Record<PlaceName, T> => ({ Conversation: of("Conversation"), Board: of("Board"), Spec: of("Spec"), Work: of("Work") });
 const VIEWS = eachPlace((v) => PLACES[v].button);
 const ANY = { text: "", times: 1 };
+const LAST = "the last line of the soak";
 const tab = (page: Page, place: PlaceName, marker: Marker) => openTimed(page, PLACES[place], marker);
 
 async function work(cdp: CDPSession): Promise<Record<string, number>> {
@@ -252,6 +286,7 @@ const agents = Array.from({ length: AGENTS }, (_, i) => `agent${i}`);
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(WATCH);
+  await context.addInitScript(COUNT_BUILDS);
   await watchScreen(context);
   await installLoad(context, LOAD, VIEWS);
   await context.addInitScript((marker: string) => {
@@ -541,6 +576,7 @@ try {
   await cdp.send("HeapProfiler.collectGarbage");
   const clonesAtStart = ALLOC ? await page.evaluate(() => ({ ...(window as unknown as { __clones: { calls: number; measured: number; chars: number } }).__clones })) : null;
   await cdp.send("HeapProfiler.startSampling", { samplingInterval: 8192, ...(ALLOC ? { includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true } : {}) });
+  await page.evaluate(() => void ((window as unknown as { __builds: number }).__builds = 0));
   const soakEnd = Date.now() + SOAK_MIN * 60000;
   let soakSent = 0;
   const posting = Promise.all(
@@ -569,6 +605,20 @@ try {
     if (minute === 1 || minute % 5 === 0 || Date.now() >= soakEnd) log(`census at soak minute ${minute}`, JSON.stringify(await census(page)));
   }
   await posting;
+  if (soakSent) {
+    await as(LEAD, ["send", LAST]);
+    soakSent++;
+    await page
+      .locator(PLACES.Conversation.shows)
+      .filter({ hasText: LAST })
+      .first()
+      .waitFor({ timeout: 30000 })
+      .catch((cause: unknown) => {
+        throw new Error(`the page never showed "${LAST}", so what it did in the soak counts for nothing`, { cause });
+      });
+  }
+  const built = await page.evaluate(() => (window as unknown as { __builds: number }).__builds);
+  if (soakSent && !built) throw new Error("the open channel was never built again in the soak: the counter found no component with a member and a view");
   await cdp.send("HeapProfiler.collectGarbage");
   const { profile: sampled } = (await cdp.send("HeapProfiler.getSamplingProfile")) as unknown as { profile: { head: HeapSite } };
   await cdp.send("HeapProfiler.stopSampling");
@@ -596,6 +646,7 @@ try {
   const last = soakHeap.at(-1);
   report.soak = {
     messagesSent: soakSent,
+    channelBuildsPerMessage: soakSent ? built / soakSent : null,
     longTasks: soak.longTasks,
     longMs: soak.longMs,
     worstMs: soak.worstMs,

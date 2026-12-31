@@ -1323,6 +1323,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             return { ...m, text: wrote(""), images: undefined, canChange: undefined, edited: undefined, deleted: true as const }
           }),
         })),
+      answersIn: async () => true,
       answerPermission: (code, id, allow) =>
         edit(code, (c) => ({
           ...c,
@@ -1553,22 +1554,24 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         edit(code, (c, seq) => ({ ...c, specs: c.specs?.map((sp) => (sp.ask === ask ? { ...sp, text: wrote(applyMarks(wordsRaw(sp.text), marks)), v: seq } : sp)) }))
         return { kind: "landed" }
       },
-      approveSpec: (code, ask, v) =>
+      approveSpec: async (code, { ask }) => {
         edit(code, (c) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask && a.why !== "result")),
           specs: c.specs?.map((sp) =>
-            sp.ask === ask && sp.v === v
+            sp.ask === ask
               ? {
                   ...sp,
-                  approved: { by: c.you, at: Date.now(), v, text: sp.text },
+                  approved: { by: c.you, at: Date.now(), v: sp.v, text: sp.text },
                   changed: undefined,
                   stage: sp.stage === "draft" ? ("queued" as const) : sp.stage,
                   queue: sp.tasks.length ? undefined : 1 + (c.specs ?? []).filter((x) => x.stage === "queued").length,
                 }
               : sp
           ),
-        })),
+        }))
+        return { kind: "landed" }
+      },
       deleteSpec: (code, { ask }) =>
         edit(code, (c) => {
           const under = new Set(c.specs?.find((sp) => sp.ask === ask)?.tasks ?? [])

@@ -8,9 +8,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts"
+import { messageSentTo } from "@kiwi/core/state/rooms.ts"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
+import { onTakeOut } from "~/chat/doc/give-back"
+import { composerKey, drafts, replyBack, takeReturned } from "~/chat/drafts"
 import { Unsent } from "~/chat/unsent-line"
 import { OpenMember } from "~/live/channel"
 import { HomeMembers } from "~/live/home"
@@ -37,6 +41,7 @@ const own = { id: "d1", name: "d1", createdBy: "jow", at: 0, dm: true, members: 
 const roomed = { ...plain, rooms: new Map([...plain.rooms, ["d1", own]]) } as unknown as ChannelState
 
 interface Start {
+  messages?: Wire[]
   state?: ChannelState
   roster?: Roster
   settled?: boolean
@@ -45,14 +50,15 @@ interface Start {
 }
 
 let sent: SendOptions[] = []
+let bodies: string[] = []
 
-function handleOf({ state = plain, roster = everyone, settled = true, makeDm = () => Promise.reject(new Error("offline")), send = async () => 9 }: Start): channels.ChannelHandle {
+function handleOf({ messages = [], state = plain, roster = everyone, settled = true, makeDm = () => Promise.reject(new Error("offline")), send = async () => 9 }: Start): channels.ChannelHandle {
   const none = async () => {}
   return {
     ch: { syncMarks: () => new Promise(() => {}), makeDm },
     connection: "reconnecting",
     gone: null,
-    messages: [],
+    messages,
     reach: [],
     roster,
     rosterIn: settled,
@@ -62,8 +68,9 @@ function handleOf({ state = plain, roster = everyone, settled = true, makeDm = (
     answered: true,
     isOwner: false,
     requests: [],
-    send: (_: string, opts: SendOptions) => {
+    send: (body: string, opts: SendOptions) => {
       sent.push(opts)
+      bodies.push(body)
       return send(opts)
     },
     refreshRequests: none,
@@ -115,6 +122,7 @@ afterAll(() => {
 
 beforeEach(() => {
   sent = []
+  bodies = []
   void restoreUnsent(null)
   spies.push(spyOn(leadTurns, "useLeadLine").mockImplementation(() => ({ reach: null, reachNow: async () => null, turns: [] }) as unknown as ReturnType<typeof leadTurns.useLeadLine>))
   spies.push(spyOn(channels, "useChannel").mockImplementation(() => handleOf(start)))
@@ -387,4 +395,131 @@ test("a restart keeps the room of a line that waits, and who it is for", () => {
   expect(rowIn({ ...row, dmRoom: 7 })).toBeNull()
   expect(rowIn({ ...row, aim: { pk: "pk-ana" } })).toBeNull()
   expect(rowIn({ ...row, waits: "later" })).toBeNull()
+})
+
+describe("an answer in a room for two stays in that room", () => {
+  const said = (seq: number, from: string, body: string, more: Partial<Wire> = {}): Wire =>
+    ({ v: 1, id: `m${seq}`, seq, ts: seq, rts: seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body, ...more }) as Wire
+  const before = [said(1, "ana", "can **you** come?", { to: ["jow"], dm: true }), said(2, "bot", "lunch?")]
+  const made = said(3, "jow", "", { kind: "event", ev: { op: "room.create", id: "d1", name: "", members: own.members, dm: true } })
+  const ops = said(4, "jow", "", { kind: "event", ev: { op: "room.create", id: "ops1", name: "ops", members: own.members } })
+  const log = [...before, made, ops, said(5, "ana", "only for you", { room: "d1" })]
+  const at = (messages: Wire[], more: Start = {}): Start => ({ messages, state: fold(messages, everyone, 0), ...more })
+  const landed = (messages: Wire[]) => {
+    const next = said(messages.length + 1, "jow", bodies.at(-1) ?? "", { ...(sent.at(-1) as Partial<Wire>), id: "next" })
+    const state = fold([...messages, next], everyone, 0)
+    return [state.roomOf.get(next.seq), state.placeOf.get(next.seq)?.kind, messageSentTo(state, next, "bot")]
+  }
+  const QUOTED = "> `can you come?`\n\nthe plan"
+  const inside = (messages: Wire[], room = "d1") => {
+    expect(bodies).toEqual([QUOTED])
+    expect(sent).toMatchObject([{ kind: "msg", room }])
+    expect(sent[0]).not.toHaveProperty("re")
+    expect(landed(messages)).toEqual([room, "main", false])
+  }
+
+  for (const how of ["the open channel", "a channel you just left"] as const) {
+    test(`an older line it answers is quoted above it, from ${how}`, async () => {
+      await open(how, at(log))
+      expect(await post(toAna, { replyTo: 1 })).toBe(9)
+      inside(log)
+    })
+
+    test(`a line of the room keeps its link, from ${how}`, async () => {
+      await open(how, at(log))
+      expect(await post(toAna, { replyTo: 5 })).toBe(9)
+      expect(bodies).toEqual(["the plan"])
+      expect(sent).toMatchObject([{ room: "d1", re: [5] }])
+      expect(landed(log)).toEqual(["d1", "main", false])
+    })
+  }
+
+  test("after a failure, at Retry", async () => {
+    await open("the open channel", at(log, { send: () => Promise.reject(new Error("offline")) }))
+    await post(toAna, { replyTo: 1 })
+    expect(unsentIn(me)).toMatchObject([{ text: "the plan", replyTo: 1, dmRoom: "d1" }])
+    ;[sent, bodies] = [[], []]
+    await open("the open channel", at(log))
+    expect(await retry()).toBe(9)
+    inside(log)
+  })
+
+  test("a line kept over a restart", async () => {
+    const kept = rowIn(JSON.parse(JSON.stringify(line({ replyTo: 1, dmRoom: "d1", aim: { pk: "pk-ana", person: true } }))))
+    if (!kept) throw new Error("the line wasn't kept")
+    expect(await retryOf(kept, at(log))).toBe(9)
+    inside(log)
+  })
+
+  test("a line from before the room, also when the room is made for it", async () => {
+    expect(await retryOf(line({ replyTo: 1 }), at(log))).toBe(9)
+    inside(log)
+    ;[sent, bodies] = [[], []]
+    expect(await retryOf(line({ replyTo: 1 }), at(before, { makeDm: async () => "d1" }))).toBe(9)
+    inside([...before, made])
+  })
+
+  test("a line sent again from its box", async () => {
+    await open("the open channel", at(log))
+    expect(await post(toAna, { replyTo: 1, id: "send-again", box: { key: "kiwi dm:ana" } })).toBe(9)
+    inside(log)
+  })
+
+  test("a line sent again after Back to draft", async () => {
+    const box = composerKey("kiwi", toAna)
+    const taken: string[] = []
+    const off = onTakeOut((id) => void taken.push(id), "kiwi")
+    const block = { th: "dm:ana", id: "b1" }
+    await open("the open channel", at(log, { send: () => Promise.reject(new Error("offline")) }))
+    await post(toAna, { replyTo: 1, block })
+    const kept = unsentIn(me)[0]
+    if (!kept) throw new Error("the line wasn't kept")
+    ;[sent, bodies] = [[], []]
+    let going: Promise<void> | undefined
+    const actions = { discard: (_code: string, seq: number) => void (going = openedRun("kiwi")?.discard(-seq)) }
+    const pressed = createRoot(container() as unknown as HTMLElement)
+    const failed = { seq: -kept.key, from: "jow", at: 0, text: wrote(kept.text), where: toAna, failed: "offline", block: "b1" } as Message
+    const line = Unsent
+    let press: (() => void) | undefined
+    const Spy = () => {
+      const shown = line({ channel: { code: "kiwi", connection: "live", people: [], former: [] } as unknown as Channel, m: failed })
+      if (!shown) throw new Error("the failed line has no buttons")
+      const { children } = shown.props as { children: { props?: { onClick?: () => void } }[] }
+      press = children.at(-1)?.props?.onClick
+      return null
+    }
+    await act(async () =>
+      pressed.render(
+        <ActContext value={{ actions } as unknown as Act}>
+          <Spy />
+        </ActContext>
+      )
+    )
+    await act(async () => {
+      press?.()
+      await going
+    })
+    await act(async () => pressed.unmount())
+    off()
+    expect([taken, drafts.get(box), replyBack(box)]).toEqual([["b1"], "the plan", 1])
+    expect(unsentIn(me)).toEqual([])
+    const back = takeReturned(box)
+    await open("the open channel", at(log))
+    expect(await post(toAna, { replyTo: back?.replyTo, id: back?.id, box: { key: box } })).toBe(9)
+    inside(log)
+  })
+
+  test("deleted words are not quoted", async () => {
+    const gone = [...log, said(6, "ana", "", { kind: "event", ev: { op: "msg.delete", seq: 1 } })]
+    await open("the open channel", at(gone))
+    expect(await post(toAna, { replyTo: 1 })).toBe(9)
+    expect(bodies).toEqual(["the plan"])
+    expect(landed(gone)).toEqual(["d1", "main", false])
+  })
+
+  test("in a members-only room with a name, an answer to a line from elsewhere isn't sent", async () => {
+    await open("the open channel", at(log))
+    expect(await post({ kind: "room", room: "ops1" }, { replyTo: 2 })).toBeInstanceOf(Error)
+    expect(sent).toEqual([])
+  })
 })

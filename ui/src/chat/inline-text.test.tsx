@@ -84,3 +84,13 @@ describe("task ids, #refs, URLs and mentions in cards are links (#1828)", () => 
     expect(html.match(/class="inline-ref" title="Open the task">T7<\/button>/g)?.length).toBe(3)
   })
 })
+
+test("a card everyone can read says so above its answers, until it is answered", () => {
+  const line = "Everyone in the channel can read this"
+  const card = (more: Partial<QuestionAsk>) => wrap(<QuestionCard channel={channel} ask={ask({ options: [wrote("Yes"), wrote("No")], ...more })} />)
+  expect(card({})).not.toContain(line)
+  const html = card({ openToAll: true })
+  expect(html.indexOf(line)).toBeGreaterThan(-1)
+  expect(html.indexOf(line)).toBeLessThan(html.indexOf("ask-option"))
+  expect(card({ openToAll: true, answer: { text: wrote("Yes"), by: "jow", at: 1, shownIn: "card" } })).not.toContain(line)
+})

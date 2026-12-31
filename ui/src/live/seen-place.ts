@@ -3,11 +3,11 @@ import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
-import { shownHere } from "~/live/asides-from"
+import { noteShown } from "~/live/asides-from"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
-import { asideKey, asideOfKey, markSeenIn, seenAt, seenIn } from "@kiwi/app/threads.ts"
+import { asideKey, asideOfKey, markSeenIn, seenAt, seenIn, shownKey, shownMark, shownPart } from "@kiwi/app/threads.ts"
 
 export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me: string): string {
   if (where.kind === "room") return roomSeenKey(where.room)
@@ -51,28 +51,44 @@ export function marksOf(
   return notPastUnread({ ...(direct ? { [seenKeyOf(state, where, me)]: direct } : {}), [asideKey(agent)]: shown.seq }, apart.messages, state, apart.seen, apart.writer)
 }
 
-export function vouchedFor(
-  marks: Readonly<Record<string, number>>,
-  seen: Readonly<Record<string, number>>,
-  messages: readonly Wire[]
-): { told: Record<string, number>; here: { agent: string; upTo: number }[] } {
-  const general = roomSeenKey(GENERAL_ROOM)
-  const all = Object.entries(marks)
-  const gap = (messages[0]?.seq ?? 0) > Math.max(seenAt(seen, general), marks[general] ?? 0) + 1
-  if (!gap) return { told: { ...marks }, here: [] }
-  return {
-    told: Object.fromEntries(all.filter(([key]) => asideOfKey(key) === undefined)),
-    here: all.flatMap(([key, upTo]) => {
-      const agent = asideOfKey(key)
-      return agent === undefined ? [] : [{ agent, upTo }]
-    }),
-  }
+function shownNow(seen: Readonly<Record<string, number>>, agent: string, from: number, upTo: number): number {
+  const was = shownPart(seen, agent)
+  const joins = was && from <= was.upTo + 1 && was.from <= upTo + 1
+  return shownMark(joins ? { from: Math.min(was.from, from), upTo: Math.max(was.upTo, upTo) } : { from, upTo })
 }
 
-export function markRead(room: string, pk: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void {
-  const { told, here } = vouchedFor(marks, seenIn(room), messages)
-  markSeenIn(room, told)
-  for (const { agent, upTo } of here) shownHere(room, pk, agent, messages[0]?.seq ?? 0, upTo)
+function unbrokenFrom(messages: readonly Wire[]): number {
+  let from = messages.at(-1)?.seq ?? 0
+  for (const { seq } of [...messages].reverse()) {
+    if (seq < from - 1) break
+    from = seq
+  }
+  return from
+}
+
+export function vouchedFor(marks: Readonly<Record<string, number>>, seen: Readonly<Record<string, number>>, messages: readonly Wire[]): Record<string, number> {
+  const general = roomSeenKey(GENERAL_ROOM)
+  const first = unbrokenFrom(messages)
+  if (first <= Math.max(seenAt(seen, general), marks[general] ?? 0) + 1) return { ...marks }
+  return Object.fromEntries(
+    Object.entries(marks).flatMap(([key, upTo]) => {
+      const agent = asideOfKey(key)
+      if (agent === undefined) return [[key, upTo]]
+      return upTo < first ? [] : [[shownKey(agent), shownNow(seen, agent, first, upTo)]]
+    })
+  )
+}
+
+export const markRead = (room: string, marks: Readonly<Record<string, number>>, messages: readonly Wire[]): void => markSeenIn(room, vouchedFor(marks, seenIn(room), messages))
+
+export function readPlace(room: string, state: ChannelState, where: Where, me: string, upTo: number, messages: readonly Wire[], writer?: AsideOf): void {
+  const agent = writer && agentIn(state, where)
+  if (agent !== undefined)
+    noteShown(
+      room,
+      messages.flatMap((m) => (writer?.(m) === agent ? [m.seq] : []))
+    )
+  markRead(room, marksOf(state, where, me, upTo, writer && { messages, seen: seenIn(room), writer }), messages)
 }
 
 export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {

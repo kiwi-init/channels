@@ -52,7 +52,6 @@ const words = {
   "live.rare.say.what": "say what you want, in your own words",
   "live.rare.spec.empty": "a spec needs words",
   "live.rare.spec.too.long": "a spec is at most {max} characters",
-  "live.rare.spec.changed": "the spec changed while you read it: read it again, then approve",
   "live.rare.spec.text.changed": "The text of the spec changed after you read it.",
   "live.rare.spec.edit.kept": "The text changed meanwhile, and yours is back in the editor.",
   "live.rare.spec.unticked": "A box of the spec was unticked after you read it.",
@@ -67,6 +66,8 @@ const words = {
   "live.rare.accepted": "Accepted",
   "live.rare.sent.back": "Sent back: it starts again when an agent is free",
   "live.rare.dropped": "Cancelled",
+  "live.rare.members.only": "Only the members of #{room} can write there, so nothing was sent",
+  "live.rare.place.unknown": "Channels can't tell where that message is, so nothing was sent",
   "live.rare.message.not.loaded": "that message isn't loaded",
   "live.rare.step.gone": "that step is gone",
   "live.rare.terminal.only": "this one can only be answered in the terminal",
@@ -133,6 +134,9 @@ const words = {
   "live.channel.dm.old": "{name}'s app is too old for direct messages like this, it has to be updated first",
   "live.channel.dm.other": "the name {name} now belongs to someone else",
   "live.channel.dm.unclear": "more than one member here has been called {name}, so it isn't clear who this was for",
+  "live.unsent.box.in.use": "the message box must be empty first: no words, files or chosen reply, in any window",
+  "live.unsent.not.theirs": "{name} is someone else now, or gone. The words are back in the box, but can't be sent from there: copy them to where they should go.",
+  "live.unsent.files.left.out": "Some files of that message can't be read any more, so they were left out.",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

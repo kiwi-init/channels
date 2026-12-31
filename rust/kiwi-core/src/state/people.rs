@@ -269,6 +269,16 @@ pub const ON_HOLD: &str =
     "the owner put the channel on hold: agents may only answer people until it's lifted";
 pub const MAIN_LEAD_ONLY: &str = "only the orchestrator and people post in the orchestrator's chat: write in your task's thread, or a DM";
 
+pub fn main_chat_reply_refusal(asker: Option<&str>) -> String {
+    let (who, name) = match asker {
+        Some(a) => (format!("@{a}"), a),
+        None => ("the one it's for".to_owned(), "name"),
+    };
+    format!(
+        "only the coordinator and people post in the main chat, so nothing was sent: answer in the task's thread (kiwi send --to T7 \"…\") or write to {who} directly (kiwi send --to @{name} \"…\")"
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     //! Written from state/people.ts: its callers' tests all go through the fold.

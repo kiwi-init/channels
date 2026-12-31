@@ -2296,6 +2296,11 @@ button.v2-step-line:hover,
   white-space: nowrap;
 }
 
+.v2-decide-open {
+  color: var(--ink-3);
+  font: var(--t-meta) var(--ui);
+}
+
 .v2-decide-row {
   display: flex;
   flex-wrap: wrap;
@@ -3367,14 +3372,8 @@ button.v2-step-line:hover,
 }
 
 .v2 {
-  --side-ground: var(--ground);
-  --t-index: 2.75rem;
-  --code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, var(--cjk), monospace;
   --mono: var(--ui);
   font-variant-numeric: tabular-nums;
-  --ring: light-dark(rgb(20 20 19 / 0.1), rgb(250 249 245 / 0.08));
-  --ring-2: light-dark(rgb(20 20 19 / 0.2), rgb(250 249 245 / 0.16));
-  --scrim: light-dark(rgb(61 57 41 / 0.24), rgb(10 10 9 / 0.6));
 }
 
 .v2-rail-panel {
@@ -5011,6 +5010,7 @@ button.v2-step-line:hover,
 }
 
 .v2-lead {
+  anchor-name: --v2-lead;
   gap: 4px;
   min-width: 0;
 }
@@ -5134,8 +5134,12 @@ button.v2-step-line:hover,
 }
 
 .v2-lead-pop {
-  left: 0;
+  position: fixed;
+  top: calc(anchor(bottom) + 6px);
+  left: max(8px, min(anchor(left), calc(100vw - 17rem - 8px)));
   width: 17rem;
+  max-width: calc(100vw - 16px);
+  position-anchor: --v2-lead;
   gap: 10px;
   padding: 12px;
   transform-origin: top left;
@@ -7916,6 +7920,33 @@ button.v2-step-line:hover,
   }
 }
 
+.v2 .v2-side-list :focus-visible {
+  outline-offset: -2px;
+}
+
+@container v2 (max-width: 30rem) {
+  .v2-bar .v2-history,
+  .v2-bar-title.is-parent,
+  .v2-crumb-sep {
+    display: none;
+  }
+
+  .v2 .v2-crumb {
+    margin-left: 8px;
+  }
+
+  .v2-lead-go {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
+@container v2 (max-width: 25rem) {
+  :root[data-wm="floating"] :is(.v2-bar-btn.is-search, .v2-lead) {
+    display: none;
+  }
+}
+
 @media (forced-colors: active) {
   :is(.v2-switch.is-on, .v2-sched-switch.is-on, .v2 .toggle.is-on .toggle-track),
   :is(.v2-grip:hover, .v2-grip:focus-visible, .v2-grip.is-held)::before {
@@ -7923,10 +7954,32 @@ button.v2-step-line:hover,
     background: Highlight;
   }
 
-  .v2 .compose textarea:focus-visible,
-  .v2 .v2-palette-search input:focus-visible,
-  .v2 .v2-find input:focus-visible {
+  :is(.v2-popover, .v2-palette, .v2-sheet, .v2-new, .v2-pick-pop, .v2-needs-drawer, .v2-side.is-over, .v2-conn, .v2-route-undo),
+  :is(.modal, .rail-menu, .mentions, .stash-list, .gifs, .quote-pick, .updates-panel, .msg-tools, .feed-jump, .toast) {
+    outline: 1px solid CanvasText !important;
+    outline-offset: 0;
+  }
+
+  :is(.v2, .modal) :is(.composer, .btn:not(.is-quiet), .send, .v2-chip, .v2-folder-pick, .v2-new-go, .v2-lead-go, .v2-mem-new, .v2-mem-save, .v2-sched-new, .v2-spec-act, .v2-spec-rail-act),
+  .v2 :is(.v2-pulse-act, .v2-palette-act, .v2-decide-undo, .v2-set-undo-btn, .msg-leaving-undo, .held-strip-undo, .v2-spec-undo),
+  :is(.v2, .modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select):not(:where(.composer *, .v2-palette-search *)) {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .v2 :is([aria-pressed="true"], [role="radio"][aria-checked="true"], .v2-sheet-row.is-on, .v2-palette-row.is-on, .is-current:is(.v2-side-row, .v2-rail-row)) {
     outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  :focus-visible:not(dialog, [role="dialog"], [role="menu"]) {
+    outline: 3px solid Highlight !important;
+    outline-offset: 1px !important;
+  }
+
+  .v2-side-list :focus-visible {
+    outline-width: 4px !important;
+    outline-offset: -4px !important;
   }
 }
 

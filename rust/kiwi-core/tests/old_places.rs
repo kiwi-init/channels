@@ -1,8 +1,11 @@
 use kiwi_core::ChannelState;
 use kiwi_core::base_wire::{base_from_wire, to_wire};
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::fold::fold_with_base;
-use kiwi_core::state::places::place_key;
-use kiwi_core::state::types::{FoldBase, Roster};
+use kiwi_core::state::places::{
+    Answered, RoomThen, Whereabouts, open_direct, pack_places, place_key, unpack_places,
+};
+use kiwi_core::state::types::{FoldBase, Place, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::{Value, json};
 
@@ -118,5 +121,54 @@ fn a_base_the_rules_37_core_saved_still_finds_a_spec_by_its_request_and_listed_c
         for want in c.lands.iter().filter(|l| l["seq"].as_i64() > Some(cut)) {
             assert_eq!(landing(&after, want), landing(&state, want), "cut at {cut}");
         }
+    }
+}
+
+#[test]
+fn answering_an_old_direct_message_to_a_person_says_who_can_read_it_and_only_there() {
+    let notice = Some("Everyone in the channel can read this.");
+    let mut c = case();
+    let (_, first) = c.on(None, 6000);
+    let (agents, base) = c.on(Some(&first), c.last());
+    let says = |state: &ChannelState, re: i64, saved: Option<&Value>| {
+        let older = saved.map(unpack_places).unwrap_or_default();
+        let look = AskLookup::over(state, &older);
+        let parent = Answered {
+            place: look.place_at(re)?,
+            room: look.room_at(re).map(String::as_str),
+            re: &[re],
+        };
+        open_direct(state, &look, "dev", Some(parent), None)
+    };
+    assert_eq!(says(&agents, 207, base.older_places.as_ref()), None);
+
+    let mut roster = serde_json::to_value(&c.roster).unwrap();
+    for member in roster.as_array_mut().unwrap() {
+        if member["name"] == "rev" {
+            member["kind"] = json!("human");
+        }
+    }
+    c.roster = serde_json::from_value(roster).unwrap();
+    let (state, base) = c.on(Some(&first), c.last());
+    let saved = base.older_places.as_ref();
+    assert!(saved.is_some());
+    assert!(!state.place_of.contains_key(&207));
+    assert_eq!(says(&state, 207, saved), notice);
+    assert_eq!(says(&state, 12012, saved), notice);
+    for other in [1, 200, 205, 208, 999] {
+        assert_eq!(says(&state, other, saved), None, "{other}");
+    }
+    assert_eq!(says(&state, 207, None), None);
+    for room in [RoomThen::Unknown, RoomThen::Known("design".to_owned())] {
+        let at = Whereabouts {
+            place: Place::Dm {
+                with: ["dev".to_owned(), "rev".to_owned()],
+            },
+            room,
+            root: None,
+        };
+        let packed = pack_places(&[(207, at)].into_iter().collect());
+        let elsewhere = serde_json::to_value(packed).unwrap();
+        assert_eq!(says(&state, 207, Some(&elsewhere)), None);
     }
 }

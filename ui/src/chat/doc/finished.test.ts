@@ -4,8 +4,8 @@ import { appendToBlock, blocksOf, markBack, markPosted, newBlock, richBlocks, ty
 import { prosemirrorToYDoc } from "y-prosemirror"
 import * as Y from "yjs"
 
-import { docFeed } from "~/chat/doc/feed-of"
-import { withDocMedia, withLines, withoutMediaNames } from "~/chat/doc/finished"
+import { docFeed, latestLines, setDocFeed, withSaved } from "~/chat/doc/feed-of"
+import { forgetChannelFeeds, withDocMedia, withLines, withoutMediaNames } from "~/chat/doc/finished"
 import { FRAGMENT, schema } from "~/chat/doc/schema"
 import type { Message } from "~/model"
 
@@ -37,6 +37,61 @@ describe("a posted doc line keeps its formatting (T1463)", () => {
     const rich = richBlocks(prosemirrorToYDoc(doc, FRAGMENT))
     expect(rich.get("AAAAAAAAAAAAAAAAAAAAAA")).toEqual({ id: "AAAAAAAAAAAAAAAAAAAAAA", markdown: "ping @atlas the **relay** and `bun test`\n- one\n- _two_\n```\nbun run ui:build\n```", media: false })
     expect(rich.get("BBBBBBBBBBBBBBBBBBBBBB")?.media).toBe(true)
+  })
+})
+
+describe("saved lines stand in for a document that has not arrived", () => {
+  const saved = ["a", "b", "c"].map((id, i) => ({ id, author: "atlas", at: T + i * 10, text: id }))
+
+  test("they stay beside what the document holds, at their time, and never twice", () => {
+    const blocks = [line("b", "atlas", T + 10, { sent: true }), line("own", "jow", T + 5, { sent: true })]
+    const own = docFeed(blocks, new Map(), new Set(), T)
+    const feed = withSaved(own, saved, new Set(["b", "own"]), new Set(["b", "own"]), new Set(["c"]))
+    expect(feed.lines.map((l) => l.id)).toEqual(["a", "own", "b"])
+    expect([...feed.hidden].sort()).toEqual(["a", "b", "own"])
+  })
+
+  test("a line that has only half arrived shows as it was saved", () => {
+    const half = [line("a", "atlas", T, { sent: true, text: "hal" })]
+    const feed = withSaved(docFeed(half, new Map(), new Set(), T), saved, new Set(["a"]), new Set(["a"]), new Set(["b", "c"]))
+    expect(feed.lines).toEqual(saved.filter((l) => l.id === "a"))
+  })
+
+  test("everything arrived but a part can't be read: the document's words win where it knows the line, a saved line it never had stays", () => {
+    const now = [line("a", "atlas", T, { sent: true, text: "a, edited elsewhere" })]
+    const own = docFeed(now, new Map(), new Set(), T)
+    const feed = withSaved(own, saved, new Set(), new Set(["a"]), new Set())
+    expect(feed.lines.map((l) => l.text)).toEqual(["a, edited elsewhere", "b", "c"])
+  })
+
+  test("a line that was in the document and was taken out stays out", () => {
+    const own = docFeed([], new Map(), new Set(), T)
+    expect(withSaved(own, saved, new Set(), new Set(["a"]), new Set()).lines.map((l) => l.id)).not.toContain("a")
+  })
+
+  test("a chat opened again starts from the lines it showed last: what came since stays, what was deleted since doesn't return", () => {
+    const key = "again\nmain"
+    expect(latestLines(key)).toBeUndefined()
+    const show = (ids: string[]) =>
+      setDocFeed(
+        key,
+        docFeed(
+          ids.map((id, i) => line(id, "atlas", T + i, { sent: true })),
+          new Map(),
+          new Set(),
+          T
+        )
+      )
+    show(["a"])
+    show(["b"])
+    const reopened = withSaved(docFeed([], new Map(), new Set(), T), latestLines(key) ?? saved, new Set(), new Set(), new Set())
+    expect(reopened.lines.map((l) => l.id)).toEqual(["b"])
+    forgetChannelFeeds("again")
+  })
+
+  test("with nothing to add, the document's own lines stay as they are", () => {
+    const own = docFeed([], new Map(), new Set(), T)
+    expect(withSaved(own, [], new Set(), new Set(), new Set())).toBe(own)
   })
 })
 

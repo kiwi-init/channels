@@ -369,7 +369,7 @@ fun Intro(room: RoomView) {
             val member = room.member(person)
             val now = if (member?.working == true) member.doing.firstOrNull()?.let { stringResource(R.string.working_on_cap, taskLabel(it)) } ?: stringResource(R.string.working_cap) else null
             val role = if (person == room.lead) stringResource(R.string.lead_of, room.title) else stringResource(R.string.in_channel, room.title)
-            listOfNotNull(role, now ?: if (empty) stringResource(R.string.everyone_reads) else null)
+            listOfNotNull(role, now ?: if (empty && member?.isPerson != true) stringResource(R.string.everyone_reads) else null)
         }
     }
     Column(

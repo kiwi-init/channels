@@ -2,7 +2,6 @@ import type { Msg } from "~/i18n/en"
 import { addWords } from "~/i18n/i18n"
 
 const words = {
-  "kit.failed.line": "{what} {next}",
   "kit.failed.details": "Details",
   "kit.failed.offline": "Check your connection and try again.",
   "kit.failed.signin": "Sign in again, then try again.",

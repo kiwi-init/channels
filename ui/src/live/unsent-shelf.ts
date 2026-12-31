@@ -135,11 +135,11 @@ const isWhere = (v: unknown): v is Where => {
   return v.kind === "task" && "task" in v && typeof v.task === "number"
 }
 
-const isAim = (v: unknown): v is DmAim => typeof v === "object" && v !== null && "pk" in v && typeof v.pk === "string" && "person" in v && typeof v.person === "boolean"
+export const isAim = (v: unknown): v is DmAim => typeof v === "object" && v !== null && "pk" in v && typeof v.pk === "string" && "person" in v && typeof v.person === "boolean"
 
 const isLent = (v: unknown): v is Lent => typeof v === "object" && v !== null && "key" in v && typeof v.key === "string" && optional(v, "files", "number")
 
-const optional = (v: object, key: string, type: "number" | "string"): boolean => !(key in v) || typeof Reflect.get(v, key) === type
+export const optional = (v: object, key: string, type: "number" | "string"): boolean => !(key in v) || typeof Reflect.get(v, key) === type
 
 export type OldRow = Omit<Pending, "id"> & { id?: string }
 

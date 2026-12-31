@@ -1,3 +1,5 @@
+import { GENERAL_ROOM } from "./protocol.ts";
+
 export const MAX_ROOM_MEMBERS = 200;
 
 export interface RoomMember {
@@ -114,6 +116,16 @@ export const sentTo = (room: { members?: readonly RoomMember[] } | undefined, na
 
 export const sentHere = (state: { rooms: ReadonlyMap<string, { members?: readonly RoomMember[] }>; members: ReadonlyMap<string, Seat> }, room: string, name: string): boolean =>
   sentTo(state.rooms.get(room), name, state.members);
+
+export const SHUT = { members: "only its members post in a members-only room", own: "a person's own room carries no messages" } as const;
+
+export type Shut = keyof typeof SHUT | "unknown";
+
+export function shutTo(state: { rooms: ReadonlyMap<string, { members?: readonly RoomMember[]; self?: boolean }>; members: ReadonlyMap<string, Seat> }, room: string, name: string): Shut | null {
+  if (!state.rooms.has(room)) return "unknown";
+  if (room !== GENERAL_ROOM && !sentHere(state, room, name)) return "members";
+  return state.rooms.get(room)?.self ? "own" : null;
+}
 
 export const inRoom = (meta: Pick<RoomMeta, "members">, name: string, pk: string | undefined): boolean => !!pk && meta.members.some((m) => m.name === name && m.pk === pk);
 
