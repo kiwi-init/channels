@@ -7924,6 +7924,33 @@ button.v2-step-line:hover,
   }
 }
 
+.v2 .v2-side-list :focus-visible {
+  outline-offset: -2px;
+}
+
+@container v2 (max-width: 30rem) {
+  .v2-bar .v2-history,
+  .v2-bar-title.is-parent,
+  .v2-crumb-sep {
+    display: none;
+  }
+
+  .v2 .v2-crumb {
+    margin-left: 8px;
+  }
+
+  .v2-lead-go {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
+@container v2 (max-width: 25rem) {
+  :root[data-wm="floating"] :is(.v2-bar-btn.is-search, .v2-lead) {
+    display: none;
+  }
+}
+
 @media (forced-colors: active) {
   :is(.v2-switch.is-on, .v2-sched-switch.is-on, .v2 .toggle.is-on .toggle-track),
   :is(.v2-grip:hover, .v2-grip:focus-visible, .v2-grip.is-held)::before {
