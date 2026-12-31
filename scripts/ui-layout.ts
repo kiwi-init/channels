@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
 import { serveDist } from "./serve-dist.ts";
+import { settleRequests, stopFetchOnLeave } from "./settle-requests.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -171,10 +172,21 @@ async function at(width: number, height: number): Promise<void> {
   const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(15_000);
   await pageErrors(page, (e) => fails.push(`the page threw at ${width}: ${e}`));
+  const stopFetch = await stopFetchOnLeave(page);
+  const requests = settleRequests(page, (url) => url.port === String(server.port));
+  const leave = async (): Promise<void> => {
+    await stopFetch();
+    await requests.settled();
+  };
   const settled = async (): Promise<Places> => {
     let last = "";
     for (let i = 0; i < 50; i++) {
-      const moving = await page.evaluate(() => document.getAnimations().some((a) => a.playState === "running" && Number(a.effect?.getComputedTiming().endTime) < 1_000));
+      const moving = await page.evaluate(async () => {
+        const drawn = () => new Promise((done) => requestAnimationFrame(done));
+        await drawn();
+        await drawn();
+        return document.getAnimations().some((a) => a.playState === "running" && Number(a.effect?.getComputedTiming().endTime) < 1_000);
+      });
       const now = await placesOf(page);
       if (!moving && JSON.stringify(now) === last) return now;
       last = moving ? "" : JSON.stringify(now);
@@ -184,6 +196,7 @@ async function at(width: number, height: number): Promise<void> {
   };
   for (const shot of [...CHATS, ...Object.keys(PAGES)]) {
     const where = `${shot} at ${width}`;
+    await leave();
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1&theme=dark`);
     await page.locator(".v2-bar").waitFor();
     for (const part of PAGES[shot] ?? [".v2-main article.msg", ".v2-main .composer", CHANNEL_BUTTONS]) await page.locator(part).first().waitFor();
@@ -219,6 +232,7 @@ async function at(width: number, height: number): Promise<void> {
     await page.getByRole("button", { name: "Show sidebar" }).click();
     comesBack(`${where}, the side bar shown again`, first, await settled(), width);
   }
+  await leave();
   await page.close();
 }
 
