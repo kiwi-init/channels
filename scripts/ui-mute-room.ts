@@ -36,11 +36,12 @@ try {
   expect((await mark.count()) === 0, "its card on the Rooms page has no muted mark");
   await card.getByRole("button", { name: "Mute #launch-plan", exact: true }).click();
   await mark.waitFor();
-  await page.waitForTimeout(150);
+  await listed.waitFor({ state: "detached" });
   expect((await listed.count()) === 0, "muting it on the Rooms page marks the card and takes its news out of the side panel");
   await card.getByRole("button", { name: "Unmute #launch-plan" }).click();
   await mark.waitFor({ state: "detached" });
-  await page.waitForTimeout(150);
+  await card.getByRole("button", { name: "Mute #launch-plan", exact: true }).waitFor();
+  await listed.waitFor();
   expect((await listed.count()) === 1, "and unmuting brings both back");
 } finally {
   await browser.close();
