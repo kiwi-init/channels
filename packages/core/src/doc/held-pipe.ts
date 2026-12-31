@@ -1,4 +1,4 @@
-export type PipeOut = { _tag: "Update"; u: string } | { _tag: "Aware"; u: string } | { _tag: "Ready" };
+export type PipeOut = { _tag: "Update"; u: string } | { _tag: "Aware"; u: string } | { _tag: "Ready"; waiting?: true } | { _tag: "Synced" };
 
 export interface PipeIn {
   update(u: string): void;

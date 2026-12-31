@@ -4,7 +4,7 @@ import { appendToBlock, blocksOf, markBack, markPosted, newBlock, richBlocks, ty
 import { prosemirrorToYDoc } from "y-prosemirror"
 import * as Y from "yjs"
 
-import { docFeed } from "~/chat/doc/feed-of"
+import { docFeed, withSaved } from "~/chat/doc/feed-of"
 import { withDocMedia, withLines, withoutMediaNames } from "~/chat/doc/finished"
 import { FRAGMENT, schema } from "~/chat/doc/schema"
 import type { Message } from "~/model"
@@ -37,6 +37,23 @@ describe("a posted doc line keeps its formatting (T1463)", () => {
     const rich = richBlocks(prosemirrorToYDoc(doc, FRAGMENT))
     expect(rich.get("AAAAAAAAAAAAAAAAAAAAAA")).toEqual({ id: "AAAAAAAAAAAAAAAAAAAAAA", markdown: "ping @atlas the **relay** and `bun test`\n- one\n- _two_\n```\nbun run ui:build\n```", media: false })
     expect(rich.get("BBBBBBBBBBBBBBBBBBBBBB")?.media).toBe(true)
+  })
+})
+
+describe("saved lines stand in for a document that has not arrived", () => {
+  const saved = ["a", "b", "c"].map((id, i) => ({ id, author: "atlas", at: T + i * 10, text: id }))
+
+  test("they stay beside what the document holds, at their time, and never twice", () => {
+    const blocks = [line("b", "atlas", T + 10, { sent: true }), line("own", "jow", T + 5, { sent: true })]
+    const own = docFeed(blocks, new Map(), new Set(), T)
+    const feed = withSaved(own, saved, false, blocks, new Set(["c"]))
+    expect(feed.lines.map((l) => l.id)).toEqual(["a", "own", "b"])
+    expect([...feed.hidden].sort()).toEqual(["a", "b", "own"])
+  })
+
+  test("with nothing to add, the document's own lines stay as they are", () => {
+    const own = docFeed([], new Map(), new Set(), T)
+    expect(withSaved(own, [], false, [], new Set())).toBe(own)
   })
 })
 

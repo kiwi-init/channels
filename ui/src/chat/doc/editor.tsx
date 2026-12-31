@@ -18,7 +18,7 @@ import { noteTyping, setTypingFocus, tracingTyping, type TypingFocus } from "~/k
 import { linksPlugin } from "~/chat/doc/links"
 import { fileView, imageView, putAll, type DocMedia } from "~/chat/doc/media"
 import { blocksOf, richBlocks } from "@kiwi/core/doc/blocks.ts"
-import { docFeed, oldestAt, setDocFeed } from "~/chat/doc/feed-of"
+import { docFeed, oldestAt, setDocFeed, withSaved } from "~/chat/doc/feed-of"
 import { postedBlocks } from "~/chat/doc/posted"
 import { attrsOf, FRAGMENT, isBack, isSent, schema, type BlockAttrs } from "~/chat/doc/schema"
 import { withNames } from "~/chat/linked"
@@ -465,7 +465,7 @@ function Head({ channel, attrs, replyTo, onUnreply }: { channel: Channel; attrs:
 
 const KINDS: Record<"tool" | "comment", Key> = { tool: "chat.doc.editor.kind.tool", comment: "chat.doc.editor.kind.comment" }
 
-function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; media?: DocMedia | null }) {
+function ThreadDoc({ channel, where, thread, shared, whole, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; whole: boolean; media?: DocMedia | null }) {
   const mount = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const [heads] = useState(() => new Heads())
@@ -496,6 +496,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
   const feedKey = `${channel.code}\n${thread}`
   const [open, setOpen] = useState(false)
   const since = useMemo(() => oldestAt(channel.messages), [channel.messages])
+  const saved = channel.docLines?.[thread]
 
   useLayoutEffect(() => {
     let active = true
@@ -505,7 +506,8 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
       if (!active) return
       const blocks = blocksOf(shared.doc)
       const rich = richBlocks(shared.doc)
-      const feed = docFeed(blocks, rich, sent, since, (block) => filesOf(shared.doc, block))
+      const own = docFeed(blocks, rich, sent, since, (block) => filesOf(shared.doc, block))
+      const feed = withSaved(own, saved, whole, blocks, sent)
       setDocFeed(feedKey, feed)
       setOpen(blocks.some((b) => !sent.has(b.id) && !feed.hidden.has(b.id) && (b.text.trim() !== "" || rich.get(b.id)?.media === true)))
       actions.keepDocLines(channel.code, thread, feed.lines)
@@ -544,7 +546,7 @@ function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: 
       if (pending) publish(false)
       active = false
     }
-  }, [sent, since, shared, feedKey, actions, channel.code, thread])
+  }, [sent, since, saved, whole, shared, feedKey, actions, channel.code, thread])
   const mediaRef = useRef(media)
 
   const dropReply = (id: string) => {
@@ -712,5 +714,5 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
     [live, live?.isReady, code, thread, media]
   )
 
-  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} media={media} /> : null
+  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} whole={live.isWhole} media={media} /> : null
 }

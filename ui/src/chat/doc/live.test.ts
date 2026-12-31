@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test"
 import * as Y from "yjs"
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protocols/awareness"
 import { b64url } from "@kiwi/core/crypto.ts"
-import { blocksOf } from "@kiwi/core/doc/blocks.ts"
+import { blocksOf, markPosted, newBlock, removeBlock, richBlocks } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { DOC_LEVEL, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 import { prosemirrorToYXmlFragment } from "y-prosemirror"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
+import { docFeed, withSaved } from "~/chat/doc/feed-of"
 import { LiveDoc, type OpenDoc } from "~/chat/doc/live"
 import { FRAGMENT, schema } from "~/chat/doc/schema"
 
@@ -102,6 +103,80 @@ describe("the editor's doc mirrors the channel's live doc", () => {
     write(h.doc, "atlas", "after close")
     expect(out).toHaveLength(1)
     expect(h.awareness.getLocalState()).toBeNull()
+  })
+
+  test("a pipe that waited long enough opens, and says when the rest has arrived", async () => {
+    const h = host()
+    const out: DocEvent[] = []
+    let arrived = (): void => {}
+    const synced = new Promise<void>((done) => (arrived = done))
+    pipeDoc(h.doc, h.awareness, (e) => out.push(e), synced, undefined, 5)
+    await Bun.sleep(20)
+    expect(out.map((e) => e._tag)).toEqual(["Update", "Ready"])
+    expect(out.at(-1)).toEqual({ _tag: "Ready", waiting: true })
+    write(h.doc, "atlas", "late")
+    arrived()
+    await tick()
+    expect(out.slice(2).map((e) => e._tag)).toEqual(["Update", "Synced"])
+  })
+
+  test("while the rest is missing a new line and the saved ones stand together; once it is there, one deleted elsewhere goes and nothing is double", async () => {
+    const elsewhere = new Y.Doc()
+    for (const text of ["kept", "deleted elsewhere"]) markPosted(elsewhere, newBlock(elsewhere, "text", "atlas", text).id)
+    const linesOf = (doc: Y.Doc) => docFeed(blocksOf(doc), richBlocks(doc), new Set(), 0)
+    const saved = linesOf(elsewhere).lines
+    expect(saved.map((l) => l.text)).toEqual(["kept", "deleted elsewhere"])
+    removeBlock(elsewhere, saved[1]!.id)
+
+    const h = host()
+    let arrived = (): void => {}
+    const synced = new Promise<void>((done) => (arrived = done))
+    const live = new LiveDoc(
+      (_th, on) => pipeDoc(h.doc, h.awareness, on, synced, undefined, 5),
+      "th1",
+      () => {}
+    )
+    const shown = () => withSaved(linesOf(live.doc), saved, live.isWhole, blocksOf(live.doc), new Set()).lines.map((l) => l.text)
+    await Bun.sleep(20)
+    expect([live.isReady, live.isWhole]).toEqual([true, false])
+    markPosted(live.doc, newBlock(live.doc, "text", "jow", "written meanwhile").id)
+    expect(shown()).toEqual(["kept", "deleted elsewhere", "written meanwhile"])
+
+    Y.applyUpdate(h.doc, Y.encodeStateAsUpdate(elsewhere))
+    expect(shown().filter((text) => text === "kept")).toHaveLength(1)
+    arrived()
+    await tick()
+    expect(live.isWhole).toBe(true)
+    expect(shown().sort()).toEqual(["kept", "written meanwhile"])
+    expect(texts(h.doc).sort()).toEqual(["kept", "written meanwhile"])
+    live.destroy()
+  })
+
+  test("a document that opened without the relay is whole only once the rest has arrived", () => {
+    let on: (e: DocEvent) => void = () => {}
+    const live = new LiveDoc(
+      (_th, take) => {
+        on = take
+        return { update: () => {}, aware: () => {}, close: () => {} }
+      },
+      "th1",
+      () => {}
+    )
+    let told = 0
+    live.whenReady(() => told++)
+    on({ _tag: "Ready", waiting: true })
+    expect([live.isReady, live.isWhole, told]).toEqual([true, false, 1])
+    on({ _tag: "Synced" })
+    expect([live.isReady, live.isWhole, told]).toEqual([true, true, 2])
+    live.destroy()
+
+    const fresh = new LiveDoc(
+      () => ({ update: () => {}, aware: () => {}, close: () => {} }),
+      undefined,
+      () => {}
+    )
+    expect([fresh.isReady, fresh.isWhole]).toEqual([true, false])
+    fresh.destroy()
   })
 
   test("a thread with no doc yet starts one only when someone types words", async () => {

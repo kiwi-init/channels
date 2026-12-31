@@ -634,7 +634,7 @@ export class Keyring implements ChannelOps {
           on({ _tag: "Failed", error: { kind: "other", message: OLD_WRITER, tag: "old-writer" } });
           release();
         };
-        const real = pipeDoc(td.doc, td.awareness, on, Promise.race([td.whenSynced(), new Promise<void>((done) => setTimeout(done, DOC_SYNC_MS))]), { level, refused });
+        const real = pipeDoc(td.doc, td.awareness, on, td.whenSynced(), { level, refused }, DOC_SYNC_MS);
         attach({
           ...real,
           close: () => {

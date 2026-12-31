@@ -74,6 +74,7 @@ export class LiveDoc implements Shared {
   private current: object | null = null
   private opened: string | null = null
   private ready: boolean
+  private whole = false
   private dead = false
   private phase = "sync"
   private gaveUp = false
@@ -127,6 +128,10 @@ export class LiveDoc implements Shared {
 
   get isReady(): boolean {
     return this.ready
+  }
+
+  get isWhole(): boolean {
+    return this.whole
   }
 
   whenReady(l: () => void): () => void {
@@ -254,8 +259,10 @@ export class LiveDoc implements Shared {
       case "Ready":
         this.retryAttempt = 0
         this.phase = "relay"
-        this.isNowReady()
+        this.isNowReady(!e.waiting)
         return this.move()
+      case "Synced":
+        return this.isNowReady(true)
       case "Down":
         this.phase = "reconnect"
         this.current = null
@@ -353,10 +360,13 @@ export class LiveDoc implements Shared {
     if (!this.dead && this.ready && !this.gaveUp) raiseWriterFloor(this.doc, DOC_LEVEL)
   }
 
-  private isNowReady(): void {
-    if (this.ready) return
-    this.ready = true
-    this.holdFloor()
+  private isNowReady(whole = false): void {
+    if (this.ready && (this.whole || !whole)) return
+    this.whole ||= whole
+    if (!this.ready) {
+      this.ready = true
+      this.holdFloor()
+    }
     for (const l of [...this.waiting]) l()
   }
 
