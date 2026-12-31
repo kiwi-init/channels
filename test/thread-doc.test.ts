@@ -4,7 +4,7 @@ import { DOC_LEVEL, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.t
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts";
 import { appendToBlock, blocksOf, newBlock, newDocId, threadOf, threadText } from "@kiwi/core/doc/blocks.ts";
 import * as Y from "yjs";
-import { ThreadDoc, type DocIn, type DocKeys, type DocOut } from "@kiwi/core/doc/thread-doc.ts";
+import { ThreadDoc, type DocIn, type DocKeys, type DocOut, type DocSaved } from "@kiwi/core/doc/thread-doc.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { DOC_COMPACT, MAX_CT_LENGTH } from "@kiwi/core/protocol.ts";
 
@@ -78,7 +78,7 @@ async function setup(n: number, opts: { trusts?: (pk: string) => boolean } = {})
   const th = newDocId();
   const relay = new FakeRelay();
   const ids = await Promise.all(Array.from({ length: n }, (_, i) => generateIdentity(`p${i}`)));
-  const make = (me: Identity, k = key, keys?: DocKeys) => {
+  const make = (me: Identity, k = key, keys?: DocKeys, saved?: DocSaved) => {
     const peer = new Peer();
     const pass = relay.link(peer);
     peer.td = new ThreadDoc({
@@ -95,6 +95,7 @@ async function setup(n: number, opts: { trusts?: (pk: string) => boolean } = {})
       },
       flushMs: 1,
       retryMs: 5,
+      ...(saved ? { saved } : {}),
       ...opts,
     });
     return peer;
@@ -884,7 +885,7 @@ describe("a thread doc is whole only when everything the relay announced is ther
     await settle(member);
     expect(relay.rows.some((r) => r.snap && r.dseq < relay.head)).toBe(true);
     await settle(reader);
-    expect([reader.td.arrival, texts(reader)]).toEqual(["unreadable", ["one"]]);
+    expect([reader.td.arrival, texts(reader), reader.td.save().head]).toEqual(["unreadable", ["one"], 1]);
     member.td.destroy();
     const whole = make(ids[0]!, fresh, { current: async () => ({ key: fresh, e: 1 }), opening: async () => [fresh, old] });
     whole.td.start();
@@ -892,6 +893,44 @@ describe("a thread doc is whole only when everything the relay announced is ther
     expect(relay.rows.some((r) => r.snap && r.dseq === relay.head)).toBe(true);
     expect([out, reader.td.arrival, texts(reader)]).toEqual([["waiting", "Unreadable", "Synced"], "whole", ["one", "two"]]);
     for (const p of [reader, writer, whole]) p.td.destroy();
+  });
+
+  test("after a snapshot that stops before the part it can't open, neither what it saves nor a snapshot of its own goes past that part", async () => {
+    const { writer, ids, relay, make, fresh, old } = await twoKeys();
+    for (const text of ["one", "two"]) {
+      newBlock(writer.td.doc, "text", ids[0]!.pk, text);
+      await settle(writer);
+    }
+    const open = (has: string[], saved?: DocSaved) => make(ids[1]!, fresh, { current: async () => ({ key: fresh, e: 1 }), opening: async () => has }, saved);
+    const reader = open([fresh]);
+    reader.td.start();
+    await settle(reader);
+    const member = open([fresh, old]);
+    member.lose = (f) => f.t === "doc" && f.dseq > 1;
+    member.td.start();
+    await settle(member, reader);
+    member.td.destroy();
+    expect(texts(reader)).toEqual(["one"]);
+    newBlock(reader.td.doc, "text", ids[1]!.pk, "three");
+    await settle(reader);
+    relay.sent = [];
+    await reader.td.compactNow();
+    await settle(reader);
+    expect(relay.sent.filter((f) => f.t === "doc.snap" && f.upto > 1)).toEqual([]);
+    const saved = reader.td.save();
+    expect(saved.head).toBe(1);
+    reader.td.destroy();
+    const stillWithout = open([fresh], saved);
+    const out = listen(stillWithout.td);
+    stillWithout.td.start();
+    await settle(stillWithout);
+    expect([out, stillWithout.td.arrival]).toEqual([["waiting", "Unreadable"], "unreadable"]);
+    stillWithout.td.destroy();
+    const again = open([fresh, old], saved);
+    again.td.start();
+    await settle(again);
+    expect([again.td.arrival, texts(again).sort()]).toEqual(["whole", ["one", "three", "two"]]);
+    for (const p of [again, writer]) p.td.destroy();
   });
 
   test("a relay that doesn't answer at all: it opens after the wait and is whole when the rest is there", async () => {

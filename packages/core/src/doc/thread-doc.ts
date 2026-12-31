@@ -60,11 +60,18 @@ const REMOTE = Symbol("remote");
 const NO_KEY = Symbol("no key");
 const NOT_OPENED = Symbol("not opened");
 
-interface Unread {
+interface Span {
   from: number;
   to: number;
+}
+
+interface Unread extends Span {
   tried: readonly string[];
 }
+
+const widened = (span: Span | null | undefined, dseq: number): Span => ({ from: Math.min(span?.from ?? dseq, dseq), to: Math.max(span?.to ?? dseq, dseq) });
+const after = <S extends Span>(span: S, upto: number): S | null => (span.to <= upto ? null : { ...span, from: Math.max(span.from, upto + 1) });
+const before = <S extends Span>(span: S, from: number): S | null => (span.from >= from ? null : { ...span, to: Math.min(span.to, from - 1) });
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const ad = (roomId: string, th: string) => `kiwi-doc\n${roomId}\n${th}`;
@@ -101,7 +108,7 @@ export class ThreadDoc {
   private readonly unread = new Map<number | undefined, Unread>();
   private keyCheck: ReturnType<typeof setTimeout> | null = null;
   private keyChecks = 0;
-  private skipped: number | null = null;
+  private skipped: Span | null = null;
   private readonly big = new Set<string>();
   private snapping: { id: string; covers: string[] } | null = null;
   private snapFails = 0;
@@ -274,7 +281,7 @@ export class ThreadDoc {
 
   private cannotOpen(dseq: number, e: number | undefined, tried: readonly string[]): void {
     const had = this.unread.get(e);
-    this.unread.set(e, had ? { from: Math.min(had.from, dseq), to: Math.max(had.to, dseq), tried: had.tried } : { from: dseq, to: dseq, tried });
+    this.unread.set(e, { ...widened(had, dseq), tried: had?.tried ?? tried });
     this.keyChecks = 0;
     this.checkKeysLater();
   }
@@ -290,12 +297,13 @@ export class ThreadDoc {
     );
   }
 
-  private coveredBySnapshot(upto: number): void {
+  private keepUnread(part: <S extends Span>(span: S) => S | null): void {
     for (const [e, u] of [...this.unread]) {
-      if (u.to <= upto) this.unread.delete(e);
-      else if (u.from <= upto) this.unread.set(e, { ...u, from: upto + 1 });
+      const left = part(u);
+      if (left) this.unread.set(e, left);
+      else this.unread.delete(e);
     }
-    if (this.skipped !== null && this.skipped <= upto) this.skipped = null;
+    this.skipped = this.skipped && part(this.skipped);
   }
 
   private async refill(): Promise<void> {
@@ -303,11 +311,7 @@ export class ThreadDoc {
     let from = Infinity;
     for (const [e, u] of this.unread) if (u.from < from && (await this.o.keys.opening(e)).some((key) => !u.tried.includes(key))) from = u.from;
     if (from === Infinity) return;
-    for (const [e, u] of [...this.unread]) {
-      if (u.from >= from) this.unread.delete(e);
-      else this.unread.set(e, { ...u, to: Math.min(u.to, from - 1) });
-    }
-    if (this.skipped !== null && this.skipped >= from) this.skipped = null;
+    this.keepUnread((span) => before(span, from));
     this.head = Math.min(this.head, from - 1);
     this.seen.clear();
     this.ready = false;
@@ -382,7 +386,7 @@ export class ThreadDoc {
   }
 
   private covered(): number {
-    return this.skipped === null ? Infinity : this.skipped - 1;
+    return this.skipped === null ? Infinity : this.skipped.from - 1;
   }
 
   private landed(id: string, seq: number): void {
@@ -496,11 +500,11 @@ export class ThreadDoc {
     if (update === NO_KEY || update === NOT_OPENED) this.cannotOpen(f.dseq, f.e, keys);
     if (update === NO_KEY) return;
     if (!update || update === NOT_OPENED) {
-      if (this.skipped === null || f.dseq < this.skipped) this.skipped = f.dseq;
+      this.skipped = widened(this.skipped, f.dseq);
     } else {
       for (const [id, mine] of this.inFlight) if (!f.snap && sameBytes(mine, update)) this.landed(id, f.dseq);
       Y.applyUpdate(this.doc, update, REMOTE);
-      if (f.snap) this.coveredBySnapshot(f.dseq);
+      if (f.snap) this.keepUnread((span) => after(span, f.dseq));
     }
     await this.refill();
   }
