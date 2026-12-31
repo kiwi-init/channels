@@ -262,7 +262,7 @@ function mac(): Desk {
       fs.writeFileSync(path.join(older, "kiwi-store.bin"), Buffer.concat([Buffer.from("v10"), cipher.update(JSON.stringify({ relayUrl: relay, channels: [] }), "utf8"), cipher.final()]));
     },
     openOld: () => void must("open", [app], "opening the released app"),
-    oldMain: (line) => /Channels\.app\/Contents\/MacOS\/bun .*main\.js/.test(line),
+    oldMain: (line) => /\/Channels\.app\/Contents\/MacOS\/main(?: |$)/.test(line) && !line.includes("/Resources/kiwi.js"),
     update: async () => {
       await sameName();
       if (!(await signedLikeThisApp(app, next))) throw new Error("the released app would refuse the update: it isn't signed like the released app");
@@ -322,7 +322,10 @@ async function close(main: (line: string) => boolean, what: string): Promise<voi
   const pids = commands()
     .filter((c) => main(c.line))
     .map((c) => c.pid);
-  if (!pids.length) throw new Error(`${what} isn't running, so it can't be quit`);
+  if (!pids.length) {
+    const near = commands().flatMap((c) => (/channels|kiwi/i.test(c.line) ? [c.line.slice(0, 200)] : []));
+    throw new Error(`${what} isn't running, so it can't be quit; what runs: ${near.join(" | ") || "nothing of ours"}`);
+  }
   for (const pid of pids) end(pid);
   await until(`${what} never quit`, 30_000, () => (commands().some((c) => main(c.line)) ? null : true));
   await later(2000);
