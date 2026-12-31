@@ -212,12 +212,6 @@
   color: var(--accent);
 }
 
-.thread-doc .doc-suggest {
-  bottom: auto;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-}
-
 .doc-image {
   margin: 8px 0;
   max-width: min(480px, 100%);

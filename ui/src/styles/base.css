@@ -56,9 +56,6 @@ blockquote {
 }
 
 .av img,
-.tile img,
-.folder-mini img,
-.palette-tile img,
 .msg-images img,
 .md img[role="button"],
 .react-gif img,
@@ -332,30 +329,6 @@ kbd {
 .heading:hover .icon-btn,
 .heading .icon-btn:focus-visible {
   opacity: 1;
-}
-
-.count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 1.125rem;
-  padding: 0 4px;
-  border-radius: 999px;
-  color: var(--ink-2);
-  font: var(--t-stamp) var(--ui);
-  font-variant-numeric: tabular-nums;
-}
-
-.count.is-loud {
-  background: var(--decide);
-  color: var(--on-ink);
-  font-weight: 600;
-}
-
-.count.is-mention {
-  background: var(--accent);
-  color: var(--on-ink);
-  font-weight: 600;
 }
 
 .av {
@@ -1141,13 +1114,9 @@ kbd,
 .codebox,
 .ask-code,
 .input.is-mono,
-.needs-code,
 .needs-digit,
 .invite-box code,
 .start-code,
-.set-key,
-.set-pair-line,
-.palette-kbd,
 .person-value code {
   font-family: var(--mono);
 }
@@ -1165,8 +1134,6 @@ kbd,
 html .heading h3,
 html .day,
 html .num,
-html .count,
-html .tile-badge,
 html .panel-sub,
 html .msg-time,
 html .msg-time-hover,
@@ -1177,18 +1144,11 @@ html .chip-id,
 html .chip-meta,
 html .compose-hint,
 html .stash-age,
-html .board-n,
-html .board-meta,
 html .task-wait-meta,
-html .needs-sum,
 html .needs-meta,
 html .needs-time,
-html .needs-id,
 html .set-device-meta,
-html .palette-meta,
 html .theme-when,
-html .now-counts,
-html .calm-meta time,
 html .needs-until {
   font-family: var(--mono);
   letter-spacing: -0.01em;
@@ -1208,12 +1168,10 @@ html .sys time,
 html .chip-id,
 html .chip-meta,
 html .compose-hint,
-html .board-meta,
 html .task-wait-meta,
 html .needs-meta,
 html .needs-time,
 html .set-device-meta,
-html .palette-meta,
 html .theme-when {
   font-size: var(--t-stamp);
   font-weight: 400;
@@ -1227,10 +1185,8 @@ html .thread-count,
 html .chip-id,
 html .chip-meta,
 html .compose-hint,
-html .board-meta,
 html .needs-meta,
 html .needs-time,
-html .palette-meta,
 html .set-device-meta,
 html .theme-when {
   color: var(--ink-3);
@@ -1244,18 +1200,6 @@ html .chip-title {
   font-weight: 500;
 }
 
-html .side-row.is-news,
-html .side-row.is-news .side-label {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-html .tabs button[aria-pressed="true"],
-html .tabs .is-needs {
-  font-weight: 600;
-}
-
-html .text,
 html .md {
   font-weight: 400;
 }
@@ -1346,10 +1290,7 @@ html .md {
   }
 }
 
-.seg[data-glide]::before,
-.tabs[data-glide]::before,
-.side[data-glide]::before,
-.set-nav[data-glide]::before {
+.seg[data-glide]::before {
   content: "";
   position: absolute;
   top: 0;
@@ -1363,15 +1304,8 @@ html .md {
   overflow-anchor: none;
 }
 
-.seg,
-.tabs,
-.side,
-.set-nav {
+.seg {
   position: relative;
-}
-
-.tabs[data-glide]::before {
-  border-radius: var(--r-row);
 }
 
 [data-glide="move"]::before {
@@ -1381,29 +1315,19 @@ html .md {
     height var(--glide);
 }
 
-.seg[data-glide] button[data-glide-on],
-.tabs[data-glide] button[data-glide-on],
-.side[data-glide] .side-row[data-glide-on],
-.set-nav[data-glide] .side-row[data-glide-on] {
+.seg[data-glide] button[data-glide-on] {
   background: none;
 }
 
-.seg[data-glide] button,
-.tabs[data-glide] button,
-.side[data-glide] .side-row,
-.set-nav[data-glide] .side-row {
+.seg[data-glide] button {
   position: relative;
 }
 
 html .btn,
 html .icon-btn,
-html .tabs button,
 html .seg button,
 html .send,
 html .compose-attach,
-html .tile,
-html .rail-gear,
-html .top-chan,
 html .react,
 html .chip,
 html .feed-jump {
@@ -1418,13 +1342,9 @@ html .feed-jump {
 
 html .btn:active:not(:disabled):not(:where(.v2 button)),
 html .icon-btn:active:not(:where(.v2 button)),
-html .tabs button:active:not(:where(.v2 button)),
 html .seg button:active:not(:where(.v2 button)),
 html .send:active:not(:disabled):not(:where(.v2 button)),
 html .compose-attach:active:not(:where(.v2 button)),
-html .tile:active:not(:where(.v2 button)),
-html .rail-gear:active:not(:where(.v2 button)),
-html .top-chan:active:not(:where(.v2 button)),
 html .react:active:not(:where(.v2 button)),
 html .chip:active:not(:where(.v2 button)),
 html .feed-jump:active:not(:where(.v2 button)) {
@@ -1440,18 +1360,12 @@ html .feed-jump:active:not(:where(.v2 button)) {
   transform: translateX(-50%) scale(0.96);
 }
 
-.side-row,
-.board-row,
-.now-task,
 .task-pick-row,
 .stash-row,
 .mention-row {
   transition: background var(--fast) var(--ease);
 }
 
-.side-row:hover,
-.board-row:hover,
-.now-task:hover,
 .task-pick-row:hover,
 .stash-row:hover,
 .mention-row:hover {
@@ -1476,11 +1390,6 @@ html .feed-jump:active:not(:where(.v2 button)) {
   pointer-events: none;
 }
 
-.count-n {
-  display: inline-block;
-  animation: count-roll var(--pop);
-}
-
 .toggle:active .toggle-knob {
   width: 20px;
 }
@@ -1496,7 +1405,6 @@ html .feed-jump:active:not(:where(.v2 button)) {
   height: 6px;
 }
 
-html .board-meta,
 html .msg-time,
 html .chip-meta,
 html .needs-meta,
@@ -1505,9 +1413,7 @@ html .panel-sub {
   word-spacing: -0.2em;
 }
 
-.top-name,
 .panel-title,
-.set-lead,
 .set-title,
 .task-title,
 .feed-start-title {

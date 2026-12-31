@@ -184,18 +184,6 @@
   color: var(--ink-3);
 }
 
-.side-face > * {
-  display: grid;
-  place-items: center;
-  width: calc(var(--slot) - 8px);
-  height: calc(var(--slot) - 8px);
-  border-radius: var(--r-tick);
-  background: var(--wash-2);
-  color: var(--ink-2);
-  font: 600 var(--t-stamp) / 1 var(--ui);
-  object-fit: cover;
-}
-
 .panel-head {
   display: flex;
   align-items: center;
@@ -280,10 +268,6 @@
   top: -8px;
   display: block;
   margin: -8px 0;
-}
-
-.now-head > .icon {
-  transition: transform var(--pop);
 }
 
 :root[data-glass]:not(.reduce-transparency) body {
