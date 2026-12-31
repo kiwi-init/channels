@@ -46,8 +46,8 @@ page.on("console", (m) => {
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 try {
-  at = "first run opens the v2 look, with nothing yet";
-  await page.goto(`${BASE}?v2=1`);
+  at = "first run opens the app, with nothing yet";
+  await page.goto(BASE);
   await page.locator(".v2").waitFor({ timeout: 15000 });
   const owner = await ownName(page);
   const sidebar = page.getByRole("navigation", { name: "Channels" });
@@ -85,6 +85,19 @@ try {
   await palette.waitFor({ state: "detached", timeout: 5000 });
   if (!(await row.evaluate((el) => el === document.activeElement)))
     throw new Error(`focus went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))} after the palette closed, not back to the channel's row`);
+  step(at);
+
+  at = "whoever had the old look on, with its folders and split view saved, opens the new one";
+  await page.evaluate(() => {
+    localStorage.removeItem("kiwi:v2");
+    localStorage.setItem("kiwi:v2:off", "1");
+    localStorage.setItem("ui.prefs", JSON.stringify({ muted: [], folders: [{ id: "f", name: "work", codes: ["gone"], open: true }], tabOrder: ["gone"] }));
+    localStorage.setItem("mc.panes", JSON.stringify({ gone: { root: { kind: "leaf", id: "main", nav: null }, focus: "main" } }));
+  });
+  await page.goto(`${BASE}?v2=0`);
+  await page.locator(".v2").waitFor({ timeout: 15000 });
+  await row.click();
+  await page.locator(".v2-bar-title", { hasText: NAME }).waitFor({ timeout: 15000 });
   step(at);
 
   at = "a memory note saved in Channel settings goes through the relay and is still there after a reload";
