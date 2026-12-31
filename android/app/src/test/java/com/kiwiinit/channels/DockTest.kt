@@ -80,7 +80,7 @@ class DockTest {
 
     @Test
     fun anOpenQuestionInAConversationOfTwoHasTheNotice() {
-        val asked = AskView(7, "ana", "At ten?", 0.0, "Question for you", place = "dm:ana~jow", readByAll = true)
+        val asked = AskView(907, "ana", "At ten?", 0.0, "Question for you", place = "dm:ana~jow", readByAll = true)
         dock("dm:ana~jow", MemberView("ana", "Ana", "human"), PlaceView("dm:ana~jow", "dm", "ana", with = listOf("ana", "jow"), membersOnly = true), asked)
         compose.onNodeWithText(NOTICE).assertExists()
     }
@@ -93,7 +93,7 @@ class DockTest {
             JsonNull
         }
         val dev = model.rooms.getValue(DEV)
-        val asked = AskView(7, "ana", "At ten?", 0.0, "Question for you", place = LEAD_CHAT)
+        val asked = AskView(907, "ana", "At ten?", 0.0, "Question for you", place = LEAD_CHAT)
         var room by mutableStateOf(dev.copy(asks = dev.asks + asked))
         val focus = FocusRequester()
         compose.setContent {
