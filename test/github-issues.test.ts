@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { formatTask } from "@kiwi/core/format.ts";
-import { type Event, type GithubNote, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, GithubNote, Message } from "@kiwi/core/protocol.ts";
 import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { issuesToClose, issuesToLink, parseIssueRef, taskOfIssue, tasksClosedOnGithub } from "@kiwi/core/work.ts";

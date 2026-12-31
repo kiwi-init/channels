@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { type GithubNote } from "@kiwi/core/protocol.ts";
+import type { GithubNote } from "@kiwi/core/protocol.ts";
 import { cleanGithubNote } from "@kiwi/core/protocol-checks.ts";
 import { fold, prKey, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { applyGithub, type GithubState } from "@kiwi/core/state/github.ts";

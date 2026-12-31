@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatTask } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { type Event, type Message } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { areasOf, taskAreas, taskCandidates, type Candidate } from "@kiwi/core/routing.ts";
 import { reasonText } from "@kiwi/core/routing-text.ts";
