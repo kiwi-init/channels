@@ -10,26 +10,21 @@ import type { ASTNode } from "react-native-enriched-markdown/lib/typescript/src/
 import type { Draw, DrawTools } from "~/chat/markdown"
 import { ciOf } from "~/github/groups"
 import { IssueMark, PrMark } from "~/github/parts"
-import { Avatar, Count, cx, Dot, statusWord } from "~/kit/bits"
+import { Avatar, cx, Dot, statusWord } from "~/kit/bits"
 import { GlyphIcon, Icon, type Glyph } from "~/kit/icons"
-import { memberOf, type Channel, type ChannelTile, type Issue, type Person, type PullRequest, type Task } from "~/model"
+import { memberOf, type Channel, type Issue, type Person, type PullRequest, type Task } from "~/model"
 
 export interface Lookup {
   task: (id: number) => Task | undefined
   person: (key: string) => Person | undefined
   pr: (key: string) => PullRequest | undefined
   issue: (key: string) => Issue | undefined
-  tile: (code: string) => ChannelTile | undefined
   stranger?: (name: string) => Stranger | undefined
-  on?: (url: string) => boolean
-  lead?: (url: string) => ReactNode | undefined
-  trail?: (url: string) => ReactNode | undefined
-  fold?: (url: string, open: boolean) => string | undefined
 }
 
 export type Stranger = Pick<Person, "name" | "kind" | "harness" | "presence">
 
-export const NOTHING: Lookup = { task: () => undefined, person: () => undefined, pr: () => undefined, issue: () => undefined, tile: () => undefined }
+export const NOTHING: Lookup = { task: () => undefined, person: () => undefined, pr: () => undefined, issue: () => undefined }
 
 const lookupOf = (channel: Channel): Lookup => ({
   ...NOTHING,
@@ -87,14 +82,11 @@ export function useLookup(channel: Channel): Lookup {
   return useMemo(() => keep(channel), [keep, channel])
 }
 
-const ROW = /^kiwi-(?:task|msg|pr|issue|mention):|^kiwi-page:(?:channel|agent|spec):/
+const ROW = /^kiwi-(?:task|msg|pr|issue|mention):/
 const DO = "kiwi-do:"
-const BAR = "kiwi-bar"
 const FIELD = "kiwi-field"
 const FACE = "kiwi-face:"
 const FOLD = "kiwi:fold"
-const OPEN = "kiwi:open"
-const COUNT = /^kiwi:n:(\d+)$/
 const DIFF = "diff"
 
 const TONES = new Set(["alert", "decide", "doing", "live", "review", "quiet"])
@@ -142,8 +134,6 @@ export const inert = (md: string): string => md.replace(ACTION, "kiwi-off:")
 const PUNCT = /[!-/:-@[-`{-~]/g
 
 export const esc = (text: string): string => inert(text).replace(/\s+/g, " ").trim().replace(PUNCT, "\\$&")
-
-export const toned = (text: string, tone?: string, tip?: string): string => `[${esc(text)}](<${doUrl("", { tone: tone?.replace(/^tone-/, ""), tip })}>)`
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const BLOCK = /^( {0,3})(#|>|=+[ \t]*$|-+[ \t]*$)/
@@ -266,10 +256,7 @@ function actOf(node: ASTNode, didOf: (url: string) => Did): { did: Did; nodes: A
   return did.act ? { did, nodes: link?.children ?? [], main: node.type === "Strong" } : null
 }
 
-function personOf(url: string): string | null {
-  if (url.startsWith("kiwi-mention:")) return after(url, "kiwi-mention:")
-  return url.startsWith("kiwi-page:agent:") ? after(url, "kiwi-page:agent:") : null
-}
+const personOf = (url: string): string | null => (url.startsWith("kiwi-mention:") ? after(url, "kiwi-mention:") : null)
 
 function unled(nodes: readonly ASTNode[]): ASTNode[] {
   const [first, ...rest] = nodes
@@ -321,16 +308,7 @@ function Lead({ url, find }: { url: string; find: Lookup }) {
     return issue ? <IssueMark issue={issue} size={14} /> : <Icon name="issue" size={14} />
   }
   if (url.startsWith("kiwi-mention:")) return <Avatar person={find.person(after(url, "kiwi-mention:"))} size="sm" />
-  if (url.startsWith("kiwi-page:agent:")) return <Avatar person={find.person(after(url, "kiwi-page:agent:"))} size="sm" />
-  if (url.startsWith("kiwi-page:channel:")) {
-    const tile = find.tile(after(url, "kiwi-page:channel:"))
-    return tile ? <Face tile={tile} /> : <Icon name="home" size={14} />
-  }
   return <Icon name="spec" size={14} />
-}
-
-function Face({ tile }: { tile: ChannelTile }) {
-  return tile.icon ? <img src={tile.icon} alt="" /> : <span>{tile.title.slice(0, 1).toUpperCase()}</span>
 }
 
 function Trail({ url, find }: { url: string; find: Lookup }) {
@@ -338,23 +316,6 @@ function Trail({ url, find }: { url: string; find: Lookup }) {
   const owner = find.task(Number(after(url, "kiwi-task:")))?.owner
   const person = owner ? find.person(owner) : undefined
   return person ? <Avatar person={person} size="sm" /> : null
-}
-
-function Unfold({ first, label, meta, children }: { first: boolean; label: (open: boolean) => string; meta: ReactNode; children: (open: boolean, toggle: ReactNode) => ReactNode }) {
-  const [open, setOpen] = useState(first)
-  const toggle = (
-    <button type="button" className="pg-meta pg-unfold num" aria-expanded={open} aria-label={label(open)} onClick={() => setOpen(!open)}>
-      {meta}
-      <Icon name="down" size={12} />
-    </button>
-  )
-  return children(open, toggle)
-}
-
-const foldOf = (nodes: readonly ASTNode[]): { first: boolean | undefined; rest: ASTNode[] } => {
-  const at = nodes.findIndex((n) => n.type === "Code" && (textOf(n) === FOLD || textOf(n) === OPEN))
-  const mark = nodes[at]
-  return at < 0 || !mark ? { first: undefined, rest: [...nodes] } : { first: textOf(mark) === OPEN, rest: nodes.filter((_, i) => i !== at) }
 }
 
 const NOT_OURS = (): boolean => false
@@ -438,8 +399,6 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
 
   const say = (nodes: readonly ASTNode[], tools: DrawTools): ReactNode =>
     nodes.map((node, i) => {
-      const count = node.type === "Code" ? COUNT.exec(textOf(node)) : null
-      if (count) return <Count key={i} n={Number(count[1])} loud />
       const url = urlOf(node)
       const who = personOf(url)
       if (who !== null)
@@ -485,22 +444,19 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
     const url = urlOf(head)
     const label = head ? textOf(head) : ""
     const cut = rest.findIndex((n) => n.type === "LineBreak" || n.type === "SoftBreak")
-    const fold = foldOf(cut < 0 ? rest : rest.slice(0, cut))
-    const more = unled(fold.rest)
+    const more = unled(cut < 0 ? rest : rest.slice(0, cut))
     const line = cut < 0 ? [] : unled(rest.slice(cut + 1))
-    const on = url !== "" && find.on?.(url) === true
     const inner = (
       <>
-        <span className={cx("side-icon", url.startsWith("kiwi-page:channel:") && "side-face")}>{lead ?? find.lead?.(url) ?? <Lead url={url} find={find} />}</span>
+        <span className="side-icon">{lead ?? <Lead url={url} find={find} />}</span>
         <span className="pg-name">{label}</span>
       </>
     )
-    const meta = more.length > 0 ? say(more, tools) : null
-    const draw = (shown: boolean, toggle: ReactNode) => (
-      <li key={key} className={cx("pg-item", toggle !== null && shown && "is-open")}>
-        <div className={cx("pg-row", line.length > 0 && "is-two", on && "is-on")}>
+    return (
+      <li key={key} className="pg-item">
+        <div className={cx("pg-row", line.length > 0 && "is-two")}>
           {url ? (
-            <a className="pg-main" href={url} title={label} aria-current={on || undefined} onClick={open(tools, url)} onKeyDown={spaced} onAuxClick={held}>
+            <a className="pg-main" href={url} title={label} onClick={open(tools, url)} onKeyDown={spaced} onAuxClick={held}>
               {inner}
             </a>
           ) : (
@@ -508,11 +464,11 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
               {inner}
             </span>
           )}
-          {toggle ?? (meta !== null && <span className={cx("pg-meta num", toneOf(url, find))}>{meta}</span>)}
+          {more.length > 0 && <span className={cx("pg-meta num", toneOf(url, find))}>{say(more, tools)}</span>}
           {line.length > 0 && <span className="pg-line num">{say(line, tools)}</span>}
-          {find.trail?.(url) ?? <Trail url={url} find={find} />}
+          <Trail url={url} find={find} />
         </div>
-        {shown && below.length > 0 && (
+        {below.length > 0 && (
           <div className="pg-nest">
             {below.map((b, i) => (
               <Fragment key={i}>{piece(b, i, below, tools, inCard) ?? tools.block(b, i)}</Fragment>
@@ -520,12 +476,6 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
           </div>
         )}
       </li>
-    )
-    if (fold.first === undefined || below.length === 0) return draw(true, null)
-    return (
-      <Unfold key={key} first={fold.first} label={(shown) => find.fold?.(url, shown) ?? `${textOf({ type: "Paragraph", children: more }).trim()} · ${label}`} meta={meta}>
-        {draw}
-      </Unfold>
     )
   }
 
@@ -543,8 +493,6 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
   const piece = (node: ASTNode, at: number, all: readonly ASTNode[], tools: DrawTools, inCard: boolean): ReactNode | undefined => {
     if (node.type === "Heading") {
       const level = node.attributes?.level
-      const [first, ...rest] = solid(node)
-      const who = urlOf(first)
       const said = head(node, tools)
       if (said) return said
       if (isFold(node)) {
@@ -553,25 +501,13 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
           <details key={`fold-${all.slice(0, at).filter(isFold).length}`} className="pg-fold">
             <summary>
               <Icon name="chevron" size={12} />
-              {say(unled(rest), tools)}
+              {say(unled(solid(node).slice(1)), tools)}
             </summary>
             {next && (piece(next, at + 1, all, tools, inCard) ?? tools.block(next, at + 1))}
           </details>
         )
       }
       if (level === "1") return <h1 className="pg-title">{tools.inline(node)}</h1>
-      if (level === "2" && first && who.startsWith("kiwi-mention:")) {
-        const sub = textOf({ type: "Paragraph", children: unled(rest) })
-        return (
-          <h2 className="pg-person">
-            <a className="pg-who" href={who} onClick={open(tools, who)} onAuxClick={held}>
-              <Avatar person={find.person(after(who, "kiwi-mention:"))} pip />
-              <span className="pg-who-name">{textOf(first).replace(/^@/, "")}</span>
-            </a>
-            {sub && <span className="pg-who-sub">{sub}</span>}
-          </h2>
-        )
-      }
       if (level === "2") {
         const segs = segsOf(solid(node))
         const tail = segs.length > 1 ? segs.at(-1) : undefined
@@ -609,17 +545,8 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
             ))}
           </div>
         )
-      const only = kids.length === 1 ? urlOf(kids[0]) : ""
-      if (only.startsWith("kiwi-page:") && all[at + 1]?.type === "Heading")
-        return (
-          <a className="pg-crumb" href={only} onClick={open(tools, only)} onAuxClick={held}>
-            <Icon name="back" size={14} />
-            {kids[0] ? textOf(kids[0]) : ""}
-          </a>
-        )
       const before = all[at - 1]
       if (before?.type === "Heading" && before.attributes?.level === "1") return <p className="pg-facts">{say(node.children ?? [], tools)}</p>
-      if (before?.type === "CodeBlock" && before.attributes?.language?.trim() === BAR) return <p className="pg-note">{tools.inline(node)}</p>
       return undefined
     }
     if (node.type === "UnorderedList" || node.type === "OrderedList") {
@@ -693,19 +620,6 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
           ))}
         </div>
       )
-    if (node.type === "CodeBlock" && node.attributes?.language?.trim() === BAR) {
-      const segs = textOf(node)
-        .split("\n")
-        .map((line) => line.trim().split(/\s+/))
-        .flatMap(([status, n]) => (status && Number(n) > 0 ? [{ status, n: Number(n) }] : []))
-      return (
-        <div className="pg-bar" role="img" aria-label={segs.map((s) => `${s.n} ${s.status}`).join(", ")}>
-          {segs.map((s) => (
-            <span key={s.status} className={`pg-seg is-${s.status}`} style={{ flexGrow: s.n }} title={`${s.n} ${s.status}`} />
-          ))}
-        </div>
-      )
-    }
     return undefined
   }
 

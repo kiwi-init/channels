@@ -707,7 +707,6 @@ export interface Channel {
   starting?: number
   goal?: string
   facts?: Fact[]
-  next?: string
   mergedAt?: number[]
   hold?: { note?: string; by: string; at: number }
   compact?: Frozen<Compacted>

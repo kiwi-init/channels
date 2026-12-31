@@ -20,7 +20,8 @@ import { t, wordsVersion } from "~/i18n/i18n"
 import { TASK_TICK_MS } from "~/tasks/tick"
 
 const NeedsYou = later(() => import("~/needs/needs").then((m) => m.NeedsYou))
-const SpecsView = later(() => import("~/specs/view").then((m) => m.SpecsView))
+
+type PageKind = Extract<View, { kind: "github" } | { kind: "needs" }>
 
 export interface Maker {
   seal: Seal
@@ -92,11 +93,6 @@ export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { chan
       if (url.startsWith("kiwi-do:")) return seal.run(url)
       const gh = /^kiwi-(pr|issue):(.+)\/(\d+)$/.exec(url)
       if (gh) return go({ to: "panel", panel: { kind: gh[1] === "pr" ? "pr" : "issue", repo: gh[2]!, number: Number(gh[3]) } })
-      const to = url.slice("kiwi-page:".length)
-      const spec = /^spec:(\d+)(?::(spec|inside|result))?$/.exec(to)
-      if (spec) return go({ to: "spec", ask: Number(spec[1]), part: spec[2] === "inside" || spec[2] === "result" ? spec[2] : "spec" })
-      if (to === "specs") return go({ to: "spec", ask: null })
-      if (to === "github" || to === "needs") return go({ to: "tab", tab: to })
     },
     [seal, go]
   )
@@ -104,26 +100,19 @@ export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { chan
   return <Body text={text} seq={Number.MAX_SAFE_INTEGER} names={names} tasks={tasks} onImage={openImage} onMessage={onMessage} onPage={onPage} draw={draw} />
 }
 
-export function PageFrame({ kind, children, more }: { kind: string; children: ReactNode; more?: ReactNode }) {
+export function PageFrame({ kind, children }: { kind: string; children: ReactNode }) {
   return (
     <div className={`page is-${kind}`}>
       <article className="page-text">{children}</article>
-      {more}
     </div>
   )
 }
 
-export function Page({ channel, view }: { channel: Channel; view: View }) {
+export function Page({ channel, view }: { channel: Channel; view: PageKind }) {
   if (view.kind === "needs")
     return (
       <Suspense fallback={null}>
         <NeedsYou channel={channel} />
-      </Suspense>
-    )
-  if (view.kind === "specs" || view.kind === "spec")
-    return (
-      <Suspense fallback={null}>
-        <SpecsView channel={channel} />
       </Suspense>
     )
   return <Github channel={channel} />

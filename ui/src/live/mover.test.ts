@@ -4,7 +4,7 @@ import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { tasksOf } from "~/live/map"
 import type { Channel, Task } from "~/model"
-import { moverTag, moverWords, quietFor, quietTasks, quietWords, seesQuiet } from "~/tasks/mover"
+import { moverTag, moverWords, quietFor, quietWords } from "~/tasks/mover"
 
 const HEAD = "1".repeat(40)
 const MIN = 60_000
@@ -80,21 +80,11 @@ describe("a task shows whose move it is and how long it has been quiet (#3930 §
     expect(quietWords(channel([stepped]), stepped, 3000 + 7 * MIN)).toBe("quiet 7m with mac (a wake was attempted)")
   })
 
-  test("a person with the move is never on the quiet list", () => {
+  test("a person with the move is never called quiet", () => {
     const wires = [event(TASK, "jow", { op: "task.add", title: "export", owner: "win", review: "jow" }), event(3, "win", { op: "task.update", task: TASK, state: "review", at: HEAD })]
     const task = shown(wires, 3000 + 90 * MIN)
     expect(task.mover).toEqual({ kind: "member", name: "jow", move: "review" })
     expect(task.quiet).toBeUndefined()
-  })
-
-  test("the quiet list is for the owner and the lead, oldest first", () => {
-    const now = 3000 + 30 * MIN
-    const task = shown(inReview(), now)
-    const older: Task = { ...task, id: 9, quiet: { with: "win", since: 0, from: 20 * MIN, every: 20 * MIN, step: 2 } }
-    expect(quietTasks(channel([task, older]), now).map((t) => t.id)).toEqual([9, TASK])
-    expect(seesQuiet(channel([task]))).toBe(true)
-    expect(seesQuiet(channel([task], "owl"))).toBe(true)
-    expect(seesQuiet(channel([task], "win"))).toBe(false)
   })
 })
 

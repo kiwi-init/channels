@@ -7,7 +7,7 @@ import { targetWords } from "~/tasks/round-words"
 import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel } from "~/model"
 import { nickname } from "~/names"
 import { openAsks } from "~/needs/open"
-import { nowOf, stageWords } from "~/now"
+import { doneToday, stageWords } from "~/now"
 import { wordsPlain, wordsRaw } from "~/words"
 import { t } from "~/i18n/i18n"
 import { cutText } from "~/kit/cut-text"
@@ -82,14 +82,13 @@ export function homeOf(c: Source): HomeChannel {
     .map((a): HomeAsk => ({ id: a.id, at: a.at, ...lineOf(c, a) }))
   const crew = crewOf(c)
   const agents = crew.agents.map((a) => agentOf(c, a)).sort((a, b) => AGENT_ORDER[a.state] - AGENT_ORDER[b.state] || a.nick.localeCompare(b.nick))
-  const now = nowOf({ tasks: c.tasks })
   return {
     code: c.code,
     title: c.title,
     lead: crew.lead,
     leadName: crew.leadName,
     asks,
-    doneToday: now.doneCount,
+    doneToday: doneToday(c),
     red: c.tasks.filter((t) => !t.archived && !t.cancelled && t.status !== "done" && stageWords(t).red).length,
     agents,
     ...(c.loading ? { loading: true as const } : {}),

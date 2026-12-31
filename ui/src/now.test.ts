@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Channel, Person, PullRequest, Task } from "~/model"
 import { headerLine, startOfDay } from "~/header-line"
-import { nowOf, stageWords } from "~/now"
+import { doneToday, stageWords } from "~/now"
 
 const NOW = new Date(2026, 9, 28, 15, 0).getTime()
 const ago = (min: number): number => NOW - min * 60_000
@@ -69,23 +69,17 @@ describe("stageWords", () => {
   })
 })
 
-describe("nowOf", () => {
-  test("lists working tasks newest first, five at most, and what was done today", () => {
+describe("doneToday", () => {
+  test("counts what was done or merged today, and nothing archived, cancelled or older", () => {
     const tasks = [
-      ...[1, 2, 3, 4, 5, 6].map((id) => task(id)),
-      task(7, { status: "todo" }),
-      task(8, { status: "todo", pr: pr(8) }),
-      task(9, { status: "doing", archived: true }),
+      task(1),
+      task(9, { status: "done", archived: true, updatedAt: ago(5) }),
       task(10, { status: "done", pr: pr(10, { state: "merged", mergedAt: ago(30) }), updatedAt: ago(60 * 24 * 3) }),
       task(11, { status: "done", updatedAt: startOfDay(NOW) - 1 }),
       task(12, { status: "done", cancelled: true, updatedAt: ago(5) }),
+      task(13, { status: "done", updatedAt: startOfDay(NOW) }),
     ]
-    const now = nowOf(channel({ tasks, next: "ship it" }), NOW)
-    expect(now.next).toBe("ship it")
-    expect(now.working.map((t) => t.id)).toEqual([1, 2, 3, 4, 5])
-    expect(now.more).toBe(2)
-    expect(now.done.map((t) => t.id)).toEqual([10])
-    expect(now.doneCount).toBe(1)
+    expect(doneToday(channel({ tasks }), NOW)).toBe(2)
   })
 })
 
