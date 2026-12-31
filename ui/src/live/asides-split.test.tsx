@@ -6,7 +6,8 @@ import { createRoot, type Root } from "react-dom/client"
 
 import type * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
-import { asideKey, markSeenIn, seenIn, shownKey, shownMark } from "@kiwi/app/threads.ts"
+import { noteOpened, noteUnopened } from "@kiwi/channel/unopened.ts"
+import { asideKey, markSeenIn, READ_FLOOR, seenIn, shownKey, shownMark } from "@kiwi/app/threads.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { dmPlace, fold, placeKey, type Roster } from "@kiwi/core/state.ts"
 import { unreadIn } from "~/chat/conversation"
@@ -130,7 +131,7 @@ async function opened(room: string, first: Now) {
   let handle = handleOf(first)
   spy = spyOn(channels, "useChannel").mockImplementation(() => handle)
   root = createRoot(container() as unknown as HTMLElement)
-  const show = (where: Where | null) => act(async () => root?.render(<OpenMember member={member} view={{ where, task: null, thread: null }} />))
+  const show = (where: Where | null, thread: number | null = null) => act(async () => root?.render(<OpenMember member={member} view={{ where, task: null, thread }} />))
   await show(null)
   return {
     show,
@@ -441,6 +442,104 @@ test("a post of the agent that loads only after the shown part was told is unrea
   expect(owl()).toMatchObject({ unread: 1, asideSeen: 5 })
   await other.show(owlChat)
   expect(owl()?.unread).toBe(0)
+})
+
+async function readPast(room: string, first: Now, where: Where, whole: Now) {
+  noteUnopened(room, first.holes ?? [])
+  const ch = await opened(room, first)
+  await ch.show(where)
+  await ch.show(null)
+  noteOpened(room, first.holes ?? [])
+  await ch.now(whole, null)
+  return ch
+}
+
+test.each([null, "owl"])("a message that couldn't be opened while its chat was read is unread once it can be (orchestrator: %s)", async (lead) => {
+  const room = `split-late-${lead}`
+  markSeenIn(room, { main: 10 })
+  const whole = { messages: [said(10, "owl"), said(20, "owl"), said(30, "owl")], lead }
+  const ch = await readPast(room, { messages: [said(10, "owl"), said(30, "owl")], lead, holes: [20] }, general, whole)
+  expect(ch.one()?.unread).toBe(1)
+  await ch.show(general)
+  await ch.show(null)
+  expect(ch.one()?.unread).toBe(0)
+})
+
+test("the same in a direct chat, and reading another chat leaves it unread", async () => {
+  const room = "split-late-direct"
+  markSeenIn(room, { main: 40, [placeKey(dmPlace("jow", "win"))]: 10 })
+  const whole = { messages: [direct(10), direct(20), direct(30), said(40, "owl")], lead: null }
+  const ch = await readPast(room, { ...whole, messages: [direct(10), direct(30), said(40, "owl")], holes: [20] }, winChat, whole)
+  expect(ch.win()?.unread).toBe(1)
+  await ch.show(general)
+  expect(ch.win()?.unread).toBe(1)
+  await ch.show(winChat)
+  expect(ch.win()?.unread).toBe(0)
+})
+
+test("a reply that opens late is unread in its thread until the thread is shown, also when the room was", async () => {
+  const room = "split-late-thread"
+  markSeenIn(room, { main: 10 })
+  const reply = (seq: number) => ({ ...said(seq, "owl"), re: [10] }) as Wire
+  const first = { messages: [said(10, "jow"), reply(30)], lead: null, holes: [20] }
+  const whole = { messages: [said(10, "jow"), reply(20), reply(30)], lead: null }
+  noteUnopened(room, [20])
+  const ch = await opened(room, first)
+  const thread = () => openedChannel("kiwi")?.threads.find((x) => x.root === 10)?.unread
+  await ch.show(general, 10)
+  await ch.show(null)
+  expect(thread()).toBe(0)
+  noteOpened(room, [20])
+  await ch.now(whole, null)
+  expect(thread()).toBe(1)
+  await ch.show(general)
+  expect(thread()).toBe(1)
+  await ch.show(general, 10)
+  expect(thread()).toBe(0)
+})
+
+test("a deleted one has no badge", async () => {
+  const room = "split-late-deleted"
+  markSeenIn(room, { main: 10 })
+  const deletes = { ...said(30, "owl"), kind: "event", body: "", ev: { op: "msg.delete", seq: 20 } } as Wire
+  const messages = [said(10, "owl"), said(20, "owl"), deletes, said(40, "owl")]
+  const ch = await readPast(room, { messages: [said(10, "owl"), said(40, "owl")], lead: null, holes: [20] }, general, { messages, lead: null })
+  expect(ch.one()?.unread).toBe(0)
+})
+
+test.each(["here, before the message opens", "on another device"])("Mark all as read clears it when it was pressed %s", async (at) => {
+  const room = `split-late-all-${at}`
+  markSeenIn(room, { main: 10 })
+  noteUnopened(room, [20])
+  const first = { messages: [said(10, "owl"), said(30, "owl")], lead: null, holes: [20] }
+  const ch = await opened(room, first)
+  await ch.show(general)
+  if (at === "on another device") await act(async () => markSeenIn(room, { [READ_FLOOR]: 30 }))
+  else await act(async () => makeActions().markChannelRead("kiwi"))
+  noteOpened(room, [20])
+  await ch.now({ messages: [said(10, "owl"), said(20, "owl"), said(30, "owl")], lead: null }, null)
+  expect(ch.one()?.unread).toBe(0)
+})
+
+test("one that opened before anything was read here follows the mark of another device", async () => {
+  const room = "split-late-opened"
+  markSeenIn(room, { main: 10 })
+  noteUnopened(room, [20])
+  noteOpened(room, [20])
+  const ch = await opened(room, { messages: [said(10, "owl"), said(20, "owl"), said(30, "owl")], lead: null })
+  await act(async () => markSeenIn(room, { main: 30 }))
+  expect(ch.one()?.unread).toBe(0)
+})
+
+test("5,000 that couldn't be opened are all unread once they can be, and one look at the chat clears them", async () => {
+  const room = "split-late-many"
+  markSeenIn(room, { main: 10 })
+  const many = Array.from({ length: 5_000 }, (_, i) => 11 + i)
+  const whole = { messages: [said(10, "owl"), ...many.map((seq) => said(seq, "owl")), said(5_011, "owl")], lead: null }
+  const ch = await readPast(room, { messages: [said(10, "owl"), said(5_011, "owl")], lead: null, holes: many }, general, whole)
+  expect(ch.one()?.unread).toBe(5_000)
+  await ch.show(general)
+  expect(ch.one()?.unread).toBe(0)
 })
 
 const question = (seq: number, from: string): Wire => ({ ...said(seq, from), kind: "ask", to: ["jow"] }) as Wire

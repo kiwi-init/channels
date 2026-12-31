@@ -1,3 +1,4 @@
+import { forgetUnopened, lateIn, notePassed } from "./unopened.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { Member } from "@kiwi/core/membership.ts";
@@ -1034,6 +1035,21 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     await until(() => store.handle.value.caughtUp);
     expect(store.handle.value.arrived).toBe(true);
     stop();
+    close();
+  });
+
+  test("a message that can't be opened is remembered until it can, for the reading that goes past it", async () => {
+    const r = relay(4);
+    const { store, close } = await opened(r);
+    for (const seq of [1, 4]) r.say({ _tag: "Message", message: msg(seq), row: null });
+    for (const seq of [2, 3]) r.say({ _tag: "Unread", seq, row: null });
+    await until(() => store.handle.value.messages.length === 2);
+    r.say({ _tag: "Message", message: msg(3), row: null });
+    await until(() => store.handle.value.messages.length === 3);
+    const { roomId } = member.access;
+    notePassed(roomId, 4, 0, "place", () => []);
+    expect(lateIn(roomId, "place")).toEqual([[2, 2]]);
+    forgetUnopened(roomId);
     close();
   });
 

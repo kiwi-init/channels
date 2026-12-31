@@ -1,4 +1,5 @@
 import { forgetSeen } from "@kiwi/app/threads.ts"
+import { forgetUnopened } from "@kiwi/channel/unopened.ts"
 import { forgetNews } from "@kiwi/channel/news.ts"
 import { whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
@@ -146,6 +147,7 @@ whenForgotten((member) => {
   forgetBoxes(member)
   forgetNews(member.access.roomId)
   forgetSeen(member.access.roomId)
+  forgetUnopened(member.access.roomId)
   forgetAsides(member.access.roomId)
   return forgetUnsent(ownerOf(member.access.roomId, member.identity.pk))
 })
