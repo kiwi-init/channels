@@ -31,8 +31,8 @@ const CHANNEL = "garden";
 const SAID = "Water the tulips";
 const DRAFT = "Unsent words about tulips";
 const STARTS = [
-  { name: "3-first-start", port: 9333, look: [] },
-  { name: "4-second-start", port: 9334, look: ["--v2"] },
+  { name: "3-first-start", port: 9333 },
+  { name: "4-second-start", port: 9334 },
 ];
 const CHOSEN = ["Dark", "Lato", "Large"];
 
@@ -476,8 +476,8 @@ try {
   await close(desk.oldMain, "the released app");
   await desk.update();
   say(`updated to ${version}`);
-  for (const { name, port, look } of STARTS) {
-    desk.openNew([`--remote-debugging-port=${port}`, ...look]);
+  for (const { name, port } of STARTS) {
+    desk.openNew([`--remote-debugging-port=${port}`]);
     const page = await newPage(port);
     const gone = await lost(page, key, name);
     if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${name})`);
