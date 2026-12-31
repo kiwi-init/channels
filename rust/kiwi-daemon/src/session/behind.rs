@@ -556,7 +556,18 @@ pub(crate) mod tests {
         HangsOver(i64),
     }
 
+    #[derive(Clone, Copy, PartialEq)]
+    pub(crate) enum Posts {
+        Unread,
+        Kept,
+        Refused,
+        AnswerLost,
+    }
+
     pub(crate) struct Kept {
+        pub posts: Posts,
+        pub refuses_leaving: bool,
+        pub left: usize,
         pub envs: Vec<Value>,
         pub members: Value,
         pub mood: Mood,
@@ -566,6 +577,32 @@ pub(crate) mod tests {
     }
 
     impl Kept {
+        fn take(&mut self, method: &str, path: &str, sent: &str) -> Option<(u16, Value)> {
+            let busy = Some((503, json!({ "error": "the disk is full" })));
+            if method == "DELETE" && path.contains("/members/me") {
+                if self.refuses_leaving {
+                    return busy;
+                }
+                self.left += 1;
+                return Some((200, json!({ "left": true })));
+            }
+            if method != "POST" || !path.contains("/messages") || self.posts == Posts::Unread {
+                return None;
+            }
+            if self.posts == Posts::Refused {
+                return busy;
+            }
+            let seq = self.envs.len() as i64 + 1;
+            let post: Value = serde_json::from_str(sent).unwrap();
+            self.envs.push(
+                json!({"seq": seq, "ts": 1000 + seq, "iv": post["iv"], "ct": post["ct"], "e": 0}),
+            );
+            match self.posts {
+                Posts::AnswerLost => busy,
+                _ => Some((200, json!({ "seq": seq, "ts": 1000 + seq }))),
+            }
+        }
+
         fn answer(&mut self, path: &str, first: bool) -> Option<(u16, Value)> {
             let head = self.envs.len();
             let asked = |k: &str| -> Option<i64> {
@@ -629,16 +666,22 @@ pub(crate) mod tests {
                         .to_lowercase()
                         .split_once("content-length:")
                         .and_then(|(_, n)| n.lines().next()?.trim().parse::<usize>().ok());
-                    let mut left = size.unwrap_or(0).saturating_sub(sent.len());
-                    while left > 0 {
+                    let mut sent = sent.to_string();
+                    while sent.len() < size.unwrap_or(0) {
                         match s.read(&mut chunk).await {
-                            Ok(n) if n > 0 => left = left.saturating_sub(n),
+                            Ok(n) if n > 0 => sent.push_str(&String::from_utf8_lossy(&chunk[..n])),
                             _ => return,
                         }
                     }
-                    let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
+                    let mut words = text.split_whitespace();
+                    let method = words.next().unwrap_or("").to_string();
+                    let path = words.next().unwrap_or("").to_string();
                     let mut first = true;
+                    let taken = kept.lock().unwrap().take(&method, &path, &sent);
                     let (status, body) = loop {
+                        if let Some(answer) = taken {
+                            break answer;
+                        }
                         let answer = kept.lock().unwrap().answer(&path, first);
                         first = false;
                         if let Some(answer) = answer {
@@ -666,7 +709,7 @@ pub(crate) mod tests {
         pub key: String,
         pub kept: Arc<Plain<Kept>>,
         url: String,
-        store: Store,
+        pub store: Store,
         dir: tempfile::TempDir,
     }
 
@@ -683,6 +726,9 @@ pub(crate) mod tests {
                 .collect();
             let members = [&ash, &wren, &crow].map(|who| record(&ash, &key, who));
             let kept = Arc::new(Plain::new(Kept {
+                posts: Posts::Unread,
+                refuses_leaving: false,
+                left: 0,
                 envs,
                 members: json!(members),
                 mood: Mood::Fine,
@@ -751,7 +797,7 @@ pub(crate) mod tests {
             (home, d)
         }
 
-        fn seat(&self, who: &Identity) -> Arc<Mutex<Session>> {
+        pub(crate) fn seat(&self, who: &Identity) -> Arc<Mutex<Session>> {
             let access = Access::from_channel(self.config().as_object().unwrap(), who.clone());
             let mut session =
                 Session::without_key_file("ch", self.dir.path().to_path_buf(), access.unwrap());

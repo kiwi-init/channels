@@ -931,7 +931,7 @@ async fn relay_on(at: std::net::SocketAddr, replies: Reply) -> FakeRelay {
     FakeRelay { at, asked, serving }
 }
 
-const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}";
+const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 62\r\nconnection: close\r\n\r\n{\"ok\":true,\"seq\":2,\"ts\":2,\"messages\":[],\"head\":1,\"members\":[]}";
 
 async fn in_channels(h: &Path, channels: &[(&str, &str, &[&str])]) -> Daemon {
     let mut all = serde_json::Map::new();
