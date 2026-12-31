@@ -20,9 +20,18 @@ export const replyTo = ({ seq, from, local }: Target, excerpt: string | null = n
   excerpt,
 })
 
-export function replyByNumber(messages: readonly Message[], seq: number, where: Where): Quoting | null {
+export type Resolved = { state: "here"; m: Message } | { state: "deleted" | "elsewhere" | "unloaded" }
+
+export function resolved(messages: readonly Message[], seq: number, where: Where): Resolved {
   const m = messages.find((x) => x.seq === seq)
-  return !m || sameWhere(m.where, where) ? replyTo(m ?? { seq }) : null
+  if (!m) return { state: "unloaded" }
+  if (!sameWhere(m.where, where)) return { state: "elsewhere" }
+  return m.deleted ? { state: "deleted" } : { state: "here", m }
+}
+
+export function replyByNumber(messages: readonly Message[], seq: number, where: Where): Quoting | null {
+  const at = resolved(messages, seq, where)
+  return at.state === "elsewhere" ? null : replyTo(at.state === "here" ? at.m : { seq })
 }
 
 const met = new WeakSet<object>()

@@ -19,7 +19,7 @@ import {
   type FileShelf,
   wordsBack,
 } from "~/chat/drafts"
-import { replyByNumber, replyTo } from "~/chat/reply"
+import { replyByNumber, replyTo, resolved } from "~/chat/reply"
 import type { Upload } from "~/model"
 import { wrote } from "~/words"
 import { keysHint } from "~/kit/keys"
@@ -106,6 +106,20 @@ describe("the chosen reply", () => {
     expect(replyByNumber(messages, 4, general)).toEqual({ kind: "message", to: { seq: 4, from: "owl" }, excerpt: null })
     expect(replyByNumber(messages, 3, general)).toEqual({ kind: "message", to: { seq: 3 }, excerpt: null })
     expect(replyByNumber(messages, 5, general)).toBeNull()
+  })
+
+  test("chosen by its number while it wasn't loaded, a message of another room shows nothing once that room is loaded", () => {
+    const general = { kind: "room", room: "general" } as const
+    const hut = { kind: "room", room: "hut" } as const
+    const secret = { seq: 5, from: "owl", at: 1, text: wrote("only for the hut"), where: hut }
+    chooseReply(room, replyByNumber([], 5, general))
+    const seq = 5
+    expect(replyIn(room)).toEqual({ kind: "message", to: { seq }, excerpt: null })
+    expect(resolved([], seq, general)).toEqual({ state: "unloaded" })
+    expect(resolved([secret], seq, general)).toEqual({ state: "elsewhere" })
+    expect(resolved([secret], seq, hut)).toEqual({ state: "here", m: secret })
+    expect(resolved([{ ...secret, deleted: true }], seq, hut)).toEqual({ state: "deleted" })
+    chooseReply(room, null)
   })
 
   test("a message that came back takes the chosen reply over, and lets go of it when it arrives after all", () => {

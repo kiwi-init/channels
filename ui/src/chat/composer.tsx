@@ -1,4 +1,5 @@
 import "~/i18n/en/chat-box"
+import "~/i18n/en/chat-message"
 import { lazy, type KeyboardEvent, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { IMAGE_TYPES, useAttach } from "~/chat/attach"
@@ -9,7 +10,7 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerFor } from "~/chat/doc/sayer"
-import { justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
+import { justChosen, preview, replyTo as replyingTo, resolved, useReplying } from "~/chat/reply"
 import { attached, chooseReply, composerKey, drafts, edited, giveBack, repliesTo, replyBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
@@ -54,9 +55,11 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
-  const answering = useMemo(() => (replyTo ? channel.messages.find((m) => m.seq === replyTo.seq) : undefined), [channel.messages, replyTo])
-  const excerpt = answering?.deleted ? null : (quoting?.excerpt ?? null)
-  const answersWhom = replyTo && (replyTo.from === undefined ? `#${replyTo.seq}` : nickname(channel, replyTo.from))
+  const target = useMemo(() => replyTo && resolved(channel.messages, replyTo.seq, where), [channel.messages, replyTo, where])
+  const answering = target?.state === "here" ? target.m : undefined
+  const excerpt = target?.state === "deleted" || target?.state === "elsewhere" ? null : (quoting?.excerpt ?? null)
+  const author = answering?.from ?? (target?.state === "elsewhere" ? undefined : replyTo?.from)
+  const answersWhom = replyTo && (author === undefined ? `#${replyTo.seq}` : nickname(channel, author))
   const key = composerKey(channel.code, where, inThread)
   const posts = !channel.people.find((p) => p.you)?.readOnly
   const [text, setText] = useState(() => drafts.get(key) ?? "")
@@ -294,9 +297,9 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   const quoteLine = useMemo(() => {
     if (excerpt) return excerpt.replace(/\s+/g, " ")
-    if (answering?.deleted) return t("chat.message.deleted")
+    if (target?.state === "deleted") return t("chat.message.deleted")
     return answering ? withNames(wordsRaw(answering.text), channel.nicknames, preview) : ""
-  }, [excerpt, answering, channel.nicknames])
+  }, [excerpt, answering, target, channel.nicknames])
 
   return (
     <div className="compose" ref={box}>
