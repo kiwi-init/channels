@@ -38,7 +38,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: cargo build --release --locked -p channels
       - name: Run the TS CLI tests on both
-        run: bun scripts/rust-parity.ts --bin rust/target/release/channels --out "$RUNNER_TEMP/parity" --jobs 3 || true
+        run: bun scripts/rust-parity.ts --bin rust/target/release/channels --out "$RUNNER_TEMP/parity" --jobs 3
       - if: always()
         name: Report
         run: cat "$RUNNER_TEMP/parity/report.md" >> "$GITHUB_STEP_SUMMARY" || true
