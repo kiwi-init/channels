@@ -1,20 +1,40 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { newChannelKey, newRoomId, seal } from "../../../packages/core/src/crypto.ts";
-import { generateIdentity, sign } from "../../../packages/core/src/identity.ts";
+import { newChannelKey, newRoomId, sealBytes } from "../../../packages/core/src/crypto.ts";
+import { canonical, generateIdentity, signText } from "../../../packages/core/src/identity.ts";
 
 const room = newRoomId();
 const key = newChannelKey();
 const wren = await generateIdentity("wren");
 
-const nested = (levels: number, inside: unknown): unknown => (levels > 0 ? nested(levels - 1, levels % 2 ? [inside] : { a: inside }) : inside);
-const message = (depth: number) => sign(wren, { v: 1, id: "m1", from: "wren", kind: "msg", body: "hi", ts: 1_700_000_000_000, later: nested(depth - 1, 1) });
+const sealed = (text: string, ad: string) => sealBytes(key, new TextEncoder().encode(text), ad);
+const nested = (levels: number): string => (levels > 0 ? (levels % 2 ? `[${nested(levels - 1)}]` : `{"a":${nested(levels - 1)}}`) : "1");
+const later = (depth: number): string => `"later":${nested(depth - 1)}`;
+
+async function signed(extra: object): Promise<string> {
+  const unsigned = { v: 1, id: "m1", from: "wren", ts: 1_700_000_000_000, ...extra, pk: wren.pk };
+  return JSON.stringify({ ...unsigned, sig: await signText(wren, canonical(unsigned)) });
+}
+
+const message = (depth: number, body = "hi") => signed({ kind: "msg", body, later: JSON.parse(nested(depth - 1)) as unknown });
+const repeated = async (first: number, last: number) => (await message(last)).replace('"later":', `${later(first)},"later":`);
+
+const texts: [name: string, want: boolean, text: string][] = [];
+for (const depth of [2, 126, 127, 128, 1_000]) texts.push([`${depth} levels`, depth <= 127, await message(depth)]);
+for (const depth of [127, 128]) texts.push([`${depth} levels and half a character`, depth <= 127, await message(depth, "hi\ud83d")]);
+for (const [first, last] of [
+  [127, 2],
+  [128, 2],
+  [2, 127],
+  [2, 128],
+] as const)
+  texts.push([`a repeated name, ${first} levels and then ${last}`, Math.max(first, last) <= 127, await repeated(first, last)]);
 
 const cases: object[] = [];
-for (const depth of [2, 126, 127, 128, 1_000]) {
-  const want = depth <= 127;
-  cases.push({ name: `message ${depth}`, want, ...(await seal(key, room, await message(depth))) });
-  cases.push({ name: `letter ${depth}`, want, letter: { room: "r1", n: 1 }, ...(await seal(key, `${room}/room/r1/1`, await message(depth))) });
+for (const [name, want, text] of texts) {
+  const letter = { room: "r1", n: 1, ...(await sealed(text, `${room}/room/r1/1`)) };
+  const outer = await signed({ kind: "event", body: "", ev: { op: "room.msg", ...letter } });
+  cases.push({ name, want, message: await sealed(text, room), letter, outer: await sealed(outer, room) });
 }
 
 writeFileSync(join(import.meta.dir, "depth.json"), JSON.stringify({ room, key, cases }, null, 1) + "\n");

@@ -1,5 +1,5 @@
 import { received } from "./client/history.ts";
-import { open, seal } from "./crypto.ts";
+import { MAX_DEPTH, open, seal } from "./crypto.ts";
 import { verify } from "./identity.ts";
 import type { Envelope, Message } from "./protocol.ts";
 import { asSent, wellFormed } from "./protocol-checks.ts";
@@ -67,7 +67,7 @@ async function openChecked(row: CachedRow, roomId: string, keys: Record<string, 
   for (const e of epochs) {
     const key = keys[e];
     if (!key) continue;
-    const opened = (await open(key, roomId, row.iv, row.ct)) as { seq?: unknown; msg?: unknown; raw?: unknown; sealed?: unknown; ok?: unknown; rocc?: unknown } | null;
+    const opened = (await open(key, roomId, row.iv, row.ct, MAX_DEPTH + 1)) as { seq?: unknown; msg?: unknown; raw?: unknown; sealed?: unknown; ok?: unknown; rocc?: unknown } | null;
     if (!opened || opened.seq !== row.seq) continue;
     if (wellFormedRaw(opened.raw)) return reopen(row.seq, opened.raw, opened.ok, roomId, keys).catch((): Opened => ({ m: { seq: row.seq, unread: true, failed: true } }));
     if (!opened.msg || typeof opened.msg !== "object") continue;

@@ -1,56 +1,66 @@
 import { expect, test } from "bun:test";
-import { openRow, packEnvelope } from "@kiwi/core/cache-row.ts";
+import { openRow, packEnvelope, packRow } from "@kiwi/core/cache-row.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { open, seal } from "@kiwi/core/crypto.ts";
-import { generateIdentity, sign, verify } from "@kiwi/core/identity.ts";
+import { open, openSent, sealBytes } from "@kiwi/core/crypto.ts";
+import { generateIdentity, verify } from "@kiwi/core/identity.ts";
 import { openLetter } from "@kiwi/core/private-room.ts";
 import { malformationOf, wellFormed } from "@kiwi/core/protocol-checks.ts";
 import type { Envelope } from "@kiwi/core/protocol.ts";
 import v from "../rust/kiwi-core/vectors/depth.json";
 import { runAgent } from "../src/agent.ts";
 
-const TOO_DEEP = "it is nested too deeply";
+const KEYS = { "0": v.key };
+const nested = (levels: number): string => "[".repeat(levels) + "]".repeat(levels);
 
-test("a message nested too deeply is refused, also inside a letter", async () => {
+test("a message nested too deeply is refused as it was sent, also inside a letter", async () => {
   for (const c of v.cases) {
-    const p = c.letter ? await openLetter(v.room, { ...c.letter, iv: c.iv, ct: c.ct }, v.key) : await open(v.key, v.room, c.iv, c.ct);
-    expect([c.name, malformationOf(p), wellFormed(p) && (await verify(p))]).toEqual([c.name, c.want ? null : TOO_DEEP, c.want]);
+    const read = async (p: unknown) => wellFormed(p) && (await verify(p));
+    const { iv, ct } = c.message;
+    expect([c.name, await read(await open(v.key, v.room, iv, ct)), await read(await openLetter(v.room, c.letter, v.key))]).toEqual([c.name, c.want, c.want]);
   }
+});
+
+test("a message built too deep is refused before it is sent", () => {
+  const built = (depth: number) => ({ v: 1, id: "m1", from: "wren", kind: "msg", body: "hi", ts: 1, later: JSON.parse(nested(depth - 1)) as unknown });
+  expect([malformationOf(built(127)), malformationOf(built(128))]).toEqual([null, "it is nested too deeply"]);
 });
 
 async function channel() {
   const me = await generateIdentity("mac");
-  return new Channel({ roomId: v.room, ownerPk: me.pk, ownerXpk: me.xpk ?? "", epoch: 0, keys: { "0": v.key } }, "http://127.0.0.1:1", me);
+  const ch = new Channel({ roomId: v.room, ownerPk: me.pk, ownerXpk: me.xpk ?? "", epoch: 0, keys: KEYS }, "http://127.0.0.1:1", me);
+  (ch as unknown as { core: { roomKeys: Map<string, string> } }).core.roomKeys.set("r1/1", v.key);
+  return ch;
 }
 
-test("such a message counts as arrived and malformed, and nothing waits for it", async () => {
+test("such a message counts as arrived and malformed, a good one arrives, and both also inside a letter", async () => {
   const ch = await channel();
-  const cases = v.cases.filter((c) => !c.letter);
-  for (const [i, c] of cases.entries()) {
-    const env: Envelope = { seq: i + 1, ts: 1, e: 0, iv: c.iv, ct: c.ct };
+  const envelopes = v.cases.flatMap((c) => [
+    { ...c.message, c, room: undefined },
+    { ...c.outer, c, room: "r1" },
+  ]);
+  for (const [i, { iv, ct, c, room }] of envelopes.entries()) {
+    const env: Envelope = { seq: i + 1, ts: 1, e: 0, iv, ct };
     const m = await runAgent(ch.fx.decrypt(env));
-    expect([c.name, m?.seq ?? null, ch.dropped(env.seq), ch.unopened.has(env.seq)]).toEqual([c.name, c.want ? env.seq : null, !c.want, false]);
-    const row = await openRow(await packEnvelope(v.key, v.room, 0, env), v.room, { "0": v.key });
-    expect(row).toMatchObject(c.want ? { seq: env.seq, body: "hi" } : { seq: env.seq, unread: true });
+    const got = m && { body: m.body.replace("\ufffd", ""), ok: m.sigOk, room: m.room };
+    expect([c.name, got, ch.dropped(env.seq), ch.unopened.has(env.seq)]).toEqual([c.name, c.want ? { body: "hi", ok: true, room } : null, !c.want, false]);
   }
 });
 
-test("a letter in a private room that is nested too deeply counts as malformed as well", async () => {
+test("a kept row reads the same message, up to the limit and not past it", async () => {
   const ch = await channel();
-  (ch as unknown as { core: { roomKeys: Map<string, string> } }).core.roomKeys.set("r1/1", v.key);
-  const letters = v.cases.filter((c) => c.letter);
-  for (const [i, c] of letters.entries()) {
-    const outer = await sign(await generateIdentity("wren"), {
-      v: 1 as const,
-      id: "o1",
-      from: "wren",
-      kind: "event" as const,
-      body: "",
-      ts: 1,
-      ev: { op: "room.msg" as const, room: "r1", n: 1, iv: c.iv, ct: c.ct },
-    });
-    const env: Envelope = { seq: i + 1, ts: 1, e: 0, ...(await seal(v.key, v.room, outer)) };
-    await runAgent(ch.fx.decrypt(env));
-    expect(c.want || ch.dropped(env.seq)).toBe(true);
+  for (const [i, c] of v.cases.entries()) {
+    const env: Envelope = { seq: i + 1, ts: 1, e: 0, ...c.message };
+    const row = await openRow(await packEnvelope(v.key, v.room, 0, env), v.room, KEYS);
+    expect(row).toMatchObject(c.want ? { seq: env.seq, sigOk: true } : { seq: env.seq, unread: true });
+    const m = await runAgent(ch.fx.decrypt(env));
+    if (m) expect(await openRow(await packRow(v.key, v.room, 0, m), v.room, KEYS)).toMatchObject({ seq: env.seq, id: "m1" });
   }
+});
+
+test("only whole JSON is a refused message, whatever its depth; anything else didn't open", async () => {
+  const read = async (text: string) => openSent(v.key, v.room, ...(Object.values(await sealBytes(v.key, new TextEncoder().encode(text), v.room)) as [string, string]));
+  for (const levels of [128, 1_000, 100_000]) expect(await read(nested(levels))).toEqual({ payload: null });
+  for (const text of ["[".repeat(200), `${nested(200)}x`, "{"]) expect(await read(text)).toBeNull();
+  const quoted = `\\"${nested(200)}`;
+  expect(await read(JSON.stringify(quoted))).toEqual({ payload: quoted });
 });

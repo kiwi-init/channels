@@ -1,3 +1,4 @@
+import { MAX_DEPTH } from "./crypto.ts";
 import { wellFormedArtifact, wellFormedCheck, wellFormedRunId } from "./checks.ts";
 import { fieldOf, missed, textWhy, watchMisses } from "./text-limit.ts";
 import { wellFormedStepEdit, wellFormedStepId, wellFormedStepLanded, wellFormedStepSpecs } from "./steps.ts";
@@ -700,8 +701,6 @@ const replied = (m: Record<string, unknown>): boolean => m.kind !== "event" && A
 const STEP_WHY = "a step needs what it holds, why, why a person must do it, and at least one instruction, command or https link; it has no decision kind, options or browser handoff";
 
 const EVENT_CLAUSE: Clause = ["its event is malformed", (m) => m.ev === undefined || wellFormedEvent(m.ev) || wellFormedNewer(m.ev)];
-
-const MAX_DEPTH = 127;
 
 const within = (x: unknown, levels: number): boolean => !x || typeof x !== "object" || (levels > 0 && Object.values(x).every((v) => within(v, levels - 1)));
 
