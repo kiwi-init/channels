@@ -746,3 +746,92 @@ describe("a doc frame that never arrives, or arrives late, is fetched again (T29
     expect(texts(a)).toEqual(texts(late));
   });
 });
+
+describe("a thread doc is whole only when everything the relay announced is there", () => {
+  const listen = (td: ThreadDoc, patienceMs = 60_000) => {
+    const out: string[] = [];
+    const on = (e: { _tag: string; waiting?: true }): void => {
+      if (e._tag === "Ready" || e._tag === "Synced") out.push(e.waiting ? "waiting" : e._tag);
+    };
+    pipeDoc(td.doc, td.awareness, on, td.whenSynced(), undefined, { whole: td.whenWhole(), patienceMs });
+    return out;
+  };
+
+  const written = async (words: string[]) => {
+    const s = await setup(2);
+    const [a, b] = s.peers as [Peer, Peer];
+    a.td.start();
+    await settle(a);
+    for (const text of words) {
+      newBlock(a.td.doc, "text", s.ids[0]!.pk, text);
+      await settle(a);
+    }
+    return { ...s, a, b };
+  };
+
+  test("a doc that arrives in one go is ready, with nothing to wait for", async () => {
+    const { b } = await written(["one", "two"]);
+    const out = listen(b.td);
+    b.td.start();
+    await settle(b);
+    expect([out, b.td.whole]).toEqual([["Ready"], true]);
+    b.td.destroy();
+  });
+
+  test("an empty doc is whole too", async () => {
+    const { b } = await written([]);
+    const out = listen(b.td);
+    b.td.start();
+    await settle(b);
+    expect([out, b.td.whole]).toEqual([["Ready"], true]);
+    b.td.destroy();
+  });
+
+  test("a relay that says ready while lines are missing leaves it waiting, also while it asks again", async () => {
+    const { b } = await written(["one", "two", "three"]);
+    const out = listen(b.td);
+    b.lose = (f) => f.t === "doc" && f.dseq >= 2;
+    b.td.start();
+    await settle(b);
+    await Bun.sleep(30);
+    await settle(b);
+    expect(b.td.synced).toBe(true);
+    expect([out, b.td.whole, texts(b)]).toEqual([["waiting"], false, ["one"]]);
+    b.lose = null;
+    const missing = b.held.filter((f) => f.t === "doc");
+    b.deliver(missing.find((f) => f.dseq === 3)!);
+    await b.inbox;
+    expect([out, b.td.whole]).toEqual([["waiting"], false]);
+    b.deliver(missing.find((f) => f.dseq === 2)!);
+    await settle(b);
+    expect([out, b.td.whole, texts(b)]).toEqual([["waiting", "Synced"], true, ["one", "two", "three"]]);
+    b.td.destroy();
+  });
+
+  test("a line whose key hasn't come yet leaves it waiting until the key is there", async () => {
+    const { a, ids, make, key } = await written(["one", "two"]);
+    let has = false;
+    const late = make(ids[1]!, key, { current: async () => ({ key, e: 1 }), opening: async () => (has ? [key] : []) });
+    const out = listen(late.td);
+    late.td.start();
+    await settle(late);
+    expect([out, late.td.whole]).toEqual([["waiting"], false]);
+    has = true;
+    newBlock(a.td.doc, "text", ids[0]!.pk, "three");
+    await settle(a, late);
+    await settle(late);
+    expect([out, late.td.whole, texts(late)]).toEqual([["waiting", "Synced"], true, ["one", "two", "three"]]);
+    late.td.destroy();
+  });
+
+  test("a relay that doesn't answer at all: it opens after the wait and is whole when the rest is there", async () => {
+    const { b } = await written(["one"]);
+    const out = listen(b.td, 5);
+    await Bun.sleep(20);
+    expect([out, b.td.whole]).toEqual([["waiting"], false]);
+    b.td.start();
+    await settle(b);
+    expect([out, b.td.whole]).toEqual([["waiting", "Synced"], true]);
+    b.td.destroy();
+  });
+});

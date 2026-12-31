@@ -453,7 +453,7 @@ export interface LiveDocTimes {
   linger: number
 }
 
-export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc) => boolean): Promise<boolean> {
+export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc) => boolean, needs: "ready" | "whole" = "ready"): Promise<boolean> {
   return new Promise((done) => {
     let failed = false
     let settled = false
@@ -468,8 +468,11 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       setTimeout(() => live.destroy(), changed ? times.linger : 0)
       done(changed)
     }
-    const ready = (): void => finish(!failed && run(live.doc))
-    if (live.isReady) return ready()
+    const ready = (): void => {
+      if (failed || needs === "ready" || live.isWhole) finish(!failed && run(live.doc))
+    }
+    if (live.isReady) ready()
+    if (settled) return
     late = setTimeout(() => finish(false), times.wait)
     off = live.whenReady(ready)
   })

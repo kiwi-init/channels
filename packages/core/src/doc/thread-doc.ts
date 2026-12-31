@@ -87,6 +87,7 @@ export class ThreadDoc {
   private closed = false;
   private chain: Promise<void> = Promise.resolve();
   private readonly waiters: (() => void)[] = [];
+  private readonly wholeWaiters: (() => void)[] = [];
   private sealedWith: string | null = null;
   private stale = false;
   private hole: { dseq: number; e: number | undefined } | null = null;
@@ -139,6 +140,14 @@ export class ThreadDoc {
     return this.ready ? Promise.resolve() : new Promise((done) => this.waiters.push(done));
   }
 
+  get whole(): boolean {
+    return this.ready && !this.hole && this.head >= this.known;
+  }
+
+  whenWhole(): Promise<void> {
+    return this.whole ? Promise.resolve() : new Promise((done) => this.wholeWaiters.push(done));
+  }
+
   start(since = this.head): void {
     this.o.links.send({ t: "doc.sub", th: this.th, since });
   }
@@ -151,7 +160,14 @@ export class ThreadDoc {
   }
 
   receive(frame: DocIn): Promise<void> {
-    return this.queue(() => this.take(frame));
+    return this.queue(async () => {
+      await this.take(frame);
+      this.tellWhole();
+    });
+  }
+
+  private tellWhole(): void {
+    if (this.whole) for (const done of this.wholeWaiters.splice(0)) done();
   }
 
   applyAwareness(update: Uint8Array): void {
@@ -410,6 +426,7 @@ export class ThreadDoc {
       this.known = Math.max(this.known, f.head);
       this.saw(0);
       this.subFails = 0;
+      this.tellWhole();
       for (const done of this.waiters.splice(0)) done();
       if (this.resend) {
         this.resend = false;

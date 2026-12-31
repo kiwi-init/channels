@@ -18,7 +18,7 @@ import { noteTyping, setTypingFocus, tracingTyping, type TypingFocus } from "~/k
 import { linksPlugin } from "~/chat/doc/links"
 import { fileView, imageView, putAll, type DocMedia } from "~/chat/doc/media"
 import { blocksOf, richBlocks } from "@kiwi/core/doc/blocks.ts"
-import { docFeed, oldestAt, setDocFeed, withSaved } from "~/chat/doc/feed-of"
+import { docFeed, latestLines, oldestAt, setDocFeed, withSaved } from "~/chat/doc/feed-of"
 import { postedBlocks } from "~/chat/doc/posted"
 import { attrsOf, FRAGMENT, isBack, isSent, schema, type BlockAttrs } from "~/chat/doc/schema"
 import { withNames } from "~/chat/linked"
@@ -496,7 +496,9 @@ function ThreadDoc({ channel, where, thread, shared, whole, media = null }: { ch
   const feedKey = `${channel.code}\n${thread}`
   const [open, setOpen] = useState(false)
   const since = useMemo(() => oldestAt(channel.messages), [channel.messages])
-  const saved = channel.docLines?.[thread]
+  const atOpening = useMemo(() => latestLines(feedKey), [feedKey])
+  const saved = whole ? undefined : (atOpening ?? channel.docLines?.[thread])
+  const met = useRef(new Set<string>())
 
   useLayoutEffect(() => {
     let active = true
@@ -507,7 +509,9 @@ function ThreadDoc({ channel, where, thread, shared, whole, media = null }: { ch
       const blocks = blocksOf(shared.doc)
       const rich = richBlocks(shared.doc)
       const own = docFeed(blocks, rich, sent, since, (block) => filesOf(shared.doc, block))
-      const feed = withSaved(own, saved, whole, blocks, sent)
+      const here = new Set(blocks.map((b) => b.id))
+      for (const id of here) met.current.add(id)
+      const feed = saved ? withSaved(own, saved, here, met.current, sent) : own
       setDocFeed(feedKey, feed)
       setOpen(blocks.some((b) => !sent.has(b.id) && !feed.hidden.has(b.id) && (b.text.trim() !== "" || rich.get(b.id)?.media === true)))
       actions.keepDocLines(channel.code, thread, feed.lines)
@@ -546,7 +550,7 @@ function ThreadDoc({ channel, where, thread, shared, whole, media = null }: { ch
       if (pending) publish(false)
       active = false
     }
-  }, [sent, since, saved, whole, shared, feedKey, actions, channel.code, thread])
+  }, [sent, since, saved, shared, feedKey, actions, channel.code, thread])
   const mediaRef = useRef(media)
 
   const dropReply = (id: string) => {

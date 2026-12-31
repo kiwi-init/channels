@@ -15,7 +15,12 @@ export interface WriterGate {
   refused: () => void;
 }
 
-export function pipeDoc(doc: Y.Doc, awareness: Awareness, on: (out: PipeOut) => void, synced: Promise<void> = Promise.resolve(), gate?: WriterGate, patienceMs?: number): PipeIn {
+export interface Arrival {
+  whole: Promise<void>;
+  patienceMs: number;
+}
+
+export function pipeDoc(doc: Y.Doc, awareness: Awareness, on: (out: PipeOut) => void, synced: Promise<void> = Promise.resolve(), gate?: WriterGate, arrival?: Arrival): PipeIn {
   const tag = Symbol("pipe");
   let closed = false;
   let ready = false;
@@ -29,19 +34,19 @@ export function pipeDoc(doc: Y.Doc, awareness: Awareness, on: (out: PipeOut) => 
   };
   doc.on("update", onUpdate);
   awareness.on("update", onAware);
-  const whole = synced.then(() => true);
-  const opened = patienceMs === undefined ? whole : Promise.race([whole, new Promise<false>((done) => setTimeout(done, patienceMs, false))]);
-  void opened.then((all) => {
+  let whole = false;
+  void (arrival?.whole ?? synced).then(() => {
+    whole = true;
+    if (ready && !closed) on({ _tag: "Synced" });
+  });
+  const opened = arrival ? Promise.race([synced, new Promise<void>((done) => setTimeout(done, arrival.patienceMs))]) : synced;
+  void opened.then(() => {
     if (closed) return;
     ready = true;
     on({ _tag: "Update", u: b64url(Y.encodeStateAsUpdate(doc)) });
     const ids = others([...awareness.getStates().keys()]);
     if (ids.length) on({ _tag: "Aware", u: b64url(encodeAwarenessUpdate(awareness, ids)) });
-    if (all) return on({ _tag: "Ready" });
-    on({ _tag: "Ready", waiting: true });
-    void synced.then(() => {
-      if (!closed) on({ _tag: "Synced" });
-    });
+    on(whole ? { _tag: "Ready" } : { _tag: "Ready", waiting: true });
   });
   const close = (): void => {
     if (closed) return;

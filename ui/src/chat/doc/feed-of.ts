@@ -30,12 +30,13 @@ export function docFeed(blocks: readonly Block[], rich: ReadonlyMap<string, Rich
   return { lines: lines.reverse(), hidden, media, typed }
 }
 
-export function withSaved(feed: DocFeed, saved: readonly Line[] | undefined, whole: boolean, blocks: readonly Pick<Block, "id">[], posted: ReadonlySet<string>): DocFeed {
-  if (whole || !saved) return feed
-  const here = new Set(blocks.map((b) => b.id))
-  const lines = saved.filter((l) => !here.has(l.id) && !posted.has(l.id))
+export const latestLines = (key: string): readonly Line[] | undefined => docFeeds.get().get(key)?.lines
+
+export function withSaved(feed: DocFeed, saved: readonly Line[], here: ReadonlySet<string>, gone: ReadonlySet<string>, posted: ReadonlySet<string>): DocFeed {
+  const lines = saved.filter((l) => !posted.has(l.id) && (here.has(l.id) || !gone.has(l.id)))
   if (!lines.length) return feed
-  return { ...feed, lines: [...lines, ...feed.lines].sort((a, b) => a.at - b.at), hidden: new Set([...feed.hidden, ...lines.map((l) => l.id)]) }
+  const kept = new Set(lines.map((l) => l.id))
+  return { ...feed, lines: [...lines, ...feed.lines.filter((l) => !kept.has(l.id))].sort((a, b) => a.at - b.at), hidden: new Set([...feed.hidden, ...kept]) }
 }
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => a.size === b.size && [...a].every((x) => b.has(x))

@@ -110,7 +110,7 @@ describe("the editor's doc mirrors the channel's live doc", () => {
     const out: DocEvent[] = []
     let arrived = (): void => {}
     const synced = new Promise<void>((done) => (arrived = done))
-    pipeDoc(h.doc, h.awareness, (e) => out.push(e), synced, undefined, 5)
+    pipeDoc(h.doc, h.awareness, (e) => out.push(e), synced, undefined, { whole: synced, patienceMs: 5 })
     await Bun.sleep(20)
     expect(out.map((e) => e._tag)).toEqual(["Update", "Ready"])
     expect(out.at(-1)).toEqual({ _tag: "Ready", waiting: true })
@@ -132,11 +132,14 @@ describe("the editor's doc mirrors the channel's live doc", () => {
     let arrived = (): void => {}
     const synced = new Promise<void>((done) => (arrived = done))
     const live = new LiveDoc(
-      (_th, on) => pipeDoc(h.doc, h.awareness, on, synced, undefined, 5),
+      (_th, on) => pipeDoc(h.doc, h.awareness, on, synced, undefined, { whole: synced, patienceMs: 5 }),
       "th1",
       () => {}
     )
-    const shown = () => withSaved(linesOf(live.doc), saved, live.isWhole, blocksOf(live.doc), new Set()).lines.map((l) => l.text)
+    const shown = () => {
+      const here = new Set(blocksOf(live.doc).map((b) => b.id))
+      return (live.isWhole ? linesOf(live.doc) : withSaved(linesOf(live.doc), saved, here, here, new Set())).lines.map((l) => l.text)
+    }
     await Bun.sleep(20)
     expect([live.isReady, live.isWhole]).toEqual([true, false])
     markPosted(live.doc, newBlock(live.doc, "text", "jow", "written meanwhile").id)
