@@ -13,6 +13,7 @@ use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
 use kiwi_core::room_rules::is_person;
 use kiwi_core::send::SendOptions;
+use kiwi_core::state::rooms::{find_room, open_to_all};
 use kiwi_core::state::types::Place;
 use kiwi_core::wire::GENERAL_ROOM;
 use kiwi_proto::doc::yrs::{Doc, ReadTxn, StateVector, Transact};
@@ -45,7 +46,8 @@ fn place_key(p: &Place) -> String {
 }
 
 /// docs.ts docPlaceOf: the doc a message to this destination also goes into, if its
-/// thread has one. Direct messages and rooms other than `#general` have none.
+/// thread has one. Direct messages and rooms other than `#general` have none, and a
+/// task's doc takes only what everyone in the channel is sent.
 pub fn doc_place_of(
     state: &ChannelState,
     task: Option<i64>,
@@ -62,6 +64,9 @@ pub fn doc_place_of(
             Some(t) => Place::Task { task: t },
         },
         Some(seq) => {
+            if !state.place_of.contains_key(&seq) && !state.room_of.contains_key(&seq) {
+                return None;
+            }
             let p = state.place_of.get(&seq).cloned().unwrap_or(Place::Main);
             if matches!(p, Place::Dm { .. }) {
                 return None;
@@ -77,7 +82,18 @@ pub fn doc_place_of(
             p
         }
     };
-    if matches!(place, Place::Main) && room.is_some_and(|r| !r.eq_ignore_ascii_case("general")) {
+    let asked = match room.map(|r| r.trim().trim_start_matches('#')) {
+        None | Some("") => GENERAL_ROOM,
+        Some(r) if r.eq_ignore_ascii_case("general") => GENERAL_ROOM,
+        Some(r) => find_room(state, r).map_or(r, |known| known.id.as_str()),
+    };
+    if matches!(place, Place::Main) && asked != GENERAL_ROOM {
+        return None;
+    }
+    let parent = re
+        .and_then(|seq| state.room_of.get(&seq))
+        .map_or(GENERAL_ROOM, String::as_str);
+    if !open_to_all(state, asked) || !open_to_all(state, parent) {
         return None;
     }
     let key = place_key(&place);
@@ -502,6 +518,48 @@ mod tests {
         assert_eq!(doc_place_of(&s, None, true, None, None), None);
         assert_eq!(doc_place_of(&s, None, false, Some("ops"), None), None);
         assert_eq!(doc_place_of(&s, Some(9), false, None, None), None);
+    }
+
+    #[test]
+    fn a_task_doc_takes_only_what_everyone_is_sent() {
+        let mut s = ChannelState::default();
+        s.docs.insert("main".into(), "th1".into());
+        s.docs.insert("task:3".into(), "th3".into());
+        for room in [
+            json!({"id": "design", "name": "design", "createdBy": "jow", "at": 0}),
+            json!({"id": "hut00001", "name": "hut", "createdBy": "jow", "at": 0,
+                "members": [{"name": "jow", "pk": "pk-jow"}]}),
+        ] {
+            let room: kiwi_core::state::types::Room = serde_json::from_value(room).unwrap();
+            s.rooms.insert(room.id.clone(), room);
+        }
+        s.place_of.insert(12, Place::Main);
+        for (seq, room) in [(20, None), (23, Some("hut00001")), (24, Some("design"))] {
+            s.place_of.insert(seq, Place::Task { task: 3 });
+            if let Some(room) = room {
+                s.room_of.insert(seq, room.to_owned());
+            }
+        }
+        let key = |task, room, re| doc_place_of(&s, task, false, room, re).map(|at| at.key);
+        for (task, room, re, doc) in [
+            (None, None, Some(12), Some("main")),
+            (None, None, Some(20), Some("task:3")),
+            (None, None, Some(24), Some("task:3")),
+            (Some(3), Some("#general"), None, Some("task:3")),
+            (Some(3), Some("design"), None, Some("task:3")),
+            (None, None, Some(23), None),
+            (Some(3), Some("hut"), None, None),
+            (Some(3), Some("#Hut"), None, None),
+            (None, Some("hut00001"), Some(20), None),
+            (Some(3), Some("nowhere"), None, None),
+            (None, None, Some(11), None),
+        ] {
+            assert_eq!(
+                key(task, room, re).as_deref(),
+                doc,
+                "{task:?} {room:?} {re:?}"
+            );
+        }
     }
 
     #[test]

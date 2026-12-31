@@ -1,0 +1,73 @@
+import { describe, expect, test } from "bun:test"
+
+import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
+import { fold, type Roster } from "@kiwi/core/state.ts"
+import { letSay, sayerFor } from "~/chat/doc/sayer"
+import { inDoc } from "~/live/channel"
+import { messagesOf, type Pending } from "~/live/map"
+
+const roster: Roster = [
+  { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", display: "Jow" },
+  { name: "dev", pk: "pk-dev", owner: false, at: 0, active: true, kind: "agent", runs: { harness: "claude" } },
+]
+
+const msg = (seq: number, from: string, body: string, more: Partial<Wire> = {}): Wire =>
+  ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body, ts: seq * 1000, ...more }) as Wire
+const ev = (seq: number, from: string, e: Event): Wire => ({ v: 1, id: `e${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "event", body: "", ev: e, ts: seq * 1000 }) as Wire
+const pictures = { get: () => ({ spot: "", alt: "", state: "waiting" as const }) }
+
+const HUT = "hut00001"
+const where = { kind: "task", task: 2 } as const
+const log = [
+  ev(1, "jow", {
+    op: "room.create",
+    id: HUT,
+    name: "hut",
+    members: [
+      { name: "jow", pk: "pk-jow" },
+      { name: "dev", pk: "pk-dev" },
+    ],
+  }),
+  ev(2, "jow", { op: "task.add", title: "paint the fence" }),
+  msg(3, "dev", "which colour?", { re: [2] }),
+  msg(4, "dev", "only between us", { re: [2], room: HUT }),
+]
+const state = { ...fold(log, roster, 0), docs: new Map([["task:2", "t".repeat(22)]]) }
+
+describe("a message for a room with its own members stays out of its task's shared doc", () => {
+  test("the task's thread shows both, and marks the one from the room", () => {
+    const shown = messagesOf(state, log, "jow", new Map(), pictures, []).filter((m) => !m.system)
+    expect(shown.map((m) => [m.seq, m.where, m.apart])).toEqual([
+      [3, where, undefined],
+      [4, where, true],
+    ])
+  })
+
+  test("a reply on its way is marked like the message it answers, and one whose message isn't here yet is marked too", () => {
+    const row = (key: number, more: Partial<Pending>): Pending => ({ key, id: `p${key}`, text: "ok", at: 9000, where, ...more })
+    const rows = [row(1, { replyTo: 3 }), row(2, { replyTo: 4 }), row(3, { replyId: "x", replyFrom: "dev" }), row(4, {})]
+    const shown = messagesOf(state, log, "jow", new Map(), pictures, rows).filter((m) => m.seq < 0)
+    expect(shown.map((m) => [m.seq, m.apart])).toEqual([
+      [-1, undefined],
+      [-2, true],
+      [-3, true],
+      [-4, undefined],
+    ])
+  })
+
+  test("the message box writes into the open doc, but not a reply to a message from the room", () => {
+    const [open, room] = messagesOf(state, log, "jow", new Map(), pictures, []).filter((m) => !m.system)
+    const say = () => true
+    const off = letSay("c\ntask:2", say)
+    expect([null, open!, room!].map((answered) => sayerFor("c", "task:2", answered))).toEqual([say, say, null])
+    expect(sayerFor("c", null, null)).toBeNull()
+    off()
+  })
+
+  test("a reply to it carries no line of the task's doc", () => {
+    const block = { th: "", id: "b1" }
+    expect(inDoc(state, "jow", where, { replyTo: 3, block }).block).toEqual({ th: "t".repeat(22), id: "b1" })
+    expect(inDoc(state, "jow", where, { replyTo: 4, block }).block).toBeUndefined()
+    expect(inDoc(state, "jow", where, { replyTo: 4, block: { th: "t".repeat(22), id: "b1" } }).block).toBeUndefined()
+  })
+})

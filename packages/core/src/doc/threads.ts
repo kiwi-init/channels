@@ -2,12 +2,15 @@ import type { Frozen } from "../state/types.ts";
 import { GENERAL_ROOM } from "../protocol.ts";
 import type { RoomMember } from "../room-rules.ts";
 import { placeKey } from "../state/places.ts";
-import type { Place } from "../state/types.ts";
+import { openToAll } from "../state/rooms.ts";
+import type { ChannelState, Place } from "../state/types.ts";
 import type { ThreadKeys } from "./hub.ts";
 
 export type DocWhere = Place | { kind: "room"; room: string };
 
 export const docThread = (w: Frozen<DocWhere>): string => (w.kind === "room" ? (w.room === GENERAL_ROOM ? "main" : `room:${w.room}`) : placeKey(w));
+
+export const docTakesRoom = (state: Pick<ChannelState, "rooms">, thread: string, room: string): boolean => openToAll(state, room) || thread === docThread({ kind: "room", room });
 
 interface KnownRoom {
   members?: readonly RoomMember[];

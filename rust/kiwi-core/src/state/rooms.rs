@@ -31,6 +31,11 @@ pub fn message_sent_to(state: &ChannelState, m: &Message, name: &str) -> bool {
     )
 }
 
+/// `openToAll`: everyone in the channel is sent what is said in this room.
+pub fn open_to_all(state: &ChannelState, id: &str) -> bool {
+    id == GENERAL_ROOM || state.rooms.get(id).is_some_and(|r| r.members.is_none())
+}
+
 pub const OUTSIDE_ROOM: &str = "from a room you are not in";
 
 pub fn unless_outside(

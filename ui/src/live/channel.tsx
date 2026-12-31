@@ -5,7 +5,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, isRasterMime, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
-import { docThread } from "@kiwi/core/doc/threads.ts"
+import { docTakesRoom, docThread } from "@kiwi/core/doc/threads.ts"
 import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@kiwi/core/state.ts"
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
@@ -150,10 +150,14 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   return wire.spec !== undefined ? { ...base, ...(re === undefined ? { re: [wire.spec] } : {}) } : { ...base, room: where.room }
 }
 
-export function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
-  if (!opts.block || opts.block.th) return opts
+export function inDoc(state: Pick<ChannelState, "docs" | "rooms" | "roomOf">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
+  if (!opts.block) return opts
   const { block, ...rest } = opts
-  const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where))
+  const thread = docThread(where.kind === "dm" ? dmPlace(me, where.with) : where)
+  const answered = opts.replyTo ?? opts.inThread
+  if (where.kind === "task" && answered !== undefined && !docTakesRoom(state, thread, state.roomOf.get(answered) ?? GENERAL_ROOM)) return rest
+  if (block.th) return opts
+  const th = state.docs.get(thread)
   return th ? { ...rest, block: { th, id: block.id } } : rest
 }
 

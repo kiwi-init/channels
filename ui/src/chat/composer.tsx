@@ -8,7 +8,7 @@ import { EditHere, startEditing } from "~/chat/editing"
 import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
-import { sayerAt } from "~/chat/doc/sayer"
+import { sayerFor } from "~/chat/doc/sayer"
 import { justChosen, preview, useReplying } from "~/chat/reply"
 import { attached, composerKey, drafts, giveBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
@@ -211,7 +211,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const say = doc && !goesStraight(channel.direct, where, files) ? sayerAt(`${channel.code}\n${doc}`) : null
+    const say = goesStraight(channel.direct, where, files) ? null : sayerFor(channel.code, doc, replyTo)
     const opts = {
       ...(inThread !== undefined ? { inThread } : {}),
       ...(replyTo ? { replyTo: replyTo.seq } : {}),
