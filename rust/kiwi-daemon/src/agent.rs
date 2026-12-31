@@ -1100,13 +1100,17 @@ mod tests {
         let looks = || slow.looks.load(Ordering::SeqCst);
         let wakes = || slow.way.0.0.lock().unwrap().len();
         h.tell(Ctl::Announce);
+        h.tell(Ctl::Read);
         while looks() == 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         tokio::time::pause();
         tokio::time::advance(crate::codex_queue::OFF_THREAD_WAIT + Duration::from_secs(1)).await;
         tokio::time::resume();
-        slow.freed.store(true, Ordering::SeqCst);
+        while h.state.lock().unwrap().read_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!slow.freed.swap(true, Ordering::SeqCst));
         tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
         assert_eq!((looks(), wakes()), (1, 0));
         assert!(slow.way.1.load(Ordering::Relaxed));
