@@ -54,8 +54,12 @@
                     let mine = MessageView(
                         seq: last.seq + 1, from: "jow", at: last.at, kind: "msg", body: "Tuesday", event: false, mine: true, quote: nil, choices: [], chosen: nil,
                         waiting: false, images: 1, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday", line: sent.id.uuidString)
-                    model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
-                    model.settle(spot.code)
+                    model.keep(Draft(text: "my own line"), spot.code, spot.place)
+                    Task {
+                        try await Task.sleep(for: .seconds(10))
+                        model.feeds[spot.id] = Feed(messages: feed.messages + [mine], whole: true)
+                        model.settle(spot.code)
+                    }
                 }
                 engine.standIn = { request in
                     MovingReview.note(request)

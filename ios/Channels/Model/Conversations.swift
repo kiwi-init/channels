@@ -185,7 +185,7 @@ extension AppModel {
         answers = kept.mapValues { $0.filter { $0.ask != nil } }
     }
 
-    func answer(_ spot: Spot, _ ask: AskView, given: Draft, saidOpen: Bool) -> Task<Bool, Never> {
+    func answer(_ spot: Spot, _ ask: AskView, given: Draft, saidOpen: Bool) {
         let account = unsent.owner
         let before = answers[spot.id]?.first { $0.ask?.seq == ask.seq }
         let mark = Answering.mark(given)
@@ -196,22 +196,21 @@ extension AppModel {
             answer: Answering(ask: ask, id: same?.answer?.id ?? UUID(), mark: mark))
         answers[spot.id] = (answers[spot.id] ?? []).filter { $0.id != item.id } + [item]
         store(item, spot)
-        return Task {
+        Task {
             do {
                 try await answer(
                     spot.code, seq: ask.seq, text: given.text.trimmingCharacters(in: .whitespacesAndNewlines), saidOpen: saidOpen, item: item)
             } catch {
                 Trouble.note("send from the composer", error)
-                guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return false }
+                guard unsent.owner == account, let at = answers[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
                 var back = item
                 back.failed = true
                 back.why = error.localizedDescription
                 answers[spot.id]?[at] = back
                 store(back, spot)
-                return false
+                return
             }
             if unsent.owner == account { throwAway(item, spot) }
-            return true
         }
     }
 
@@ -229,9 +228,7 @@ extension AppModel {
     }
 
     func saveRefused(_ spot: Spot) {
-        for item in answers[spot.id] ?? [] where item.failed {
-            if item.blank { throwAway(item, spot) } else { store(item, spot) }
-        }
+        for item in refused(spot) { store(item, spot) }
     }
 
     func throwAway(_ item: Pending, _ spot: Spot) {

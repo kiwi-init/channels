@@ -207,11 +207,28 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAnAnswerFoundInTheChannelIsNotKept() throws {
+    func testAnAnswerThatTurnsUpInTheChannelLeavesTheBox() throws {
         try answerAndLeave("hangs").terminate()
         let later = try whileAway("arrived", ["-openAgain", "YES"])
-        XCTAssertTrue(later.staticTexts["Tuesday"].firstMatch.waitForExistence(timeout: 5), "it arrived")
-        XCTAssertFalse(box(later).waitForExistence(timeout: 3), "so it doesn't wait in the box")
+        try holdsTheAnswer(later)
+        XCTAssertTrue(box(later).waitForNonExistence(timeout: 20), "it arrived, so its question is let go")
+        later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(box(later).waitForExistence(timeout: 5))
+        XCTAssertEqual(box(later).value as? String, "my own line", "the ordinary draft is as it was")
+        later.terminate()
+        try nothingIsKept()
+    }
+
+    @MainActor
+    func testAnotherQuestionStaysOpenWhenAnAnswerTurnsUp() throws {
+        try answerAndLeave("hangs").terminate()
+        let later = try whileAway("arrived", ["-openAgain", "YES"])
+        later.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        let waiting = later.buttons["answerNotSent"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5), "the uncertain answer waits beside the other question")
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 20), "it arrived")
+        XCTAssertTrue(later.staticTexts["Ana: Who writes the post?"].exists, "the other question stays open")
+        XCTAssertEqual(box(later).value as? String, "my own line", "with what was written")
         later.terminate()
         try nothingIsKept()
     }

@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+private struct Held: Equatable {
+    let seq: Int?
+    let id: UUID?
+}
+
 struct ConversationScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(Lock.self) private var lock
@@ -22,6 +27,11 @@ struct ConversationScreen: View {
     private var sendingBack: ReviewView? {
         get { model.sendingBack[spot] }
         nonmutating set { model.sendingBack[spot] = newValue }
+    }
+
+    private var held: Held {
+        let seq = answering?.seq
+        return Held(seq: seq, id: model.answers[spot.id]?.first { seq != nil && $0.ask?.seq == seq }?.id)
     }
 
     private var comesBack: UUID? {
@@ -131,6 +141,9 @@ struct ConversationScreen: View {
         .onChange(of: replyTo?.seq) { _, _ in model.stay() }
         .onChange(of: answering?.seq) { _, _ in model.stay() }
         .onChange(of: scene) { _, _ in seen() }
+        .onChange(of: held) { old, now in
+            if old.seq == now.seq, old.id != nil, now.id == nil { answering = nil }
+        }
         .onChange(of: comesBack, initial: true) { _, id in
             if let back = model.refused(spot).first(where: { $0.id == id }) { answering = back.ask }
         }

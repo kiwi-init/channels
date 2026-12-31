@@ -139,12 +139,12 @@ struct Dock: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if let refused, refused.why == nil {
+            if let refused, refused.why == nil, !refused.blank {
                 Text("The app was closed before it was clear whether this answer arrived.").type(.meta).foregroundStyle(Tone.alert)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             if let waiting, let ask = waiting.ask { another(ask) }
-            if let error = refused?.why ?? error {
+            if let error = refused.flatMap({ $0.blank ? nil : $0.why }) ?? error {
                 Text("Not sent: \(error)").type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             if let answered {
@@ -437,7 +437,7 @@ struct Dock: View {
         answered = nil
         Haptic.tap()
         let again = refused
-        let out = model.answer(spot, ask, given: Draft(text: words, attached: photos), saidOpen: readByAll)
+        model.answer(spot, ask, given: Draft(text: words, attached: photos), saidOpen: readByAll)
         if again == nil {
             clear(sent: text, spot)
             attached = []
@@ -445,9 +445,6 @@ struct Dock: View {
             sent = (text, .now, draft)
         }
         replyTo = nil
-        Task {
-            if await out.value, answering?.seq == ask.seq { answering = nil }
-        }
     }
 
     private func sendBack(_ review: ReviewView, _ press: PressView) {
