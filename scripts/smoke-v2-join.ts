@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { ownName } from "./perf-ui.ts";
+import { ownName } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 import { runCall } from "./smoke-calls.ts";
 import { isolatedHarnessEnv } from "./harness-env.ts";

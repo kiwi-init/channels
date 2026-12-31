@@ -5,8 +5,7 @@ import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { decodeJoinCode } from "@kiwi/core/join-code.ts";
-import { agentCli, handLead, inviteCode, letIn, ownName } from "./drive-app.ts";
-import { newChannel, writeBlock } from "./perf-ui.ts";
+import { agentCli, handLead, inviteCode, letIn, newChannel, ownName, say } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const DIST = harnessDist(process.argv[2]);
@@ -14,10 +13,10 @@ const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
 const AGENT = "bot";
 const OLD = "smoke-v2-old";
-const BEFORE = "written in the classic look";
-const FROM_AGENT = "an agent before it led";
+const BEFORE = "asked while there was an orchestrator";
 const OTHER = "helper";
-const FROM_OTHER = "another agent answering it";
+const NEXT = "next";
+const FROM_OTHER = "written to you by another agent";
 const AFTER = "still answering here";
 const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
@@ -195,22 +194,17 @@ try {
   await page.locator(".v2-specs", { hasText: SAID }).waitFor({ timeout: 15000 });
   step(at);
 
-  at = "a channel made in the classic look, with agents' messages and no orchestrator, opens on its chat";
-  await page.goto(`${BASE}?v2=0`);
-  await newChannel(page, OLD);
-  await writeBlock(page, BEFORE);
-  await page.goto(`${BASE}?v2=1`);
-  await page.locator(".v2").waitFor({ timeout: 15000 });
-  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  at = "a channel whose orchestrator has left opens on its chat";
+  await newChannel(page, OLD, data);
   await letIn(page, kiwi, OLD, AGENT);
+  await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
+  await handLead(page, AGENT);
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await letIn(page, kiwi, OLD, OTHER);
-  await kiwi(["-c", OLD, "--as", AGENT, "send", FROM_AGENT]);
-  await kiwi(["-c", OLD, "--as", OTHER, "send", FROM_OTHER]);
-  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
-  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 15000 });
+  await say(page, BEFORE);
+  await page.locator(".msg:not(.is-pending)", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  await kiwi(["-c", OLD, "--as", AGENT, "leave"]);
+  await page.locator(".v2-start-card").waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
   await page.locator(".compose textarea").fill(AFTER);
   await page.keyboard.press("Enter");
   await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });
@@ -219,17 +213,17 @@ try {
   at = "Start orchestrator opens its form over the chat, Close goes back to the card, and once that is put away the Agents menu still has it";
   await page.getByRole("button", { name: "Start orchestrator" }).click();
   await page.getByRole("heading", { name: "Start this channel's orchestrator" }).waitFor({ timeout: 5000 });
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 5000 });
   await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
   await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
   await page.getByRole("button", { name: "Put away" }).click();
   await page.reload();
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
   if (await page.getByRole("button", { name: "Start orchestrator" }).count()) throw new Error("the card came back after it was put away");
   await rail.getByRole("button", { name: "Add an agent" }).click();
   await rail.getByRole("button", { name: "Start orchestrator" }).click();
   await page.locator(".v2-start-form").waitFor({ timeout: 5000 });
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 5000 });
   await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Put away" }).click();
   step(at);
@@ -256,11 +250,15 @@ try {
   if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
   step(at);
 
-  at = "once a channel has an orchestrator, what it said before stays in its chat and another agent's messages are in that agent's chat";
-  await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
-  await handLead(page, AGENT);
+  at = "once a channel has an orchestrator again, what was said before stays in the chat and another agent's messages are in that agent's chat";
+  await letIn(page, kiwi, OLD, OTHER);
+  await letIn(page, kiwi, OLD, NEXT);
+  await kiwi(["-c", OLD, "--as", OTHER, "send", "--to", `@${owner}`, FROM_OTHER]);
+  await kiwi(["-c", OLD, "--as", NEXT, "send", "--to", `@${owner}`, "ready to lead"]);
+  await handLead(page, NEXT);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
   await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
-  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 5000 });
   if (await page.locator(".msg", { hasText: FROM_OTHER }).count()) throw new Error("another agent's message is still in the orchestrator's chat");
   await page
     .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
@@ -268,7 +266,7 @@ try {
     .click();
   await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
   await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 5000 });
-  if (await page.locator(".msg", { hasText: FROM_AGENT }).count()) throw new Error("the orchestrator's message is in another agent's chat");
+  if (await page.locator(".msg", { hasText: BEFORE }).count()) throw new Error("a message to the orchestrator is in another agent's chat");
   step(at);
 
   at = "Home lists the channel";

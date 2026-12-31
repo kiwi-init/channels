@@ -104,6 +104,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
   useCatchUp(channel)
+  const jumped = find.jump?.m
+  if (jumped && (nav.tab !== "chat" || ![jumped.where, chatOf(channel, jumped)].some((where) => sameWhere(where, nav.where)))) find.setJump(null)
   const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined

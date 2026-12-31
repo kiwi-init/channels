@@ -8,12 +8,11 @@ const flag = (name: string): string | undefined => {
 };
 
 if (process.argv.includes("--help")) {
-  console.log(`Drives the app's four dismissable popovers (a message's GIF picker, the composer's + menu and its GIF picker, the updates panel,
-the usage card and a rail folder's menu with its name field) through Escape, Tab, arrow keys, pointer presses inside, outside, on
+  console.log(`Drives the app's dismissable popovers (a message's GIF picker, the composer's + menu and its GIF picker, the Needs you drawer,
+the orchestrator's card and a channel's menu) through Escape, Tab, arrow keys, pointer presses inside, outside, on
 the toggle, on document and on window, an open <dialog>, window blur and resize. For each it records whether the popover is
-still open, whether the event was default-prevented, how far it propagated, page errors, the menu field's save or discard,
-and which keydown, pointerdown, blur and resize listeners the popover holds on window and document while open and after it
-closes. The result must equal the one recorded from main before the popovers shared one dismissal hook.
+still open, whether the event was default-prevented, how far it propagated, page errors, and which keydown, pointerdown, blur and resize listeners the popover holds on window and document while open and after it
+closes. The result must equal the one recorded in scripts/ui-dismiss-base.json.
 
   bun scripts/ui-dismiss.ts --dist ui/dist --browser webkit|chromium        compare with scripts/ui-dismiss-base.json
   bun scripts/ui-dismiss.ts --dist DIR --browser ENGINE --write FILE         record the result for ENGINE into FILE`);
@@ -127,7 +126,6 @@ type Step = {
   seen?: string[];
   errors?: string[];
   listeners: Listeners;
-  folder?: string;
   rendered?: boolean;
   changed?: string;
   owned?: Listeners;
@@ -158,7 +156,7 @@ const settle = (page: Page) => page.evaluate(() => new Promise<void>((done) => r
 
 type Target = "active" | "inside" | "outside" | "toggle" | "document" | "window";
 type Change = { name: string; act: (page: Page) => Promise<unknown>; observe: (page: Page) => Promise<string>; undo?: (page: Page) => Promise<unknown> };
-type Spec = { name: string; shot: string; popover: string; toggle: string; open: (page: Page) => Promise<void>; rerender?: Change; unmount?: Change; width?: number; height?: number };
+type Spec = { name: string; shot: string; popover: string; toggle: string; open: (page: Page) => Promise<void>; rerender?: Change; unmount?: Change };
 
 async function dispatch(page: Page, spec: Spec, kind: "keydown" | "pointerdown" | "blur" | "resize", target: Target, key = ""): Promise<{ prevented: boolean; seen: string[] }> {
   return page.evaluate(
@@ -220,7 +218,7 @@ const CASES: { step: string; kind: "keydown" | "pointerdown" | "blur" | "resize"
 ];
 
 async function drive(page: Page, spec: Spec): Promise<Popover> {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${spec.shot}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${spec.shot}&v2=1`);
   await page.locator(spec.toggle).first().waitFor({ state: "attached", timeout: 15_000 });
   await page.waitForTimeout(500);
   await page.evaluate(() => (window as unknown as { __dismiss: { htmlProbe: () => void } }).__dismiss.htmlProbe());
@@ -329,71 +327,19 @@ async function lifecycle(page: Page, spec: Spec, rerender: Change, unmount: Chan
 }
 
 const click = (selector: string) => (page: Page) => page.evaluate((s) => document.querySelector<HTMLElement>(s)?.click(), selector);
-const view = (page: Page) => page.evaluate(() => (document.querySelector(".set") ? "settings" : document.querySelector(".rail") ? "channel" : "signed out"));
-const toSettings: Change = { name: "Settings from the rail", act: click(".rail-gear"), observe: view };
+const view = (page: Page) => page.evaluate(() => (document.querySelector(".v2-main .feed") ? "channel" : document.querySelector(".v2-home, .v2-main") ? "elsewhere" : "nothing"));
+const toHome: Change = { name: "Channels from the sidebar", act: click(".v2-side-head"), observe: view };
+const foldSide: Change = {
+  name: "the sidebar folding away",
+  act: click('.v2-side [aria-controls][aria-expanded="true"]'),
+  observe: (page) => page.evaluate(() => (document.querySelector(".v2-side") ? "sidebar open" : "sidebar folded")),
+  undo: click('.v2-bar [aria-controls][aria-expanded="false"]'),
+};
 const gifTab: Change = {
   name: "another GIF tab",
   act: (page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".gifs-tab")].find((b) => b.textContent?.includes("wow"))?.click()),
   observe: (page) => page.evaluate(() => document.querySelector(".gifs-tab[aria-selected=true]")?.textContent ?? "none"),
 };
-
-const pressWhenThere = async (page: Page, find: () => HTMLElement | undefined): Promise<void> => {
-  const handle = await page.waitForFunction(find, undefined, { timeout: 10_000 });
-  await handle.evaluate((el) => (el as HTMLElement).click());
-  await settle(page);
-};
-
-async function signOut(page: Page): Promise<void> {
-  const rail = await page.locator(".rail").elementHandle();
-  await click(".rail-gear")(page);
-  await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("button, a")].find((b) => b.textContent?.trim() === "Account" && !b.closest(".usage-card")));
-  await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("button, a")].find((b) => b.textContent?.trim() === "Sign out" && !b.closest("dialog")));
-  await pressWhenThere(page, () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((b) => b.textContent?.trim() === "Sign out"));
-  await page.waitForFunction((was) => !was?.isConnected, rail, { timeout: 10_000 });
-  await page.locator(".set").waitFor({ timeout: 10_000 });
-}
-
-async function driveField(page: Page): Promise<Popover> {
-  const spec: Spec = { name: "rail folder menu field", shot: "rail-folder", popover: "[role=menu].is-at-pointer", toggle: ".rail-folder", open: openFolderMenu };
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${spec.shot}`);
-  await page.locator(spec.toggle).first().waitFor({ timeout: 15_000 });
-  await page.waitForTimeout(500);
-  await page.evaluate(() => (window as unknown as { __dismiss: { htmlProbe: () => void } }).__dismiss.htmlProbe());
-  await errors(page);
-  const before = await listeners(page);
-  const folderName = () =>
-    page
-      .locator(".rail-folder")
-      .first()
-      .evaluate((el) => el.querySelector("[aria-label]")?.getAttribute("aria-label") ?? el.textContent ?? "");
-  const steps: Step[] = [];
-  const typed = async (text: string) => {
-    await ensureOpen(page, spec);
-    await page.locator(`${spec.popover} input`).fill(text);
-    await settle(page);
-  };
-  await typed("renamed by a click outside");
-  const out = await dispatch(page, spec, "pointerdown", "outside");
-  await settle(page);
-  steps.push({ step: "typed, then pointer outside", open: await isOpen(page, spec), ...out, errors: await errors(page), listeners: delta(await listeners(page), before), folder: await folderName() });
-  await typed("renamed then Escape");
-  const esc = await dispatch(page, spec, "keydown", "active", "Escape");
-  await settle(page);
-  steps.push({ step: "typed, then Escape", open: await isOpen(page, spec), ...esc, errors: await errors(page), listeners: delta(await listeners(page), before), folder: await folderName() });
-  await typed("renamed then blur");
-  const blur = await dispatch(page, spec, "blur", "window");
-  await settle(page);
-  steps.push({ step: "typed, then window blur", open: await isOpen(page, spec), ...blur, errors: await errors(page), listeners: delta(await listeners(page), before), folder: await folderName() });
-  await typed("renamed then Tab");
-  const tab = await dispatch(page, spec, "keydown", "active", "Tab");
-  await settle(page);
-  steps.push({ step: "typed, then Tab", open: await isOpen(page, spec), ...tab, errors: await errors(page), listeners: delta(await listeners(page), before), folder: await folderName() });
-  return { popover: spec.name, steps };
-}
-
-async function openFolderMenu(page: Page): Promise<void> {
-  await page.locator(".rail-folder").first().click({ button: "right" });
-}
 
 const SPECS: Spec[] = [
   {
@@ -407,7 +353,7 @@ const SPECS: Spec[] = [
         .first()
         .evaluate((el) => (el as HTMLElement).click()),
     rerender: gifTab,
-    unmount: toSettings,
+    unmount: toHome,
   },
   {
     name: "composer GIF picker",
@@ -419,7 +365,7 @@ const SPECS: Spec[] = [
       await page.locator("[role=menu].is-at-pointer button", { hasText: "GIF" }).first().click();
     },
     rerender: gifTab,
-    unmount: toSettings,
+    unmount: toHome,
   },
   {
     name: "composer + menu",
@@ -429,53 +375,42 @@ const SPECS: Spec[] = [
     open: (page) => page.locator(".compose-attach[data-gif-toggle]").first().click(),
   },
   {
-    name: "updates panel",
-    shot: "thread-doc-events",
-    popover: ".updates-panel",
-    toggle: "[data-updates-toggle]",
-    width: 720,
-    height: 600,
-    open: (page) => page.locator("[data-updates-toggle]").first().click(),
-    rerender: {
-      name: "the channel's search opening",
-      act: async (page) => {
-        await page.keyboard.press("Control+f");
-        await page.locator(".search-field").waitFor({ timeout: 10_000 });
-      },
-      undo: (page) => page.keyboard.press("Escape"),
-      observe: (page) => page.evaluate(() => (document.querySelector(".search-field") ? "search open" : "search closed")),
+    name: "Needs you drawer",
+    shot: "channel",
+    popover: ".v2-needs-drawer",
+    toggle: "[data-needs-opener]",
+    open: async (page) => {
+      await page.locator("[data-needs-opener]").first().click();
+      await page.locator(".v2-needs-body button").first().waitFor({ timeout: 10_000 });
     },
-    unmount: toSettings,
+    rerender: foldSide,
+    unmount: toHome,
   },
   {
-    name: "usage card",
-    shot: "thread-doc-events",
-    popover: ".usage-card",
-    toggle: ".rail-usage",
-    open: (page) => page.locator(".rail-usage").first().click(),
-    rerender: {
-      name: "the rail's hint over a channel",
-      act: (page) => page.locator(".rail .tile").nth(1).hover(),
-      observe: (page) => page.evaluate(() => document.querySelector(".rail-hint")?.textContent ?? "no hint"),
-    },
-    unmount: { name: "signing out, and the demo naming you again", act: signOut, observe: view },
+    name: "orchestrator's card",
+    shot: "lead-stopped",
+    popover: ".v2-lead-pop",
+    toggle: ".v2-lead-chip",
+    open: (page) => page.locator(".v2-lead-chip").first().click(),
   },
-  { name: "rail folder menu", shot: "rail-folder", popover: "[role=menu].is-at-pointer", toggle: ".rail-folder", open: openFolderMenu },
+  {
+    name: "channel menu",
+    shot: "side-unread",
+    popover: "[role=menu].is-at-pointer",
+    toggle: ".v2-side-item .v2-side-row",
+    open: (page) => page.locator(".v2-side-item .v2-side-row").first().click({ button: "right" }),
+  },
 ];
 
-const browser = await (engine === "webkit" ? webkit : chromium).launch();
+const browser = await (engine === "webkit" ? webkit : chromium).launch({ executablePath: (engine === "chromium" && process.env.SMOKE_CHROMIUM) || undefined });
 const result: Popover[] = [];
 try {
   for (const spec of SPECS) {
-    const page = await browser.newPage({ viewport: { width: spec.width ?? 900, height: spec.height ?? 800 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.addInitScript(INSTRUMENT);
     result.push(await drive(page, spec));
     await page.close();
   }
-  const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
-  await page.addInitScript(INSTRUMENT);
-  result.push(await driveField(page));
-  await page.close();
 } finally {
   await browser.close();
   await server.stop(true);
