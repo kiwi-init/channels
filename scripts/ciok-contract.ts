@@ -117,6 +117,7 @@ const FULLPLAN = JSON.stringify({
   android: false,
   "desktop-windows": false,
   "desktop-el-pack": false,
+  "update-keeps-mac": false,
 });
 const DOCPLAN = JSON.stringify({
   static: false,
@@ -134,6 +135,7 @@ const DOCPLAN = JSON.stringify({
   android: false,
   "desktop-windows": false,
   "desktop-el-pack": false,
+  "update-keeps-mac": false,
 });
 
 let v = verdict(
@@ -155,6 +157,7 @@ let v = verdict(
     android: "skipped",
     "desktop-windows": "skipped",
     "desktop-el-pack": "skipped",
+    "update-keeps-mac": "skipped",
   }),
 );
 check(`full green passes (${v.out})`, v.code === 0);

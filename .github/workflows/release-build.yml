@@ -38,6 +38,8 @@ env:
   # The last Electrobun release candidate: its Macs must update into the Electron app.
   ELECTROBUN_LAST_RC_MAC_ARM64: v2026.12.12-rc.4
   UPSTREAM_ELECTROBUN_LAST_MAC_ARM64: v2026.10.6
+  # The last stable Electrobun app: what people have when v2 reaches them.
+  RELEASED_STABLE: v2026.12.13
 
 jobs:
   version:
@@ -643,4 +645,85 @@ jobs:
             out/Channels-*.dmg
             out/Channels-*.AppImage
           if-no-files-found: error
+          overwrite: true
+
+  update-keeps:
+    name: update-keeps (${{ matrix.platform }} ${{ matrix.arch }})
+    needs: [version, desktop-el]
+    if: needs.version.outputs.shell == 'el' && (!inputs.rehearsal || github.event_name == 'workflow_dispatch')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux, arch: x64, released: "*-linux-x86_64.AppImage" }
+          - { os: windows-2025, platform: win, arch: x64, released: "*-windows-x64-Setup.zip" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/stamp
+
+      - uses: ./.github/actions/setup
+
+      - name: The released app's source, for its own install step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASED_STABLE }}
+          path: released
+          persist-credentials: false
+
+      - name: The new build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rehearsal && 'rehearsal' || 'release' }}-desktop-el-${{ matrix.platform }}-${{ matrix.arch }}
+          path: new
+
+      - name: The released app
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name) || latest="unknown (GitHub didn't say)"
+          [ "$latest" = "$RELEASED_STABLE" ] || echo "::warning::the latest stable release is $latest: this run proves the update from $RELEASED_STABLE and from nothing newer"
+          gh release download "$RELEASED_STABLE" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASED" --dir old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASED: ${{ matrix.released }}
+
+      - if: runner.os == 'Linux'
+        name: A desktop with a keyring and accessibility
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip openbox imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 bubblewrap xdg-dbus-proxy fuse3 python3-gi gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools dbus
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - if: runner.os == 'Windows'
+        name: A screen the whole window fits on
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3
+
+      - name: Neither app updates itself from GitHub during the test
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then echo "127.0.0.1 github.com" >> /c/Windows/System32/drivers/etc/hosts
+          else echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts; fi
+
+      - name: Updating the released app loses no account, channel, setting or draft
+        run: |
+          run=(bun desktop/scripts/update-keeps.ts old/${{ matrix.released }} new/${{ matrix.released }} released shots)
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash desktop/scripts/update-keeps/desk-linux.sh "${run[@]}"
+          else
+            "${run[@]}"
+          fi
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-keeps-${{ matrix.platform }}
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore
           overwrite: true

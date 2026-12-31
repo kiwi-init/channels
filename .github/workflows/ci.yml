@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-linux, and dispatch-only jobs: desktop-mac, cli-macos, shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-linux, and dispatch-only jobs: desktop-mac, cli-macos, shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack, update-keeps-mac); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       update_from:
@@ -25,7 +25,7 @@ on:
         required: false
         default: ""
       release:
-        description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux"
+        description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux; update-keeps / mac updates the released app to it"
         required: false
         default: ""
 
@@ -56,7 +56,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           all="static test-unit test-flows build doc fuzz desktop-linux"
-          optional="desktop-mac cli-macos shots desktop-distros ios android desktop-windows desktop-el-pack"
+          optional="desktop-mac cli-macos shots desktop-distros ios android desktop-windows desktop-el-pack update-keeps-mac"
           case "$EVENT" in
             pull_request) pick="static test-unit" ;;
             workflow_dispatch)
@@ -959,9 +959,53 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
+  update-keeps-mac:
+    name: update-keeps / mac
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['update-keeps-mac']
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - id: versions
+        name: The released app and the published version it updates to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::release must name the published version to update to, like 2026.12.14-rc.3"; exit 1; }
+          stable=$(sed -n 's/^  RELEASED_STABLE: //p' .github/workflows/release-build.yml)
+          [ -n "$stable" ] || { echo "::error::release-build.yml has no RELEASED_STABLE"; exit 1; }
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+          gh release download "$stable" --pattern '*-mac-arm64.zip' --dir old
+          gh release download "v$RELEASE" --pattern "Channels-$RELEASE-mac-arm64.zip" --pattern SHA256SUMS --dir new
+          (cd new && grep " Channels-$RELEASE-mac-arm64.zip\$" SHA256SUMS | shasum -a 256 -c -)
+          bun -e 'const f = "desktop/package.json"; const p = await Bun.file(f).json(); await Bun.write(f, JSON.stringify({ ...p, version: process.env.RELEASE }, null, 2))'
+      - name: The released app's source, for its own install step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.versions.outputs.stable }}
+          path: released
+          persist-credentials: false
+      - name: Neither app updates itself from GitHub during the test
+        run: echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts
+      - name: Updating the released app loses no account, channel, setting or draft
+        run: bun desktop/scripts/update-keeps.ts old/*-mac-arm64.zip new/*-mac-arm64.zip released shots
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-keeps-mac
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+
   ci-ok:
     name: ci-ok
-    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows, desktop-el-pack]
+    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows, desktop-el-pack, update-keeps-mac]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
