@@ -55,7 +55,7 @@ function onWindowDrop(e: DragEvent): void {
   if (open.some(({ el }) => e.target instanceof Node && el.contains(e.target))) return
   const at = dropTarget(
     open.map(({ el }) => {
-      const column = (el.closest(".panel") ?? el.closest(".main") ?? el).getBoundingClientRect()
+      const column = (el.closest(".panel, main") ?? el).getBoundingClientRect()
       const own = el.getBoundingClientRect()
       return { left: column.left, right: column.right, top: own.top, bottom: own.bottom }
     }),
