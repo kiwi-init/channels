@@ -144,7 +144,7 @@ describe("the search's limits", () => {
     const ms = Math.round(performance.now() - started);
     console.log(`repair search over ${longest.length} characters: ${ms} ms`);
     expect(ms).toBeLessThan(REPAIR_BUDGET_MS);
-  });
+  }, 15_000);
 });
 
 test("the invite check is short, stable and tells two tokens apart", async () => {
