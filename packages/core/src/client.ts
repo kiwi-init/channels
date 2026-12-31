@@ -377,8 +377,8 @@ export class Channel {
   }
 
   /** Leave the channel. Access is revoked at once; the owner rotates the key. */
-  leave(): Promise<void> {
-    return run(this.fx.leave());
+  leave(logged?: boolean): Promise<void> {
+    return run(this.fx.leave(logged));
   }
 
   /**

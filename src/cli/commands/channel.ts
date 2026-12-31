@@ -149,7 +149,7 @@ export const channelCommands: Record<string, Command> = {
         ),
       );
       if (back.length) out(`back on the board, the lead told: ${back.map(taskId).join(", ")}`);
-      yield* s.ch.fx.leave();
+      yield* s.ch.fx.leave((yield* s.state()).state.gone.has(s.identity.pk));
       const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s)).pipe(Effect.catchCause((cause) => die(partlyLeft(s.me, s.alias, reason(Cause.squash(cause))))));
       const cfg = yield* keys.config;
       out(`${s.me} left "${s.alias}"; its key ${keyAfter(cfg, s.me, keyOf(s)) ?? "is gone from this machine"}`);

@@ -233,6 +233,7 @@ export default {
   "live.manage.removed.key.later": "{name} を削除しました。チャンネルの鍵はまだ更新されていません。次にリレーにつながったときにアプリが更新します",
   "live.manage.remove.unchanged": "リレーが受け付けなかったため、何も変更されていません。少ししてからもう一度試してください",
   "live.manage.remove.still.listed": "ここでは削除済みですが、リレーにはまだ鍵が残っています。もう一度削除してください",
+  "live.manage.leave.still.listed": "退出済みと記録されましたが、リレーにはまだ鍵が残っています。もう一度退出すると完了します",
   "live.manage.bad.landing": "タスクの反映方法は merge、release:tag、release:npm:PKG@RANGE、run、none のいずれかです",
   "live.manage.bad.branch.prefix": "ブランチのプレフィックスは、英字、数字、ドット、ダッシュ、アンダースコア、スラッシュで32文字までです",
   "live.manage.bad.quiet": "止まっていてよい時間は 1 から {max} までの整数の分です",

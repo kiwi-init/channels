@@ -389,7 +389,7 @@ export function makeActions(): Actions {
           closeOpened(code)
           return forgetPending(code)
         }
-        await link(code).leave()
+        await (await manage()).leave(link(code), openedRun(code)?.state.gone.has(loadMember(code)?.identity.pk ?? ""))
         await dropped(code)
       }),
     closeChannel: (code) =>

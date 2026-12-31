@@ -702,18 +702,7 @@ impl Session {
             Ok(ids) => (ids, None),
             Err(e) => (Vec::new(), Some(e.text())),
         };
-        let me = self.me().to_string();
-        let pk = self.access.id.pk.clone();
-        let _ = self
-            .event(
-                store,
-                json!({"op": "member.gone", "member": me, "pk": pk}),
-                "left",
-                &[],
-                None,
-                &super::send::Post::default(),
-            )
-            .await;
+        let logged = self.says_it_leaves(store).await?;
         self.access
             .request(
                 "/members/me",
@@ -722,8 +711,46 @@ impl Session {
                     ..Call::default()
                 },
             )
-            .await?;
+            .await
+            .map_err(|e| match logged {
+                true => SendError::Rejected(format!(
+                    "{} is logged as gone, but the relay still lists its key ({}): leave again to finish",
+                    self.me(),
+                    e.text()
+                )),
+                false => e.into(),
+            })?;
         Ok(Leaving::Left { back, failed })
+    }
+
+    async fn says_it_leaves(&mut self, store: &Store) -> Result<bool, SendError> {
+        let me = self.me().to_string();
+        let pk = self.access.id.pk.clone();
+        let stays = |why: String| {
+            SendError::Rejected(format!(
+                "{me} is still in the channel: {why}. Try again in a moment"
+            ))
+        };
+        let state = self
+            .state(store, crate::store::now_ms())
+            .await
+            .map_err(|e| stays(e.text()))?
+            .state;
+        if state.gone.contains_key(&pk) {
+            return Ok(true);
+        }
+        if state.members.get(&me).is_some_and(|m| !can_post(&m.scopes)) {
+            return Ok(false);
+        }
+        let ev = json!({"op": "member.gone", "member": me, "pk": pk});
+        let post = super::send::Post::default();
+        let Err(e) = self.event(store, ev, "left", &[], None, &post).await else {
+            return Ok(true);
+        };
+        match self.state(store, crate::store::now_ms()).await {
+            Ok(view) if view.state.gone.contains_key(&pk) => Ok(true),
+            _ => Err(stays(e.text())),
+        }
     }
 }
 
