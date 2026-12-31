@@ -416,6 +416,138 @@ describe("a request that got no answer in time can be pressed again (#3335)", ()
   });
 });
 
+describe("an approval counts only for the request it was given to", () => {
+  let shared = "";
+  let own: ReturnType<typeof startRelay>;
+  beforeAll(() => {
+    own = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(dataDir, "requests"), human: devHumanAuth() });
+    shared = relay;
+    relay = own.url.origin;
+  });
+  afterAll(() => {
+    own.stop(true);
+    relay = shared;
+  });
+
+  const changing = () => {
+    let change: ((e: Enrollment | null) => Enrollment | null) | null = null;
+    const mailboxes: string[] = [];
+    const fetchImpl = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
+        const path = new URL(input instanceof Request ? input.url : input).pathname;
+        const method = init?.method ?? "GET";
+        if (path.startsWith("/v1/mailbox/")) mailboxes.push(method);
+        const res = await fetch(input, init);
+        if (!change || path !== "/v1/account/ask" || method !== "GET") return res;
+        const next = change(res.ok ? ((await res.json()) as Enrollment) : null);
+        return next ? Response.json(next) : new Response(null, { status: 404 });
+      },
+      { preconnect: fetch.preconnect },
+    );
+    return {
+      fetchImpl,
+      mailboxes,
+      patch: (to: (e: Enrollment) => Enrollment) => void (change = (e) => e && to(e)),
+      always: (e: Enrollment) => void (change = () => e),
+      stop: () => void (change = null),
+    };
+  };
+
+  const asked = async (as: "desktop" | "phone" | "computer" = "desktop") => {
+    const net = changing();
+    const a = await app({ fetchImpl: net.fetchImpl });
+    await a.host.poll();
+    const d = await newDevice(a, as);
+    const { id } = (await a.host.poll())!;
+    return { net, a, d, id, before: structuredClone(a.held.links) };
+  };
+
+  const CHANGED = "this device's request changed: start again on the new device";
+
+  const untouched = async (t: Awaited<ReturnType<typeof asked>>) => {
+    expect(t.a.held.links).toEqual(t.before);
+    expect(t.a.held.computers).toEqual([]);
+    expect(t.net.mailboxes).toEqual([]);
+    expect((await call(t.a, t.a.held.device!, "GET", "/v1/account/ask")).status).toBe(404);
+    t.net.stop();
+    expect(await t.a.host.poll()).toBeNull();
+    expect(t.a.held.links).toEqual(t.before);
+  };
+
+  test("another device's request in its place is refused, also with digits that fit it", async () => {
+    const t = await asked();
+    await t.a.host.answer(t.id);
+    await t.d.reveal();
+    const answer = (await t.d.read()).answer!;
+    const stranger = await askToEnroll(await device("stranger"), { label: "laptop", os: "Linux", as: "desktop" }, t.d.ask.at);
+    t.net.patch((e) => ({ ...e, ask: stranger.ask, reveal: { nonce: stranger.nonce, at: e.at } }));
+    await expect(t.a.host.confirm(t.id, await enrollDigits(stranger.ask, answer, stranger.nonce))).rejects.toThrow(CHANGED);
+    await untouched(t);
+  });
+
+  const key = "A".repeat(43);
+  test.each<[string, Partial<Enrollment["ask"]>]>([
+    ["device", { device: key }],
+    ["dxpk", { dxpk: key }],
+    ["commit", { commit: key }],
+    ["label", { label: "phone" }],
+    ["os", { os: "Windows" }],
+    ["as", { as: "desktop" }],
+    ["at", { at: 1 }],
+  ])("a request whose %s changed after the answer is refused, with the right digits", async (_field, patch) => {
+    const t = await asked("phone");
+    await t.a.host.answer(t.id);
+    const digits = await t.d.reveal();
+    t.net.patch((e) => ({ ...e, ask: { ...e.ask, ...patch } }));
+    await expect(t.a.host.confirm(t.id, digits)).rejects.toThrow(CHANGED);
+    await untouched(t);
+  });
+
+  test("an answer goes only to the request that was shown", async () => {
+    const t = await asked("phone");
+    t.net.patch((e) => ({ ...e, ask: { ...e.ask, as: "desktop" } }));
+    await expect(t.a.host.answer(t.id)).rejects.toThrow(CHANGED);
+    await untouched(t);
+  });
+
+  test("a second press of answer for a changed request is refused", async () => {
+    const t = await asked();
+    await t.a.host.answer(t.id);
+    t.net.patch((e) => ({ id: e.id, at: e.at, ask: { ...e.ask, label: "desk" } }));
+    await expect(t.a.host.answer(t.id)).rejects.toThrow(CHANGED);
+    await untouched(t);
+  });
+
+  test("a changed request never reaches the digits, and doesn't come back under the same id", async () => {
+    const t = await asked();
+    await t.a.host.answer(t.id);
+    const digits = await t.d.reveal();
+    const seen = await t.d.read();
+    t.net.patch((e) => ({ ...e, ask: { ...e.ask, label: "desk" } }));
+    expect(await t.a.host.poll()).toBeNull();
+    t.net.always(seen);
+    expect(await t.a.host.poll()).toBeNull();
+    await expect(t.a.host.answer(t.id)).rejects.toThrow("that device stopped asking");
+    await expect(t.a.host.confirm(t.id, digits)).rejects.toThrow("that device stopped asking");
+    await untouched(t);
+  });
+
+  test("the new device shows the digits of its own request, whatever it reads back", async () => {
+    const net = changing();
+    const a = await app();
+    await a.host.poll();
+    const b = newDesktop(a, net.fetchImpl);
+    await b.enrollee.begin();
+    const { id } = (await a.host.poll())!;
+    await a.host.answer(id);
+    const stranger = await askToEnroll(await device("stranger"), { label: "studio", os: "Linux", as: "desktop" });
+    net.patch((e) => ({ ...e, ask: stranger.ask }));
+    const shown = await b.enrollee.status();
+    expect(await a.host.confirm(id, shown?.stage === "digits" ? shown.digits : "")).toEqual({ ok: true, label: "studio" });
+    expect((await b.enrollee.status())?.stage).toBe("check");
+  });
+});
+
 function newDesktop(a: App, fetchImpl?: typeof fetch) {
   const held: { device: Identity | null; enrolled: Enrolled | null; writes: number } = { device: null, enrolled: null, writes: 0 };
   const enrollee = createEnrollee({

@@ -73,12 +73,12 @@ export async function loginComputer(o: LoginOpts): Promise<EnrolledDevice> {
     if (!e || e.id !== id) throw gone();
     if (e.answer) {
       if (!e.reveal) await client.reveal(id, nonce);
-      seen = { ...e, reveal: { nonce, at: e.reveal?.at ?? Date.now() } };
+      seen = { ...e, ask, reveal: { nonce, at: e.reveal?.at ?? Date.now() } };
       break;
     }
     await wait();
   }
-  const digits = await enrollDigits(seen.ask, seen.answer!, nonce);
+  const digits = await enrollDigits(ask, seen.answer!, nonce);
   say(`type these digits in your app: ${digits.slice(0, 3)} ${digits.slice(3)}`);
   const mailbox = await enrollMailbox(o.relay, m.identity, seen, o.fetchImpl);
   for (;;) {

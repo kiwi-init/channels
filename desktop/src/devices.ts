@@ -23,7 +23,7 @@ import {
   type ListSet,
 } from "@kiwi/core/devices.ts";
 import { standingIn } from "@kiwi/core/device-standings.ts";
-import { askToEnroll, enrollDigits, enrollMailbox, enrollNonce, readEnrollGrant, revealMatches, type EnrollGrant, type Enrollment } from "@kiwi/core/enroll.ts";
+import { askToEnroll, enrollDigits, enrollMailbox, enrollNonce, readEnrollGrant, revealMatches, sameAsk, type EnrollAsk, type EnrollGrant, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical, generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import { MailboxError, type Mailbox } from "@kiwi/core/mailbox.ts";
@@ -195,7 +195,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
 
 function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typeof fetch): DeviceHost {
   const now = deps.now ?? Date.now;
-  const answered = new Map<string, { nonce: string; tries: number }>();
+  const requests = new Map<string, { ask: EnrollAsk; ours: { nonce: string; tries: number } | null }>();
+  const ended = new Set<string>();
   let synced: (Session & { relay: string; token: string }) | null = null;
   let removed: DeviceNewsView["removed"] = null;
   let renewedAt = -Infinity;
@@ -578,6 +579,23 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
     return { ...s, e };
   };
 
+  const end = async (client: AccountClient, id: string): Promise<void> => {
+    requests.delete(id);
+    ended.add(id);
+    await client.drop(id).catch(() => {});
+  };
+
+  const request = async (id: string) => {
+    const s = await live(id);
+    const kept = requests.get(id);
+    if (!kept) throw new Error("that device stopped asking");
+    if (!sameAsk(kept.ask, s.e.ask)) {
+      await end(s.client, id);
+      throw new Error("this device's request changed: start again on the new device");
+    }
+    return { ...s, kept };
+  };
+
   const extend = async (client: AccountClient, device: Identity, body: DeviceLinkBody): Promise<{ links: DeviceLink[]; list: DeviceList }> => {
     const got = await client.kept();
     const kept = got.links as DeviceLink[];
@@ -622,14 +640,21 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
       await sendBook(s);
       const e = await s.client.enrollment();
       if (!e) {
-        answered.clear();
+        requests.clear();
         return null;
       }
-      const mine = e.answer?.device === s.device.pk && answered.has(e.id);
+      if (ended.has(e.id)) return null;
+      const kept = requests.get(e.id) ?? { ask: e.ask, ours: null };
+      if (!sameAsk(kept.ask, e.ask)) {
+        await end(s.client, e.id);
+        return null;
+      }
+      requests.set(e.id, kept);
+      const mine = e.answer?.device === s.device.pk && kept.ours !== null;
       const stage = !e.answer ? "new" : !mine ? "elsewhere" : e.reveal ? "digits" : "waiting";
       const who = deps.who();
       const fingerprint = who ? await personFingerprint(who.pk) : null;
-      return { id: e.id, label: e.ask.label, os: e.ask.os, as: e.ask.as, at: e.at, stage, fingerprint };
+      return { id: e.id, label: kept.ask.label, os: kept.ask.os, as: kept.ask.as, at: e.at, stage, fingerprint };
     },
 
     async share() {
@@ -642,45 +667,42 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
     },
 
     async answer(id) {
-      const { client, device, e } = await live(id);
-      const ours = answered.get(id) ?? { nonce: enrollNonce(), tries: 0 };
+      const { client, device, e, kept } = await request(id);
+      const ours = kept.ours ?? { nonce: enrollNonce(), tries: 0 };
       if (e.answer?.device === device.pk && e.answer.nonce === ours.nonce) return;
       if (e.answer) throw new Error("another app already answered this device");
-      answered.set(id, ours);
+      kept.ours = ours;
       await client.answer(id, { device: device.pk, dxpk: device.xpk!, nonce: ours.nonce });
     },
 
     async confirm(id, digits) {
-      const { client, device, e } = await live(id);
-      const ours = answered.get(id);
+      const { client, device, e, kept } = await request(id);
+      const { ask, ours } = kept;
       if (!ours || !e.answer || e.answer.device !== device.pk) throw new Error("this app didn't answer that device: turn it away and ask again");
       if (!e.reveal) throw new Error("the device hasn't shown its digits yet");
       const answer = { device: device.pk, dxpk: device.xpk!, nonce: ours.nonce };
-      const honest = e.answer.nonce === ours.nonce && (await revealMatches(e.ask, e.reveal.nonce));
-      const expected = honest ? await enrollDigits(e.ask, answer, e.reveal.nonce) : null;
+      const honest = e.answer.nonce === ours.nonce && (await revealMatches(ask, e.reveal.nonce));
+      const expected = honest ? await enrollDigits(ask, answer, e.reveal.nonce) : null;
       if (expected === null || digits.replace(/\D/g, "") !== expected) {
         ours.tries++;
         const left = TRIES - ours.tries;
-        if (left <= 0) {
-          answered.delete(id);
-          await client.drop(id).catch(() => {});
-        }
+        if (left <= 0) await end(client, id);
         return { ok: false, left: Math.max(0, left) };
       }
       const { links, list } = await extend(client, device, {
         op: "add",
-        device: e.ask.device,
-        dxpk: e.ask.dxpk,
-        label: e.ask.label,
-        os: e.ask.os,
-        as: e.ask.as,
-        approve: e.ask.as === "desktop",
+        device: ask.device,
+        dxpk: ask.dxpk,
+        label: ask.label,
+        os: ask.os,
+        as: ask.as,
+        approve: ask.as === "desktop",
         until: certUntil(now()),
       });
       const who = deps.who();
       if (!who || who.pk !== list.person) throw new Error("this app's person doesn't match your device list");
-      const person = e.ask.as === "computer" ? deps.person() : null;
-      const cert = person ? await certifyMachine(person, { pk: e.ask.device, xpk: e.ask.dxpk, label: e.ask.label }, now()) : null;
+      const person = ask.as === "computer" ? deps.person() : null;
+      const cert = person ? await certifyMachine(person, { pk: ask.device, xpk: ask.dxpk, label: ask.label }, now()) : null;
       const grant: EnrollGrant = {
         kind: "kiwi-enroll-grant",
         v: 1,
@@ -690,18 +712,17 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
         channels: deps.channels(),
         ...(cert ? { cert } : {}),
       };
-      const mailbox = await enrollMailbox(deps.relayUrl(), device, { ...e, answer: { ...answer, at: e.answer.at } }, through(deps.fetchImpl ?? timedFetch));
-      await putGrant(mailbox, grant, e.ask.device);
-      if (e.ask.as === "computer") deps.computer?.({ label: e.ask.label, os: e.ask.os, machinePk: e.ask.device, machineXpk: e.ask.dxpk, personPk: who.pk, at: now() });
-      answered.delete(id);
-      await client.drop(id).catch(() => {});
-      return { ok: true, label: e.ask.label };
+      const mailbox = await enrollMailbox(deps.relayUrl(), device, { ...e, ask, answer: { ...answer, at: e.answer.at } }, through(deps.fetchImpl ?? timedFetch));
+      await putGrant(mailbox, grant, ask.device);
+      if (ask.as === "computer") deps.computer?.({ label: ask.label, os: ask.os, machinePk: ask.device, machineXpk: ask.dxpk, personPk: who.pk, at: now() });
+      await end(client, id);
+      return { ok: true, label: ask.label };
     },
 
     async deny(id) {
       const s = await sync();
       if (!s) return;
-      answered.delete(id);
+      requests.delete(id);
       await s.client.drop(id);
     },
 
@@ -793,6 +814,7 @@ export interface Enrollee {
 interface Asking {
   id: string;
   turn: SignInTurn;
+  ask: EnrollAsk;
   nonce: string;
   relay: string;
   client: AccountClient;
@@ -855,7 +877,7 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
         await client.drop(id).catch(() => {});
         throw new Error(SIGN_IN_CHANGED);
       }
-      asking = { id, turn, nonce, relay, client, device, seen: null, check: null };
+      asking = { id, turn, ask, nonce, relay, client, device, seen: null, check: null };
     },
 
     async status() {
@@ -875,7 +897,7 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
         }
         if (!e.answer) return { stage: "asking" };
         if (!e.reveal) await a.client.reveal(a.id, a.nonce);
-        a.seen = { ...e, reveal: { nonce: a.nonce, at: e.reveal?.at ?? Date.now() } };
+        a.seen = { ...e, ask: a.ask, reveal: { nonce: a.nonce, at: e.reveal?.at ?? Date.now() } };
       }
       const e = a.seen;
       const mailbox = await enrollMailbox(a.relay, a.device, e, deps.fetchImpl ?? timedFetch);
