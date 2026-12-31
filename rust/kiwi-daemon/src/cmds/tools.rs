@@ -699,19 +699,8 @@ fn set_harness_choice(home: &Path, choices: &[(&str, &str)]) -> Result<(), Strin
 }
 
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    crate::paths::write_keeping_rights(&behind_links(path), text.as_bytes())
+    crate::paths::write_keeping_rights(path, text.as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn behind_links(path: &Path) -> PathBuf {
-    let next = |link: &PathBuf| {
-        let to = std::fs::read_link(link).ok()?;
-        Some(link.parent()?.join(to))
-    };
-    std::iter::successors(Some(path.to_path_buf()), next)
-        .take(40)
-        .last()
-        .unwrap_or_else(|| path.to_path_buf())
 }
 
 fn remove_if_exists(path: &Path) -> Result<(), String> {

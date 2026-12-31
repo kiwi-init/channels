@@ -1156,7 +1156,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let kiwi = dir.path().join("kiwi");
         put_shim(&kiwi, "old");
-        crate::paths::BLOCKED.lock().unwrap().push(kiwi.clone());
+        let _blocked = crate::paths::block(&kiwi);
         put_shim(&kiwi, "new");
         assert!(starts_as(&kiwi, "old"));
     }

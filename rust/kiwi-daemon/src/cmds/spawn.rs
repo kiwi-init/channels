@@ -2306,14 +2306,14 @@ mod tests {
         let home = home.path();
         note_spawned(home, "lab", "wren", "bee", Some("security"));
         let file = home.join("agents/spawned.json");
-        crate::paths::BLOCKED.lock().unwrap().push(file.clone());
+        let blocked = crate::paths::block(&file);
         let why = forget_spawned(home, "lab", "wren").unwrap_err();
         assert!(why.contains("spawned.json"), "{why}");
         let said = still_has_record("wren", &why);
         assert!(said.contains(&why) && said.contains("@wren"), "{said}");
         assert_eq!(role_here(home, "lab", "wren").as_deref(), Some("security"));
 
-        crate::paths::BLOCKED.lock().unwrap().retain(|p| *p != file);
+        drop(blocked);
         forget_spawned(home, "lab", "wren").unwrap();
         assert_eq!(role_here(home, "lab", "wren"), None);
         note_spawned(home, "lab", "wren", "bee", None);

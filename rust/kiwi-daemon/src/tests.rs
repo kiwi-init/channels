@@ -357,10 +357,7 @@ async fn ending_an_agent_without_a_reason_forgets_its_role_or_says_that_it_could
         d.shared.store.put_agent(&row).unwrap();
         d.shared.host(&row);
         note_spawned(h, "main", "wren", "bee", Some("security"));
-        if fails {
-            let file = h.join("agents/spawned.json");
-            paths::BLOCKED.lock().unwrap().push(file);
-        }
+        let _blocked = fails.then(|| paths::block(&h.join("agents/spawned.json")));
         let ask = kiwi_ipc::CmdParams {
             path: vec!["agent".into(), "end".into()],
             args: json!({ "_": ["wren"] }).as_object().cloned().unwrap(),

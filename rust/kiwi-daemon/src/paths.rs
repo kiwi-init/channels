@@ -61,7 +61,32 @@ pub fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o755), true)
 }
 
+pub fn behind_links(path: &Path) -> std::io::Result<PathBuf> {
+    let next = |link: &PathBuf| {
+        let to = std::fs::read_link(link).ok()?;
+        Some(link.parent()?.join(to))
+    };
+    let stays = |why: String| std::io::Error::other(format!("{why}, so it stays as it is"));
+    let end = std::iter::successors(Some(path.to_path_buf()), next)
+        .take(40)
+        .find(|p| !p.is_symlink())
+        .ok_or_else(|| stays("it is a link that leads to no file".into()))?;
+    if end != path && !end.parent().is_some_and(Path::is_dir) {
+        return Err(stays(format!(
+            "it is a link into a folder that isn't there ({})",
+            end.display()
+        )));
+    }
+    match File::options().write(true).open(&end) {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            Err(stays(format!("it can't be written ({e})")))
+        }
+        _ => Ok(end),
+    }
+}
+
 pub fn write_keeping_rights(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let path = &behind_links(path)?;
     let before = std::fs::metadata(path).ok().map(|m| m.permissions());
     write_beside(
         path,
@@ -71,6 +96,7 @@ pub fn write_keeping_rights(path: &Path, data: &[u8]) -> std::io::Result<()> {
     )
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 enum Rights {
     Mode(u32),
     Before(std::fs::Permissions),
@@ -136,7 +162,23 @@ fn fill(mut file: File, data: &[u8], rights: Rights, sync: bool) -> std::io::Res
 }
 
 #[cfg(test)]
-pub(crate) static BLOCKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static BLOCKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) struct Blocked(PathBuf);
+
+#[cfg(test)]
+pub(crate) fn block(path: &Path) -> Blocked {
+    BLOCKED.lock().unwrap().push(path.to_path_buf());
+    Blocked(path.to_path_buf())
+}
+
+#[cfg(test)]
+impl Drop for Blocked {
+    fn drop(&mut self) {
+        BLOCKED.lock().unwrap().retain(|p| *p != self.0);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -186,6 +228,49 @@ mod tests {
             assert!(write(&taken, b"new").is_err());
             assert_eq!(names_in(dir.path()), ["taken"]);
         }
+    }
+
+    #[test]
+    fn settings_a_person_made_read_only_stay_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "mine").unwrap();
+        let before = std::fs::metadata(&path).unwrap().permissions();
+        let mut locked = before.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&path, locked).unwrap();
+        let why = write_keeping_rights(&path, b"new").unwrap_err().to_string();
+        assert!(why.contains("stays as it is"), "{why}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+        assert_eq!(names_in(dir.path()), ["settings.json"]);
+        std::fs::set_permissions(&path, before).unwrap();
+        write_keeping_rights(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_to_no_file_stays_a_link() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        symlink(at("round"), at("round")).unwrap();
+        symlink(at("gone/file"), at("nowhere")).unwrap();
+        std::fs::write(at("0"), "mine").unwrap();
+        for i in 1..=45 {
+            symlink(at(&(i - 1).to_string()), at(&i.to_string())).unwrap();
+        }
+        let before = names_in(dir.path());
+        for name in ["round", "nowhere", "45"] {
+            let why = write_keeping_rights(&at(name), b"new").unwrap_err();
+            assert!(why.to_string().contains("stays as it is"), "{name}: {why}");
+        }
+        assert_eq!(names_in(dir.path()), before);
+        assert!(before.iter().all(|n| n == "0" || at(n).is_symlink()));
+        assert_eq!(std::fs::read(at("0")).unwrap(), b"mine");
+        write_keeping_rights(&at("20"), b"new").unwrap();
+        assert!(at("20").is_symlink() && at("1").is_symlink());
+        assert_eq!(std::fs::read(at("0")).unwrap(), b"new");
     }
 
     #[test]
