@@ -1034,7 +1034,8 @@ impl Session {
             return None;
         }
         let pool = self.pool.clone();
-        let _one = pool.turns.trims.lock().await;
+        let one = tokio::time::timeout(WAITS, pool.turns.trims.lock()).await;
+        let _one = one.ok()?;
         let above: Vec<Message> = above.cloned().collect();
         let sealed_at = messages
             .iter()
@@ -1579,7 +1580,7 @@ pub(crate) mod tests {
         server.abort();
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(start_paused = true)]
     async fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
         let id = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
@@ -1605,12 +1606,18 @@ pub(crate) mod tests {
         let _ = trims.await;
 
         let another = pool.turns.trims.lock().await;
-        let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
-        let soon = Duration::from_millis(300);
-        let early = tokio::time::timeout(soon, trims.as_mut()).await;
-        assert!(early.is_err(), "it didn't wait for the other");
+        let began = tokio::time::Instant::now();
+        let trimmed = crew[1].trim(&store, &log, &nobody, 0, 5_000).await;
+        assert!(trimmed.is_none());
+        assert_eq!(began.elapsed(), WAITS);
         drop(another);
-        let _ = trims.await;
+        let began = tokio::time::Instant::now();
+        let trims = crew[1].trim(&store, &log, &nobody, 0, 5_000);
+        let _ = tokio::join!(trims, async {
+            tokio::task::yield_now().await;
+            assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
+        });
+        assert_eq!(began.elapsed(), Duration::ZERO);
     }
 
     #[tokio::test]

@@ -54,6 +54,8 @@ impl Held {
 
 impl Pool {
     pub(super) fn of(room: &str) -> Arc<Pool> {
+        #[cfg(test)]
+        let room = &format!("{room} {:?}", std::thread::current().id());
         let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pool) = pools.get(room).and_then(Weak::upgrade) {
             return pool;
