@@ -1207,9 +1207,15 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(unsentIn(me)).toMatchObject([{ id: held, replyId: "m9", replyFrom: "atlas" }])
   })
 
+  const tia: Where = { kind: "dm", with: "tia" }
+  const dmBox = composerKey("kiwi", tia)
+  const emptied = () => {
+    drafts.delete(dmBox)
+    takeReturned(dmBox)
+  }
+
   test("a direct line keeps its person: when the name isn't theirs any more it says so, and it goes to nobody else", async () => {
-    const tia: Where = { kind: "dm", with: "tia" }
-    const dmBox = composerKey("kiwi", tia)
+    emptied()
     const ch = await opened()
     await ch.live(offline)
     const aim = { pk: "pk-first-tia", person: true }
@@ -1219,10 +1225,28 @@ describe("a line of a doc that was not sent goes back into the message box", () 
     expect(drafts.get(dmBox)).toBe("just for you")
     expect(said.at(-1)).toBe(t("live.unsent.not.theirs", { name: "tia" }))
     ch.answers(ch.land)
-    drafts.set(dmBox, "")
     await ch.say("just for you, tia", { box: { key: dmBox } }, tia)
     expect(unsentIn(me)).toMatchObject([{ text: "just for you, tia", failed: expect.any(String), aim }])
     expect(ch.relay.size).toBe(0)
+  })
+
+  test("the notice about that person goes when the box is emptied, and what is typed next is for whoever the chat is with", async () => {
+    emptied()
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("just for you", { block: { th: "th1", id: "b1" }, aim: { pk: "pk-first-tia", person: true } }, tia)
+    expect(await ch.toDraft()).toBeNull()
+    const lasts = spyOn(toasts, "announce").mock.calls.at(-1)?.[2]?.lasts
+    let isOver = false
+    lasts?.until(() => (isOver = true))
+    drafts.set(dmBox, "just for")
+    edited(dmBox)
+    expect(isOver).toBe(false)
+    drafts.set(dmBox, "")
+    edited(dmBox)
+    expect(isOver).toBe(true)
+    await ch.say("hello", { box: { key: dmBox } }, tia)
+    expect(unsentIn(me).map((p) => [p.text, p.aim])).toEqual([["hello", undefined]])
   })
 
   test("a file that is gone is left out and said; one that can't be read right now keeps the line", async () => {

@@ -402,8 +402,10 @@ export const replyBack = (key: string): number | undefined => returned.get(key)?
 
 export function takeReturned(key: string): Returned | undefined {
   const message = returned.get(key)
+  if (!message) return undefined
   returned.delete(key)
   dropReturned(key)
+  for (const l of listeners) l()
   return message
 }
 
@@ -443,6 +445,11 @@ const listen = (l: () => void) => {
   listeners.add(l)
   return () => void listeners.delete(l)
 }
+
+export const whileBack =
+  (key: string, id: string) =>
+  (over: () => void): (() => void) =>
+    listen(() => !isBack(key, id) && over())
 
 export function useGivenBack(key: string): number {
   return useSyncExternalStore(listen, () => backs.get(key) ?? 0)

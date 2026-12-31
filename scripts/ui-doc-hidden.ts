@@ -12,6 +12,7 @@ const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slic
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const LINES = ["the first line, alpha", "the second line, beta", "the third line, gamma"];
 const LOST = "a line written with the relay away";
+const SAVED_MS = 4_000;
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-doc-hidden-"));
 mkdirSync(join(data, "relay"));
@@ -115,12 +116,16 @@ try {
   check("the message box still answers the message the line answered", (await replies.count()) === 1 ? null : "it shows no reply");
   check("the doc keeps no block, hidden or shown", back.docs === 1 && back.hidden + back.shown.length === 0 ? null : JSON.stringify(back));
   for (const line of LINES) check(`"${line}" still shows once in the feed`, (await rows(page, line).count()) === 1 ? null : `${await rows(page, line).count()} rows`);
+  await page.waitForTimeout(SAVED_MS);
   await page.reload();
   await composer(page).waitFor({ timeout: 30000 });
   await replies.waitFor({ timeout: 15000 }).catch(() => {
     // The check below says that it isn't there.
   });
-  check("after a restart the words are still in the message box, and nowhere else", (await composer(page).inputValue()) === LOST && (await rows(page, LOST).count()) === 0 ? null : "they are not");
+  const kept = await composer(page).inputValue();
+  check("after a restart the words are still in the message box", kept === LOST ? null : `the box holds ${JSON.stringify(kept)}`);
+  const again = await rows(page, LOST).allInnerTexts();
+  check("after a restart the line is nowhere else", again.length === 0 ? null : `the feed shows ${JSON.stringify(again)}`);
   check("after a restart it still answers the same message", (await replies.count()) === 1 ? null : "it shows no reply");
   check("the page never threw", threw.length ? threw.join("; ") : null);
 } finally {

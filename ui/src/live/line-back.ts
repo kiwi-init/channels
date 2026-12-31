@@ -3,10 +3,10 @@ import type { ChannelState } from "@kiwi/core/state.ts"
 import type { StoredMember } from "@kiwi/channel/store.ts"
 
 import { takeOutBlock } from "~/chat/doc/give-back"
-import { arrived, composerKey, isBoxEmpty, lineGivenBack } from "~/chat/drafts"
+import { arrived, composerKey, isBoxEmpty, lineGivenBack, whileBack } from "~/chat/drafts"
 import { meantBy } from "~/chat/returned"
 import { t } from "~/i18n/i18n"
-import { announce } from "~/kit/toasts"
+import { announce, copyText } from "~/kit/toasts"
 import { appCan } from "~/live/app-can"
 import { stillNamed } from "~/live/dm"
 import type { Pending } from "~/live/map"
@@ -61,7 +61,12 @@ export async function lineToBox(member: StoredMember, id: string, from: BackFrom
   }
   if (went === "gone") return false
   if (missing) announce(t("live.unsent.files.left.out"), "error")
-  if (where.kind === "dm" && aim && !stillNamed(from.state, where.with, aim)) announce(t("live.unsent.not.theirs", { name: where.with }), "error")
+  if (where.kind === "dm" && aim && !stillNamed(from.state, where.with, aim))
+    announce(t("live.unsent.not.theirs", { name: where.with }), "error", {
+      label: t("chat.message.copy.text"),
+      run: () => void copyText(text),
+      lasts: { key: `back:${key}`, until: whileBack(key, id) },
+    })
   return true
 }
 
