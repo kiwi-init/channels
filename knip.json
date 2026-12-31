@@ -5,7 +5,6 @@
     "swaybg",
     "gsettings",
     "xdg-user-dir",
-    "weston-screenshooter",
     "iconutil",
     "clang",
     "cc",
@@ -15,18 +14,11 @@
     "mksquashfs",
     "reg",
     "hdiutil",
-    "lsappinfo",
     "dbus-send",
     "gdbus",
     "xdotool",
-    "openbox",
-    "wmctrl",
-    "swaymsg",
-    "grim",
     "secret-tool",
-    "readelf",
-    "sips",
-    "screencapture"
+    "readelf"
   ],
   "workspaces": {
     ".": {
