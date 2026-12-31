@@ -58,8 +58,13 @@ final class AppModel {
     var rooms: [String: RoomView] = [:]
     var linking: Linking = .idle
     var relinkAsked = false
-    var path: [Route] = []
-    var tab: AppTab = .chats
+    var path: [Route] = [] {
+        didSet { if path != oldValue { stay() } }
+    }
+    var tab: AppTab = .chats {
+        didSet { if tab != oldValue { stay() } }
+    }
+    private var moving: UUID?
     var demo = false
     var focusNext: Spot?
     var enrolled = false
@@ -241,7 +246,7 @@ final class AppModel {
             phase = .ready
             Task { await tellFront() }
             PushDelegate.onToken = { [weak self] token in Task { await self?.registerPush(token) } }
-            PushDelegate.onTap = { [weak self] tag in self?.openPush(tag) }
+            PushDelegate.onTap = { [weak self] tag, seq in self?.openPush(tag, seq) }
             Task { await PushTags.ask() }
         } catch {
             phase = .broken(error.localizedDescription)
@@ -375,9 +380,36 @@ final class AppModel {
         }
     }
 
-    private func openPush(_ tag: String) {
+    func stay() {
+        guard moving != nil else { return }
+        moving = nil
+        Task {
+            do {
+                try await engine.ask(["op": "stay"])
+            } catch {
+                Trouble.note("push: couldn't end the move", error)
+            }
+        }
+    }
+
+    private func openPush(_ tag: String, _ seq: Int?) {
         guard let code = push.byTag[tag] else { return }
+        stay()
         jump(.place(Spot(code: code)))
+        guard let seq else { return }
+        let mine = UUID()
+        moving = mine
+        Task {
+            do {
+                let place = try await engine.ask(["op": "placeOf", "code": code, "seq": seq], as: String?.self)
+                guard moving == mine else { return }
+                moving = nil
+                guard let place, place != "main" else { return }
+                jump(.place(Spot(code: code, place: place)))
+            } catch {
+                Trouble.note("push: couldn't find the conversation", error)
+            }
+        }
     }
 
     private func liveSoon() {
@@ -485,8 +517,8 @@ final class AppModel {
         try await engine.ask(["op": "react", "code": code, "seq": seq, "emoji": emoji ?? NSNull()])
     }
 
-    func answer(_ code: String, seq: Int, text: String) async throws {
-        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text])
+    func answer(_ code: String, seq: Int, text: String, saidOpen: Bool) async throws {
+        try await engine.ask(["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen])
     }
 
     func answerStep(_ code: String, seq: Int, outcome: StepOutcome, note: String) async throws {

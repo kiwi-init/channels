@@ -79,8 +79,10 @@ struct Dock: View {
     @State private var sight = Sight()
 
     private var here: PlaceView? { room.placeView(spot.place) }
+    private var asked: AskView? { answering.map { a in room.asks.first { $0.seq == a.seq } ?? a } }
     private var readByAll: Bool {
-        guard let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
+        if asked?.readByAll == true { return true }
+        guard here?.membersOnly != true, let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
         return room.member(other)?.isPerson == true
     }
     private var sendingBack: ReviewView? { model.sendingBack[spot].map { model.about($0, in: spot.code) } }
@@ -88,6 +90,14 @@ struct Dock: View {
         get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? draft }
         nonmutating set {
             if let sendingBack { model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code) } else { draft = newValue }
+        }
+    }
+    private var typed: Binding<String> {
+        Binding {
+            words
+        } set: { now in
+            if now != words { model.stay() }
+            words = now
         }
     }
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -117,8 +127,8 @@ struct Dock: View {
                 bar("arrowshape.turn.up.left.fill", Tone.decide, spoken("Send back \(taskLabel(sendingBack.task))"), sendingBack.title, under: sendingBack) {
                     model.sendingBack[spot] = nil
                 }
-            } else if let answering {
-                bar("hand.raised.fill", Tone.decide, room.display(answering.from), answering.plain) { self.answering = nil }
+            } else if let asked {
+                bar("hand.raised.fill", Tone.decide, room.display(asked.from), asked.plain) { self.answering = nil }
             } else if let replyTo {
                 bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), replyTo.plain) { self.replyTo = nil }
             }
@@ -155,6 +165,7 @@ struct Dock: View {
         }
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
+            model.stay()
             picked = []
             Task { await load(items) }
         }
@@ -162,6 +173,7 @@ struct Dock: View {
 
     private var plus: some View {
         Button {
+            model.stay()
             choosing = true
         } label: {
             Image(systemName: "plus")
@@ -178,7 +190,7 @@ struct Dock: View {
         VStack(alignment: .leading, spacing: 0) {
             if !attached.isEmpty && sendingBack == nil { tray }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(placeholder, text: Binding(get: { words }, set: { words = $0 }), axis: .vertical)
+                TextField(placeholder, text: typed, axis: .vertical)
                     .type(.body)
                     .foregroundStyle(Tone.ink)
                     .lineLimit(1...6)
@@ -316,6 +328,7 @@ struct Dock: View {
     }
 
     private func complete(_ name: String) {
+        model.stay()
         var parts = words.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         if !parts.isEmpty { parts.removeLast() }
         parts.append("@\(name) ")
@@ -371,7 +384,8 @@ struct Dock: View {
         let typed = draft
         let photos = attached
         let quoting = replyTo
-        let ask = answering
+        let ask = asked
+        let saidOpen = readByAll
         let pictures = photos.enumerated().map { i, a in Outgoing(name: "photo-\(i + 1).jpg", mime: "image/jpeg", data: a.data.base64EncodedString()) }
         clear(sent: text, from)
         attached = []
@@ -380,7 +394,7 @@ struct Dock: View {
             var unsent = typed
             do {
                 if let ask {
-                    try await model.answer(from.code, seq: ask.seq, text: text)
+                    try await model.answer(from.code, seq: ask.seq, text: text, saidOpen: saidOpen)
                     if answering?.seq == ask.seq { answering = nil }
                     unsent = ""
                 }

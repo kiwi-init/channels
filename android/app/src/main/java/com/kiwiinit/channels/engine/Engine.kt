@@ -43,6 +43,8 @@ open class EngineException(message: String) : Exception(message)
 
 class SentException(message: String) : EngineException(message)
 
+class LaterException(message: String) : EngineException(message)
+
 class ChangedException(message: String, val changed: ChangedView) : EngineException(message)
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -121,6 +123,7 @@ class Engine(private val app: Context, private val words: () -> Words, private v
             val changed = reply["changed"]?.let { wire.decodeFromJsonElement(ChangedView.serializer(), it) }
             if (changed != null) throw ChangedException(changedWords(words(), changed), changed)
             reply["unsure"]?.let { throw SentException(unsureWords(words(), wire.decodeFromJsonElement(UnsureView.serializer(), it))) }
+            reply["later"]?.jsonPrimitive?.contentOrNull?.let { throw LaterException(words()(R.string.not_known_yet, it)) }
             throw if (reply["sent"]?.jsonPrimitive?.booleanOrNull == true) SentException(why) else EngineException(why)
         }
         return reply["value"] ?: JsonNull

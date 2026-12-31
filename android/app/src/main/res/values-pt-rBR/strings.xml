@@ -22,6 +22,7 @@
     <string name="check_page_shows">Confira se a página mostra</string>
     <string name="chose">%1$s escolheu</string>
     <string name="close">Fechar</string>
+    <string name="from_here_two_only">Daqui em diante, novas mensagens vão só para você e %1$s</string>
     <string name="updates">Atualizações</string>
     <string name="connecting">Conectando…</string>
     <string name="connecting_lower">conectando…</string>
@@ -73,6 +74,7 @@
     <string name="no_conversations">Nenhuma conversa</string>
     <string name="no_messages_yet">Nenhuma mensagem ainda</string>
     <string name="not_delivered">Não entregue</string>
+    <string name="not_known_yet">Este celular ainda não sabe se você e %1$s têm uma conversa só de vocês, então nada foi enviado. Tente de novo daqui a pouco.</string>
     <string name="not_sent">Não enviado: %1$s</string>
     <string name="nothing_needs_you">Nada precisa de você</string>
     <string name="nothing_needs_you_lead">Perguntas, decisões e revisões aparecem aqui.</string>

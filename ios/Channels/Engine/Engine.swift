@@ -8,6 +8,7 @@ enum EngineError: LocalizedError {
     case refused(String)
     case sent(String)
     case changed(ChangedView)
+    case later(String)
     case garbled
 
     var errorDescription: String? {
@@ -15,6 +16,7 @@ enum EngineError: LocalizedError {
         case .missing: spoken("The app is missing its engine. Reinstall Channels.")
         case .refused(let why), .sent(let why): why
         case .changed(let changed): changed.words
+        case .later(let who): spoken("This phone doesn't know yet if you and \(who) have a conversation of your own, so nothing was sent. Try again in a moment.")
         case .garbled: spoken("The engine answered something this app can't read.")
         }
     }
@@ -91,6 +93,7 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let unsure = reply["unsure"] {
                 throw EngineError.sent(try decoder.decode(UnsureView.self, from: JSONSerialization.data(withJSONObject: unsure)).words)
             }
+            if let who = reply["later"] as? String { throw EngineError.later(who) }
             let why = reply["error"] as? String ?? spoken("Something went wrong.")
             throw reply["sent"] as? Bool == true ? EngineError.sent(why) : EngineError.refused(why)
         }

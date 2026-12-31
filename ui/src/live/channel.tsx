@@ -100,7 +100,7 @@ import { BackInBox, dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
 import { arrived, attached, backWords, composerKey, giveBack, holdsLine, onlyDirect, takeReturned, useRestored } from "~/chat/drafts"
-import { sameness, withReply } from "~/chat/returned"
+import { answerOf, sameness, withReply } from "~/chat/returned"
 import { takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
@@ -490,7 +490,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       if (!before) return extras
       setPending((list) => list.filter((p) => p.id !== before.id))
       const { id, aim, dmRoom, direct, same } = before
-      const isSame = same === undefined || same === sameness(text, extras.images, extras.replyTo !== undefined && extras.replyTo > 0 ? extras.replyTo : (before.replyTo ?? before.replyId))
+      const isSame = same === undefined || same === sameness(text, extras.images, extras.replyTo !== undefined && extras.replyTo > 0 ? extras.replyTo : answerOf(before))
       return withReply({ ...(isSame ? { id } : {}), ...(aim ? { aim } : {}), ...(dmRoom === undefined ? {} : { dmRoom }), ...(direct ? { direct } : {}), ...extras }, before)
     },
     [setPending]

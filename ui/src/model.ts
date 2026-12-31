@@ -928,6 +928,7 @@ export interface Actions {
   openDoc(code: string, thread: string, th: string | null, on: (e: DocEvent) => void): PipeIn
   findDoc(code: string, thread: string): Promise<string | null>
   answersIn(code: string, where: Where, seq: number): Promise<boolean>
+  numberOf?(code: string, message: { id: string; from: string }): number | undefined
   landsAt?(code: string, where: Where, re: number, held: string | undefined): Promise<number | undefined>
   docVersions(code: string, th: string): Promise<DocVersion[]>
   restoreDocVersion(code: string, thread: string, th: string, upto: number): Promise<boolean>

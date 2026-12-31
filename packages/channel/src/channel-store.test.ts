@@ -1077,7 +1077,7 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     r.say({ _tag: "Down" });
     r.say({ _tag: "Open" });
     expect(store.handle.value.arrived).toBe(false);
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     await until(() => store.handle.value.arrived);
     expect(store.handle.value.caughtUp).toBe(false);
     r.say({ _tag: "Down" });
@@ -1095,7 +1095,7 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     const stop = store.subscribe(() => seen.push({ arrived: store.handle.value.arrived, count: store.handle.value.messages.length }));
     r.say({ _tag: "Open" });
     for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     expect(store.handle.value.arrived).toBe(false);
     await until(() => store.handle.value.arrived);
     expect(store.handle.value.caughtUp).toBe(false);
@@ -1112,7 +1112,7 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
     r.say({ _tag: "Open" });
     await until(() => store.handle.value.rosterIn);
     for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     r.say({ _tag: "Down" });
     expect(store.handle.value.arrived).toBe(false);
     await until(() => store.handle.value.arrived);
@@ -1140,7 +1140,7 @@ describe("history from the relay is fetched only when asked (T977, #1944)", () =
       for (const seq of [1, 2]) r.say({ _tag: "Message", message: msg(seq), row: null });
       await until(() => store.handle.value.messages.length === 2);
       expect(store.handle.value.arrived).toBe(false);
-      r.say({ _tag: "Synced" });
+      r.say({ _tag: "Synced", head: 0 });
       await until(() => store.handle.value.arrived);
       expect(store.handle.value.caughtUp).toBe(false);
       close();
@@ -1476,7 +1476,7 @@ describe("synced: what the page shows is what this connection knows", () => {
     r.say({ _tag: "Open" });
     r.say({ _tag: "Message", message: msg(1), row: null });
     expect(synced()).toBe(false);
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     expect(synced()).toBe(false);
     await until(synced);
     expect(store.handle.value.messages.at(-1)?.seq).toBe(1);
@@ -1487,7 +1487,7 @@ describe("synced: what the page shows is what this connection knows", () => {
     hold = new Promise((done) => (go = done));
     list = [person("atlas", "pk-other")];
     r.say({ _tag: "Open" });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     await sleep(60);
     expect(store.handle.value.connection).toBe("live");
     expect(synced()).toBe(false);
@@ -1504,7 +1504,7 @@ describe("synced: what the page shows is what this connection knows", () => {
     const { store, close } = await opened(r);
     const synced = () => store.handle.value.synced;
     r.say({ _tag: "Open" });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     await until(synced);
 
     r.say({ _tag: "Down" });
@@ -1514,7 +1514,7 @@ describe("synced: what the page shows is what this connection knows", () => {
     r.say({ _tag: "Open", kind: "reconnect" });
     r.say({ _tag: "Open", kind: "page" });
     r.say({ _tag: "Roster" });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     await sleep(60);
     expect(store.handle.value).toMatchObject({ connection: "live", rosterIn: true, synced: false });
     expect(store.handle.value.roster[0]?.pk).toBe("pk-atlas");
@@ -1543,7 +1543,7 @@ describe("the daily checkpoint signal", () => {
     r.say({ _tag: "Open" });
     r.say({ _tag: "Message", message: by(1, { op: "task.add", title: "Cached work", owner: "atlas" }), row: null });
     r.say({ _tag: "Message", message: msg(2), row: null });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     await until(() => store.handle.value.caughtUp);
     r.say({ _tag: "Down" });
     r.say({ _tag: "Open" });
@@ -1553,7 +1553,7 @@ describe("the daily checkpoint signal", () => {
     r.say({ _tag: "Message", message: by(4, { op: "task.update", task: 1, owner: "bolt" }), row: null });
     await sleep(PRESENCE_SETTLE_MS + 100);
     expect(asked(r)).toEqual([]);
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     expect(await askedSoon(r)).toEqual([{ op: "checkpoint.ask", asks: [], unreachable: ["bolt"], occurrence }]);
     close();
   }, 10_000);
@@ -1567,7 +1567,7 @@ describe("the daily checkpoint signal", () => {
     await sleep(PRESENCE_SETTLE_MS + 100);
     expect(asked(r)).toEqual([]);
     r.say({ _tag: "Message", message: by(1, { op: "task.add", title: "Work", owner: "atlas" }), row: null });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     expect(await askedSoon(r)).toEqual([{ op: "checkpoint.ask", asks: [], unreachable: ["atlas"], occurrence }]);
     close();
   }, 10_000);
@@ -1579,7 +1579,7 @@ describe("the daily checkpoint signal", () => {
     r.say({ _tag: "Open" });
     r.say({ _tag: "Checkpoint", occurrence, due: Date.now() - 5 * 60_000 });
     r.say({ _tag: "Message", message: by(1, { op: "task.add", title: "Work", owner: "atlas" }), row: null });
-    r.say({ _tag: "Synced" });
+    r.say({ _tag: "Synced", head: 0 });
     await sleep(PRESENCE_SETTLE_MS + 300);
     expect(asked(r)).toEqual([]);
     close();
