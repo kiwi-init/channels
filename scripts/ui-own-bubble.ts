@@ -268,25 +268,43 @@ function watchPaints(): void {
     }
     return tops.size > 1 ? bubble.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(bubble).paddingRight) - right : 0;
   };
-  const drawn = { frame: 0, width: 0 };
+  const drawn: { frame: number; width: number; wide: string | null; read: boolean } = { frame: 0, width: 0, wide: null, read: false };
+  const readWide = (mine: HTMLElement[]): string | null => {
+    const wide = mine.map((bubble) => ({ bubble, by: slack(bubble) })).find((b) => b.by > 2.5);
+    return wide
+      ? `#${wide.bubble.closest("article")?.dataset.seq} ${Math.round(wide.by)}px too wide in a ${window.innerWidth}px window, ${wide.bubble.querySelector(".md-plain") ? "still plain text" : "rendered"}`
+      : null;
+  };
+  let deepest: HTMLElement | null = null;
+  const atTheEndOfLayout = (then: () => void): void => {
+    if (!deepest?.isConnected) {
+      const top = document.createElement("div");
+      top.style.cssText = "position:fixed;inset:0 auto auto 0;width:1px;height:1px;visibility:hidden;pointer-events:none";
+      deepest = top;
+      for (let i = 0; i < 100; i++) deepest = deepest.appendChild(document.createElement("div"));
+      deepest.style.height = "1px";
+      document.documentElement.append(top);
+    }
+    const last = new ResizeObserver(() => {
+      last.disconnect();
+      then();
+    });
+    last.observe(deepest);
+  };
   const after = new MessageChannel();
   after.port1.onmessage = (said: MessageEvent<number>) => {
-    const mine = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine .msg-text")];
-    if (mine.length === 0) return;
-    if (said.data !== drawn.frame || window.innerWidth !== drawn.width) {
-      painted.unseen += 1;
+    if (said.data !== drawn.frame || window.innerWidth !== drawn.width || !drawn.read) {
+      if (document.querySelector(".v2-main article.msg.is-mine .msg-text")) painted.unseen += 1;
       return;
     }
     painted.frames += 1;
-    const wide = mine.map((bubble) => ({ bubble, by: slack(bubble) })).find((b) => b.by > 2.5);
-    if (!wide) {
+    if (drawn.wide === null) {
       painted.run = 0;
       return;
     }
     painted.loose += 1;
     painted.run += 1;
-    if (painted.run === 1)
-      painted.first = `#${wide.bubble.closest("article")?.dataset.seq} ${Math.round(wide.by)}px too wide in a ${window.innerWidth}px window, ${wide.bubble.querySelector(".md-plain") ? "still plain text" : "rendered"}`;
+    if (painted.run === 1) painted.first = drawn.wide;
     if (painted.run > painted.longest) {
       painted.longest = painted.run;
       painted.worst = painted.first;
@@ -295,6 +313,12 @@ function watchPaints(): void {
   const tick = () => {
     drawn.frame += 1;
     drawn.width = window.innerWidth;
+    drawn.read = false;
+    atTheEndOfLayout(() => {
+      const mine = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine .msg-text")];
+      drawn.read = mine.length > 0;
+      drawn.wide = readWide(mine);
+    });
     after.port2.postMessage(drawn.frame);
     requestAnimationFrame(tick);
   };
@@ -397,7 +421,7 @@ try {
     await page.waitForTimeout(300);
     await checks(page, `${theme}, back at 1440`);
     const painted = await page.evaluate(() => (window as Window & { bubblePaints?: Painted }).bubblePaints ?? null);
-    const frames = `${painted?.frames ?? 0} frames read after paint, ${painted?.loose ?? 0} with a wrapped bubble wider than its longest line, ${painted?.longest ?? 0} in a row at most${painted?.worst ? ` (${painted.worst})` : ""}; ${painted?.unseen ?? 0} reads left out, taken after the window changed or a later frame was drawn`;
+    const frames = `${painted?.frames ?? 0} painted frames read, ${painted?.loose ?? 0} with a wrapped bubble wider than its longest line, ${painted?.longest ?? 0} in a row at most${painted?.worst ? ` (${painted.worst})` : ""}; ${painted?.unseen ?? 0} left out, because the window changed or a later frame came before the paint`;
     console.log(`     ${theme}, painted frames: ${frames}`);
     expect(painted !== null && painted.frames > 30 && painted.longest <= 1, `${theme}: from first load through every resize, no wrapped bubble of yours stays too wide on screen: ${frames}`);
     await page.close();

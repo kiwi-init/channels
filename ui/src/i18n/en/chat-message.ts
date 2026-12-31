@@ -29,6 +29,7 @@ const words = {
   "chat.message.not.sent.limit": "Couldn't send: today's messages are used up",
   "chat.message.send.without": "Send without attachments",
   "chat.message.preparing": "Getting ready to send…",
+  "chat.message.awaits": "Waiting for the message it answers…",
   "chat.message.remove": "Remove",
   "chat.message.retry": "Retry",
   "chat.message.back.to.draft": "Back to draft",

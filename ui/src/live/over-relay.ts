@@ -76,10 +76,15 @@ async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
 }
 
 export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
-  const { id, box, replyTo, replyId } = row
+  const { id, box, replyTo, replyId, replyFrom } = row
   if (await onRecord(owner, id)) return
   if (!box || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
-  giveBackAs({ id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }) }, box.key, row.text, row.images ?? [])
+  giveBackAs(
+    { id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }), ...(replyFrom === undefined ? {} : { replyFrom }) },
+    box.key,
+    row.text,
+    row.images ?? []
+  )
   announce(t("live.unsent.not.kept"), "error")
 }
 
