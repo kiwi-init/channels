@@ -481,26 +481,6 @@ fn empower(m: &mut Member, [adds, answers, manages]: [Option<bool>; 3]) {
     m.manages_agents = manages;
 }
 
-fn lead_of(
-    members: &OMap<String, Member>,
-    lead_seats: &[RosterMember],
-    lead: Option<&str>,
-    signed: &HashSet<String>,
-    gone: &OMap<String, i64>,
-) -> Option<String> {
-    let signed_lead = lead_seats
-        .iter()
-        .filter_map(|r| members.get(&r.name))
-        .find(|m| {
-            present_in(gone, Some(m)) && m.persona.as_ref().is_some_and(|p| p.role == Role::Lead)
-        })
-        .map(|m| m.name.clone());
-    signed_lead.or_else(|| {
-        let l = lead.filter(|l| !l.is_empty())?;
-        (present_in(gone, members.get(l)) && !signed.contains(l)).then(|| l.to_owned())
-    })
-}
-
 /// What `finalize` settles: the cursor's own maps (the fold) or copies (fold-on).
 pub(crate) struct Finishing {
     pub members: OMap<String, Member>,
@@ -1627,19 +1607,27 @@ impl Cursor {
     }
 
     pub(crate) fn home_lead(&self) -> Option<String> {
+        self.home_lead_among(self.lead.as_deref(), |_| true)
+    }
+
+    fn home_lead_among(
+        &self,
+        by_role: Option<&str>,
+        counts: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         self.lead_seats
             .iter()
             .find(|r| {
                 self.signed_leads(&r.pk, &r.name, r.persona.as_ref())
                     && self.seat_here(&r.name).is_some_and(|x| x.pk == r.pk)
+                    && counts(&r.name)
             })
             .map(|r| r.name.clone())
             .or_else(|| {
-                self.lead
-                    .as_ref()
+                by_role
                     .filter(|l| !l.is_empty() && !self.signed.contains(*l))
-                    .filter(|l| self.seat_here(l).is_some())
-                    .cloned()
+                    .filter(|l| self.seat_here(l).is_some() && counts(l))
+                    .map(str::to_owned)
             })
     }
 
@@ -3308,13 +3296,9 @@ impl Cursor {
                 && (member.owner || !self.gone.contains_key(&member.pk));
             empower(member, self.powers_of(&member.pk));
         }
-        let the_lead = lead_of(
-            &v.members,
-            &self.lead_seats,
-            v.lead.as_deref(),
-            &self.signed,
-            &self.gone,
-        );
+        let the_lead = self.home_lead_among(v.lead.as_deref(), |name| {
+            v.members.get(name).is_some_and(|m| m.active)
+        });
         for m in v.members.values_mut() {
             if !self.signed.contains(&m.name) {
                 let leads = Some(m.name.as_str()) == the_lead.as_deref();

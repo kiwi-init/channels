@@ -233,12 +233,6 @@ function drainGuard(floors: GuardFloors, out: Guarded, seq: number, ownerName: s
   }
 }
 
-function leadOf(members: ReadonlyMap<string, FoldMember>, seats: Roster, lead: string | null, signed: ReadonlySet<string>, gone: ReadonlyMap<string, number>): string | null {
-  const present = (m: FoldMember | undefined): boolean => !!m && m.active && (m.owner || !gone.has(m.pk));
-  const signedLead = seats.map((r) => members.get(r.name)).find((m) => present(m) && m?.persona?.role === "lead")?.name;
-  return signedLead ?? (lead && present(members.get(lead)) && !signed.has(lead) ? lead : null);
-}
-
 interface Inner {
   maps: Record<string, Map<unknown, unknown>>;
   from: FoldBase | null;
@@ -662,7 +656,9 @@ export function cursor(
   endDuty();
   const shownDuty = (): Duty | null => (duty?.pk !== undefined && recordOf.get(duty.pk)?.active ? duty : null);
   const leadSeats = seats.filter((r) => signed.has(r.name));
-  const homeLead = (): string | null => leadSeats.find((r) => signedLeads(r) && seatHere(r.name) === r)?.name ?? (lead && !signed.has(lead) && seatHere(lead) ? lead : null);
+  const homeLeadAmong = (byRole: string | null, counts: (name: string) => boolean): string | null =>
+    leadSeats.find((r) => signedLeads(r) && seatHere(r.name) === r && counts(r.name))?.name ?? (byRole && !signed.has(byRole) && seatHere(byRole) && counts(byRole) ? byRole : null);
+  const homeLead = (): string | null => homeLeadAmong(lead, () => true);
   const leadNow = (): string | null => duty?.lead ?? homeLead();
   const isLeadNow = (member: FoldMember): boolean => member.name === leadNow() && (duty ? leads(member) : !signed.has(member.name) || homeLeads(member));
   const personAt = (pk: string): string | undefined => recordOf.get(pk)?.sponsor?.user;
@@ -1353,7 +1349,7 @@ export function cursor(
       member.active = listed.get(member.name) === true && (member.owner || !gone.has(member.pk));
       empower(member, member.pk);
     }
-    const theLead = leadOf(v.members, leadSeats, v.lead, signed, gone);
+    const theLead = homeLeadAmong(v.lead, (name) => v.members.get(name)?.active === true);
     for (const m of v.members.values()) {
       if (!signed.has(m.name)) {
         const leads = m.name === theLead;
