@@ -122,6 +122,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       return overRelay(member, row, {
         held: extras.held !== undefined,
         byItself: false,
+        from: { files: ch, state },
         line: { back: "writer" },
         send: (stillGoes) => {
           const { replyId, replyFrom } = opts
@@ -136,7 +137,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
       })
     },
-    [state, messages, me, owner, title, member, lead, dmFrom, landing]
+    [ch, state, messages, me, owner, title, member, lead, dmFrom, landing]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))

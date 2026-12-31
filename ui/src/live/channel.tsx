@@ -99,13 +99,13 @@ import { useMarksSync } from "~/live/read-sync"
 import { BackInBox, dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
-import { arrived, attached, composerKey, giveBack, holdsLine, onlyDirect, takeReturned, useRestored } from "~/chat/drafts"
+import { arrived, attached, backWords, composerKey, giveBack, holdsLine, onlyDirect, takeReturned, useRestored } from "~/chat/drafts"
 import { sameness, withReply } from "~/chat/returned"
 import { takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
 import { aimAt, dmRoomFor, dmsOnce } from "~/live/dm"
-import { discardLine, lineToBox, useBackToBox } from "~/live/back-to-box"
+import { discardLine, lineToBox, refusedBack, useBackToBox } from "~/live/back-to-box"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
@@ -563,7 +563,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       return overRelay(member, next, {
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
-        line: again && typed ? { back: "gone" } : extras.id !== undefined || again || isLine ? { back: "box", from: { files: ch, state }, isNew: isLine } : { back: "writer" },
+        from: { files: ch, state },
+        line: again && typed ? { back: "gone" } : extras.id !== undefined || again || isLine ? { back: "box", isNew: isLine } : { back: "writer" },
         send: (stillGoes) => {
           const { replyId, replyFrom } = opts
           if (replyId === undefined || replyFrom === undefined) return inTurn(() => sendRow(dmFrom, owner, next, opts, plain, stillGoes))
@@ -594,8 +595,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       setPending((list) => withRow(list, picturesOnly ? row : { ...row, images: [], lostImages: true }))
       void keptOrBoxed(owner, row)
       const giveBack: Held["giveBack"] = async (why, place) => {
-        if (!isLine) return void (await returnUnsent(owner, id, why, place))
+        if (!isLine && !row.box) return void (await returnUnsent(owner, id, why, place))
         setPending((list) => list.map((p) => (p.id === id ? { ...row, failed: why, byHand: true as const } : p)))
+        if (!isLine) {
+          const placed = await refusedBack(member, id, { files: ch, state }, why)
+          return announce(placed ? backWords(why, placed, 0) : t("live.channel.not.sent", { why }), "error")
+        }
         await lineToBox(member, id, { files: ch, state }, why).catch((err: unknown) => announce(err instanceof Error ? err.message : why, "error"))
       }
       return { id, giveBack }
