@@ -178,7 +178,11 @@ impl Work {
 
     fn ended(&self, mut child: Child) -> Output {
         until("its end", &self.home, || child.try_wait().unwrap());
-        child.wait_with_output().unwrap()
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(child.wait_with_output()));
+        let out = told.recv_timeout(Duration::from_secs(5));
+        out.expect("an agent it left running holds its output")
+            .unwrap()
     }
 
     fn the_agent_is_back_and_heard(&self, words: &str) -> u32 {
@@ -376,6 +380,17 @@ fn up_opens_a_tmux_window_with_the_agent_in_it() {
     }
     let work = Work::with_an_agent_started_by_hand_that_is_gone();
     work.relay.say("@wren the build is green");
+    let mut other = Command::new("tmux");
+    work.home.env(&mut other);
+    other.env("CHANNELS_HOME", work.path("elsewhere")).args([
+        "new-session",
+        "-d",
+        "-s",
+        "other",
+        "-n",
+        "other",
+    ]);
+    assert!(other.status().unwrap().success());
 
     let out = work.ended(work.up("channel up --since 7d"));
     assert!(out.status.success(), "{}", said(&out));
@@ -385,7 +400,9 @@ fn up_opens_a_tmux_window_with_the_agent_in_it() {
         said(&out)
     );
     let pid = work.the_agent_is_back_and_heard("the build is green");
-    assert_eq!(work.windows(), ["wren"]);
+    let mut windows = work.windows();
+    windows.sort();
+    assert_eq!(windows, ["other", "wren"]);
     assert!(alive(pid));
 }
 
