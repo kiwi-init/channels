@@ -686,6 +686,49 @@ mod tests {
         assert!(!held(&ch, &mut wren, signed(&ch, 2, hold(false))).await);
     }
 
+    fn save_state_at(ch: &Channel, n: i64, members: &Value) {
+        use kiwi_core::state::fold::fold_with_base;
+        let mut base = None;
+        let mut keep = |b| base = Some(b);
+        let roster = Default::default();
+        fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
+        let mut base = base.unwrap();
+        base.n = n;
+        base.rooms = serde_json::from_value(
+            json!([{"id": "r1", "name": "ops", "createdBy": "ash", "at": 1, "members": members}]),
+        )
+        .unwrap();
+        let wire = kiwi_core::base_wire::to_wire(&base);
+        let change = Change::KeepBase { base: &wire };
+        ch.store.log_change("ROOM", change).unwrap();
+    }
+
+    async fn in_the_room_after_a_start(ch: &Channel) -> bool {
+        let mut s = ch.seat(&ch.ash, false);
+        s.look_again();
+        s.state(&ch.store, 5_000).await.unwrap();
+        assert!(s.base.as_ref().is_none_or(|b| b.n >= 4));
+        s.reader.rooms.member_rooms.contains_key("r1")
+    }
+
+    #[tokio::test]
+    async fn a_room_we_left_or_came_back_to_stays_so_with_a_saved_state() {
+        let ch = Channel::new().await;
+        let members = json!([{"name": "ash", "pk": ch.ash.pk}, {"name": "crow", "pk": ch.crow.pk}]);
+        let list = |op: &str| json!({"op": op, "id": "r1", "name": "ops", "members": members});
+        let add = |env: Value| ch.served.lock().unwrap().envs.push(env);
+        add(event(&ch, 4, list("room.create")));
+        assert!(in_the_room_after_a_start(&ch).await);
+        add(event(&ch, 5, json!({"op": "room.leave", "id": "r1"})));
+        assert!(!in_the_room_after_a_start(&ch).await);
+        save_state_at(&ch, 4, &members);
+        assert!(!in_the_room_after_a_start(&ch).await);
+        add(event(&ch, 6, list("room.members")));
+        assert!(in_the_room_after_a_start(&ch).await);
+        save_state_at(&ch, 6, &members);
+        assert!(in_the_room_after_a_start(&ch).await);
+    }
+
     #[tokio::test]
     async fn a_first_hold_is_heard_after_a_rest_and_older_settings() {
         let ch = Channel::new().await;
