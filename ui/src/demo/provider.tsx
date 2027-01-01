@@ -60,7 +60,7 @@ import { wordsRaw, wrote } from "~/words"
 import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
-import { demoSave, playedBySomeone, withFact } from "~/demo/someone"
+import { changedBySomeone, demoSave, playedBySomeone, withFact } from "~/demo/someone"
 import { forgetKeptWords } from "~/v2/kept-words"
 
 const demoStart = () => ({ id: "demo-start", label: "studio-laptop", os: "Linux", at: Date.now() - 86_400_000, ends: Date.now() + 6 * 86_400_000 })
@@ -1034,8 +1034,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => {
           const c = s.channels.get(part.code)
           if (!c) return s
-          const next = part.kind === "fact" ? withFact(c, part.key, part.value, part.by) : { ...c, goal: part.text || undefined }
-          return { ...s, channels: new Map(s.channels).set(part.code, next), seq: s.seq + 1 }
+          return { ...s, channels: new Map(s.channels).set(part.code, changedBySomeone(c, part)), seq: s.seq + 1 }
         })
       ),
     []

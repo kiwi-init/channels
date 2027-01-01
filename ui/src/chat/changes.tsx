@@ -5,6 +5,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 import { tooLong } from "~/chat/drafts"
+import { reasonNow, setReason, type ReasonKey } from "~/tasks/drafts"
 import { askDelete, EditHere, startEditing, stopAskingDelete, stopEditing, useAskingDelete } from "~/chat/editing"
 import { mentionNames } from "~/chat/linked"
 import { composing } from "~/chat/send-keys"
@@ -79,7 +80,12 @@ function Whole({ channel, m }: { channel: Channel; m: Message }) {
 
 function Editor({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
-  const [text, setText] = useState(wordsRaw(m.text))
+  const kept: ReasonKey = { code: channel.code, field: `edit/${m.seq}` }
+  const [text, setText] = useState(() => reasonNow(kept) || wordsRaw(m.text))
+  const stop = () => {
+    setReason(kept, "")
+    stopEditing()
+  }
   const area = useRef<HTMLTextAreaElement>(null)
   const mentions = useMemo(() => mentionNames(onePerPerson(channel.people), channel.former), [channel.people, channel.former])
   useEffect(() => {
@@ -100,7 +106,7 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
       }
       actions.editMessage(channel.code, m.seq, sent)
     }
-    stopEditing()
+    stop()
   }
   return (
     <div className="msg-edit">
@@ -110,12 +116,15 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
         aria-label={t("chat.changes.edit.message")}
         rows={Math.min(8, Math.max(2, text.split("\n").length))}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value)
+          setReason(kept, e.target.value)
+        }}
         onKeyDown={(e) => {
           if (composing(e)) return
           if (e.key === "Escape") {
             e.preventDefault()
-            stopEditing()
+            stop()
           } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault()
             save()
@@ -124,7 +133,7 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
       />
       <p className="msg-edit-foot">
         <span className="dim">{t("chat.changes.edit.keys")}</span>
-        <button type="button" className="btn is-quiet is-small" onClick={stopEditing}>
+        <button type="button" className="btn is-quiet is-small" onClick={stop}>
           {t("chat.changes.cancel")}
         </button>
         <button type="button" className="btn is-primary is-small" disabled={!text.trim()} onClick={save}>

@@ -27,6 +27,7 @@ let shown: Shown | null = null;
 let keysTell: (m: HostToKeys) => void = () => {};
 let dropped: string[] = [];
 let trayUnread: (count: number) => void = () => {};
+let closeTaken: (request: number) => boolean = () => false;
 
 export const attachWindow = (next: Shown): void => void (shown = next);
 
@@ -39,6 +40,8 @@ const shownWindow = (): Shown | null => (shown && !shown.win.isDestroyed() ? sho
 export const attachKeys = (tell: (m: HostToKeys) => void): void => void (keysTell = tell);
 
 export const attachTrayUnread = (show: (count: number) => void): void => void (trayUnread = show);
+
+export const attachClose = (taken: (request: number) => boolean): void => void (closeTaken = taken);
 
 export const setDropped = (paths: string[]): void => void (dropped = paths);
 
@@ -91,6 +94,7 @@ export function elHost(identifier: string, dataDir: string): Host {
       else win.maximize();
     },
     windowMaximized: () => shownWindow()?.win.isMaximized() ?? false,
+    closeTaken: (request) => closeTaken(request),
     showWindow: () => {
       const win = shownWindow()?.win;
       if (!win) return;

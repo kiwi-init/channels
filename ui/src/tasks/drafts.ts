@@ -1,4 +1,4 @@
-import { useCallback } from "react"
+import { useCallback, useState } from "react"
 
 import { keeper } from "~/v2/kept-words"
 
@@ -17,6 +17,18 @@ export function setReason({ code, field }: ReasonKey, text: string): void {
 }
 
 export const reasonNow = ({ code, field }: ReasonKey): string => reasons.get(code, field) ?? ""
+
+export function useBox(key: ReasonKey, opened: boolean): [string | null, (text: string | null) => void] {
+  const [text, setText] = useReason(key)
+  const [open, setOpen] = useState(opened || !!text)
+  return [
+    open ? text : null,
+    (next) => {
+      setText(next ?? "")
+      setOpen(next !== null)
+    },
+  ]
+}
 
 export function reasonTaken(key: ReasonKey, sent: string): void {
   if (reasonNow(key).trim() === sent.trim()) setReason(key, "")

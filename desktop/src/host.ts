@@ -27,6 +27,7 @@ export interface Host {
   appearance(appearance: "system" | "light" | "dark"): void;
   windowControl(action: "minimize" | "maximize" | "close"): void;
   windowMaximized(): boolean;
+  closeTaken(request: number): boolean;
   showWindow(token?: string): void;
   reload(): void;
   restartToUpdate(): boolean;

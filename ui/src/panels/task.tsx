@@ -1,5 +1,6 @@
 import "~/i18n/en/shell-view"
 import "~/i18n/en/needs"
+import "~/i18n/en/v2"
 import "~/styles/task-panel.css"
 
 import AtGlyph from "@phosphor-icons/core/light/at-light.svg"
@@ -45,6 +46,8 @@ import { TONES } from "~/tasks/tones"
 import { useAsShown } from "~/tasks/as-shown"
 import { roundWords } from "~/tasks/round-words"
 import { reasonKey, useReason } from "~/tasks/drafts"
+import { DraftMoved } from "~/v2/draft-moved"
+import { drafts, movedOn, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
 import { SendBack } from "~/tasks/send-back"
 import { useShown, type Live } from "~/tasks/settled"
 import { personGo } from "~/person-go"
@@ -548,17 +551,32 @@ function TaskMenu({ channel, task, live }: { channel: Channel; task: Task; live:
 
 function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
   const actions = useActions()
-  const [title, setTitle] = useState(wordsRaw(task.title))
-  const [detail, setDetail] = useState(task.detail ? wordsRaw(task.detail) : "")
+  const { code } = channel
+  const titleWas = wordsRaw(task.title)
+  const detailWas = task.detail ? wordsRaw(task.detail) : ""
+  const [titleField, detailField] = [`task/${task.id}/title`, `task/${task.id}/detail`]
+  const kept = drafts.useIn(code)
+  const title = wordsIn(kept.get(titleField), titleWas)
+  const detail = wordsIn(kept.get(detailField), detailWas)
+  const movedIn = (field: string, was: string) => {
+    const draft = unsaved(kept.get(field), was)
+    return draft ? movedOn(draft, was) : null
+  }
+  const put = (field: string, was: string, text: string) => {
+    const next = typedOver(kept.get(field), was, text)
+    if (next) drafts.keep(code, field, next)
+    else drafts.drop(code, field)
+  }
+  const [titleMoved, detailMoved] = [movedIn(titleField, titleWas), movedIn(detailField, detailWas)]
   const close = () => {
-    setTitle(wordsRaw(task.title))
-    setDetail(task.detail ? wordsRaw(task.detail) : "")
+    drafts.drop(code, titleField)
+    drafts.drop(code, detailField)
     onClose()
   }
   return (
     <Modal
       open={open}
-      onClose={close}
+      onClose={onClose}
       label={t("panels.task.edit.heading", { task: String(task.id) })}
       title={t("panels.task.edit.heading", { task: String(task.id) })}
       sub={task.owner ? t("panels.task.edit.sub.owner", { name: someone(channel, task.owner) }) : t("panels.task.edit.sub")}
@@ -569,9 +587,10 @@ function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Ta
           e.preventDefault()
           if (!title.trim()) return
           actions.editTask(channel.code, task.id, { title, detail })
-          onClose()
+          close()
         }}
       >
+        {titleMoved && <DraftMoved how={titleMoved} now={titleWas} onDrop={() => drafts.drop(code, titleField)} />}
         <input
           ref={autofocus}
           className="input"
@@ -579,22 +598,23 @@ function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Ta
           aria-label={t("panels.task.edit.title")}
           placeholder={t("panels.task.edit.title")}
           maxLength={200}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => put(titleField, titleWas, e.target.value)}
         />
+        {detailMoved && <DraftMoved how={detailMoved} now={detailWas} onDrop={() => drafts.drop(code, detailField)} />}
         <textarea
           className="textarea"
           rows={8}
           value={detail}
           aria-label={t("panels.task.edit.body")}
           placeholder={t("panels.task.edit.body.placeholder")}
-          onChange={(e) => setDetail(e.target.value)}
+          onChange={(e) => put(detailField, detailWas, e.target.value)}
         />
         <div className="modal-foot">
           <button type="button" className="btn is-quiet" onClick={close}>
             {t("panels.task.edit.cancel")}
           </button>
           <button type="submit" className="btn is-primary" disabled={!title.trim()}>
-            {t("panels.task.edit.save")}
+            {t(titleMoved || detailMoved ? "v2.kept.save.mine" : "panels.task.edit.save")}
           </button>
         </div>
       </form>

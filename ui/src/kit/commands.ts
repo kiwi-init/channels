@@ -20,6 +20,26 @@ export function onCommand(l: Listener): () => void {
   return () => void listeners.delete(l)
 }
 
+let closer: (() => void) | null = null
+
+export function onCloseFront(close: () => void): () => void {
+  closer = close
+  return () => {
+    if (closer === close) closer = null
+  }
+}
+
+export const closeFront = (): void => closer?.()
+
+export async function closeAsked(request: number, taken: (request: number) => Promise<boolean>): Promise<void> {
+  if (!closer) return
+  const mine = await taken(request).catch(() => {
+    // The app closes the window itself when nobody takes its request.
+    return false
+  })
+  if (mine) closeFront()
+}
+
 export const channelOf = (command: UiCommand): number | null => {
   const n = /^channel-([1-9])$/.exec(command)?.[1]
   return n ? Number(n) : null

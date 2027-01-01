@@ -16,6 +16,7 @@ export interface Pushes {
   deepLink: string;
   textStep: TextStep;
   command: UiCommand;
+  close: number;
   maximized: boolean;
 }
 
@@ -114,6 +115,8 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     onDeepLink: (cb) => t.listen("deepLink", cb),
     onTextStep: (cb) => t.listen("textStep", cb),
     onCommand: (cb) => t.listen("command", cb),
+    onClose: (cb) => t.listen("close", cb),
+    closeTaken: (request) => t.call("closeTaken", request),
     computerUser: () => t.call("computerUser"),
     setPersonalities: (list) => t.call("setPersonalities", list),
     contextLine: () => t.call("contextLine"),

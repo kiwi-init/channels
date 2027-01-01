@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { appMenu, keyShortcut, menuAccelerator, type KeyInput, type MenuAction } from "../desktop/src/app-menus.ts";
+import { appMenu, keyShortcut, menuAccelerator, type AppMenuItem, type KeyInput, type MenuAction } from "../desktop/src/app-menus.ts";
 import { electronMenu } from "../desktop/src/menu-template.ts";
 import { tintTray } from "../desktop/src/tray-unread.ts";
 
@@ -60,6 +60,15 @@ describe("Linux and Windows shortcuts", () => {
       "ui-channel-9",
     ]);
     expect(keyShortcut(key("F11", { control: false }))).toBe("fullscreen");
+  });
+
+  test("every key the menu shows does in the window what the menu does, or is left to the page", () => {
+    const shown = (items: readonly AppMenuItem[]): [string, MenuAction][] =>
+      items.flatMap((i): [string, MenuAction][] => ("submenu" in i ? shown(i.submenu) : "action" in i && i.accelerator ? [[i.accelerator, i.action]] : []));
+    const keys = shown(appMenu("win32"));
+    const left = keys.filter(([k]) => keyShortcut(key(k)) === null).map(([, action]) => action);
+    expect(left).toEqual(["ui-find", "ui-sidebar", "ui-jump", "ui-back", "ui-forward"]);
+    expect(keys.filter(([k, action]) => ![null, action].includes(keyShortcut(key(k))))).toEqual([]);
   });
 
   test("leave typing, other modifiers and key-ups alone", () => {

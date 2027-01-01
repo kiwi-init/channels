@@ -39,6 +39,7 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
     appearance: (appearance) => void did.push(`appearance ${appearance}`),
     windowControl: (action) => void did.push(`window ${action}`),
     windowMaximized: () => false,
+    closeTaken: (request) => (did.push(`close ${request}`), true),
     showWindow: () => void did.push("show"),
     reload: () => void did.push("reload"),
     restartToUpdate: () => {

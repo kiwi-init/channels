@@ -31,6 +31,7 @@ export function miscCalls(
   | "setAppearance"
   | "windowControl"
   | "windowMaximized"
+  | "closeTaken"
   | "saveFile"
   | "chooseFolder"
   | "computerUser"
@@ -86,6 +87,10 @@ export function miscCalls(
       host.windowControl(action);
     },
     windowMaximized: () => host.windowMaximized(),
+    closeTaken: (request: number) => {
+      if (!Number.isSafeInteger(request)) throw new Error("a close request is a whole number");
+      return host.closeTaken(request);
+    },
     computerUser,
   };
 }

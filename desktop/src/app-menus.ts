@@ -6,19 +6,6 @@ export type MenuAction = "open" | "restart" | "quit" | "reload" | "devtools" | "
 
 const ui = (c: UiCommand): MenuAction => `ui-${c}`;
 
-const LINUX_SHORTCUTS: readonly MenuAction[] = [
-  "text-bigger",
-  "text-smaller",
-  "text-reset",
-  "reload",
-  "quit",
-  "close",
-  "fullscreen",
-  ui("settings"),
-  ui("new-channel"),
-  ...CHANNEL_KEYS.map((n) => ui(`channel-${n}`)),
-];
-
 export const HELP_URL = "https://channels.kiwiinit.com/docs/";
 
 type Separator = { type: "separator" };
@@ -40,6 +27,7 @@ export function trayItems(update: UpdateState | null): TrayItem[] {
 
 export function appMenu(platform: NodeJS.Platform, packaged = false): AppMenuItem[] {
   const roles = (...names: (string | null)[]): AppMenuItem[] => names.map((role) => (role ? { role } : SEPARATOR));
+  const settings: AppMenuItem = { label: "Settings…", action: ui("settings"), accelerator: "," };
   return [
     ...(platform === "darwin"
       ? [
@@ -48,7 +36,7 @@ export function appMenu(platform: NodeJS.Platform, packaged = false): AppMenuIte
             submenu: [
               { role: "about", label: "About Channels" },
               SEPARATOR,
-              { label: "Settings…", action: ui("settings"), accelerator: "," },
+              settings,
               SEPARATOR,
               { role: "hide", label: "Hide Channels", accelerator: "h" },
               { role: "hideOthers", accelerator: "Cmd+Alt+h" },
@@ -61,7 +49,13 @@ export function appMenu(platform: NodeJS.Platform, packaged = false): AppMenuIte
       : []),
     {
       label: "File",
-      submenu: [{ label: "New Channel…", action: ui("new-channel"), accelerator: "n" }, SEPARATOR, { label: "Close", action: ui("close-pane"), accelerator: "w" }],
+      submenu: [
+        { label: "New Channel…", action: ui("new-channel"), accelerator: "n" },
+        SEPARATOR,
+        ...(platform === "darwin" ? [] : [settings, SEPARATOR]),
+        { label: "Close", action: "close", accelerator: "w" },
+        ...(platform === "darwin" ? [] : [{ label: "Quit", action: "quit" as const, accelerator: "q" }]),
+      ],
     },
     {
       label: "Edit",
@@ -97,8 +91,6 @@ export function appMenu(platform: NodeJS.Platform, packaged = false): AppMenuIte
   ];
 }
 
-const shortcutAction = (n: number): MenuAction | null => LINUX_SHORTCUTS[n - 1] ?? null;
-
 export const uiCommandOf = (action: MenuAction): UiCommand | null => UI_COMMANDS.find((c) => ui(c) === action) ?? null;
 
 export const textStepOf = (action: MenuAction): TextStep | null => (action === "text-bigger" ? "bigger" : action === "text-smaller" ? "smaller" : action === "text-reset" ? "reset" : null);
@@ -121,14 +113,17 @@ export interface KeyInput {
   alt: boolean;
 }
 
-const CTRL_KEYS: Record<string, number> = { "=": 1, "+": 1, "-": 2, "0": 3, r: 4, q: 5, w: 6, ",": 8, n: 9 };
+const PAGE_HEARS: ReadonlySet<MenuAction> = new Set((["find", "jump", "back", "forward", "sidebar"] as const).map(ui));
+
+const keysIn = (items: readonly AppMenuItem[]): [string, MenuAction][] =>
+  items.flatMap((i): [string, MenuAction][] => ("submenu" in i ? keysIn(i.submenu) : "action" in i && i.accelerator && !PAGE_HEARS.has(i.action) ? [[i.accelerator, i.action]] : []));
+
+const CTRL_KEYS: ReadonlyMap<string, MenuAction> = new Map([...keysIn(appMenu("linux")), ["+", "text-bigger"]]);
 
 export function keyShortcut(input: KeyInput): MenuAction | null {
   if (input.type !== "keyDown" || input.alt || input.meta) return null;
-  if (input.key === "F11") return input.control || input.shift ? null : shortcutAction(7);
+  if (input.key === "F11") return input.control || input.shift ? null : "fullscreen";
   if (!input.control) return null;
   const key = input.key.toLowerCase();
-  const n = CTRL_KEYS[key] ?? (/^[1-9]$/.test(key) ? 9 + Number(key) : null);
-  if (n === null || (input.shift && key !== "+")) return null;
-  return shortcutAction(n);
+  return input.shift && key !== "+" ? null : (CTRL_KEYS.get(key) ?? null);
 }

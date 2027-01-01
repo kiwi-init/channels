@@ -545,6 +545,8 @@ export interface KiwiBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onTextStep(cb: (step: TextStep) => void): () => void;
   onCommand(cb: (command: UiCommand) => void): () => void;
+  onClose(cb: (request: number) => void): () => void;
+  closeTaken(request: number): Promise<boolean>;
   computerUser(): Promise<string | undefined>;
   setPersonalities(list: Personality[]): Promise<void>;
   contextLine(): Promise<"on" | "off" | null>;

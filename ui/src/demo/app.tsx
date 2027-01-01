@@ -6,7 +6,7 @@ import { useDemo } from "~/demo/provider"
 import { pressCopyOnceReady, refuseCopies } from "~/demo/copy-refused"
 import { DEMO_FROZEN, SHOTS } from "~/demo/shots"
 import { keepColumn } from "~/v2/column"
-import { runCommand } from "~/kit/commands"
+import { closeFront } from "~/kit/commands"
 import { SceneFrozen } from "~/meadow/settle"
 import { seedStash } from "~/demo/stash-lines"
 import { seedThreadDoc } from "~/demo/thread-doc"
@@ -52,9 +52,8 @@ export function DemoApp() {
   useEffect(() => (shot?.copyRefused ? pressCopyOnceReady() : undefined), [])
   useKeepPlace(nav)
   useEffect(() => {
-    const closeCommand = () => runCommand("close-pane")
-    window.addEventListener("demo:close-command", closeCommand)
-    return () => window.removeEventListener("demo:close-command", closeCommand)
+    window.addEventListener("demo:close-command", closeFront)
+    return () => window.removeEventListener("demo:close-command", closeFront)
   }, [])
   useEffect(() => {
     const link = (e: Event) => {

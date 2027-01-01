@@ -1,6 +1,5 @@
 import "~/i18n/en/needs"
 import "~/i18n/en/v2"
-import { useState } from "react"
 
 import { oneLine } from "~/chat/earlier"
 import { t } from "~/i18n/i18n"
@@ -8,10 +7,11 @@ import type { Channel, Settled } from "~/model"
 import { nickname } from "~/names"
 import { useAct } from "~/nav"
 import { clock } from "~/kit/time"
+import { useBox } from "~/tasks/drafts"
 
 function Row({ channel, item }: { channel: Channel; item: Settled }) {
   const { actions } = useAct()
-  const [text, setText] = useState<string | null>(null)
+  const [text, setText] = useBox({ code: channel.code, field: `overrule/${item.id}` }, false)
   return (
     <li className="settled-row">
       <p className="settled-question">{oneLine(item.question, channel.nicknames)}</p>

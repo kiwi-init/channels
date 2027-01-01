@@ -13,6 +13,7 @@ import { Icon } from "~/kit/icons"
 import { useApp } from "~/nav"
 import { Row, Seg } from "~/settings/controls"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
+import { useAskFirst } from "~/v2/dismiss"
 import { holdDeletePersonality, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 import { composing } from "~/chat/send-keys"
 
@@ -127,7 +128,9 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
   const [draft, setDraft] = useState(start)
   const [area, setArea] = useState("")
   const ref = useRef<HTMLFormElement>(null)
-  const discard = useDiscard(JSON.stringify(draft) !== JSON.stringify(start) || !!area.trim(), onDone)
+  const changed = JSON.stringify(draft) !== JSON.stringify(start) || !!area.trim()
+  const discard = useDiscard(changed, onDone)
+  useAskFirst(changed, discard.leave)
   const own = app.ownPersonalities
   const set = (patch: Partial<Personality>) => setDraft((d) => ({ ...d, ...patch }))
   const toggle = (c: Capability) => {

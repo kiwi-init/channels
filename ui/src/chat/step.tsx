@@ -1,5 +1,5 @@
 import "~/i18n/en/chat-later"
-import { useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
 
 import type { Step, StepReply } from "@kiwi/core/protocol.ts"
 import { t } from "~/i18n/i18n"
@@ -7,6 +7,7 @@ import { tr } from "~/i18n/rich"
 import { Icon } from "~/kit/icons"
 import { OutsideLink } from "~/kit/outside"
 import { copyText } from "~/kit/toasts"
+import { useReason } from "~/tasks/drafts"
 
 const copy = (command: string) => copyText(command, t("chat.step.copied"))
 
@@ -53,10 +54,12 @@ export function StepHow({ step, you = [], text = asIs }: { step: Step; you?: rea
   )
 }
 
-export function StepAnswer({ busy, onAnswer, onElse }: { busy: boolean; onAnswer: (reply: StepReply) => void; onElse: () => void }) {
-  const [output, setOutput] = useState("")
-  const [mode, setMode] = useState<"cant" | "not-needed" | null>(null)
-  const [reason, setReason] = useState("")
+export function StepAnswer({ code, id, busy, onAnswer, onElse }: { code: string; id: string; busy: boolean; onAnswer: (reply: StepReply) => void; onElse: () => void }) {
+  const [output, setOutput] = useReason({ code, field: `step/${id}/output` })
+  const [reason, setReason] = useReason({ code, field: `step/${id}/reason` })
+  const [how, setHow] = useReason({ code, field: `step/${id}/how` })
+  const mode = how === "cant" || how === "not-needed" ? how : null
+  const setMode = (next: "cant" | "not-needed" | null) => setHow(next ?? "")
   return (
     <div className="ask-step-answer">
       <textarea

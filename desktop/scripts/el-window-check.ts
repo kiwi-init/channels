@@ -37,6 +37,7 @@ const MESSAGE = "Error";
 const SCALE = 2;
 const SAID = `typed on a keyboard ${LINK}`;
 const FAR = 40;
+const HANG_ANSWER_MS = 1_500;
 const STEP_MS = 120_000;
 
 type Point = { x: number; y: number };
@@ -562,6 +563,58 @@ try {
     await stillHere();
   });
 
+  const away = (): boolean => !shown().includes(win) || iconic(win);
+  const back = async (): Promise<void> => {
+    const second = start();
+    await until("the window is on the screen again", 30_000, () => !away());
+    await until("the second start ended by itself", 30_000, () => !running(second));
+    await until("the window has the keyboard", 10_000, () => focused(win));
+  };
+  const form = p.getByRole("dialog", { name: "New channel" });
+  const openForm = async (): Promise<Locator> => {
+    await press(win, side.getByRole("button", { name: "New channel" }));
+    return form.getByRole("textbox").first();
+  };
+  const HALF = "half a name";
+  await step("Ctrl+W closes the dialog in front and keeps what was typed, then closes the window", async () => {
+    await write(win, p, await openForm(), HALF);
+    xdo("key", "ctrl+w");
+    await form.waitFor({ state: "detached" });
+    await Bun.sleep(HANG_ANSWER_MS);
+    if (away()) throw new Error("Ctrl+W took the window away while a dialog was open");
+    const name = await openForm();
+    await until("the typed name is there again", 10_000, async () => (await name.inputValue()) === HALF);
+    xdo("key", "ctrl+w");
+    await form.waitFor({ state: "detached" });
+    xdo("key", "ctrl+w");
+    await until("the window is out of the way", 10_000, away);
+    if (!running(app)) throw new Error("Ctrl+W ended the app");
+    await back();
+  });
+
+  const hang = async (ms: number): Promise<void> => {
+    await p.evaluate((busy) => {
+      setTimeout(() => {
+        const end = Date.now() + busy;
+        while (Date.now() < end);
+      });
+    }, ms);
+    await Bun.sleep(200);
+  };
+  await step("while the page hangs, Ctrl+W still closes the window, and the page closes nothing when it wakes", async () => {
+    await openForm();
+    await form.waitFor();
+    await hang(6_000);
+    xdo("key", "ctrl+w");
+    await until("the window is out of the way while its page hangs", 4_000, away);
+    await p.evaluate(() => document.readyState);
+    await Bun.sleep(HANG_ANSWER_MS);
+    await back();
+    if (!(await form.isVisible())) throw new Error("the page closed the dialog for a Ctrl+W the app had already answered");
+    xdo("key", "ctrl+w");
+    await form.waitFor({ state: "detached" });
+  });
+
   await step("a join link shows the hidden window and asks about its invite", async () => {
     await press(win, control("Close window"));
     await until("the window is out of the way", 10_000, () => !shown().includes(win) || iconic(win));
@@ -571,8 +624,13 @@ try {
     await until("the second start ended by itself", 30_000, () => !running(second));
   });
 
+  await step("Ctrl+Q ends the app while its page hangs", async () => {
+    await hang(60_000);
+    xdo("key", "ctrl+q");
+    await until("the app and all it started have ended", 20_000, () => !groupRuns(app));
+  });
+
   await step("a join link starts the app and asks about its invite", async () => {
-    await quit(app);
     await startAlone(`kiwi://join/${COLD}`);
     await asksAbout((page = await openPage()), COLD);
     await quit(app);

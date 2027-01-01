@@ -9,6 +9,7 @@ const FLOATING_OVERLAY = ".rail-menu, .menu, .v2-scrim, .toasts, dialog, [popove
 type Layer = { close: () => void; modal: boolean }
 
 const layers: Layer[] = []
+const asks: { ask: () => void; over: Layer | null }[] = []
 
 function topLayer(): Layer | null {
   for (let i = layers.length - 1; i >= 0; i--) {
@@ -57,6 +58,11 @@ export function closeTopLayer(): boolean {
     return true
   }
   const top = topLayer()
+  const first = asks.at(-1)
+  if (first && first.over === top) {
+    first.ask()
+    return true
+  }
   if (!top) return false
   if (!top.modal && dialogOpen()) return false
   top.close()
@@ -91,6 +97,16 @@ export function shouldDismissTarget(target: EventTarget | null, root: HTMLElemen
   if (ignore && el.closest(ignore)) return false
   if (el.closest(FLOATING_OVERLAY)) return false
   return true
+}
+
+export function useAskFirst(changed: boolean, ask: () => void) {
+  const onAsk = useEffectEvent(ask)
+  useEffect(() => {
+    if (!changed) return
+    const mine = { ask: () => onAsk(), over: topLayer() }
+    asks.push(mine)
+    return () => void asks.splice(asks.indexOf(mine), 1)
+  }, [changed])
 }
 
 export function useEscape(open: boolean, close: () => void, options?: { modal?: boolean }) {

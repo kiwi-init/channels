@@ -10,7 +10,7 @@ const flag = (name: string): string | undefined => {
 
 if (process.argv.includes("--help")) {
   console.log(`Types into the sheets of the demo (no relay) with real keys, leaves by every way out (Escape, the close button, a click beside
-the sheet, another section, Close from the desktop menu, the palette, an invite link) and checks that the words are there when
+the sheet, another section, Close from the desktop menu or its key, the palette, an invite link) and checks that the words are there when
 the sheet opens again, that Save and Cancel leave none behind, that a refused save keeps them, and that somebody else's change to
 the same words is shown before anything is replaced.
 
@@ -41,12 +41,12 @@ const expect = (ok: boolean, what: string) => {
 const SHEET = ".v2-sheet";
 const WORDS = "words typed and not saved";
 
-async function open(browser: Browser, shot: string): Promise<Page> {
+async function open(browser: Browser, shot: string, until = ".v2-scrim"): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(5000);
   await pageErrors(page, (e) => fails.push(`${shot} threw: ${e}`));
   await page.goto(`${url ?? `http://127.0.0.1:${server.port}`}/?shot=${shot}`);
-  await page.locator(".v2-scrim").waitFor({ timeout: 15000 });
+  await page.locator(until).first().waitFor({ timeout: 15000 });
   return page;
 }
 
@@ -543,10 +543,91 @@ async function joining(browser: Browser) {
   await page.close();
 }
 
+const DRAWER = ".v2-needs-drawer";
+
+async function drawer(browser: Browser, shot: string): Promise<[Page, () => Promise<unknown>]> {
+  const page = await open(browser, shot, "[data-needs-opener]");
+  const show = async () => {
+    await page.locator("[data-needs-opener]").first().click();
+    await page.locator(DRAWER).waitFor();
+  };
+  await show();
+  return [page, show];
+}
+
+async function answering(browser: Browser) {
+  const [ask, askAgain] = await drawer(browser, "channel");
+  const answer = ask.locator(`${DRAWER} .ask-other input`).first();
+  await ask.locator(DRAWER).getByRole("button", { name: "Something else" }).first().click();
+  await ask.keyboard.type(WORDS);
+  await closeFromMenu(ask);
+  expect(await gone(ask, DRAWER), "an answer: Close from the desktop menu closes the list of questions");
+  await askAgain();
+  expect((await answer.inputValue({ timeout: 2000 }).catch(() => "")) === WORDS, "an answer: its words are back");
+  await ask.close();
+}
+
+async function stepping(browser: Browser) {
+  const [step, stepAgain] = await drawer(browser, "step-card");
+  const output = step.locator(`${DRAWER} .ask-step-answer textarea`).first();
+  const why = step.locator(`${DRAWER} .ask-step-answer .ask-other input`).first();
+  await output.fill(WORDS);
+  await step.locator(DRAWER).getByRole("button", { name: "Can't do it" }).first().click();
+  await step.keyboard.type("no login here");
+  await closeFromMenu(step);
+  await gone(step, DRAWER);
+  await stepAgain();
+  expect((await output.inputValue()) === WORDS && (await why.inputValue({ timeout: 2000 }).catch(() => "")) === "no login here", "a step: its output and the reason are back");
+  await step.close();
+}
+
+async function editingTask(browser: Browser) {
+  const page = await open(browser, "task", ".panel");
+  const edit = async () => {
+    await page.locator(".panel").getByRole("button", { name: /T12/ }).and(page.locator("[aria-haspopup=menu]")).first().click();
+    await page.getByRole("menuitem", { name: "Edit" }).first().click();
+    await page.locator("form.task-edit").waitFor();
+  };
+  const detail = page.locator("form.task-edit textarea");
+  await edit();
+  const was = await detail.inputValue();
+  await detail.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  expect(await gone(page, "form.task-edit"), "a task: Close from the desktop menu closes its form first");
+  expect(await page.locator(".panel").isVisible(), "a task: and the panel behind it stays");
+  await edit();
+  expect((await detail.inputValue()).endsWith(WORDS), "a task: its words are back");
+  await someone(page, { kind: "task", code: "kiwi", task: 12, detail: "what maya wrote" });
+  const moved = page.locator("form.task-edit .v2-moved");
+  await moved.waitFor();
+  expect(
+    (await moved.innerText()).includes("what maya wrote") && (await page.locator("form.task-edit button.is-primary").innerText()) === "Save mine instead",
+    "a task: somebody else's change is shown before mine replaces it",
+  );
+  await someone(page, { kind: "task", code: "kiwi", task: 12, detail: was });
+  await page.locator("form.task-edit button.is-quiet").click();
+  await edit();
+  expect((await detail.inputValue()) === was, "a task: Cancel drops the words");
+  await page.close();
+}
+
+async function personality(browser: Browser) {
+  const persona = await open(browser, "personality-editor", "form.persona-editor");
+  const name = persona.locator("form.persona-editor input[maxlength]").first();
+  await name.fill(WORDS);
+  await closeFromMenu(persona);
+  expect(await persona.locator(".discard-ask").isVisible(), "a personality: Close from the desktop menu asks first, as Escape does");
+  await closeFromMenu(persona);
+  expect((await persona.locator(".discard-ask").count()) === 0 && (await name.inputValue()) === WORDS, "a personality: pressed again, it goes on with the words there");
+  await persona.close();
+}
+
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 try {
   await Promise.all(
-    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining].map((run) =>
+    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining, answering, stepping, editingTask, personality].map((run) =>
       run(browser).catch((e: unknown) => {
         fails.push(`${run.name} stopped: ${String(e).split("\n").slice(0, 4).join(" ")}`);
       }),

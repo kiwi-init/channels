@@ -10,6 +10,7 @@ import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
 import { closesTo } from "./close-action.ts";
+import { closeFront } from "./close-front.ts";
 import { JOIN_SCHEME, opensChannel, queueDeepLink } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
@@ -19,7 +20,7 @@ import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearc
 import { firstShow } from "./first-show.ts";
 import { errorText, externalUrl, normalizeRelay } from "./guard.ts";
 import { followPower } from "./power-el.ts";
-import { attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
+import { attachClose, attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
 import { keysController, type KeysFrame, type KeysWorker } from "./keys-controller.ts";
@@ -308,6 +309,20 @@ function listen(): void {
   };
 }
 
+const front = closeFront({
+  tell: (request) => {
+    if (!page?.current || page.wc.isDestroyed()) return false;
+    host.push("close", request);
+    return true;
+  },
+  close: () => liveWindow()?.close(),
+  later: (work, ms) => {
+    const timer = setTimeout(work, ms);
+    return () => clearTimeout(timer);
+  },
+});
+attachClose(front.taken);
+
 function act(a: MenuAction): void {
   const step = textStepOf(a);
   if (step) return host.push("textStep", step);
@@ -323,7 +338,7 @@ function act(a: MenuAction): void {
   else if (a === "reload") host.reload();
   else if (a === "help") openOutside(HELP_URL);
   else if (a === "devtools") win?.webContents.toggleDevTools();
-  else if (a === "close") win?.close();
+  else if (a === "close") front.ask();
   else if (a === "fullscreen") win?.setFullScreen(!win.isFullScreen());
 }
 
