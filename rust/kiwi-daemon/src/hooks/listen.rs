@@ -4,11 +4,11 @@
 //! While it waits, the seat counts as listened to (a `listen` hold on the daemon), so the stop
 //! hook doesn't remind the agent to start a listener of its own.
 //!
-//! Pi's extension and MiMo's plugin ack each wake: the hook prints a token to stdout, keeps
-//! what it handed as `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when
-//! the next listen says that token landed (listen.ts Handoff, delivered.ts settlePending).
-//! Otherwise the daemon owns the cursor, so it moves it as it prints. The words of a scheduled
-//! task are handed over the same way.
+//! MiMo's plugin acks each wake: the hook prints a token to stdout, keeps what it handed as
+//! `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when the next listen says
+//! that token landed (listen.ts Handoff, delivered.ts settlePending). Otherwise (Claude Code, Pi)
+//! the daemon owns the cursor, so it moves it as it prints, and what it printed is lost if the
+//! program ends just then. The words of a scheduled task are handed over the same way.
 
 use super::config::Config;
 use super::here::Here;

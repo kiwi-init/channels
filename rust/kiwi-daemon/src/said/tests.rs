@@ -1818,18 +1818,32 @@ async fn a_run_claimed_before_a_restart_still_reaches_the_terminal() {
 }
 
 #[tokio::test]
-async fn a_wake_that_pi_never_confirmed_is_given_again() {
+async fn a_wake_that_mimo_never_confirmed_is_given_again() {
     let w = World::start_with("none").await;
     w.keeps("sheep").await;
-    let first = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    let first = w.wakes(&w.hook("mimo", Some(None))).await.unwrap();
     assert!(first.stderr.unwrap().contains(&waits("sheep")));
     assert_eq!(w.kept(), 1);
-    let second = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    let second = w.wakes(&w.hook("mimo", Some(None))).await.unwrap();
     assert!(second.stderr.unwrap().contains(&waits("sheep")));
-    let landed = w.wakes(&w.hook("pi", Some(second.stdout))).await;
+    let landed = w.wakes(&w.hook("mimo", Some(second.stdout))).await;
     let landed = landed.and_then(|r| r.stderr).unwrap_or_default();
     assert!(!landed.contains(&waits("sheep")), "{landed}");
     assert_eq!(w.kept(), 0);
+}
+
+#[tokio::test]
+async fn pi_which_confirms_no_wake_is_given_the_words_once() {
+    let w = World::start_with("none").await;
+    w.keeps("sheep").await;
+    let input = json!({ "session_id": "s1", "cwd": "/work", "hook_event_name": "listen" });
+    let acked = crate::hooks::listen::acked_from(input.as_object().unwrap());
+    assert!(acked.is_none());
+    let first = w.wakes(&w.hook("pi", None)).await.unwrap();
+    assert!(first.stderr.unwrap().contains(&waits("sheep")));
+    assert_eq!(w.kept(), 0);
+    let again = w.wakes(&w.hook("pi", None)).await.and_then(|r| r.stderr);
+    assert!(!again.unwrap_or_default().contains(&waits("sheep")));
 }
 
 #[tokio::test]

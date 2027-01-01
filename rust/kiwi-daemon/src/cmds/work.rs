@@ -2209,11 +2209,9 @@ pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             Some(w) if prompt.is_empty() => {
                 let line = schedule_line(w, fact_value(state.facts.0.get(&ran_key)), now);
                 let head = line.lines().next().unwrap_or_default();
-                let all: Vec<String> = w.prompt.lines().map(|l| format!("      {l}")).collect();
-                done(
-                    format!("{head}\n{}", all.join("\n")),
-                    json!({ "name": name }),
-                )
+                let all = w.prompt.lines().map(|l| format!("      {l}"));
+                let all: Vec<String> = [head.to_owned()].into_iter().chain(all).collect();
+                done(all.join("\n"), json!({ "name": name }))
             }
             Some(_) => Err(fail(SCHEDULE_USAGE)),
             None => exit_with(format!("no scheduled task \"{name}\": {SCHEDULE_USAGE}"), 2),
