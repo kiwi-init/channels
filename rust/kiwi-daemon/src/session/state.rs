@@ -608,6 +608,7 @@ impl Session {
         let loaded_since = waited.is_some();
         let place = match waited {
             Some(place) => place,
+            None if self.has_nothing() => pool.turns.place_with_nothing(until).await,
             None => pool.turns.place(until).await,
         };
         let (turn, saved, late) = match place {
@@ -650,7 +651,7 @@ impl Session {
             Some(first) if goes_first => first,
             turn => return Ok((reads.await?, turn)),
         };
-        let read = first.tells_of_pages(reads).await;
+        let read = first.tells_of_moves(reads).await;
         let kept = self.owed_changes.is_empty() && (self.saved > 0 || self.base.is_some());
         let end = match &read {
             Ok(_) if kept => End::Saved,
@@ -1684,6 +1685,52 @@ pub(crate) mod tests {
             here.server.abort();
             answering.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn when_the_first_cannot_save_the_others_read_the_channel_without_a_queue() {
+        let mut here = NothingSaved::with(6).await;
+        let no_key = tempfile::tempdir().unwrap();
+        here.crew[0].keys = Some(no_key.path().to_owned());
+        let began = tokio::time::Instant::now();
+        let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        assert!(began.elapsed() < WAITS);
+        assert_eq!((here.crew[0].saved, here.crew[4].saved), (0, 6));
+        assert_eq!(asked_for(&here.asked, "since=0&"), 5);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_waited_in_vain_with_nothing_saved_reads_the_whole_channel() {
+        let mut here = NothingSaved::with(6).await;
+        let pool = here.crew[0].pool.clone();
+        let now = tokio::time::Instant::now();
+        let Place::First { turn, .. } = pool.turns.place_with_nothing(now).await else {
+            panic!("somebody else is first");
+        };
+        let [reads, writes, ..] = &mut here.crew[..] else {
+            panic!("a crew of five");
+        };
+        let store = &here.store;
+        let (read, written) = tokio::join!(
+            reads.state_to_read(store, 5_000),
+            writes.state(store, 5_000)
+        );
+        let took = now.elapsed();
+        assert!(took >= WAITS && took < WAITS * 2, "{took:?}");
+        for look in [read, written] {
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        assert_eq!(asked_for(&here.asked, "since=0&"), 2);
+        assert_eq!(
+            store.log_load(here.dir.path(), "ROOM").unwrap().log.len(),
+            6
+        );
+        drop(turn);
+        here.server.abort();
     }
 
     #[tokio::test]

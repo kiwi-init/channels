@@ -4,6 +4,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout, timeout_at};
 
 pub(super) const WAITS: Duration = Duration::from_secs(5);
+const TOLD_AGAIN: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -37,21 +38,28 @@ pub(super) struct Turn {
 }
 
 tokio::task_local! {
-    static HEARS_OF_PAGES: watch::Sender<Step>;
+    static HEARS_OF_MOVES: watch::Sender<Step>;
 }
 
-pub(super) fn page_arrived() {
-    let _ = HEARS_OF_PAGES.try_with(moves);
-}
-
-fn moves(tells: &watch::Sender<Step>) {
-    tells.send_replace(Step::Runs(Some(Instant::now())));
+pub(super) fn download_moves() {
+    let _ = HEARS_OF_MOVES.try_with(|tells| {
+        tells.send_if_modified(|step| {
+            let now = Instant::now();
+            let news = match step {
+                Step::Runs(moved) => moved.is_none_or(|at| now - at >= TOLD_AGAIN),
+                Step::Saved | Step::Failed => false,
+            };
+            if news {
+                *step = Step::Runs(Some(now));
+            }
+            news
+        })
+    });
 }
 
 impl Turn {
-    pub(super) async fn tells_of_pages<T>(&self, download: impl Future<Output = T>) -> T {
-        moves(&self.tells);
-        HEARS_OF_PAGES.scope(self.tells.clone(), download).await
+    pub(super) async fn tells_of_moves<T>(&self, download: impl Future<Output = T>) -> T {
+        HEARS_OF_MOVES.scope(self.tells.clone(), download).await
     }
 }
 
@@ -74,12 +82,12 @@ impl Turns {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn join(&self) -> Result<watch::Receiver<Step>, Place> {
+    fn join(&self, moves_from: Option<Instant>) -> Result<watch::Receiver<Step>, Place> {
         let mut now = self.now();
         if let Some(step) = now.runs() {
             return Ok(step);
         }
-        let (tells, step) = watch::channel(Step::Runs(None));
+        let (tells, step) = watch::channel(Step::Runs(moves_from));
         now.running = Some(step);
         Err(Place::First {
             turn: Turn { tells },
@@ -88,8 +96,16 @@ impl Turns {
     }
 
     pub(super) async fn place(&self, until: Instant) -> Place {
+        self.place_of(until, || None).await
+    }
+
+    pub(super) async fn place_with_nothing(&self, until: Instant) -> Place {
+        self.place_of(until, || Some(Instant::now())).await
+    }
+
+    async fn place_of(&self, until: Instant, moves_from: impl Fn() -> Option<Instant>) -> Place {
         loop {
-            let step = match self.join() {
+            let step = match self.join(moves_from()) {
                 Ok(step) => step,
                 Err(first) => return first,
             };
@@ -191,6 +207,13 @@ mod tests {
         }
     }
 
+    async fn first_with_nothing(turns: &Turns) -> Turn {
+        match turns.place_with_nothing(Instant::now() + WAITS).await {
+            Place::First { turn, .. } => turn,
+            _ => panic!("somebody else is first"),
+        }
+    }
+
     fn name(place: &Place) -> &'static str {
         match place {
             Place::First { .. } => "first",
@@ -264,7 +287,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_download_is_waited_for_as_long_as_pages_arrive() {
+    async fn a_download_is_waited_for_as_long_as_it_moves() {
         let page = WAITS - Duration::from_secs(1);
         for (pages, ends, told, took) in [
             (3, true, "saved", page * 3),
@@ -272,16 +295,16 @@ mod tests {
             (0, false, "late", WAITS),
         ] {
             let turns = Turns::default();
-            let turn = first(&turns).await;
+            let turn = first_with_nothing(&turns).await;
             let began = Instant::now();
             let download = async {
                 let arrive = async {
                     for _ in 0..pages {
                         tokio::time::sleep(page).await;
-                        page_arrived();
+                        download_moves();
                     }
                 };
-                turn.tells_of_pages(arrive).await;
+                turn.tells_of_moves(arrive).await;
                 match ends {
                     true => drop(turns.end(Some(turn), End::Saved)),
                     false => tokio::time::sleep(WAITS * 9).await,
@@ -299,22 +322,22 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn one_takes_over_a_long_download_that_stopped_and_the_others_wait_for_it() {
         let turns = Turns::default();
-        let turn = first(&turns).await;
+        let turn = first_with_nothing(&turns).await;
         let page = WAITS - Duration::from_secs(1);
         let looks = || async {
             let began = Instant::now();
-            let place = turns.place(began + WAITS).await;
+            let place = turns.place_with_nothing(began + WAITS).await;
             let told = name(&place);
             if let Place::First { turn, .. } = place {
-                turn.tells_of_pages(tokio::time::sleep(page)).await;
+                turn.tells_of_moves(tokio::time::sleep(page)).await;
                 drop(turns.end(Some(turn), End::Saved));
             }
             (told, began.elapsed())
         };
         let stops = async move {
-            let long = turn.tells_of_pages(async {
+            let long = turn.tells_of_moves(async {
                 tokio::time::sleep(page).await;
-                page_arrived();
+                download_moves();
                 tokio::time::sleep(page).await;
             });
             long.await;
@@ -329,10 +352,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn after_a_long_download_the_others_still_load_one_by_one() {
         let turns = Turns::default();
-        let turn = first(&turns).await;
+        let turn = first_with_nothing(&turns).await;
         let loaded = std::cell::Cell::new(false);
         let mut waits = Box::pin(turns.first_load(Instant::now(), || loaded.set(true)));
-        turn.tells_of_pages(async {
+        turn.tells_of_moves(async {
             let polled = std::future::poll_fn(|cx| Poll::Ready(waits.as_mut().poll(cx)));
             assert!(polled.await.is_pending());
             assert!(!loaded.get());
@@ -349,38 +372,26 @@ mod tests {
         assert!(loaded.get());
     }
 
-    #[tokio::test]
-    async fn every_page_of_a_history_is_told() {
-        use crate::session::history::{PAGE_LIMIT, history};
-        use crate::session::state::tests::{access_to, envelope, relay_counting};
-        let id = kiwi_proto::Identity::generate("wren");
-        let key = kiwi_proto::crypto::new_channel_key();
-        let envs = (1..=PAGE_LIMIT + 1).map(|s| envelope(&id, &key, s, "hi"));
-        let nobody = serde_json::json!([]);
-        let asked = std::sync::Arc::default();
-        let (relay, server) = relay_counting(envs.collect(), nobody, asked).await;
+    #[tokio::test(start_paused = true)]
+    async fn a_save_that_takes_longer_than_the_wait_sends_nobody_off_alone() {
         let turns = Turns::default();
-        let turn = first(&turns).await;
-        let mut step = turn.tells.subscribe();
-        let mut access = access_to(relay, &id, &key);
-        let reads = async {
-            let read = turn.tells_of_pages(history(&mut access, 0, 0)).await;
-            drop(turn);
-            read.is_ok_and(|page| page.whole())
-        };
-        let counts = async {
-            let mut told = 0;
-            while step.changed().await.is_ok() {
-                told += 1;
-            }
-            told
-        };
-        assert_eq!(tokio::join!(reads, counts), (true, 3));
-        server.abort();
+        let turn = first_with_nothing(&turns).await;
+        let began = Instant::now();
+        let mut waits = Box::pin(turns.place(began + WAITS));
+        let polled = std::future::poll_fn(|cx| Poll::Ready(waits.as_mut().poll(cx).is_pending()));
+        assert!(polled.await);
+        let mut saves = Box::pin(tokio::time::advance(WAITS * 3));
+        let polled = std::future::poll_fn(|cx| Poll::Ready(saves.as_mut().poll(cx).is_pending()));
+        assert!(polled.await);
+        assert!(began.elapsed() >= WAITS * 3);
+        drop(turns.end(Some(turn), End::Saved));
+        saves.await;
+        tokio::task::yield_now().await;
+        assert_eq!(name(&waits.await), "saved");
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_others_wait_while_saved_pages_of_the_relay_arrive() {
+    async fn the_others_wait_while_answers_of_the_relay_arrive() {
         use crate::session::history::{PAGE_LIMIT, history};
         use crate::session::http::stopped_clock_stands_still;
         use crate::session::state::tests::{access_to, envelope};
@@ -403,6 +414,14 @@ mod tests {
             let body = json!({"head": PAGE_LIMIT * 3, "messages": messages, "pages": offer});
             (asks, body.to_string())
         });
+        let turns = Turns::default();
+        let turn = first_with_nothing(&turns).await;
+        let mut told = turn.tells.subscribe();
+        let (gives_up, too_long) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            let _ = gives_up.send(());
+        });
         let server = tokio::spawn(async move {
             for (asks, body) in sealed {
                 let (mut s, _) = l.accept().await.unwrap();
@@ -412,15 +431,19 @@ mod tests {
                 assert!(asked.contains(asks), "{asked}");
                 tokio::time::advance(page).await;
                 let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
-                s.write_all((head + &body).as_bytes()).await.unwrap();
+                let answer = head + &body;
+                let (begins, ends) = answer.as_bytes().split_at(answer.len() / 2);
+                s.write_all(begins).await.unwrap();
+                told.changed().await.unwrap();
+                tokio::time::advance(page).await;
+                s.write_all(ends).await.unwrap();
+                told.changed().await.unwrap();
             }
         });
-        let turns = Turns::default();
-        let turn = first(&turns).await;
         let began = Instant::now();
         let mut access = access_to(relay, &id, &key);
         let download = async {
-            let read = turn.tells_of_pages(history(&mut access, 0, 0)).await;
+            let read = turn.tells_of_moves(history(&mut access, 0, 0)).await;
             drop(turns.end(Some(turn), End::Saved));
             read.unwrap().opened.len()
         };
@@ -428,8 +451,11 @@ mod tests {
             let place = turns.place(began + WAITS).await;
             (name(&place), began.elapsed())
         };
-        let (read, waited) = tokio::join!(download, waits);
-        assert_eq!((read, waited), (3, ("saved", page * 3)));
+        let (read, waited) = tokio::select! {
+            both = async { tokio::join!(download, waits) } => both,
+            _ = too_long => panic!("the others never heard that it moved"),
+        };
+        assert_eq!((read, waited), (3, ("saved", page * 6)));
         server.await.unwrap();
         drop(stands_still);
     }
