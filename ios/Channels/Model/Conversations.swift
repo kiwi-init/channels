@@ -147,7 +147,9 @@ extension RoomView {
     }
 
     func asks(in key: String) -> [AskView] {
-        key == "main" ? asks.filter { $0.place != sideKey } : asks.filter { $0.place == key }
+        guard key == "main" else { return asks.filter { $0.place == key } }
+        let own = Set(listed.map(\.key) + (sideKey.map { [$0] } ?? []))
+        return asks.filter { ask in ask.place.map { !own.contains($0) } ?? true }
     }
 
     func elsewhere() -> [AskView] {
@@ -395,8 +397,7 @@ extension AppModel {
                 Trouble.note("send", error)
                 guard let at = pending[spot.id]?.firstIndex(where: { $0.id == item.id }) else { return }
                 pending[spot.id]?[at].failed = true
-                if case EngineError.later = error { pending[spot.id]?[at].why = error.localizedDescription }
-                if !item.attached.isEmpty { pending[spot.id]?[at].why = error.localizedDescription }
+                pending[spot.id]?[at].why = error.localizedDescription
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }

@@ -299,6 +299,17 @@ struct Aim: Codable, Sendable, Hashable {
     var asked: [String: Any] { ["pk": pk, "person": person] }
 }
 
+enum Shut: String, Codable, Sendable {
+    case left, others
+
+    func words(_ title: String) -> String {
+        switch self {
+        case .left: spoken("\(title) isn't in the channel any more, so you can't write here.")
+        case .others: spoken("This conversation is between two others, so you can't write here.")
+        }
+    }
+}
+
 struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     let key: String
     let kind: String
@@ -312,6 +323,7 @@ struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     var done: Bool? = nil
     var membersOnly: Bool? = nil
     var to: Aim? = nil
+    var shut: Shut? = nil
 
     var id: String { key }
 }
@@ -370,7 +382,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     var members: [MemberView]
     var messages: [MessageView]
     let side: [MessageView]?
-    let sideKey: String?
+    var sideKey: String?
     let tasks: [TaskView]
     var asks: [AskView]
     var reviews: [ReviewView]

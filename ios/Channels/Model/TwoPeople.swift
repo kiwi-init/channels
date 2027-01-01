@@ -33,7 +33,8 @@
                 PlaceView(
                     key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: messages.last?.seq ?? 0, last: messages.last,
                     membersOnly: made,
-                    to: Aim(pk: away != nil && UserDefaults.standard.bool(forKey: "openAgain") ? "another-key" : "ana-key", person: true)))
+                    to: Aim(pk: away != nil && UserDefaults.standard.bool(forKey: "openAgain") ? "another-key" : "ana-key", person: true),
+                    shut: UserDefaults.standard.bool(forKey: "hasLeft") ? .left : nil))
             let questions = away == nil ? [question] : [question, second]
             for asked in questions {
                 room.asks.append(
@@ -93,7 +94,7 @@
                 guard request["op"] as? String == "answer" else { throw EngineError.refused(Demo.refusal) }
                 MovingReview.note(request)
                 model.path = []
-                try await Task.sleep(for: .seconds(2))
+                try await signed(UserDefaults.standard.string(forKey: "backWith") ?? "")
                 model.path = [.place(spot)]
                 try await Task.sleep(for: .seconds(2))
                 throw EngineError.refused("no connection")

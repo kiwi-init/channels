@@ -91,7 +91,8 @@ struct ChannelRows: View {
                     let last = place?.last
                     let person = place.flatMap(room.other(in:))
                     ConvoRow(
-                        title: spot.general ? spoken("general") : room.spotTitle(spot.place), line: roomLine(last, alone: person != nil), at: last?.date,
+                        title: spot.general ? spoken("general") : room.spotTitle(spot.place), line: need(spot) ?? roomLine(last, alone: person != nil),
+                        at: last?.date,
                         unread: model.unread(spot)
                     ) {
                         if let person {
@@ -124,6 +125,11 @@ struct ChannelRows: View {
             .flatRow()
         }
         .buttonStyle(.plain)
+    }
+
+    private func need(_ spot: Spot) -> String? {
+        guard !spot.general, let ask = room.asks(in: spot.place).first else { return nil }
+        return spoken("Needs you: \(ask.plain.replacingOccurrences(of: "\n", with: " "))")
     }
 
     private func roomLine(_ last: MessageView?, alone: Bool) -> String {

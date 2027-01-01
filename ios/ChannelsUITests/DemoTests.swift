@@ -117,6 +117,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Tuesday is fine"].waitForExistence(timeout: 5))
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ana'")).firstMatch
         XCTAssertTrue(app.navigationBars.buttons.firstMatch.opens(row), "the conversation is in the list")
+        XCTAssertTrue(row.label.contains("Needs you: Which day do we ship?"), "with the question that waits there")
         add(shot(app, "two people list"))
         XCTAssertTrue(row.opens(app.staticTexts["The release notes are ready."]), "and opens from there")
 
@@ -125,6 +126,17 @@ final class DemoTests: XCTestCase {
         let to = (line["line"] as? [String: Any])?["to"] as? [String: Any]
         XCTAssertEqual(to?["pk"] as? String, "ana-key", "the line says who it is for, which is checked right before it goes out")
         XCTAssertEqual(to?["person"] as? Bool, true)
+    }
+
+    @MainActor
+    func testAPersonWhoLeftHasNoBoxButCanStillBeAnswered() throws {
+        let app = try twoPeople(["-noRoom", "YES", "-hasLeft", "YES"])
+        let why = app.staticTexts["Ana isn't in the channel any more, so you can't write here."]
+        XCTAssertTrue(why.waitForExistence(timeout: toStart), "a sentence stands in place of the box")
+        XCTAssertFalse(box(app).exists)
+        add(shot(app, "two people left"))
+        answerAna(app)
+        XCTAssertFalse(why.exists, "a question that is open brings the box")
     }
 
     @MainActor
@@ -279,12 +291,14 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func answerAndLeave(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
-        let app = try whileAway(how, more)
+        let back = sign()
+        let app = try whileAway(how, ["-backWith", back.path] + more)
         answerAna(app)
         box(app).tap()
         box(app).typeText("Tuesday")
         app.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(app).waitForNonExistence(timeout: 5), "the conversation is closed while the answer is out")
+        XCTAssertTrue(box(app).waitForNonExistence(timeout: 10), "the conversation is closed while the answer is out")
+        try Data().write(to: back)
         return app
     }
 
@@ -657,7 +671,7 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func hasTheFocus(_ field: XCUIElement) {
         let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: 10), .completed, "the box has the focus")
+        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: toStart), .completed, "the box has the focus")
     }
 
     @MainActor

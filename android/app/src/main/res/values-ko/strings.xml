@@ -23,6 +23,8 @@
     <string name="chose">%1$s의 선택</string>
     <string name="close">닫기</string>
     <string name="from_here_two_only">지금부터 새 메시지는 나와 %1$s에게만 보내집니다</string>
+    <string name="shut_left">%1$s님은 더 이상 채널에 없어서 여기에 쓸 수 없습니다.</string>
+    <string name="shut_others">다른 둘 사이의 대화라서 여기에 쓸 수 없습니다.</string>
     <string name="updates">업데이트</string>
     <string name="connecting">연결 중…</string>
     <string name="connecting_lower">연결 중…</string>
