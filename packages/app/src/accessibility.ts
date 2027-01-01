@@ -1,12 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-export type AccessibilityOption = "reduce-motion" | "reduce-transparency";
-
-const STORAGE_PREFIX = "kiwi:a11y:";
-const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
+const REDUCE_MOTION = "kiwi:a11y:reduce-motion";
 
 const listeners = new Set<() => void>();
-let systemWatched = false;
 // Private browsing can refuse storage: the toggle then lasts this load.
 const memory = new Map<string, string>();
 
@@ -26,42 +22,14 @@ function write(key: string, value: string): void {
   }
 }
 
-function accessibilityOptionEnabled(option: AccessibilityOption): boolean {
-  return read(`${STORAGE_PREFIX}${option}`) === "on";
-}
+const motionReduced = (): boolean => read(REDUCE_MOTION) === "on";
 
-function systemPrefersReducedTransparency(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia(REDUCED_TRANSPARENCY_QUERY).matches;
-}
-
-function syncAccessibilityClasses(): void {
-  document.documentElement.classList.toggle("reduce-transparency", accessibilityOptionEnabled("reduce-transparency") || systemPrefersReducedTransparency());
-}
-
-export function setAccessibilityOption(option: AccessibilityOption, enabled: boolean): void {
-  write(`${STORAGE_PREFIX}${option}`, enabled ? "on" : "off");
-  syncAccessibilityClasses();
+export function setReduceMotion(enabled: boolean): void {
+  write(REDUCE_MOTION, enabled ? "on" : "off");
   notify();
 }
 
-export function initAccessibility(): void {
-  syncAccessibilityClasses();
-  if (systemWatched || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-  systemWatched = true;
-  window.matchMedia(REDUCED_TRANSPARENCY_QUERY).addEventListener("change", () => {
-    syncAccessibilityClasses();
-    notify();
-  });
-}
-
-export function useAccessibilityOption(option: AccessibilityOption): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => accessibilityOptionEnabled(option),
-    () => false,
-  );
-}
+export const useReduceMotion = (): boolean => useSyncExternalStore(subscribe, motionReduced, () => false);
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
