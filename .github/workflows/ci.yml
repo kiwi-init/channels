@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-linux, and dispatch-only jobs: cli-macos, shots, ios, android, desktop-el-pack, update-keeps-mac); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-linux, and dispatch-only jobs: cli-macos, cli-windows, shots, ios, android, desktop-el-pack, update-keeps-mac); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       doc_still_loops:
@@ -48,7 +48,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           all="static test-unit test-flows build doc fuzz desktop-linux"
-          optional="cli-macos shots ios android desktop-el-pack update-keeps-mac"
+          optional="cli-macos cli-windows shots ios android desktop-el-pack update-keeps-mac"
           case "$EVENT" in
             pull_request) pick="static test-unit" ;;
             workflow_dispatch)
@@ -445,6 +445,25 @@ jobs:
           (cd "$probe" && "$GITHUB_WORKSPACE/dist/kiwi-darwin-arm64" --version)
           test ! -e "$probe/preload-ran" || { echo "the kiwi CLI ran a bunfig.toml preload from the folder it was started in"; exit 1; }
 
+  cli-windows:
+    name: cli / windows
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['cli-windows']
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: the kiwi CLI for Windows starts
+        run: |
+          bun scripts/build-cli.ts --target bun-windows-x64 --outfile dist/kiwi-windows-x64
+          v=$(./dist/kiwi-windows-x64.exe --version)
+          echo "kiwi-windows-x64.exe --version: $v"
+          [ "$v" = "$(bun -e 'console.log((await import("./src/version.ts")).VERSION)')" ] || { echo "kiwi.exe didn't say its version"; exit 1; }
+
   ios:
     name: ios / build
     needs: plan
@@ -615,7 +634,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-linux, cli-macos, ios, android, desktop-el-pack, update-keeps-mac]
+    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-linux, cli-macos, cli-windows, ios, android, desktop-el-pack, update-keeps-mac]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
