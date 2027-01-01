@@ -53,13 +53,14 @@ interface Answers {
   now: Board;
 }
 
-const { now, roster, cases, filtered, answers, sealed, copies, lists } = saved as unknown as {
+const { now, roster, cases, filtered, answers, sealed, noisy, copies, lists } = saved as unknown as {
   now: number;
   roster: Roster;
   cases: Case[];
   filtered: Filtered;
   answers: Answers;
   sealed: { inside: Message[]; outside: Message[]; refused: [number, string][] };
+  noisy: { inside: Message[]; outside: Message[]; general: number[] };
   copies: { messages: Message[]; refused: [number, string][] };
   lists: [name: string, runs: unknown[], kept: boolean][];
 };
@@ -375,6 +376,44 @@ describe("what is written in a sealed room changes nothing outside it", () => {
       expect([seq, told(inside)]).toEqual([seq, told(outside)]);
       for (const { seq: next } of sealed.inside.filter((m) => m.seq >= seq))
         expect([seq, next, told(on(sealed.inside, inside, next).base)]).toEqual([seq, next, told(on(sealed.outside, outside, next).base)]);
+    }
+  });
+});
+
+describe("what is refused in the open stays known outside, next to what is refused in a sealed room", () => {
+  const letters = new Set(noisy.inside.filter((m) => m.sealed).map((m) => m.seq));
+  const open = <T>(pairs: Iterable<[number, T]>) => [...pairs].filter(([seq]) => !letters.has(seq));
+  const entries = (b: FoldBase) => {
+    const { trust, rejected, threadPeople, threadOf, chatBy, roomOf, placeOf, authors, askedBy } = b;
+    return {
+      trust: open(trust),
+      rejected: open(rejected),
+      threadPeople,
+      threadOf: open(threadOf),
+      chatBy: open(chatBy),
+      roomOf: open(roomOf),
+      placeOf: open(placeOf),
+      authors: open(unpackAuthors(authors) ?? []),
+      askedBy: open(unpackAuthors(askedBy) ?? []),
+    };
+  };
+  const check = (inside: FoldBase, outside: FoldBase, at: number[]) => {
+    expect([at, entries(publicBoard(outside))]).toEqual([at, entries(outside)]);
+    expect([at, entries(publicBoard(inside))]).toEqual([at, entries(outside)]);
+  };
+
+  test("from the whole history and from a saved state", () => {
+    for (const { seq } of noisy.inside) {
+      const [inside, outside] = [on(noisy.inside, null, seq).base, on(noisy.outside, null, seq).base];
+      check(inside, outside, [seq]);
+      for (const { seq: next } of noisy.inside.filter((m) => m.seq >= seq)) check(on(noisy.inside, inside, next).base, on(noisy.outside, outside, next).base, [seq, next]);
+    }
+  });
+
+  test("an answer to a refused letter stands in general", () => {
+    for (const list of [noisy.inside, noisy.outside]) {
+      const { state } = on(list, null);
+      expect(noisy.general.map((seq) => [seq, state.trust.get(seq), state.roomOf.get(seq)])).toEqual(noisy.general.map((seq) => [seq, "verified", "general"]));
     }
   });
 });

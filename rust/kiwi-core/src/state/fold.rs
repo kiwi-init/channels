@@ -1250,7 +1250,9 @@ impl Cursor {
             .collect();
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
             if is_question(a) {
-                c.askers.insert(a.seq, a.from.clone());
+                if a.sealed.is_none() || c.base_asks.contains(&a.seq) {
+                    c.askers.insert(a.seq, a.from.clone());
+                }
                 if a.esc.unwrap_or(false) {
                     c.decisions.insert(a.seq);
                 }
@@ -1891,7 +1893,13 @@ impl Cursor {
 
     fn reaches_out(&self, m: &Message, seq: i64) -> bool {
         let sealed = m.sealed.as_ref().filter(|_| seq != m.seq);
-        sealed.is_some_and(|s| self.room_at(seq) != Some(&s.room))
+        sealed.is_some_and(|s| self.room_that_counts(seq) != Some(&s.room))
+    }
+
+    fn room_that_counts(&self, seq: i64) -> Option<&String> {
+        let room = self.room_at(seq)?;
+        let refused = self.trust.get(&seq) == Some(&Trust::Refused);
+        (!refused || !self.secret.contains_key(room)).then_some(room)
     }
 
     fn in_thread<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
@@ -2199,7 +2207,7 @@ impl Cursor {
             let parent = earlier_parent(&placed);
             let NewRoom { said, room } = room_of_new(
                 |p| self.place_at(p),
-                |p| self.room_at(p).cloned(),
+                |p| self.room_that_counts(p).cloned(),
                 &self.rooms,
                 &self.tasks,
                 &self.specs,
@@ -2240,6 +2248,9 @@ impl Cursor {
                 self.room_unknown.insert(m.seq, ());
             }
             self.room_of.insert(m.seq, room.clone());
+            if m.sealed.is_some() && is_question(m) {
+                self.askers.insert(m.seq, m.from.clone());
+            }
             let superseded = open_check(
                 &mut self.checks,
                 CheckMessage {

@@ -454,6 +454,32 @@ const sealed = {
   ],
 };
 
+const noisyIn: Raw[] = [
+  ev(1, "jow", hutSeal, { opened: { name: "hut", members: seats("jow", "ana", "lead") }, proven: true }),
+  ev(2, "jow", task("a task")),
+  ev(3, "jow", { op: "hold.set", on: true }),
+  say(4, "dev", { kind: "ask", to: ["lead"] }),
+  ev(5, "jow", { op: "hold.set", on: false }),
+  say(6, "ghost", { kind: "ask", sigOk: false }),
+  say(7, "jow", { re: [4] }),
+  say(8, "ana", { re: [7] }),
+  say(9, "rui", { ...shut, kind: "ask" }),
+  say(10, "ana", { ...check(), ...shut }),
+  say(11, "ana", { re: [10] }),
+  say(12, "jow", { re: [11] }),
+  say(13, "rui", { re: [9] }),
+  say(15, "jow", { re: [14] }),
+  say(16, "ana", { re: [15] }),
+  { ...say(17, "dev", { kind: "ask", to: ["lead"] }), id: "m4" },
+  say(18, "ana", { ...shut, kind: "ask" }),
+  say(19, "jow", { ...shut, re: [18] }),
+  say(20, "lead", { ...shut, re: [10] }),
+  say(6000, "ana", { re: [8] }),
+  say(11_500, "dev"),
+  say(11_501, "jow", { re: [6000] }),
+];
+const noisy = { inside: noisyIn, outside: noisyIn.map(unopened), general: [7, 8, 11, 12, 13, 15, 16, 6000, 11_500, 11_501] };
+
 const again = (m: Raw, seq: number): Raw => {
   const { sealed: _sealed, ...rest } = m;
   return { ...rest, seq, rts: T + seq * 1000 };
@@ -511,4 +537,4 @@ const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["two parts", [1, 1], true],
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, copies, lists })}\n`);
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, noisy, copies, lists })}\n`);

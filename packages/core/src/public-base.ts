@@ -7,6 +7,8 @@ import type { DutyNote, Place } from "./state/types.ts";
 import { MAIN, packPlaces, placeKey, unpackPlaces, type Whereabouts } from "./state/places.ts";
 import { fold, type FoldBase, type GuardFloor, type RoomsFloor, type Roster } from "./state.ts";
 
+const LETTER_ROOM_RULES = 40;
+
 export interface PublicFold {
   messages: readonly Message[];
   roster: Roster;
@@ -40,13 +42,13 @@ const numbered = ({ v, id, from, kind, to, re, room, task, dm, esc, holds, ts, p
   sigOk,
 });
 
-function countedOutside(base: FoldBase, places: ReadonlyMap<number, Whereabouts>, closed: ReadonlySet<number>): FoldBase["placesBefore"] {
+function countedOutside(base: FoldBase, places: ReadonlyMap<number, Whereabouts>, inside: ReadonlySet<number>): FoldBase["placesBefore"] {
   const counts = new Map((base.placesBefore ?? []).map(([place, count, last]) => [placeKey(place), { place, count, last }]));
   const main = counts.get(placeKey(MAIN)) ?? { place: MAIN, count: 0, last: 0 };
   const lastShown = new Map<string, number>();
-  for (const [seq, { place }] of places) if (!closed.has(seq)) lastShown.set(placeKey(place), Math.max(lastShown.get(placeKey(place)) ?? 0, seq));
+  for (const [seq, { place }] of places) if (!inside.has(seq)) lastShown.set(placeKey(place), Math.max(lastShown.get(placeKey(place)) ?? 0, seq));
   for (const [seq, { place }] of places) {
-    const from = place.kind === "main" || !closed.has(seq) ? undefined : counts.get(placeKey(place));
+    const from = place.kind === "main" || !inside.has(seq) ? undefined : counts.get(placeKey(place));
     if (!from) continue;
     from.count--;
     if (from.last === seq) from.last = lastShown.get(placeKey(place)) ?? 0;
@@ -61,25 +63,25 @@ export function publicBoard(base: FoldBase): FoldBase {
   const secret = base.secret ?? [];
   const sealed = new Set(secret.map(([id]) => id));
   const places = unpackPlaces(base.olderPlaces);
-  const closed = new Set(base.roomUnknown);
   const rooms = new Map(base.roomOf);
-  for (const [seq, room] of rooms) if (sealed.has(room)) closed.add(seq);
-  for (const [seq, { room }] of places) if (room === null || (room !== undefined && sealed.has(room))) closed.add(seq);
+  const inside = new Set([...rooms, ...[...places].map(([seq, { room }]) => [seq, room] as const)].flatMap(([seq, room]) => (room && sealed.has(room) ? [seq] : [])));
+  const closed = new Set([...(base.roomUnknown ?? []), ...inside]);
+  for (const [seq, { room }] of places) if (room === null) closed.add(seq);
   for (const [seq] of [...base.chatBy, ...(unpackAuthors(base.authors) ?? [])]) if (!rooms.has(seq) && places.get(seq)?.room === undefined) closed.add(seq);
   for (const [seq, why] of base.rejected) if (why === SHUT.members) closed.add(seq);
-  const placed = new Set([...rooms.keys(), ...places.keys(), ...base.placeOf.map(([seq]) => seq), ...base.tasks.map((t) => t.id)]);
-  for (const [seq] of [...base.threadPeople, ...(unpackAuthors(base.askedBy) ?? [])]) if (!placed.has(seq)) closed.add(seq);
+  const recent = (base.rules ?? 0) >= LETTER_ROOM_RULES ? base.trust : [];
+  const known = new Set([...rooms.keys(), ...places.keys(), ...base.tasks.map((t) => t.id), ...recent.map(([seq]) => seq)]);
   const told = <T>(pairs: [number, T][]): [number, T][] => pairs.filter(([seq]) => !closed.has(seq));
   const toldBy = (packed: Authors | undefined): Authors => packAuthors(new Map(told(unpackAuthors(packed) ?? [])));
   const copied = (why: string): boolean => sealed.size > 0 && why.startsWith("a copy of #");
-  const namesNone = (why: string): boolean => [...why.matchAll(/#(\d+)/g)].every(([, seq]) => !closed.has(Number(seq)) && (!copied(why) || placed.has(Number(seq))));
+  const namesNone = (why: string): boolean => [...why.matchAll(/#(\d+)/g)].every(([, seq]) => !closed.has(Number(seq)) && (!copied(why) || known.has(Number(seq))));
   const askHeads = base.askHeads?.filter((h) => !closed.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
   const olderAsks = unpackAsks(base.olderAsks).filter((h) => !closed.has(h.id) && h.room !== undefined && !sealed.has(h.room));
   const toldPlaces = new Map([...places].filter(([seq]) => !closed.has(seq)));
   const askedBy = new Map(told(unpackAuthors(base.askedBy) ?? []));
-  const threadOf = told(base.threadOf);
-  const openRoots = new Set(threadOf.map(([, root]) => root));
-  const insideRoots = new Set(base.threadOf.filter(([seq]) => closed.has(seq)).map(([, root]) => root));
+  const refused = new Set(recent.flatMap(([seq, trust]) => (trust === "refused" ? [seq] : [])));
+  const openRoots = new Set(base.threadOf.filter(([seq]) => !inside.has(seq)).map(([, root]) => root));
+  const insideRoots = new Set(base.threadOf.filter(([seq]) => inside.has(seq)).map(([, root]) => root));
   const board: FoldBase = {
     ...omit(base, "askedBy", "olderAsks", "olderPlaces"),
     asks: base.asks.filter((m) => !closed.has(m.seq)).map(numbered),
@@ -92,11 +94,11 @@ export function publicBoard(base: FoldBase): FoldBase {
     ...(askedBy.size ? { askedBy: packAuthors(askedBy) } : {}),
     roomOf: told(base.roomOf),
     placeOf: base.placeOf.map(([seq, place]) => [seq, closed.has(seq) ? MAIN : place]),
-    threadOf,
-    threadPeople: told(base.threadPeople).filter(([root]) => openRoots.has(root) || !insideRoots.has(root)),
+    threadOf: told(base.threadOf),
+    threadPeople: base.threadPeople.filter(([root]) => (!closed.has(root) || refused.has(root)) && (openRoots.has(root) || !insideRoots.has(root))),
     reactions: told(base.reactions),
     reactSeqs: base.reactSeqs.filter((seq) => !closed.has(seq)),
-    ...(base.placesBefore ? { placesBefore: countedOutside(base, places, closed) } : {}),
+    ...(base.placesBefore ? { placesBefore: countedOutside(base, places, inside) } : {}),
     ...(base.leadAsks ? { leadAsks: told(base.leadAsks) } : {}),
     ...(base.leadOwned ? { leadOwned: told(base.leadOwned) } : {}),
     tasks: base.tasks.map((t) => (t.ask !== undefined && closed.has(t.ask) ? omit(t, "ask") : t)),

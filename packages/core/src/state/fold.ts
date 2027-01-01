@@ -486,7 +486,9 @@ export function cursor(
   const baseAsks = new Set(from?.asks.map((a) => a.seq));
   const askers = new Map([
     ...(unpackAuthors(from?.askedBy) ?? []),
-    ...[...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])),
+    ...[...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] =>
+      (a.kind === "ask" || a.kind === "blocking") && !a.permission && (!a.sealed || baseAsks.has(a.seq)) ? [[a.seq, a.from]] : [],
+    ),
   ]);
   const decisions = new Set([...(from?.asks ?? []), ...messages].flatMap((a): number[] => ((a.kind === "ask" || a.kind === "blocking") && a.esc && !a.permission ? [a.seq] : [])));
   const settledBy = new Map<number, Set<string>>();
@@ -513,7 +515,11 @@ export function cursor(
     const closed = closedRoomOf(m);
     return closed === undefined ? (m.re ?? []) : (m.re ?? []).filter((r) => roomAt(r) === closed);
   };
-  const reachesOut = (m: Message, seq: number): boolean => m.sealed !== undefined && seq !== m.seq && roomAt(seq) !== m.sealed.room;
+  const roomThatCounts = (seq: number): string | undefined => {
+    const room = roomAt(seq);
+    return room !== undefined && secret.has(room) && trust.get(seq) === "refused" ? undefined : room;
+  };
+  const reachesOut = (m: Message, seq: number): boolean => m.sealed !== undefined && seq !== m.seq && roomThatCounts(seq) !== m.sealed.room;
   const inThread = (m: Message): Message => {
     const placed = asPlaced(m);
     const parent = placed === m ? undefined : earlierParent(m);
@@ -872,7 +878,7 @@ export function cursor(
       if (m.kind !== "event") {
         const placed = asPlaced(m);
         const parent = earlierParent(placed);
-        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomAt } }, placed);
+        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomThatCounts } }, placed);
         const shut = shutTo({ rooms, members }, said, m.from);
         if (shut !== null) {
           trust.set(m.seq, "refused");
@@ -893,6 +899,7 @@ export function cursor(
         }
         if (parent !== undefined && room === said && lostRoom(parent)) roomUnknown.add(m.seq);
         roomOf.set(m.seq, room);
+        if (m.sealed && (m.kind === "ask" || m.kind === "blocking") && !m.permission) askers.set(m.seq, m.from);
         const superseded = openCheck(checks, m);
         if (superseded !== undefined) closedAsks.add(superseded);
         const opened = checks.get(m.seq);
