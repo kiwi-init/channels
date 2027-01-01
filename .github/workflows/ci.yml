@@ -389,12 +389,14 @@ jobs:
           target: x86_64-unknown-linux-musl
       - name: Xvfb, a window manager, and the secret store a desktop has
         timeout-minutes: 10
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool x11-utils libsecret-tools gnome-keyring dbus dbus-x11
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool x11-utils libsecret-tools gnome-keyring dbus dbus-x11 weston
       - run: bun run ui:build
       - name: The app a user downloads, from this commit
         run: bun desktop/scripts/el-pack.ts --platform linux --arch x64 --kind test
       - name: "The AppImage opens its window: its buttons, the bar that moves it, a link, and starting it again"
         timeout-minutes: 8
+        env:
+          KIWI_EXPECT_WAYLAND: "1"
         run: |
           image=$(ls "$PWD"/desktop/release-el/out/Channels-*-linux-*.AppImage)
           printf '#!/bin/sh\nAPPIMAGE_EXTRACT_AND_RUN=1 exec "%s" "$@"\n' "$image" > "$RUNNER_TEMP/channels-appimage"
