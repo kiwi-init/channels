@@ -154,7 +154,7 @@ function keepMenuEntry(): void {
   const appImage = runningAppImage();
   if (!appImage) return;
   try {
-    const entry = keepLinuxEntry(appImage, IDENTIFIER);
+    const entry = keepLinuxEntry(appImage, IDENTIFIER, process.resourcesPath);
     if (entry.kind === "skipped") console.log(`Channels: no desktop entry written: ${entry.why}`);
     else if (entry.wrote.length) console.log(`Channels: the desktop entry now starts ${appImage}: wrote ${entry.wrote.join(", ")}`);
   } catch (e) {
@@ -376,6 +376,7 @@ function createWindow(): BrowserWindow {
       if (me.current && !wc.isDestroyed()) wc.send(PUSH, name, value);
     },
     reload: load,
+    drawn: () => first.ready(),
   });
   followPower(wc);
   showTextMenu(win, () => shownLang);

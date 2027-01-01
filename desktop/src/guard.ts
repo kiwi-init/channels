@@ -96,10 +96,6 @@ export function snapshotOf(s: StoredKeys): StoreSnapshot {
   };
 }
 
-export function publicComputer(c: ComputerView): ComputerView {
-  return { label: c.label, os: c.os, machinePk: c.machinePk, machineXpk: c.machineXpk, personPk: c.personPk, at: c.at, ...(c.own ? { own: true } : {}) };
-}
-
 export function writePrivate(file: string, raw: Buffer, platform: NodeJS.Platform = process.platform): void {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

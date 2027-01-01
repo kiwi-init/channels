@@ -128,6 +128,13 @@ fn write_beside(path: &Path, data: &[u8], rights: Rights, sync: bool) -> std::io
     written
 }
 
+/// Whether a file in `dir` can be made and deleted, which replacing one there needs.
+pub(crate) fn takes_changes(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let (tmp, _) = new_beside(&dir.join("new"), &Rights::Mode(0o600))?;
+    std::fs::remove_file(tmp)
+}
+
 fn new_beside(path: &Path, rights: &Rights) -> std::io::Result<(PathBuf, File)> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let mut new = File::options();

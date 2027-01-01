@@ -15,7 +15,7 @@ import { makeDmg } from "./dmg.ts";
 import { icoOf } from "./ico.ts";
 import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
 import { buildEl, DEV_BUILD, type ElBuild } from "./el.ts";
-import { appImageName, EL_EXECUTABLE, type LinuxArch } from "./linux-files.ts";
+import { appImageName, BREEZE_DARK_APPS, darkIcon, EL_EXECUTABLE, pngInSvg, type LinuxArch } from "./linux-files.ts";
 
 const BUDGET = { installed: { mac: 300 * MB, linux: 300 * MB, win: 400 * MB }, archive: 160 * MB };
 
@@ -159,6 +159,9 @@ function stageResources(): void {
   }
   if (target === "linux") {
     fs.copyFileSync(path.join(desktop, "build", "icons", "256x256.png"), path.join(resources, "icon.png"));
+    fs.mkdirSync(path.join(resources, "icons-dark"), { recursive: true });
+    for (const { size, dir } of BREEZE_DARK_APPS)
+      fs.writeFileSync(path.join(resources, darkIcon(dir)), pngInSvg(fs.readFileSync(path.join(desktop, "build", "icons-dark", `${size}x${size}.png`)), size));
     const tool = ["/usr/bin/secret-tool", "/bin/secret-tool"].find((f) => fs.existsSync(f));
     if (tool) fs.copyFileSync(tool, path.join(resources, "secret-tool"));
     else if (kind === "release") throw new Error("el-pack: secret-tool isn't installed (apt install libsecret-tools); the app reads its store key through it");

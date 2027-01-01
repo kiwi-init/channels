@@ -44,7 +44,10 @@ test("an unchanged room-settings save keeps effective membership with departed s
         ?.members?.map((m) => m.name)
         .sort()
     ).toEqual([s.owner.name, "active"].sort())
-    expect(await s.ownerCh.changeRoom(id, { members: selected })).toBeNull()
+    expect(await s.ownerCh.changeRoom(id, { members: selected })).toBeNumber()
+    const again = fold((await s.ownerCh.history(0)).messages, rosterOf(await s.ownerCh.members()))
+    expect(again.rooms.get(id)?.members).toEqual(saved.rooms.get(id)?.members)
+    expect([...again.rejected]).toEqual([...saved.rejected])
   } finally {
     server.stop(true)
     rmSync(dir, { recursive: true, force: true })

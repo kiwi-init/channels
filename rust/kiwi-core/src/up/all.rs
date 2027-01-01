@@ -76,7 +76,6 @@ pub enum Outcome {
         plan: SeatPlan,
         result: Result,
         why: String,
-        vars: Vec<String>,
         place: Option<String>,
     },
     Waiting {
@@ -113,7 +112,6 @@ impl Outcome {
             plan: plan.clone(),
             result,
             why: why.into(),
-            vars: vec![],
             place: None,
         }
     }
@@ -166,7 +164,6 @@ fn settled(
                 _ => Result::Failed,
             },
             why: r.why,
-            vars: r.vars,
             place,
         },
     })
@@ -192,7 +189,7 @@ pub fn up_all(
             | PlanKind::Tool { why, .. }
             | PlanKind::Unknown { why }
             | PlanKind::Skipped { why, .. }
-            | PlanKind::Launch { why, .. } => {
+            | PlanKind::Launch { why } => {
                 done[i] = Some(Outcome::done(plan, Result::Skipped, why.clone()))
             }
             PlanKind::Idle { why, .. } | PlanKind::Stopped { why, .. } => {
@@ -329,7 +326,6 @@ pub fn up_all(
                         "it didn't come back within {}s; {shows}",
                         (wait_ms as f64 / 1000.0).round() as i64
                     ),
-                    vars: vec![],
                     place: w.place.clone(),
                 });
             }
@@ -354,28 +350,18 @@ pub fn outcome_json(o: &Outcome) -> Value {
             m.insert("result".into(), json!("printed"));
             m.insert("why".into(), json!(line));
         }
-        Outcome::Waiting {
-            why, report, place, ..
-        } => {
+        Outcome::Waiting { why, place, .. } => {
             m.insert("result".into(), json!("waiting"));
             m.insert("why".into(), json!(placed_why(why, place.as_deref())));
-            m.insert("report".into(), json!(report));
             if let Some(p) = place {
                 m.insert("place".into(), json!(p));
             }
         }
         Outcome::Done {
-            result,
-            why,
-            vars,
-            place,
-            ..
+            result, why, place, ..
         } => {
             m.insert("result".into(), json!(result.as_str()));
             m.insert("why".into(), json!(placed_why(why, place.as_deref())));
-            if !vars.is_empty() {
-                m.insert("vars".into(), json!(vars));
-            }
             if let Some(p) = place {
                 m.insert("place".into(), json!(p));
             }
@@ -415,7 +401,6 @@ pub fn settled_line(plan: &SeatPlan, r: &Report, place: Option<&str>) -> String 
             _ => Result::Failed,
         },
         why: r.why.clone(),
-        vars: vec![],
         place: r.place.clone().or(place.map(str::to_string)),
     };
     outcome_line(&o)
@@ -512,7 +497,6 @@ mod tests {
             Report {
                 result: ReportResult::Restored,
                 why: "back".into(),
-                vars: vec![],
                 place: None,
             },
         ));

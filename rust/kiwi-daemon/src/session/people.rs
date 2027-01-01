@@ -209,6 +209,13 @@ pub fn left_in(
     left_here(cfg, home, room.or_else(named)?, name)
 }
 
+/// Whether the key file of `name` in `room` is, or may be, a member's.
+pub fn has_member_key(home: &Path, room: &str, name: &str) -> bool {
+    let path = identity_dir(home, room).join(format!("{}.json", safe(name)));
+    let left = |cfg: &Config| crate::keys::pk_in(&path).is_some_and(|pk| has_left(cfg, room, &pk));
+    is_there(&path) && !config::load(home).is_ok_and(|cfg| left(&cfg))
+}
+
 /// Whether the key of `seat` is no member here any more, also when its file couldn't go.
 pub fn gone_here(home: &Path, name: &str, seat: &SeatKey) -> bool {
     !is_there(&super::join::identity_path(home, &seat.room, name))

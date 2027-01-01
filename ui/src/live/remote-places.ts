@@ -14,7 +14,6 @@ type Answer<T> = { ok: true; value: T } | { ok: false; detail: string; why?: str
 function need(): Remote {
   const b = bridge()
   if (!b) throw new Error(t("v2.start.desktop.only"))
-  if (typeof b.startAgentOn !== "function") throw new Error(t("v2.start.needs.update"))
   return b
 }
 

@@ -11,6 +11,12 @@ export const BREEZE_DARK_APPS: ReadonlyArray<{ size: number; dir: string }> = [
   { size: 256, dir: "48" },
 ];
 
+export const darkIcon = (dir: string): string => `icons-dark/${dir}.svg`;
+
+export const pngInSvg = (png: Uint8Array, size: number): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
+  `<image width="${size}" height="${size}" xlink:href="data:image/png;base64,${Buffer.from(png).toString("base64")}"/></svg>\n`;
+
 const APP_FOLDER = "Channels";
 
 const appImageArch = (arch: LinuxArch): string => (arch === "x64" ? "x86_64" : "aarch64");

@@ -107,7 +107,6 @@ export default {
   "live.actions.change.failed": "Couldn't change it",
   "live.devices.unsent": "Your phones may miss new channels: this computer can't send them your list. See Settings, Computers and phones",
   "live.account.github.code": "Type {code} on GitHub (copied)",
-  "live.account.cant.approve": "this Channels app can't approve devices: update it",
   "live.channel.theirs": "Only the two of them write in their direct messages",
   "live.channel.not.sent": "Not sent: {why}.",
   "live.unsent.may.stay": "Unsent words may still be on this computer: its storage is full",

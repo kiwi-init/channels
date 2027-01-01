@@ -70,7 +70,7 @@ export function useDeviceLists(codes: readonly string[]): void {
       const signIn = signInTurn()
       const over = () => !live || signIn.over()
       const b = bridge()
-      if (!b?.deviceNews) return
+      if (!b) return
       const news = await b.deviceNews().catch(() => null)
       if (over()) return
       if (JSON.stringify(news) !== JSON.stringify(deviceNews.get())) deviceNews.set(news)

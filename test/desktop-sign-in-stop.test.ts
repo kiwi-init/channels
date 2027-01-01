@@ -246,25 +246,6 @@ describe("forgetting a computer", () => {
     expect(() => calls.forgetComputer("own")).toThrow("stays");
     expect(store.computers.map((c) => c.machinePk)).toEqual(["own", "old"]);
   });
-
-  test("an older page sends its whole list: this computer stays, and one missing from an old list still goes", async () => {
-    open({ computers: [computer("own", true), computer("old")] });
-    upsertComputer(computer("new"));
-    await calls.saveComputers([computer("old")]);
-    expect(store.computers.map((c) => c.machinePk)).toEqual(["own", "old"]);
-    expect(store.computers[0]?.own).toBe(true);
-  });
-
-  test("an older page's list from before this computer was adopted doesn't undo that, so it still can't be forgotten", async () => {
-    const id = await generateIdentity("Ana");
-    open({ person: { name: "Ana", pk: id.pk, sk: id.sk, xpk: id.xpk!, xsk: id.xsk! }, computers: [computer("here"), computer("old")] });
-    upsertComputer(computer("here", true));
-    await calls.saveComputers([computer("here"), computer("old")]);
-    expect(store.computers).toEqual([computer("here", true), computer("old")]);
-    expect(() => calls.forgetComputer("here")).toThrow("stays");
-    await Bun.sleep(30);
-    expect(unpaired).toEqual([]);
-  });
 });
 
 describe("the keys process hears whether the app is signed out", () => {

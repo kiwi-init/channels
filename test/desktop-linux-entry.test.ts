@@ -9,15 +9,17 @@ import { ENTRY_FILE, entryText, execArgs, hasFusermount, keepEntry, keepLinuxEnt
 const root = mkdtempSync(join(tmpdir(), "kiwi-linux-entry-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
+const RESOURCES = join(root, "no-resources");
+
 let n = 0;
-function place(fuse = true, icon = "channels-desktop"): { appImage: string; appDir: string; dataHome: string; configHome: string; fuse: boolean } {
+function place(fuse = true, icon = "channels-desktop"): { appImage: string; appDir: string; resources: string; dataHome: string; configHome: string; fuse: boolean } {
   const at = join(root, String(n++));
   const appDir = join(at, "squashfs-root");
   for (const size of ["64x64", "512x512"]) {
     mkdirSync(join(appDir, "usr", "share", "icons", "hicolor", size, "apps"), { recursive: true });
     writeFileSync(join(appDir, "usr", "share", "icons", "hicolor", size, "apps", `${icon}.png`), `png ${size}`);
   }
-  return { appImage: join(at, "Apps", "Channels.AppImage"), appDir, dataHome: join(at, "data"), configHome: join(at, "config"), fuse };
+  return { appImage: join(at, "Apps", "Channels.AppImage"), appDir, resources: join(appDir, "resources"), dataHome: join(at, "data"), configHome: join(at, "config"), fuse };
 }
 
 describe("the AppImage keeps its own desktop entry (#1284)", () => {
@@ -84,10 +86,8 @@ describe("the AppImage keeps its own desktop entry (#1284)", () => {
 
   test("the dark icons go to the breeze-dark theme in its own layout, so Breeze Dark's taskbar picks them (#2015)", () => {
     const p = place();
-    for (const dir of ["16", "22", "32", "48"]) {
-      mkdirSync(join(p.appDir, "usr", "share", "icons", "breeze-dark", "apps", dir), { recursive: true });
-      writeFileSync(join(p.appDir, "usr", "share", "icons", "breeze-dark", "apps", dir, "channels-desktop.svg"), `dark ${dir}`);
-    }
+    mkdirSync(join(p.resources, "icons-dark"), { recursive: true });
+    for (const dir of ["16", "22", "32", "48"]) writeFileSync(join(p.resources, "icons-dark", `${dir}.svg`), `dark ${dir}`);
     const kept = keepEntry(p);
     const wrote = kept.kind === "kept" ? kept.wrote : [];
     for (const dir of ["16", "22", "32", "48"]) expect(wrote).toContain(join(p.dataHome, "icons", "breeze-dark", "apps", dir, "channels-desktop.svg"));
@@ -158,23 +158,23 @@ describe("the AppImage keeps its own desktop entry (#1284)", () => {
     const p = place();
     const home = join(root, "home");
     const env = { APPDIR: p.appDir, PATH: "", XDG_DATA_HOME: "relative", XDG_CONFIG_HOME: join(root, "xdg-config") };
-    expect(keepLinuxEntry(p.appImage, RELEASE_ID, env, home).kind).toBe("kept");
+    expect(keepLinuxEntry(p.appImage, RELEASE_ID, RESOURCES, env, home).kind).toBe("kept");
     expect(readFileSync(join(home, ".local", "share", "applications", ENTRY_FILE), "utf8")).toContain("APPIMAGE_EXTRACT_AND_RUN=1");
     expect(readFileSync(join(root, "xdg-config", "mimeapps.list"), "utf8")).toContain(`x-scheme-handler/kiwi=${ENTRY_FILE}`);
-    expect(keepLinuxEntry(p.appImage, RELEASE_ID, {}, home)).toEqual({ kind: "skipped", why: "the AppImage runtime set no APPDIR" });
+    expect(keepLinuxEntry(p.appImage, RELEASE_ID, RESOURCES, {}, home)).toEqual({ kind: "skipped", why: "the AppImage runtime set no APPDIR" });
   });
 
   test("a dev or test build leaves the installed app's entry, icons and kiwi default alone (#1806)", () => {
     const installed = place();
     const home = join(root, "home-1806");
     const env = { APPDIR: installed.appDir, PATH: "/usr/bin", XDG_DATA_HOME: installed.dataHome, XDG_CONFIG_HOME: installed.configHome };
-    expect(keepLinuxEntry(installed.appImage, RELEASE_ID, env, home).kind).toBe("kept");
+    expect(keepLinuxEntry(installed.appImage, RELEASE_ID, RESOURCES, env, home).kind).toBe("kept");
     const entry = join(installed.dataHome, "applications", ENTRY_FILE);
     const mimeapps = join(installed.configHome, "mimeapps.list");
     const before = [readFileSync(entry, "utf8"), readFileSync(mimeapps, "utf8"), statSync(entry).mtimeMs, statSync(mimeapps).mtimeMs];
     const testBuild = join(root, "Downloads", "T424", "Channels-0.0.0-linux-x86_64.AppImage");
     for (const id of [`${RELEASE_ID}.dev`, TEST_ID]) {
-      expect(keepLinuxEntry(testBuild, id, env, home)).toEqual({ kind: "skipped", why: `a ${id} build leaves the app menu's entry to the installed ${RELEASE_ID}` });
+      expect(keepLinuxEntry(testBuild, id, RESOURCES, env, home)).toEqual({ kind: "skipped", why: `a ${id} build leaves the app menu's entry to the installed ${RELEASE_ID}` });
     }
     expect([readFileSync(entry, "utf8"), readFileSync(mimeapps, "utf8"), statSync(entry).mtimeMs, statSync(mimeapps).mtimeMs]).toEqual(before);
     expect(readFileSync(entry, "utf8")).toContain(installed.appImage);

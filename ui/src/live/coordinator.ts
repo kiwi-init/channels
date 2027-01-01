@@ -46,14 +46,14 @@ async function startAt(on: string | undefined, start: AgentStart): Promise<Agent
 
 async function startHere(start: AgentStart): Promise<AgentStarted> {
   const b = bridge()
-  if (b && typeof b.startAgent === "function") return b.startAgent(start)
-  if (!b && import.meta.env.DEV) {
+  if (b) return b.startAgent(start)
+  if (import.meta.env.DEV) {
     const r = await fetch(DEV_START, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(start) })
     const body = (await r.json().catch(() => null)) as (AgentStarted & { error?: string }) | null
     if (!r.ok || !body || body.error) throw new Error(body?.error || t("v2.start.failed"))
     return body
   }
-  throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
+  throw new Error(t("v2.start.desktop.only"))
 }
 
 export function computerOf(member: Pick<Member, "from" | "device"> | undefined, computers: readonly { machinePk: string; own?: boolean }[]): { on: string | null } | null {
@@ -68,26 +68,26 @@ export async function stopAgent(code: string, handle: string): Promise<AgentStop
   const on = known ? known.on : agentAt(code, handle)
   if (on !== null) return stopThere(on, code, handle)
   const b = bridge()
-  if (b && typeof b.stopAgent === "function") return b.stopAgent({ code, handle })
-  if (!b && import.meta.env.DEV) {
+  if (b) return b.stopAgent({ code, handle })
+  if (import.meta.env.DEV) {
     const r = await fetch(DEV_STOP, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, handle }) })
     const body = (await r.json().catch(() => null)) as { stopped?: AgentStopped; error?: string } | null
     if (!r.ok || !body?.stopped) throw new Error(body?.error || t("v2.stop.failed"))
     return body.stopped
   }
-  throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
+  throw new Error(t("v2.start.desktop.only"))
 }
 
 export async function switchAgent(code: string, handle: string, harness: SpawnHarness): Promise<AgentSwitched> {
   const b = bridge()
-  if (b && typeof b.switchAgent === "function") return b.switchAgent({ code, handle, harness })
-  if (!b && import.meta.env.DEV) {
+  if (b) return b.switchAgent({ code, handle, harness })
+  if (import.meta.env.DEV) {
     const r = await fetch(DEV_SWITCH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, handle, harness }) })
     const body = (await r.json().catch(() => null)) as { switched?: AgentSwitched; error?: string } | null
     if (!r.ok || !body?.switched) throw new Error(body?.error || t("v2.switch.failed"))
     return body.switched
   }
-  throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
+  throw new Error(t("v2.start.desktop.only"))
 }
 
 export function leadKey(run: Pick<Run, "roster" | "state">): string | null {

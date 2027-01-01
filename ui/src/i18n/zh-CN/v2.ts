@@ -146,7 +146,6 @@ export default {
   "v2.switch.failed": "代理没有切换 harness。",
   "v2.stop.failed": "智能体没有停止",
   "v2.start.desktop.only": "启动智能体需要这台电脑上的 Channels 应用。",
-  "v2.start.needs.update": "请更新 Channels 应用，以便从这里启动智能体。",
   "v2.new.none.yet": "这个频道还没有编排者。由所有者启动。",
   "v2.new.start.title": "启动这个频道的编排者",
   "v2.new.start.failed": "编排者没有启动：{why}",

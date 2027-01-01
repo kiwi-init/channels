@@ -5,7 +5,6 @@ const words = {
   "v2.spawn.failed": "Agent not started",
   "v2.spawn.role.not.set": "{name} is in, but without the role {role}: {why}. Set it from {name}'s menu",
   "v2.start.desktop.only": "Starting agents needs the Channels app on this computer.",
-  "v2.start.needs.update": "Update the Channels app to start agents from here.",
   "v2.there.why.off": "That computer doesn't let your other computers start agents. Turn it on there first.",
   "v2.there.why.folder": "That folder can't be used on that computer. Pick a project's own folder.",
   "v2.there.why.taken": "An agent with that name was already started there. Try again.",

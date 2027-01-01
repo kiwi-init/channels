@@ -32,6 +32,7 @@ export function miscCalls(
   | "compressImage"
   | "setBadge"
   | "haptic"
+  | "pageDrawn"
   | "setAppearance"
   | "windowControl"
   | "windowMaximized"
@@ -76,6 +77,7 @@ export function miscCalls(
       if (!Number.isSafeInteger(count) || count < 0) throw new Error("a badge is a count of zero or more");
       host.badge(count);
     },
+    pageDrawn: () => host.pageDrawn(),
     haptic: (kind: string) => {
       if (kind !== "alignment" && kind !== "levelChange" && kind !== "generic") throw new Error("a haptic is alignment, levelChange or generic");
       host.haptic(kind);

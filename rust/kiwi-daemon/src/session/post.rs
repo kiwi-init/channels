@@ -222,8 +222,8 @@ impl Session {
     /// Whether this seat's reader knows room `id` (client send.ts `known`).
     fn knows_room(&self, id: &str) -> bool {
         let c = &self.reader.rooms;
-        c.public_rooms.as_ref().is_some_and(|r| r.contains(id))
-            || c.member_rooms.as_ref().is_some_and(|r| r.contains_key(id))
+        c.public_rooms.contains(id)
+            || c.member_rooms.contains_key(id)
             || c.room_now.get(id).is_some_and(|r| r.meta.is_some())
     }
 
@@ -231,8 +231,7 @@ impl Session {
     fn inside(&self, id: &str) -> Option<Vec<String>> {
         let c = &self.reader.rooms;
         c.member_rooms
-            .as_ref()
-            .and_then(|r| r.get(id))
+            .get(id)
             .map(|r| r.members.iter().map(|m| m.name.clone()).collect())
             .or_else(|| {
                 c.room_now

@@ -26,7 +26,7 @@ export type EnrollDone = { person: { name: string }; channels: { label: string; 
 
 const enrollBridge = () => {
   const b = bridge()
-  if (!b?.enrollBegin) throw new Error(t("live.account.enroll.desktop"))
+  if (!b) throw new Error(t("live.account.enroll.desktop"))
   return b
 }
 
@@ -113,9 +113,8 @@ export async function launchedFrom(ids: readonly string[]): Promise<LaunchedAgen
 
 export async function forgetDevice(ids: readonly string[], keep: readonly KeptAgent[] = []): Promise<void> {
   const b = bridge()
-  if (!b?.forgetDevice) throw new Error(t("live.account.forget.needs.update"))
+  if (!b) throw new Error(t("live.computer.desktop.only"))
   if (keep.length) {
-    if (!b.keepAgents) throw new Error(t("live.account.keep.needs.update"))
     const { keepAgents } = await import("@kiwi/app/device-lists.ts")
     const proofs: { code: string; got: KeepView }[] = []
     for (const code of new Set(keep.map((k) => k.code))) {
@@ -135,7 +134,7 @@ export async function forgetDevice(ids: readonly string[], keep: readonly KeptAg
 
 export async function renewDevice(...ids: string[]): Promise<void> {
   const b = bridge()
-  if (!b?.renewDevice) throw new Error(t("live.account.renew.needs.update"))
+  if (!b) throw new Error(t("live.computer.desktop.only"))
   for (const id of ids) await b.renewDevice(id)
   await devices.load()
   postDevicesNow()
@@ -143,14 +142,14 @@ export async function renewDevice(...ids: string[]): Promise<void> {
 
 export async function startOver(): Promise<void> {
   const b = bridge()
-  if (!b?.startOver) throw new Error(t("live.account.start.needs.update"))
+  if (!b) throw new Error(t("live.computer.desktop.only"))
   await b.startOver()
   postDevicesNow()
 }
 
 export async function cancelStartOver(id: string): Promise<void> {
   const b = bridge()
-  if (!b?.cancelStartOver) throw new Error(t("live.account.start.needs.update"))
+  if (!b) throw new Error(t("live.computer.desktop.only"))
   await b.cancelStartOver(id)
   postDevicesNow()
   announce(t("live.account.start.cancelled"))
@@ -158,7 +157,7 @@ export async function cancelStartOver(id: string): Promise<void> {
 
 const enrolling = () => {
   const b = bridge()
-  if (!b?.enrollPoll) throw new Error(t("live.account.approve.needs.update"))
+  if (!b) throw new Error(t("live.computer.desktop.only"))
   return b
 }
 
@@ -192,8 +191,7 @@ async function stopGithub(): Promise<Turn> {
   latest = mine
   githubCode.set(null)
   githubBusy.set(null)
-  const b = bridge()
-  if (b && typeof b.githubCancel === "function") await b.githubCancel()
+  await bridge()?.githubCancel()
   if (latest === mine) githubCode.set(null)
   return mine
 }
@@ -250,8 +248,7 @@ export async function unlinkGithub(): Promise<void> {
 
 export async function dismissMoved(): Promise<void> {
   moved.set(null)
-  const b = bridge()
-  if (b && typeof b.dismissMovedApp === "function") await b.dismissMovedApp()
+  await bridge()?.dismissMovedApp()
 }
 
 export async function setRelay(url: string): Promise<void> {

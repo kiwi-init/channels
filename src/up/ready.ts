@@ -27,7 +27,7 @@ export function forgetLaunch(key: string): void {
   rmSync(fileOf(key), { force: true });
 }
 
-export type Report = { result: "restored" | "running" | "failed" | "waiting"; why: string; vars?: string[]; place?: string };
+export type Report = { result: "restored" | "running" | "failed" | "waiting"; why: string; place?: string };
 
 const PLACE = /^[^\t\n]{1,300}$/;
 
@@ -49,9 +49,8 @@ export function readReport(id: string): Report | null {
   try {
     const r: unknown = JSON.parse(readFileSync(reportOf(id), "utf8"));
     if (typeof r !== "object" || r === null || !("result" in r) || !("why" in r) || typeof r.why !== "string") return null;
-    const vars = "vars" in r && Array.isArray(r.vars) && r.vars.every((v: unknown) => typeof v === "string") ? { vars: r.vars as string[] } : {};
     const place = "place" in r && typeof r.place === "string" && PLACE.test(r.place) ? { place: r.place } : {};
-    return r.result === "restored" || r.result === "running" || r.result === "failed" || r.result === "waiting" ? { result: r.result, why: r.why, ...vars, ...place } : null;
+    return r.result === "restored" || r.result === "running" || r.result === "failed" || r.result === "waiting" ? { result: r.result, why: r.why, ...place } : null;
   } catch {
     // The seat's own kiwi up hasn't reported yet.
     return null;

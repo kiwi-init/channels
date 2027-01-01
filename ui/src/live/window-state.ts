@@ -18,7 +18,7 @@ function start(): void {
   if (started) return
   started = true
   const b = bridge()
-  if (typeof b?.windowMaximized !== "function" || typeof b.onMaximized !== "function") return
+  if (!b) return
   b.onMaximized(set)
   void b.windowMaximized().then(set, () => set(false))
 }

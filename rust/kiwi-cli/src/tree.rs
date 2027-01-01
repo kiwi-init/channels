@@ -1256,9 +1256,6 @@ pub enum ChannelCmd {
         /// With --seat: write how it went to this report id
         #[arg(long, value_name = "ID")]
         report: Option<String>,
-        /// The reports of seats started earlier: ID[,ID]... (with --json)
-        #[arg(long, value_name = "IDS")]
-        reports: Option<String>,
         /// Seconds a started seat has to take its seat (1-3600)
         #[arg(long, value_name = "SECONDS")]
         bind_timeout: Option<String>,

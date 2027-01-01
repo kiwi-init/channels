@@ -36,23 +36,6 @@ test("the page names the one computer to forget, and keeps one that arrives whil
   expect(names()).toEqual(["new"]);
 });
 
-test("an older app, which has no such call, still gets the list without it", async () => {
-  delete kiwi["forgetComputer"];
-  kiwi["saveComputers"] = async (list: { machinePk: string }[]) => void asked.push(list.map((c) => c.machinePk));
-  push({ ...loaded, computers: [computer("old"), computer("new")] });
-  await forgetComputer("old");
-  expect(asked).toEqual([["new"]]);
-  expect(names()).toEqual(["new"]);
-});
-
-test("an older app gets the list as this page last knew it, so a computer the page hasn't heard of is missing", async () => {
-  delete kiwi["forgetComputer"];
-  let kept = [computer("old"), computer("late")];
-  kiwi["saveComputers"] = async (list: typeof kept) => void (kept = list);
-  await forgetComputer("old");
-  expect(kept).toEqual([]);
-});
-
 test("this computer is never forgotten, with a new app or an older one", async () => {
   push({ ...loaded, computers: [{ ...computer("here"), own: true }, computer("old")] });
   kiwi["saveComputers"] = async () => void asked.push("saved");

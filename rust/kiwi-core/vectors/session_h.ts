@@ -19,6 +19,7 @@ import { b64url, fromB64url } from "../../../packages/core/src/bytes.ts";
 import { generateIdentity, verify, type Identity } from "../../../packages/core/src/identity.ts";
 import { decodedWhole, type Message } from "../../../packages/core/src/protocol.ts";
 import { fileAttachment, isEvent, rasterAttachment, wellFormed, wellFormedEvent } from "../../../packages/core/src/protocol-checks.ts";
+import { ChannelCore } from "../../../packages/core/src/client/core.ts";
 import { keptSeals, openBaseRooms, openLetter, settleSeal, type RoomCache } from "../../../packages/core/src/private-room.ts";
 import type { RoomMeta, RoomSeal } from "../../../packages/core/src/room-rules.ts";
 import { fold, rosterOf, type FoldBase, type Roster } from "../../../packages/core/src/state.ts";
@@ -503,14 +504,13 @@ const viewers: [string, string | undefined][] = [
   ["none", undefined],
 ];
 
-const cacheFor = (channel: string, xsk: string | undefined, lists: boolean): RoomCache => ({
+const cacheFor = (channel: string, xsk: string | undefined): RoomCache => ({
   roomId: channel,
   identity: xsk ? { xsk } : {},
   roomKeys: new Map(),
   roomNow: new Map(),
   roomSeals: new Map(),
   sealSteps: new Map(),
-  ...(lists ? { memberRooms: new Map(), publicRooms: new Set<string>() } : {}),
 });
 const snapshot = (c: RoomCache) =>
   plain({
@@ -518,8 +518,6 @@ const snapshot = (c: RoomCache) =>
     roomNow: c.roomNow,
     roomSeals: c.roomSeals,
     sealSteps: c.sealSteps,
-    ...(c.memberRooms ? { memberRooms: c.memberRooms } : {}),
-    ...(c.publicRooms ? { publicRooms: c.publicRooms } : {}),
   });
 
 const rooms: unknown[] = [];
@@ -528,7 +526,7 @@ for (const { s, order } of scenarios) {
   const settleOrder = order ? order.map((i) => seals[i]!) : s.messages;
   const runs: unknown[] = [];
   for (const [who, xsk] of viewers) {
-    const c = cacheFor(s.channel, xsk, who === "own");
+    const c = cacheFor(s.channel, xsk);
     const out: unknown[] = [];
     for (const m of settleOrder) out.push(plain(await settleSeal(c, m as unknown as Message)));
     const letters: unknown[] = [];
@@ -539,11 +537,11 @@ for (const { s, order } of scenarios) {
       const wrong = [...c.roomKeys.values()].find((k) => k !== key) ?? newChannelKey();
       letters.push({ letter: ev, key: undef(key), opened: key ? undef(await openLetter(s.channel, ev, key)) : null, wrong, openedWrong: await openLetter(s.channel, ev, wrong), openedOtherN: key ? await openLetter(s.channel, { ...ev, n: ev.n + 1 }, key) : null });
     }
-    runs.push({ who, xsk: undef(xsk), lists: who === "own", out, cache: snapshot(c), letters });
+    runs.push({ who, xsk: undef(xsk), out, cache: snapshot(c), letters });
   }
 
   // A base, folded from what the owner settled, opened afresh by each viewer.
-  const ownCache = cacheFor(s.channel, own.xsk, false);
+  const ownCache = cacheFor(s.channel, own.xsk);
   const settled: Message[] = [];
   for (const m of s.messages) settled.push(await settleSeal(ownCache, m as unknown as Message));
   let base: FoldBase | undefined;
@@ -558,16 +556,50 @@ for (const { s, order } of scenarios) {
     ] as const) {
       for (const [who, xsk] of viewers) {
         for (const live of [0, 2]) {
-          const c = cacheFor(s.channel, xsk, live === 0);
+          const c = cacheFor(s.channel, xsk);
           for (const m of s.messages.filter((x) => (x.ev as { op: string }).op === "room.seal").slice(-live || s.messages.length)) if (live) await settleSeal(c, m as unknown as Message);
           const opened = plain(await openBaseRooms(c, structuredClone(b)));
-          bases.push({ label, who, xsk: undef(xsk), lists: live === 0, live: live ? s.messages.filter((x) => (x.ev as { op: string }).op === "room.seal").slice(-live) : [], base: b, opened: { secret: opened.secret, rooms: opened.rooms }, cache: snapshot(c) });
+          bases.push({ label, who, xsk: undef(xsk), live: live ? s.messages.filter((x) => (x.ev as { op: string }).op === "room.seal").slice(-live) : [], base: b, opened: { secret: opened.secret, rooms: opened.rooms }, cache: snapshot(c) });
         }
       }
     }
   }
   rooms.push({ scenario: s.name, channel: s.channel, messages: s.messages, order: order ?? null, runs, bases });
 }
+
+const seatOf = (name: string) => ({ name, pk: `pk-${name}` });
+const listed = (seq: number, op: "room.create" | "room.members", names: string[], kind: { dm?: true; self?: true } = {}) => ({ message: { v: 1, id: `m${seq}`, seq, from: "own", kind: "event", ts: 1, body: "", sigOk: true, ev: { op, id: "r1", name: "", members: names.map(seatOf), ...kind } } });
+const leftBy = (seq: number, from: string) => ({ message: { v: 1, id: `m${seq}`, seq, from, kind: "event", ts: 1, body: "", sigOk: true, ev: { op: "room.leave", id: "r1" } } });
+const savedAt = (n: number, names: string[] | null) => ({ base: { n, rooms: [{ id: "r1", name: "", createdBy: "own", at: 1, ...(names ? { members: names.map(seatOf) } : {}) }] } });
+type Learned = ReturnType<typeof listed> | ReturnType<typeof leftBy> | ReturnType<typeof savedAt>;
+const learnings: [string, Learned[]][] = [
+  ["taken out, then the older list", [listed(9, "room.members", ["own", "bo"]), listed(3, "room.create", ["own", "bo", "cy"])]],
+  ["taken in, then the older list", [listed(9, "room.members", ["own", "bo", "cy"]), listed(5, "room.members", ["own", "bo"])]],
+  ["in again, then the old leaving", [listed(9, "room.members", ["own", "bo"]), leftBy(5, "own"), listed(3, "room.create", ["own"])]],
+  ["left, then the older list", [listed(5, "room.members", ["own", "bo"]), leftBy(9, "own"), listed(3, "room.create", ["own"])]],
+  ["the leaving before any list", [leftBy(9, "own"), listed(3, "room.create", ["own"]), listed(12, "room.members", ["own", "bo"])]],
+  ["without us, then with us again, then the older one", [listed(9, "room.members", ["own", "bo"]), listed(6, "room.members", ["bo"])]],
+  ["someone else left, in order and back", [listed(3, "room.create", ["own", "bo", "cy"]), leftBy(5, "bo"), listed(7, "room.members", ["own", "bo", "cy"])]],
+  ["someone else left, the older list last", [leftBy(5, "bo"), listed(3, "room.create", ["own", "bo", "cy"])]],
+  ["made again under the same id, then the first one", [listed(9, "room.create", ["own", "cy"]), listed(3, "room.create", ["own", "bo"], { dm: true })]],
+  ["nobody leaves a direct message", [listed(3, "room.create", ["own", "bo"], { dm: true }), leftBy(5, "own"), leftBy(6, "bo")]],
+  ["a kind stays through a change", [listed(3, "room.create", ["own"], { self: true }), listed(5, "room.members", ["own", "bo"])]],
+  ["an older saved state", [listed(9, "room.members", ["own", "bo"]), savedAt(7, ["own", "cy"])]],
+  ["a newer saved state", [listed(5, "room.members", ["own", "bo"]), savedAt(7, ["own", "cy"]), listed(6, "room.members", ["own"]), listed(8, "room.members", ["own", "di"])]],
+  ["left after the saved state", [savedAt(7, ["own", "bo", "cy"]), leftBy(8, "bo"), leftBy(6, "cy"), leftBy(9, "own")]],
+  ["a room for everyone", [savedAt(7, null)]],
+];
+const lists = learnings.map(([label, steps]) => {
+  const core = new ChannelCore({ roomId: "ROOM" } as never, "", { name: "own" } as never);
+  return {
+    label,
+    steps: steps.map((step) => {
+      if ("base" in step) core.learnBase(step.base as never);
+      else core.learnRoom(step.message as never);
+      return { ...step, memberRooms: plain(core.memberRooms), publicRooms: [...core.publicRooms] };
+    }),
+  };
+});
 
 const kept = [
   [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 3],
@@ -576,7 +608,7 @@ const kept = [
   [1, 2, 1, 2, 1, 2],
 ].map((ns) => ({ ns, kept: keptSeals(ns.map((n, i) => ({ n, i })), (x) => x.n).map((x) => x.i) }));
 
-const out = { wire, attachments, whole, rosters, session, rooms, kept, verified };
+const out = { wire, attachments, whole, rosters, session, rooms, lists, kept, verified };
 const text = json(out);
 await Bun.write(new URL("session_h.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(text), { level: 9 }));
 const roomRuns = rooms.reduce((n: number, r) => n + (r as { runs: unknown[] }).runs.length + (r as { bases: unknown[] }).bases.length, 0);
