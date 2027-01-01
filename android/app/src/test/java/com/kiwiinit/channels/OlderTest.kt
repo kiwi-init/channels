@@ -97,6 +97,7 @@ class OlderTest {
         var was = tops()
         var loaded = 361
         val steps = mutableListOf<String>()
+        val wrong = mutableListOf<String>()
         for (round in 1..4) {
             swipe()
             for (i in 1..14) {
@@ -107,17 +108,17 @@ class OlderTest {
                     model.holds(loaded)
                     steps += "frame ${frame + 1}: 100 lines above"
                 }
-                val moved = now.filterKeys { it in was }.map { (seq, y) -> y - was.getValue(seq) }
-                if (moved.isNotEmpty()) {
-                    steps += "frame ${frame + 1}: ${moved.first()} (${now.keys.min()}-${now.keys.max()})"
-                    assertTrue("all lines move together: $steps $moved", moved.all { kotlin.math.abs(it - moved.first()) < 2f })
-                    assertTrue("nothing moves back: $steps", moved.first() > -2f)
-                }
+                val moved = now.filterKeys { it in was }.mapValues { (seq, y) -> y - was.getValue(seq) }.toSortedMap()
+                steps += "frame ${frame + 1}: $moved at $now"
+                val by = moved.values
+                if (by.isNotEmpty() && by.max() - by.min() >= 2f) wrong += "frame ${frame + 1}: lines move apart"
+                if (by.isNotEmpty() && by.min() <= -2f) wrong += "frame ${frame + 1}: lines move back"
                 was = now
                 shoot()
             }
         }
-        File("build/screens/older/steps.txt").writeText(steps.joinToString("\n"))
+        File("build/screens/older/steps.txt").writeText((wrong + steps).joinToString("\n"))
+        assertEquals(emptyList<String>(), wrong)
         assertTrue("older lines were reached: ${was.keys} $steps", was.keys.any { it < 361 })
         compose.mainClock.autoAdvance = true
     }
