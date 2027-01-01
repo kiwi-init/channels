@@ -41,12 +41,14 @@ export const headToWire = (h: AskHead): WireHead => ({ ...h, words: h.words ?? "
 
 export const headFromWire = ({ lost, ...h }: WireHead): AskHead => (lost ? omit(h, "at", ...(h.words === "" ? (["words"] as const) : [])) : h);
 
-export const packAsks = (heads: readonly AskHead[]): Authors => packAuthors(new Map(heads.map((h) => [h.id, `${h.pk ?? ""} ${h.room ?? ""} ${h.by}`])));
+const ON_ISSUE = "#";
+
+export const packAsks = (heads: readonly AskHead[]): Authors => packAuthors(new Map(heads.map((h) => [h.id, `${h.onIssue ? ON_ISSUE : (h.pk ?? "")} ${h.room ?? ""} ${h.by}`])));
 
 export function unpackAsks(packed: unknown): AskHead[] {
   return (unpackAuthors(packed) ?? []).flatMap(([id, said]): AskHead[] => {
     const [, pk, room, by] = /^(\S*) (\S*) (.+)$/.exec(said) ?? [];
-    return by === undefined ? [] : [{ id, by, ...(pk ? { pk } : {}), ...(room ? { room } : {}) }];
+    return by === undefined ? [] : [{ id, by, ...(pk === ON_ISSUE ? { onIssue: true as const } : pk ? { pk } : {}), ...(room ? { room } : {}) }];
   });
 }
 
@@ -85,10 +87,16 @@ export function fileTask(look: Filing, task: Task, re: number | undefined, byPer
   return task.id;
 }
 
-const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({ id: task.id, by: task.createdBy, words: cutText(task.title, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
+const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({
+  id: task.id,
+  by: task.createdBy,
+  ...(task.issue ? { onIssue: true as const } : {}),
+  words: cutText(task.title, ASK_WORDS_MAX),
+  at,
+  room: GENERAL_ROOM,
+});
 
-export const goneHeads = (heads: readonly AskHead[], tasks: ReadonlyMap<number, Task>, isAgent: (name: string) => boolean): Set<number> =>
-  new Set(heads.filter((h) => isAgent(h.by) && (h.pk !== undefined || tasks.get(h.id)?.issue === undefined)).map((h) => h.id));
+export const goneHeads = (heads: readonly AskHead[], isAgent: (name: string) => boolean): Set<number> => new Set(heads.filter((h) => !h.onIssue && isAgent(h.by)).map((h) => h.id));
 
 export function fileUnfiled(tasks: ReadonlyMap<number, Task>, byPerson: (task: Task) => boolean): AskHead[] {
   return [...tasks.values()].flatMap((task): AskHead[] => {

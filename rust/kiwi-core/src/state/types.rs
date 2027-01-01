@@ -871,6 +871,8 @@ pub struct AskHead {
     pub by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pk: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_issue: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

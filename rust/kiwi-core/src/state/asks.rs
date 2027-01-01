@@ -30,6 +30,7 @@ pub fn ask_head_of(
         id: seq,
         by: from.to_owned(),
         pk: Some(pk.to_owned()),
+        on_issue: false,
         words: Some(js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned()),
         at: Some(at),
         room: room.cloned(),
@@ -38,9 +39,14 @@ pub fn ask_head_of(
     }
 }
 
+const ON_ISSUE: &str = "#";
+
 pub fn pack_asks<'a>(heads: impl Iterator<Item = &'a AskHead>) -> Authors {
     let said = |h: &AskHead| {
-        let pk = h.pk.as_deref().unwrap_or_default();
+        let pk = match h.on_issue {
+            true => ON_ISSUE,
+            false => h.pk.as_deref().unwrap_or_default(),
+        };
         let room = h.room.as_deref().unwrap_or_default();
         format!("{pk} {room} {}", h.by)
     };
@@ -55,7 +61,8 @@ pub fn unpack_asks(packed: &Value) -> Vec<AskHead> {
         Some(AskHead {
             id,
             by,
-            pk: given(pk),
+            pk: given(pk).filter(|pk| pk != ON_ISSUE),
+            on_issue: pk == ON_ISSUE,
             words: None,
             at: None,
             room: given(room),
@@ -221,6 +228,7 @@ fn head_of_task(task: &Task, at: i64) -> AskHead {
         id: task.id,
         by: task.created_by.clone(),
         pk: None,
+        on_issue: task.issue.is_some(),
         words: Some(js::slice_to(&task.title, ASK_WORDS_MAX).to_owned()),
         at: Some(at),
         room: Some(GENERAL_ROOM.to_owned()),
@@ -229,17 +237,9 @@ fn head_of_task(task: &Task, at: i64) -> AskHead {
     }
 }
 
-pub fn gone_heads(
-    heads: &[AskHead],
-    tasks: &OMap<i64, Task>,
-    is_agent: impl Fn(&str) -> bool,
-) -> HashSet<i64> {
-    let on_issue = |id: &i64| tasks.get(id).is_some_and(|t| t.issue.is_some());
-    heads
-        .iter()
-        .filter(|h| is_agent(&h.by) && (h.pk.is_some() || !on_issue(&h.id)))
-        .map(|h| h.id)
-        .collect()
+pub fn gone_heads(heads: &[AskHead], is_agent: impl Fn(&str) -> bool) -> HashSet<i64> {
+    let gone = heads.iter().filter(|h| !h.on_issue && is_agent(&h.by));
+    gone.map(|h| h.id).collect()
 }
 
 pub fn file_unfiled(

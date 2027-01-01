@@ -238,6 +238,7 @@ export interface AskHead {
   id: number;
   by: string;
   pk?: string;
+  onIssue?: true;
   words?: string;
   at?: number;
   room?: string;

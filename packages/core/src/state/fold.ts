@@ -514,7 +514,7 @@ export function cursor(
     return member && isPerson(member);
   };
   const heads = [...unpackAsks(from?.olderAsks), ...(from?.askHeads ?? [])];
-  const goneAsks = goneHeads(heads, tasks, (by) => asPerson(by) === false);
+  const goneAsks = goneHeads(heads, (by) => asPerson(by) === false);
   for (const t of tasks.values()) if (t.ask !== undefined && goneAsks.has(t.ask)) delete t.ask;
   const unfiled = fileUnfiled(tasks, (t) => asPerson(t.createdBy) === true);
   const askHeads = shown<number, AskHead>(

@@ -74,7 +74,7 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, 
       return [id, title, (ask !== undefined && s.askHeads.get(ask)?.words) || null];
     });
   const written = (s: ChannelState) => texts && [s.charter?.text ?? null, s.hold?.note ?? null, s.rooms.get("room0001")?.name ?? null];
-  const who = (s: ChannelState) => [...s.askHeads.values()].map(({ id, by, pk, room, goal }) => ({ id, by, pk, room, goal })).sort((a, b) => a.id - b.id);
+  const who = (s: ChannelState) => [...s.askHeads.values()].map(({ id, by, pk, onIssue, room, goal }) => ({ id, by, pk, onIssue, room, goal })).sort((a, b) => a.id - b.id);
 
   test("with the whole history, as recorded", () => {
     expect(landed(whole)).toEqual(lands);
@@ -89,7 +89,8 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, 
     const first = on(messages, null, firstSaved).base;
     if (kept) expect(first.specs!.map((sp) => [sp.ask, sp.text])).toEqual(kept);
     for (const { seq } of messages.filter((m) => m.seq >= firstSaved)) {
-      const { state } = on(messages, on(messages, first, seq).base);
+      const again = on(messages, on(messages, first, seq).base, seq).base;
+      const { state } = on(messages, again);
       expect(landed(state, seq)).toEqual(lands.filter((l) => l.seq > seq));
       const asKept = [...whole.specs].map(([ask, sp]) => [ask, state.specs.get(ask)?.titleOnly ? withTitleOnly(sp as Spec) : sp]);
       expect([...state.specs]).toEqual(asKept as [number, Spec][]);

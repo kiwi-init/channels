@@ -288,6 +288,24 @@ const cases: Case[] = [
     lands: [{ seq: 5, ask: 2, goal: `${"g".repeat(78)}…` }],
     texts: ["a".repeat(1999), "h".repeat(499), `${"r".repeat(38)}…`],
   },
+  {
+    name: "a request an agent filed from an issue, whose task is deleted",
+    firstSaved: 11_500,
+    messages: [
+      say(1, "ana"),
+      ev(2, "dev", { ...task("from an issue"), issue: { repo: "o/r", number: 1 } }),
+      ev(3, "dev", { op: "task.update", task: 2, title: "another title" }),
+      ev(4, "jow", { op: "task.delete", task: 2 }),
+      say(6000, "dev"),
+      ev(11_400, "dev", { ...task("from another issue"), issue: { repo: "o/r", number: 2 } }),
+      ev(11_401, "jow", { op: "task.delete", task: 11_400 }),
+      say(11_500, "dev"),
+      ev(12_001, "lead", { op: "spec.set", ask: 2, text: "# One" }),
+      ev(12_002, "lead", { op: "spec.set", ask: 11_400, text: "# Two" }),
+      ev(12_003, "lead", task("under it"), { re: [2] }),
+    ],
+    lands: [{ seq: 12_001 }, { seq: 12_002 }, { seq: 12_003, ask: 2 }],
+  },
 ];
 
 const hut = { room: "hutroom1" };

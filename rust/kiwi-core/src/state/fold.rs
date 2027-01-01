@@ -1280,9 +1280,7 @@ impl Cursor {
             let mut heads = f.older_asks.as_ref().map(unpack_asks).unwrap_or_default();
             heads.extend(f.ask_heads.iter().flatten().cloned());
             let members = &c.members;
-            let gone_asks = gone_heads(&heads, &c.tasks, |by| {
-                members.get(by).is_some_and(|m| !is_person(m))
-            });
+            let gone_asks = gone_heads(&heads, |by| members.get(by).is_some_and(|m| !is_person(m)));
             heads.retain(|h| !gone_asks.contains(&h.id));
             for task in c.tasks.values_mut() {
                 task.ask = task.ask.filter(|ask| !gone_asks.contains(ask));

@@ -192,6 +192,7 @@ fn from_a_saved_state_and_from_one_saved_from_it_at_every_cut() {
             .filter(|s| *s >= case.first_saved)
         {
             let (_, second) = saved.on(&case.messages, Some(&first), cut);
+            let (_, second) = saved.on(&case.messages, Some(&second), cut);
             let (state, _) = saved.on(&case.messages, Some(&second), i64::MAX);
             let later: Vec<Value> = case
                 .lands
