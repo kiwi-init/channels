@@ -206,7 +206,7 @@ function drop(code: string): void {
 
 function shown(ring: Keyring, view: RoomView): void {
   if (view.connection === "live") live.add(view.code);
-  else if (warmed.has(view.code) && !live.has(view.code) && view.messages.length === 0) return;
+  else if (warmed.has(view.code) && !live.has(view.code) && view.messages.length === 0) return rooms.get(view.code)?.tellAgain();
   post({ type: "room", room: view });
   const room = rooms.get(view.code);
   if (room && !view.gone) keeping.shown(view.code, room.changes(), view.connection === "live");

@@ -25,10 +25,16 @@ final class DeletedTests: XCTestCase {
         let (model, room) = try start()
         let first = line(901, "the secret")
         let gone = line(901, "", deleted: true)
-        XCTAssertEqual(room.now(first).text, "the secret")
+        let reply = Replying(room.code, to: first)
+        let elsewhere = Replying("another", to: first)
+        for held in [reply, elsewhere] { model.replies.add(held) }
+        hears(model, [line(901, "the word", edited: true)])
+        XCTAssertEqual(reply.to?.text, "the word")
+        hears(model, [])
+        XCTAssertEqual(reply.to?.text, "the word", "the engine no longer names an edit that is long past")
         hears(model, [gone])
-        XCTAssertEqual(model.rooms[room.code]?.now(first).text, spoken("Message deleted"))
-        XCTAssertEqual(model.shown(Spot(code: room.code, place: place))?.now(first).text, spoken("Message deleted"))
+        XCTAssertEqual(reply.to?.text, spoken("Message deleted"))
+        XCTAssertEqual(elsewhere.to?.text, "the secret", "another channel counts its own messages")
         XCTAssertEqual(ChannelRows.words(gone), spoken("Message deleted"))
     }
 
@@ -39,6 +45,18 @@ final class DeletedTests: XCTestCase {
         XCTAssertEqual(LiveAgents.line(room), "the secret")
         room.messages[1] = line(902, "", from: lead, deleted: true)
         XCTAssertEqual(LiveAgents.line(room), "All green")
+
+        let shown = AgentsActivity.ContentState(
+            agents: [AgentsActivity.Agent(name: "Lead", face: "lead", color: nil, task: nil, since: nil)], needs: 1, line: "the secret")
+        let attributes = AgentsActivity(channel: "room", title: "channels")
+        let next = LiveAgents.ending(attributes, shown, line: LiveAgents.line(room))
+        XCTAssertEqual(next.line, "All green", "also in the seconds before the activity ends")
+        XCTAssertEqual(next.agents, shown.agents)
+        XCTAssertEqual(next.needs, 1)
+        let pushed = AgentsActivity.ContentState(agents: [], sealed: [["sealed words"]], needs: 1)
+        let after = LiveAgents.ending(attributes, pushed, line: "All green")
+        XCTAssertNil(after.sealed, "what came by push may still say the old line")
+        XCTAssertEqual(after.line, "All green")
     }
 
     func testTheConversationShowsADeletedAndAnEditedMessage() async throws {

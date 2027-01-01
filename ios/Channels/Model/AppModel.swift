@@ -99,6 +99,7 @@ final class AppModel {
     @ObservationIgnored private var shut = false
     @ObservationIgnored private var keeping: Data?
     @ObservationIgnored private let pictures = NSCache<NSString, UIImage>()
+    @ObservationIgnored let replies = NSHashTable<Replying>.weakObjects()
     @ObservationIgnored private var wroteMarks: [String: [String: Int]] = [:]
     @ObservationIgnored private var pulledMarks: Set<String> = []
     @ObservationIgnored var keptUnread: Set<String> = []
@@ -307,8 +308,9 @@ final class AppModel {
                 }
             }
             let wentLive = room.connection == .live && rooms[room.code]?.connection != .live
-            if let changed = room.changed, !changed.isEmpty, changed != rooms[room.code]?.changed {
+            if let changed = room.changed, !changed.isEmpty {
                 for (id, feed) in feeds where id.hasPrefix("\(room.code)|") { feeds[id] = feed.with(changed) }
+                for reply in replies.allObjects where reply.code == room.code { reply.hears(changed) }
                 if changed.contains(where: \.deleted) { pictures.removeAllObjects() }
             }
             feeds["\(room.code)|\(room.place)"] = Feed(messages: room.messages, whole: room.whole)

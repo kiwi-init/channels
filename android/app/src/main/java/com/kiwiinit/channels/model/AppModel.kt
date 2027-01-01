@@ -137,6 +137,14 @@ data class Pending(
     val given: Draft get() = Draft(body, attached)
 }
 
+class Replying(val code: String) {
+    var to by mutableStateOf<MessageView?>(null)
+
+    fun hears(changed: List<ChangeView>) {
+        to = to?.let { held -> held.with(changed.firstOrNull { it.seq == held.seq }) }
+    }
+}
+
 data class Feed(val messages: List<MessageView>, val whole: Boolean) {
     fun with(changed: List<ChangeView>): Feed {
         val now = changed.associateBy { it.seq }
@@ -205,6 +213,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
+    val replies = mutableSetOf<Replying>()
     val pending = mutableStateMapOf<String, List<Pending>>()
     val sentAs = mutableStateMapOf<String, Map<Int, String>>()
     val visited = mutableStateListOf<Spot>()
@@ -355,8 +364,9 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                     val reviewed = before.reviews.map { it.task }.toSet()
                     if (room.asks.any { it.seq !in known } || room.reviews.any { it.task !in reviewed }) buzz.tryEmit(Buzz.Warn)
                 }
-                if (room.changed.isNotEmpty() && room.changed != before?.changed) {
+                if (room.changed.isNotEmpty()) {
                     for (id in feeds.keys.filter { it.startsWith("${room.code}|") }) feeds[id] = feeds.getValue(id).with(room.changed)
+                    for (reply in replies) if (reply.code == room.code) reply.hears(room.changed)
                     if (room.changed.any { it.deleted }) {
                         pictures.evictAll()
                         File(app.cacheDir, "shared").deleteRecursively()

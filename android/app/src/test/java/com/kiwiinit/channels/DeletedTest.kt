@@ -113,9 +113,15 @@ class DeletedTest {
         compose.waitForIdle()
         compose.onNodeWithText("Reply").performClick()
         compose.waitForIdle()
-        model.hears(model.feeds.getValue(design.id).messages.last().gone())
+        val replied = model.feeds.getValue(design.id).messages.last()
+        model.hears(replied.now("Keep the lead first."))
+        model.feeds[design.id] = Feed(emptyList(), whole = true)
+        model.hears()
         compose.waitForIdle()
-        compose.onNodeWithText("Love it. Keep the lead first, I talk to it the most.").assertDoesNotExist()
+        compose.onNodeWithText("Keep the lead first.").assertExists()
+        model.hears(replied.gone())
+        compose.waitForIdle()
+        compose.onNodeWithText("Keep the lead first.").assertDoesNotExist()
         compose.onNodeWithText("Reply to Jow").assertExists()
     }
 

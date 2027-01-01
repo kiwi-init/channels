@@ -111,6 +111,7 @@ function phone(head: number, offline = false) {
     },
     unlocks: (l: Logged) => locked.delete(l.message.seq),
     view: () => views.at(-1)!,
+    changed: () => views.flatMap((v) => v.changed),
     state: () => states.at(-1)!,
   };
 }
@@ -158,7 +159,7 @@ describe("a phone shows a message as it stands: deleted words are gone, edited o
       { seq: 2, from: "ana", words: "the word", deleted: false },
     ]);
     expect([v.last, v.latest, v.places[0]?.last].map((m) => [m?.seq, m?.deleted, m?.plain])).toEqual(Array(3).fill([5, true, ""]));
-    expect(v.changed.map((m) => [m.seq, m.shown])).toEqual([
+    expect(p.changed().map((m) => [m.seq, m.shown])).toEqual([
       [1, ""],
       [2, "the word"],
       [5, ""],
@@ -354,6 +355,24 @@ describe("no way round it: old words stay nowhere (#3991)", () => {
     expect(next.state().deleted).toEqual(edited.state().deleted);
   });
 
+  test("the first words of a named question stay gone when its edit is long past", async () => {
+    const log = await logOf(
+      { from: "ana", body: "the secret" },
+      { from: "ana", kind: "event", body: "named #1", ev: { op: "ask.name", ask: 1, name: "a goal" } },
+      edits("ana", 1, "the word"),
+      ...Array.from({ length: 7_000 }, (_, i): Said => ({ from: "bot", body: `more ${i}` })),
+    );
+    const p = phone(log.length);
+    await p.start();
+    await p.hears(...log.slice(0, 3));
+    expect(await disk(p.room)).not.toContain("the secret");
+    for (let at = 3; at < log.length; at += 1_000) await p.hears(...log.slice(at, at + 1_000));
+    p.room.stop();
+    expect(p.state().edits.has(1)).toBe(false);
+    expect(p.state().askHeads.get(1)).toMatchObject({ goal: "a goal", words: "the word" });
+    expect(await disk(p.room)).not.toContain("the secret");
+  }, 30_000);
+
   test("a change is kept at once, also while the connection is down", async () => {
     const log = await logOf({ from: "ana", body: "the secret" }, deletes("ana", 1));
     const p = phone(2);
@@ -365,7 +384,8 @@ describe("no way round it: old words stay nowhere (#3991)", () => {
     p.tells({ _tag: "Message", message: log[1]!.message, row: log[1]!.row });
     p.tells({ _tag: "Down", reason: "gone" });
     await wait(90);
-    expect(p.view()).toMatchObject({ connection: "reconnecting", changed: [{ seq: 1, deleted: true, body: "" }] });
+    expect(p.view().connection).toBe("reconnecting");
+    expect(p.changed()).toMatchObject([{ seq: 1, deleted: true, body: "" }]);
     keeping.shown("c", p.room.changes(), false);
     expect(done).toEqual(["forget"]);
     await wait(50);
@@ -382,12 +402,35 @@ describe("no way round it: old words stay nowhere (#3991)", () => {
     await p.hears(...log.slice(0, -2));
     await p.hears(...log.slice(-2));
     expect((p.room as unknown as { messages: Message[] }).messages[0]!.seq).toBeGreaterThan(2);
-    expect(p.view().changed).toEqual([
+    expect(p.changed()).toEqual([
       { seq: 1, deleted: true, body: "", shown: "", plain: "" },
       { seq: 2, deleted: false, body: "the word", shown: "the word", plain: "the word" },
     ]);
     p.room.stop();
   }, 20_000);
+
+  test("each change is told once, and all of them again when a view didn't reach the app", async () => {
+    const log = await logOf({ from: "ana", body: "the typo" }, edits("ana", 1, "the word"), { from: "ana", body: "hello" }, edits("ana", 1, "a better word"), deletes("ana", 3), deletes("ana", 1), {
+      from: "ana",
+      body: "bye",
+    });
+    const p = phone(log.length);
+    await p.start();
+    for (const l of log) await p.hears(l);
+    const told = () => p.changed().map((c) => [c.seq, c.shown]);
+    const once = [
+      [1, "the word"],
+      [1, "a better word"],
+      [3, ""],
+      [1, ""],
+    ];
+    expect(told()).toEqual(once);
+    p.room.tellAgain();
+    p.tells({ _tag: "Down", reason: "gone" });
+    await wait(90);
+    expect(told()).toEqual([...once, [1, ""], [3, ""]]);
+    p.room.stop();
+  });
 
   test("an app hears of them again from an engine that started anew with the kept history", async () => {
     const more = Array.from({ length: 450 }, (_, i): Said => ({ from: "bot", body: `more ${i}` }));
@@ -402,10 +445,36 @@ describe("no way round it: old words stay nowhere (#3991)", () => {
     await next.hears(...log.slice(-2));
     next.room.stop();
     expect((next.room as unknown as { messages: Message[] }).messages[0]!.seq).toBeGreaterThan(2);
-    expect(next.view().changed.map((c) => [c.seq, c.shown])).toEqual([
+    expect(next.changed().map((c) => [c.seq, c.shown])).toEqual([
       [1, ""],
       [2, "the word"],
     ]);
+  });
+
+  test("a deleted answer to several questions still decides each of them", async () => {
+    const question = (...choices: string[]): Said => ({ from: "bot", kind: "ask", body: "Which?", to: ["me"], choices, esc: true });
+    for (const [body, one, other] of [
+      ["A", ["A. Red", "B. Blue"], ["A", "B"]],
+      ["A: the secret", ["A. Red", "B. Blue"], ["A) One", "B) Two"]],
+      ["B. Blue", ["A. Red", "B. Blue"], ["A) One", "B) Two"]],
+      ["A. the secret", ["A. Red", "B. Blue"], ["keep", "drop"]],
+      ["A: the secret", ["A. Red", "A. Blue"], ["A. Blue", "A. Red"]],
+    ] as const) {
+      const first = await heard(question(...one), question(...other), { from: "me", body, to: ["bot"], re: [1, 2] }, deletes("me", 3));
+      const held = await first.room.held();
+      first.room.stop();
+      const next = phone(4);
+      await next.start(held);
+      next.room.stop();
+      const chosen = (p: { view(): RoomView }) =>
+        p
+          .view()
+          .messages.slice(0, 2)
+          .map((m) => m.chosen?.choice);
+      expect(chosen(first)[0]).toBeDefined();
+      expect(chosen(next)).toEqual(chosen(first));
+      expect(await onDisk(held)).not.toContain("the secret");
+    }
   });
 
   test("a deleted answer chooses nothing, whatever the choices are called", async () => {

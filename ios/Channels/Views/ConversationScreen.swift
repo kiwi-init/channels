@@ -10,7 +10,7 @@ struct ConversationScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(Lock.self) private var lock
     @State private var spot: Spot
-    @State private var replyTo: MessageView?
+    @State private var reply: Replying
     @State private var answering: AskView?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = Follow()
@@ -22,6 +22,12 @@ struct ConversationScreen: View {
 
     init(start: Spot) {
         _spot = State(initialValue: start)
+        _reply = State(initialValue: Replying(start.code))
+    }
+
+    private var replyTo: MessageView? {
+        get { reply.to }
+        nonmutating set { reply.to = newValue }
     }
 
     private var sendingBack: ReviewView? {
@@ -55,7 +61,7 @@ struct ConversationScreen: View {
         Group {
             if let room = model.shown(spot) {
                 Conversation(
-                    room: room, replyTo: $replyTo, position: $position, follow: $follow, typing: $typing, elsewhere: spot.general ? room.elsewhere() : [],
+                    room: room, replyTo: $reply.to, position: $position, follow: $follow, typing: $typing, elsewhere: spot.general ? room.elsewhere() : [],
                     reviews: reviews(room), needs: needs(room), worker: worker(room)
                 ) { ask in
                     answer(ask)
@@ -104,7 +110,7 @@ struct ConversationScreen: View {
                 .bar(.bottom) {
                     if !zoom.zoomed {
                         if talks(room) || answering != nil || sendingBack != nil {
-                            Dock(room: room, spot: spot, replyTo: $replyTo, answering: asked, typing: $typing)
+                            Dock(room: room, spot: spot, replyTo: $reply.to, answering: asked, typing: $typing)
                                 .modifier(ZoomAway(zoom: zoom))
                         } else if let place = room.placeView(spot.place), let shut = place.shut {
                             Text(shut.words(place.title))
@@ -157,6 +163,7 @@ struct ConversationScreen: View {
         .onAppear {
             if model.demo && UserDefaults.standard.bool(forKey: "standOpen") { zoom.set(true, still: true) }
             visible = true
+            model.replies.add(reply)
             seen()
             if model.focusNext == spot {
                 model.focusNext = nil

@@ -31,7 +31,7 @@ import { Showings } from "./decide.ts";
 import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "./late.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
-import { baseWithoutOldWords, changesIn, choicesIn, keptWords, NO_CHANGES, readWords, withoutOldWords } from "./words.ts";
+import { baseWithoutOldWords, changesIn, choicesIn, DELETION, keptWords, NO_CHANGES, readWords, withoutOldWords } from "./words.ts";
 import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
@@ -188,6 +188,7 @@ export class Room {
   private readonly rows = new Map<number, CachedRow>();
   private sealed: { last: number; since: number; base: FoldBase | null; lines: number; changes: string; held: Held } | null = null;
   private view: RoomView | null = null;
+  private readonly toldChanges = new Map<number, number>();
   private title: string;
   private icon: ChannelIcon | null = null;
   private stopLive: (() => void) | null = null;
@@ -327,6 +328,10 @@ export class Room {
 
   changes(): string {
     return this.state ? changesIn(this.state) : NO_CHANGES;
+  }
+
+  tellAgain(): void {
+    this.toldChanges.clear();
   }
 
   shown(): RoomView | null {
@@ -944,7 +949,7 @@ export class Room {
     const roster = foldRoster(admitted);
     const next = trimmed(this.messages, roster, now, this.rooms, this.guard, this.base, KEEP, undefined, this.failed);
     if (next) {
-      this.base = next;
+      this.base = baseWithoutOldWords(next, fold(this.messages, roster, now, this.rooms, this.guard, this.base));
       this.messages = this.messages.filter((m) => m.seq > next.n);
     }
     this.cameFailed([]);
@@ -973,7 +978,9 @@ export class Room {
       place: this.place,
       late: this.lateShown,
       needs: this.hooks.needs?.(state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
+      told: this.toldChanges,
     });
+    for (const { seq, deleted } of this.view.changed) this.toldChanges.set(seq, deleted ? DELETION : (state.edits.get(seq)?.seq ?? DELETION));
     this.hooks.emit(this.view);
     if (!this.lateKnown || this.late === this.lateTold) return state;
     this.lateTold = this.late;

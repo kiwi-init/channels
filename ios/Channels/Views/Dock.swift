@@ -167,7 +167,7 @@ struct Dock: View {
                     self.answering = nil
                 }
             } else if let replyTo {
-                bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), room.now(replyTo).text) { self.replyTo = nil }
+                bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), replyTo.text) { self.replyTo = nil }
             }
             if readByAll {
                 Text("Everyone in the channel can read this").type(.meta).foregroundStyle(Tone.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)

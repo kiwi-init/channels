@@ -18,7 +18,7 @@ import { preview } from "../../ui/src/chat/preview.ts";
 import { reviewsFor } from "@kiwi/channel/task-actions.ts";
 import { shownOf } from "./decide.ts";
 import { hiddenBy, standBoard, standsIn, standView, type StandScope } from "./stand.ts";
-import { asShown } from "./words.ts";
+import { asShown, DELETION } from "./words.ts";
 import type { AskView, ChangeView, Connection, IconView, MemberView, MessageView, NeedView, PlaceView, ReviewView, RoomView, TaskView } from "./wire.ts";
 
 const SHOWN = 300;
@@ -41,6 +41,7 @@ export interface RoomInput {
   place: string;
   late?: ReadonlySet<number>;
   needs?: NeedView[];
+  told?: ReadonlyMap<number, number>;
 }
 
 const iconView = (icon: ChannelIcon | null, title: string): IconView => icon ?? { kind: "robot", robot: ROBOT_FACES[avatarIndex(title.trim().toLowerCase(), ROBOT_FACES.length)]! };
@@ -247,8 +248,8 @@ export function roomView(r: RoomInput): RoomView {
   };
 
   const changed: ChangeView[] = [
-    ...[...state.deleted.keys()].map((seq) => ({ seq, deleted: true, body: "", shown: "", plain: "" })),
-    ...[...state.edits].map(([seq, { body }]) => ({ seq, deleted: false, body, shown: said(body), plain: plain(body) })),
+    ...[...state.deleted.keys()].filter((seq) => r.told?.get(seq) !== DELETION).map((seq) => ({ seq, deleted: true, body: "", shown: "", plain: "" })),
+    ...[...state.edits].filter(([seq, edit]) => r.told?.get(seq) !== edit.seq).map(([seq, { body }]) => ({ seq, deleted: false, body, shown: said(body), plain: plain(body) })),
   ].sort((a, b) => a.seq - b.seq);
   const messages = shown.map((m, i) => messageView(m, i > 0 ? shown[i - 1] : visible[visible.length - shown.length - 1]));
   const sideKey = leadChatKey(state, me);

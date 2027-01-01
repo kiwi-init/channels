@@ -14,6 +14,8 @@ const isChanged = (state: Changes, seq: number): boolean => state.deleted.has(se
 
 export const changesIn = (state: Changes): string => JSON.stringify([[...state.deleted.keys()], [...state.edits].map(([seq, edit]) => [seq, edit.seq])]);
 
+export const DELETION = 0;
+
 export const NO_CHANGES = changesIn({ edits: new Map(), deleted: new Map() });
 
 export function asShown(m: Message, state: Changes): Message {
@@ -35,10 +37,11 @@ export function withoutOldWords(m: Message, state: Changes, choicesOf: (seq: num
     return stands ? null : { ...m, ev: { ...m.ev, body: DELETED } };
   }
   if (!isChanged(state, m.seq)) return null;
-  const choices = (m.re ?? []).map(choicesOf);
-  const picked = (body: string): string | undefined => choices.flatMap((c) => choiceIn(body, c) ?? [])[0];
+  const answered = (m.re ?? []).map(choicesOf).map((choices) => ({ choices, chose: choiceIn(m.body, choices) }));
+  const decidesTheSame = (body: string): boolean => answered.every(({ choices, chose }) => choiceIn(body, choices) === chose);
   const now = state.edits.get(m.seq)?.body ?? "";
-  return { ...asKept(m, state), body: picked(m.body) ?? (picked(now) === undefined ? now : "") };
+  const mark = m.body.trim().charAt(0);
+  return { ...asKept(m, state), body: [now, "", ...answered.flatMap(({ chose }) => chose ?? []), mark].find(decidesTheSame) ?? "" };
 }
 
 export function baseWithoutOldWords(base: FoldBase, state: Changes): FoldBase {

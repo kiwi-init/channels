@@ -291,8 +291,6 @@ data class RoomView(
     val places: List<PlaceView> = emptyList(),
     val changed: List<ChangeView> = emptyList(),
 ) {
-    fun now(message: MessageView): MessageView = message.with(changed.firstOrNull { it.seq == message.seq })
-
     fun placeView(key: String): PlaceView? = places.firstOrNull { it.key == key }
 
     fun other(place: PlaceView): String? = if (place.kind == "dm" && place.withMe) place.with.firstOrNull { it != (root ?: me) } else null

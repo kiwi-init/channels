@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,12 +73,12 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.kiwiinit.channels.engine.AskView
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.MemberView
-import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.PlaceView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.Shut
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.Replying
 import com.kiwiinit.channels.model.PickState
 import com.kiwiinit.channels.model.leaveBox
 import com.kiwiinit.channels.model.Buzz
@@ -108,7 +109,12 @@ fun ConversationScreen(
     var spot by rememberSaveable(stateSaver = Spot.saver) { mutableStateOf(start) }
     var previous by remember { mutableStateOf<Spot?>(null) }
     var toLead by remember { mutableStateOf(true) }
-    var replyTo by remember { mutableStateOf<MessageView?>(null) }
+    val reply = remember { Replying(start.code) }
+    var replyTo by reply::to
+    DisposableEffect(reply) {
+        model.replies += reply
+        onDispose { model.replies -= reply }
+    }
     var answering by remember { mutableStateOf<AskView?>(null) }
     var updates by rememberSaveable { mutableStateOf(false) }
     var composing by remember { mutableStateOf(false) }

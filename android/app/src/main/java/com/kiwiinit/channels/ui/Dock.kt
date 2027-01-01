@@ -311,8 +311,7 @@ fun Dock(
                 clearAnswer()
             }
         } else if (replyTo != null) {
-            val now = room.now(replyTo)
-            Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), if (now.deleted) stringResource(R.string.message_deleted) else now.plain, cancel = clearReply)
+            Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), if (replyTo.deleted) stringResource(R.string.message_deleted) else replyTo.plain, cancel = clearReply)
         }
         if (readByAll) {
             Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink2, modifier = Modifier.padding(horizontal = 8.dp))

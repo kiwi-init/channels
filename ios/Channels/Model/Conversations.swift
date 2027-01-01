@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Observation
 import UIKit
 
 struct Spot: Hashable, Codable, Sendable {
@@ -62,6 +63,23 @@ struct Pending: Identifiable, Equatable {
     var given: Draft { Draft(text: body, attached: attached) }
     var blank: Bool { given.isEmpty }
     var ask: AskView? { answer?.ask }
+}
+
+@MainActor
+@Observable
+final class Replying {
+    @ObservationIgnored let code: String
+    var to: MessageView?
+
+    init(_ code: String, to: MessageView? = nil) {
+        self.code = code
+        self.to = to
+    }
+
+    func hears(_ changed: [ChangeView]) {
+        guard let seq = to?.seq, let change = changed.first(where: { $0.seq == seq }) else { return }
+        to = to?.with(change)
+    }
 }
 
 struct Feed {
@@ -198,10 +216,6 @@ extension RoomView {
 }
 
 extension RoomView {
-    func now(_ message: MessageView) -> MessageView {
-        message.with(changed?.first { $0.seq == message.seq })
-    }
-
     func stillLoading(_ key: String) -> Bool {
         dmWith(key) != nil && placeView(key)?.to == nil
     }
