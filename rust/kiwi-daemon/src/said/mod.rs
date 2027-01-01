@@ -2,6 +2,7 @@ pub mod book;
 pub mod proof;
 mod publish;
 pub(crate) mod scheduled;
+pub(crate) mod terminal;
 #[cfg(all(test, unix))]
 mod tests;
 

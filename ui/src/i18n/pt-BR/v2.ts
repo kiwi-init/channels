@@ -200,7 +200,7 @@ export default {
   "v2.checkpoints.channel": "o canal",
   "v2.sched.title": "Agendamentos",
   "v2.sched.note":
-    "Tarefas que o orquestrador roda sozinho, em qualquer harness, nos horários que você definir. Cada execução chega como um pedido seu, e ele posta o resultado no chat dele. O orquestrador precisa ter sido iniciado pelo Kiwi: um que você iniciou à mão em um terminal ainda não é alcançado.",
+    "Tarefas que o orquestrador roda sozinho, em qualquer harness, nos horários que você definir. Cada execução chega como um pedido seu, e ele posta o resultado no chat dele. Um orquestrador que você iniciou à mão em um terminal é alcançado enquanto a sessão dele está escutando (Claude Code, Pi ou MiMo). Se você fechar essa sessão antes de o trabalho terminar, essa execução se perde.",
   "v2.sched.new": "Nova tarefa agendada",
   "v2.sched.empty": "Nada agendado ainda",
   "v2.sched.empty.sub": "Dê ao orquestrador trabalho recorrente, e ele faz sem precisar pedir.",

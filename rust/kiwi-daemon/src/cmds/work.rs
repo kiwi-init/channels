@@ -2033,7 +2033,7 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, data)
 }
 
-const SCHEDULE_REACH: &str = "This works for an orchestrator that Kiwi started; one started by hand in a terminal isn't reached yet.";
+const SCHEDULE_REACH: &str = "This works for an orchestrator that Kiwi started. One started by hand in a terminal is reached while a session of it listens (Claude Code, Pi or MiMo). It is told each run once: if that session is closed before the work is done, the run is lost.";
 
 const SCHEDULE_USAGE: &str = "usage: kiwi schedule [NAME --when \"weekdays 09:00\" [--tz America/Sao_Paulo] \"what to do\" | NAME --tz ZONE | NAME --pause | NAME --resume | NAME --clear]";
 
@@ -2206,10 +2206,15 @@ pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let Some(asked) = asked else {
         return match &was {
-            Some(w) if prompt.is_empty() => done(
-                schedule_line(w, fact_value(state.facts.0.get(&ran_key)), now),
-                json!({ "name": name }),
-            ),
+            Some(w) if prompt.is_empty() => {
+                let line = schedule_line(w, fact_value(state.facts.0.get(&ran_key)), now);
+                let head = line.lines().next().unwrap_or_default();
+                let all: Vec<String> = w.prompt.lines().map(|l| format!("      {l}")).collect();
+                done(
+                    format!("{head}\n{}", all.join("\n")),
+                    json!({ "name": name }),
+                )
+            }
             Some(_) => Err(fail(SCHEDULE_USAGE)),
             None => exit_with(format!("no scheduled task \"{name}\": {SCHEDULE_USAGE}"), 2),
         };

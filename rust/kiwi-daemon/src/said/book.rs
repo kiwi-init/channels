@@ -41,6 +41,34 @@ pub struct Reply {
     pub copy: Copied,
 }
 
+#[cfg(test)]
+impl Said {
+    pub(crate) fn for_test(n: i64, id: &str, payload: Value) -> Said {
+        Said {
+            n,
+            room: "ROOM".into(),
+            by: String::new(),
+            id: id.into(),
+            channel: "ch".into(),
+            agent: "bee".into(),
+            payload,
+            at: 1,
+            state: "due".into(),
+            why: None,
+            given: None,
+            reply: None,
+            copy: Copied {
+                state: "own".into(),
+                seq: None,
+                why: None,
+                tried_head: None,
+                tried_at: None,
+            },
+            heard: false,
+        }
+    }
+}
+
 pub struct New<'a> {
     pub room: &'a str,
     pub by: &'a str,
@@ -58,6 +86,7 @@ pub struct Scheduled<'a> {
     pub id: &'a str,
     pub claim: &'a str,
     pub words: &'a str,
+    pub due: i64,
 }
 
 pub enum Out {
@@ -224,7 +253,7 @@ impl Store {
             if let Some(kept) = had(db)? {
                 return Ok(kept);
             }
-            let payload = json!({ "id": new.id, "body": new.words, "claim": new.claim });
+            let payload = json!({ "id": new.id, "body": new.words, "claim": new.claim, "due": new.due });
             db.execute(
                 "INSERT INTO said (room, by_pk, id, channel, agent, payload, at, state, copy)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'planned', 'own')",
@@ -244,6 +273,28 @@ impl Store {
 
     pub fn scheduled_counts(&self, n: i64) -> Result<()> {
         self.said_set(n, "planned", "waiting", None)
+    }
+
+    /// Like `scheduled_counts`, for a session Kiwi doesn't run: one of its hooks takes them.
+    pub fn scheduled_waits(&self, n: i64) -> Result<()> {
+        self.said_set(n, "planned", "due", None)
+    }
+
+    pub fn words_due(&self, room: &str, agent: &str) -> Result<Vec<Said>> {
+        self.with(|db| {
+            let due = "room = ?1 AND agent = ?2 AND state = 'due' ORDER BY n";
+            rows(db, due, [room, agent])
+        })
+    }
+
+    /// The seats with words of a scheduled task that wait for a claim or for a session.
+    pub fn scheduled_seats(&self) -> Result<Vec<(String, String)>> {
+        self.with(|db| {
+            let mut st = db.prepare_cached(
+                "SELECT DISTINCT channel, agent FROM said WHERE state IN ('planned', 'due')",
+            )?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
     }
 
     pub fn scheduled_drop(&self, n: i64) -> Result<()> {
@@ -427,7 +478,7 @@ impl Store {
     pub fn said_busy(&self) -> Result<Vec<(String, String)>> {
         self.with(|db| {
             let mut st = db.prepare_cached(
-                "SELECT channel, agent FROM said WHERE state NOT IN ('planned', 'answered', 'failed', 'withdrawn') OR copy = 'waiting'
+                "SELECT channel, agent FROM said WHERE state NOT IN ('planned', 'due', 'answered', 'failed', 'withdrawn') OR copy = 'waiting'
                  UNION SELECT channel, agent FROM said_replies WHERE copy = 'waiting'",
             )?;
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()

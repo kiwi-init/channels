@@ -1108,6 +1108,7 @@ impl World {
             id: &format!("schedule:{name}@{run}"),
             claim,
             words,
+            due: crate::store::now_ms(),
         };
         self.shared().store.scheduled_keep(&new).unwrap()
     }
@@ -1178,6 +1179,7 @@ async fn words_planned_for_an_orchestrator_dont_go_to_it_once_another_one_plans_
             id: "schedule:hens@1",
             claim: agent,
             words: "feed them",
+            due: crate::store::now_ms(),
         };
         store.scheduled_keep(&new).unwrap()
     };
@@ -1300,6 +1302,7 @@ async fn a_daemon_that_stopped_before_or_after_the_claim_goes_on_from_there() {
                 id: &id,
                 claim,
                 words: "these were kept",
+                due: crate::store::now_ms(),
             })
             .unwrap();
         w.shared().said.ring();
@@ -1465,6 +1468,7 @@ async fn words_kept_for_a_run_that_another_computer_claimed_are_dropped() {
             id: &format!("schedule:geese@{run}"),
             claim: "never-sent-from-here",
             words: "these were kept",
+            due: crate::store::now_ms(),
         })
         .unwrap();
     w.sets(&w.lead, 2, "schedule-ran.geese", Some(&run)).await;
@@ -1518,6 +1522,7 @@ async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run(
                         id: &format!("schedule:ducks@{run}"),
                         claim: "never-sent-from-here",
                         words: &due("ducks"),
+                        due: crate::store::now_ms(),
                     };
                     w.shared().store.scheduled_keep(&new).unwrap();
                 }
@@ -1651,4 +1656,217 @@ async fn a_message_that_comes_during_a_leave_that_fails_is_told_once_it_failed()
     drop(leaver);
     w.until("bbbbbbbbbbbbbbbb", published).await;
     assert_eq!(w.times_told("in the meantime"), 1, "{}", w.told());
+}
+
+/// The orchestrator as a person started it in a terminal: Kiwi has its seat, not its session.
+impl World {
+    fn hook(&self, harness: &str, acked: Option<Option<String>>) -> crate::hooks::Plan {
+        let mut plan = crate::hooks::listen::plan_for_test(self.home.path(), None);
+        plan.seats[0].alias = "ch".into();
+        plan.seats[0].agent = "bee".into();
+        plan.who.harness = Some(harness.into());
+        plan.acked = acked.map(|landed| crate::hooks::listen::Acked {
+            landed,
+            refused: None,
+        });
+        plan
+    }
+
+    async fn wakes(&self, plan: &crate::hooks::Plan) -> Option<kiwi_ipc::HookResult> {
+        let listen = crate::hooks::listen::run(self.shared(), plan, None);
+        let looks = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                self.looks().await;
+            }
+        };
+        tokio::select! {
+            woken = tokio::time::timeout(Duration::from_secs(8), listen) => woken.ok(),
+            () = looks => None,
+        }
+    }
+
+    async fn keeps(&self, name: &str) {
+        let (when, _) = daily_in(1);
+        let value = format!("{when} | count the {name}");
+        self.sets(&self.owner, 1, &format!("schedule.{name}"), Some(&value))
+            .await;
+        let kept = self.plans(name, "today", "a-claim-of-this-run", &waits(name));
+        self.shared().store.scheduled_waits(kept.n).unwrap();
+    }
+
+    fn kept(&self) -> usize {
+        self.shared().store.words_due("ROOM", "bee").unwrap().len()
+    }
+
+    async fn at_the_end_of_a_turn(&self) -> Option<String> {
+        let seat = self.shared().session("ch", "bee").unwrap();
+        let mut s = seat.lock().await;
+        s.look_again();
+        let turn = crate::hooks::answer::Turn {
+            home: self.home.path(),
+            session: Some("s1"),
+            harness: Some("claude"),
+            transcript: None,
+            stop_active: false,
+            context_line: false,
+        };
+        let facts = crate::hooks::answer::StopFacts {
+            mc: "kiwi",
+            followup: false,
+            rearm: None,
+        };
+        let now = crate::store::now_ms();
+        let store = &self.shared().store;
+        crate::hooks::answer::stop(
+            &mut s,
+            store,
+            &turn,
+            &facts,
+            9_000,
+            &Default::default(),
+            now,
+        )
+        .await
+    }
+
+    async fn ant_leads(&self) {
+        let role = json!({ "op": "role.set", "member": "ant", "role": "lead" });
+        let ev = json!({ "kind": "event", "body": "", "ev": role, "id": "another-lead-now" });
+        self.over_relay(&self.owner, ev).await;
+    }
+}
+
+fn waits(name: &str) -> String {
+    format!("Scheduled task \"{name}\"")
+}
+
+#[tokio::test]
+async fn a_session_in_a_terminal_is_woken_once_for_a_run_claimed_only_while_it_listens() {
+    let w = World::start_with("none").await;
+    let (when, run) = daily_in(2);
+    let value = format!("{when} | count the sheep");
+    w.sets(&w.ann, 1, "schedule.sheep", Some(&value)).await;
+    w.shared().move_clock(2 * HOUR);
+    w.looks().await;
+    assert_eq!((w.runs_noted().await.len(), w.kept()), (0, 0));
+
+    let plan = w.hook("claude", None);
+    let woken = w.wakes(&plan).await.expect("nothing woke the session");
+    let said = woken.stderr.unwrap();
+    assert_eq!(woken.exit, Some(2));
+    assert_eq!(said.matches(&waits("sheep")).count(), 1, "{said}");
+    assert!(said.contains("with `kiwi send`"), "{said}");
+    assert_eq!(w.runs_noted().await, [("bee".to_owned(), run)]);
+    let again = w.wakes(&plan).await.and_then(|r| r.stderr);
+    assert!(!again.unwrap_or_default().contains(&waits("sheep")));
+    assert_eq!((w.runs_noted().await.len(), w.kept()), (1, 0));
+}
+
+#[tokio::test]
+async fn words_that_wait_in_a_terminal_come_at_the_end_of_a_turn_once() {
+    let w = World::start_with("none").await;
+    w.keeps("sheep").await;
+    w.looks().await;
+    assert_eq!(w.kept(), 1);
+    let said = w.at_the_end_of_a_turn().await.unwrap();
+    assert!(said.contains(&waits("sheep")), "{said}");
+    let again = w.at_the_end_of_a_turn().await.unwrap_or_default();
+    assert!(!again.contains(&waits("sheep")), "{again}");
+}
+
+#[tokio::test]
+async fn a_terminal_and_another_computer_run_a_task_once_between_them() {
+    let w = World::start_with("none").await;
+    let other = w.second().await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the sheep");
+    w.sets(&w.owner, 1, "schedule.sheep", Some(&value)).await;
+    w.shared().move_clock(HOUR);
+    other.shared().move_clock(HOUR);
+    let plan = w.hook("claude", None);
+    let (woken, ()) = tokio::join!(w.wakes(&plan), other.looks());
+    let woken = woken.and_then(|r| r.stderr).unwrap_or_default();
+    let here = woken.matches(&waits("sheep")).count();
+    for _ in 0..100 {
+        if here + other.times_due("sheep") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(here + other.times_due("sheep"), 1, "{woken}");
+    assert_eq!(w.runs_noted().await, [("bee".to_owned(), run)]);
+}
+
+#[tokio::test]
+async fn a_run_claimed_before_a_restart_still_reaches_the_terminal() {
+    let w = World::start_with("none").await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the goats");
+    w.sets(&w.owner, 1, "schedule.goats", Some(&value)).await;
+    let claim = "the-claim-of-this-run";
+    w.plans("goats", &run, claim, &waits("goats"));
+    let ev = json!({ "op": "fact.set", "key": "schedule-ran.goats", "value": run });
+    let sent = json!({ "kind": "event", "body": "", "ev": ev, "id": claim });
+    w.over_relay(&w.lead, sent).await;
+    w.shared().move_clock(HOUR);
+    w.looks().await;
+    assert_eq!((w.planned(), w.kept()), (0, 1));
+    let woken = w.wakes(&w.hook("claude", None)).await.unwrap();
+    assert!(woken.stderr.unwrap().contains(&waits("goats")));
+    assert_eq!(w.runs_noted().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_wake_that_pi_never_confirmed_is_given_again() {
+    let w = World::start_with("none").await;
+    w.keeps("sheep").await;
+    let first = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert!(first.stderr.unwrap().contains(&waits("sheep")));
+    assert_eq!(w.kept(), 1);
+    let second = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert!(second.stderr.unwrap().contains(&waits("sheep")));
+    let landed = w.wakes(&w.hook("pi", Some(second.stdout))).await;
+    let landed = landed.and_then(|r| r.stderr).unwrap_or_default();
+    assert!(!landed.contains(&waits("sheep")), "{landed}");
+    assert_eq!(w.kept(), 0);
+}
+
+#[tokio::test]
+async fn words_wait_for_a_session_that_leads_and_after_six_hours_the_channel_hears_it() {
+    let w = World::start_with("none").await;
+    w.keeps("sheep").await;
+    w.ant_leads().await;
+    let told = w.at_the_end_of_a_turn().await.unwrap_or_default();
+    assert!(!told.contains(&waits("sheep")), "{told}");
+    let missed = |log: Vec<Message>| {
+        let said = log.into_iter().filter(|m| m.body.contains("wasn't done"));
+        said.map(|m| (m.from, m.body)).collect::<Vec<_>>()
+    };
+    w.looks().await;
+    assert_eq!((missed(w.log().await).len(), w.kept()), (0, 1));
+    w.shared().move_clock(7 * HOUR);
+    tokio::join!(w.looks(), w.looks());
+    let said = missed(w.log().await);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, "bee");
+    assert!(said[0].1.contains("\"sheep\""), "{said:?}");
+    assert_eq!(w.kept(), 0);
+}
+
+#[test]
+fn words_too_long_for_a_hook_are_cut_and_the_next_ones_wait() {
+    let said = |n: i64, body: String| {
+        let id = format!("schedule:hens-{n}@today");
+        let row = json!({ "id": id, "body": body, "due": 1 });
+        book::Said::for_test(n, &id, row)
+    };
+    let long = [said(1, "x".repeat(4_000)), said(2, "short".into())];
+    let whole = terminal::fit(&long, "kiwi", 9_000);
+    assert_eq!(whole.taken, [1, 2]);
+    let cut = terminal::fit(&long, "kiwi", 1_000);
+    assert_eq!(cut.taken, [1]);
+    assert!(cut.text.len() <= 1_010 && cut.room_under(1_000) >= -1);
+    assert!(cut.text.contains("`kiwi schedule hens-1` shows all of it"));
+    assert!(terminal::fit(&long, "kiwi", 100).taken.is_empty());
 }

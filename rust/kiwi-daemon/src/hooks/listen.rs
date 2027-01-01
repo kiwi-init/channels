@@ -7,7 +7,8 @@
 //! Pi's extension and MiMo's plugin ack each wake: the hook prints a token to stdout, keeps
 //! what it handed as `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when
 //! the next listen says that token landed (listen.ts Handoff, delivered.ts settlePending).
-//! Otherwise the daemon owns the cursor, so it moves it as it prints.
+//! Otherwise the daemon owns the cursor, so it moves it as it prints. The words of a scheduled
+//! task are handed over the same way.
 
 use super::config::Config;
 use super::here::Here;
@@ -16,6 +17,7 @@ use super::seats::Ctx;
 use super::{Binding, Plan, SeatPlan, alias, as_option, channel_option, mc_bin, s, taken_text};
 use crate::Shared;
 use crate::doc_wakes::DocWakes;
+use crate::said::terminal;
 use crate::session::behind::Handed;
 use kiwi_core::hook_text::answer::{
     doc_unread, hand_over, message_unread, seat_budget, with_handed,
@@ -34,6 +36,8 @@ const ALIVE_EVERY_MS: u64 = 2_000;
 const WAITS_AGAIN_MS: u64 = if cfg!(test) { 100 } else { 60_000 };
 /// Without the hosted agent's feed, how often to look at the relay.
 const POLL_EVERY_MS: u64 = 15_000;
+/// Marks a scheduled task's words in a pending file, among the blocks of doc wakes.
+const WORDS: &str = "words:";
 const NO_NEWS: &str =
     "Kiwi Channels: a day with no messages for you. Nothing to do; just end your turn.\n";
 
@@ -198,10 +202,13 @@ async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
             }
             s.landed(&shared.store, &handed);
         }
-        let docs: Vec<String> = lines
+        let (words, docs): (Vec<&str>, Vec<&str>) = lines
             .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect();
+            .partition(|l| l.starts_with(WORDS));
+        for n in words.iter().filter_map(|l| l[WORDS.len()..].parse().ok()) {
+            let _ = shared.store.said_set(n, "due", "answered", None);
+        }
+        let docs: Vec<String> = docs.into_iter().map(str::to_string).collect();
         let _ = DocWakes::new(&shared.home, &seat.alias, &seat.agent).tell(&docs);
         let _ = std::fs::remove_file(&file);
         if let (Some((tries, error)), "mimo-plugin" | "pi-extension") = (&acked.refused, via) {
@@ -577,6 +584,17 @@ fn docs_waiting(shared: &Shared, seats: &[&SeatPlan]) -> bool {
     })
 }
 
+/// The words of scheduled tasks kept for these seats, whether they may be handed over or not.
+fn words_kept(shared: &Shared, seats: &[&SeatPlan]) -> Vec<i64> {
+    let rooms = seats
+        .iter()
+        .filter_map(|seat| Some((shared.room_of(&seat.alias)?, seat.agent.as_str())));
+    rooms
+        .flat_map(|(room, agent)| shared.store.words_due(&room, agent).unwrap_or_default())
+        .map(|s| s.n)
+        .collect()
+}
+
 async fn has_news(shared: &Shared, plan: &Plan, seats: &[&SeatPlan]) -> bool {
     if docs_waiting(shared, seats) {
         return true;
@@ -588,10 +606,10 @@ async fn has_news(shared: &Shared, plan: &Plan, seats: &[&SeatPlan]) -> bool {
         let mut s = s.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        if s.unread(&shared.store, now, &plan.delivery)
-            .await
-            .is_ok_and(|u| u.has_news())
-        {
+        let unread = s.unread(&shared.store, now, &plan.delivery).await;
+        if unread.is_ok_and(|u| {
+            u.has_news() || !terminal::ready(&shared.store, &s, &u.state, now).is_empty()
+        }) {
             return true;
         }
     }
@@ -625,6 +643,7 @@ async fn wait_and_tell(
     let mut last_poll = Instant::now();
     let mut look = true;
     let mut again = None;
+    let mut words = words_kept(shared, armed);
     loop {
         if look && has_news(shared, plan, armed).await {
             // Let a burst land, so one wake carries all of it.
@@ -653,6 +672,10 @@ async fn wait_and_tell(
                 }
                 if docs_waiting(shared, armed) || again.is_some_and(|at| Instant::now() >= at) {
                     look = true;
+                }
+                let kept = words_kept(shared, armed);
+                if kept != words {
+                    (words, look) = (kept, true);
                 }
                 if polled && last_poll.elapsed() >= Duration::from_millis(POLL_EVERY_MS) {
                     last_poll = Instant::now();
@@ -685,13 +708,14 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
         };
         let wakes = DocWakes::new(&shared.home, &seat.alias, &seat.agent);
         let docs = wakes.pending();
-        if u.has_news() || !docs.is_empty() {
-            found.push((*seat, guard, u, wakes, docs));
+        let words = terminal::ready(&shared.store, &guard, &u.state, now);
+        if u.has_news() || !docs.is_empty() || !words.is_empty() {
+            found.push((*seat, guard, u, wakes, docs, words));
         }
     }
     let share = seat_budget(found.len().max(1) as i64);
     let mut blocks = vec![];
-    for (seat, mut s, u, wakes, docs) in found {
+    for (seat, mut s, u, wakes, docs, words) in found {
         let me = s.me().to_string();
         let mc = seat.mc.as_str();
         let head = listen_head(&seat.alias, mc, share, u.has_news());
@@ -713,7 +737,8 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             .chain(docs.iter().map(|w| doc_unread(w, mc)))
             .collect();
         let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
-        let hand = hand_over(&items, room.max(0), mc);
+        let words = terminal::fit(&words, mc, room);
+        let hand = hand_over(&items, words.room_under(room).max(0), mc);
         let count = hand.count.min(u.messages.len());
         let shown: Vec<i64> = u.messages[..count].iter().map(|m| m.seq).collect();
         let shown_docs: Vec<String> = docs[..hand.count - count]
@@ -722,6 +747,7 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             .collect();
         if tok.is_none() {
             let _ = wakes.tell(&shown_docs);
+            words.took(&shared.store);
         }
         crate::session::resolve::note_heard(
             &shared.home,
@@ -742,6 +768,7 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             let handed = serde_json::to_string(&s.handed(&u, shown_to)).unwrap_or_default();
             let body: Vec<String> = [upto.to_string(), handed]
                 .into_iter()
+                .chain(words.taken.iter().map(|n| format!("{WORDS}{n}")))
                 .chain(shown_docs.iter().cloned())
                 .collect();
             let writing = super::prune::writing();
@@ -766,7 +793,7 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             );
         }
         let note = kiwi_core::format::handed_note(&u.state, &me, mc, &shown, now);
-        let text = with_handed(&hand.text, note.as_deref());
+        let text = words.above(&with_handed(&hand.text, note.as_deref()));
         blocks.push(format!("{head}\n{text}\n"));
     }
     if via != "hooks" && blocks.is_empty() {
