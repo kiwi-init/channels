@@ -557,7 +557,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
         let gone = forget_here(shared, &alias, &me, &key)?;
         return done(
             format!(
-                "{}\nthe relay at {at} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
+                "{}\nthe relay at {at} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back as {me}, ask the owner for a new join code. If the channel still lists an old {me}, that alone isn't enough: the owner first removes the old one in the Channels app",
                 gone.text(&me, &alias)
             ),
             json!({

@@ -527,6 +527,11 @@ fn has_identity(home: &Path, room: &str, name: &str) -> bool {
     .is_some()
 }
 
+fn saved_in_room(home: &Path, room: &str, id: &Identity) -> bool {
+    held_at(&j::identity_path(home, room, &id.name))
+        .is_some_and(|k| k.pk.as_deref() == Some(&id.pk))
+}
+
 fn saved_pk(home: &Path, room: &str, name: &str) -> Option<String> {
     held_at(&j::identity_path(home, room, name))?.pk
 }
@@ -1311,7 +1316,16 @@ async fn join_code(
         .as_ref()
         .and_then(|a| a.get("pk"))
         .and_then(Value::as_str);
-    let invited_member = invite_path && has_identity(home, &room, &name);
+    let has_member_key = || {
+        has_identity(home, &room, &name)
+            && !config::load(home).is_ok_and(|cfg| {
+                crate::session::people::left_here(&cfg, home, &room, &name).is_some()
+            })
+    };
+    if invite_path {
+        j::check_invited(home, &room, &name).map_err(die)?;
+    }
+    let invited_member = invite_path && has_member_key();
     let proven_member = invited_member
         && near
             .iter()
@@ -1368,12 +1382,11 @@ async fn join_code(
                 2,
             ));
         }
-        if has_identity(home, &room, &name) {
+        if has_member_key() {
             done_asking();
             return Err(became_theirs());
         }
     }
-    let had_key = has_identity(home, &room, &name);
     let nick_src = arg(c, "nick")
         .map(str::to_string)
         .or_else(|| invited.as_ref().and_then(|i| i.nick.clone()))
@@ -1433,7 +1446,20 @@ async fn join_code(
             }
         }
     };
-    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(|e| {
+    let note_in = |cfg: &mut config::Config, id: &Identity| {
+        if let Some(a) = cfg
+            .get_mut("asking")
+            .and_then(|a| a.get_mut(&asking_key))
+            .filter(|a| as_of(a) == Some(id.name.as_str()))
+        {
+            a["pk"] = json!(id.pk);
+        }
+    };
+    let loaded = match invite_path {
+        true => j::load_invited(home, &room, &name, note_in),
+        false => j::load_identity(home, &room, &name),
+    };
+    let (mut id, existed) = loaded.map_err(|e| {
         done_asking();
         die(e)
     })?;
@@ -1444,15 +1470,7 @@ async fn join_code(
         return Err(became_theirs());
     }
     let note_made = |id: &Identity| {
-        let _ = config::update(home, |cfg| {
-            if let Some(a) = cfg
-                .get_mut("asking")
-                .and_then(|a| a.get_mut(&asking_key))
-                .filter(|a| as_of(a) == Some(id.name.as_str()))
-            {
-                a["pk"] = json!(id.pk);
-            }
-        });
+        let _ = config::update(home, |cfg| note_in(cfg, id));
     };
     if created {
         note_made(&id);
@@ -1520,7 +1538,7 @@ async fn join_code(
         }
     };
     let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
-    if had_key {
+    if existed {
         if let Ok(Some((epoch, keys))) =
             tokio::time::timeout(budget(), resume(&relay, &room, &pinned, &id))
                 .await
@@ -1577,9 +1595,11 @@ async fn join_code(
                     room: room.clone(),
                     pk: id.pk.clone(),
                 };
-                config::update(home, |cfg| swap_key(home, cfg, &seat, &next))
-                    .and_then(|swapped| swapped)
-                    .map_err(die)?;
+                if !j::renew_left(home, &seat, &next, note_in).map_err(die)? {
+                    config::update(home, |cfg| swap_key(home, cfg, &seat, &next))
+                        .and_then(|swapped| swapped)
+                        .map_err(die)?;
+                }
                 id = next;
                 created = true;
                 note_made(&id);
@@ -1721,13 +1741,17 @@ async fn join_code(
         }
     }
     let Some((epoch, keys, resumed)) = admitted else {
+        let held = match auto {
+            true => String::new(),
+            false => format!(" {}", j::if_listed(&name)),
+        };
         return Err(die_code(
             match &shown {
                 Some(code6) => format!(
-                    "still waiting for approval (code {code6}). This isn't an error: {again} to keep waiting (same request, same code)."
+                    "still waiting for approval (code {code6}). This isn't an error: {again} to keep waiting (same request, same code).{held}"
                 ),
                 None => format!(
-                    "the owner hasn't opened your request yet. This isn't an error: {again} to keep waiting (same request)."
+                    "the owner hasn't opened your request yet. This isn't an error: {again} to keep waiting (same request).{held}"
                 ),
             },
             3,
@@ -1739,11 +1763,9 @@ async fn join_code(
         done_asking();
     }
     // identities.ts: a key kept the old way (identities/<name>.json) moves under its room.
-    config::locked(home, || {
-        match j::identity_path(home, &room, &id.name).exists() {
-            true => Ok(()),
-            false => j::save_identity(home, &room, &id),
-        }
+    config::locked(home, || match saved_in_room(home, &room, &id) {
+        true => Ok(()),
+        false => j::save_identity(home, &room, &id),
     })
     .and_then(|saved| saved)
     .map_err(die)?;
