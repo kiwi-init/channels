@@ -53,7 +53,6 @@ export default {
   "shell.new.room.name": "房间名",
   "shell.new.room.who": "成员",
   "shell.new.room.everyone": "所有人",
-  "shell.new.room.update.to.pick": "更新 Channels 后才能创建仅限成员的房间",
   "shell.new.room.members.only": "仅限成员",
   "shell.new.room.members.hint": "这里说的话只发给成员。频道里的任何人仍可以打开它。",
   "shell.new.room.people": "人",

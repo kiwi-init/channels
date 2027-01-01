@@ -154,7 +154,6 @@ export default {
   "modals.doc.versions.cancel": "キャンセル",
   "modals.doc.versions.restore": "復元",
   "modals.doc.versions.restoring": "復元中…",
-  "modals.doc.versions.update.app": "以前のバージョンを復元するにはアプリを更新してください。",
   "modals.doc.versions.no.doc": "この会話にはまだドキュメントがありません。",
   "modals.doc.versions.loading": "読み込み中…",
   "modals.doc.versions.load.failed": "バージョンを読み込めませんでした。",

@@ -22,7 +22,6 @@ export default {
   "live.decide.nobody": "nobody",
   "live.decide.no.commit": "no commit",
   "live.run.task.needs.title": "a task needs a title",
-  "live.actions.update.for.media": "Update Channels to add images and files to a doc",
   "live.actions.not.stored": "{name} wasn't stored",
   "live.actions.question.gone": "that question is gone",
   "live.actions.channel.needs.name": "a channel needs a name",

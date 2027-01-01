@@ -557,8 +557,7 @@ export interface KiwiBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onTextStep(cb: (step: TextStep) => void): () => void;
   onCommand(cb: (command: UiCommand) => void): () => void;
-  /** What this app can run: its UI contract version and the channel calls it serves, so a newer UI hides what it can't do. */
-  capabilities(): Promise<{ contract: string; channelCalls: string[]; user?: string }>;
+  computerUser(): Promise<string | undefined>;
   setPersonalities(list: Personality[]): Promise<void>;
   contextLine(): Promise<"on" | "off" | null>;
   setContextLine(to: "on" | "off"): Promise<"on" | "off" | null>;

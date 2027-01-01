@@ -847,7 +847,7 @@ export interface DmAim {
   person: boolean
 }
 
-export const DM_WAITS = ["soon", "left", "old", "update", "other", "unclear"] as const
+export const DM_WAITS = ["soon", "left", "old", "other", "unclear"] as const
 
 export type DmWaits = (typeof DM_WAITS)[number]
 

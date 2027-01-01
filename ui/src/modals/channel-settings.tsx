@@ -20,7 +20,6 @@ import { LandingPick, landingWord } from "~/modals/landing-pick"
 import { DailyEdit, Edit, GoalEditor, HoldNote, RepoAdd } from "~/modals/channel-fields"
 import { Confirm } from "~/settings/controls"
 import { acts, card, code, esc, field, fine, join, link, note, row, say, Sheet, toggle, type Acts } from "~/settings/sheet"
-import { useAppCan } from "~/live/app-can"
 import { isMuted } from "~/live/mute"
 import { announce } from "~/kit/toasts"
 import { relayName } from "~/kit/host-of"
@@ -247,12 +246,10 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet: Rea
   const sets = own || !!channel.youTrusted
   const landing = channel.landing
   const daily = channel.checkpointDaily
-  const canSchedule = useAppCan("setCheckpointSchedule")
-  const schedules = own && canSchedule
   const [timing, setTiming] = useState(false)
   const p = page()
   const { a } = p
-  const dailyActs = !schedules
+  const dailyActs = !own
     ? []
     : daily
       ? [a.act(t("modals.channel.settings.change"), () => setTiming(true)), a.act(t("modals.channel.settings.daily.turn.off"), () => app.actions.setCheckpointDaily(channel.code, null))]
@@ -262,7 +259,7 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet: Rea
       label: t("modals.channel.settings.quiet"),
       nested: [field("quiet-slider")],
     }),
-    schedules || daily
+    own || daily
       ? row({
           label: t("modals.channel.settings.daily"),
           hint: say(daily ? "modals.channel.settings.daily.on" : "modals.channel.settings.daily.off"),

@@ -125,7 +125,6 @@ export default {
   "settings.personalities.can.write.hint": "メッセージ、エージェントへの質問",
   "settings.personalities.can.ask.people": "人に尋ねる",
   "settings.personalities.can.ask.people.hint": "ask-human：人による判断や操作を求める",
-  "settings.personalities.can.ask.people.update": "人に尋ねられる相手を変えるには Channels を更新してください",
   "settings.personalities.can.tasks": "タスクの作業",
   "settings.personalities.can.tasks.hint": "自分のタスクを引き受け、更新し、完了する",
   "settings.personalities.can.prs": "PR を作成",

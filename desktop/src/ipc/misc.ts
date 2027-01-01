@@ -11,10 +11,8 @@ import type { Host } from "../host.ts";
 import { logMainError } from "../main-log.ts";
 import { openInBrowser } from "../open.ts";
 import { MAX_SAVE_BYTES, savedName } from "../save-file.ts";
-import { CHANNEL_CALLS } from "../bridge.ts";
 import { computerUser } from "../computer-user.ts";
 import { keysAtRest } from "../store.ts";
-import { UI_CONTRACT } from "../ui-contract.ts";
 import { checkForUpdate, dismissMovedApp, movedApp, updateState } from "../updater.ts";
 
 export function miscCalls(
@@ -39,7 +37,7 @@ export function miscCalls(
   | "windowMaximized"
   | "saveFile"
   | "chooseFolder"
-  | "capabilities"
+  | "computerUser"
 > {
   return {
     keysAtRest: () => keysAtRest(),
@@ -101,9 +99,6 @@ export function miscCalls(
       host.windowControl(action);
     },
     windowMaximized: () => host.windowMaximized(),
-    capabilities: () => {
-      const user = computerUser();
-      return { contract: UI_CONTRACT, channelCalls: [...CHANNEL_CALLS], ...(user ? { user } : {}) };
-    },
+    computerUser,
   };
 }

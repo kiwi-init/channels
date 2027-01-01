@@ -40,7 +40,6 @@ import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { AsideList, UnmadeList } from "~/v2/aside-list"
-import { useAppCan } from "~/live/app-can"
 import { AgentSession } from "~/v2/agent-rows"
 import { agentAlso, agentAt, chatOf, placesIn } from "~/v2/lead-place"
 import { leadDirect } from "~/v2/one-place"
@@ -660,8 +659,7 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
   const root = useRef<HTMLElement>(null)
   useDismiss(over, close, root)
   const agents = shownAgents(channel)
-  const canStart = useAppCan("kiwi.startAgent")
-  const spawnHere = !!channel.youOwn && canStart && (!!bridge() || import.meta.env.DEV)
+  const spawnHere = !!channel.youOwn && (!!bridge() || import.meta.env.DEV)
   const menuHere = spawnHere || wantsLead(channel) || channel.people.some((p) => p.kind === "agent" && !p.left)
   const [tray, setTray] = useState(false)
   return (

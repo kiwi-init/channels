@@ -11,7 +11,6 @@ import { answerOf, keepReturned, meantBy, sameness } from "~/chat/returned"
 import { stashReturned } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce, copyText } from "~/kit/toasts"
-import { appCan } from "~/live/app-can"
 import type { Pending } from "~/live/map"
 import { openedChannel } from "~/live/store"
 import { changeUnsent, returnUnsent, unsentIn } from "~/live/unsent"
@@ -29,7 +28,6 @@ const isRead = (f: { data: string | null }): f is Upload => f.data !== null
 
 async function filesOf(from: FilesFrom, { images = [], media }: Pending): Promise<{ files: readonly Upload[]; missing: boolean }> {
   if (images.length || !media) return { files: images, missing: false }
-  if (media.files.length && !(await appCan("fileData"))) throw new Error(t("live.actions.update.for.media"))
   const all = await Promise.all([
     ...media.imgs.map(async ({ name, mime, ref }) => ({ name, mime, data: await from.image({ name, mime, ref }) })),
     ...media.files.map(async (f) => ({ name: f.name, mime: f.mime, data: await from.fileData({ ...f, pieces: [...f.pieces] }) })),

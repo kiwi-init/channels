@@ -154,7 +154,6 @@ export default {
   "modals.doc.versions.cancel": "Cancelar",
   "modals.doc.versions.restore": "Restaurar",
   "modals.doc.versions.restoring": "Restaurando…",
-  "modals.doc.versions.update.app": "Atualize o app para restaurar versões anteriores.",
   "modals.doc.versions.no.doc": "Esta conversa ainda não tem documento.",
   "modals.doc.versions.loading": "Carregando…",
   "modals.doc.versions.load.failed": "Não deu para carregar as versões.",

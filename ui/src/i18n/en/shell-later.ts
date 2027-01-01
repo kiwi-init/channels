@@ -25,7 +25,6 @@ const words = {
   "shell.new.room.name": "Room name",
   "shell.new.room.who": "Who's in",
   "shell.new.room.everyone": "Everyone",
-  "shell.new.room.update.to.pick": "Update Channels to make members-only rooms",
   "shell.new.room.members.only": "Members only",
   "shell.new.room.members.hint": "Only its members are sent what's said here. Anyone in the channel can still open it.",
   "shell.new.room.people": "People",

@@ -53,7 +53,6 @@ export default {
   "shell.new.room.name": "Nome da sala",
   "shell.new.room.who": "Quem participa",
   "shell.new.room.everyone": "Todos",
-  "shell.new.room.update.to.pick": "Atualize o Channels para criar salas só para membros",
   "shell.new.room.members.only": "Só membros",
   "shell.new.room.members.hint": "Só os membros recebem o que é dito aqui. Qualquer pessoa do canal ainda pode abri-la.",
   "shell.new.room.people": "Pessoas",
