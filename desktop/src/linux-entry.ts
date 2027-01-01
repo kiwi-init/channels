@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
-import { BREEZE_DARK_APPS, desktopEntry, EL_EXECUTABLE, EXECUTABLE } from "../scripts/linux-files.ts";
+import { BREEZE_DARK_APPS, darkIcon, desktopEntry, EL_EXECUTABLE, EXECUTABLE } from "../scripts/linux-files.ts";
 
 export const ENTRY_FILE = `${EXECUTABLE}.desktop`;
 const KIWI_HANDLER = "x-scheme-handler/kiwi";
@@ -12,6 +12,7 @@ const DEFAULTS = "[Default Applications]";
 export interface EntryPlace {
   appImage: string;
   appDir: string;
+  resources: string;
   dataHome: string;
   configHome: string;
   fuse: boolean;
@@ -155,7 +156,7 @@ export function keepEntry(place: EntryPlace): EntryOutcome {
     if (icon) writeIfChanged(path.join(place.dataHome, "icons", "hicolor", size, "apps", `${EXECUTABLE}.png`), icon, wrote);
   }
   for (const { dir } of BREEZE_DARK_APPS) {
-    const icon = readIfThere(path.join(place.appDir, "usr", "share", "icons", "breeze-dark", "apps", dir, `${EXECUTABLE}.svg`));
+    const icon = readIfThere(path.join(place.resources, darkIcon(dir)));
     if (icon) writeIfChanged(path.join(place.dataHome, "icons", "breeze-dark", "apps", dir, `${EXECUTABLE}.svg`), icon, wrote);
   }
   writeIfChanged(path.join(applications, ENTRY_FILE), Buffer.from(text), wrote);
@@ -177,13 +178,14 @@ const executable = (file: string): boolean => {
 
 const xdgDir = (value: string | undefined, fallback: string): string => (value && path.isAbsolute(value) ? value : fallback);
 
-export function keepLinuxEntry(appImage: string, identifier: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): EntryOutcome {
+export function keepLinuxEntry(appImage: string, identifier: string, resources: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): EntryOutcome {
   if (identifier !== RELEASE_ID) return { kind: "skipped", why: `a ${identifier} build leaves the app menu's entry to the installed ${RELEASE_ID}` };
   const appDir = env["APPDIR"];
   if (!appDir || !path.isAbsolute(appDir)) return { kind: "skipped", why: "the AppImage runtime set no APPDIR" };
   return keepEntry({
     appImage,
     appDir,
+    resources,
     dataHome: xdgDir(env["XDG_DATA_HOME"], path.join(home, ".local", "share")),
     configHome: xdgDir(env["XDG_CONFIG_HOME"], path.join(home, ".config")),
     fuse: hasFusermount(env["PATH"], executable),
