@@ -1,6 +1,7 @@
 pub mod book;
 pub mod proof;
 mod publish;
+pub(crate) mod scheduled;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -372,6 +373,9 @@ pub(crate) async fn rights(shared: &Arc<Shared>, channel: &str, agent: &str) -> 
 
 impl Rights {
     pub(crate) fn allow(&self, s: &Said) -> Result<(), String> {
+        if s.copy.state == "own" {
+            return Ok(());
+        }
         let known = self
             .0
             .as_ref()

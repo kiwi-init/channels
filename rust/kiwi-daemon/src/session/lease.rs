@@ -70,7 +70,7 @@ fn off_clock() -> SendError {
     ))
 }
 
-fn tagged(e: &SendError, tag: &str) -> bool {
+pub(crate) fn tagged(e: &SendError, tag: &str) -> bool {
     matches!(e, SendError::Refused(Refusal::Relay(r)) if r.tag == tag)
 }
 

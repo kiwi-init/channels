@@ -1398,6 +1398,20 @@ pub(crate) mod tests {
                 }
                 let body = if req.starts_with("GET /v1/rooms/ROOM/info") {
                     json!({"blobs": true, "files": true}).to_string()
+                } else if let Some(at) = req
+                    .strip_prefix("POST /v1/rooms/ROOM/messages/after/")
+                    .and_then(|r| r.split([' ', '?']).next())
+                    .filter(|at| **at != *envs.len().to_string())
+                    .filter(|_| !cids.keys().any(|cid| req.contains(cid)))
+                {
+                    let body = json!({ "error": format!("the channel moved past {at}"), "tag": "MovedOn" });
+                    let body = body.to_string();
+                    let res = format!(
+                        "HTTP/1.1 412 Precondition Failed\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = s.write_all(res.as_bytes()).await;
+                    continue;
                 } else if req.starts_with("POST /v1/rooms/ROOM/messages") {
                     let sent: Value =
                         serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))

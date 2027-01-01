@@ -197,7 +197,8 @@ const words = {
   "v2.checkpoints.unreachable": "{name} wasn't running",
   "v2.checkpoints.channel": "the channel",
   "v2.sched.title": "Schedules",
-  "v2.sched.note": "Tasks the orchestrator runs on its own, on any harness, at the times you set. Each run reaches it like an ask from you, and it posts the result in its chat.",
+  "v2.sched.note":
+    "Tasks the orchestrator runs on its own, on any harness, at the times you set. Each run reaches it like an ask from you, and it posts the result in its chat. The orchestrator has to be one that Kiwi started: one you started by hand in a terminal isn't reached yet.",
   "v2.sched.new": "New scheduled task",
   "v2.sched.empty": "Nothing scheduled yet",
   "v2.sched.empty.sub": "Give the orchestrator recurring work, and it does it without being asked.",

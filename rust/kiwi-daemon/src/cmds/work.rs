@@ -1945,6 +1945,8 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, data)
 }
 
+const SCHEDULE_REACH: &str = "This works for an orchestrator that Kiwi started; one started by hand in a terminal isn't reached yet.";
+
 const SCHEDULE_USAGE: &str = "usage: kiwi schedule [NAME --when \"weekdays 09:00\" [--tz America/Sao_Paulo] \"what to do\" | NAME --tz ZONE | NAME --pause | NAME --resume | NAME --clear]";
 
 fn exit_with(msg: String, exit: i64) -> Out {
@@ -2182,7 +2184,7 @@ pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .unwrap_or_default();
     done(
         format!(
-            "{} \"{name}\": {when_s}{next_part}. The orchestrator runs it when it's due.",
+            "{} \"{name}\": {when_s}{next_part}. The orchestrator runs it when it's due. {SCHEDULE_REACH}",
             if was.is_some() {
                 "updated"
             } else {
@@ -2229,6 +2231,7 @@ async fn schedule_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             now,
         )
     }));
+    block.push(SCHEDULE_REACH.to_owned());
     if !ignored.is_empty() {
         block.push("set by someone other than a person or the orchestrator, so never run (only people and the orchestrator set scheduled tasks; kiwi schedule NAME --clear removes one):".to_owned());
         block.extend(ignored.iter().map(|x| {
