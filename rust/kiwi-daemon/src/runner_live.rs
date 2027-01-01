@@ -45,11 +45,13 @@ pub struct Instructions {
 }
 
 /// A program that runs may still never have read its instructions, so they count as given
-/// only once the agent worked or a turn ended well.
+/// only once the agent worked or a turn ended well. They belong to a session: another one
+/// was told nothing.
 #[derive(Default)]
 enum Told {
     #[default]
     Not,
+    NotThisSession,
     Sent(Instructions),
     Missed(Instructions),
     Given,
@@ -80,6 +82,12 @@ impl Told {
             },
             told => told,
         };
+    }
+
+    fn in_another_session(&mut self) {
+        if matches!(self, Told::Given) {
+            *self = Told::NotThisSession;
+        }
     }
 
     fn proven(&self) -> bool {
@@ -361,8 +369,16 @@ impl Runners {
                     l.said = Some(text.clone());
                     None
                 }
+                AgentEvent::Note { text } => {
+                    l.said = Some(text.clone());
+                    None
+                }
                 AgentEvent::Started { session_id, model } => {
-                    l.session = Some(session_id.clone()).filter(|s| !s.is_empty());
+                    let now = Some(session_id.clone()).filter(|s| !s.is_empty());
+                    if now.is_some() && l.session.is_some() && now != l.session {
+                        l.told.in_another_session();
+                    }
+                    l.session = now;
                     l.unsaved = true;
                     if let Some(m) = model.as_ref().filter(|m| !m.is_empty()) {
                         l.model = Some(m.clone());
@@ -603,6 +619,24 @@ impl Runners {
         }
     }
 
+    /// `id` is about to resume `session`, which was saved because it knew its instructions.
+    pub fn comes_back_to(&self, id: &str, session: Option<&str>) {
+        let Some(session) = session.filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let mut all = self.live.lock().unwrap();
+        let l = all.entry(id.to_string()).or_default();
+        l.session = Some(session.to_owned());
+        l.told = Told::Given;
+    }
+
+    pub fn dropped(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.session = None;
+            l.told.in_another_session();
+        }
+    }
+
     pub fn has_kept(&self, id: &str) {
         if let Some(l) = self.live.lock().unwrap().get_mut(id) {
             l.told = Told::Given;
@@ -775,9 +809,16 @@ impl Runners {
         agent: &str,
         lost: LostTrack,
     ) -> Option<kiwi_harness::Reminder> {
-        self.read_standing(channel, agent, lost)
-            .await?
-            .unwrap_or_else(|_| Some(unread_reminder()))
+        let Ok(reminder) = self.read_standing(channel, agent, lost).await? else {
+            return Some(unread_reminder());
+        };
+        let id = crate::supervised::agent_id(channel, agent);
+        if let (LostTrack::Fresh, Some(whole)) = (lost, &reminder)
+            && !self.is_briefed(&id)
+        {
+            self.briefed(&id, &whole.text, None);
+        }
+        reminder
     }
 
     pub async fn instructions(

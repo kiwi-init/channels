@@ -1463,9 +1463,109 @@ async fn an_agent_at_its_limit_gets_its_instructions_twice_at_most_until_it_goes
     s.stop();
 }
 
+const OPENCODE: &str = r#"#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"method":"initialize"'*)
+      echo "{$id,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}" ;;
+    *'"method":"session/resume"'*)
+      echo "{$id,\"error\":{\"code\":-32002,\"message\":\"session not found\"}}" ;;
+    *'"method":"session/new"'*) echo "{$id,\"result\":{\"sessionId\":\"a-2\"}}" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      echo x >> DIR/turns
+      if [ -e DIR/bad ]; then
+        echo "{$id,\"error\":{\"code\":-32600,\"message\":\"no answer\"}}"
+      else
+        echo "{$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+      fi ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn what_kiwi_says_about_a_session_at_its_start_is_not_the_agent_writing() {
+    let mut s = unbriefed(60_000).await;
+    s.runs("opencode", OPENCODE);
+    s.ask.model = Some("gpt-9".into());
+    s.ask.effort = Some("max".into());
+    s.mark("bad");
+    s.wake();
+    s.until_turn_over(1).await;
+    assert!(s.asks()[0].contains(TOLD), "{:?}", s.asks());
+
+    s.mend();
+    for (nth, told) in [(2, true), (3, false)] {
+        s.wake_for(&format!("wake {nth}")).await;
+        s.until_turn_over(nth).await;
+        let last = s.last_ask();
+        assert!(last.contains(&format!("wake {nth}")), "{last}");
+        assert_eq!(last.contains(TOLD), told, "{nth}: {last}");
+    }
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_session_that_replaces_one_that_cant_be_resumed_gets_the_instructions_next() {
+    let mut s = unbriefed(60_000).await;
+    s.runs("opencode", OPENCODE);
+    let row = json!({
+        "channel": "ch", "agent": "wren", "dir": s.work.path(), "harness": "opencode",
+        "at": 1, "session": "a-1"
+    });
+    let store = s.daemon.shared.store.clone();
+    let row = serde_json::from_value(row).unwrap();
+    store.put_agent(&row).unwrap();
+    let saved = || store.agents().unwrap()[0].session.clone();
+    s.ask.session = Some("a-1".into());
+    for (nth, told, kept) in [(1, false, "a-1"), (2, true, "a-2"), (3, false, "a-2")] {
+        s.wake_for(&format!("wake {nth}")).await;
+        s.until_turn_over(nth).await;
+        let last = s.last_ask();
+        assert!(last.contains(&format!("wake {nth}")), "{last}");
+        assert_eq!(last.contains(TOLD), told, "{nth}: {last}");
+        assert_eq!(s.runners.session("ch/wren").as_deref(), Some("a-2"));
+        pause(200).await;
+        assert_eq!(saved().as_deref(), Some(kept), "{nth}");
+    }
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_new_session_whose_first_turn_fails_still_gets_the_instructions() {
+    let knobs = kiwi_harness::Knobs {
+        fresh_after: 1,
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.mend();
+    has_role(&mut s).await;
+    s.wake();
+    s.until_turn_over(1).await;
+    assert!(s.last_told().contains(TOLD), "{}", s.last_told());
+
+    s.mark("bad");
+    s.kill_agent();
+    s.until_turn_over(2).await;
+    assert!(s.last_told().contains(TOLD), "{}", s.last_told());
+    assert!(s.runners.missed("ch/wren").is_some());
+
+    s.mend();
+    for (nth, told) in [(3, true), (4, false)] {
+        s.wake_for(&format!("wake {nth}")).await;
+        s.until_turn_over(nth).await;
+        let last = s.last_told();
+        assert!(last.contains(&format!("wake {nth}")), "{last}");
+        assert_eq!(last.contains(TOLD), told, "{nth}: {last}");
+    }
+    s.stop();
+}
+
 #[tokio::test]
 async fn instructions_count_as_given_once_the_agent_worked() {
     let text = |t: &str| AgentEvent::Text { text: t.into() };
+    let note = |t: &str| AgentEvent::Note { text: t.into() };
     let tool = || AgentEvent::tool("1", "Bash", "ls".to_string());
     let bad = || AgentEvent::turn_failed("You've hit your limit");
     for (events, given) in [
@@ -1477,6 +1577,7 @@ async fn instructions_count_as_given_once_the_agent_worked() {
             true,
         ),
         (vec![tool(), bad()], true),
+        (vec![note("no gpt-9"), note("no max"), bad()], false),
     ] {
         let runners = Runners::default();
         runners.delivered("ch/wren", "claude", None, Path::new("/w"));

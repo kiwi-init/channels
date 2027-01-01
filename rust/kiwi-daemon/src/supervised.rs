@@ -407,7 +407,7 @@ impl Turns {
     async fn untold(&self, id: &str, why: &Start, ask: Option<&WakeAsk>) -> Option<Option<String>> {
         let Some(missed) = self.runners.missed(id) else {
             return ask
-                .filter(|ask| ask.headless && ask.session.is_none())
+                .filter(|ask| ask.headless)
                 .filter(|_| !self.runners.is_briefed(id))
                 .map(|ask| ask.brief.clone());
         };
@@ -426,7 +426,8 @@ impl Turns {
             return None;
         }
         let enough = matches!(why, Start::Retry(_)) && missed.times > 1;
-        (!enough).then_some(missed.saved)
+        let saved = || ask.and_then(|ask| ask.brief.clone());
+        (!enough).then(|| missed.saved.or_else(saved))
     }
 
     async fn was_told(
@@ -519,7 +520,7 @@ impl Closings {
                 mine.ids = ids.iter().filter_map(|n| n.parse().ok()).collect();
             }
             SupEvent::Agent { agent, event } => match event {
-                AgentEvent::Text { text } => {
+                AgentEvent::Text { text } | AgentEvent::Note { text } => {
                     let mine = self.0.entry(agent.clone()).or_default();
                     mine.text.push(text.trim().to_owned());
                 }
@@ -875,6 +876,7 @@ impl Harness for Supervised {
         let id = agent_id(&ask.channel, &ask.agent);
         let first = !self.added.lock().unwrap().contains(&id);
         if self.added.lock().unwrap().insert(id.clone()) {
+            self.runners.comes_back_to(&id, ask.session.as_deref());
             if ask.why != UNREAD_MESSAGES {
                 self.active.lock().unwrap().insert(id.clone());
             }
@@ -1130,8 +1132,10 @@ async fn keep_sessions(
             }
             _ => {}
         }
-        if let SupEvent::Parked { agent, .. } = &e {
-            runners.parked(agent);
+        match &e {
+            SupEvent::Parked { agent, .. } => runners.parked(agent),
+            SupEvent::SessionDropped { agent, .. } => runners.dropped(agent),
+            _ => {}
         }
         let (id, session) = match &e {
             SupEvent::Agent { agent, .. } | SupEvent::Parked { agent, .. } => {

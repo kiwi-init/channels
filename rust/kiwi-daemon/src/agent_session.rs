@@ -639,7 +639,9 @@ fn tape_rows(lines: &[String]) -> Rows {
             continue;
         };
         match event {
-            AgentEvent::Text { text } => rows.text(at, &text, Kind::Text),
+            AgentEvent::Text { text } | AgentEvent::Note { text } => {
+                rows.text(at, &text, Kind::Text)
+            }
             AgentEvent::Thought { text } => rows.text(at, &text, Kind::Thought),
             AgentEvent::Tool { id, name, summary } => {
                 let i = rows.tool(at, &id, &name, Value::Null);
@@ -747,7 +749,9 @@ impl Tapes {
         }
         let mut event = event.clone();
         match &mut event {
-            AgentEvent::Text { text } | AgentEvent::Thought { text } => {
+            AgentEvent::Text { text }
+            | AgentEvent::Note { text }
+            | AgentEvent::Thought { text } => {
                 *text = clip(text, BODY_MAX).0;
             }
             AgentEvent::ToolDetail {

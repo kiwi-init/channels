@@ -140,6 +140,10 @@ pub enum AgentEvent {
     Text {
         text: String,
     },
+    /// What Kiwi says about the session itself, in the agent's log but not its words.
+    Note {
+        text: String,
+    },
     Tool {
         id: String,
         name: String,
@@ -235,7 +239,7 @@ impl AgentEvent {
                 Some(m) => format!("session {session_id} ({m})"),
                 None => format!("session {session_id}"),
             },
-            AgentEvent::Text { text } => {
+            AgentEvent::Text { text } | AgentEvent::Note { text } => {
                 let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 format!("said: {}", flat.chars().take(400).collect::<String>())
             }

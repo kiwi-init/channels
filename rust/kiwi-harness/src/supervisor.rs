@@ -1014,7 +1014,9 @@ impl Actor {
                         slot.own_turn = starts_turns;
                         slot.unsure = false;
                     }
-                    AgentEvent::Text { .. } | AgentEvent::Tool { .. } => slot.unsure = false,
+                    AgentEvent::Text { .. } | AgentEvent::Note { .. } | AgentEvent::Tool { .. } => {
+                        slot.unsure = false
+                    }
                     AgentEvent::Background { running } if slot.stopping.is_none() => {
                         slot.background.clone_from(running);
                     }
