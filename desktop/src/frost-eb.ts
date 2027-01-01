@@ -20,8 +20,8 @@ const glassMark = (): string => {
 
 export const lookMarks = (): string => frostMark() + glassMark() + wmMark();
 
-export function glassWindow(win: Pointer, changed: (on: boolean) => void): void {
-  if (mac) frostWindow(win, changed);
+export function glassWindow(win: Pointer): void {
+  if (mac) frostWindow(win);
   else if (blursBehind(process.env, process.platform)) clearWindow();
 }
 

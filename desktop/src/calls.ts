@@ -16,8 +16,6 @@ export interface Pushes {
   deepLink: string;
   textStep: TextStep;
   command: UiCommand;
-  frost: boolean;
-  accent: string | null;
   uiUpdate: UiUpdateView | null;
   maximized: boolean;
 }
@@ -85,12 +83,6 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     doctor: () => t.call("doctor"),
     oldPrivate: () => t.call("oldPrivate"),
     deleteOldPrivate: (mark) => t.call("deleteOldPrivate", mark),
-    bringBack: () => t.call("bringBack"),
-    upPlan: () => t.call("upPlan"),
-    upChoices: () => t.call("upChoices"),
-    bringBackOnly: (picks) => t.call("bringBackOnly", picks),
-    upReports: (ids) => t.call("upReports", ids),
-    setLauncher: (seat, words) => t.call("setLauncher", seat, words),
     startAgent: (start) => t.call("startAgent", start),
     stopAgent: (stop) => t.call("stopAgent", stop),
     switchAgent: (to) => t.call("switchAgent", to),
@@ -103,11 +95,9 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     daemonAdopt: () => t.call("daemonAdopt"),
     installCli: () => t.call("installCli"),
     keysAtRest: () => t.call("keysAtRest"),
-    wallpaperTints: (dark) => t.call("wallpaperTints", dark),
     searchMeaning: (ask) => t.call("searchMeaning", ask),
     typesafeKey: () => t.call("typesafeKey"),
     setTypesafeKey: (key) => t.call("setTypesafeKey", key),
-    wallpaperBackdrop: (dark) => t.call("wallpaperBackdrop", dark),
     windowControl: (action) => t.call("windowControl", action),
     windowMaximized: () => t.call("windowMaximized"),
     onMaximized: (cb) => t.listen("maximized", cb),
@@ -139,10 +129,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     onDeepLink: (cb) => t.listen("deepLink", cb),
     onTextStep: (cb) => t.listen("textStep", cb),
     onCommand: (cb) => t.listen("command", cb),
-    onFrost: (cb) => t.listen("frost", cb),
-    getAccentColor: () => t.call("getAccentColor"),
     capabilities: () => t.call("capabilities"),
-    onAccent: (cb) => t.listen("accent", cb),
     setPersonalities: (list) => t.call("setPersonalities", list),
     contextLine: () => t.call("contextLine"),
     setContextLine: (to) => t.call("setContextLine", to),

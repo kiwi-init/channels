@@ -23,7 +23,6 @@ const NO_WINDOWS_PROGRAM = [
   "signer.ts: execFile(cmd)",
   'updater.ts: spawn("/bin/sh")',
   "updater.ts: spawn(cmd)",
-  "wallpaper-path.ts: execFile(cmd)",
 ];
 
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && typeof (v as { type?: unknown }).type === "string";

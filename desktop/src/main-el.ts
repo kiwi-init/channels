@@ -1,21 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  ipcMain,
-  nativeTheme,
-  powerMonitor,
-  protocol,
-  session,
-  systemPreferences,
-  utilityProcess,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent,
-  type WebContents,
-} from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, utilityProcess, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
@@ -442,12 +428,6 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-function followAccent(): void {
-  const push = (): void => host.push("accent", host.accentColor());
-  if (mac) systemPreferences.subscribeNotification("AppleColorPreferencesChangedNotification", push);
-  else if (process.platform === "win32") systemPreferences.on("accent-color-changed", push);
-}
-
 let quitting = false;
 let keysStopped = false;
 let unused: string | null = null;
@@ -519,7 +499,6 @@ else {
       }
       powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
       nativeTheme.on("updated", () => liveWindow()?.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));
-      followAccent();
       if (mac && !app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), "icon.png"));
       let tray: ReturnType<typeof makeTray> | null = null;
       try {

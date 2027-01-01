@@ -1,10 +1,8 @@
 import { dlopen, FFIType, JSCallback, ptr, suffix, type Pointer } from "bun:ffi";
-import fs from "node:fs";
 import path from "node:path";
 
 import type { Haptic } from "./bridge.ts";
 import { PAGE_URL } from "./eb-page.ts";
-import { linuxWallpaper } from "./wallpaper-path.ts";
 
 export const mac = process.platform === "darwin";
 
@@ -67,13 +65,7 @@ export const forceFrostForTest = (frost: boolean): void => void frostShell?.kiwi
 
 export const opaqueForTest = (opaque: boolean): void => void frostShell?.kiwi_frost_opaque_for_test(opaque ? 1 : 0);
 
-let frostChanges: JSCallback | null = null;
-
-export function frostWindow(win: Pointer, changed: (on: boolean) => void): boolean {
-  if (!frostShell) return false;
-  frostChanges = new JSCallback((on: boolean) => changed(on), { args: ["bool"], returns: "void", threadsafe: true });
-  return frostShell.kiwi_window_frost(win, frostChanges.ptr);
-}
+export const frostWindow = (win: Pointer): void => void frostShell?.kiwi_window_frost(win, null);
 
 export const windowAppearance = (win: Pointer, appearance: number): void => void frostShell?.kiwi_window_appearance(win, appearance);
 
@@ -83,55 +75,6 @@ export function windowLooks(): string {
   if (!frostShell) return "";
   const n = Number(frostShell.kiwi_window_looks(ptr(looksBuffer), looksBuffer.length));
   return n > 0 && n < looksBuffer.length ? new TextDecoder().decode(looksBuffer.subarray(0, n)) : "";
-}
-
-const wallpaperShell = mac
-  ? dlopen(shellPath, { kiwi_wallpaper_pixels: { args: [FFIType.ptr, FFIType.u64], returns: FFIType.u64 } }).symbols
-  : linux
-    ? dlopen(shellPath, {
-        kiwi_image_pixels: { args: [FFIType.cstring, FFIType.ptr, FFIType.u64], returns: FFIType.u64 },
-        kiwi_image_pixels_sized: { args: [FFIType.cstring, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.u64], returns: FFIType.u64 },
-      }).symbols
-    : null;
-
-const WALLPAPER_BYTES = 24 * 24 * 4;
-
-const decoded = new Map<string, Uint8Array | null>();
-
-function stampOf(file: string): string | null {
-  try {
-    return String(fs.statSync(file).mtimeMs);
-  } catch {
-    // The wallpaper moved or went away since its path was read: nothing to draw.
-    return null;
-  }
-}
-
-function decodeOnce(file: string, width: number, height: number): Uint8Array | null {
-  if (!wallpaperShell || !("kiwi_image_pixels_sized" in wallpaperShell)) return null;
-  const stamp = stampOf(file);
-  if (stamp === null) return null;
-  const key = `${file}\0${stamp}\0${width}x${height}`;
-  if (decoded.has(key)) return decoded.get(key) ?? null;
-  const out = new Uint8Array(width * height * 4);
-  const got = Number(wallpaperShell.kiwi_image_pixels_sized(ptr(Buffer.from(`${file}\0`)), width, height, ptr(out), out.length)) === out.length ? out : null;
-  decoded.set(key, got);
-  return got;
-}
-
-export async function wallpaperImage(dark: boolean, width: number, height: number): Promise<Uint8Array | null> {
-  const file = await linuxWallpaper(dark);
-  return file ? decodeOnce(file, width, height) : null;
-}
-
-export async function wallpaperPixels(dark: boolean): Promise<Uint8Array | null> {
-  if (!wallpaperShell) return null;
-  if ("kiwi_wallpaper_pixels" in wallpaperShell) {
-    const out = new Uint8Array(WALLPAPER_BYTES);
-    return Number(wallpaperShell.kiwi_wallpaper_pixels(ptr(out), out.length)) === out.length ? out : null;
-  }
-  const file = await linuxWallpaper(dark);
-  return file ? decodeOnce(file, 24, 24) : null;
 }
 
 const trayHost = linux ? dlopen(shellPath, { kiwi_tray_host: { args: [], returns: FFIType.bool } }).symbols.kiwi_tray_host : null;
