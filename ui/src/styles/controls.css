@@ -73,8 +73,7 @@
   box-shadow: inset 0 0 0 1px var(--ink-3);
 }
 
-.ctl-dot.is-doing,
-.ctl-dot.is-waiting {
+.ctl-dot.is-doing {
   width: 9px;
   height: 9px;
   border: 1.5px solid var(--doing);

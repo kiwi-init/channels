@@ -5,11 +5,12 @@ import { dropOldKeys } from "~/live/old-keys"
 const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
 afterAll(() => (was ? Object.defineProperty(globalThis, "localStorage", was) : Reflect.deleteProperty(globalThis, "localStorage")))
 
-test("what only the old look read goes, and nothing else", () => {
+test("what nothing reads any more goes, and nothing else", () => {
   const disk = new Map([
     ["kiwi:v2", "1"],
     ["kiwi:v2:off", "1"],
     ["mc.panes", "{}"],
+    ["mc.back-dismissed", "kiwi/atlas"],
     ["kiwi:v2:column", "320"],
     ["kiwi:draft:k", "{}"],
     ["ui.prefs", "{}"],

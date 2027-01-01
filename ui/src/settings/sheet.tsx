@@ -113,7 +113,6 @@ function common(name: string): ReactNode | undefined {
     case "bad":
     case "online":
     case "offline":
-    case "waiting":
       return <span className={`ctl-dot is-${name}`} />
   }
   return undefined

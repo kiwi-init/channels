@@ -28,7 +28,6 @@ export const PARTS = {
       "ui-modal.ts --dist ui/dist",
       "ui-v2-find-key.ts --dist ui/dist",
       "ui-v2-routing.ts --dist ui/dist",
-      "ui-back-picker.ts --dist ui/dist --browser chromium",
       "ui-dismiss.ts --dist ui/dist --browser chromium",
       "ui-sheet-parse.ts --dist ui/dist --browser chromium",
       "ui-room-members.ts --chromium",
