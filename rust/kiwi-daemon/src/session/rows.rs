@@ -13,9 +13,16 @@ struct Held {
     tidy_at: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Beginning {
+    pub relay: i64,
+    pub usable: i64,
+}
+
 #[derive(Default)]
 pub(super) struct Pool {
     held: Mutex<Held>,
+    beginning: Mutex<Option<Beginning>>,
     pub(super) folds: Folds,
     pub(super) turns: Turns,
 }
@@ -68,6 +75,14 @@ impl Pool {
 
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn begins(&self, at: Beginning) {
+        *self.beginning.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+    }
+
+    pub(super) fn beginning(&self) -> Option<Beginning> {
+        *self.beginning.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(super) fn rows(&self, messages: Vec<Message>) -> Vec<Row> {

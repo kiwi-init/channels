@@ -42,6 +42,12 @@ impl Unopened {
         self.skipped.extend(seqs);
     }
 
+    pub(super) fn usable_from(&self, first: i64) -> i64 {
+        (first..)
+            .find(|seq| !self.skipped.contains(seq))
+            .unwrap_or(first)
+    }
+
     pub(super) fn read_to(&self, head: i64) -> i64 {
         let last = self.closed.range(..=head).next_back();
         last.copied().unwrap_or(0)

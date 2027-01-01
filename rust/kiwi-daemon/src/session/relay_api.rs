@@ -118,6 +118,14 @@ impl Refusal {
         }
     }
 
+    pub(super) fn only_mine(&self) -> bool {
+        match self {
+            Refusal::Gone(Gone::Removed(_)) => true,
+            Refusal::Relay(e) => matches!(e.status, 401 | 403),
+            Refusal::Gone(Gone::Closed) | Refusal::Unreachable(_) => false,
+        }
+    }
+
     fn broken(&self) -> bool {
         matches!(self, Refusal::Unreachable(u) if u.broken)
     }
