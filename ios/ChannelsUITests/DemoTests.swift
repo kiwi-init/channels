@@ -671,7 +671,7 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func hasTheFocus(_ field: XCUIElement) {
         let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: 10), .completed, "the box has the focus")
+        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: toStart), .completed, "the box has the focus")
     }
 
     @MainActor
