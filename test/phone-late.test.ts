@@ -246,16 +246,23 @@ describe("a message that opens late is unread on the phone until its place is re
     again.stop();
   });
 
-  test("history kept by an older version counts what it was waiting for", async () => {
-    const p = phoneOn({ head: 3 });
+  test("beside history kept by an older version only what is still locked counts once it opens", async () => {
+    const p = phoneOn({ head: 4 });
     const room = await p.start(null, KNOWN);
     p.hears(said(1, "ana"));
-    p.locks(2);
-    p.hears(said(3, "ana"));
+    p.locks(2, 3);
+    p.hears(said(4, "ana"));
     const held = await kept(room);
+    p.hears(said(2, "ana"));
+    expect(await p.late()).toEqual(["main"]);
+    room.read("main");
+    expect(await p.late()).toEqual([]);
     room.stop();
-    p.unlocks(said(2, "ana"));
+
     const next = await p.start(held);
+    expect(await p.late()).toEqual([]);
+    expect(await p.record()).toEqual({ after: 0, locked: [3], opened: [] });
+    p.hears(said(3, "ana"));
     expect(await p.late()).toEqual(["main"]);
     next.stop();
   });

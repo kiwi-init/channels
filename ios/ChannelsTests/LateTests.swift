@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class LateTests: XCTestCase {
     private static let other = "late-tests"
-    private let place = "dm:ana~jow"
+    private var place = "dm:ana~jow"
     private var asked: [String] = []
     private var seen: Any?
     private var placeSeen: Any?
@@ -86,25 +86,26 @@ final class LateTests: XCTestCase {
     }
 
     func testNothingIsReadBehindWhereThingsStand() async throws {
+        place = "main"
         let model = try start(mine: false)
         let spot = spot(model)
-        XCTAssertNotNil(model.rooms[spot.code]?.stand)
+        XCTAssertNotNil(model.shown(spot)?.stand)
         model.demo = true
         UserDefaults.standard.set(true, forKey: "standOpen")
         let window = try show(model)
         defer { window.isHidden = true }
-        try await until("the page lies over the conversation") { model.covers.count == 1 && model.placeSeen[spot.id] == 903 }
+        try await until("the page lies over the conversation") { model.covers.count == 1 && model.seen[spot.code] == 903 }
 
         opens(model)
         grows(model, to: 904)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(asked, [])
-        XCTAssertEqual(model.placeSeen[spot.id], 903)
+        XCTAssertEqual(model.seen[spot.code], 903)
         XCTAssertTrue(model.unread(spot))
 
         model.covers.count = 0
         try await until("it was read once the page was gone") { self.asked == [self.place] }
-        XCTAssertEqual(model.placeSeen[spot.id], 904)
+        XCTAssertEqual(model.seen[spot.code], 904)
         XCTAssertFalse(model.unread(spot))
     }
 
@@ -141,7 +142,8 @@ final class LateTests: XCTestCase {
         let model = AppModel()
         var room = try Demo.room()
         let last = line(903, from: mine ? room.me : "ana", mine: mine)
-        room.places.append(ana(room, 903, last))
+        room.places.removeAll { $0.key == place }
+        room.places.append(shownPlace(room, 903, last))
         model.rooms = [room.code: room]
         model.feeds["\(room.code)|\(place)"] = Feed(messages: [last], whole: true)
         model.seen = [:]
@@ -159,15 +161,15 @@ final class LateTests: XCTestCase {
             images: 0, task: nil, reactions: [], shown: "Tuesday", plain: "Tuesday")
     }
 
-    private func ana(_ room: RoomView, _ lastSeq: Int, _ last: MessageView, late: Bool = false) -> PlaceView {
+    private func shownPlace(_ room: RoomView, _ lastSeq: Int, _ last: MessageView, late: Bool = false) -> PlaceView {
         PlaceView(
-            key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: lastSeq, last: last, late: late, membersOnly: false,
-            to: Aim(pk: "ana-key", person: true))
+            key: place, kind: place == "main" ? "main" : "dm", title: "Ana", with: place == "main" ? [] : [room.me, "ana"], withMe: place != "main", task: nil, lastSeq: lastSeq,
+            last: last, late: late, membersOnly: false, to: place == "main" ? nil : Aim(pk: "ana-key", person: true))
     }
 
     private func grows(_ model: AppModel, to seq: Int) {
         guard let room = model.rooms[spot(model).code], let at = room.places.firstIndex(where: { $0.key == place }) else { return XCTFail("no such place") }
-        model.rooms[room.code]?.places[at] = ana(room, seq, line(seq, from: "ana", mine: false), late: room.places[at].late == true)
+        model.rooms[room.code]?.places[at] = shownPlace(room, seq, line(seq, from: "ana", mine: false), late: room.places[at].late == true)
     }
 
     private func spot(_ model: AppModel) -> Spot {

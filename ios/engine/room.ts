@@ -307,7 +307,7 @@ export class Room {
     const failed = failedIn(opened);
     const read = new Set([...this.messages.map((m) => m.seq), ...failed]);
     for (const seq of at.waits) if (!read.has(seq)) this.later.set(seq, this.rows.get(seq) ?? null);
-    const waited = this.lateKnown ? this.late : lock(this.late, [...at.waits, ...this.later.keys()]);
+    const waited = this.lateKnown ? this.late : lock(this.late, this.later.keys());
     this.late = open(waited, new Set(this.messages.map((m) => m.seq)));
     this.lateKnown = true;
     this.covered = at.covered;
