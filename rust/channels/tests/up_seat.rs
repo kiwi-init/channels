@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(40);
 
 const CLAUDE: &str = r#"#!/bin/sh
-[ "$1" = --version ] && { echo "2.9.9 (Claude Code)"; exit 0; }
+case "$1" in --version) echo "2.9.9 (Claude Code)"; exit 0 ;; agents) echo "[]"; exit 0 ;; esac
 mode=$(cat "$HOME/mode")
 [ "$mode" = dies ] && exit 3
 id=fresh-$$
@@ -64,6 +64,18 @@ fn alive(pid: u32) -> bool {
 
 impl Work {
     fn with_an_agent_started_by_hand_that_is_gone() -> Work {
+        Work::after(|work| Some(work.by_hand("s1")))
+    }
+
+    fn with_an_agent_gone_from_its_tmux_pane() -> Work {
+        Work::after(|work| {
+            work.in_tmux(&["new-session", "-d", "-s", "old", "-n", "old", "/bin/sh"]);
+            work.type_in_the_pane("claude --resume s1 -- hello");
+            None
+        })
+    }
+
+    fn after(start: impl FnOnce(&Work) -> Option<Child>) -> Work {
         let (home, relay) = Home::seated();
         let bin = home.bin();
         std::fs::create_dir_all(&bin).unwrap();
@@ -73,16 +85,20 @@ impl Work {
         let work = Work { home, relay };
         work.mode("answers");
         work.home.run("daemon start");
-        let mut first = work.by_hand("s1");
-        let pid = first.id();
+        let first = start(&work);
+        let pid = until("the first agent", &work.home, || work.started().pop()).0;
         until("the first session", &work.home, || {
             (work.seat()["pid"] == json!(pid)).then_some(())
         });
         until("its first answer", &work.home, || {
             work.transcript("s1").contains("on it").then_some(())
         });
-        first.kill().unwrap();
-        first.wait().unwrap();
+        let gone = rustix::process::Pid::from_raw(pid as i32).unwrap();
+        rustix::process::kill_process(gone, rustix::process::Signal::Kill).unwrap();
+        if let Some(mut first) = first {
+            first.wait().unwrap();
+        }
+        until("its end", &work.home, || (!alive(pid)).then_some(()));
         let _ = std::fs::remove_file(work.path("started"));
         assert!(work.seat()["started"].is_string(), "{}", work.seat());
         work
@@ -192,6 +208,84 @@ impl Work {
         self.home.env(&mut c);
         c.args(args).output()
     }
+
+    fn in_tmux(&self, args: &[&str]) -> String {
+        let out = self.tmux(args).unwrap();
+        assert!(out.status.success(), "{args:?}: {}", said(&out));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    fn type_in_the_pane(&self, line: &str) {
+        self.in_tmux(&["send-keys", "-t", "=old:", line, "Enter"]);
+    }
+
+    fn old_pane(&self, what: &str) -> String {
+        self.in_tmux(&["display-message", "-p", "-t", "=old:", what])
+    }
+
+    fn windows(&self) -> Vec<String> {
+        let names = self.in_tmux(&["list-windows", "-a", "-F", "#{window_name}"]);
+        names.lines().map(String::from).collect()
+    }
+}
+
+fn no_tmux() -> bool {
+    let none = Command::new("tmux").arg("-V").output().is_err();
+    if none {
+        eprintln!("no tmux here: skipped");
+    }
+    none
+}
+
+#[cfg(target_os = "linux")]
+fn parent_of(pid: u32) -> String {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"));
+    parent.unwrap().trim().to_string()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn up_types_into_the_agents_old_pane_when_its_shell_is_idle() {
+    if no_tmux() {
+        return;
+    }
+    let work = Work::with_an_agent_gone_from_its_tmux_pane();
+    work.relay.say("@wren the build is green");
+    let out = work.ended(work.up("channel up --since 7d"));
+    assert!(out.status.success(), "{}", said(&out));
+    let pid = work.the_agent_is_back_and_heard("the build is green");
+    assert_eq!(work.windows(), ["old"], "{}", said(&out));
+    assert_eq!(parent_of(pid), work.old_pane("#{pane_pid}"));
+    let shown = work.in_tmux(&["capture-pane", "-p", "-t", "=old:"]);
+    assert!(shown.contains("KIWI_UP_TICKET="), "{shown}");
+    assert!(shown.contains("channel up --redeem"), "{shown}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn up_never_types_into_a_pane_with_an_editor_open() {
+    if no_tmux() {
+        return;
+    }
+    let work = Work::with_an_agent_gone_from_its_tmux_pane();
+    work.type_in_the_pane("cat > \"$HOME/typed\"");
+    until("the editor", &work.home, || {
+        (work.old_pane("#{pane_current_command}") == "cat").then_some(())
+    });
+    let before = work.in_tmux(&["capture-pane", "-p", "-t", "=old:"]);
+
+    let out = work.ended(work.up("channel up --since 7d"));
+    assert!(out.status.success(), "{}", said(&out));
+    let pid = until("a started agent", &work.home, || work.started().pop()).0;
+    assert_ne!(parent_of(pid), work.old_pane("#{pane_pid}"));
+    assert_eq!(work.old_pane("#{pane_current_command}"), "cat");
+    assert_eq!(std::fs::read(work.path("typed")).unwrap(), b"");
+    let after = work.in_tmux(&["capture-pane", "-p", "-t", "=old:"]);
+    assert_eq!(after, before);
+    let mut windows = work.windows();
+    windows.sort();
+    assert_eq!(windows, ["old", "wren"], "{}", said(&out));
 }
 
 #[test]
@@ -221,8 +315,7 @@ fn the_line_up_prints_without_tmux_starts_the_agent() {
 
 #[test]
 fn up_opens_a_tmux_window_with_the_agent_in_it() {
-    if Command::new("tmux").arg("-V").output().is_err() {
-        eprintln!("no tmux here: skipped");
+    if no_tmux() {
         return;
     }
     let work = Work::with_an_agent_started_by_hand_that_is_gone();
@@ -236,10 +329,7 @@ fn up_opens_a_tmux_window_with_the_agent_in_it() {
         said(&out)
     );
     let pid = work.the_agent_is_back_and_heard("the build is green");
-    let shown = work
-        .tmux(&["list-windows", "-a", "-F", "#{window_name}"])
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&shown.stdout).trim(), "wren");
+    assert_eq!(work.windows(), ["wren"]);
     assert!(alive(pid));
 }
 

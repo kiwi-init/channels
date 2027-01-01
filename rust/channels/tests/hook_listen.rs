@@ -1,7 +1,6 @@
 mod room;
 
 use room::{Home, said};
-use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -96,6 +95,7 @@ fn a_hook_waiting_for_a_daemon_ends_with_its_session() {
 #[cfg(unix)]
 #[test]
 fn the_other_hooks_dont_wait_for_a_lost_daemon() {
+    use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixListener;
     for event in ["session-start", "prompt", "stop", "permission"] {
         let home = Home::new();
