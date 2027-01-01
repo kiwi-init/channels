@@ -35,6 +35,7 @@ export async function indexKey(sk: string, roomId: string): Promise<string> {
 const IDLE_MS = 60_000;
 const SAVE_MS = 30_000;
 export const MAX_ENDS = 3;
+export const ENDS_WITHIN_MS = 3_600_000;
 
 type Args<K extends SearchOp> = SearchCalls[K]["args"];
 
@@ -46,7 +47,7 @@ export class SearchHost {
   private readonly loaded = new Map<string, Promise<number>>();
   private readonly idle = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly saves = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly ends = new Map<string, number>();
+  private readonly ends = new Map<string, number[]>();
 
   constructor(
     private readonly spawn: () => SearchWorker,
@@ -121,7 +122,7 @@ export class SearchHost {
   }
 
   private ready(code: string): Promise<number> {
-    if ((this.ends.get(code) ?? 0) >= MAX_ENDS) return Promise.reject(new Error("this channel's search index stopped the search worker too often, so it stays off until Channels starts again"));
+    if (this.lately(code).length >= MAX_ENDS) return Promise.reject(new Error(`this channel's search index ended the search worker ${MAX_ENDS} times within an hour, so it rests for now`));
     let p = this.loaded.get(code);
     if (!p) {
       const at = this.files.get(code);
@@ -174,9 +175,14 @@ export class SearchHost {
   private noteEnd(why: string): void {
     const at = this.pending.values().next().value;
     if (!at) return this.trouble(`the search worker ended while it had nothing to do: ${why}`);
-    const ends = (this.ends.get(at.code) ?? 0) + 1;
+    const ends = [...this.lately(at.code), Date.now()];
     this.ends.set(at.code, ends);
-    this.trouble(`the search worker ended during "${at.op}", ${ends} of ${MAX_ENDS} times for this channel: ${why}`);
+    const rests = ends.length >= MAX_ENDS ? ", so this channel's search index rests until fewer of them are an hour old" : "";
+    this.trouble(`the search worker ended during "${at.op}", ${ends.length} of ${MAX_ENDS} times within an hour for this channel${rests}: ${why}`);
+  }
+
+  private lately(code: string): number[] {
+    return (this.ends.get(code) ?? []).filter((at) => Date.now() - at < ENDS_WITHIN_MS);
   }
 
   private gone(why: string): void {

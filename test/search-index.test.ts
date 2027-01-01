@@ -1,15 +1,15 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { Roster } from "@kiwi/core/state.ts";
-import { SearchCore } from "../desktop/src/search-core.ts";
+import { oneByOne, SearchCore } from "../desktop/src/search-core.ts";
 import { stampFor } from "../desktop/src/search-feed.ts";
-import type { FoldInputs, SearchAsk, SearchOp, SearchReply } from "../desktop/src/search-types.ts";
-import { MAX_ENDS, SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
+import type { FoldInputs, SearchAsk, SearchCalls, SearchOp, SearchReply } from "../desktop/src/search-types.ts";
+import { ENDS_WITHIN_MS, MAX_ENDS, SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
 import { removeIndexFile } from "../desktop/src/search-files.ts";
 import { SearchIndex, type IndexStamp } from "../desktop/src/search-index.ts";
 import { openIndex, sealIndex } from "../desktop/src/search-store.ts";
@@ -232,17 +232,19 @@ function inProcess(): Fake {
     const core = new SearchCore();
     let reply: (r: SearchReply) => void = () => {};
     let dead = false;
-    let queue: Promise<void> = Promise.resolve();
+    const sent = new Map<number, SearchAsk>();
+    const run = oneByOne(core, (r) => {
+      if (dead) return;
+      const ask = sent.get(r.id);
+      if (r.ok && ask) done.push(ask);
+      reply(r);
+    });
     return {
       postMessage: (ask) => {
         asks.push(ask);
         if (held.has(ask.op)) return;
-        queue = queue.then(() =>
-          core.handle(ask).then(
-            (value) => void (!dead && (done.push(ask), reply({ id: ask.id, ok: true, value }))),
-            (e: Error) => void (!dead && reply({ id: ask.id, ok: false, error: e.message })),
-          ),
-        );
+        sent.set(ask.id, ask);
+        run(ask);
       },
       terminate: () => void ((dead = true), ended++),
       onReply: (fn) => void (reply = fn),
@@ -324,6 +326,39 @@ describe("the search host (T977)", () => {
     expect(w.spawned()).toBe(before);
   });
 
+  test("leaving waits for a save that has begun, so the file can't come back after it was deleted", async () => {
+    const gate = Promise.withResolvers<void>();
+    const began = Promise.withResolvers<void>();
+    class Slow extends SearchCore {
+      override async handle(ask: SearchAsk): Promise<SearchCalls[SearchOp]["value"]> {
+        if (ask.op === "save") {
+          began.resolve();
+          await gate.promise;
+        }
+        return super.handle(ask);
+      }
+    }
+    let reply: (r: SearchReply) => void = () => {};
+    const run = oneByOne(new Slow(), (r) => reply(r));
+    const host = new SearchHost(() => ({ postMessage: run, terminate: () => {}, onReply: (fn) => void (reply = fn), onExit: () => {} }), quiet, 60_000, 1);
+    const folder = mkdtempSync(join(dir, "held-"));
+    const file = join(folder, "held.idx");
+    await host.open("c", { file, key: key(), roomId: ROOM });
+    await host.feed("c", lines(1, 50), inputs, 1);
+    await began.promise;
+    let left = false;
+    const leaving = host
+      .forget("c")
+      .then(() => (left = true))
+      .then(() => removeIndexFile(file));
+    await Bun.sleep(30);
+    expect(left).toBe(false);
+    gate.resolve();
+    await leaving;
+    expect(readdirSync(folder)).toEqual([]);
+    host.stop();
+  });
+
   test("a channel whose index ends the worker again and again is left alone and logged, and the others go on", async () => {
     const w = inProcess();
     const said: string[] = [];
@@ -337,13 +372,19 @@ describe("the search host (T977)", () => {
     }
     w.hold([]);
     expect(said).toHaveLength(MAX_ENDS);
-    expect(said.at(-1)).toContain(`"open", ${MAX_ENDS} of ${MAX_ENDS} times for this channel: crashed`);
+    expect(said.at(-1)).toContain(`"open", ${MAX_ENDS} of ${MAX_ENDS} times within an hour for this channel, so this channel's search index rests`);
     const spawned = w.spawned();
-    await expect(host.open("big", big)).rejects.toThrow("stays off until Channels starts again");
-    await expect(host.search("big", "note", ["general"], 10, 5)).rejects.toThrow("stays off");
+    await expect(host.open("big", big)).rejects.toThrow("rests for now");
+    await expect(host.search("big", "note", ["general"], 10, 5)).rejects.toThrow("rests for now");
     expect(w.spawned()).toBe(spawned);
     await host.open("small", { file: join(dir, "small.idx"), key: key(), roomId: ROOM });
     expect(await host.feed("small", lines(1, 5), inputs, 1)).toBe(5);
+    setSystemTime(Date.now() + ENDS_WITHIN_MS);
+    try {
+      expect(await host.open("big", big)).toBe(0);
+    } finally {
+      setSystemTime();
+    }
     host.stop();
   });
 
