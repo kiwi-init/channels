@@ -452,7 +452,10 @@ async fn the_owners_exact_words_and_images_reach_the_session_and_its_closing_tex
         .unwrap();
     let blocks = mine.as_array().unwrap();
     assert!(
-        blocks.iter().any(|b| b["text"] == "  what's *left*?\n— jo"),
+        blocks.iter().any(|b| {
+            let text = b["text"].as_str().unwrap_or_default();
+            text.starts_with(kiwi_core::brief::TALK) && text.ends_with("\n\n  what's *left*?\n— jo")
+        }),
         "{mine}"
     );
     let image = blocks.iter().find(|b| b["type"] == "image").unwrap();

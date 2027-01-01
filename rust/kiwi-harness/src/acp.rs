@@ -289,7 +289,7 @@ impl Acp {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(said) = self.turns.take() {
+        if let Some(said) = self.turns.take(out) {
             self.prompt(said, out);
         }
     }
@@ -321,6 +321,7 @@ impl Acp {
     fn prompt_again(&mut self, out: &mut Out) {
         if let Some((said, _)) = self.refused.take() {
             self.prompt(said, out);
+            out.telling.carrier_runs(true);
         }
     }
 }
@@ -351,6 +352,7 @@ impl Harness for Acp {
         }
         if self.refused.take().is_some() {
             self.busy_since = None;
+            out.telling.carrier_runs(true);
             out.event(AgentEvent::turn_failed("cancelled"));
             self.turns.ended();
             self.pump(out);
@@ -437,6 +439,7 @@ impl Harness for Acp {
             } if self.refuses(&e) && self.sent.is_some() && self.may_wait() => {
                 let due = Instant::now() + self.busy_wait;
                 self.refused = self.sent.take().map(|said| (said, due));
+                out.telling.carrier_runs(false);
             }
             Incoming::Reply {
                 tag: Req::Prompt,

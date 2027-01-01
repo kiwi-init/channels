@@ -103,7 +103,7 @@ impl Pi {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(Said { text, .. }) = self.turns.take() {
+        if let Some(Said { text, .. }) = self.turns.take(out) {
             let mut cmd = Map::new();
             cmd.insert("type".into(), json!("prompt"));
             cmd.insert("message".into(), json!(text));

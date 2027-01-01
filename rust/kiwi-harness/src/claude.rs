@@ -238,6 +238,7 @@ pub struct Claude {
     brief: Said,
     session: Option<String>,
     open: VecDeque<String>,
+    carrier: Option<String>,
     names_answered: bool,
     calls: VecDeque<(String, String)>,
     named: VecDeque<(String, String)>,
@@ -250,6 +251,7 @@ impl Claude {
             brief: spec.first(),
             session: spec.resume.clone(),
             open: VecDeque::new(),
+            carrier: None,
             names_answered: false,
             calls: VecDeque::new(),
             named: VecDeque::new(),
@@ -259,7 +261,12 @@ impl Claude {
 
     fn tell(&mut self, said: &Said, out: &mut Out) {
         let id = new_id();
-        out.write(user_line(said, &id));
+        let mut said = said.clone();
+        if out.telling.complete(&mut said.text) {
+            out.telling.carrier_runs(self.open.is_empty());
+            self.carrier = Some(id.clone());
+        }
+        out.write(user_line(&said, &id));
         self.open.push_back(id);
     }
 
@@ -369,6 +376,12 @@ impl Harness for Claude {
             }
             if matches!(e, AgentEvent::TurnEnd { .. }) {
                 out.answered = self.answered(line);
+                let waits = self.carrier.take_if(|id| !self.open.contains(id)).is_none();
+                out.telling.carrier_runs(!waits);
+                out.event(e);
+                out.telling
+                    .carrier_runs(self.carrier.as_ref() == self.open.front());
+                continue;
             }
             out.event(e);
         }

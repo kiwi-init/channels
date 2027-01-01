@@ -156,22 +156,24 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn add_form(db: &Connection) -> Result<()> {
-    let has = |table: &str| -> Result<bool> {
+fn add_columns(db: &Connection) -> Result<()> {
+    let has = |table: &str, name: &str| -> Result<bool> {
         db.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = 'form')",
-            [table],
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, name],
             |r| r.get(0),
         )
     };
-    for table in ["log", "log_base"] {
-        if has(table)? {
+    for (table, name, kind) in [
+        ("log", "form", "INTEGER NOT NULL DEFAULT 0"),
+        ("log_base", "form", "INTEGER NOT NULL DEFAULT 0"),
+        ("agents", "told", "TEXT"),
+    ] {
+        if has(table, name)? {
             continue;
         }
-        let added = db.execute_batch(&format!(
-            "ALTER TABLE {table} ADD COLUMN form INTEGER NOT NULL DEFAULT 0;"
-        ));
-        if !has(table)? {
+        let added = db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind};"));
+        if !has(table, name)? {
             added?;
         }
     }
@@ -196,7 +198,7 @@ impl Store {
         // Small: the daemon's whole state is kilobytes, and RSS matters more than speed.
         db.execute_batch("PRAGMA cache_size = -256; PRAGMA secure_delete = ON;")?;
         db.execute_batch(SCHEMA)?;
-        add_form(&db)?;
+        add_columns(&db)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -218,7 +220,7 @@ impl Store {
     pub fn memory() -> Result<Store> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(SCHEMA)?;
-        add_form(&db)?;
+        add_columns(&db)?;
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             waits: Arc::default(),
@@ -414,6 +416,23 @@ impl Store {
                     })
                 })?
                 .collect()
+        })
+    }
+
+    /// The session of an agent that has its instructions: empty when the one it is in lacks
+    /// them, `None` when nobody kept track.
+    pub fn told(&self, channel: &str, agent: &str) -> Result<Option<String>> {
+        self.with(|db| {
+            let told = "SELECT told FROM agents WHERE channel = ?1 AND agent = ?2";
+            let told = db.query_row(told, [channel, agent], |r| r.get(0));
+            Ok(told.optional()?.flatten())
+        })
+    }
+
+    pub fn set_told(&self, channel: &str, agent: &str, session: &str) -> Result<()> {
+        self.with(|db| {
+            let set = "UPDATE agents SET told = ?3 WHERE channel = ?1 AND agent = ?2";
+            db.execute(set, [channel, agent, session]).map(|_| ())
         })
     }
 

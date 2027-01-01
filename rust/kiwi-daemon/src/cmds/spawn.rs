@@ -1006,23 +1006,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                 Err(_) => (
                     s.head().await.unwrap_or(0).max(0) as u64,
                     false,
-                    format!(
-                        "You're {} in \"{alias}\". Check `kiwi listen --now`.",
-                        task.handle
-                    )
-                    .into(),
+                    String::new().into(),
                 ),
             }
         }
-        None => (
-            0,
-            false,
-            format!(
-                "You're {} in \"{alias}\". Check `kiwi listen --now`.",
-                task.handle
-            )
-            .into(),
-        ),
+        None => (0, false, String::new().into()),
     };
 
     let row = AgentRow {

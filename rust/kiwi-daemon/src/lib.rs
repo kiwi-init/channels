@@ -919,7 +919,9 @@ impl Daemon {
             }
             if Path::new(&row.dir).is_dir() {
                 let h = shared.host(&row);
-                if h.spec.headless && row.session.is_none() && row.brief.is_some() {
+                let told = shared.store.told(&row.channel, &row.agent).map_err(io)?;
+                let without = row.session.is_none() || told.is_some_and(|told| told.is_empty());
+                if h.spec.headless && without && row.brief.is_some() {
                     h.tell(agent::Ctl::Brief(String::new().into()));
                 }
             } else {

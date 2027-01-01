@@ -9,7 +9,7 @@
 //!
 //! Every message is answered `echo: <message>`. Words in a message change what happens:
 //! `#hang` never answers and `#crash` exits 3 mid-turn (unless the message is a revive),
-//! `#hangforever` never answers at all, `#fail` fails the turn, `#child` starts a
+//! `#hangforever` never answers at all, `#slow` answers after 0.4 s, `#fail` fails the turn, `#child` starts a
 //! `sleep 300` grandchild first. `#takes2` waits for two more messages and answers all three in
 //! one turn, `#alone` has Claude Code start and end a turn of its own first, and `#oldid` names a
 //! message from another run as answered too. With `FAKE_NO_LIST` set, Claude Code doesn't say which
@@ -54,6 +54,9 @@ fn act(text: &str) -> Act {
     }
     // A revived session is told so first; it then answers, unless told to hang forever.
     let revived = text.contains("Kiwi restarted");
+    if text.contains("#slow") {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
     if text.contains("#crash") && !revived {
         std::process::exit(3);
     }

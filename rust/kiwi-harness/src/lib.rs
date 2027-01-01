@@ -32,6 +32,7 @@ pub mod quiet;
 pub mod rpc;
 pub mod spec;
 pub mod supervisor;
+pub mod telling;
 #[cfg(unix)]
 pub mod tmux;
 
@@ -43,6 +44,7 @@ pub use protocol::{Harness, Out};
 pub use quiet::Quiet;
 pub use spec::{AgentEvent, Capabilities, Image, Permission, Said, SessionSpec, TurnUsage};
 pub use supervisor::{Knobs, Reminder, Run, SupEvent, Supervisor};
+pub use telling::{Instructions, Refused};
 
 /// The adapter for a spec's harness, for a session in a process of its own.
 pub fn adapter(spec: &SessionSpec) -> Box<dyn Harness> {
