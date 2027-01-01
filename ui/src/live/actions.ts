@@ -240,7 +240,7 @@ export function makeActions(): Actions {
       }),
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
-    correctLine: async (code, seq, edited, line) => (await rare()).correctLine(code, seq, edited, line),
+    correctLine: async (code, seq, edited, line, refusedAfter) => (await rare()).correctLine(code, seq, edited, line, refusedAfter),
     isDeleted: (code, seq) => openedRun(code)?.state.deleted.has(seq) ?? false,
     answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
     answerQuestion: async (code, id, text) =>

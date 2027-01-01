@@ -14,6 +14,7 @@ export interface DocChange {
 interface Late {
   change: DocChange
   helps: boolean
+  saidGone?: boolean
 }
 
 const newest = new Map<string, symbol>()
@@ -21,9 +22,11 @@ const last = new Map<string, symbol>()
 const late = new Map<string, Map<string, Late>>()
 const showing = new Map<string, () => void>()
 
-export function refusedLater({ chat, id, isGone }: Pick<DocChange, "chat" | "id" | "isGone">): void {
+export function refusedLater({ chat, id, isGone }: Pick<DocChange, "chat" | "id" | "isGone">, isNews = true): void {
   const open = late.get(chat) ?? new Map<string, Late>()
-  if (newest.has(id) || open.has(id)) return
+  const had = open.get(id)
+  if (newest.has(id) || (had ? had.saidGone || !isGone() : !isNews)) return
+  had?.change.over()
   open.set(id, { change: { chat, id, isGone, start: () => Promise.resolve("stuck"), over: () => {} }, helps: false })
   late.set(chat, open)
   show(chat)
@@ -82,6 +85,7 @@ async function tryAgain(chat: string): Promise<void> {
 function show(chat: string): void {
   const open = [...(late.get(chat)?.values() ?? [])]
   if (!open.length) return showing.get(chat)?.()
+  for (const l of open) l.saidGone = l.change.isGone()
   const lasts = {
     key: `doc-late:${chat}`,
     until: (over: () => void) => {

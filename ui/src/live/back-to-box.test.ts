@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client"
 
 import type { StoredMember } from "@kiwi/channel/store.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
-import { linePosted, OWN_LINES_KEY } from "~/chat/doc/own-lines"
+import { OWN_LINES_KEY } from "~/chat/doc/own-lines"
 import { composerKey, drafts, forgetDrafts } from "~/chat/drafts"
 import { t } from "~/i18n/i18n"
 import { discardLine, useBackToBox } from "~/live/back-to-box"
@@ -123,12 +123,11 @@ test("the part that moves a line loads only once the disk says that it goes out 
 })
 
 test("a line that is sent keeps its message's number for after a restart", async () => {
-  linePosted("b9", "ship it")
   const row = rowOf(general, "ship it", "id9", 9, { block: { th: "th1", id: "b9" } })
   changeUnsent(me, () => [row])
   await overRelay(member, row, { held: false, byItself: false, from, line: { back: "gone" }, send: () => Promise.resolve(41), refused: (words) => words, failed() {} })
   await Bun.sleep(5)
-  expect(JSON.parse(notes.get(OWN_LINES_KEY) ?? "[]")).toEqual([{ block: "b9", seq: 41, corrected: null }])
+  expect(JSON.parse(notes.get(OWN_LINES_KEY) ?? "[]")).toEqual([{ block: "b9", seq: 41 }])
 })
 
 test("a message refused on its way waits for the disk in the same way, and stays a red line when the disk refuses", async () => {

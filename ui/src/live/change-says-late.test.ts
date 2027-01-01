@@ -798,45 +798,46 @@ test("an edit whose channel leaves the app's list while it is being sent leaves 
   expect(await isPressed()).toBe(false)
 })
 
-const fromEarlierWindow = (words: string, body: string, kept: { seq: number | null; corrected: number | null }): string => {
+const ownLine = (words: string): string => {
   const id = say(host, words)
-  disk.set(OWN_LINES_KEY, JSON.stringify([{ block: id, ...kept }]))
-  messages.push({ v: 1, id: "m9", seq: 9, from: "jow", pk: "pk-jow", sigOk: true, ts: 9000, kind: "msg", body, block: { th: "th1", id } } as Wire)
+  messages.push({ v: 1, id: "m9", seq: 9, from: "jow", pk: "pk-jow", sigOk: true, ts: 9000, kind: "msg", body: words, block: { th: "th1", id } } as Wire)
   return id
 }
 
-const editIsFollowed = async (id: string, body: string): Promise<void> => {
-  event(101, { op: "msg.edit", seq: 9, body })
+const fromEarlierWindow = (words: string): string => {
+  const id = ownLine(words)
+  disk.set(OWN_LINES_KEY, JSON.stringify([{ block: id, seq: 9 }]))
+  return id
+}
+
+const shutsOut = (): void => {
+  gate = new Y.Doc()
+  Y.applyUpdate(gate, Y.encodeStateAsUpdate(host))
+  raiseWriterFloor(gate, DOC_LEVEL + 1)
+}
+
+const shutsOutLater = (): (() => void) => {
+  const open = new Y.Doc()
+  Y.applyUpdate(open, Y.encodeStateAsUpdate(host))
+  gate = open
+  return () => raiseWriterFloor(open, DOC_LEVEL + 1)
+}
+
+test("after a restart an edit leaves the line as it is", async () => {
+  arrive.whole()
+  const id = fromEarlierWindow("posted words")
+  event(101, { op: "msg.edit", seq: 9, body: "new words" })
   const follower = followLines(host, "jow", correct)
-  follower.take([{ seq: 9, from: "jow", at: 1, text: wrote(body), block: id, where: { kind: "room", room: "general" }, edited: 101_000 }])
+  follower.take([{ seq: 9, from: "jow", at: 1, text: wrote("new words"), block: id, where: { kind: "room", room: "general" }, edited: 101_000 }])
   await passes(OTHERS_FIRST_MS + 100)
   await passes(100)
   follower.stop()
-}
-
-test.each([
-  ["the words it was posted with", "posted words", "posted words", "new words"],
-  ["the words below its quote", "posted words", "> asked before\n\nposted words", "new words"],
-  ["words somebody added", "posted words and more", "posted words", "posted words and more"],
-  ["somebody else's words", "their words", "posted words", "their words"],
-] as const)("after a restart an edit meets a line that holds %s", async (_, line, body, then) => {
-  arrive.whole()
-  const id = fromEarlierWindow(line, body, { seq: null, corrected: null })
-  await editIsFollowed(id, "new words")
-  expect(texts()).toEqual(["old words", "other words", then])
-  expect(said).toEqual([])
-})
-
-test("after a restart an edit the line already got isn't written over words somebody put back", async () => {
-  arrive.whole()
-  const id = fromEarlierWindow("posted words", "posted words", { seq: 9, corrected: 101_000 })
-  await editIsFollowed(id, "new words")
   expect(texts()).toEqual(["old words", "other words", "posted words"])
 })
 
 test("a message deleted outside the loaded messages takes its line along, and only its own", async () => {
   arrive.whole()
-  const id = fromEarlierWindow("deleted words", "deleted words", { seq: 9, corrected: null })
+  const id = fromEarlierWindow("deleted words")
   unloaded = 9
   event(101, { op: "msg.delete", seq: 9 })
   const follower = followLines(host, "jow", correct)
@@ -852,7 +853,7 @@ test("a message deleted outside the loaded messages takes its line along, and on
 
 test("a message that isn't loaded and isn't deleted keeps its line", async () => {
   arrive.whole()
-  const id = fromEarlierWindow("kept words", "kept words", { seq: 9, corrected: null })
+  const id = fromEarlierWindow("kept words")
   unloaded = 9
   shown()
   expect(actions.isDeleted!("c", 9)).toBe(false)
@@ -864,9 +865,7 @@ test.each([
   ["an edit", { op: "msg.edit", seq: 1, body: "new words" }, "new words", () => notEdited()],
   ["a deletion", { op: "msg.delete", seq: 1 }, null, () => notDeleted()],
 ] as const)("a line's correction to %s that is refused after it was written says so", async (_, ev, words, notice) => {
-  gate = new Y.Doc()
-  Y.applyUpdate(gate, Y.encodeStateAsUpdate(host))
-  raiseWriterFloor(gate, DOC_LEVEL + 1)
+  shutsOut()
   arrive.whole()
   event(101, ev)
   void correct(1, words)
@@ -878,7 +877,8 @@ test.each([
 
 test("a deletion goes in time though the correction before it waits for an older message that never comes", async () => {
   arrive.whole()
-  const id = fromEarlierWindow("posted words", "posted words", { seq: 9, corrected: null })
+  const id = ownLine("posted words")
+  linePosted(id, "posted words")
   messages = messages.map((m) => ({ ...m, re: [5] }))
   lost = { placeOf: new Map(), threadOf: new Map(), roomOf: new Map() }
   hangs = true
@@ -892,6 +892,77 @@ test("a deletion goes in time though the correction before it waits for an older
   await passes(100)
   expect(texts()).toEqual(["old words", "other words", "posted words"])
   await passes(15_000)
+  await passes(100)
+  follower.stop()
+  expect(texts()).toEqual(["old words", "other words"])
+})
+
+test.each([
+  ["its place is looked up", 0],
+  ["its document opens", 10],
+] as const)("an edit's correction that turns into a deletion while %s is told as a deletion", async (_, ms) => {
+  const shuts = shutsOutLater()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  void correct(1, "new words")
+  if (ms) await passes(ms)
+  expect(opens).toBe(ms ? 1 : 0)
+  shuts()
+  event(102, { op: "msg.delete", seq: 1 })
+  arrive.whole()
+  await passes(1_000)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
+})
+
+test.each([
+  ["refused after it was written", false],
+  ["refused at once", true],
+] as const)("a deletion %s replaces the notice of the edit refused before it, once", async (_, isKnown) => {
+  shutsOut()
+  arrive.whole()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  void correct(1, "new words")
+  await passes(1_000)
+  expect(notices()).toEqual([[notEdited(), undefined]])
+  if (isKnown) raiseWriterFloor(host, DOC_LEVEL + 1)
+  event(102, { op: "msg.delete", seq: 1 })
+  void correct(1, null)
+  await passes(16_000)
+  const both = [
+    [notEdited(), undefined],
+    [notDeleted(), undefined],
+  ]
+  expect(notices()).toEqual(both)
+  void correct(1, null)
+  await passes(16_000)
+  expect(notices()).toEqual(both)
+})
+
+test("a correction refused at once says nothing of its own", async () => {
+  raiseWriterFloor(host, DOC_LEVEL + 1)
+  arrive.whole()
+  event(101, { op: "msg.delete", seq: 1 })
+  const end = correct(1, null)
+  await passes(16_000)
+  expect(await end).toBe("stuck")
+  expect(said).toEqual([])
+})
+
+test.each([
+  ["isn't loaded", 9],
+  ["is loaded", 0],
+] as const)("a deleted message that %s keeps its line until its thread is known, and then takes it along", async (_, hidden) => {
+  arrive.whole()
+  fromEarlierWindow("deleted words")
+  unloaded = hidden
+  lost = { docs: new Map() }
+  event(101, { op: "msg.delete", seq: 9 })
+  const follower = followLines(host, "jow", correct)
+  follower.take([], (seq) => actions.isDeleted!("c", seq))
+  await passes(100)
+  expect(texts()).toEqual(["old words", "other words", "deleted words"])
+  lost = {}
+  shown()
+  await passes(OTHERS_FIRST_MS + 100)
   await passes(100)
   follower.stop()
   expect(texts()).toEqual(["old words", "other words"])

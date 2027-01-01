@@ -619,7 +619,7 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
   const follower = useRef<LineFollower | null>(null)
   useEffect(() => {
     if (!live || !isReady) return
-    const f = followLines(live.doc, me, async (seq, edited, block) => (await actions.correctLine?.(code, seq, edited, { thread, block })) ?? "no-doc")
+    const f = followLines(live.doc, me, async (seq, edited, block, refusedAfter) => (await actions.correctLine?.(code, seq, edited, { thread, block }, refusedAfter)) ?? "no-doc")
     follower.current = f
     return () => {
       f.stop()

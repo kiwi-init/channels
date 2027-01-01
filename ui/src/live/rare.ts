@@ -18,7 +18,6 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
 import { NOT_NOW } from "~/chat/doc/live"
 import { isVersion } from "~/chat/doc/own-lines"
-import { excerptOf } from "~/chat/quote"
 import { stayIn } from "~/live/chat-stay"
 import { followDocChange, refusedLater } from "~/live/doc-late"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
@@ -333,17 +332,13 @@ async function placeInTime(run: Run, seq: number): Promise<Whereabouts | null | 
   }
 }
 
-const wasPostedAs = ({ body }: Message, line: string): boolean => line.trim() === body.trim() || line.trim() === excerptOf(body)?.rest
-
 const wasEditedTo = (run: Run, seq: number, words: string): boolean =>
   run.messages.some(({ seq: at, ev }) => ev?.op === "msg.edit" && ev.seq === seq && ev.body === words && !run.state.rejected.has(at))
 
-export async function correctLine(code: string, seq: number, edited: string | null, line: { thread: string; block: string }): Promise<BlockChange> {
+export async function correctLine(code: string, seq: number, edited: string | null, line: { thread: string; block: string }, refusedAfter: () => void = () => {}): Promise<BlockChange> {
   const run = need(code)
   const m = run.messages.find((x) => x.seq === seq)
-  const th = run.state.docs.get(line.thread)
-  const block = m ? m.block : edited === null && th !== undefined ? { th, id: line.block } : undefined
-  if (!block) return "no-doc"
+  if (m ? !m.block : edited !== null) return "no-doc"
   const at = edited === null ? null : await placeInTime(run, seq)
   if (at === "late") return "late"
   const isMoving = (now: Run): boolean => pressed.has(`${code}\n${seq}`) || now.state.edits.get(seq)?.body !== edited
@@ -353,20 +348,33 @@ export async function correctLine(code: string, seq: number, edited: string | nu
   }
   const opened = openedRun(code)
   if (!opened) return "late"
-  if (wanted(opened) === undefined) return edited !== null && isMoving(opened) ? "late" : "no-doc"
-  return changeBlock(
+  const first = wanted(opened)
+  if (first === undefined) return edited !== null && isMoving(opened) ? "late" : "no-doc"
+  const { docs } = opened.state
+  const th = m?.block?.th ?? docs.get(line.thread)
+  if (th === undefined || (first === null && ![...docs.values()].includes(th))) return "late"
+  const block = { th, id: m?.block?.id ?? line.block }
+  let isGone = first === null
+  const refused = (isNews: boolean): void => refusedLater({ chat: `${code}\n${th}`, id: `${code}\n${seq}`, isGone: () => isGone }, isNews)
+  const end = await changeBlock(
     (thread, id, on) => opened.ch.doc(thread, id, on),
-    opened.state.docs,
+    docs,
     block,
     (held) => {
       const now = openedRun(code)
       const words = now ? wanted(now) : undefined
-      if (!now || !m || typeof words !== "string" || held === null) return words
-      return isVersion(block.id, held) || wasPostedAs(m, held) || wasEditedTo(now, seq, held) ? words : held
+      isGone = words === null
+      if (!now || typeof words !== "string" || held === null) return words
+      return isVersion(block.id, held) || wasEditedTo(now, seq, held) ? words : held
     },
     undefined,
-    () => refusedLater({ chat: `${code}\n${block.th}`, id: `${code}\n${seq}`, isGone: () => edited === null })
+    () => {
+      refusedAfter()
+      refused(true)
+    }
   )
+  if (end === "stuck") refused(false)
+  return end
 }
 
 export async function answerStep(code: string, id: string, reply: StepReply): Promise<number> {

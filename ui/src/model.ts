@@ -899,7 +899,7 @@ export interface Actions {
   react(code: string, seq: number, emoji: string): void
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void
-  correctLine?(code: string, seq: number, edited: string | null, line: { thread: string; block: string }): Promise<BlockChange>
+  correctLine?(code: string, seq: number, edited: string | null, line: { thread: string; block: string }, refusedAfter?: () => void): Promise<BlockChange>
   isDeleted?(code: string, seq: number): boolean
   answerPermission(code: string, id: string, allow: boolean): void
   answerQuestion(code: string, id: string, text: string): Promise<boolean>

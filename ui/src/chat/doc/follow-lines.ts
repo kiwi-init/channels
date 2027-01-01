@@ -1,14 +1,14 @@
 import type * as Y from "yjs"
 import { blocksOf, type Block } from "@kiwi/core/doc/blocks.ts"
 
-import { isCorrected, isPostedHere, lineCorrected, linesNumbered, numberedLines } from "~/chat/doc/own-lines"
+import { isCorrected, isPostedHere, lineCorrected, lineRefused, numberedLines } from "~/chat/doc/own-lines"
 import type { BlockChange, Message } from "~/model"
 import { wordsRaw } from "~/words"
 
 export const OTHERS_FIRST_MS = 25_000
 const TIMER_SLACK_MS = 20
 
-export type CorrectLine = (seq: number, edited: string | null, block: string) => Promise<BlockChange>
+export type CorrectLine = (seq: number, edited: string | null, block: string, refusedAfter: () => void) => Promise<BlockChange>
 
 type Behind = { kind: "deleted"; seq: number } | { kind: "edited"; seq: number; at: number; text: string; from: number }
 
@@ -39,16 +39,21 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
     timers.add(timer)
   }
 
-  const settle = (id: string, change: Behind): void => {
+  const settle = (id: string, change: Behind, isRefused = false): void => {
     settled.set(id, change)
-    if (change.kind === "edited") lineCorrected(id, change)
+    if (change.kind === "edited" && !isRefused) lineCorrected(id, change)
   }
 
   const start = async (id: string, change: Behind): Promise<void> => {
     busy.add(id)
     let end: BlockChange
+    let isRefused = false
+    const refusedAfter = (): void => {
+      isRefused = true
+      if (change.kind === "edited") lineRefused(id, change)
+    }
     try {
-      end = await correct(change.seq, change.kind === "edited" ? change.text : null, id)
+      end = await correct(change.seq, change.kind === "edited" ? change.text : null, id, refusedAfter)
     } catch {
       // The channel can't be read just now: the line stays as it is, and the next look tries again.
       end = "late"
@@ -58,7 +63,7 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
     if (end === "late") {
       resting.set(id, change)
       later(waitMs, () => void (resting.get(id) === change && resting.delete(id)))
-    } else settle(id, change)
+    } else settle(id, change, isRefused || end === "stuck")
     look()
   }
 
@@ -91,10 +96,8 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
   return {
     take: (messages, isDeleted = () => false) => {
       const next = new Map<string, Behind>()
-      const seqs = new Map<string, number>()
       for (const m of messages) {
         if (m.from !== me || m.block === undefined || m.pending) continue
-        if (m.seq > 0) seqs.set(m.block, m.seq)
         if (m.deleted) next.set(m.block, { kind: "deleted", seq: m.seq })
         else if (m.edited !== undefined) {
           const change: Behind = { kind: "edited", seq: m.seq, at: m.edited, text: wordsRaw(m.text), from: Date.now() + waitMs }
@@ -104,8 +107,7 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
           if (!isSame(had, change)) later(waitMs + TIMER_SLACK_MS, () => {})
         }
       }
-      linesNumbered(seqs)
-      for (const { block, seq } of numberedLines()) if (!seqs.has(block) && isDeleted(seq)) next.set(block, { kind: "deleted", seq })
+      for (const { block, seq } of numberedLines()) if (isDeleted(seq)) next.set(block, { kind: "deleted", seq })
       behind = next
       lookSoon()
     },

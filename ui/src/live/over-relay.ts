@@ -92,10 +92,10 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
 
 async function keepNumber(block: string, seq: number): Promise<void> {
   try {
-    const { linesNumbered } = await import("~/chat/doc/own-lines")
-    linesNumbered(new Map([[block, seq]]))
+    const { lineNumbered } = await import("~/chat/doc/own-lines")
+    lineNumbered(block, seq)
   } catch {
-    // The message is sent either way; the open chat gives its line the number once the message is loaded.
+    // The message is sent either way; a deletion still reaches its line while the message is loaded.
   }
 }
 
