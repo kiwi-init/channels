@@ -291,12 +291,14 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func answerAndLeave(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
-        let app = try whileAway(how, more)
+        let back = sign()
+        let app = try whileAway(how, ["-backWith", back.path] + more)
         answerAna(app)
         box(app).tap()
         box(app).typeText("Tuesday")
         app.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(app).waitForNonExistence(timeout: 5), "the conversation is closed while the answer is out")
+        XCTAssertTrue(box(app).waitForNonExistence(timeout: 10), "the conversation is closed while the answer is out")
+        try Data().write(to: back)
         return app
     }
 
