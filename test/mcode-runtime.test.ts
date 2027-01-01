@@ -59,7 +59,7 @@ test.if(process.platform === "linux")("an old process start or an absent session
   expect(boundMcodeSession(process.pid, started)).toBeNull();
 });
 
-test.if(process.platform === "linux")("Bring agents back offers only a recorded mcode session in its saved workspace", () => {
+test.if(process.platform === "linux")("kiwi up offers only a recorded mcode session in its saved workspace", () => {
   const plans = planUp(
     {
       channels: { test: { roomId: "room", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-x" } },

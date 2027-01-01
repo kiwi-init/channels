@@ -49,7 +49,7 @@ const plansFor = (file: ReturnType<typeof nextRunning>, boot: string): SeatPlan[
 
 const kinds = (plans: readonly SeatPlan[]) => plans.map((p) => [p.as, p.kind]);
 
-describe("Bring agents back offers a seat that stopped this boot, and a short boot keeps the record (#2782)", () => {
+describe("kiwi up offers a seat that stopped this boot, and a short boot keeps the record (#2782)", () => {
   test("a seat seen alive this boot and gone since is offered, with when and why it stopped, not refused as 'wasn't running'", () => {
     place(deadClaude("keeper"), deadClaude("hedgehog"));
     let file = nextRunning(null, "boot-0", [seat("keeper")], 0);
