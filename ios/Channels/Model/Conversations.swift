@@ -137,6 +137,15 @@ extension RoomView {
         spot.general ? leadSpot : Spot(code: code)
     }
 
+    func withPerson(_ place: PlaceView) -> Bool {
+        guard place.key != sideKey, place.to?.person == true, let other = other(in: place) else { return false }
+        return !isMe(other)
+    }
+
+    var listed: [PlaceView] {
+        places.filter { $0.kind == "room" } + places.filter(withPerson)
+    }
+
     func asks(in key: String) -> [AskView] {
         key == "main" ? asks.filter { $0.place != sideKey } : asks.filter { $0.place == key }
     }

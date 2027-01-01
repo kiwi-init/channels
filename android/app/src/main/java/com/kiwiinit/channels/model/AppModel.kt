@@ -801,7 +801,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     private suspend fun syncMarks(code: String, write: Boolean) {
         val room = rooms[code] ?: return
         if (room.gone != null) return
-        val keys = listOf("main") + listOfNotNull(room.sideKey) + room.roomPlaces.map { it.key }
+        val keys = listOf("main") + listOfNotNull(room.sideKey) + room.listed.map { it.key }
         val local = marksOf(code, keys, seen, placeSeen)
         if (write && (local.isEmpty() || wroteMarks[code] == local)) return
         val merged = try {

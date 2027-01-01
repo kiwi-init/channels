@@ -78,7 +78,7 @@ struct ChannelRows: View {
     @Environment(AppModel.self) private var model
 
     private var rooms: [Spot] {
-        [Spot(code: room.code)] + room.places.filter { $0.kind == "room" }.map { Spot(code: room.code, place: $0.key) }
+        [Spot(code: room.code)] + room.listed.map { Spot(code: room.code, place: $0.key) }
     }
 
     var body: some View {
@@ -87,9 +87,18 @@ struct ChannelRows: View {
                 Button {
                     model.go(.place(spot))
                 } label: {
-                    let last = room.placeView(spot.place)?.last
-                    ConvoRow(title: spot.general ? spoken("general") : room.spotTitle(spot.place), line: roomLine(last), at: last?.date, unread: model.unread(spot)) {
-                        Image(systemName: "number").foregroundStyle(Tone.ink2).iconDisc(Tone.raised)
+                    let place = room.placeView(spot.place)
+                    let last = place?.last
+                    let person = place.flatMap(room.other(in:))
+                    ConvoRow(
+                        title: spot.general ? spoken("general") : room.spotTitle(spot.place), line: roomLine(last, alone: person != nil), at: last?.date,
+                        unread: model.unread(spot)
+                    ) {
+                        if let person {
+                            Face(name: person, member: room.member(person), size: 44)
+                        } else {
+                            Image(systemName: "number").foregroundStyle(Tone.ink2).iconDisc(Tone.raised)
+                        }
                     }
                 }
                 .flatRow()
@@ -117,8 +126,9 @@ struct ChannelRows: View {
         .buttonStyle(.plain)
     }
 
-    private func roomLine(_ last: MessageView?) -> String {
+    private func roomLine(_ last: MessageView?, alone: Bool) -> String {
         guard let last else { return room.connection == .connecting ? spoken("Connecting…") : spoken("No messages yet") }
+        if alone && !last.mine { return Self.words(last) }
         return spoken("\(last.mine ? spoken("You") : room.display(last.from)): \(Self.words(last))")
     }
 
@@ -316,7 +326,7 @@ struct PeekView: View {
                 ForEach(Array(messages.enumerated()), id: \.element.seq) { index, m in
                     let first = index == 0 || messages[index - 1].from != m.from
                     let last = index == messages.count - 1 || messages[index + 1].from != m.from
-                    BubbleRow(message: m, first: first, last: last, room: room, solo: spot.place == room.sideKey, reply: { _ in }, jump: { _ in }, answer: { _ in })
+                    BubbleRow(message: m, first: first, last: last, room: room, solo: spot.place.hasPrefix("dm:"), reply: { _ in }, jump: { _ in }, answer: { _ in })
                 }
             } else {
                 Spacer(minLength: 0)
