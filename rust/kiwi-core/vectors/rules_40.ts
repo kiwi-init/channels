@@ -1,5 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Message } from "../../../packages/core/src/protocol.ts";
+import { publicBoard } from "../../../packages/core/src/public-base.ts";
+import { fold, type FoldBase, type Roster } from "../../../packages/core/src/state.ts";
 
 const T = 1_800_000_000_000;
 
@@ -90,6 +93,25 @@ const cases: Case[] = [
     ],
   },
   {
+    name: "closing an old question that was answered",
+    firstSaved: 11_500,
+    messages: [
+      ...early([say(1, "dev", { kind: "ask", to: ["jow"] }), say(2, "jow", { re: [1] }), say(3, "dev"), say(4, "lead", { kind: "ask", to: ["jow"] }), say(5, "rui")]),
+      ev(12_001, "dev", { op: "ask.close", ask: 3 }),
+      ev(12_002, "lead", { op: "ask.close", ask: 1 }),
+      ev(12_003, "dev", { op: "ask.close", ask: 1 }),
+      ev(12_004, "dev", { op: "ask.close", ask: 4 }),
+      ev(12_005, "lead", { op: "ask.close", ask: 4 }),
+    ],
+    lands: [
+      { seq: 12_001, refused: "#3 isn't a question or a step waiting on someone" },
+      { seq: 12_002, refused: "only who asked, or a person, closes an ask" },
+      { seq: 12_003 },
+      { seq: 12_004, refused: "only who asked, or a person, closes an ask" },
+      { seq: 12_005 },
+    ],
+  },
+  {
     name: "the branch prefix changes twice after a pull request was merged",
     firstSaved: 8,
     messages: [
@@ -155,4 +177,30 @@ const cases: Case[] = [
   },
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now: T + 100 * 86_400_000, roster, cases })}\n`);
+const hut = { room: "hutroom1" };
+const block = (at: number): Raw[] => [
+  say(at + 1, "ana", hut),
+  say(at + 2, "jow", { ...hut, re: [at + 1] }),
+  say(at + 3, "ana", { ...hut, kind: "ask", to: ["jow"], choices: ["a", "b"] }),
+  say(at + 4, "jow", { ...hut, re: [at + 3], body: "a" }),
+  say(at + 5, "ana", { ...hut, kind: "ask", to: ["jow"] }),
+  say(at + 6, "rui"),
+  say(at + 7, "rui", { re: [at + 6] }),
+  say(at + 8, "rui", { kind: "ask", to: ["jow"] }),
+  ev(at + 10, "jow", task("by a person"), { re: [at + 1] }),
+  ev(at + 11, "lead", task("by the lead"), { re: [at + 1] }),
+  ev(at + 12, "lead", { op: "spec.set", ask: at + 1, text: "- [ ] inner" }),
+  ev(at + 13, "lead", task("under an open one"), { re: [at + 6] }),
+  ev(at + 14, "lead", { op: "task.add", title: "a part", from: at + 10 }, { re: [at + 1] }),
+  ev(at + 15, "rui", { op: "msg.react", seq: at + 1, emoji: "👍" }),
+  ev(at + 16, "jow", { op: "ask.close", ask: at + 3 }),
+];
+const members = ["jow", "ana"].map((name) => ({ name, pk: `pk-${name}` }));
+const messages = [ev(1, "jow", { op: "room.create", id: "hutroom1", name: "hut", members }), ...block(10), say(6000, "dev"), ...block(9000), say(11_500, "dev")];
+const now = T + 100 * 86_400_000;
+const kept: { base?: FoldBase } = {};
+fold(messages as unknown as Message[], roster as unknown as Roster, now, null, null, null, (b) => void (kept.base = b));
+const base: FoldBase = { ...kept.base!, secret: [["hutroom1", { n: 1, seals: [] }]] };
+const filtered = { messages, base, board: publicBoard(base) };
+
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered })}\n`);

@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { baseFromWire, toWire } from "@kiwi/core/base-wire.ts";
+import { askLine } from "@kiwi/core/format.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { olderRules, type Message } from "@kiwi/core/protocol.ts";
 import { prOfTask } from "@kiwi/core/prs.ts";
-import { publicBase } from "@kiwi/core/public-base.ts";
+import { publicBase, publicBoard } from "@kiwi/core/public-base.ts";
 import { askWords, fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { unpackAsks } from "@kiwi/core/state/asks.ts";
+import { unpackAuthors } from "@kiwi/core/state/authors.ts";
 import saved from "../rust/kiwi-core/vectors/rules_40.json";
 
 interface Landing {
@@ -23,7 +25,13 @@ interface Case {
   prs?: [task: number, pr: number | null][];
 }
 
-const { now, roster, cases } = saved as unknown as { now: number; roster: Roster; cases: Case[] };
+interface Filtered {
+  messages: Message[];
+  base: FoldBase;
+  board: FoldBase;
+}
+
+const { now, roster, cases, filtered } = saved as unknown as { now: number; roster: Roster; cases: Case[]; filtered: Filtered };
 
 function on(messages: readonly Message[], from: FoldBase | null, through = Infinity): { state: ChannelState; base: FoldBase } {
   const kept: { base?: FoldBase } = {};
@@ -78,6 +86,59 @@ test.each(cases.filter((c) => !c.prs))("the saved state has no words of a reques
   for (const { id } of dropped) expect(JSON.stringify([base.askHeads, base.olderAsks])).not.toContain(`words ${id}"`);
   const { state } = on(messages, base);
   expect(askWords(state, state.askHeads.get(dropped[0]!.id)!, "jow")).toBeNull();
+});
+
+test("a request of a name that is an agent's today is none", () => {
+  const { base } = on(cases[0]!.messages, null, 11_500);
+  const olderAsks = base.olderAsks!;
+  const { state } = on([], { ...base, olderAsks: { ...olderAsks, names: olderAsks.names.with(1, "pk-rui general dev") } });
+  expect([...state.askHeads.keys()]).toEqual([1, 4]);
+});
+
+test("an old request without its words says where they are", () => {
+  const { state, base } = on(cases[0]!.messages, null, 11_500);
+  const later = on([], base).state;
+  const line = (s: ChannelState, me: string | undefined) => askLine(s, s.askHeads.get(1)!, me);
+  expect(line(state, "dev")).toBe("#1 ana: “words 1”");
+  expect(line(later, "dev")).toBe("#1 ana: an old request: `kiwi show 1`");
+  expect(line(later, undefined)).toBe("#1 ana: (words not shown)");
+});
+
+describe("the state outsiders get", () => {
+  const { messages, base, board } = filtered;
+  const hidden = new Set(messages.filter((m) => m.room === "hutroom1" || m.ev?.op === "room.create").map((m) => m.seq));
+  const letter = (m: Message): Message => {
+    const sealed = { room: "hutroom1", n: 1, iv: "a", ct: "b" };
+    const { id, seq, from, pk, sigOk, ts, rts, ops } = m as Message & { ops: number };
+    const ev = m.ev ? { op: "room.seal", id: "hutroom1", n: 1, keys: ["x"], meta: { iv: "a", ct: "b" } } : { op: "room.msg", ...sealed };
+    return { v: 1, id, seq, from, pk, sigOk, ts, rts, ops, kind: "event", body: "", ev } as unknown as Message;
+  };
+  const whole = on(
+    messages.map((m) => (hidden.has(m.seq) ? letter(m) : m)),
+    null,
+  );
+  const given = publicBase({ messages: [], roster, now, from: base })!;
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+
+  test("is the recorded one", () => {
+    expect(plain(publicBoard(base))).toEqual(plain(board));
+  });
+
+  test.each(["answered", "chatBy", "roomOf", "threadOf", "threadPeople", "reactions", "placeOf", "tasks", "leadAsks", "leadOwned", "checks"] as const)(
+    "has the same %s as with the whole history",
+    (field) => {
+      expect(plain(given[field] ?? null)).toEqual(plain(whole.base[field] ?? null));
+    },
+  );
+
+  test.each(["authors", "askedBy"] as const)("has the same %s as with the whole history", (field) => {
+    expect(unpackAuthors(given[field])).toEqual(unpackAuthors(whole.base[field]));
+  });
+
+  test("has the same requests, questions and specs", () => {
+    const seqs = (b: FoldBase) => [b.asks.map((m) => m.seq), b.askHeads!.map((h) => h.id), unpackAsks(b.olderAsks).map((h) => h.id), b.specs!.map((s) => s.ask)];
+    expect(seqs(given)).toEqual(seqs(whole.base));
+  });
 });
 
 describe("a request in a members-only room", () => {

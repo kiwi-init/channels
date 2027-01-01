@@ -565,6 +565,7 @@ export interface FoldBase {
   asks: Message[];
   askHeads?: AskHead[];
   olderAsks?: Authors;
+  askedBy?: Authors;
   specs?: Spec[];
   specsOnly?: number | null;
   duty?: Duty | null;

@@ -2,7 +2,9 @@ import { omit } from "./omit.ts";
 import { GENERAL_ROOM, PLACES_RULES, type Message } from "./protocol.ts";
 import { publicView } from "./room-rules.ts";
 import { packAsks, unpackAsks } from "./state/asks.ts";
-import { packPlaces, unpackPlaces } from "./state/places.ts";
+import { packAuthors, unpackAuthors, type Authors } from "./state/authors.ts";
+import type { DutyNote } from "./state/types.ts";
+import { MAIN, packPlaces, unpackPlaces } from "./state/places.ts";
 import { fold, type FoldBase, type GuardFloor, type RoomsFloor, type Roster } from "./state.ts";
 
 export interface PublicFold {
@@ -41,26 +43,54 @@ const numbered = ({ v, id, from, kind, to, re, room, task, dm, esc, holds, ts, p
 export function publicBoard(base: FoldBase): FoldBase {
   const secret = base.secret ?? [];
   const sealed = new Set(secret.map(([id]) => id));
-  const unknown = new Set(base.roomUnknown);
-  const askHeads = base.askHeads?.filter((h) => !unknown.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
-  const olderAsks = unpackAsks(base.olderAsks).filter((h) => h.room !== undefined && !sealed.has(h.room));
+  const places = unpackPlaces(base.olderPlaces);
+  const closed = new Set(base.roomUnknown);
+  const rooms = new Map(base.roomOf);
+  for (const [seq, room] of rooms) if (sealed.has(room)) closed.add(seq);
+  for (const [seq, { room }] of places) if (room === null || (room !== undefined && sealed.has(room))) closed.add(seq);
+  for (const [seq] of [...base.chatBy, ...(unpackAuthors(base.authors) ?? [])]) if (!rooms.has(seq) && places.get(seq)?.room === undefined) closed.add(seq);
+  const told = <T>(pairs: [number, T][]): [number, T][] => pairs.filter(([seq]) => !closed.has(seq));
+  const toldBy = (packed: Authors | undefined): Authors => packAuthors(new Map(told(unpackAuthors(packed) ?? [])));
+  const askHeads = base.askHeads?.filter((h) => !closed.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
+  const olderAsks = unpackAsks(base.olderAsks).filter((h) => !closed.has(h.id) && h.room !== undefined && !sealed.has(h.room));
+  const toldPlaces = new Map([...places].filter(([seq]) => !closed.has(seq)));
   const board: FoldBase = {
-    ...omit(base, "olderAsks"),
-    asks: base.asks.map(numbered),
+    ...omit(base, "olderAsks", "olderPlaces"),
+    asks: base.asks.filter((m) => !closed.has(m.seq)).map(numbered),
+    answered: told(base.answered),
     ...(askHeads ? { askHeads: askHeads.map((h) => ({ ...h, words: `#${h.id}` })) } : {}),
     ...(olderAsks.length ? { olderAsks: packAsks(olderAsks) } : {}),
+    ...(toldPlaces.size ? { olderPlaces: packPlaces(toldPlaces) } : {}),
+    chatBy: told(base.chatBy),
+    ...(base.authors ? { authors: toldBy(base.authors) } : {}),
+    ...(base.askedBy ? { askedBy: toldBy(base.askedBy) } : {}),
+    roomOf: told(base.roomOf),
+    placeOf: base.placeOf.map(([seq, place]) => [seq, closed.has(seq) ? MAIN : place]),
+    threadOf: told(base.threadOf),
+    threadPeople: told(base.threadPeople),
+    reactions: told(base.reactions),
+    ...(base.leadAsks ? { leadAsks: told(base.leadAsks) } : {}),
+    ...(base.leadOwned ? { leadOwned: told(base.leadOwned) } : {}),
+    tasks: base.tasks.map((t) => (t.ask !== undefined && closed.has(t.ask) ? omit(t, "ask") : t)),
+    ...(base.specs ? { specs: base.specs.filter((sp) => !closed.has(sp.ask)) } : {}),
     edits: [],
     ...(base.checks
       ? {
-          checks: base.checks.map((c) => ({
-            ...c,
-            choices: [],
-            ...(c.answer ? { answer: { ...c.answer, choice: "" } } : {}),
-            ...(c.answers ? { answers: c.answers.map((a) => ({ ...a, choice: "" })) } : {}),
-          })),
+          checks: base.checks
+            .filter((c) => !closed.has(c.seq))
+            .map((c) => ({
+              ...c,
+              choices: [],
+              ...(c.answer ? { answer: { ...c.answer, choice: "" } } : {}),
+              ...(c.answers ? { answers: c.answers.map((a) => ({ ...a, choice: "" })) } : {}),
+            })),
         }
       : {}),
-    ...(base.offDuty ? { offDuty: { ...base.offDuty, notes: base.offDuty.notes.map((n) => (n.kind === "answer" ? { ...n, said: `#${n.seq}` } : n)) } } : {}),
+    ...(base.offDuty
+      ? {
+          offDuty: { ...base.offDuty, notes: base.offDuty.notes.flatMap((n): DutyNote[] => (n.kind !== "answer" ? [n] : closed.has(n.ask) || closed.has(n.seq) ? [] : [{ ...n, said: `#${n.seq}` }])) },
+        }
+      : {}),
     rooms: base.rooms.filter((r) => !sealed.has(r.id)),
     secret: secret.map(([id, { n, seals, leaving }]) => [id, { n, seals, ...(leaving ? { leaving } : {}) }]),
   };

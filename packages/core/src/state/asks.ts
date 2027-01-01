@@ -53,6 +53,9 @@ export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: F
   return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? (head.words ?? null) : null;
 }
 
+export const wordsGone = (state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): boolean =>
+  head.words === undefined && askWords(state, { ...head, words: "" }, me) !== null;
+
 export function askOfMessage(look: Lookup, seq: number): number | undefined {
   const spec = commentedSpec(look.specs, seq);
   if (spec !== undefined) return spec;
@@ -72,8 +75,20 @@ export function fileTask(look: Filing, task: Task, re: number | undefined, byPer
   const fromParent = task.from !== undefined ? look.tasks.get(task.from)?.ask : undefined;
   if (fromParent !== undefined) return fromParent;
   if (!byPerson && !task.issue) return undefined;
-  look.askHeads.set(task.id, { id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
+  look.askHeads.set(task.id, headOfTask(task, at));
   return task.id;
+}
+
+const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({ id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
+
+export function fileUnfiled(tasks: ReadonlyMap<number, Task>, byPerson: (task: Task) => boolean): AskHead[] {
+  return [...tasks.values()].flatMap((task): AskHead[] => {
+    if (task.ask !== undefined) return [];
+    const above = task.from !== undefined ? tasks.get(task.from)?.ask : undefined;
+    if (above === undefined && !task.issue && !byPerson(task)) return [];
+    task.ask = above ?? task.id;
+    return above === undefined ? [headOfTask(task, task.createdAt)] : [];
+  });
 }
 
 export function askRefusal(

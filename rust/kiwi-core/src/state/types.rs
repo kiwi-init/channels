@@ -1756,6 +1756,8 @@ pub struct FoldBase {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_asks: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specs: Option<Vec<Spec>>,
     #[serde(
         default,

@@ -22,8 +22,8 @@ use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
-    AskLookup, ask_head_of, ask_of_message, file_task, pack_asks, read_handed_over, unpack_asks,
-    with_room,
+    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, pack_asks, read_handed_over,
+    unpack_asks, with_room,
 };
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -1236,6 +1236,12 @@ impl Cursor {
                 })
                 .collect();
         }
+        let asked_by = from.as_ref().and_then(|f| f.asked_by.as_ref());
+        c.askers = asked_by
+            .and_then(unpack_authors)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
             if is_question(a) {
                 c.askers.insert(a.seq, a.from.clone());
@@ -1272,6 +1278,11 @@ impl Cursor {
             c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
             let mut heads = f.older_asks.as_ref().map(unpack_asks).unwrap_or_default();
             heads.extend(f.ask_heads.iter().flatten().cloned());
+            heads.retain(|h| h.pk.is_none() || c.members.get(&h.by).is_none_or(is_person));
+            let members = &c.members;
+            heads.extend(file_unfiled(&mut c.tasks, |t| {
+                members.get(&t.created_by).is_some_and(is_person)
+            }));
             heads.sort_by_key(|h| h.id);
             c.ask_heads = heads
                 .into_iter()
@@ -3480,6 +3491,15 @@ impl Cursor {
         ))
         .filter(|packed| !packed.runs.is_empty())
         .and_then(|packed| serde_json::to_value(packed).ok());
+        let closed_questions = self
+            .askers
+            .iter()
+            .filter(|(seq, _)| !open_seqs.contains(seq))
+            .map(|(seq, by)| (*seq, by.clone()))
+            .collect();
+        let asked_by = Some(pack_authors(&closed_questions))
+            .filter(|packed| !packed.runs.is_empty())
+            .and_then(|packed| serde_json::to_value(packed).ok());
         let older_places = Some(older)
             .filter(|o| !o.is_empty())
             .and_then(|o| serde_json::to_value(pack_places(&o)).ok());
@@ -3702,6 +3722,7 @@ impl Cursor {
                     .collect(),
             ),
             older_asks,
+            asked_by,
             specs: Some(kept_specs),
             specs_only: Some(self.specs_only),
             duty: Some(self.duty.clone()),

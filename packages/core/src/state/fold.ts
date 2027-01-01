@@ -29,7 +29,7 @@ import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
 import { lookupIn, MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
 import { rootOf, SHUT, shutTo } from "../room-rules.ts";
-import { askHeadOf, askOfMessage, fileTask, packAsks, readHandedOver, unpackAsks, withRoom } from "./asks.ts";
+import { askHeadOf, askOfMessage, fileTask, fileUnfiled, packAsks, readHandedOver, unpackAsks, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
@@ -480,7 +480,10 @@ export function cursor(
   const answered = new Map<number, Set<string>>(from?.answered.map(([seq, by]) => [seq, new Set(from.leadKeys ? by : by.filter((name) => counts(seq, name)))]));
   const closedAsks = new Set<number>();
   const baseAsks = new Set(from?.asks.map((a) => a.seq));
-  const askers = new Map([...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])));
+  const askers = new Map([
+    ...(unpackAuthors(from?.askedBy) ?? []),
+    ...[...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])),
+  ]);
   const decisions = new Set([...(from?.asks ?? []), ...messages].flatMap((a): number[] => ((a.kind === "ask" || a.kind === "blocking") && a.esc && !a.permission ? [a.seq] : [])));
   const settledBy = new Map<number, Set<string>>();
   const holding: Message[] = (from?.asks ?? []).filter((a) => !!a.holds?.length && !a.permission);
@@ -506,8 +509,17 @@ export function cursor(
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
+  const asPerson = (name: string): boolean | undefined => {
+    const member = members.get(name);
+    return member && isPerson(member);
+  };
+  const unfiled = fileUnfiled(tasks, (t) => asPerson(t.createdBy) === true);
   const askHeads = shown<number, AskHead>(
-    [...unpackAsks(from?.olderAsks), ...(from?.askHeads ?? [])].sort((a, b) => a.id - b.id).map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]),
+    [...unpackAsks(from?.olderAsks), ...(from?.askHeads ?? [])]
+      .filter((h) => h.pk === undefined || asPerson(h.by) !== false)
+      .concat(unfiled)
+      .sort((a, b) => a.id - b.id)
+      .map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]),
   );
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
@@ -1184,6 +1196,7 @@ export function cursor(
           ...holdsOf.values(),
         ),
     );
+    const closedQuestions = new Map([...askers].filter(([seq]) => !openSeqs.has(seq)));
     const keepsHead = (h: AskHead): boolean => h.id > cut || h.goal !== undefined || filedUnder.has(h.id);
     const droppedHeads = [...askHeads.values()].filter((h) => !keepsHead(h));
     keep?.(
@@ -1257,6 +1270,7 @@ export function cursor(
         asks: openAsks.map((m) => (m.imgs?.length ? { ...m, imgs: m.imgs.map((i) => omit(i, "data")) } : m)),
         askHeads: [...askHeads.values()].filter(keepsHead),
         ...(droppedHeads.length ? { olderAsks: packAsks(droppedHeads) } : {}),
+        ...(closedQuestions.size ? { askedBy: packAuthors(closedQuestions) } : {}),
         specs: keptSpecs,
         specsOnly,
         duty,

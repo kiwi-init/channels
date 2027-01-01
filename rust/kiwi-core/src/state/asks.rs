@@ -83,6 +83,11 @@ pub fn ask_words<'a>(state: &ChannelState, head: &'a AskHead, me: Option<&str>) 
     sent_here(state, head.room.as_deref()?, me?).then_some(words)
 }
 
+pub fn words_gone(state: &ChannelState, head: &AskHead, me: Option<&str>) -> bool {
+    let room = head.room.as_deref();
+    head.words.is_none() && room.zip(me).is_some_and(|(r, me)| sent_here(state, r, me))
+}
+
 /// What `askOfMessage` and `fileTask` look things up in: `Pick<ChannelState, "askHeads" |
 /// "threadOf" | "placeOf" | "tasks" | "specs">`, borrowed so the fold can build one over
 /// its own fields.
@@ -206,19 +211,47 @@ pub fn file_task(
     if !by_person && task.issue.is_none() {
         return (None, None);
     }
-    (
-        Some(task.id),
-        Some(AskHead {
-            id: task.id,
-            by: task.created_by.clone(),
-            pk: None,
-            words: Some(js::slice_to(&task.title, ASK_WORDS_MAX).to_owned()),
-            at: Some(at),
-            room: Some(GENERAL_ROOM.to_owned()),
-            goal: None,
-            goal_by: None,
-        }),
-    )
+    (Some(task.id), Some(head_of_task(task, at)))
+}
+
+fn head_of_task(task: &Task, at: i64) -> AskHead {
+    AskHead {
+        id: task.id,
+        by: task.created_by.clone(),
+        pk: None,
+        words: Some(js::slice_to(&task.title, ASK_WORDS_MAX).to_owned()),
+        at: Some(at),
+        room: Some(GENERAL_ROOM.to_owned()),
+        goal: None,
+        goal_by: None,
+    }
+}
+
+pub fn file_unfiled(
+    tasks: &mut OMap<i64, Task>,
+    by_person: impl Fn(&Task) -> bool,
+) -> Vec<AskHead> {
+    let unfiled: Vec<i64> = tasks
+        .values()
+        .filter(|t| t.ask.is_none())
+        .map(|t| t.id)
+        .collect();
+    let mut heads = Vec::new();
+    for id in unfiled {
+        let task = &tasks[&id];
+        let above = task
+            .from
+            .and_then(|from| tasks.get(&from))
+            .and_then(|t| t.ask);
+        if above.is_none() && task.issue.is_none() && !by_person(task) {
+            continue;
+        }
+        if above.is_none() {
+            heads.push(head_of_task(task, task.created_at));
+        }
+        tasks[&id].ask = Some(above.unwrap_or(id));
+    }
+    heads
 }
 
 /// What a new task is anchored to.

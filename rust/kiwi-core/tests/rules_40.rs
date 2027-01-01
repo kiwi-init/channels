@@ -1,5 +1,6 @@
 use kiwi_core::ChannelState;
 use kiwi_core::base_wire::{base_from_wire, to_wire};
+use kiwi_core::format::ask_line;
 use kiwi_core::prs::pr_of_task;
 use kiwi_core::public_base::public_board;
 use kiwi_core::state::asks::unpack_asks;
@@ -143,6 +144,43 @@ fn from_a_saved_state_and_from_one_saved_from_it_at_every_cut() {
             assert_eq!(picked(&state, case), case.prs, "{} at {cut}", case.name);
         }
     }
+}
+
+#[test]
+fn a_public_board_as_recorded() {
+    let saved: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let base: FoldBase = serde_json::from_value(saved["filtered"]["base"].clone()).unwrap();
+    let mut board = json!(public_board(&base));
+    let mut expected = saved["filtered"]["board"].clone();
+    for field in expected.as_object().unwrap().keys() {
+        assert_eq!(board[field], expected[field], "{field}");
+    }
+    assert_eq!(board.take(), expected.take());
+}
+
+#[test]
+fn a_request_of_a_name_that_is_an_agents_today_is_none() {
+    let saved = saved();
+    let case = &saved.cases[0];
+    let (_, mut base) = saved.on(&case.messages, None, SAVED_AT);
+    base.older_asks.as_mut().unwrap()["names"][1] = json!("pk-rui general dev");
+    let (state, _) = saved.on(&[], Some(&base), i64::MAX);
+    assert_eq!(state.ask_heads.keys().copied().collect::<Vec<_>>(), [1, 4]);
+}
+
+#[test]
+fn an_old_request_without_its_words_says_where_they_are() {
+    let saved = saved();
+    let (state, _) = saved.on(&saved.cases[0].messages, None, SAVED_AT);
+    let (_, base) = saved.on(&saved.cases[0].messages, None, SAVED_AT);
+    let (later, _) = saved.on(&[], Some(&base), i64::MAX);
+    let line = |s: &ChannelState, me| ask_line(s, s.ask_heads.get(&1), me);
+    assert_eq!(line(&state, Some("dev")), "#1 ana: “words 1”");
+    assert_eq!(
+        line(&later, Some("dev")),
+        "#1 ana: an old request: `kiwi show 1`"
+    );
+    assert_eq!(line(&later, None), "#1 ana: (words not shown)");
 }
 
 #[test]
