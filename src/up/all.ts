@@ -6,7 +6,7 @@ import type { Report } from "./ready.ts";
 import { SEAT_TOKEN, UP_LOOP, type Reservation } from "../hold.ts";
 
 export type Outcome =
-  | { plan: SeatPlan; result: "restored" | "running" | "failed" | "skipped"; why: string; vars?: string[]; place?: string }
+  | { plan: SeatPlan; result: "restored" | "running" | "failed" | "skipped"; why: string; place?: string }
   | { plan: Startable; result: "waiting"; why: string; report: string; place?: string }
   | { plan: Startable; result: "printed"; line: string };
 
@@ -45,9 +45,7 @@ function settled(cfg: Config, w: Pending, deps: UpDeps): Outcome | null {
   if (!r) return null;
   const place = r.place ?? w.place;
   const at = place ? { place } : {};
-  return r.result === "waiting"
-    ? { plan: w.plan, result: "waiting", why: r.why, report: w.id, ...at }
-    : { plan: w.plan, result: r.result, why: r.why, ...(r.vars?.length ? { vars: r.vars } : {}), ...at };
+  return r.result === "waiting" ? { plan: w.plan, result: "waiting", why: r.why, report: w.id, ...at } : { plan: w.plan, result: r.result, why: r.why, ...at };
 }
 
 export async function upAll(
@@ -143,9 +141,7 @@ function detached(place: string, failed: string | null): Opened {
 export function outcomeJson(o: Outcome): UpOutcome {
   const at = { channel: o.plan.alias, handle: o.plan.as, folder: o.plan.dir };
   if (o.result === "printed") return { ...at, result: "printed", why: o.line };
-  const where = o.place ? { place: o.place } : {};
-  if (o.result === "waiting") return { ...at, result: "waiting", why: placedWhy(o.why, o.place), report: o.report, ...where };
-  return { ...at, result: o.result, why: placedWhy(o.why, o.place), ...(o.vars?.length ? { vars: o.vars } : {}), ...where };
+  return { ...at, result: o.result, why: placedWhy(o.why, o.place), ...(o.place ? { place: o.place } : {}) };
 }
 
 export function outcomeLine(o: Outcome): string {

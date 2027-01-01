@@ -4,8 +4,9 @@ mod room;
 
 use room::{Home, said};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -467,6 +468,41 @@ fn up_opens_a_tmux_window_with_the_agent_in_it() {
 }
 
 #[test]
+fn an_older_command_that_asks_for_a_report_or_a_seat_is_refused_and_starts_nothing() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let kiwi = work.home.kiwi();
+    let token = std::fs::read_to_string(kiwi.join("daemon.token")).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    for asks in [
+        json!({ "reports": "0123456789abcdef", "since": "7d" }),
+        json!({ "seat": "wren" }),
+    ] {
+        let mut daemon = UnixStream::connect(kiwi.join("daemon.sock")).unwrap();
+        daemon.set_read_timeout(Some(WAIT)).unwrap();
+        let ask = json!({
+            "id": 1,
+            "verb": "cmd",
+            "token": token,
+            "path": ["channel", "up"],
+            "args": asks,
+            "cwd": work.home.work(),
+            "env": { "PATH": format!("{}:{path}", work.home.bin().display()), "HOME": work.path("") },
+            "json": true,
+        });
+        writeln!(daemon, "{ask}").unwrap();
+        let mut line = String::new();
+        BufReader::new(daemon).read_line(&mut line).unwrap();
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(
+            answer["error"], "this kiwi command is too old for that: update it",
+            "{answer}"
+        );
+    }
+    assert!(work.started().is_empty());
+}
+
+#[test]
 fn an_agent_that_ends_at_once_leaves_its_seat_free() {
     let work = Work::with_an_agent_started_by_hand_that_is_gone();
     work.mode("dies");
@@ -504,13 +540,7 @@ fn an_agent_whose_first_answer_is_an_error_is_stopped_and_says_why() {
     let (pid, _) = work.started().pop().unwrap();
     assert!(!alive(pid));
     work.free_again();
-    let rows = work
-        .home
-        .command(&format!("channel up --reports {id} --json"))
-        .output()
-        .unwrap();
-    let rows: Value = serde_json::from_slice(&rows.stdout).unwrap();
-    assert_eq!(rows["reports"][0]["result"], "failed", "{rows}");
+    assert_eq!(work.report(id)["result"], "failed");
 }
 
 fn slow_to_open(work: &Work) -> Child {
@@ -680,13 +710,11 @@ impl Work {
     }
 
     fn report(&self, id: &str) -> Value {
-        let rows = self
-            .home
-            .command(&format!("channel up --reports {id} --json"))
-            .output()
-            .unwrap();
-        let rows: Value = serde_json::from_slice(&rows.stdout).unwrap();
-        rows["reports"][0].clone()
+        let file = self.home.kiwi().join(format!("up/report-{id}.json"));
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
     }
 }
 
