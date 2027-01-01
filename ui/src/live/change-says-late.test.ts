@@ -63,6 +63,7 @@ let messages: Wire[]
 let failing: WireError | null
 let gate: Y.Doc | null
 let lost: object
+let isSynced: boolean
 
 function shown(): void {
   const all = [...messages, ...events].sort((a, b) => a.seq - b.seq)
@@ -71,6 +72,7 @@ function shown(): void {
     roomId: "r",
     me: "jow",
     isOwner: true,
+    synced: isSynced,
     state: {
       ...fold(all, roster, 0),
       docs: new Map([["main", "th1"]]),
@@ -128,6 +130,7 @@ beforeEach(() => {
   failing = null
   gate = null
   lost = {}
+  isSynced = true
   over = 0
   stop = onAnnounce((text, _tone, action) => {
     said.push({ text, action })
@@ -574,4 +577,76 @@ test("a line that already held an edit's words follows the next edit too, when t
   await edit(102, "third words")
   stop()
   expect(texts()).toEqual(["third words", "other words"])
+})
+
+test("an edit that waits when the chat is left writes nothing, and the next opening writes the newest words", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  arrive.whole()
+  await passes(60_000)
+  expect(texts()).toEqual(["old words", "other words"])
+  expect(said).toEqual([])
+  event(head + 1, { op: "msg.edit", seq: 1, body: "newer, from the other device" })
+  await passes(100)
+  expect(texts()).toEqual(["newer, from the other device", "other words"])
+  await passes(60_000)
+  expect([said.length, sent.length]).toEqual([0, 1])
+})
+
+test("an edit that waits is written once the chat has caught up again, not before", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  isSynced = false
+  shown()
+  arrive.whole()
+  await passes(20_000)
+  expect(texts()).toEqual(["old words", "other words"])
+  isSynced = true
+  event(head + 1, { op: "msg.edit", seq: 1, body: "newer, from the other device" })
+  await passes(100)
+  expect(texts()).toEqual(["newer, from the other device", "other words"])
+  expect(said).toEqual([])
+})
+
+test("an edit that waits in a chat that stays open is written without a connection", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  isSynced = false
+  shown()
+  arrive.whole()
+  await passes(100)
+  expect(texts()).toEqual(["mine", "other words"])
+})
+
+test("a deletion that waits when the chat is left still goes", async () => {
+  const kept = host
+  host = new Y.Doc()
+  actions.deleteMessage("c", 1)
+  await passes(1_000)
+  publish(null)
+  Y.applyUpdate(host, Y.encodeStateAsUpdate(kept))
+  await passes(100)
+  expect(texts()).toEqual(["other words"])
+  expect(said).toEqual([])
+})
+
+test("Try again pressed after the chat is left takes a deleted line out at once, and an edit waits for the next opening", async () => {
+  const kept = host
+  host = new Y.Doc()
+  actions.deleteMessage("c", 1)
+  actions.editMessage("c", 2, "mine")
+  await passes(16_000)
+  expect(said.at(-1)?.action?.label).toBe(again())
+  publish(null)
+  Y.applyUpdate(host, Y.encodeStateAsUpdate(kept))
+  opensAnew()
+  arrive.whole()
+  said.at(-1)!.action!.run!()
+  await passes(20_000)
+  expect(texts()).toEqual(["other words"])
+  event(head + 1, { op: "msg.edit", seq: 2, body: "newer, from the other device" })
+  await passes(100)
+  expect(texts()).toEqual(["newer, from the other device"])
 })
