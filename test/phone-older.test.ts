@@ -139,14 +139,14 @@ describe("a phone reads the older messages of a conversation (#3918)", () => {
     const { lines, answers } = await toTheEnd(p, "main", held.before);
     expect(seqs(lines)).toEqual(Array.from({ length: 600 }, (_, i) => i + 1));
     expect(p.reads).toEqual([601, 401, 201]);
-    expect(answers.at(-1)).toMatchObject({ before: 1, end: "start", left: 0, wait: 0 });
+    expect(answers.at(-1)).toMatchObject({ before: 1, end: "start", left: 0, wait: 0, error: null });
     p.room.stop();
   });
 
   test("a quiet conversation takes five pages at a time and goes on where it stopped", async () => {
     const p = await open(channel(3_000, { 2: TASK, 3: { from: "ana", re: [2], body: "which colour?" } }));
     const first = await p.room.earlier("task:2", 3_001);
-    expect(first).toEqual({ messages: [], before: 1_601, end: "more", left: 0, wait: 0 });
+    expect(first).toEqual({ messages: [], before: 1_601, end: "more", left: 0, wait: 0, error: null });
     expect(p.reads).toEqual([2_601, 2_401, 2_201, 2_001, 1_801]);
     const { lines, answers } = await toTheEnd(p, "task:2", first.before);
     expect(seqs(lines)).toEqual([2, 3]);
@@ -176,7 +176,7 @@ describe("a phone reads the older messages of a conversation (#3918)", () => {
 
   test("a short channel is whole without a single page", async () => {
     const p = await open(channel(20, {}));
-    expect(await p.room.earlier("main", 1)).toEqual({ messages: [], before: 1, end: "start", left: 0, wait: 0 });
+    expect(await p.room.earlier("main", 1)).toEqual({ messages: [], before: 1, end: "start", left: 0, wait: 0, error: null });
     expect(p.reads).toEqual([]);
     p.room.stop();
   });
@@ -195,6 +195,7 @@ describe("an old line stands only where it belongs for sure", () => {
     15: { re: [2], body: "in the task" },
     16: { re: [15], body: "in the task too" },
     17: { body: "for all" },
+    60: { ...TASK, id: "m50" },
   } satisfies Record<number, Said>;
   const at = (lines: readonly { seq: number }[]) => seqs(lines).filter((seq) => seq >= 10 && seq <= 17);
 
@@ -216,7 +217,7 @@ describe("an old line stands only where it belongs for sure", () => {
     const p = await open(log, { places: false });
     const main = await toTheEnd(p, "main", 300);
     expect(at(main.lines)).toEqual([17]);
-    expect(leftIn(main.answers)).toBeGreaterThanOrEqual(4);
+    expect(leftIn(main.answers)).toBe(9);
     expect(at(await fresh(log, "room:ours0001", { places: false }))).toEqual([10]);
     expect(JSON.stringify(main)).not.toContain("their");
     p.room.stop();
@@ -252,7 +253,7 @@ describe("an old line is shown as it stands now", () => {
   const edit = (from: string, seq: number, body: string) => event(from, { op: "msg.edit", seq, body });
   const gone = (from: string, seq: number) => event(from, { op: "msg.delete", seq });
 
-  test("deleted and edited, also where the channel's state has forgotten the edit", async () => {
+  test("deleted and edited, as the channel's state says", async () => {
     const said = {
       10: { from: "ana", body: "the typo" },
       11: { from: "ana", body: "the secret", imgs: [{ name: "a.png" }] as unknown as Message["imgs"] },
@@ -264,7 +265,7 @@ describe("an old line is shown as it stands now", () => {
       202: gone("ana", 11),
       203: edit("bot", 12, "his"),
     };
-    const p = await open(channel(6_000, said));
+    const p = await open(channel(1_000, said));
     const { lines, answers } = await toTheEnd(p, "main");
     const line = (seq: number) => lines.find((m) => m.seq === seq)!;
     expect(line(10)).toMatchObject({ body: "the word", shown: "the word", edited: true });
@@ -275,6 +276,58 @@ describe("an old line is shown as it stands now", () => {
     expect([await p.room.image(12, 0), await p.room.image(11, 0), p.pictures]).toEqual(["picture", null, [{ name: "b.png" }]]);
     p.room.stop();
   }, 30_000);
+
+  test("an old edit counts only when the channel's saved state vouches for it", async () => {
+    const copied = edit("ana", 12, "the same id twice");
+    const said = {
+      ...Object.fromEntries([10, 11, 12, 13, 14, 15, 16, 17].map((seq) => [seq, { from: "ana", body: `first words of ${seq}` }])),
+      20: { from: "ana", kind: "ask", body: "a question", choices: ["yes", "no"] },
+      30: { re: [11], body: "about that" },
+      100: edit("ana", 10, "good, and recent"),
+      101: edit("ana", 11, "good, and old"),
+      102: { ...copied, id: "m50" },
+      103: edit("bot", 13, "not the bot's"),
+      104: edit("ana", 14, "nobody signed this"),
+      105: edit("ana", 15, "old, then changed again"),
+      106: edit("ana", 20, "a question stays"),
+      200: event("bo", { op: "member.gone", member: "ana", pk: "pk-ana" }),
+      201: edit("ana", 16, "late words"),
+      5_700: { ...edit("ana", 17, "the same id again"), id: "m5650" },
+      5_900: edit("ana", 10, "good, and recent"),
+    } as Record<number, Said>;
+    const withKey = { ...said, 200: {}, 5_901: edit("ana", 15, "the newest words") } as Record<number, Said>;
+    const look = async (log: Message[], relay?: Relay) => {
+      const p = await open(log, relay);
+      const { lines, answers } = await toTheEnd(p, "main", 300);
+      p.room.stop();
+      const shown = Object.fromEntries(lines.filter((m) => m.seq >= 10 && m.seq <= 30).map((m) => [m.seq, m.body]));
+      return { shown, left: leftIn(answers), quote: lines.find((m) => m.seq === 30)?.quote, text: JSON.stringify(answers) };
+    };
+    const key = await look(channel(6_000, withKey), { unsigned: [104] });
+    expect([10, 11, 12, 13, 14, 15, 16, 17, 20].map((seq) => key.shown[seq])).toEqual([
+      "good, and recent",
+      undefined,
+      undefined,
+      "first words of 13",
+      "first words of 14",
+      "the newest words",
+      undefined,
+      "first words of 17",
+      "a question",
+    ]);
+    expect([key.left, key.quote]).toEqual([3, null]);
+    const removed = await look(channel(6_000, said), { unsigned: [104] });
+    expect([removed.shown[16], removed.shown[11], removed.shown[15], removed.left]).toEqual(["first words of 16", undefined, undefined, 4]);
+    for (const { text } of [key, removed]) expect(text).not.toMatch(/and old|same id|the bot's|nobody signed|then changed|question stays|late words/);
+  }, 30_000);
+
+  test("an edit the state knows counts also where its own row can't be read", async () => {
+    const p = await open(channel(6_000, { 5_200: { from: "ana", body: "the typo" }, 5_400: edit("ana", 5_200, "the word") }), { locked: [5_400] });
+    const { messages } = await p.room.earlier("main", 5_202);
+    expect(messages.at(-1)).toMatchObject({ seq: 5_201 });
+    expect(messages.at(-2)).toMatchObject({ seq: 5_200, body: "the word", edited: true });
+    p.room.stop();
+  });
 
   test("an edit that leaves the held part while somebody scrolls still counts", async () => {
     const p = await open(channel(6_000, { 10: { from: "ana", body: "the typo" }, 5_900: edit("ana", 10, "the word") }));
@@ -326,7 +379,9 @@ describe("reading old pages never holds up what is new", () => {
     p.refuses(() => Promise.reject(new Error("the relay can't be reached")));
     await expect(p.room.earlier("task:2", 2_601)).rejects.toThrow("can't be reached");
     p.refuses((read) => (read === 3 ? Promise.reject(new Error("the relay can't be reached")) : undefined));
-    expect(await p.room.earlier("task:2", 2_601)).toMatchObject({ before: 2_401, end: "more", wait: 0 });
+    expect(await p.room.earlier("task:2", 2_601)).toMatchObject({ before: 2_401, end: "more", wait: 0, error: "the relay can't be reached" });
+    p.refuses(() => undefined);
+    expect(await p.room.earlier("task:2", 2_401)).toMatchObject({ before: 1_401, error: null });
     p.room.stop();
   });
 
@@ -381,7 +436,7 @@ describe("reading old pages never holds up what is new", () => {
     await wait(10);
     p.room.open("task:2");
     go();
-    expect(await left).toEqual({ messages: [], before: 601, end: "more", left: 0, wait: 0 });
+    expect(await left).toEqual({ messages: [], before: 601, end: "more", left: 0, wait: 0, error: null });
     p.room.stop();
   });
 });

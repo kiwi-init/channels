@@ -50,7 +50,7 @@ function filing({ state, places, me }: Now): (m: Message) => Filed {
   return (m) => {
     const trust = state.trust.get(m.seq);
     if (isQuiet(m) || !m.sigOk || ignored(trust) || (m.ev?.op === "room.msg" && !m.sealed)) return OUT;
-    const unsure: Filed = m.kind === "event" ? OUT : { kind: "unsure" };
+    const unsure: Filed = m.kind === "event" && places ? OUT : { kind: "unsure" };
     if (trust === undefined && !filed.holds(m.seq) && state.chatBy.get(m.seq) !== m.from) return unsure;
     const place = placeOf(m);
     const room = m.sealed?.room ?? surelyIn(state, places, m);
@@ -59,8 +59,13 @@ function filing({ state, places, me }: Now): (m: Message) => Filed {
   };
 }
 
+function refusedEdit(state: ChannelState, e: Message): boolean {
+  const goneAt = e.pk === undefined ? undefined : state.gone.get(e.pk);
+  return !e.sigOk || ignored(state.trust.get(e.seq)) || state.rejected.has(e.seq) || (goneAt !== undefined && e.seq > goneAt);
+}
+
 function fileAll(now: Now, all: readonly Message[]): { at: ChannelState; sure: Message[]; unsure: Set<number> } {
-  const { state, places } = now;
+  const { state } = now;
   const file = filing(now);
   const into = new Map<number, { m: Message; room: string; place: Frozen<Place> }>();
   const unsure = new Set<number>();
@@ -69,14 +74,13 @@ function fileAll(now: Now, all: readonly Message[]): { at: ChannelState; sure: M
     if (f.kind === "in") into.set(m.seq, { m, room: f.room, place: f.place });
     else if (f.kind === "unsure") unsure.add(m.seq);
   }
-  const { holds } = filedIn(state, places);
   const edits = new Map<number, Edit>();
   const doubtful = new Map<number, number>();
   for (const e of all) {
-    if (e.ev?.op !== "msg.edit" || !e.sigOk || ignored(state.trust.get(e.seq))) continue;
+    if (e.ev?.op !== "msg.edit" || refusedEdit(state, e)) continue;
     const m = into.get(e.ev.seq)?.m;
-    if (!m || e.seq <= m.seq || !sameAuthor(state.members.get(m.from), state.members.get(e.from))) continue;
-    if (state.trust.has(e.seq) || holds(e.seq) || e.pk === m.pk) edits.set(m.seq, { body: e.ev.body, at: e.rts ?? e.ts, seq: e.seq });
+    if (!m || e.seq <= m.seq || !state.chatBy.has(m.seq) || !sameAuthor(state.members.get(m.from), state.members.get(e.from))) continue;
+    if (state.trust.has(e.seq)) edits.set(m.seq, { body: e.ev.body, at: e.rts ?? e.ts, seq: e.seq });
     else doubtful.set(m.seq, e.seq);
   }
   for (const [seq, edit] of state.edits) if (into.has(seq) && edit.seq >= (edits.get(seq)?.seq ?? 0)) edits.set(seq, edit);
@@ -149,6 +153,7 @@ export class Older {
     if (this.floor() <= 1) this.end = "start";
     let view = this.view(before);
     let wait = 0;
+    let error: string | null = null;
     for (let pages = 0; pages < PAGES && this.end === "more" && view.messages.length < ENOUGH; pages++) {
       wait = this.wait();
       if (wait) break;
@@ -158,14 +163,15 @@ export class Older {
         const rest = restOf(e);
         if (rest === null && !pages && !view.messages.length) throw e;
         if (rest !== null) this.restUntil = Date.now() + rest;
+        else error = e instanceof Error ? e.message : String(e);
         wait = rest ?? 0;
         break;
       }
-      if (walk !== this.walk) return { messages: [], before, end: "more", left: 0, wait: 0 };
+      if (walk !== this.walk) return { messages: [], before, end: "more", left: 0, wait: 0, error: null };
       view = this.view(before);
       await new Promise((next) => setTimeout(next, 0));
     }
-    return { ...view, wait };
+    return { ...view, wait, error };
   }
 
   private async page(): Promise<void> {
@@ -209,6 +215,6 @@ export class Older {
     const more = lines.length < all.length;
     const next = more ? lines[0]!.seq : this.end === "more" ? this.floor() : 1;
     const left = new Set([...unsure, ...this.locked].filter((seq) => seq >= next && seq < before));
-    return { messages: lines.map((m, i) => messageView(m, lines[i - 1])), before: next, end: more ? "more" : this.end, left: left.size, wait: 0 };
+    return { messages: lines.map((m, i) => messageView(m, lines[i - 1])), before: next, end: more ? "more" : this.end, left: left.size, wait: 0, error: null };
   }
 }

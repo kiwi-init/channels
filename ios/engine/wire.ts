@@ -166,6 +166,7 @@ export interface OlderView {
   end: "more" | "start" | "gone";
   left: number;
   wait: number;
+  error: string | null;
 }
 
 interface ReactionView {

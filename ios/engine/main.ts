@@ -26,7 +26,7 @@ import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
 import { Moves } from "./moves.ts";
 import { LaterError, Room, SentError } from "./room.ts";
-import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
+import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, OlderView, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
   postMessage(json: string): void;
@@ -747,6 +747,11 @@ async function enrollFinish(): Promise<Saved> {
   return saved!;
 }
 
+async function earlier(code: string, place: string, before: number): Promise<OlderView> {
+  const view = await room(code).earlier(place, before);
+  return { ...view, error: view.error && withoutPurchaseLinks(view.error) };
+}
+
 async function handle(ask: Ask): Promise<unknown> {
   switch (ask.op) {
     case "start":
@@ -807,7 +812,7 @@ async function handle(ask: Ask): Promise<unknown> {
       room(ask.code).read(ask.place);
       return null;
     case "older":
-      return room(ask.code).earlier(ask.place, ask.before);
+      return earlier(ask.code, ask.place, ask.before);
     case "placeOf":
       return moves.find(() => room(ask.code).placeOf(ask.seq));
     case "stay":
