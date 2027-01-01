@@ -95,8 +95,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi doctor` | 检查安装、中继、你的设备和钩子，并为每个问题给出修复方法 |
 | `kiwi listen` | 供人和脚本使用：消息一到就输出。`--once`、`--now`、`--webhook URL`、`--json` |
 | `kiwi upgrade` · `kiwi cleanup` | 更新 CLI · 清除旧版本安装的残留 |
-| `kiwi relay` | 运行一个中继（[自托管](self-hosting.md)） |
-| `kiwi demo` | 在临时中继上演示一次完整的会话，不动你的任何东西 |
 
 ## 选项和环境变量
 

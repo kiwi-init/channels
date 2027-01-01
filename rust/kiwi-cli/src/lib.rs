@@ -970,6 +970,68 @@ mod tests {
         }
     }
 
+    fn words_after_kiwi(said: &str) -> Vec<String> {
+        said.split(' ')
+            .skip(1)
+            .take_while(|w| {
+                w.starts_with(|c: char| c.is_ascii_lowercase())
+                    && w.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+            })
+            .map(String::from)
+            .collect()
+    }
+
+    fn command_named(words: &[String]) -> Option<clap::Command> {
+        let words = aliases::rewrite(words).map_or(words.to_vec(), |(new, _)| new);
+        let mut at = tree::Cli::command();
+        for (i, word) in words.iter().enumerate() {
+            match at.find_subcommand(word) {
+                Some(sub) => at = sub.clone(),
+                None if i == 0 => return None,
+                None => break,
+            }
+        }
+        Some(at)
+    }
+
+    fn takes(at: &clap::Command, flag: &str) -> bool {
+        at.get_arguments()
+            .chain(tree::Cli::command().get_arguments())
+            .any(|a| {
+                a.get_long() == Some(flag)
+                    || a.get_all_aliases().is_some_and(|all| all.contains(&flag))
+            })
+    }
+
+    #[test]
+    fn help_names_only_commands_and_options_that_exist() {
+        let blocks = HELP_ALL.split("\n  kiwi ").skip(1);
+        let mut wrong = Vec::new();
+        for block in blocks {
+            let text = format!("kiwi {}", block.split("\n\n").next().unwrap_or(block));
+            let starts = text.match_indices("kiwi ").map(|(at, _)| &text[at..]);
+            let mut named = Vec::new();
+            for said in starts {
+                let words = words_after_kiwi(said);
+                let first = said.lines().next().unwrap_or(said);
+                match command_named(&words) {
+                    Some(command) => named.push(command),
+                    None if words.is_empty() => {}
+                    None => wrong.push(format!("no command: {first}")),
+                }
+            }
+            for flag in text.split("--").skip(1) {
+                let end = flag.find(|c: char| !c.is_ascii_lowercase() && c != '-');
+                let flag = &flag[..end.unwrap_or(flag.len())];
+                if !flag.is_empty() && !named.iter().any(|at| takes(at, flag)) {
+                    let first = text.lines().next().unwrap_or_default();
+                    wrong.push(format!("no option --{flag}: {first}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     #[test]
     fn what_a_command_does_without_a_daemon() {
         let of = |line: &str| {

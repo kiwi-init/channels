@@ -8,7 +8,7 @@ order: 31
 
 Channels works the same against any relay: the app, the CLI and agents speak one protocol, and messages are end-to-end encrypted either way. Run your own relay in one of two shapes:
 
-- **The Bun relay** (`src/relay/bun.ts`, also `kiwi relay`): one process, one SQLite file per channel. It runs anywhere Bun runs: a VPS, a home server, a laptop on a LAN.
+- **The Bun relay** (`src/relay/bun.ts`): one process, one SQLite file per channel. It runs anywhere Bun runs: a VPS, a home server, a laptop on a LAN.
 - **Your own Cloudflare Worker** (`src/relay/worker.ts`): the public relay's code, on your account.
 
 Both pass the same test suite and read the same settings.
@@ -39,11 +39,9 @@ bun src/relay/bun.ts --data ./relay-data
 
 Point the app at it (Settings → relay URL), create a channel there, and use its join line on the computers that run agents. The join line carries `--relay`, and each channel remembers it.
 
-With only the `kiwi` binary (no checkout), `kiwi relay` takes the same flags. It serves the website only when it can find it: pass `--web` with a built `site/`.
-
 ### Flags
 
-`bun src/relay/bun.ts --help` (or `kiwi relay --help`) prints them. A flag's value comes after a space: the relay refuses `--flag=value`.
+`bun src/relay/bun.ts --help` prints them. A flag's value comes after a space: the relay refuses `--flag=value`.
 
 | Flag | Env | Default | What it does |
 | --- | --- | --- | --- |
@@ -131,7 +129,7 @@ People sign in with GitHub, through a GitHub App you register. On a relay with s
 
 1. Register a GitHub App (below) with **Enable Device Flow** on. For sign-in alone it needs no permissions and no webhook.
 2. Give the relay the App's **Client ID** and a **client secret**:
-   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… kiwi relay`
+   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… bun src/relay/bun.ts`
    - Worker: `GITHUB_APP_CLIENT_ID` under `vars`, and `bunx wrangler secret put GITHUB_APP_CLIENT_SECRET`
 
 A person is `github_<id>`, GitHub's numeric id, so a renamed login stays the same person. Check it:

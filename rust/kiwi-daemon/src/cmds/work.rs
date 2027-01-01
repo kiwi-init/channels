@@ -66,7 +66,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory", "set"] => memory_set(shared, c).await,
         ["memory", "clear"] => memory_clear(shared, c).await,
         ["note"] => note(shared, c).await,
-        ["compact"] => compact(shared, c).await,
+        ["compact"] | ["memory", "compact"] => compact(shared, c).await,
         ["task"] | ["task", "list"] => task_list(shared, c).await,
         ["task", "outcomes"] => task_outcomes(shared, c).await,
         ["task", "show"] => task_show(shared, c).await,

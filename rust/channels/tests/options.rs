@@ -155,7 +155,7 @@ impl Seat {
         std::fs::write(self.work().join(name), text).unwrap();
     }
 
-    fn output(&self, args: &[&str]) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_channels"));
         for (k, _) in std::env::vars() {
             if ["CHANNELS_", "KIWI_", "CLAUDE", "CODEX_"]
@@ -170,9 +170,12 @@ impl Seat {
             .env("HOME", self.dir.path())
             .env("USERPROFILE", self.dir.path())
             .current_dir(self.work())
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(Stdio::null());
+        c
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -325,4 +328,149 @@ fn every_help_command_in_the_join_text_resolves() {
     }
     let shown = seat.ok(&["help", "ask-human"]);
     assert!(shown.contains("--needs-person"), "{shown}");
+}
+
+#[test]
+fn the_commands_an_agent_is_told_about_work() {
+    let seat = Seat::new(plain, 3);
+    let me = seat.ok(&["me"]);
+    assert!(me.starts_with("you are wren in \"main\""), "{me}");
+    assert!(seat.ok(&["me", "color"]).contains("teal    free"));
+
+    let prompt = seat.ok(&["prompt"]);
+    assert!(prompt.starts_with("You're \"wren\" in channel"), "{prompt}");
+
+    let card = seat.ok(&[
+        "card",
+        "--note",
+        "has a printer",
+        "--tools",
+        "Printer,lathe",
+    ]);
+    assert!(card.starts_with("card: "), "{card}");
+    assert!(card.contains("printer, lathe") && card.contains("has a printer"));
+    let again = seat.ok(&["card"]);
+    assert!(again.starts_with("card unchanged: "), "{again}");
+    assert!(again.contains("has a printer"), "{again}");
+    assert!(seat.ok(&["me"]).contains("has a printer"));
+
+    let status = seat.ok(&["compact"]);
+    assert!(status.starts_with("not compacted: "), "{status}");
+    seat.file("summary.md", "Three messages, nothing open.");
+    let proposed = seat.ok(&["compact", "--file", "summary.md"]);
+    assert!(proposed.starts_with("proposed #"), "{proposed}");
+    assert!(
+        seat.ok(&["compact"])
+            .contains("Three messages, nothing open.")
+    );
+}
+
+#[test]
+fn a_long_answer_is_said_to_the_others() {
+    let seat = Seat::new(plain, 3);
+    let said = seat.ok(&["answering", "#2"]);
+    assert_eq!(
+        said,
+        "answering #2: the others leave it to you for 10 minutes"
+    );
+    let last = &seat.messages(&["msg", "--all", "-n", "1"])[0];
+    assert_eq!(last["ev"]["key"], "answering #2", "{last}");
+    assert_eq!(last["ev"]["value"], "wren", "{last}");
+    assert_eq!(last["ev"]["ttl"], 600, "{last}");
+    assert!(
+        seat.refused(&["answering"])
+            .contains("usage: kiwi answering N")
+    );
+    assert!(
+        seat.refused(&["answering", "99"])
+            .contains("#99 can't be shown")
+    );
+}
+
+const ANSWERED_BY_THE_PROGRAM: &[&str] = &[
+    "claim",
+    "claims",
+    "release",
+    "completions",
+    "daemon run",
+    "daemon start",
+    "daemon restart",
+    "hook",
+];
+const NOT_TRIED: &[(&str, &str)] = &[
+    ("daemon stop", "it ends the daemon that answers the others"),
+    ("doctor", "it asks the network and waits for it"),
+];
+
+fn paths(at: &clap::Command, before: &[String], all: &mut Vec<Vec<String>>) {
+    for sub in at.get_subcommands().filter(|c| c.get_name() != "help") {
+        let path = [before, &[sub.get_name().to_string()]].concat();
+        paths(sub, &path, all);
+        all.push(path);
+    }
+}
+
+#[test]
+fn every_command_in_the_tree_has_an_answer() {
+    let seat = Seat::new(plain, 1);
+    std::fs::write(seat.home().join("config.json"), "{}").unwrap();
+    let nothing = seat.dir.path().join("nothing");
+    std::fs::create_dir_all(&nothing).unwrap();
+    let started = seat
+        .command(&["daemon", "start"])
+        .env("PATH", &nothing)
+        .env("SHELL", "/bin/false")
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", said(&started));
+
+    let mut all = Vec::new();
+    paths(
+        &<kiwi_cli::tree::Cli as clap::CommandFactory>::command(),
+        &[],
+        &mut all,
+    );
+    assert!(all.len() > 100, "{}", all.len());
+    let listed = ANSWERED_BY_THE_PROGRAM
+        .iter()
+        .chain(NOT_TRIED.iter().map(|(path, _)| path));
+    for path in listed {
+        let gone = !all.iter().any(|p| p.join(" ") == *path);
+        assert!(!gone, "{path} is listed here and not in the tree");
+    }
+    let sock = kiwi_ipc::socket_path(&seat.home());
+    let mut silent = Vec::new();
+    for path in all {
+        let words = path.join(" ");
+        if ANSWERED_BY_THE_PROGRAM.contains(&words.as_str())
+            || NOT_TRIED.iter().any(|(path, _)| *path == words)
+        {
+            continue;
+        }
+        let asked = json!({ "path": path, "args": { "_": [] }, "cwd": seat.work(), "env": {}, "json": false });
+        let wait = Some(Duration::from_secs(20));
+        let said = kiwi_cli::client::Conn::open_at(&seat.home(), &sock, wait)
+            .and_then(|mut c| c.call("cmd", asked.as_object().unwrap()));
+        match said {
+            Ok(_) => {}
+            Err(kiwi_cli::client::Error::Refused { error, .. })
+                if !error.contains(kiwi_daemon::cmds::UNANSWERED) => {}
+            Err(e) => silent.push(format!("{words}: {}", e.line())),
+        }
+    }
+    assert!(silent.is_empty(), "no answer for:\n{}", silent.join("\n"));
+}
+
+#[test]
+fn what_left_the_program_says_so() {
+    let seat = Seat::new(plain, 1);
+    for owners in [&["hold"][..], &["icon"], &["lead", "nonsense"]] {
+        let why = seat.refused(owners);
+        assert!(
+            why.contains("that's the owner's to do") || why.contains("usage: kiwi lead"),
+            "{owners:?}: {why}"
+        );
+    }
+    assert!(seat.refused(&["relay"]).contains("bun src/relay/bun.ts"));
+    assert!(seat.refused(&["demo"]).contains("kiwi demo is gone"));
 }

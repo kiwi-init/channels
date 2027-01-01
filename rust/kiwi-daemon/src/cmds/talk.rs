@@ -79,6 +79,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["react"] => Some(react(shared, c).await),
+        ["internal"] if pos(c, 0) == Some("answering") => Some(answering(shared, c).await),
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
         [] => Some(dashboard(shared, c).await),
@@ -181,6 +182,28 @@ async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 }
 
 const USAGE: &str = "usage: kiwi react N ok/trailer (kiwi react --list shows the GIFs), or an emoji; --clear takes it back";
+
+async fn answering(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let seq: i64 = pos(c, 1)
+        .and_then(|s| s.trim_start_matches('#').parse().ok())
+        .filter(|n| *n > 0)
+        .ok_or_else(|| fail("usage: kiwi answering N"))?;
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    s.answering(&shared.store, seq)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    done(
+        format!("answering #{seq}: the others leave it to you for 10 minutes"),
+        json!({ "answering": seq }),
+    )
+}
 
 async fn react(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if arg(c, "list").is_some() || c.args.get("list").and_then(Value::as_bool) == Some(true) {
@@ -599,7 +622,6 @@ async fn store_attachments(
     Ok((imgs, (!stored.is_empty()).then_some(stored)))
 }
 
-/// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
 fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
     refuse_these(c, &["escalate", "handoff", "quiet", "main", "json-file"])
 }
@@ -612,7 +634,7 @@ fn refuse_these(c: &CmdParams, unported: &[&str]) -> Result<(), Failure> {
         };
         if set {
             return Err(fail(format!(
-                "--{k} isn't in the Rust daemon yet: nothing was sent"
+                "--{k} doesn't go with this command: nothing was sent"
             )));
         }
     }

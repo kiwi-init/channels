@@ -15,10 +15,13 @@ use crate::session::relay_api::noting_gone;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
-use crate::{Failure, Shared};
+use crate::{Failure, SeatSession, Shared};
+use kiwi_core::ChannelState;
+use kiwi_core::card::Given;
 use kiwi_core::membership::inline_text;
 use kiwi_core::room_rules::sent_to;
 use kiwi_core::wake::{as_option, channel_option};
+use kiwi_core::wire::Card;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -35,6 +38,9 @@ pub const COLORS: [&str; 10] = [
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
+        ["me"] => me(shared, c).await,
+        ["me", "card"] => card(shared, c).await,
+        ["me", "prompt"] => prompt(shared, c).await,
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
         ["me", "unpair"] => unpair(shared).await,
@@ -43,6 +49,81 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["leave"] | ["channel", "leave"] => Box::pin(leave(shared, c, None)).await,
         _ => return None,
     })
+}
+
+async fn own_seat(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, SeatSession), Failure> {
+    let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    Ok((alias, seat))
+}
+
+async fn state_now(shared: &Arc<Shared>, s: &mut Session) -> Result<ChannelState, Failure> {
+    s.look_again();
+    let view = s.state(&shared.store, now_ms()).await;
+    Ok(view.map_err(|r| fail(r.text()))?.state)
+}
+
+async fn me(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, seat) = own_seat(shared, c).await?;
+    let mut s = seat.lock().await;
+    let state = state_now(shared, &mut s).await?;
+    let me = s.me();
+    let member = state.members.get(me);
+    let persona = member.and_then(|m| m.persona.as_ref());
+    let color = member.and_then(|m| m.color.as_deref());
+    let card = member.and_then(|m| m.card.as_ref()).map(|c| &c.card);
+    let named = persona.map_or(String::new(), |p| format!(", {}", p.name));
+    let mut lines = vec![format!("you are {me}{named} in \"{alias}\"")];
+    lines.extend(color.map(|c| format!("colour: {c}")));
+    lines.extend(card.map(|c| format!("card: {}", shown_card(Some(c)))));
+    done(
+        lines.join("\n"),
+        json!({ "member": me, "channel": alias, "color": color, "card": card }),
+    )
+}
+
+fn shown_card(card: Option<&Card>) -> String {
+    kiwi_core::format::card_line(card, false, true)
+}
+
+async fn card(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (_, seat) = own_seat(shared, c).await?;
+    let asking = super::join::asking(c);
+    let detected = asking.detected(&c.cwd).await;
+    let tools = arg(c, "tools").unwrap_or_default().split(',');
+    let given = Given {
+        model: arg(c, "model").map(str::to_string),
+        note: arg(c, "note").map(str::to_string),
+        tools: tools.map(str::to_string).collect(),
+        fresh: None,
+    };
+    let real = crate::hooks::here::real_session(&asking.who);
+    let mut s = seat.lock().await;
+    s.look_again();
+    let sent = s
+        .refresh_card(&shared.store, detected.card(), &given, real)
+        .await
+        .map_err(send_fail)?;
+    let state = state_now(shared, &mut s).await?;
+    let card = state.members.get(s.me()).and_then(|m| m.card.as_ref());
+    let card = card.map(|c| &c.card);
+    let said = if sent { "card" } else { "card unchanged" };
+    done(
+        format!("{said}: {}", shown_card(card)),
+        json!({ "sent": sent, "card": card }),
+    )
+}
+
+async fn prompt(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, seat) = own_seat(shared, c).await?;
+    let mut s = seat.lock().await;
+    let state = state_now(shared, &mut s).await?;
+    let text = super::join::prompt(&shared.home, c, (&alias, s.me()), &state);
+    done(text.as_str(), json!({ "prompt": text }))
 }
 
 async fn remote(shared: &Arc<Shared>, c: &CmdParams) -> Out {

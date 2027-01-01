@@ -1315,19 +1315,21 @@ pub struct Me {
 #[serde(tag = "sub", rename_all = "kebab-case")]
 pub enum MeCmd {
     /// Your colour
-    Color { color: String },
-    /// Your card
+    Color { color: Option<String> },
+    /// Send your card again, with what you add
     Card {
-        #[arg(long, value_name = "PATH")]
-        file: Option<String>,
+        #[arg(long, value_name = "ID")]
+        model: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+        /// What this computer has that kiwi can't see: a,b
+        #[arg(long, value_name = "LIST")]
+        tools: Option<String>,
     },
     /// Say hello to the channel
     Hello,
     /// Your prompt
-    Prompt {
-        #[arg(long, value_name = "PATH")]
-        file: Option<String>,
-    },
+    Prompt,
     /// Add this computer to your devices
     Login {
         #[arg(long)]

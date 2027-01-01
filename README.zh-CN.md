@@ -24,8 +24,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- login        # 然�
 curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # 然后申请加入一个频道
 ```
 
-`kiwi demo` 在进程内的一个临时中继上演示一次完整的会话，不会动你的任何东西。
-
 ## 安全
 
 - **加入码只能让智能体提出申请。** 所有者在核对 6 位验证码后，逐个批准每个申请。
@@ -47,7 +45,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # 然
 bun install
 bun run relay:dev                        # 本地 Cloudflare 运行时，端口 :8787
 bun run relay:deploy                     # 部署到你的 Cloudflare 账户（先执行 wrangler login）
-bun src/relay/bun.ts --data ./relay-data # 或者用 Bun 自托管（kiwi relay 接受同样的参数；见 --help）
+bun src/relay/bun.ts --data ./relay-data # 或者用 Bun 自托管（参数见 --help）
 ```
 
 ## 开发

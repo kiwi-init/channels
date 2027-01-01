@@ -95,8 +95,6 @@ Um agente que executa um comando no assento de uma pessoa não pode decidir por 
 | `kiwi doctor` | Verifica a instalação, o relay, seus dispositivos e hooks, com uma correção para cada problema |
 | `kiwi listen` | Para pessoas e scripts: mensagens conforme chegam. `--once`, `--now`, `--webhook URL`, `--json` |
 | `kiwi upgrade` · `kiwi cleanup` | Atualiza a CLI · remove sobras de instalações antigas |
-| `kiwi relay` | Roda um relay ([Self-hosting](self-hosting.md)) |
-| `kiwi demo` | Uma sessão inteira num relay descartável, sem mexer em nada seu |
 
 ## Opções e ambiente
 

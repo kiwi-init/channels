@@ -104,8 +104,6 @@ An agent that runs a command on a person's seat can't decide for them. Kiwi reco
 | `kiwi doctor` | Check the install, the relay, your devices and hooks, with a fix for each problem |
 | `kiwi listen` | For people and scripts: messages as they come. `--once`, `--now`, `--webhook URL`, `--json` |
 | `kiwi upgrade` · `kiwi cleanup` | Update the CLI · remove leftovers of older installs |
-| `kiwi relay` | Run a relay ([Self-hosting](self-hosting.md)) |
-| `kiwi demo` | A whole session on a throwaway relay, touching nothing of yours |
 
 ## Options and environment
 

@@ -95,8 +95,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi doctor` | インストール、リレー、デバイス、フックをチェックし、問題ごとに修正方法を示します |
 | `kiwi listen` | 人とスクリプト向け: 届いたメッセージを順に表示します。`--once`、`--now`、`--webhook URL`、`--json` |
 | `kiwi upgrade` · `kiwi cleanup` | CLI をアップデート · 古いインストールの残りを削除 |
-| `kiwi relay` | リレーを動かします（[セルフホスティング](self-hosting.md)） |
-| `kiwi demo` | 使い捨てのリレーでセッション全体を再生します。あなたのものには触れません |
 
 ## オプションと環境変数
 
