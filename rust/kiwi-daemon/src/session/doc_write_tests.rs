@@ -40,6 +40,8 @@ enum When {
 #[derive(Default)]
 struct Told {
     refuses_messages: bool,
+    taken: Option<i64>,
+    posts: usize,
     sockets: Vec<Socket>,
     events: Vec<(When, Value)>,
     refuses_reads_after_update: bool,
@@ -198,12 +200,26 @@ async fn front(l: TcpListener, inner: String, told: Arc<Mutex<Told>>) {
                 read
             }
         };
-        if refused {
+        let taken = if line.starts_with("POST ") {
+            let mut told = told.lock().unwrap();
+            told.posts += 1;
+            told.taken.take()
+        } else {
+            None
+        };
+        let refusal = match taken {
+            Some(seq) => Some((
+                "423 Locked",
+                json!({"error": format!("held by #{seq}"), "tag": "Taken"}),
+            )),
+            None => refused.then(|| ("403 Forbidden", json!({"error": "not today"}))),
+        };
+        if let Some((status, body)) = refusal {
             let mut rest = [0u8; 65_536];
             let _ = s.read(&mut rest).await;
-            let body = json!({"error": "not today"}).to_string();
+            let body = body.to_string();
             let answer = format!(
-                "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = s.write_all(answer.as_bytes()).await;
@@ -371,6 +387,24 @@ async fn a_refused_message_leaves_no_line_and_never_opens_the_doc() {
         assert!(why.contains("not today"), "{why}");
         assert_eq!((r.texts().len(), r.opened()), (0, 0));
     }
+}
+
+#[tokio::test]
+async fn an_answer_somebody_held_and_nobody_gave_has_its_line_under_the_number_it_got() {
+    let mut r = rig(&[]).await;
+    r.told.lock().unwrap().taken = Some(90);
+    assert_eq!(r.send(true).await, Ok((FIRST_SENT, LineEnd::Written)));
+    assert_eq!(r.told.lock().unwrap().posts, 2);
+    let lines = r.lines();
+    assert_eq!(r.texts(), ["the words"]);
+    r.session.look_again();
+    let view = r.session.state(&r.store, 6_000).await.unwrap();
+    let last = view.messages.last().unwrap();
+    let block = serde_json::to_value(last).unwrap()["block"].clone();
+    assert_eq!(
+        (last.seq, block),
+        (FIRST_SENT, json!({"th": TH, "id": lines[0].id}))
+    );
 }
 
 #[tokio::test]
