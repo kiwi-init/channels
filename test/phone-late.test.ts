@@ -146,6 +146,7 @@ describe("a message that opens late is unread on the phone until its place is re
     expect(await p.late()).toEqual(["dm:ana~me"]);
     room.read("dm:ana~me");
     expect(await p.late()).toEqual([]);
+    room.stop();
   });
 
   test("your own, a deleted one and an event count for nothing", async () => {

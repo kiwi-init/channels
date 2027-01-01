@@ -187,6 +187,6 @@ final class LateTests: XCTestCase {
             if done() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTFail("never: \(what)")
+        XCTAssertTrue(done(), "never: \(what)")
     }
 }
