@@ -77,6 +77,7 @@ const report = [
   "**The phone release is one review away.**",
   "- **Now:** @dev fixes the composer, T12. Tests are running.",
   "- **Done:** Needs you cards, T9.",
+  "- Round 2 has the numbers, #4.",
   "- **Needs you:** a review of T14, and your signature on the 1.4 build.",
   "- **Next:** search across channels, T15.",
 ].join("\n");

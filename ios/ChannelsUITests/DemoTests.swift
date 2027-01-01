@@ -49,13 +49,18 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 15))
         general.tap()
         XCTAssertTrue(app.staticTexts["A step for you"].waitForExistence(timeout: 5), "the sample's step card")
-        XCTAssertTrue(app.staticTexts["bun run sign"].exists, "the step's command")
+        let command = app.staticTexts["bun run sign"].firstMatch
+        XCTAssertTrue(command.exists, "the step's command")
+        let left = command.frame.minX
         add(shot(app, "demo step"))
 
         let done = app.buttons["Done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5), "the step's Done")
         done.tap()
-        XCTAssertTrue(app.staticTexts["Couldn't send · Try again"].waitForExistence(timeout: 5), "Done went to the engine, which the sample refuses")
+        let refused = app.staticTexts["Couldn't send · Try again"].firstMatch
+        XCTAssertTrue(refused.waitForExistence(timeout: 5), "Done went to the engine, which the sample refuses")
+        try rests(refused, on: box(app))
+        XCTAssertEqual(command.frame.minX, left, accuracy: 1, "the card keeps its margin")
         XCTAssertTrue(done.isEnabled, "the step stays open to try again")
         add(shot(app, "demo step refused"))
     }
@@ -81,6 +86,26 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "a tap on a line goes back into the chat")
         XCTAssertFalse(head.exists, "the page is gone")
         add(shot(app, "stand back"))
+    }
+
+    @MainActor
+    func testALineOfTheReportLeadsToItsMessage() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-standOpen", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
+        XCTAssertTrue(general.waitForExistence(timeout: 15))
+        general.tap()
+        let line = app.buttons["Round 2 has the numbers, #4."]
+        XCTAssertTrue(line.waitForExistence(timeout: 5), "the report's line")
+        line.tap()
+        let screen = Screen(app: app)
+        let top = app.navigationBars.firstMatch.frame.maxY
+        let bottom = box(app).frame.minY
+        XCTAssertTrue(
+            try soon { try screen.texts().contains { $0.label.hasPrefix("Round 2 is in main") && $0.frame.midY > top && $0.frame.midY < bottom } },
+            "the message it names is on the screen")
+        add(shot(app, "the message of a line"))
     }
 
     @MainActor
@@ -180,6 +205,9 @@ final class DemoTests: XCTestCase {
         let app = try answerAndLeave("refused", ["-cardLog", log.path])
         XCTAssertTrue(app.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason stands above the box")
         try holdsTheAnswer(app)
+        let last = try XCTUnwrap(app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last)
+        try rests(last, on: app.staticTexts["Not sent: no connection"].firstMatch)
+        XCTAssertGreaterThan(app.staticTexts["Who writes the post?"].firstMatch.frame.minX, 20, "the cards keep their margin")
         add(shot(app, "two people answer back"))
 
         try answerTheLast(app)
@@ -699,6 +727,23 @@ final class DemoTests: XCTestCase {
         general.tap()
         XCTAssertTrue(text(app, "round 1 at aaaaaaaaa").waitForExistence(timeout: 10), "the card shows the round and its commit")
         return app
+    }
+
+    @MainActor
+    private func rests(_ last: XCUIElement, on bar: XCUIElement) throws {
+        XCTAssertTrue(
+            try soon { last.frame.maxY <= bar.frame.minY && bar.frame.minY - last.frame.maxY < 60 },
+            "the end of the conversation is at \(last.frame.maxY), the bar begins at \(bar.frame.minY)")
+    }
+
+    @MainActor
+    private func soon(_ holds: () throws -> Bool) throws -> Bool {
+        let end = Date.now.addingTimeInterval(5)
+        while Date.now < end {
+            if try holds() { return true }
+            RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
+        }
+        return false
     }
 
     @MainActor

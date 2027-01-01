@@ -71,12 +71,12 @@ struct Follow {
     var atBottom = true
     var unseen = 0
     var jumps = 0
+    var message: Int?
 }
 
 struct Conversation: View {
     let room: RoomView
     @Binding var replyTo: MessageView?
-    @Binding var position: ScrollPosition
     @Binding var follow: Follow
     var typing: FocusState<Bool>.Binding
     var elsewhere: [AskView] = []
@@ -113,8 +113,7 @@ struct Conversation: View {
                             replyTo = m
                             typing.wrappedValue = true
                         } jump: { seq in
-                            let id = model.sentAs[room.code]?[seq].map { "p\($0)" } ?? "b\(seq)"
-                            withAnimation(Motion.ease) { position.scrollTo(id: id, anchor: .center) }
+                            follow.message = seq
                         } answer: { seq in
                             if let ask = room.asks.first(where: { $0.seq == seq }) { answer(ask) }
                         } sendBack: { review in
@@ -128,11 +127,9 @@ struct Conversation: View {
                     }
                     Color.clear.frame(height: 6).id("bottom")
                 }
-                .scrollTargetLayout()
                 .padding(.horizontal, 12)
             }
             .framesCards()
-            .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .softBars()
@@ -145,7 +142,7 @@ struct Conversation: View {
             .onScrollGeometryChange(for: Bool.self) { geo in
                 geo.contentSize.height > 0 && geo.visibleRect.minY + geo.contentInsets.top > geo.contentSize.height - 24
             } action: { _, past in
-                if past { position.scrollTo(edge: .bottom) }
+                if past { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: model.pending["\(room.code)|\(room.place)"]?.count ?? 0) { old, now in
                 guard now > old else { return }
@@ -166,6 +163,12 @@ struct Conversation: View {
             }
             .onChange(of: follow.jumps) {
                 withAnimation(Motion.ease) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: follow.message) { _, seq in
+                guard let seq else { return }
+                follow.message = nil
+                let id = model.sentAs[room.code]?[seq].map { "p\($0)" } ?? "b\(seq)"
+                withAnimation(Motion.ease) { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: typing.wrappedValue) { _, now in
                 guard now else { return }

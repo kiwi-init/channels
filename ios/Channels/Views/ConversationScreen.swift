@@ -12,7 +12,6 @@ struct ConversationScreen: View {
     @State private var spot: Spot
     @State private var replyTo: MessageView?
     @State private var answering: AskView?
-    @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = Follow()
     @State private var visible = false
     @State private var zoom = ZoomState()
@@ -55,7 +54,7 @@ struct ConversationScreen: View {
         Group {
             if let room = model.shown(spot) {
                 Conversation(
-                    room: room, replyTo: $replyTo, position: $position, follow: $follow, typing: $typing, elsewhere: spot.general ? room.elsewhere() : [],
+                    room: room, replyTo: $replyTo, follow: $follow, typing: $typing, elsewhere: spot.general ? room.elsewhere() : [],
                     reviews: reviews(room), needs: needs(room), worker: worker(room)
                 ) { ask in
                     answer(ask)
@@ -208,7 +207,7 @@ struct ConversationScreen: View {
             guard let seq else { return }
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
-                withAnimation(Motion.ease) { position.scrollTo(id: "b\(seq)", anchor: .center) }
+                follow.message = seq
             }
         case .task(let id):
             let place = "task:\(id)"
