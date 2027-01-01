@@ -156,7 +156,8 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
         return Ok((id, true));
     }
     if let Some(path) = keys.identity_file(room, name) {
-        return Err(super::key_files::not_theirs(&path, name));
+        return Err(super::key_files::unreadable(home, room, name)
+            .unwrap_or_else(|| super::key_files::not_theirs(&path, name)));
     }
     let id = Identity::generate(name);
     let made = locked(home, || match keys.identity_file(room, name) {
@@ -169,27 +170,78 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
     }
 }
 
+/// The seat of `name` whose key file is still here although its member left.
+fn left_seat(home: &Path, room: &str, name: &str) -> Option<super::people::SeatKey> {
+    let cfg = config::load(home).ok()?;
+    super::people::left_here(&cfg, home, room, name)?;
+    Some(super::people::SeatKey {
+        room: room.into(),
+        pk: crate::keys::saved_pk(home, room, name)?,
+    })
+}
+
+/// Before an invited join asks or changes anything: a key file of `name` can be read, and
+/// where a new key has to take its place, the folder takes it.
+pub fn check_invited(home: &Path, room: &str, name: &str) -> Result<(), String> {
+    if let Some(why) = super::key_files::unreadable(home, room, name) {
+        return Err(why);
+    }
+    match left_seat(home, room, name) {
+        Some(_) => super::key_files::takes_new_key(home, room, name),
+        None => Ok(()),
+    }
+}
+
 /// The key for a join whose invite names `name`. The key of a member who left is never used
-/// again: a new one takes its place.
-pub fn load_invited(home: &Path, room: &str, name: &str) -> Result<(Identity, bool), String> {
-    let left = |cfg: &config::Config| {
-        super::people::left_here(cfg, home, room, name)?;
-        Some(super::people::SeatKey {
-            room: room.into(),
-            pk: crate::keys::saved_pk(home, room, name)?,
-        })
-    };
-    if config::load(home).is_ok_and(|cfg| left(&cfg).is_some()) {
+/// again: a new one takes its place, and `noted` changes config.json along with it.
+pub fn load_invited(
+    home: &Path,
+    room: &str,
+    name: &str,
+    noted: impl FnOnce(&mut config::Config, &Identity),
+) -> Result<(Identity, bool), String> {
+    if let Some(seat) = left_seat(home, room, name) {
         let next = Identity::generate(name);
-        let replaced = config::update(home, |cfg| match left(cfg) {
-            Some(seat) => super::key_files::replace_left(home, cfg, &seat, &next),
-            None => Ok(false),
-        })??;
-        if replaced {
+        if renew_left(home, &seat, &next, noted)? {
             return Ok((next, false));
         }
     }
     load_identity(home, room, name)
+}
+
+/// Puts `next` in the place of the key of `seat`, when its member left. Until that is
+/// settled, config.json counts `next` as left too: after a stop at any point, the file holds
+/// a key that the next invite may replace.
+pub fn renew_left(
+    home: &Path,
+    seat: &super::people::SeatKey,
+    next: &Identity,
+    noted: impl FnOnce(&mut config::Config, &Identity),
+) -> Result<bool, String> {
+    if !expect_key(home, seat, next)? {
+        return Ok(false);
+    }
+    config::update(home, |cfg| {
+        let done = super::key_files::replace_left(home, cfg, seat, next);
+        let there = crate::keys::saved_pk(home, &seat.room, &next.name);
+        if done.is_ok() || there.as_ref() != Some(&next.pk) {
+            super::people::note_left(cfg, &seat.room, &next.pk, false);
+        }
+        if done == Ok(true) {
+            noted(cfg, next);
+        }
+        done
+    })?
+}
+
+fn expect_key(home: &Path, seat: &super::people::SeatKey, next: &Identity) -> Result<bool, String> {
+    config::update(home, |cfg| {
+        let left = super::people::has_left(cfg, &seat.room, &seat.pk);
+        if left {
+            super::people::note_left(cfg, &seat.room, &next.pk, true);
+        }
+        left
+    })
 }
 
 /// Drops a key this join made. When the file holds another one by now, it stays.
@@ -302,6 +354,14 @@ pub fn computer_claims(
     (claims, reach)
 }
 
+/// For a join that is still waiting: nobody tells it whether its name is held. A computer
+/// that lets in by itself leaves such a request to the owner.
+pub fn if_listed(name: &str) -> String {
+    format!(
+        "If an old {name} is still listed in the channel, the owner can let this one in: under another name, or as {name} after removing the old one."
+    )
+}
+
 /// Ask to join and wait for the owner's side, as `kiwi join <code> --invite` does. A seat
 /// already a member resumes with its kept key.
 pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
@@ -319,18 +379,21 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         say,
         made,
     } = ask;
+    let names_it = invite.is_some_and(|token| {
+        peek_invite(token)
+            .is_some_and(|i| i.room == room && i.handle.as_deref().is_none_or(|h| h == name))
+    });
+    if names_it {
+        check_invited(home, room, name)?;
+    }
     let pinned = crate::timed(
         say,
         "reading the owner's keys from the relay",
         pinned_info(relay, room, owner_fp),
     )
     .await?;
-    let names_it = |token| {
-        peek_invite(token)
-            .is_some_and(|i| i.room == room && i.handle.as_deref().is_none_or(|h| h == name))
-    };
-    let (id, had) = match invite.is_some_and(names_it) {
-        true => load_invited(home, room, name)?,
+    let (id, had) = match names_it {
+        true => load_invited(home, room, name, |_, _| ())?,
         false => load_identity(home, room, name)?,
     };
     if !had {
@@ -548,7 +611,8 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(format!(
-                "{name} asked to join and the owner's side hasn't let it in yet: it can join once the owner's app or a delegated computer opens the request"
+                "{name} asked to join and the owner's side hasn't let it in yet: it can join once the owner's app or a delegated computer opens the request. {}",
+                if_listed(name)
             ));
         }
         tokio::time::sleep(POLL).await;
@@ -667,10 +731,13 @@ pub(crate) mod tests {
         let h = home.path();
         let owner = serde_json::to_string(&Identity::generate("boss")).unwrap();
         let path = identity_path(h, ROOM, "ash");
-        for text in [owner.as_str(), "{"] {
+        for (text, says) in [
+            (owner.as_str(), "doesn't hold ash's key"),
+            ("{", "can't be read as a key"),
+        ] {
             crate::paths::write_private(&path, text.as_bytes()).unwrap();
             let why = load_identity(h, ROOM, "ash").unwrap_err();
-            assert!(why.contains("doesn't hold ash's key"), "{why}");
+            assert!(why.contains(says), "{why}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         let (finch, existed) = load_identity(h, ROOM, "finch").unwrap();
@@ -887,15 +954,101 @@ pub(crate) mod tests {
             let h = home.path();
             let aside = torn.then(|| json!({"mine": "torn"}));
             std::fs::write(h.join("config.json"), json!({"aside": aside}).to_string()).unwrap();
-            let (ash, _) = load_invited(h, ROOM, "ash").unwrap();
+            let (ash, _) = load_invited(h, ROOM, "ash", |_, _| ()).unwrap();
             assert!(super::super::people::has_member_key(h, ROOM, "ash"));
             drop_made(h, ROOM, &ash);
             assert!(!super::super::people::has_member_key(h, ROOM, "ash"));
             assert_eq!(!identity_path(h, ROOM, "ash").exists(), gone);
-            let (next, existed) = load_invited(h, ROOM, "ash").unwrap();
+            let (next, existed) = load_invited(h, ROOM, "ash", |_, _| ()).unwrap();
             assert!(!existed && next.pk != ash.pk);
             assert!(super::super::people::has_member_key(h, ROOM, "ash"));
         }
+    }
+
+    #[test]
+    fn after_a_stop_while_the_key_is_renewed_the_next_invite_goes_through() {
+        for written in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let (ash, next) = (Identity::generate("ash"), Identity::generate("ash"));
+            save_identity(h, ROOM, &ash).unwrap();
+            let cfg = json!({"left": {ROOM: [ash.pk]}});
+            std::fs::write(h.join("config.json"), cfg.to_string()).unwrap();
+            let seat = super::super::people::SeatKey {
+                room: ROOM.into(),
+                pk: ash.pk.clone(),
+            };
+            assert!(expect_key(h, &seat, &next).unwrap());
+            if written {
+                let mut unsaved = config::load(h).unwrap();
+                super::super::key_files::replace_left(h, &mut unsaved, &seat, &next).unwrap();
+            }
+            let here = if written { &next.pk } else { &ash.pk };
+            assert_eq!(crate::keys::saved_pk(h, ROOM, "ash").as_ref(), Some(here));
+            assert!(!super::super::people::has_member_key(h, ROOM, "ash"));
+            let mut noted = None;
+            let (new, existed) =
+                load_invited(h, ROOM, "ash", |_, id| noted = Some(id.pk.clone())).unwrap();
+            assert!(!existed && new.pk != ash.pk && new.pk != next.pk);
+            assert_eq!(noted, Some(new.pk.clone()));
+            assert_eq!(crate::keys::saved_pk(h, ROOM, "ash"), Some(new.pk));
+            assert!(super::super::people::has_member_key(h, ROOM, "ash"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_invite_stops_before_it_asks_when_the_key_folder_takes_no_changes() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let fork = Identity::generate("fork-1");
+        save_identity(h, ROOM, &fork).unwrap();
+        let cfg = json!({"left": {ROOM: [fork.pk]}}).to_string();
+        std::fs::write(h.join("config.json"), &cfg).unwrap();
+        let (owner, lead) = (Identity::generate("owner"), Identity::generate("lead"));
+        let now = crate::store::now_ms();
+        let token =
+            crate::invite::mint_invite(&lead, ROOM, Some("fork-1"), Some("Fork"), None, now)
+                .unwrap();
+        let nonce = peek_invite(&token).unwrap().nonce;
+        let fp = super::super::info::owner_fingerprint(&owner.pk).unwrap();
+        let (url, seen) = relay(owner, kiwi_proto::crypto::new_channel_key(), nonce).await;
+        let dir = super::super::key_files::identity_dir(h, ROOM);
+        let to = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&dir, mode).unwrap();
+        };
+        to(0o500);
+        let made = OnceLock::new();
+        let said = join(
+            h,
+            Ask {
+                relay: &url,
+                room: ROOM,
+                owner_fp: &fp,
+                name: "fork-1",
+                nick: None,
+                invite: Some(&token),
+                runs: None,
+                card: json!({}),
+                wait: Duration::ZERO,
+                store: None,
+                say: &|_| (),
+                made: &made,
+            },
+        )
+        .await
+        .unwrap_err();
+        to(0o700);
+        assert!(said.contains("takes no changes"), "{said}");
+        assert!(said.contains(&dir.display().to_string()), "{said}");
+        assert!(seen.lock().unwrap().is_empty() && made.get().is_none());
+        let after = std::fs::read_to_string(h.join("config.json")).unwrap();
+        assert_eq!(after, cfg);
+        let there = crate::keys::saved_pk(h, ROOM, "fork-1");
+        assert_eq!(there, Some(fork.pk));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     #[test]
@@ -906,7 +1059,7 @@ pub(crate) mod tests {
         save_identity(h, ROOM, &ash).unwrap();
         let cfg = json!({"left": {ROOM: ["somebody-else"], "another-room": [ash.pk]}});
         std::fs::write(h.join("config.json"), cfg.to_string()).unwrap();
-        let (kept, existed) = load_invited(h, ROOM, "ash").unwrap();
+        let (kept, existed) = load_invited(h, ROOM, "ash", |_, _| ()).unwrap();
         assert!(existed);
         assert_eq!(kept.pk, ash.pk);
         assert!(super::super::people::has_member_key(h, ROOM, "ash"));
@@ -1029,7 +1182,7 @@ pub(crate) mod tests {
         for first in [true, false] {
             let (url, _) = relay(owner.clone(), key.clone(), nonce.clone()).await;
             let made = OnceLock::new();
-            join(
+            let said = join(
                 home.path(),
                 Ask {
                     relay: &url,
@@ -1048,6 +1201,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap_err();
+            assert!(said.ends_with(&if_listed("fork-1")), "{said}");
             let saved = load_identity(home.path(), ROOM, "fork-1").unwrap().0.pk;
             let named = made.get().map(|id| id.pk.clone());
             assert_eq!(named, first.then_some(saved));

@@ -7,7 +7,7 @@ use crate::keys::safe;
 use kiwi_proto::Identity;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const SO: &str = "nothing was changed";
@@ -36,6 +36,31 @@ fn may_be_a_key(path: &Path) -> String {
         "couldn't read {}, which may be somebody's key, so {SO}",
         path.display()
     )
+}
+
+/// Why `name`'s key file in `room` can't be used nor replaced: nobody can tell whose it is.
+pub fn unreadable(home: &Path, room: &str, name: &str) -> Option<String> {
+    let home = home.to_path_buf();
+    let path = crate::keys::ProtoKeys { home }.identity_file(room, name)?;
+    let read = held_at(&path).is_some_and(|k| k.pk.is_some());
+    (!read).then(|| {
+        format!(
+            "{} can't be read as a key, so kiwi can't tell whose it is, doesn't replace it, and {SO}. If nobody needs that file, move it to another folder and run the same command again",
+            path.display()
+        )
+    })
+}
+
+/// Whether the folder that holds `name`'s old key can take a new one, asked before anything
+/// is changed.
+pub fn takes_new_key(home: &Path, room: &str, name: &str) -> Result<(), String> {
+    let dir = identity_dir(home, room);
+    crate::paths::takes_changes(&dir).map_err(|e| {
+        format!(
+            "{} takes no changes ({e}), so {name}'s new key can't be saved there and {SO}. Make that folder writable, then run the same command again",
+            dir.display()
+        )
+    })
 }
 
 fn owns(name: &str) -> String {
@@ -199,13 +224,17 @@ fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(),
     Ok(())
 }
 
-/// Writes `held` under a name that is free in `room`, reads it back and compares it.
-fn copy_to(home: &Path, room: &str, held: &Held, what: &str) -> Result<(), String> {
+/// Writes `held` under a name that is free in `room` and in the older shared folder, reads
+/// it back and compares it.
+fn copy_to(home: &Path, room: &str, held: &Held, what: &str) -> Result<PathBuf, String> {
     let Held { name, key, .. } = held;
     let base: String = name.chars().take(28).collect();
     let free = std::iter::once(name.to_string())
         .chain((2..100).map(|n| format!("{base}-{n}")))
-        .find(|n| !is_there(&identity_path(home, room, n)))
+        .find(|n| {
+            let shared = home.join("identities").join(format!("{}.json", safe(n)));
+            !is_there(&identity_path(home, room, n)) && !is_there(&shared)
+        })
         .ok_or_else(|| {
             format!(
                 "couldn't copy {name}'s {what} to {}, so {SO}",
@@ -229,7 +258,7 @@ fn copy_to(home: &Path, room: &str, held: &Held, what: &str) -> Result<(), Strin
             copy.display()
         ));
     }
-    Ok(())
+    Ok(copy)
 }
 
 /// Where `name`'s key still is after it left `seat.room`, as a sentence's end.
@@ -384,18 +413,20 @@ pub fn replace_left(
     };
     let needed =
         stays_put(cfg, room, &held).is_some() || keep_copies(home, cfg, room, &held).is_err();
-    if needed {
-        copy_to(home, room, &held, "old key")?;
-    }
+    let copy = match needed {
+        true => Some(copy_to(home, room, &held, "old key")?),
+        false => None,
+    };
     last_look()?;
-    write(&path, next)
-        .or_else(|_| write_over(&path, next))
-        .map_err(|e| {
-            format!(
-                "couldn't save {name}'s new key to {} ({e}), so {name} can't join yet",
-                path.display()
-            )
-        })?;
+    write(&path, next).map_err(|e| {
+        if let Some(copy) = copy {
+            let _ = std::fs::remove_file(copy);
+        }
+        format!(
+            "couldn't save {name}'s new key to {} ({e}), so {name} can't join yet and the old key stays as it was",
+            path.display()
+        )
+    })?;
     changed(path.display());
     let id = serde_json::to_value(next).map_err(|e| e.to_string())?;
     if !held_at(&path).is_some_and(|k| same_key(&k.key, &id)) {
@@ -406,18 +437,6 @@ pub fn replace_left(
     }
     note_left(cfg, room, &seat.pk, needed);
     Ok(true)
-}
-
-/// For a folder that takes no new file, which is also why the old key couldn't be deleted.
-fn write_over(path: &Path, key: &Identity) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(key).map_err(|e| e.to_string())? + "\n";
-    let over = || {
-        let mut file = std::fs::File::options().write(true).open(path)?;
-        file.write_all(text.as_bytes())?;
-        file.set_len(text.len() as u64)?;
-        file.sync_all()
-    };
-    over().map_err(|e: std::io::Error| e.to_string())
 }
 
 /// Deletes a key that a join made and nobody let in. One that can't go is marked like the
@@ -670,15 +689,35 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_new_key_takes_the_place_of_a_file_that_cant_be_deleted() {
+    fn a_folder_that_takes_no_changes_keeps_the_old_key_as_it_was() {
         use std::os::unix::fs::PermissionsExt;
         let to = |h: &Path, mode| {
             let mode = std::fs::Permissions::from_mode(mode);
             std::fs::set_permissions(identity_dir(h, "r1"), mode).unwrap();
         };
         let closed = left_and_replaced(json!({}), |h, _| to(h, 0o500));
-        assert_eq!(closed.done, Ok(true));
-        assert!(closed.new && !closed.marked);
+        assert!(closed.done.unwrap_err().contains("couldn't save"));
+        assert!(!closed.new && !closed.aside && closed.marked);
+    }
+
+    #[test]
+    fn an_old_key_kept_aside_takes_no_name_that_has_a_key_in_the_older_shared_folder() {
+        let (home, other) = (tempfile::tempdir().unwrap(), Identity::generate("ash-2"));
+        let h = home.path();
+        let (ash, next) = (Identity::generate("ash"), Identity::generate("ash"));
+        add_key(h, "r1", &ash).unwrap();
+        write(&h.join("identities").join("ash-2.json"), &other).unwrap();
+        let seat = SeatKey {
+            room: "r1".into(),
+            pk: ash.pk.clone(),
+        };
+        let mut c = cfg(json!({"aside": {"mine": "torn"}}));
+        note_left(&mut c, "r1", &ash.pk, true);
+        assert_eq!(replace_left(h, &mut c, &seat, &next), Ok(true));
+        let pk = |name: &str| crate::keys::saved_pk(h, "r1", name);
+        assert_eq!(pk("ash"), Some(next.pk));
+        assert_eq!(pk("ash-2"), Some(other.pk));
+        assert_eq!(pk("ash-3"), Some(ash.pk));
     }
 
     #[test]

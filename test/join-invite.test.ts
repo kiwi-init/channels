@@ -166,6 +166,49 @@ test.skipIf(!process.env["KIWI_PARITY_BIN"])("an agent whose key file stayed whe
   expect([third.exit, third.err]).toEqual([2, expect.stringContaining("who is already a member with a key on this computer")]);
 });
 
+test.skipIf(!process.env["KIWI_PARITY_BIN"])("while the channel still lists who left, the owner is offered another name for it, and its own once the old one is removed (#3947)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("listed-home");
+  const keyFile = join(home, "identities", access.roomId, "calm-heron.json");
+  const pkOf = () => (JSON.parse(readFileSync(keyFile, "utf8")) as { pk: string }).pk;
+  const invited = async () => [code, "--invite", await mintInvite(owner, access.roomId, { handle: "calm-heron" }), "--timeout", "60s"];
+  const [first] = await Promise.all([run(home, await invited()), approveWhenReady(ownerCh, "calm-heron")]);
+  expect(first.exit).toBe(0);
+  const old = pkOf();
+  const path = join(home, "config.json");
+  const cfg = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...cfg, left: { [access.roomId]: [old] } }));
+
+  const joining = run(home, await invited());
+  const end = Date.now() + 30_000;
+  let asking: Awaited<ReturnType<Channel["requests"]>> = [];
+  while (!asking.length && Date.now() < end) asking = await ownerCh.requests({ budget: memoryBudget() });
+  expect(asking).toMatchObject([{ askedAs: "calm-heron" }]);
+  expect(asking[0]!.name).not.toBe("calm-heron");
+  await ownerCh.remove(old);
+  await approveWhenReady(ownerCh, "calm-heron");
+  const back = await joining;
+  expect([back.exit, back.err]).toEqual([0, expect.stringContaining("joined")]);
+  expect(pkOf()).not.toBe(old);
+});
+
+test.skipIf(!process.env["KIWI_PARITY_BIN"])("an invite for a name whose key file can't be read says so, and the file stays (#3947)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const home = scratch("torn-home");
+  const keyFile = join(home, "identities", access.roomId, "calm-heron.json");
+  mkdirSync(join(home, "identities", access.roomId), { recursive: true });
+  writeFileSync(keyFile, "{");
+  const token = await mintInvite(owner, access.roomId, { handle: "calm-heron" });
+  const { exit, err } = await run(home, [code, "--invite", token, "--timeout", "10s"]);
+  expect([exit, err]).toEqual([1, expect.stringContaining(`${keyFile} can't be read as a key`)]);
+  expect(err).toContain("move it to another folder");
+  expect(err).not.toContain("already a member");
+  expect(readFileSync(keyFile, "utf8")).toBe("{");
+});
+
 test("an invite join that timed out before approval is finished by the same caller repeating it, on the same request (#20527)", async () => {
   const owner = await generateIdentity("boss");
   const { code, access } = await Channel.create(relay, owner, { name: "boss" });
@@ -178,6 +221,8 @@ test("an invite join that timed out before approval is finished by the same call
   expect(first.exit).toBe(3);
   expect(first.out).toContain("asked to join as slow-otter.");
   expect(first.out + first.err).toContain("run exactly the same command again");
+  if (process.env["KIWI_PARITY_BIN"])
+    expect(first.err).toContain("If an old slow-otter is still listed in the channel, the owner can let this one in: under another name, or as slow-otter after removing the old one.");
 
   const stranger = await run(home, [code, "--invite", token, "--timeout", "5s"], { CODEX_THREAD_ID: "other-thread" }, work);
   expect(stranger.exit).toBe(2);
