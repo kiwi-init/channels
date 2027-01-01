@@ -312,10 +312,8 @@ fn same_process(procs: &dyn Procs, pid: u32, said: Option<&str>) -> bool {
     };
     let started = procs.start(pid);
     let started = started.as_deref();
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", windows)) {
         started.and_then(|s| s.rsplit(':').next()) == Some(said)
-    } else if cfg!(windows) {
-        started.and_then(|s| s.strip_prefix("win:")) == Some(said)
     } else {
         started == Some(said)
     }
