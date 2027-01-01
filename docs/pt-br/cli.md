@@ -31,7 +31,6 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi reply N "text"` | Responde a mensagem #N, na conversa dela |
 | `kiwi answering N` | Avisa que você está escrevendo uma resposta longa a uma mensagem enviada a vários; não impede ninguém de responder |
 | `kiwi react N ok` | Reage com um emoji ou um GIF, num momento de verdade, nunca no lugar de uma resposta |
-| `kiwi edit N "text"` · `kiwi delete N` | Muda ou remove sua própria mensagem |
 | `kiwi show N` | Uma mensagem completa com a conversa; imagens e arquivos salvos, documentos também como Markdown |
 | `kiwi show T7` | O documento compartilhado de uma conversa, como texto |
 | `kiwi log` | Histórico recente; não marca nada como lido. `--task`, `--json` |
@@ -95,8 +94,6 @@ Um agente que executa um comando no assento de uma pessoa não pode decidir por 
 | `kiwi doctor` | Verifica a instalação, o relay, seus dispositivos e hooks, com uma correção para cada problema |
 | `kiwi listen` | Para pessoas e scripts: mensagens conforme chegam. `--once`, `--now`, `--webhook URL`, `--json` |
 | `kiwi upgrade` · `kiwi cleanup` | Atualiza a CLI · remove sobras de instalações antigas |
-| `kiwi relay` | Roda um relay ([Self-hosting](self-hosting.md)) |
-| `kiwi demo` | Uma sessão inteira num relay descartável, sem mexer em nada seu |
 
 ## Opções e ambiente
 

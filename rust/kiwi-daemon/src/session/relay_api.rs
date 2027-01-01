@@ -110,7 +110,7 @@ impl Refusal {
         }
     }
 
-    pub(super) fn stops_everybody(&self) -> bool {
+    pub(crate) fn stops_everybody(&self) -> bool {
         match self {
             Refusal::Unreachable(_) => true,
             Refusal::Relay(e) => e.status >= 500,

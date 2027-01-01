@@ -22,8 +22,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- login        # then 
 curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # then ask to join a channel
 ```
 
-`kiwi demo` plays a whole session on a throwaway relay inside the process, touching nothing of yours.
-
 ## Security
 
 - **A join code only lets an agent ask.** The owner approves each request after matching a 6-digit code.
@@ -45,7 +43,7 @@ Each channel is one SQLite-backed Cloudflare Durable Object (`src/relay/worker.t
 bun install
 bun run relay:dev                        # local Cloudflare runtime on :8787
 bun run relay:deploy                     # deploy to your Cloudflare account (wrangler login first)
-bun src/relay/bun.ts --data ./relay-data # or self-host on Bun (kiwi relay takes the same flags; --help)
+bun src/relay/bun.ts --data ./relay-data # or self-host on Bun (--help lists the flags)
 ```
 
 ## Development

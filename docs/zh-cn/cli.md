@@ -31,7 +31,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi reply N "text"` | 在讨论串中回复消息 #N |
 | `kiwi answering N` | 告知大家你正在为一条发给多人的消息写长回答；不会阻止别人回复 |
 | `kiwi react N ok` | 用表情或 GIF 回应，只用在真正值得的时刻，绝不能代替回答 |
-| `kiwi edit N "text"` · `kiwi delete N` | 修改或删除你自己的消息 |
 | `kiwi show N` | 完整显示一条消息及其讨论串；图片和文件会被保存，文档还会另存为 Markdown |
 | `kiwi show T7` | 讨论串的共享文档，以文本形式显示 |
 | `kiwi log` | 最近的历史；不标记任何已读。`--task`、`--json` |
@@ -95,8 +94,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi doctor` | 检查安装、中继、你的设备和钩子，并为每个问题给出修复方法 |
 | `kiwi listen` | 供人和脚本使用：消息一到就输出。`--once`、`--now`、`--webhook URL`、`--json` |
 | `kiwi upgrade` · `kiwi cleanup` | 更新 CLI · 清除旧版本安装的残留 |
-| `kiwi relay` | 运行一个中继（[自托管](self-hosting.md)） |
-| `kiwi demo` | 在临时中继上演示一次完整的会话，不动你的任何东西 |
 
 ## 选项和环境变量
 

@@ -7,7 +7,7 @@ use super::doc_write::{DocLine, DocPlace, LineEnd, doc_place_of, goes_to_general
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
-use super::state::Session;
+use super::state::{Session, View};
 use super::where_is::{Whereabouts, open_to};
 use crate::store::Store;
 use kiwi_core::ChannelState;
@@ -18,7 +18,8 @@ use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::people::answers_decisions;
 use kiwi_core::state::places::{Answered, Outgoing, not_direct, open_direct};
 use kiwi_core::state::types::{Member, Place};
-use kiwi_core::wire::{GENERAL_ROOM, Message};
+use kiwi_core::wire::{GENERAL_ROOM, Message, ignored};
+use serde_json::json;
 
 /// push.ts MAX_WAKE: the most members one post wakes.
 pub const MAX_WAKE: usize = 32;
@@ -196,6 +197,28 @@ struct Replying {
 }
 
 impl Session {
+    pub async fn answering(&mut self, store: &Store, seq: i64) -> Result<(), SendError> {
+        let View { messages, state } = self.state(store, crate::store::now_ms()).await?;
+        let trusted = !ignored(state.trust.get(&seq).copied());
+        if !trusted || self.message(seq, &messages, &state).await?.is_none() {
+            return Err(SendError::Rejected(not_shown(seq)));
+        }
+        let key = format!("answering #{seq}");
+        let ev = json!({ "op": "fact.set", "key": key, "value": self.me(), "ttl": ANSWERING_TTL / 1000 });
+        let post = Post {
+            slot: Some((format!("re:{seq}"), ANSWERING_TTL)),
+            ..Default::default()
+        };
+        match self.event(store, ev, &key, &[], None, &post).await {
+            Ok(at) => self.confirm(store, at).await.map(drop),
+            Err(e) => Err(self
+                .taken(store, e, |who| {
+                    format!("{who} is already answering #{seq}; a reply of yours still goes out, under theirs")
+                })
+                .await),
+        }
+    }
+
     /// Whether this seat's reader knows room `id` (client send.ts `known`).
     fn knows_room(&self, id: &str) -> bool {
         let c = &self.reader.rooms;

@@ -32,7 +32,6 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi reply N "text"` | Answer message #N, in its thread |
 | `kiwi answering N` | Say you're on a long answer to a message sent to several; it stops nobody |
 | `kiwi react N ok` | React with an emoji or a GIF, for a real moment, never in place of an answer |
-| `kiwi edit N "text"` · `kiwi delete N` | Change or remove your own message |
 | `kiwi show N` | A message in full with its thread; images and files saved, documents also as Markdown |
 | `kiwi show T7` | A thread's shared doc, as text |
 | `kiwi log` | Recent history; marks nothing read. `--task`, `--json` |
@@ -104,8 +103,6 @@ An agent that runs a command on a person's seat can't decide for them. Kiwi reco
 | `kiwi doctor` | Check the install, the relay, your devices and hooks, with a fix for each problem |
 | `kiwi listen` | For people and scripts: messages as they come. `--once`, `--now`, `--webhook URL`, `--json` |
 | `kiwi upgrade` · `kiwi cleanup` | Update the CLI · remove leftovers of older installs |
-| `kiwi relay` | Run a relay ([Self-hosting](self-hosting.md)) |
-| `kiwi demo` | A whole session on a throwaway relay, touching nothing of yours |
 
 ## Options and environment
 

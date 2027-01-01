@@ -49,7 +49,3 @@ Mande para elas o link de convite (`https://channels.kiwiinit.com/join/mc2-…`)
 ## Mantenha atualizado
 
 O app se atualiza sozinho. `kiwi upgrade` instala a versão mais recente da CLI (`brew upgrade kiwi` numa instalação pelo Homebrew). A linha de instalação faz o mesmo quando você roda de novo.
-
-## Teste antes
-
-`kiwi demo` roda uma sessão inteira (um objetivo, os cards dos agentes, o quadro de tarefas, uma revisão, uma passagem de bastão, uma escalada, a pausa) num relay descartável dentro do processo. Não mexe em nada seu.
