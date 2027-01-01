@@ -67,6 +67,15 @@ impl Wire {
         }
     }
 
+    /// What the stream said so far, without asking it. None while it isn't current.
+    pub(crate) fn heard(&self) -> Option<Probe> {
+        let i = self.0.lock().unwrap();
+        i.ready.then_some(Probe {
+            head: i.head,
+            changes: i.changes,
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn head(&self) -> i64 {
         self.0.lock().unwrap().head

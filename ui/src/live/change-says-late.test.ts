@@ -1,8 +1,10 @@
 import { afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
+import { b64url } from "@kiwi/core/bytes.ts"
 import { agentBlock } from "@kiwi/core/doc/agent.ts"
-import { blocksOf } from "@kiwi/core/doc/blocks.ts"
+import { appendToBlock, attachToBlock, blocksOf, rewriteBlock } from "@kiwi/core/doc/blocks.ts"
+import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
@@ -10,11 +12,14 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { Awareness } from "y-protocols/awareness"
 import * as Y from "yjs"
 import type { DocEvent, WireError } from "../../../desktop/src/bridge.ts"
+import { followLines, OTHERS_FIRST_MS } from "~/chat/doc/follow-lines"
+import { linePosted } from "~/chat/doc/own-lines"
 import { t } from "~/i18n/i18n"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { publish, type Run } from "~/live/store"
 import type { Channel } from "~/model"
+import { wrote } from "~/words"
 
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } }]
 const actions = makeActions()
@@ -56,15 +61,22 @@ const events: Wire[] = []
 let head = 100
 let messages: Wire[]
 let failing: WireError | null
+let gate: Y.Doc | null
+let lost: object
 
 function shown(): void {
+  const all = [...messages, ...events].sort((a, b) => a.seq - b.seq)
   const run = {
     code: "c",
     roomId: "r",
     me: "jow",
     isOwner: true,
-    state: { ...fold([...messages, ...events], roster, 0), docs: new Map([["main", "th1"]]) },
-    messages,
+    state: {
+      ...fold(all, roster, 0),
+      docs: new Map([["main", "th1"]]),
+      ...lost,
+    },
+    messages: all,
     roster,
     send: async (_body: string, opts: SendOptions) => {
       sent.push(opts)
@@ -80,7 +92,11 @@ function shown(): void {
           on({ _tag: "Failed", error: failing })
           return heldPipe().pipe
         }
-        return pipeDoc(host, new Awareness(host), on, whole, undefined, { whole, unreadable, patienceMs: 5 })
+        const refused = (): void => {
+          setTimeout(() => on({ _tag: "Failed", error: { kind: "other", message: "restart", tag: "old-writer" } }), 50)
+        }
+        const beforeMark = (e: DocEvent): void => on(gate && e._tag === "Update" ? { _tag: "Update", u: b64url(Y.encodeStateAsUpdate(host)) } : e)
+        return pipeDoc(gate ?? host, new Awareness(gate ?? host), beforeMark, whole, gate ? { level: DOC_LEVEL, refused } : undefined, { whole, unreadable, patienceMs: 5 })
       },
     },
   } as unknown as Run
@@ -110,6 +126,8 @@ beforeEach(() => {
   events.length = 0
   opens = 0
   failing = null
+  gate = null
+  lost = {}
   over = 0
   stop = onAnnounce((text, _tone, action) => {
     said.push({ text, action })
@@ -120,7 +138,11 @@ beforeEach(() => {
     })
   })
   host = new Y.Doc()
-  const lines = ["old words", "other words"].map((text) => say(host, text))
+  const lines = ["old words", "other words"].map((text) => {
+    const id = say(host, text)
+    linePosted(id, text)
+    return id
+  })
   opensAnew()
   messages = lines.map((id, i) => ({ v: 1, id: `m${i + 1}`, seq: i + 1, from: "jow", pk: "pk-jow", sigOk: true, ts: 1000, kind: "msg", body: texts()[i], block: { th: "th1", id } }) as Wire)
   shown()
@@ -347,4 +369,209 @@ test("a change that reaches the document says nothing", async () => {
   expect(texts()).toEqual(["other words"])
   await passes(60_000)
   expect(said).toEqual([])
+})
+
+test.each([
+  ["an edit", "new words", () => notEdited()],
+  ["a deletion", null, () => notDeleted()],
+] as const)("%s refused after it was written says so, without Try again", async (_, text, notice) => {
+  gate = new Y.Doc()
+  Y.applyUpdate(gate, Y.encodeStateAsUpdate(host))
+  raiseWriterFloor(gate, DOC_LEVEL + 1)
+  arrive.whole()
+  if (text === null) actions.deleteMessage("c", 1)
+  else actions.editMessage("c", 1, text)
+  await passes(1_000)
+  expect(blocksOf(gate).map((b) => b.text)).toEqual(["old words", "other words"])
+  expect(notices()).toEqual([[notice(), undefined]])
+  await passes(60_000)
+  expect(notices()).toHaveLength(1)
+})
+
+test("a change that never got to write because a newer Channels writes there offers no Try again", async () => {
+  raiseWriterFloor(host, DOC_LEVEL + 1)
+  actions.editMessage("c", 1, "new words")
+  await passes(16_000)
+  expect(notices()).toEqual([[notEdited(), undefined]])
+})
+
+const correct = (seq: number, edited: string | null) => actions.correctLine!("c", seq, edited)
+
+test("a line is corrected only to what its message is known to say", async () => {
+  arrive.whole()
+  expect(await correct(1, null)).toBe("no-doc")
+  expect(await correct(1, "nobody wrote this")).toBe("late")
+  expect(await correct(9, null)).toBe("no-doc")
+  expect(texts()).toEqual(["old words", "other words"])
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  expect(await correct(1, null)).toBe("no-doc")
+  const edit = correct(1, "new words")
+  await passes(100)
+  expect(await edit).toBe("done")
+  expect(texts()).toEqual(["new words", "other words"])
+  event(102, { op: "msg.delete", seq: 2 })
+  const gone = correct(2, null)
+  await passes(100)
+  expect(await gone).toBe("done")
+  expect(texts()).toEqual(["new words"])
+  expect([said, sent]).toEqual([[], []])
+})
+
+test("an edit followed by a newer one while the document opens isn't written", async () => {
+  event(101, { op: "msg.edit", seq: 1, body: "second words" })
+  const late = correct(1, "second words")
+  await passes(1_000)
+  event(102, { op: "msg.edit", seq: 1, body: "third words" })
+  arrive.whole()
+  await passes(16_000)
+  expect(await late).toBe("late")
+  expect(texts()).toEqual(["old words", "other words"])
+  expect(said).toEqual([])
+})
+
+test("a line stays as it is when its document isn't known any more", async () => {
+  arrive.whole()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  messages = messages.map((m) => ({ ...m, block: { th: "th-gone", id: m.block!.id } }))
+  shown()
+  expect(await correct(1, "new words")).toBe("no-doc")
+  expect(texts()).toEqual(["old words", "other words"])
+})
+
+test("an edit of a message that belongs to another room isn't written into this document", async () => {
+  arrive.whole()
+  events.push({
+    v: 1,
+    id: "room",
+    seq: 3,
+    from: "jow",
+    pk: "pk-jow",
+    sigOk: true,
+    ts: 3000,
+    kind: "event",
+    body: "",
+    ev: { op: "room.create", id: "few", name: "few", members: [{ name: "jow", pk: "pk-jow" }] },
+  } as unknown as Wire)
+  messages = messages.map((m) => ({ ...m, seq: m.seq + 3, room: "few" }))
+  event(101, { op: "msg.edit", seq: 4, body: "only for the other room" })
+  const edit = correct(4, "only for the other room")
+  await passes(100)
+  expect(await edit).toBe("no-doc")
+  expect(texts()).toEqual(["old words", "other words"])
+})
+
+test("an edit of a message whose place can't be told isn't written, and isn't asked for again", async () => {
+  arrive.whole()
+  messages = messages.map((m) => ({ ...m, sigOk: false }))
+  lost = { edits: new Map([[1, { body: "new words", at: 101_000, seq: 101 }]]), placeOf: new Map(), threadOf: new Map() }
+  shown()
+  expect(await correct(1, "new words")).toBe("no-doc")
+  expect(texts()).toEqual(["old words", "other words"])
+})
+
+test.each([
+  ["at its end", (id: string) => appendToBlock(host, id, " and more"), "old words and more"],
+  [
+    "on a line below",
+    (id: string) => {
+      const el = host
+        .getXmlFragment("thread")
+        .toArray()
+        .find((n): n is Y.XmlElement => n instanceof Y.XmlElement && n.getAttribute("id") === id)
+      const below = new Y.XmlElement("paragraph")
+      below.insert(0, [new Y.XmlText("second line")])
+      el?.insert(el.length, [below])
+    },
+    "old words\nsecond line",
+  ],
+] as const)("a line somebody else wrote in %s is left as it is", async (_, write, now) => {
+  arrive.whole()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  write(messages[0]!.block!.id)
+  const edit = correct(1, "new words")
+  await passes(100)
+  expect(await edit).toBe("done")
+  expect(texts()).toEqual([now, "other words"])
+})
+
+test("words somebody adds while the document opens leave the line as it is", async () => {
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  const edit = correct(1, "new words")
+  await passes(1_000)
+  appendToBlock(host, messages[0]!.block!.id, " and more")
+  arrive.whole()
+  await passes(100)
+  expect(await edit).toBe("done")
+  expect(texts()).toEqual(["old words and more", "other words"])
+})
+
+test("a line that holds an earlier edit of its message is corrected, pictures or not", async () => {
+  arrive.whole()
+  const { id } = messages[0]!.block!
+  attachToBlock(host, id, [{ image: { mime: "image/png", name: "a.png", ref: { id: "b", key: "k", size: 1 } } }])
+  for (const [seq, body] of [
+    [101, "second words"],
+    [102, "third words"],
+    [103, "fourth words"],
+  ] as const) {
+    event(seq, { op: "msg.edit", seq: 1, body })
+    if (seq === 102) continue
+    const edit = correct(1, body)
+    await passes(100)
+    expect(await edit).toBe("done")
+    expect(texts()[0]).toContain(body)
+  }
+})
+
+test.each([
+  ["a newer edit", { op: "msg.edit", seq: 1, body: "third words" }, "third words", ["third words", "other words"]],
+  ["a deletion", { op: "msg.delete", seq: 1 }, null, ["other words"]],
+] as const)("a chat left in the middle of a correction gets nothing written, and the next opening writes %s", async (_, ev, next, then) => {
+  event(101, { op: "msg.edit", seq: 1, body: "second words" })
+  const edit = correct(1, "second words")
+  await passes(1_000)
+  expect(opens).toBe(1)
+  publish(null)
+  arrive.whole()
+  await passes(16_000)
+  expect(await edit).toBe("late")
+  expect(texts()).toEqual(["old words", "other words"])
+  event(102, ev)
+  const again = correct(1, next)
+  await passes(100)
+  expect(await again).toBe("done")
+  expect(texts()).toEqual([...then])
+})
+
+const editsThatLeave = (): { edit: (seq: number, body: string) => Promise<void>; stop: () => void } => {
+  const follower = followLines(host, "jow", correct)
+  const edit = async (seq: number, body: string): Promise<void> => {
+    events.length = 0
+    event(seq, { op: "msg.edit", seq: 1, body })
+    follower.take([{ seq: 1, from: "jow", at: 1, text: wrote(body), block: messages[0]!.block!.id, where: { kind: "room", room: "general" }, edited: seq * 1000 }])
+    await passes(OTHERS_FIRST_MS + 100)
+    await passes(100)
+  }
+  return { edit, stop: follower.stop }
+}
+
+test("a line follows a later edit when the edit it holds has left the loaded messages", async () => {
+  arrive.whole()
+  const { edit, stop } = editsThatLeave()
+  await edit(101, "second words")
+  expect(texts()).toEqual(["second words", "other words"])
+  await edit(102, "third words")
+  stop()
+  expect(texts()).toEqual(["third words", "other words"])
+})
+
+test("a line that already held an edit's words follows the next edit too, when the first has left the loaded messages", async () => {
+  arrive.whole()
+  rewriteBlock(host, messages[0]!.block!.id, "second words")
+  const { edit, stop } = editsThatLeave()
+  await edit(101, "second words")
+  expect(texts()).toEqual(["second words", "other words"])
+  await edit(102, "third words")
+  stop()
+  expect(texts()).toEqual(["third words", "other words"])
 })

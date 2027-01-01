@@ -23,6 +23,7 @@ pub mod doc_wakes;
 mod ended_seats;
 #[cfg(all(test, unix))]
 mod ended_tests;
+mod given_names;
 mod harness_model;
 pub mod harness_path;
 mod home;
@@ -159,11 +160,17 @@ pub struct Shared {
     pub(crate) inflight: inflight::InFlight,
     pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) joining: seat_turns::Joining,
+    pub(crate) names: given_names::GivenNames,
     pub(crate) device_marks: device_lists::Marks,
     pub(crate) ended: ended_seats::EndedSeats,
     pub(crate) door: seat_door::Door,
     seats_asked: Mutex<std::collections::HashSet<String>>,
     seats_due: std::sync::atomic::AtomicBool,
+    pub(crate) schedule_looks: Mutex<std::collections::HashMap<String, said::scheduled::Look>>,
+    #[cfg(test)]
+    ahead_ms: std::sync::atomic::AtomicI64,
+    #[cfg(test)]
+    schedules_asked: std::sync::atomic::AtomicBool,
     pub(crate) said: said::State,
     pub(crate) remote_gate: tokio::sync::Mutex<()>,
     remote_link: std::sync::atomic::AtomicBool,
@@ -252,6 +259,36 @@ impl Shared {
     pub(crate) fn seats_are_due(&self) -> bool {
         self.seats_due
             .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The time scheduled tasks go by. A test moves it.
+    #[cfg(not(test))]
+    pub(crate) fn wall_ms(&self) -> i64 {
+        store::now_ms()
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn schedules_are_asked(&self) -> bool {
+        false
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wall_ms(&self) -> i64 {
+        store::now_ms() + self.ahead_ms.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn schedules_are_asked(&self) -> bool {
+        self.schedules_asked
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn move_clock(&self, by_ms: i64) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.ahead_ms.fetch_add(by_ms, SeqCst);
+        self.schedules_asked.store(true, SeqCst);
+        self.clock.notify_one();
     }
 
     fn tend_once_gone(&self, h: &AgentHandle) {
@@ -853,11 +890,17 @@ impl Daemon {
             inflight: inflight::InFlight::default(),
             turns: seat_turns::SeatTurns::default(),
             joining: seat_turns::Joining::default(),
+            names: given_names::GivenNames::default(),
             device_marks: device_lists::Marks::default(),
             ended: ended_seats::EndedSeats::default(),
             door: seat_door::Door::default(),
             seats_asked: Mutex::default(),
             seats_due: std::sync::atomic::AtomicBool::default(),
+            schedule_looks: Mutex::default(),
+            #[cfg(test)]
+            ahead_ms: Default::default(),
+            #[cfg(test)]
+            schedules_asked: Default::default(),
             said: said::State::default(),
             remote_gate: tokio::sync::Mutex::default(),
             remote_link: std::sync::atomic::AtomicBool::default(),

@@ -9,6 +9,7 @@ import { Decoration, DecorationSet, EditorView, type DecorationSource, type Node
 import { yCursorPlugin, ySyncPlugin, ySyncPluginKey } from "y-prosemirror"
 
 import { blockAt, continues, isEmpty, unreply } from "~/chat/doc/blocks"
+import { followLines, type LineFollower } from "~/chat/doc/follow-lines"
 import { filesOf } from "~/chat/doc/files-of"
 import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
@@ -613,6 +614,19 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
   }, [actions, code, thread, me])
 
   useEffect(() => live?.want(th), [live, th])
+
+  const isReady = live?.isReady ?? false
+  const follower = useRef<LineFollower | null>(null)
+  useEffect(() => {
+    if (!live || !isReady) return
+    const f = followLines(live.doc, me, async (seq, edited) => (await actions.correctLine?.(code, seq, edited)) ?? "no-doc")
+    follower.current = f
+    return () => {
+      f.stop()
+      follower.current = null
+    }
+  }, [live, isReady, me, actions, code])
+  useEffect(() => follower.current?.take(channel.messages), [channel.messages, live, isReady, me, actions, code])
 
   const landsAt = useCallback(
     (re: number) => async (held: string | undefined) => {

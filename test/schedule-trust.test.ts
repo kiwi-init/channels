@@ -7,19 +7,21 @@ const SP = "America/Sao_Paulo";
 const set = Date.parse("2026-12-01T00:00:00Z");
 const monday = Date.parse("2026-12-14T12:05:00Z");
 const members = new Map([
-  ["jow", { kind: "human" }],
-  ["owner-seat", { kind: "agent", owner: true }],
-  ["atlas", { kind: "agent" }],
-  ["ivy", { kind: "agent" }],
+  ["jow", { kind: "human", active: true }],
+  ["owner-seat", { kind: "agent", owner: true, active: true }],
+  ["atlas", { kind: "agent", active: true }],
+  ["ivy", { kind: "agent", active: true }],
+  ["gone", { kind: "human", active: false }],
 ]);
 const fact = (by: string) => ({ value: `weekdays 09:00 tz=${SP} | Triage new GitHub issues`, ts: set, by });
 
 describe("only people and the orchestrator set scheduled tasks", () => {
-  test("a person, the owner and the lead may; another agent or someone unknown may not", () => {
+  test("a person, the owner and the lead may; another agent, someone who left or someone unknown may not", () => {
     expect(setsSchedules("jow", members.get("jow"), "atlas")).toBe(true);
     expect(setsSchedules("owner-seat", members.get("owner-seat"), "atlas")).toBe(true);
     expect(setsSchedules("atlas", members.get("atlas"), "atlas")).toBe(true);
     expect(setsSchedules("ivy", members.get("ivy"), "atlas")).toBe(false);
+    expect(setsSchedules("gone", members.get("gone"), "atlas")).toBe(false);
     expect(setsSchedules("stranger", undefined, "atlas")).toBe(false);
     expect(setsSchedules(undefined, undefined, "atlas")).toBe(false);
   });

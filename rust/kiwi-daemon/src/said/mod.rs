@@ -1,6 +1,7 @@
 pub mod book;
 pub mod proof;
 mod publish;
+pub(crate) mod scheduled;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -376,6 +377,9 @@ impl Rights {
             .0
             .as_ref()
             .ok_or("this computer can't read the channel's members now")?;
+        if s.copy.state == "own" {
+            return scheduled::still_sets(&known.state, &s.by);
+        }
         if known.state.lead.as_deref() != Some(s.agent.as_str()) {
             return Err(format!("{} no longer leads this channel", s.agent));
         }

@@ -200,7 +200,8 @@ export default {
   "v2.checkpoints.unreachable": "{name} 当时未在运行",
   "v2.checkpoints.channel": "频道",
   "v2.sched.title": "定时任务",
-  "v2.sched.note": "编排者在你设定的时间自动运行的任务，适用于任何 harness。每次运行都像你提出的请求一样送达，结果会发到编排者的聊天中。",
+  "v2.sched.note":
+    "编排者在你设定的时间自动运行的任务，适用于任何 harness。每次运行都像你提出的请求一样送达，结果会发到编排者的聊天中。编排者必须由 Kiwi 启动：你在终端里手动启动的编排者目前还收不到。",
   "v2.sched.new": "新建定时任务",
   "v2.sched.empty": "还没有定时任务",
   "v2.sched.empty.sub": "把重复的工作交给编排者，它不用你开口就会去做。",
@@ -219,7 +220,7 @@ export default {
   "v2.sched.resume": "恢复 {name}",
   "v2.sched.paused": "已暂停",
   "v2.sched.next": "下次 {at}",
-  "v2.sched.ignored": "不会运行：由 {name} 设置，只有人和编排者可以设置定时任务",
+  "v2.sched.ignored": "不会运行：由 {name} 设置，只有频道里的人和编排者可以设置定时任务",
   "v2.sched.last": "上次运行 {run}",
   "v2.sched.edit": "编辑",
   "v2.sched.name": "名称",

@@ -3,7 +3,7 @@ import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
 
 import { b64url, fromB64url } from "@kiwi/core/bytes.ts"
-import { attachToBlock, blocksOf, markPosted, newBlock, removeBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
+import { attachToBlock, blocksOf, blockWords, markPosted, newBlock, removeBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { DOC_LEVEL, onWriterFloor, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import { mirrorAware } from "@kiwi/core/doc/pipe.ts"
@@ -12,6 +12,7 @@ import type { DocEvent, WireError } from "../../../../desktop/src/bridge.ts"
 import { filesOf, withoutPictures } from "~/chat/doc/files-of"
 import { forgetChannelFeeds } from "~/chat/doc/finished"
 import { forgetChannelGiveBack, onForgetChannelDocs, onTakeOut } from "~/chat/doc/give-back"
+import { linePosted } from "~/chat/doc/own-lines"
 import { startUpload, uploading } from "~/chat/doc/uploads"
 import { withExcerpt } from "~/chat/quote"
 import { t } from "~/i18n/i18n"
@@ -314,6 +315,7 @@ export class LiveDoc implements Shared {
   private post(b: Said, failed: () => void, more: More): void {
     if (!this.poster || this.dead) return
     if (this.gaveUp) return failed()
+    linePosted(b.id, blockWords(this.doc, b.id) ?? b.text)
     const media = filesOf(this.doc, b.id)
     const text = withoutPictures(b.text, media.imgs)
     const reply = b.re ? { re: b.re, ...(b.quote ? { quote: b.quote } : {}) } : undefined
@@ -433,13 +435,16 @@ export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "refused"; 
 
 export const NOT_YET = Symbol("not-yet")
 
-const isForGood = (e: WireError): boolean => e.kind === "gone" || (e.kind === "other" && e.tag === "old-writer")
+const isTooOld = (e: WireError): boolean => e.kind === "other" && e.tag === "old-writer"
 
-export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc, arrival: Arrived) => boolean | typeof NOT_YET): Promise<LiveDocEnd> {
+const isForGood = (e: WireError): boolean => e.kind === "gone" || isTooOld(e)
+
+export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc, arrival: Arrived) => boolean | typeof NOT_YET, refusedAfter: () => void = () => {}): Promise<LiveDocEnd> {
   return new Promise((done) => {
     let failed = false
     let isFinal = false
     let settled = false
+    let isWritten = false
     let running = false
     let late: ReturnType<typeof setTimeout> | null = null
     let off: (() => void) | null = null
@@ -447,11 +452,13 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       open(at, (e) => {
         if (e._tag === "Failed") isFinal = isForGood(e.error)
         on(e)
+        if (e._tag === "Failed" && isWritten && isTooOld(e.error)) refusedAfter()
       })
     const live = new LiveDoc(watched, th, () => void (failed = true))
     const finish = (end: LiveDocEnd): void => {
       if (settled) return
       settled = true
+      isWritten = end.kind === "ran" && end.changed
       if (late) clearTimeout(late)
       off?.()
       live.doc.off("update", look)
@@ -466,8 +473,8 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       try {
         const changed = run(live.doc, live.arrival)
         if (changed === NOT_YET) return
-        const isTooOld = writerFloor(live.doc) > DOC_LEVEL
-        finish(changed && (failed || isTooOld) ? { kind: "refused", isFinal: isFinal || isTooOld } : { kind: "ran", changed })
+        const isNewer = writerFloor(live.doc) > DOC_LEVEL
+        finish(changed && (failed || isNewer) ? { kind: "refused", isFinal: isFinal || isNewer } : { kind: "ran", changed })
       } finally {
         running = false
       }

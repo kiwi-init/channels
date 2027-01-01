@@ -2,6 +2,7 @@
 //! rustls (the same stack the relay sockets use), bodies by Content-Length or chunked.
 //! The relay answers small JSON documents, so nothing here streams.
 
+use super::turns::download_moves;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -188,7 +189,7 @@ pub async fn request(
 const READ_BYTES: usize = 8192;
 
 #[cfg(test)]
-fn stopped_clock_stands_still() -> std::sync::mpsc::Sender<()> {
+pub(super) fn stopped_clock_stands_still() -> std::sync::mpsc::Sender<()> {
     let (until_dropped, waits) = std::sync::mpsc::channel();
     tokio::task::spawn_blocking(move || waits.recv());
     until_dropped
@@ -315,6 +316,7 @@ async fn over<S: AsyncRead + AsyncWrite + Unpin>(
                 ));
             }
             rest.extend_from_slice(&buf[..n]);
+            download_moves();
         }
         rest.truncate(len);
         rest
@@ -389,7 +391,9 @@ async fn fill<S: AsyncRead + Unpin>(s: &mut S, buf: &mut Vec<u8>) -> Option<()> 
 
 async fn read_on<S: AsyncRead + Unpin>(s: &mut S, buf: &mut Vec<u8>) -> std::io::Result<usize> {
     buf.reserve(READ_BYTES);
-    s.take(READ_BYTES as u64).read_buf(buf).await
+    let read = s.take(READ_BYTES as u64).read_buf(buf).await;
+    download_moves();
+    read
 }
 
 #[cfg(test)]
