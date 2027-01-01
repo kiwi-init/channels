@@ -122,10 +122,11 @@ class DeletedTest {
         model.feeds[design.id] = Feed(emptyList(), whole = true)
         model.hears()
         compose.waitForIdle()
-        compose.onNodeWithText("Keep the lead first.").assertExists()
+        compose.onNodeWithText("Jow: Keep the lead first.").assertExists()
         model.hears(replied.gone())
         compose.waitForIdle()
-        compose.onNodeWithText("Keep the lead first.").assertDoesNotExist()
+        compose.onNodeWithText("Keep the lead first.", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Jow: Message deleted").assertExists()
         compose.onNodeWithText("Reply to Jow").assertExists()
     }
 
