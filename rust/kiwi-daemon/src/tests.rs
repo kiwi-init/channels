@@ -1351,6 +1351,132 @@ fn a_leave_ends_the_agents_runner_here_whatever_happens_to_its_key_file() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn a_leave_that_cant_forget_everything_here_still_ends_the_agents_runner() {
+    use std::os::unix::fs::PermissionsExt;
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(|_| Some(OK)).await;
+        let d = in_channels(h, &[("away", &relay.url(), &["ann", "bob"])]).await;
+        for name in ["ann", "bob"] {
+            keeps_a_runner(h, &d, name);
+            d.shared.host(&a_runner(h, name));
+        }
+        let keys = h.join("identities/room-away");
+        let may = |mode| {
+            std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o500);
+        let partly = leaves(h, "away", "ann", false).await;
+        may(0o700);
+        let why = partly["error"].as_str().unwrap_or_default();
+        assert!(
+            why.contains("something stayed on this computer"),
+            "{partly}"
+        );
+        assert!(has_key(h, "away", "ann"));
+        let bob = || (vec!["bob".to_owned()], vec!["bob".to_owned()]);
+        assert_eq!(runners_kept(h, &d), bob());
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert!(d.shared.agent("away", "bob").is_some());
+
+        let again = leaves(h, "away", "ann", false).await;
+        assert_eq!(again["data"]["member"], "ann", "{again}");
+        assert!(!has_key(h, "away", "ann"));
+        d.shared.stop();
+    });
+}
+
+#[test]
+fn whichever_way_an_agent_is_out_its_runner_ends_although_something_here_cant_be_deleted() {
+    on_the_daemons_stack(async || {
+        let removed: Reply = |_| {
+            Some(
+                "HTTP/1.1 403 Forbidden\r\ncontent-length: 40\r\nconnection: close\r\n\r\n{\"error\":\"not a member of this channel\"}",
+            )
+        };
+        let closed: Reply = |_| {
+            Some(
+                "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\nconnection: close\r\n\r\n{\"error\":\"no such channel\"}",
+            )
+        };
+        let left: Reply = |_| Some(OK);
+        let ways: [(&str, Option<Reply>); 4] = [
+            ("here", None),
+            ("left", Some(left)),
+            ("removed", Some(removed)),
+            ("closed", Some(closed)),
+        ];
+        for (way, replies) in ways {
+            for key_stays in [false, true] {
+                let home = tempfile::tempdir().unwrap();
+                let h = home.path();
+                let relay = match replies {
+                    Some(replies) => Some(relay_that(replies).await),
+                    None => None,
+                };
+                let at = match &relay {
+                    Some(relay) => relay.url(),
+                    None => "http://127.0.0.1:9".into(),
+                };
+                let d = in_channels(h, &[("away", &at, &["ann"])]).await;
+                if key_stays {
+                    crate::hooks::config::update(h, |cfg| {
+                        cfg.insert("aside".into(), json!({ "mine": "torn" }));
+                    })
+                    .unwrap();
+                }
+                keeps_a_runner(h, &d, "ann");
+                d.shared.host(&a_runner(h, "ann"));
+                std::fs::create_dir_all(h.join("downloads")).unwrap();
+                std::fs::write(h.join("downloads/room-away"), "no folder").unwrap();
+
+                let said = leaves(h, "away", "ann", replies.is_none()).await;
+                let why = said["error"].as_str().unwrap_or_default();
+                let case = format!("{way}, key stays: {key_stays}: {said}");
+                assert!(why.contains("couldn't delete"), "{case}");
+                assert_eq!(has_key(h, "away", "ann"), key_stays, "{case}");
+                let nobody = (Vec::<String>::new(), Vec::<String>::new());
+                assert_eq!(runners_kept(h, &d), nobody, "{case}");
+                assert!(d.shared.agent("away", "ann").is_none(), "{case}");
+                d.shared.stop();
+
+                let d = Daemon::start(h, Plugins::default()).await.unwrap();
+                assert!(d.shared.agent("away", "ann").is_none(), "{case}");
+                d.shared.stop();
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_leave_here_that_forgets_nothing_leaves_the_agent_running() {
+    use std::os::unix::fs::PermissionsExt;
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann"])]).await;
+        keeps_a_runner(h, &d, "ann");
+        d.shared.host(&a_runner(h, "ann"));
+        let keys = h.join("identities/room-away");
+        let may = |mode| {
+            std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o500);
+        let said = leaves(h, "away", "ann", true).await;
+        may(0o700);
+        assert_eq!(said["ok"], false, "{said}");
+        assert!(has_key(h, "away", "ann"));
+        assert!(d.shared.agent("away", "ann").is_some());
+        let ann = vec!["ann".to_owned()];
+        assert_eq!(runners_kept(h, &d), (ann.clone(), ann));
+        d.shared.stop();
+    });
+}
+
 #[test]
 fn of_two_leaves_at_the_same_time_one_leaves_and_the_other_is_refused() {
     on_the_daemons_stack(async || {

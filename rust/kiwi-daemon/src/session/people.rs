@@ -3,7 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::key_files::{drop_key, key_stays, key_still, keys_fit, keys_staying};
+use super::key_files::{drop_key, is_there, key_stays, key_still, keys_fit, keys_staying};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -205,6 +205,12 @@ pub fn left_in(
 ) -> Option<String> {
     let named = || config::s(config::channel(cfg, alias)?, "roomId");
     left_here(cfg, home, room.or_else(named)?, name)
+}
+
+/// Whether the key of `seat` is no member here any more, also when its file couldn't go.
+pub fn gone_here(home: &Path, name: &str, seat: &SeatKey) -> bool {
+    !is_there(&super::join::identity_path(home, &seat.room, name))
+        || config::load(home).is_ok_and(|cfg| has_left(&cfg, &seat.room, &seat.pk))
 }
 
 /// The names of the members of `room` here: whoever has a key file and didn't leave.

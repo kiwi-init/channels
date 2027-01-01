@@ -8,8 +8,8 @@ use crate::hooks::config;
 use crate::session::http::{Url, connects};
 use crate::session::key_files::key_after;
 use crate::session::people::{
-    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in, members_in,
-    owner_cant_leave, set_aside,
+    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, gone_here, identity_dir, keys_in,
+    members_in, owner_cant_leave, set_aside,
 };
 use crate::session::relay_api::noting_gone;
 use crate::session::send::{Post, SendError};
@@ -259,7 +259,7 @@ fn forget_here(
     let room = seat.room.as_str();
     let deleted = forget_member(&shared.home, &shared.store, alias, me, seat);
     if let Err(e) = &deleted
-        && keys_in(&shared.home, room).names.iter().any(|n| n == me)
+        && !gone_here(&shared.home, me, seat)
     {
         return Err(fail(e.clone()));
     }
@@ -491,6 +491,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
     let (back, failed) = left?;
     leaver.left = true;
     let gone = forget_here(shared, &alias, &me, &key)
+        .inspect_err(|_| super::run::left_for_good(shared, &alias, &me))
         .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();
     if !back.is_empty() {
