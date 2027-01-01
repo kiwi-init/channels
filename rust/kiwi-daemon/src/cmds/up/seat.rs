@@ -1,9 +1,9 @@
 use super::host::{self, CommandKind, Env, Group, Life, Process};
 use super::pane::{self, Typed};
 use super::{
-    ANSWER_MS, BIND_MS, READY_MS, abandon_reserved, baselines, bind_reserved, channel_of, given,
-    hand_over, hex, hold_seat, plain_io, seat_channel, seconds, settle_reserved, unbind_reserved,
-    write_report_file,
+    ANSWER_MS, BIND_MS, READY_MS, Settled, abandon_reserved, baselines, bind_reserved, channel_of,
+    given, hand_over, hex, hold_seat, plain_io, seat_channel, seconds, settle_reserved,
+    unbind_reserved, write_report_file,
 };
 use crate::hooks::config;
 use crate::hooks::procs::{Procs, System, Tree, descends_from};
@@ -22,10 +22,10 @@ use kiwi_core::up::ready::{NO_ANSWER_YET, Report, ReportResult};
 use kiwi_core::up::{Record, has_channel, n, s};
 use kiwi_core::wake::{WakeHarness, WakePath, WakeRecord, wake_path};
 use kiwi_harness::claude_session::{Status, claude_session};
-use kiwi_harness::claude_transcript::{Answer, answer, transcript_at, transcript_size};
+use kiwi_harness::claude_transcript::{Answer, answer, transcript_at, transcript_sizes};
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -77,6 +77,7 @@ pub(super) trait Session {
     fn claude(&mut self) -> Option<u32>;
     fn ended(&mut self) -> Option<i32>;
     fn left(&mut self) -> Option<i32>;
+    fn life(&mut self) -> Life;
     fn stop(&mut self) -> bool;
 }
 
@@ -342,7 +343,15 @@ impl Run<'_> {
     }
 
     fn reserve(&self, token: &str) -> Result<Vec<(String, Record)>, Restored> {
-        let (held, prior) = hold_seat(self.home, &self.alias, &self.handle, token);
+        let config_dir = claude_dir(&self.vars);
+        let has_answered = |id: &str, read_to: u64| {
+            [RESUMED_PROMPT, FRESH_PROMPT].iter().any(|prompt| {
+                let said = answer(&config_dir, id, read_to, prompt);
+                matches!(said, Answer::Answered)
+            })
+        };
+        let seat = (self.alias.as_str(), self.handle.as_str());
+        let (held, prior) = hold_seat(self.home, seat, token, &has_answered);
         match held {
             Reservation::Held => Ok(prior),
             Reservation::NoSeat => Err(self.no_seat()),
@@ -422,9 +431,7 @@ impl Run<'_> {
         let argv: Vec<String> = by_hand.iter().chain(&tail[1..]).cloned().collect();
         let begun = Begun {
             run: self,
-            from: resume
-                .as_deref()
-                .map_or(0, |id| transcript_size(&config_dir, id)),
+            sizes: transcript_sizes(&config_dir),
             config_dir,
             token: token.clone(),
             prior: prior.clone(),
@@ -597,7 +604,7 @@ impl Run<'_> {
             };
             if exact && System.start(pid).is_some() {
                 let bound = json!({ "harness": "mcode", "session": format!("mcode-pid-{pid}"), "pid": pid, "mcode": session, "tmux": tmux });
-                if bind_reserved(self.home, &self.alias, &self.handle, token, bound) {
+                if bind_reserved(self.home, (&self.alias, &self.handle), (token, 0), bound) {
                     return Ok(run);
                 }
                 let why = "its reservation was gone before MiniMax Code could take the seat";
@@ -698,7 +705,7 @@ struct Begun<'a> {
     dir: String,
     config_dir: PathBuf,
     resume: Option<String>,
-    from: u64,
+    sizes: HashMap<String, u64>,
     prompt: &'static str,
     by_hand: Vec<String>,
     launch: LaunchView,
@@ -741,6 +748,10 @@ impl Begun<'_> {
                 }
             }
         }
+    }
+
+    fn read_to(&self, id: &str) -> u64 {
+        self.sizes.get(id).copied().unwrap_or(0)
     }
 
     fn give_back(&self) {
@@ -815,7 +826,12 @@ impl Begun<'_> {
         };
         self.the_only_one(pid, &id)?;
         let bound = json!({ "harness": "claude", "session": id, "pid": pid });
-        if !bind_reserved(run.home, &run.alias, &run.handle, &self.token, bound) {
+        if !bind_reserved(
+            run.home,
+            (&run.alias, &run.handle),
+            (&self.token, self.read_to(&id)),
+            bound,
+        ) {
             return Err("its reservation was gone before the session could take the seat".into());
         }
         let ready = deadline.max(Instant::now() + Duration::from_millis(READY_MS));
@@ -855,16 +871,18 @@ impl Begun<'_> {
                 );
             }
         };
-        if session.ended().is_some() {
-            let why = match heard {
-                Heard::Answer => "Claude Code answered and then exited",
-                Heard::Nothing => "Claude Code exited after its first turn was interrupted",
-            };
-            return Err(why.into());
-        }
         let seat = (run.alias.as_str(), run.handle.as_str());
-        if !settle_reserved(run.home, seat, &self.token, (pid, &id))? {
-            return Err("another process took its seat while it was starting".into());
+        let why = match settle_reserved(run.home, seat, &self.token, (pid, &id), &mut || {
+            session.life()
+        })? {
+            Settled::Back => None,
+            Settled::Taken => Some("another process took its seat while it was starting"),
+            Settled::Unsure => Some("Kiwi couldn't confirm that Claude Code still runs"),
+            Settled::Gone if heard == Heard::Answer => Some("Claude Code answered and then exited"),
+            Settled::Gone => Some("Claude Code exited after its first turn was interrupted"),
+        };
+        if let Some(why) = why {
+            return Err(why.into());
         }
         let missing = match (&self.launch, System.env_names(pid)) {
             (LaunchView::Ready { vars, .. }, Some(names)) => missing_names(vars, &names),
@@ -908,10 +926,7 @@ impl Begun<'_> {
     }
 
     fn answered(&self, session: &mut dyn Session, pid: u32, id: &str) -> Result<Heard, NotSeated> {
-        let from = match self.resume.as_deref() == Some(id) {
-            true => self.from,
-            false => 0,
-        };
+        let from = self.read_to(id);
         let look = || answer(&self.config_dir, id, from, self.prompt);
         let wait_by = Instant::now() + Duration::from_millis(self.run.answer_ms);
         let mut begun: Option<i64> = None;
@@ -1025,6 +1040,16 @@ impl Session for Terminal {
         }
     }
 
+    fn life(&mut self) -> Life {
+        let root = self.child.id();
+        match (self.left(), &self.found) {
+            (Some(_), _) => Life::Gone,
+            (None, Some(agent)) if agent.pid != root => agent.life(),
+            (None, Some(_)) => Life::Runs,
+            (None, None) => Life::Unknown,
+        }
+    }
+
     fn stop(&mut self) -> bool {
         let root = self.child.id();
         let mut reaped = self.reaped();
@@ -1125,7 +1150,7 @@ pub(super) fn readers(cfg: &Map<String, Value>, alias: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{GONE, a_seat_that_is_free, seat_in};
+    use super::super::tests::{GONE, a_seat_that_is_free, hold, seat_in};
     use super::*;
 
     struct Left {
@@ -1144,6 +1169,9 @@ mod tests {
         }
         fn left(&mut self) -> Option<i32> {
             Some(0)
+        }
+        fn life(&mut self) -> Life {
+            Life::Gone
         }
         fn stop(&mut self) -> bool {
             self.sure
@@ -1172,7 +1200,7 @@ mod tests {
                 typed: false,
                 stop: &stop,
             };
-            let (_, prior) = hold_seat(home, "main", "wren", "first");
+            let (_, prior) = hold(home, "first");
             let begun = Begun {
                 run: &run,
                 token: "first".into(),
@@ -1180,7 +1208,7 @@ mod tests {
                 dir: "/w".into(),
                 config_dir,
                 resume: None,
-                from: 0,
+                sizes: HashMap::new(),
                 prompt: FRESH_PROMPT,
                 by_hand: vec![],
                 launch: LaunchView::Unrecorded { launcher: None },
@@ -1232,6 +1260,29 @@ mod tests {
         host::UNREADABLE.set(0);
         assert!(launcher.stop());
         assert_eq!(host::life_of(agent), Life::Gone);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_last_look_at_an_agent_below_its_launcher_is_always_a_fresh_one() {
+        let mut launcher = terminal("sleep 60 & wait; exec sleep 60");
+        assert_eq!(launcher.life(), Life::Unknown);
+        let root = launcher.child.id();
+        let agent = loop {
+            if let Some(pid) = below(root).pop() {
+                break pid;
+            }
+            std::thread::sleep(POLL);
+        };
+        launcher.found = Process::of(agent);
+        assert!(launcher.ended().is_none());
+        assert_eq!(launcher.life(), Life::Runs);
+        host::send(agent, true);
+        while host::life_of(agent) != Life::Gone {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(launcher.life(), Life::Gone);
+        assert!(launcher.left().is_none() && launcher.stop());
     }
 
     #[test]

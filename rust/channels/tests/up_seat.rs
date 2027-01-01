@@ -22,7 +22,7 @@ if [ "$mode" = idles ]; then
   while :; do sleep 0.2; done
 fi
 id=fresh-$$
-[ "$1" = --resume ] && [ "$mode" != forgets ] && id=$2
+case "$1/$mode" in --resume/forgets*) ;; --resume/mixes*) id=old ;; --resume/*) id=$2 ;; esac
 for prompt; do :; done
 echo "$$ $id $KIWI_AS" >> "$HOME/started"
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/work"
@@ -36,7 +36,7 @@ log="$HOME/.claude/projects/work/$id.jsonl"
 printf '{"type":"user","message":{"content":"%s"}}\n' "$prompt" >> "$log"
 "$CHANNELS_BIN" listen --now > "$HOME/heard.$$" 2>&1
 case $mode in
-  thinks) while :; do sleep 0.2; done ;;
+  *thinks) while :; do sleep 0.2; done ;;
   fails) printf '{"type":"assistant","isApiErrorMessage":true,"message":{"content":"no credit left"}}\n' >> "$log" ;;
   *) printf '{"type":"assistant","message":{"model":"m","content":"on it"}}\n' >> "$log" ;;
 esac
@@ -601,7 +601,11 @@ fn interrupt(up: &Child) {
 }
 
 fn thinking(work: &Work, line: &str) -> (Child, u32) {
-    work.mode("thinks");
+    thinking_as("thinks", work, line)
+}
+
+fn thinking_as(mode: &str, work: &Work, line: &str) -> (Child, u32) {
+    work.mode(mode);
     let up = work.up(line);
     let pid = until("the agent", &work.home, || work.started().pop()).0;
     until("its seat", &work.home, || {
@@ -614,9 +618,17 @@ fn thinking(work: &Work, line: &str) -> (Child, u32) {
 
 impl Work {
     fn add_to_the_transcript(&self, line: Value) {
+        self.add_to_the_transcript_of("s1", line);
+    }
+
+    fn add_to_the_transcript_of(&self, id: &str, line: Value) {
         use std::io::Write;
-        let at = self.path(".claude/projects/work/s1.jsonl");
-        let mut file = std::fs::File::options().append(true).open(at).unwrap();
+        let at = self.path(&format!(".claude/projects/work/{id}.jsonl"));
+        let mut file = std::fs::File::options()
+            .append(true)
+            .create(true)
+            .open(at)
+            .unwrap();
         writeln!(file, "{line}").unwrap();
     }
 
@@ -665,6 +677,12 @@ fn the_same_session_opened_by_hand_after_the_binding_ends_the_wait_and_has_the_s
     }
 }
 
+const RESUMED: &str = "kiwi up restarted this session after the computer restarted. Check `kiwi status` and the repository before you carry on: things may have moved since.";
+
+fn interrupted() -> Value {
+    json!({"type": "user", "message": {"content": "[Request interrupted by user]"}})
+}
+
 fn answer() -> Value {
     json!({"type": "assistant", "message": {"model": "m", "content": "on it"}})
 }
@@ -688,6 +706,57 @@ fn an_agent_that_answers_and_is_gone_is_not_reported_as_back() {
     );
     assert_eq!(work.report(id)["result"], "failed");
     work.free_again();
+}
+
+#[test]
+fn after_a_start_that_was_killed_the_session_that_has_something_to_say_comes_back() {
+    use rustix::process::Signal;
+    for (mode, adds, keeps) in [
+        ("forgets-thinks", None, false),
+        ("forgets-thinks", Some(interrupted()), false),
+        ("forgets-thinks", Some(answer()), true),
+        ("mixes-thinks", None, false),
+        ("mixes-thinks", Some(answer()), true),
+    ] {
+        let work = Work::with_an_agent_started_by_hand_that_is_gone();
+        work.add_to_the_transcript_of(
+            "old",
+            json!({"type": "user", "message": {"content": RESUMED}}),
+        );
+        work.add_to_the_transcript_of("old", answer());
+        let (mut up, pid) = thinking_as(mode, &work, "channel up --seat wren");
+        let fresh = match mode {
+            "mixes-thinks" => "old".to_string(),
+            _ => format!("fresh-{pid}"),
+        };
+        assert_eq!(work.seat()["session"], fresh, "{}", work.seat());
+        assert!(up.try_wait().unwrap().is_none());
+        assert!(!work.seat()["upBy"].is_null(), "{}", work.seat());
+        signal(up.id(), Signal::Stop);
+        if let Some(adds) = adds {
+            work.add_to_the_transcript_of(&fresh, adds);
+        }
+        signal(up.id(), Signal::Kill);
+        up.wait().unwrap();
+        signal(pid, Signal::Kill);
+        until("the agent's end", &work.home, || {
+            (!alive(pid)).then_some(())
+        });
+
+        work.mode("answers");
+        let up = work.up("channel up --seat wren");
+        let (again, session) = until("the next agent", &work.home, || {
+            work.started().pop().filter(|(next, _)| *next != pid)
+        });
+        let wanted = if keeps { fresh.as_str() } else { "s1" };
+        assert_eq!(session, wanted);
+        until("its return", &work.home, || {
+            (work.seat()["pid"] == json!(again) && work.seat().get("upBy").is_none()).then_some(())
+        });
+        work.end(again);
+        let out = work.ended(up);
+        assert!(said(&out).contains("is back, resuming"), "{}", said(&out));
+    }
 }
 
 #[test]
@@ -782,10 +851,8 @@ fn an_agent_whose_seat_was_taken_is_not_reported_as_back() {
 
 #[test]
 fn the_report_says_only_what_was_seen() {
-    let interrupted =
-        json!({"type": "user", "message": {"content": "[Request interrupted by user]"}});
     for (mode, adds, why) in [
-        ("thinks", Some(interrupted), "it resumed its session"),
+        ("thinks", Some(interrupted()), "it resumed its session"),
         (
             "forgets",
             None,

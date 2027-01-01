@@ -188,6 +188,10 @@ impl Session for PaneSession {
         self.ended()
     }
 
+    fn life(&mut self) -> Life {
+        self.found.as_ref().map_or(Life::Unknown, Process::life)
+    }
+
     fn stop(&mut self) -> bool {
         let mut all = Group::of(marked(self.spot.shell, &self.ticket));
         if let Some(found) = &self.found {

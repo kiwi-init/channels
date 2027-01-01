@@ -3,6 +3,7 @@
 //! Pure reading: the loop decides what to do with the answer.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -139,9 +140,21 @@ pub fn transcript_at(config_dir: &Path, session_id: &str) -> Option<u128> {
     latest(config_dir, session_id).map(|(_, _, m)| m)
 }
 
-/// claudeTranscriptSize: the newest transcript's size in bytes (0 when there is none).
-pub fn transcript_size(config_dir: &Path, session_id: &str) -> u64 {
-    latest(config_dir, session_id).map_or(0, |(_, s, _)| s)
+pub fn transcript_sizes(config_dir: &Path) -> HashMap<String, u64> {
+    let mut sizes: HashMap<String, u64> = HashMap::new();
+    let projects = fs::read_dir(config_dir.join("projects"));
+    let folders = projects.into_iter().flatten().flatten();
+    let files = folders.filter_map(|folder| fs::read_dir(folder.path()).ok());
+    for file in files.flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".jsonl") else {
+            continue;
+        };
+        let size = file.metadata().map_or(0, |meta| meta.len());
+        let known = sizes.entry(id.to_string()).or_default();
+        *known = size.max(*known);
+    }
+    sizes
 }
 
 /// claudeAnswer: what the transcript says of a prompt, reading only what was appended
