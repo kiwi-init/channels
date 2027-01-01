@@ -3,7 +3,9 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::key_files::{is_there, key_stays, key_still, keys_fit, keys_staying, leave_key};
+use super::key_files::{
+    Stuck, Why, is_there, key_stays, key_still, keys_fit, keys_staying, leave_key,
+};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -390,6 +392,7 @@ pub fn drop_seats(cfg: &mut Config, drop: impl Fn(&Binding) -> bool) {
 #[derive(Default)]
 struct Deleting {
     failed: Vec<String>,
+    kept: Vec<String>,
 }
 
 impl Deleting {
@@ -415,10 +418,21 @@ impl Deleting {
         Ok(())
     }
 
-    fn all_gone(self) -> Result<(), String> {
-        match self.failed.is_empty() {
-            true => Ok(()),
-            false => Err(format!("couldn't delete {}", self.failed.join(", "))),
+    fn stuck(&mut self, key: Stuck) {
+        match key.why {
+            Why::NotCopied(why) => self.kept.push(why),
+            Why::NotDeleted(why) => self.failed.push(why),
+        }
+    }
+
+    fn all_gone(self, but: &str) -> Result<(), String> {
+        let (kept, failed) = (self.kept.join(", "), self.failed.join(", "));
+        let stays = format!("{kept}, so the key stays where it is");
+        match (kept.is_empty(), failed.is_empty()) {
+            (true, true) => Ok(()),
+            (true, false) => Err(format!("{but}Kiwi couldn't delete {failed}")),
+            (false, true) => Err(format!("{stays}; the rest is forgotten here")),
+            (false, false) => Err(format!("{stays}; Kiwi also couldn't delete {failed}")),
         }
     }
 }
@@ -448,7 +462,7 @@ fn drop_channel(
         let stuck = super::key_files::drop_room_keys(home, cfg, &room)?;
         let left = stuck.iter().map(|k| k.pk.as_str().into()).collect();
         keep_left(cfg, &room, left);
-        files.failed.extend(stuck.into_iter().map(|k| k.why));
+        stuck.into_iter().for_each(|k| files.stuck(k));
     }
     drop_entry(home, store, cfg, alias, files)
 }
@@ -515,7 +529,7 @@ fn drop_member(
     config::last_look()?;
     let mut stays = key_stays(home, cfg, name, seat)?.is_some();
     if !stays && let Some(stuck) = leave_key(home, cfg, name, seat)? {
-        files.failed.push(stuck.why);
+        files.stuck(stuck);
         stays = true;
     }
     note_left(cfg, room, &seat.pk, stays);
@@ -590,9 +604,8 @@ pub fn forget_member(
     })??;
     let kept = wiped && drop_room(home, store, &seat.room, &mut files);
     files
-        .all_gone()
+        .all_gone(&format!("{name} is forgotten here, but "))
         .map(|()| kept)
-        .map_err(|e| format!("{name} is forgotten here, but Kiwi {e}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -645,7 +658,7 @@ pub fn forget_gone(
         }
     })??;
     let kept = whole && drop_room(home, store, &seat.room, &mut files);
-    files.all_gone().map_err(|e| format!("Kiwi {e}"))?;
+    files.all_gone("")?;
     Ok(match forgot {
         Forgot::Agent(_) => Forgot::Agent(kept),
         Forgot::Channel(_) => Forgot::Channel(kept),
@@ -1004,7 +1017,7 @@ mod tests {
         );
         assert!(said.ends_with(&gone), "{said}");
         assert!(!key.exists() && !first.exists() && second.exists());
-        files.all_gone().unwrap();
+        files.all_gone("").unwrap();
     }
 
     #[test]
@@ -1167,6 +1180,51 @@ mod tests {
             let left = config::load(h).unwrap();
             let main = config::channel(&left, "Main").unwrap();
             assert_eq!(config::s(main, "as"), Some("ash"));
+        }
+    }
+
+    #[test]
+    fn a_key_kept_because_its_copy_failed_is_not_said_to_be_undeletable() {
+        for (also, other) in [(false, false), (true, false), (false, true)] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            one_agent(h);
+            let key = identity_dir(h, "r1").join("ash.json");
+            write(&key, json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"}));
+            if other {
+                write(
+                    &identity_dir(h, "r1").join("finch.json"),
+                    json!({"name": "finch", "pk": "finch-pk"}),
+                );
+            }
+            config::update(h, |cfg| {
+                let mine = json!({"mine": {"roomId": "r2", "ownerPk": "ash-pk"}});
+                cfg.insert("aside".into(), mine);
+            })
+            .unwrap();
+            write(
+                &identity_dir(h, "r2"),
+                json!("a file where a folder belongs"),
+            );
+            let downloads = h.join("downloads").join("r1");
+            if also {
+                write(&downloads, json!("a file where a folder belongs"));
+            }
+            let store = Store::memory().unwrap();
+            let why = forget_member(h, &store, "Main", "ash", &ash()).unwrap_err();
+            assert!(
+                why.starts_with("couldn't copy ash's key for the channel it owns to"),
+                "{why}"
+            );
+            assert!(why.contains("so the key stays where it is"), "{why}");
+            assert!(!why.contains(&key.display().to_string()), "{why}");
+            assert_eq!(why.contains("couldn't delete"), also, "{why}");
+            assert_eq!(
+                why.contains(&downloads.display().to_string()),
+                also,
+                "{why}"
+            );
+            assert!(key.exists());
         }
     }
 

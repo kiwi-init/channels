@@ -353,11 +353,18 @@ pub fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), Strin
     change(home, room, &id.name, was, Some(id), None).map(|_| ())
 }
 
-/// A key file whose member left and that couldn't be deleted.
+/// A key file whose member left and that is still here.
 #[derive(Debug)]
 pub struct Stuck {
     pub pk: String,
-    pub why: String,
+    pub why: Why,
+}
+
+#[derive(Debug)]
+pub enum Why {
+    /// Kept on purpose: another channel needs a copy of it, and the copy failed.
+    NotCopied(String),
+    NotDeleted(String),
 }
 
 /// Deletes the key file of a member who leaves, or says why it stays.
@@ -378,16 +385,19 @@ fn take_out(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<Option
     let copied = keep_copies(home, cfg, room, held);
     last_look()?;
     let gone = copied
-        .map_err(|e| e.trim_end_matches(&format!(", so {SO}")).to_owned())
-        .and_then(|()| std::fs::remove_file(&held.path).map_err(|e| e.to_string()));
+        .map_err(|e| Why::NotCopied(e.trim_end_matches(&format!(", so {SO}")).to_owned()))
+        .and_then(|()| {
+            std::fs::remove_file(&held.path)
+                .map_err(|e| Why::NotDeleted(format!("{} ({e})", held.path.display())))
+        });
     Ok(match gone {
         Ok(()) => {
             changed(held.path.display());
             None
         }
-        Err(e) => Some(Stuck {
+        Err(why) => Some(Stuck {
             pk: held.pk.clone().unwrap_or_default(),
-            why: format!("{} ({e})", held.path.display()),
+            why,
         }),
     })
 }
