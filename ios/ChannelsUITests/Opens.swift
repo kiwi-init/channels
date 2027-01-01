@@ -1,19 +1,43 @@
 import XCTest
 
+struct SecondTaps {
+    static let allowed = 2
+    @MainActor static var thisRun = SecondTaps()
+
+    private var buttons: [String] = []
+
+    mutating func add(_ label: String) -> String? {
+        let name = String(label.prefix { $0 != "," && $0 != "\n" })
+        defer { buttons.append(name) }
+        if buttons.contains(name) { return "\"\(name)\" needed a second tap twice in this run, so the button doesn't always work" }
+        if buttons.count >= Self.allowed { return "\"\(name)\" is one button too many that needed a second tap in this run, after \(buttons)" }
+        return nil
+    }
+}
+
 extension XCUIElement {
     @MainActor
-    func opens(_ what: XCUIElement) -> Bool {
+    func opens(_ what: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         tap()
         if what.waitForExistence(timeout: 10) { return true }
-        if exists && isHittable { tap() }
+        tapAgain(file, line)
         return what.waitForExistence(timeout: 10)
     }
 
     @MainActor
-    func closes(_ what: XCUIElement) -> Bool {
+    func closes(_ what: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         tap()
         if what.waitForNonExistence(timeout: 10) { return true }
-        if exists && isHittable { tap() }
+        tapAgain(file, line)
         return what.waitForNonExistence(timeout: 10)
+    }
+
+    @MainActor
+    private func tapAgain(_ file: StaticString, _ line: UInt) {
+        guard exists && isHittable else { return }
+        print("SECOND TAP \(label)")
+        let tooMany = SecondTaps.thisRun.add(label)
+        tap()
+        if let tooMany { XCTFail(tooMany, file: file, line: line) }
     }
 }
