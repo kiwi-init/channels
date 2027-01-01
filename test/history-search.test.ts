@@ -77,7 +77,14 @@ test("main indexes sealed archive rows in a worker, searches them by room, seals
   expect(readFileSync(join(searchDir, files[0]!)).includes(Buffer.from("REPORT-SENTINEL"))).toBe(false);
   expect((await k.searchHistory(code, { query: "report", rooms: ["general"], limit: 50, head }))?.hits.length).toBe(3);
 
-  await k.flushSearch();
+  rmSync(join(searchDir, files[0]!));
+  const again = keyring();
+  expect(await again.indexRows(code, [], inputs, 1)).toBe(0);
+  expect(await again.indexRows(code, rows, inputs, 1)).toBe(head);
+  expect((await again.searchHistory(code, { query: "report", rooms: ["general"], limit: 50, head }))?.hits.length).toBe(3);
+  await again.flushSearch();
+  expect(readdirSync(searchDir)).toEqual(files);
+
   const cut = join(searchDir, `${files[0]!}.${process.pid}.tmp`);
   writeFileSync(cut, "half a save");
   writeFileSync(join(searchDir, "another-channel.idx"), "stays");

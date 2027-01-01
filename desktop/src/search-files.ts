@@ -20,3 +20,18 @@ export async function sweepStaleSaves(file: string): Promise<void> {
 export async function removeIndexFile(file: string): Promise<void> {
   await gone([{ at: file }, ...(await cutShort(file))]);
 }
+
+const INDEX = /^([0-9a-f]{32}-[A-Za-z0-9_-]+\.idx)(?:\.\d+\.tmp)?$/;
+
+export async function sweepLeftIndexes(dir: string, kept: readonly string[]): Promise<void> {
+  const ours = new Set(kept);
+  if (!ours.size) return;
+  const names = await readdir(dir).catch(() => []);
+  await gone(
+    names.flatMap((name) => {
+      const whole = INDEX.exec(name)?.[1];
+      if (!whole || ours.has(whole)) return [];
+      return [{ at: path.join(dir, name) }];
+    }),
+  );
+}

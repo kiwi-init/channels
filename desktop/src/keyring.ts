@@ -57,7 +57,7 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 const OLDER_PAGE = 500;
 const DOC_SYNC_MS = 4_000;
 const OLD_WRITER = "A newer Channels writes in this thread. Restart Channels to keep typing";
-import { channelAccess, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
+import { channelAccess, indexName, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
 
 export interface KeyHost {
   relay(): string;
@@ -153,8 +153,6 @@ function watched(ev: Live): FollowEvent | null {
       return null;
   }
 }
-
-const indexName = (roomId: string, pk: string): string => `${roomId}-${pk.replace(/[^A-Za-z0-9_-]/g, "")}.idx`;
 
 export class Keyring implements ChannelOps {
   private readonly open = new Map<string, Channel>();

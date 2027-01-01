@@ -192,3 +192,13 @@ export function migrateEntries(stored: ChannelIdentityView[], entries: unknown):
   }
   return { channels, added };
 }
+
+export const indexName = (roomId: string, pk: string): string => `${roomId}-${pk.replace(/[^A-Za-z0-9_-]/g, "")}.idx`;
+
+export function indexNames({ channels, aside }: HeldSeats): string[] {
+  return [...channels, ...asideEntries(aside)].flatMap((entry) => {
+    const { pk, roomId, access } = (entry ?? {}) as { pk?: unknown; roomId?: unknown; access?: unknown };
+    if (!str(pk)) return [];
+    return [...new Set([roomId, publicAccess(access)?.roomId])].filter(str).map((room) => indexName(room, pk));
+  });
+}
