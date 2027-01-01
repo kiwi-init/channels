@@ -1,0 +1,33 @@
+{
+  "configurations" : [
+    {
+      "id" : "5D0B1F0E-6C0B-4E57-9B0B-6E0B3A1C7A11",
+      "name" : "Default",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "defaultTestExecutionTimeAllowance" : 300,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Channels.xcodeproj",
+        "identifier" : "6EE2D3C526AF84960B854B37",
+        "name" : "ChannelsUITests"
+      }
+    },
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Channels.xcodeproj",
+        "identifier" : "A11CE0000000000000000001",
+        "name" : "ChannelsTests"
+      }
+    }
+  ],
+  "version" : 1
+}
