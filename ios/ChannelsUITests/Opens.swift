@@ -1,5 +1,7 @@
 import XCTest
 
+let toStart: TimeInterval = 60
+
 struct SecondTaps {
     static let allowed = 2
     @MainActor static var thisRun = SecondTaps()

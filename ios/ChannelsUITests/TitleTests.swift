@@ -11,7 +11,7 @@ final class TitleTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-shot", "channel", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let pill = app.buttons["titlePill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 15), "the chat title is a button")
+        XCTAssertTrue(pill.waitForExistence(timeout: toStart), "the chat title is a button")
         add(shot(app, "title pill"))
 
         let working = app.staticTexts["Working"]

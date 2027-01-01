@@ -10,7 +10,7 @@ final class LanguageTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-shot", "settings", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: toStart))
         let row = languageRow(app)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the Language row in You")
         add(shot(app, "language en"))
@@ -33,7 +33,7 @@ final class LanguageTests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-demo", "YES", "-shot", "settings", "-language", "system", "-AppleLanguages", "(\(language))", "-AppleLocale", locale]
             app.launch()
-            XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: 15), "the app follows a phone set to \(language)")
+            XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: toStart), "the app follows a phone set to \(language)")
             XCTAssertTrue(languageRow(app).waitForExistence(timeout: 5), "the Language row in \(tab)")
             add(shot(app, "system \(name) you"))
             app.terminate()
@@ -47,7 +47,7 @@ final class LanguageTests: XCTestCase {
                 let app = XCUIApplication()
                 app.launchArguments = ["-demo", "YES", "-shot", screen, "-language", "system", "-AppleLanguages", "(\(language))", "-AppleLocale", locale]
                 app.launch()
-                XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app opens in \(language)")
+                XCTAssertTrue(app.wait(for: .runningForeground, timeout: toStart), "the app opens in \(language)")
                 _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
                 Thread.sleep(forTimeInterval: 1)
                 add(shot(app, "\(language) \(screen)"))
