@@ -11,10 +11,9 @@ final class DemoTests: XCTestCase {
 
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 5))
-        general.tap()
-        let composer = NSPredicate(format: "placeholderValue == 'Message'")
-        let field = app.textViews.matching(composer).firstMatch.exists ? app.textViews.matching(composer).firstMatch : app.textFields.matching(composer).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "the chat's message field")
+        let field = box(app)
+        XCTAssertTrue(general.opens(field), "the chat's message field")
+        XCTAssertEqual(field.placeholderValue, "Message")
         field.tap()
         field.typeText("hello")
         app.buttons["Send"].firstMatch.tap()
@@ -22,9 +21,9 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Not Delivered"].exists, "a send in the sample looks sent")
         add(shot(app, "demo send"))
 
-        app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["Sign In"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Look Around First"].waitForExistence(timeout: 5))
+        let signIn = app.buttons["Sign In"].firstMatch
+        XCTAssertTrue(app.navigationBars.buttons.firstMatch.opens(signIn))
+        XCTAssertTrue(signIn.opens(app.buttons["Look Around First"]))
         add(shot(app, "back to sign in"))
     }
 
@@ -34,8 +33,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: 15))
-        app.buttons["You"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Relay"].waitForExistence(timeout: 5), "the You screen")
+        XCTAssertTrue(app.buttons["You"].firstMatch.opens(app.staticTexts["Relay"]), "the You screen")
         add(shot(app, "demo you"))
         XCTAssertFalse(app.buttons["Link Again"].exists, "the sample can't link, so it doesn't offer to")
     }
@@ -47,8 +45,7 @@ final class DemoTests: XCTestCase {
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 15))
-        general.tap()
-        XCTAssertTrue(app.staticTexts["A step for you"].waitForExistence(timeout: 5), "the sample's step card")
+        XCTAssertTrue(general.opens(app.staticTexts["A step for you"]), "the sample's step card")
         XCTAssertTrue(app.staticTexts["bun run sign"].exists, "the step's command")
         add(shot(app, "demo step"))
 
@@ -67,18 +64,14 @@ final class DemoTests: XCTestCase {
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 15))
-        general.tap()
         let head = app.buttons["The phone release is one review away."]
-        XCTAssertTrue(head.waitForExistence(timeout: 5), "the lead's last report shows at once")
+        XCTAssertTrue(general.opens(head), "the lead's last report shows at once")
         XCTAssertTrue(app.staticTexts["Where things stand"].exists, "the page says what it is")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '**'")).firstMatch.exists, "no raw markdown")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '@'")).firstMatch.exists, "names, not handles")
         add(shot(app, "stand page"))
 
-        head.tap()
-        let composer = NSPredicate(format: "placeholderValue == 'Message'")
-        let field = app.textViews.matching(composer).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "a tap on a line goes back into the chat")
+        XCTAssertTrue(head.opens(box(app)), "a tap on a line goes back into the chat")
         XCTAssertFalse(head.exists, "the page is gone")
         add(shot(app, "stand back"))
     }
@@ -126,9 +119,8 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(later.images["unsentPhoto"].firstMatch.exists, "with its picture")
         XCTAssertEqual(try sends(log).count, 1, "nothing goes out by itself")
         add(shot(later, "line kept"))
-        later.buttons["Not delivered"].firstMatch.tap()
         let again = later.buttons["Try Again"].firstMatch
-        XCTAssertTrue(again.waitForExistence(timeout: 5), "the line can be tried again")
+        XCTAssertTrue(later.buttons["Not delivered"].firstMatch.opens(again), "the line can be tried again")
         again.tap()
         XCTAssertTrue(later.staticTexts["Not Delivered"].waitForNonExistence(timeout: 5), "the second try goes out")
         let tries = try sends(log)
@@ -156,12 +148,12 @@ final class DemoTests: XCTestCase {
         try holdsTheAnswer(app)
         add(shot(app, "two people answer back"))
 
-        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        try answerTheLast(app)
         let waiting = app.buttons["answerNotSent"].firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 5), "the refused answer waits beside another question")
         XCTAssertNotEqual(box(app).value as? String, "Tuesday", "its words aren't under the other question")
         XCTAssertEqual(app.images.matching(identifier: "attached").count, 0, "nor is its picture")
-        waiting.tap()
+        XCTAssertTrue(waiting.opens(question(app)))
         try holdsTheAnswer(app)
         app.terminate()
 
@@ -217,12 +209,11 @@ final class DemoTests: XCTestCase {
         let photo = sign()
         let app = try whileAway("refused", ["-openAgain", "YES", "-answerOut", "YES", "-photoWith", photo.path])
         try holdsTheAnswer(app)
-        app.buttons["Add photos"].firstMatch.tap()
-        XCTAssertTrue(slots(app).firstMatch.waitForExistence(timeout: 5), "a picture that is loading has its own place")
+        XCTAssertTrue(app.buttons["Add photos"].firstMatch.opens(slots(app).firstMatch), "a picture that is loading has its own place")
         XCTAssertFalse(app.buttons["Send"].firstMatch.isEnabled, "sending waits for it")
         add(shot(app, "two people photo loading"))
 
-        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        try answerTheLast(app)
         XCTAssertTrue(question(app).waitForNonExistence(timeout: 5), "another question is open")
         XCTAssertEqual(slots(app).count, 0, "and isn't held up")
         XCTAssertTrue(app.buttons["Send"].firstMatch.isEnabled)
@@ -230,8 +221,7 @@ final class DemoTests: XCTestCase {
         sleep(2)
         XCTAssertEqual(box(app).value as? String, "my own line")
         XCTAssertEqual(pictures(app).count, 0, "the picture isn't for this one")
-        app.buttons["answerNotSent"].firstMatch.tap()
-        XCTAssertTrue(question(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["answerNotSent"].firstMatch.opens(question(app)))
         XCTAssertEqual(pictures(app).count, 2, "it is with the answer it was picked for")
         XCTAssertTrue(app.buttons["Send"].firstMatch.isEnabled)
         app.terminate()
@@ -241,18 +231,14 @@ final class DemoTests: XCTestCase {
     func testLookingAtAPictureTakesNothingFromTheBox() throws {
         let photo = sign()
         let app = try whileAway("refused", ["-openAgain", "YES", "-withPicture", "YES", "-photoWith", photo.path])
-        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        try answerTheLast(app)
         let plus = app.buttons["Add photos"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 5))
-        plus.tap()
-        XCTAssertTrue(slots(app).firstMatch.waitForExistence(timeout: 5))
-        plus.tap()
-        XCTAssertTrue(slots(app).element(boundBy: 1).waitForExistence(timeout: 5), "two pictures are loading")
-        app.buttons["picture"].firstMatch.tap()
+        XCTAssertTrue(plus.opens(slots(app).firstMatch))
+        XCTAssertTrue(plus.opens(slots(app).element(boundBy: 1)), "two pictures are loading")
         let close = app.buttons["Close"].firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5), "the picture from the conversation fills the screen")
-        close.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["picture"].firstMatch.opens(close), "the picture from the conversation fills the screen")
+        XCTAssertTrue(close.closes(close))
         XCTAssertEqual(slots(app).count, 2, "both are still loading")
         try Data().write(to: photo)
         XCTAssertTrue(slots(app).firstMatch.waitForNonExistence(timeout: 10))
@@ -351,11 +337,8 @@ final class DemoTests: XCTestCase {
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 15))
-        general.tap()
-        let composer = NSPredicate(format: "placeholderValue == 'Message'")
-        let view = app.textViews.matching(composer).firstMatch
-        let field = view.waitForExistence(timeout: 10) ? view : app.textFields.matching(composer).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "a #general of 300 long messages opens, as a real one does")
+        let field = box(app)
+        XCTAssertTrue(general.opens(field), "a #general of 300 long messages opens, as a real one does")
         field.tap()
         field.typeText("still here")
         app.buttons["Send"].firstMatch.tap()
@@ -380,9 +363,8 @@ final class DemoTests: XCTestCase {
     @MainActor
     func testSendingBackAChangedReviewKeepsTheWordsAndTheNextPressCounts() throws {
         let app = try reviewThatMoves()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.tap()
-        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
+        XCTAssertTrue(asksForTheReason(app), "the composer")
+        let field = box(app)
         field.tap()
         field.typeText("add a test")
         app.buttons["Send"].firstMatch.tap()
@@ -405,9 +387,10 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(settles(log, "card thread 1 hidden"), "another app is in front")
         app.activate()
         XCTAssertTrue(settles(log, "card thread 1 shown"), "back in the app")
-        app.buttons["titlePill"].tap()
+        let close = app.navigationBars["channels-dev"].buttons["Done"]
+        XCTAssertTrue(app.buttons["titlePill"].opens(close))
         XCTAssertTrue(settles(log, "card thread 1 hidden"), "a sheet covers the card")
-        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(close.closes(close))
         XCTAssertTrue(settles(log, "card thread 1 shown"), "the sheet is gone")
         let before = try reported(log).count
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
@@ -432,7 +415,8 @@ final class DemoTests: XCTestCase {
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(settles(log, "card thread 1 hidden"), "scrolled away")
-        app.buttons["Jump to the latest"].tap()
+        let jump = app.buttons["Jump to the latest"]
+        XCTAssertTrue(jump.closes(jump))
         let back = settles(log, "card thread 1 shown")
         let said = try reported(log)
         XCTAssertTrue(back, "back at the end, the card said: \(said)")
@@ -441,12 +425,10 @@ final class DemoTests: XCTestCase {
     @MainActor
     func testWordsTypedWhileARejectionIsOnItsWayStay() throws {
         let app = try demo(["-reviewSlow", "YES"])
-        app.tabBars.buttons["Needs You"].tap()
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 1 at aaaaaaaaa'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "the review in the list")
-        row.tap()
+        XCTAssertTrue(app.tabBars.buttons["Needs You"].opens(row), "the review in the list")
         let field = app.descendants(matching: .any).matching(identifier: "reason").firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "the field for the reason")
+        XCTAssertTrue(row.opens(field), "the field for the reason")
         XCTAssertEqual(field.placeholderValue, "What needs to change")
         field.tap()
         field.typeText("add a test")
@@ -455,8 +437,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 15), "the page closes once it is confirmed")
         let next = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 2 at bbbbbbbbb'")).firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5), "the next round")
-        next.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.opens(field))
         XCTAssertEqual(field.value as? String, "and a note")
     }
 
@@ -468,8 +449,7 @@ final class DemoTests: XCTestCase {
         let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
         field.tap()
         field.typeText("good morning")
-        let back = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch
-        back.tap()
+        XCTAssertTrue(asksForTheReason(app))
         XCTAssertNotEqual(field.value as? String, "good morning", "the message isn't the reason")
         field.typeText("add a test")
         app.buttons["Send"].firstMatch.tap()
@@ -478,14 +458,15 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(try reported(log).last { $0.hasPrefix("card dock") }, "card dock 1 shown", "the refused press leaves the whole line on the screen")
         XCTAssertEqual(field.value as? String, "add a test")
         add(shot(app, "send back in large text"))
-        app.buttons["Cancel"].firstMatch.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.closes(cancel))
         XCTAssertEqual(field.value as? String, "good morning")
     }
 
     @MainActor
     func testTheRoundIsFixedWhenSendBackIsOpened() throws {
         let app = try reviewThatMoves(nil, ["-reviewLater", "YES"])
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.tap()
+        XCTAssertTrue(asksForTheReason(app))
         XCTAssertTrue(text(app, "round 2 at bbbbbbbbb").waitForExistence(timeout: 10), "a new round before the first letter")
         let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
         field.tap()
@@ -502,7 +483,7 @@ final class DemoTests: XCTestCase {
         let app = try reviewThatMoves(nil, ["-draftPhoto", "YES"])
         let photo = app.images["attached"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 5), "a photo waits in the chat")
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.tap()
+        XCTAssertTrue(asksForTheReason(app))
         XCTAssertTrue(photo.waitForNonExistence(timeout: 5), "it isn't part of the reason")
         let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
         field.tap()
@@ -527,8 +508,7 @@ final class DemoTests: XCTestCase {
         message.press(forDuration: 1.2)
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu")
         XCTAssertTrue(settles(log, "card thread 1 hidden"), "the menu covers the card")
-        copy.tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(copy.closes(copy))
         XCTAssertTrue(settles(log, "card thread 1 shown"), "the card is back")
         message.press(forDuration: 1.2)
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu again")
@@ -637,10 +617,28 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func answerAna(_ app: XCUIApplication) {
-        app.buttons["Something else…"].firstMatch.tap()
-        let composer = NSPredicate(format: "placeholderValue == 'Answer Ana'")
-        let view = app.textViews.matching(composer).firstMatch
-        XCTAssertTrue(view.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "the box answers the question")
+        XCTAssertTrue(app.buttons["Something else…"].firstMatch.opens(question(app)), "the question stands above the box")
+        XCTAssertEqual(box(app).placeholderValue, "Answer Ana", "the box answers the question")
+        hasTheFocus(box(app))
+    }
+
+    @MainActor
+    private func answerTheLast(_ app: XCUIApplication) throws {
+        let last = try XCTUnwrap(app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last)
+        XCTAssertTrue(last.opens(app.staticTexts["Ana: Who writes the post?"].firstMatch), "the other question stands above the box")
+        hasTheFocus(box(app))
+    }
+
+    @MainActor
+    private func hasTheFocus(_ field: XCUIElement) {
+        let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: 10), .completed, "the box has the focus")
+    }
+
+    @MainActor
+    private func asksForTheReason(_ app: XCUIApplication) -> Bool {
+        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'composer' AND placeholderValue == 'What to change'")).firstMatch
+        return app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.opens(reason)
     }
 
     @MainActor
@@ -656,8 +654,7 @@ final class DemoTests: XCTestCase {
         let app = try demo(more + (log.map { ["-cardLog", $0.path] } ?? []))
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 15))
-        general.tap()
-        XCTAssertTrue(text(app, "round 1 at aaaaaaaaa").waitForExistence(timeout: 10), "the card shows the round and its commit")
+        XCTAssertTrue(general.opens(text(app, "round 1 at aaaaaaaaa")), "the card shows the round and its commit")
         return app
     }
 
