@@ -382,7 +382,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     var members: [MemberView]
     var messages: [MessageView]
     let side: [MessageView]?
-    let sideKey: String?
+    var sideKey: String?
     let tasks: [TaskView]
     var asks: [AskView]
     var reviews: [ReviewView]
