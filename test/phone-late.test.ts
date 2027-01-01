@@ -83,6 +83,7 @@ function phoneOn(relay: Relay) {
       return record;
     },
     told: () => told,
+    place: (key: string) => views.at(-1)?.places.find((p) => p.key === key),
     synced: () => on({ _tag: "Synced", head: relay.head }),
     late: async () => {
       await wait(90);
@@ -128,6 +129,23 @@ describe("a message that opens late is unread on the phone until its place is re
     p.hears(said(4, "me", { to: ["bot"], dm: true }));
     expect(await p.late()).toEqual(["dm:bot~me"]);
     room.stop();
+  });
+
+  test("one from a person marks the conversation with them, which has a row in the list, and not your channel", async () => {
+    const p = phoneOn({ head: 1 });
+    const room = await p.start();
+    p.hears(said(1, "ana", { to: ["me"], dm: true }));
+    p.locks(2);
+    p.hears(said(3, "me", { to: ["ana"], dm: true }));
+    expect(await p.late()).toEqual([]);
+    p.unlocks(said(2, "ana", { to: ["me"], dm: true }));
+    p.hears(said(4, "me", { to: ["ana"], dm: true }));
+    expect(await p.late()).toEqual(["dm:ana~me"]);
+    expect(p.place("dm:ana~me")).toMatchObject({ to: { person: true }, shut: null });
+    room.read("main");
+    expect(await p.late()).toEqual(["dm:ana~me"]);
+    room.read("dm:ana~me");
+    expect(await p.late()).toEqual([]);
   });
 
   test("your own, a deleted one and an event count for nothing", async () => {
