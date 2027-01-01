@@ -26,7 +26,6 @@ import { endedWhy, isDown, stateIn } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { composing } from "~/chat/send-keys"
-import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { motionOk } from "~/kit/motion"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -190,7 +189,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const takeBack = () => {
     const entry = undo.undo()
     if (!entry) return
-    haptic("levelChange")
     for (const { key, was } of stillOurs(entry, (key) => factNow(channel.code, key))) {
       if (was === null) app.actions.clearFact(channel.code, key)
       else app.actions.setFact(channel.code, key, was)
@@ -231,10 +229,8 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   }
   const toggle = (role: RoleName, target: Target) => {
     if (dealt(role, target)) {
-      haptic("levelChange")
       lift(role, target)
     } else {
-      haptic("generic")
       place(role, target, Infinity)
     }
   }
@@ -249,12 +245,10 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     { key: `${AREA_FACT}${name}`, text: areas.join(" ") || null },
   ]
   const addRole = (name: string, brief: string, areas: readonly string[]) => {
-    haptic("generic")
     writeMany(roleParts(name, brief, areas), t("v2.route.role.added", { role: roleWord(name) }))
     setPicked(name)
   }
   const saveNewRole = async (draft: NewRole, name: string, parts: readonly Part[]) => {
-    haptic("generic")
     const { code } = channel
     const wrote = await saveRole(code, draft, name, parts, {
       now: (key) => factNow(code, key),
@@ -267,7 +261,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     setPicked(name)
   }
   const removeRole = (name: string) => {
-    haptic("levelChange")
     writeMany(
       ROLE_KEYS.map((k) => ({ key: `${k}${name}`, text: null })),
       t("v2.route.role.removed", { role: roleWord(name) })
@@ -276,7 +269,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   }
   const renameRole = (from: string, to: string) => {
     if (from === to) return
-    haptic("generic")
     writeMany(
       ROLE_KEYS.flatMap((k) => {
         const v = facts.get(`${k}${from}`)?.value
@@ -389,7 +381,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     if (!g.moved) {
       if (Math.hypot(g.px - g.x0, g.py - g.y0) <= 6) return
       g.moved = true
-      haptic("alignment")
       setCard({ id: g.id, from: g.from, over: null, at: 0 })
       g.frame = requestAnimationFrame(step)
     }
@@ -397,7 +388,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     const at = over ? slot(g, over) : 0
     g.pull = pull
     if (over !== g.over || at !== g.at) {
-      if (over && over !== g.over) haptic("alignment")
       g.over = over
       g.at = at
       setCard({ id: g.id, from: g.from, over, at })
@@ -416,7 +406,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       if (e.key !== "Escape") return
       e.preventDefault()
       e.stopImmediatePropagation()
-      haptic("alignment")
       stop()
     }
     window.addEventListener("keydown", onKey, true)
@@ -433,11 +422,9 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       return toggle(picked, target)
     }
     if (g.from && g.from !== g.over) {
-      haptic("levelChange")
       lift(g.from, target)
     }
     if (g.over) {
-      haptic("generic")
       place(g.over, target, g.at)
       setPicked(g.over)
       setLanded(`${g.over}|${g.id}`)
@@ -461,7 +448,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       hand.current?.querySelector<HTMLElement>(`[data-spot="${CSS.escape(role)}"] .v2-hand-spot-name`)?.focus()
       return
     }
-    haptic("generic")
     place(role, target, to)
     setKeyed(row)
   }

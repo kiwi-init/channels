@@ -14,7 +14,6 @@ import { t } from "~/i18n/i18n"
 import { Loading } from "~/kit/bits"
 import { Empty } from "~/kit/empty"
 import { Toggle } from "~/kit/form"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago, clock, lasting, useNow } from "~/kit/time"
 import { NO_POWERS, trusted, type Ask, type Channel, type JoinAsk, type PermissionAsk, type Powers, type PullRequest, type QuestionAsk, type ReviewAsk } from "~/model"
@@ -446,9 +445,7 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
   const busy = useAnswering().has(key)
   const who = ask.freeName ?? ask.name
   const settle = (label: string, run: () => void) => {
-    haptic("generic")
     hold(key, label, () => {
-      haptic("levelChange")
       run()
     })
   }
@@ -544,7 +541,6 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
             type="button"
             className="btn"
             onClick={() => {
-              haptic("alignment")
               undoHeld(key)
             }}
           >

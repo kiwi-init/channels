@@ -4,7 +4,6 @@ import { useId, useState, type Ref } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 
 type Picker = Pick<KiwiBridge, "chooseFolder">
@@ -64,7 +63,6 @@ function Recent({ value, onChange }: { value: string; onChange: (folder: string)
           title={f}
           onClick={() => {
             if (f === value.trim()) return
-            haptic("alignment")
             onChange(f)
           }}
         >

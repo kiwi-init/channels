@@ -7,7 +7,6 @@ import { isDown, stateIn, tickOf } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { useMoved } from "~/kit/glide"
-import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
@@ -51,7 +50,6 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
   useEffect(() => {
     if (!waiting.current || down) return
     waiting.current = false
-    haptic("levelChange")
     announce(t("v2.lead.back", { name }), "info", { label: t("v2.lead.undo"), run: () => stop(channel.code, lead.name) })
   }, [down, name, stop, channel.code, lead.name])
   const close = useCallback(() => setOpen(false), [])
@@ -77,7 +75,6 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
           disabled={restarting}
           title={restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
           onClick={() => {
-            haptic("generic")
             waiting.current = true
             setAsked(lead.lastSeen)
             app.actions.switchAgent(channel.code, lead.name, harness)

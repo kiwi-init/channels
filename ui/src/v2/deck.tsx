@@ -6,7 +6,6 @@ import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Draft } from "~/chat/composer"
 import type { Loan } from "~/chat/drafts"
 import { useReplying } from "~/chat/reply"
-import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
@@ -57,7 +56,6 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
           disabled={restarting}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            haptic("generic")
             setAsked(lead.lastSeen)
             actions.switchAgent(channel.code, lead.name, harness)
           }}
@@ -101,7 +99,6 @@ function DecisionDeck({
   useEffect(() => {
     if (!held) return
     const timer = window.setTimeout(() => {
-      haptic("levelChange")
       sending.current = null
       send(held)
       setHeld(null)
@@ -118,13 +115,11 @@ function DecisionDeck({
     [send]
   )
   const pick = (text: string, label: string, loan?: Loan) => {
-    haptic("generic")
     const next = { ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS, loan }
     sending.current = next
     setHeld(next)
   }
   const undo = () => {
-    haptic("alignment")
     sending.current = null
     held?.loan?.back()
     setHeld(null)
@@ -174,7 +169,6 @@ function DecisionDeck({
             title={t("v2.decide.next")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              haptic("alignment")
               onNext()
             }}
           >

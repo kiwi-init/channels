@@ -10,7 +10,6 @@ import { stateIn } from "~/agent-state"
 import { draftedWith } from "~/chat/drafted"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
@@ -361,7 +360,6 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const answer = (item: PaletteItem, chip: number) => {
     const act = item.acts?.[chip]
     if (!act || leaving.has(item.key)) return
-    haptic("generic")
     field.current?.focus()
     setLeaving((was) => new Map(was).set(item.key, chip))
     holdInPalette(
@@ -374,7 +372,6 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const undo = () => {
     if (last && undoHeld(last.id)) {
       stay(last.id)
-      haptic("levelChange")
     }
     field.current?.focus()
   }

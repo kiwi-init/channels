@@ -9,7 +9,6 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Toggle } from "~/kit/form"
 import { Track } from "~/kit/glide"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { doOf } from "~/panes/engine"
 
@@ -136,7 +135,6 @@ function CopyChip({ label, ariaLabel, title, onPress }: { label: string; ariaLab
       aria-label={ariaLabel}
       title={title}
       onClick={() => {
-        haptic("alignment")
         onPress()
         setCopied(true)
         if (timer.current) clearTimeout(timer.current)

@@ -7,7 +7,6 @@ import type { CSSProperties } from "react"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
 import type { Channel, Spec, SpecAsk } from "~/model"
@@ -136,7 +135,6 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
             type="button"
             className="btn"
             onClick={() => {
-              haptic("alignment")
               undoSpecAction(channel.code, spec)
             }}
           >

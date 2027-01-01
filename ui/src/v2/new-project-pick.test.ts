@@ -147,21 +147,21 @@ describe("choosing a folder names the channel", () => {
 describe("the first ask waits for the orchestrator", () => {
   test("it goes once, the moment the orchestrator joins", () => {
     holdFirstAsk("landing", "Set up the hero")
-    expect(joinedNow("landing")).toEqual({ ours: true, ask: "Set up the hero" })
-    expect(joinedNow("landing")).toEqual({ ours: false })
+    expect(joinedNow("landing")).toBe("Set up the hero")
+    expect(joinedNow("landing")).toBeUndefined()
   })
 
   test("writing it again replaces what was held, and Undo drops it", () => {
     holdFirstAsk("shop", "first")
     holdFirstAsk("shop", "second")
-    expect(joinedNow("shop").ask).toBe("second")
+    expect(joinedNow("shop")).toBe("second")
     holdFirstAsk("shop", "third")
     holdFirstAsk("shop", null)
-    expect(joinedNow("shop")).toEqual({ ours: false })
+    expect(joinedNow("shop")).toBeUndefined()
   })
 
   test("a channel whose orchestrator was already there sends nothing", () => {
-    expect(joinedNow("kiwi")).toEqual({ ours: false })
+    expect(joinedNow("kiwi")).toBeUndefined()
   })
 })
 

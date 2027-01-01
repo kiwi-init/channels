@@ -2,7 +2,6 @@ import "~/i18n/en/specs"
 import { useEffect, useState, useSyncExternalStore } from "react"
 
 import { t } from "~/i18n/i18n"
-import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
 import type { Actions, Spec, SpecRead, SpecSent } from "~/model"
@@ -111,13 +110,11 @@ export function holdSpecAction(meta: SpecDecision, commit: (decision: number) =>
   const before = lastDecision.get(key)
   const decision = decided(key)
   decisions.set(id, batch === undefined ? { ...meta } : { ...meta, batch })
-  if (batch === undefined) haptic("generic")
   hold(
     id,
     meta.label,
     () => {
       decisions.delete(id)
-      haptic("levelChange")
       commit(decision)
     },
     UNDO_HOLD_MS,
@@ -206,7 +203,6 @@ export function holdSpecDelete(code: string, { ask, born }: Which, label: string
 export function holdSpecBatch(items: readonly { meta: SpecDecision; commit: (decision: number) => void }[]): void {
   if (!items.length) return
   const batch = nextBatch++
-  haptic("generic")
   for (const item of items) holdSpecAction(item.meta, item.commit, batch)
 }
 
@@ -222,7 +218,6 @@ export function undoSpecAction(code: string, spec: Which): SpecHoldMeta | null {
   if (!id) return null
   const meta = decisions.get(id) ?? null
   if (!undoHeld(id)) return null
-  haptic("levelChange")
   return meta
 }
 
@@ -252,7 +247,6 @@ export function undoSpecBatch(code: string, batch: number): number {
   const ids = [...decisions].filter(([, meta]) => meta.code === code && meta.batch === batch).map(([id]) => id)
   let count = 0
   for (const id of ids) if (undoHeld(id)) count++
-  if (count > 0) haptic("levelChange")
   return count
 }
 
@@ -292,11 +286,9 @@ export function toggleSpecBox(code: string, spec: SpecRead, at: number, on: bool
   const allDone = on && boxesIn(text).every((b) => b.done || !b.listed)
   if (!marks.length) {
     undoHeld(id)
-    haptic("alignment")
     return { allDone, text }
   }
   boxesMap.set(id, marks)
-  haptic(allDone ? "levelChange" : "alignment")
   hold(
     id,
     label,
@@ -313,9 +305,7 @@ export function toggleSpecBox(code: string, spec: SpecRead, at: number, on: bool
 }
 
 export function undoSpecBoxes(code: string, spec: Which): boolean {
-  const undone = undoHeld(specBoxesId(code, spec))
-  if (undone) haptic("levelChange")
-  return !!undone
+  return !!undoHeld(specBoxesId(code, spec))
 }
 
 export function useSpecBoxesHold(code: string, spec: Which): { held: Held; marks: readonly BoxMark[] } | null {
@@ -342,12 +332,10 @@ export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, tex
   const edit: ReturnedEdit = { v: spec.v, base: goesOn ? waiting.base : from, text }
   settleHeld(specBoxesId(code, spec))
   setSave(id, edit)
-  haptic("generic")
   hold(
     id,
     label,
     () => {
-      haptic("levelChange")
       void inTurn(specHoldId(code, spec), () => send({ ask: spec.ask, born: spec.born, text: wrote(edit.base) }, text)).then((landed) => {
         setSave(id, null)
         if (!landed) returnEdit(id, edit)
@@ -362,9 +350,7 @@ export function holdSpecSave(code: string, spec: SpecRead & Pick<Spec, "v">, tex
 }
 
 export function undoSpecSave(code: string, spec: Which): boolean {
-  const undone = undoHeld(specSaveId(code, spec))
-  if (undone) haptic("levelChange")
-  return !!undone
+  return !!undoHeld(specSaveId(code, spec))
 }
 
 export function useSpecSaveHold(code: string, spec: SpecRead): { held: Held | undefined; text: string | null } | null {

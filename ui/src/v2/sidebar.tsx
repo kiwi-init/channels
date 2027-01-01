@@ -8,7 +8,6 @@ import { Icon } from "~/kit/icons"
 import { keysHint, onMac } from "~/kit/keys"
 import { later } from "~/kit/later"
 import { openMenu } from "~/kit/menu-open"
-import { haptic } from "~/kit/haptic"
 import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
@@ -65,7 +64,6 @@ function useReadLater(app: ReturnType<typeof useApp>["app"]): { held: ReadonlySe
       return tile ? [{ code, run: app.actions.channelReadLater(code, tile.head) }] : []
     })
     if (!reads.length) return
-    haptic("generic")
     const undo = readLater(reads)
     announce(reads.length === 1 ? t("v2.side.read.one") : t("v2.side.read.many", { count: reads.length }), "info", { label: t("v2.lead.undo"), run: undo })
   }

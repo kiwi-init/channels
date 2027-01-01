@@ -3,7 +3,6 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, useRef, use
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { trusted, type Person, type Powers } from "~/model"
 
@@ -76,7 +75,6 @@ export function AccessSlider({ name, value, onPick }: { name: string; value: Acc
     held.current = null
     setDrag(null)
     if (a !== value) {
-      haptic("generic")
       onPick(a)
     }
   }
@@ -106,7 +104,6 @@ export function AccessSlider({ name, value, onPick }: { name: string; value: Acc
         if (!held.current) return
         const next = at(e)
         if (next !== held.current) {
-          haptic("alignment")
           held.current = next
           setDrag(next)
         }

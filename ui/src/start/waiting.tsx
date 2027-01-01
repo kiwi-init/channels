@@ -1,9 +1,7 @@
 import "~/i18n/en/shell-later"
 import "~/styles/start.css"
-import { useEffect, useRef } from "react"
 
 import { Dot } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { copyText } from "~/kit/toasts"
 import { ageOf, ago, useNow } from "~/kit/time"
 import type { Channel } from "~/model"
@@ -15,12 +13,6 @@ export function Waiting({ channel }: { channel: Channel }) {
   const { app, go } = useApp()
   const now = useNow(30_000)
   const waiting = channel.waiting
-  const pin = waiting?.code ?? ""
-  const seen = useRef(pin)
-  useEffect(() => {
-    if (pin && pin !== seen.current) haptic("alignment")
-    seen.current = pin
-  }, [pin])
   const key = heldKey(channel.code, "leave")
   const leaving = useHeld().find((h) => h.id === key)
   if (!waiting) return null
@@ -31,9 +23,7 @@ export function Waiting({ channel }: { channel: Channel }) {
     go(next ? { to: "channel", code: next.code } : { to: "home" })
   }
   const cancelHeld = () => {
-    haptic("generic")
     hold(key, t("start.waiting.cancelling"), () => {
-      haptic("levelChange")
       cancel()
     })
   }
@@ -82,7 +72,6 @@ export function Waiting({ channel }: { channel: Channel }) {
               type="button"
               className="btn"
               onClick={() => {
-                haptic("alignment")
                 undoHeld(key)
               }}
             >

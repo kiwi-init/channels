@@ -4,7 +4,6 @@ import { useState, type CSSProperties } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { Title } from "~/kit/title"
@@ -141,7 +140,6 @@ export function SpecsSection({ channel, onPick }: { channel: Channel; onPick?: (
           aria-label={t("specs.view.new")}
           title={t("specs.view.new")}
           onClick={() => {
-            haptic("alignment")
             requestNewSpec()
             onPick?.()
             go({ to: "spec", ask: null })

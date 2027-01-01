@@ -9,7 +9,6 @@ import type { AgentDoing } from "@kiwi/core/agent-session.ts"
 
 import { endedWhy, stateIn, tickOf } from "~/agent-state"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { lineOf, tally } from "~/v2/lead-state"
 import { AgentPeek, usePeek } from "~/v2/agent-peek"
@@ -54,14 +53,12 @@ function useHolds(commit: (name: string, held: Held) => void): { held: ReadonlyM
   return {
     held,
     hold: (name, h) => {
-      haptic("alignment")
       holds.hold(name, h, (n, was) => {
-        haptic("generic")
         commit(n, was)
       })
     },
     undo: (name) => {
-      if (holds.undo(name)) haptic("levelChange")
+      holds.undo(name)
     },
   }
 }
@@ -206,15 +203,11 @@ export function AgentList({ channel, tray, canSpawn = true, onPick = (then) => t
   const known = channel.people.map((p) => p.name).join(" ")
   useEffect(() => forgetJoined(channel.code, new Set(here.split(" ")), new Set(known.split(" ")), now), [channel.code, here, known, now, starting])
   const spawn = (role: string, harness: SpawnHarness) => {
-    haptic("alignment")
     const start = () => app.actions.spawnAgent(channel.code, role, roleWord(role))
     const stop = (handle: string) => app.actions.stopAgent(channel.code, handle)
-    void spawnIn(channel.code, role, harness, { start, stop }).then((handle) => {
-      if (handle) haptic("generic")
-    })
+    void spawnIn(channel.code, role, harness, { start, stop })
   }
   const cancel = (s: Starting & { late: boolean }) => {
-    haptic("levelChange")
     if (s.late) forgetStarting(channel.code, s.id)
     else undoStarting(channel.code, s.id, (handle) => app.actions.stopAgent(channel.code, handle))
   }
@@ -286,7 +279,6 @@ function SpawnTray({
 }) {
   const go = useGo()
   const startLead = () => {
-    haptic("alignment")
     setStartCard(channel.code, "form")
     onPick(() => go({ to: "where", where: GENERAL }))
   }
