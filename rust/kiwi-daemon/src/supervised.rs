@@ -221,8 +221,11 @@ impl Turns {
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let mut now = loop {
-            if self.runners.is_leaving(id) {
-                return Look::Done;
+            while self.runners.is_leaving(id) {
+                if !self.added.lock().unwrap().contains(id) {
+                    return Look::Done;
+                }
+                tokio::time::sleep(LOOKS_WHETHER_OVER).await;
             }
             let now = self.runners.wanted(channel, agent).await;
             if headless && why == Start::Messages {
@@ -234,6 +237,7 @@ impl Turns {
             }
             match self.runners.start(id, &why, now.as_ref(), self.first_ms) {
                 Try::Now => break now,
+                Try::Later if self.runners.is_leaving(id) => {}
                 Try::Later => return Look::Done,
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
@@ -867,6 +871,10 @@ impl Harness for Supervised {
 
     fn stays(&self, channel: &str, agent: &str) {
         self.runners.stays(&agent_id(channel, agent));
+    }
+
+    fn last_turns(&self) -> Vec<PathBuf> {
+        self.runners.last_turns()
     }
 
     fn park(&self, channel: &str, agent: &str) {

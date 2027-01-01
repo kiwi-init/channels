@@ -672,12 +672,10 @@ impl Shared {
     }
 
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
-        self.agents
-            .lock()
-            .unwrap()
-            .values()
-            .map(|a| a.spec.dir.clone())
-            .collect()
+        let mut dirs = self.plugins.harness.last_turns();
+        let agents = self.agents.lock().unwrap();
+        dirs.extend(agents.values().map(|a| a.spec.dir.clone()));
+        dirs
     }
 }
 

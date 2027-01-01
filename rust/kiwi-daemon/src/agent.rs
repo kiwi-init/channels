@@ -134,6 +134,10 @@ pub trait Harness: Send + Sync + 'static {
     fn leaves(&self, _channel: &str, _agent: &str) {}
     /// It didn't leave after all, or is back.
     fn stays(&self, _channel: &str, _agent: &str) {}
+    /// The folders of the agents that are leaving and still in a turn.
+    fn last_turns(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
     fn unheard(&self, _channel: &str, _agent: &str, _why: &str) {}
     /// The agent's seat was removed (or its room closed): its harness stops and the seat's
     /// hold is given back, as `kiwi run` exits on a fatal answer.

@@ -231,6 +231,13 @@ impl Runners {
         }
     }
 
+    pub(crate) fn last_turns(&self) -> Vec<PathBuf> {
+        let leavers = self.leavers.lock().unwrap().clone();
+        let all = self.live.lock().unwrap();
+        let last = leavers.iter().filter_map(|id| all.get(id));
+        last.filter(|l| l.busy).map(|l| l.dir.clone()).collect()
+    }
+
     pub(crate) fn is_leaving(&self, id: &str) -> bool {
         self.leavers.lock().unwrap().contains(id)
     }

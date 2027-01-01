@@ -1352,6 +1352,33 @@ fn a_leave_ends_the_agents_runner_here_whatever_happens_to_its_key_file() {
 }
 
 #[test]
+fn of_two_leaves_at_the_same_time_one_leaves_and_the_other_is_refused() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "bob"])]).await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        d.shared.host(&a_runner(h, "ann"));
+        let (one, two) = tokio::join!(
+            leaves(h, "away", "ann", true),
+            leaves(h, "away", "ann", true)
+        );
+        let (left, refused) = match one["ok"] == true {
+            true => (one, two),
+            false => (two, one),
+        };
+        assert_eq!(left["data"]["member"], "ann", "{left}");
+        let why = "ann left this channel on this computer; join again to use it";
+        assert_eq!(refused["error"], why, "{refused}");
+        assert!(has_key(h, "away", "ann"));
+        assert!(d.shared.agent("away", "ann").is_none());
+    });
+}
+
+#[test]
 fn a_runner_left_over_from_a_leave_that_was_cut_off_is_not_started_again() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();

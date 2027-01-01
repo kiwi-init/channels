@@ -288,6 +288,34 @@ fn forget_here(
     })
 }
 
+/// An agent on its way out of its channel. Unless it left, it stays when this is dropped.
+pub(crate) struct Leaver<'a> {
+    shared: &'a Shared,
+    alias: &'a str,
+    name: &'a str,
+    left: bool,
+}
+
+impl<'a> Leaver<'a> {
+    pub(crate) fn new(shared: &'a Shared, alias: &'a str, name: &'a str) -> Self {
+        shared.plugins.harness.leaves(alias, name);
+        Self {
+            shared,
+            alias,
+            name,
+            left: false,
+        }
+    }
+}
+
+impl Drop for Leaver<'_> {
+    fn drop(&mut self) {
+        if !self.left && self.shared.agent(self.alias, self.name).is_some() {
+            self.shared.plugins.harness.stays(self.alias, self.name);
+        }
+    }
+}
+
 async fn gone_for_good(
     s: &mut Session,
     at: &str,
@@ -418,6 +446,10 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
     if !keys.names.contains(&me) {
         return Err(fail(format!("{me} isn't in {alias} on this computer")));
     }
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    if let Some(left) = session::people::left_here(&cfg, &shared.home, &key.room, &me) {
+        return Err(fail(left));
+    }
     let relay = Url::parse(&s.access.relay).ok_or_else(|| {
         fail(format!(
             "the relay's address kept for \"{alias}\" can't be read ({}), so nothing was forgotten",
@@ -435,10 +467,8 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             away = stays_away(&relay, why, f) => away?,
             () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
         }
-        let harness = &shared.plugins.harness;
-        harness.leaves(&alias, &me);
-        let gone =
-            forget_here(shared, &alias, &me, &key).inspect_err(|_| harness.stays(&alias, &me))?;
+        let _leaver = Leaver::new(shared, &alias, &me);
+        let gone = forget_here(shared, &alias, &me, &key)?;
         return done(
             format!(
                 "{}\nthe relay at {at} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
@@ -452,14 +482,14 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             }),
         );
     }
-    let harness = &shared.plugins.harness;
-    harness.leaves(&alias, &me);
+    let mut leaver = Leaver::new(shared, &alias, &me);
     let left = match s.leave(&shared.store).await {
         Ok(Leaving::Left { back, failed }) => Ok((back, failed)),
         Ok(Leaving::NotReached(u)) => Err(answers_badly(&u.origin, &u.why)),
         Err(e) => Err(fail(e.text())),
     };
-    let (back, failed) = left.inspect_err(|_| harness.stays(&alias, &me))?;
+    let (back, failed) = left?;
+    leaver.left = true;
     let gone = forget_here(shared, &alias, &me, &key)
         .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();
