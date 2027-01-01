@@ -877,8 +877,8 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             let mut s = seat.lock().await;
             s.look_again();
             let now = now_ms();
-            let since = started_at - join_slack_ms(&task.caller_env);
-            let start = s.start_reading(&shared.store, joined.resumed, since, now);
+            let slack = join_slack_ms(&task.caller_env);
+            let start = s.start_reading(&shared.store, joined.resumed, started_at, slack, now);
             let view = crate::timed(&say, "reading the channel", start).await;
             match view {
                 Ok(v) => {

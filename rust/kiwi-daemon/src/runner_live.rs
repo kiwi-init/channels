@@ -261,6 +261,7 @@ impl Runners {
             };
             l.busy = false;
             if !given_again {
+                l.briefed &= l.session.is_some();
                 let given = std::mem::take(&mut l.given);
                 l.held.splice(0..0, given);
                 l.missed = true;

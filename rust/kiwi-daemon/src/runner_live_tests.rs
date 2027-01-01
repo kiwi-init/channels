@@ -1369,6 +1369,41 @@ async fn an_agent_that_was_given_its_brief_is_not_told_it_again() {
 }
 
 #[tokio::test]
+async fn after_a_first_start_that_failed_the_next_one_brings_the_instructions() {
+    for briefed in [false, true] {
+        let mut s = unbriefed(60_000).await;
+        let bin = s.ask.bin.clone().unwrap();
+        let away = bin.with_extension("away");
+        std::fs::rename(&bin, &away).unwrap();
+        if briefed {
+            s.brief();
+        } else {
+            s.wake();
+        }
+        let failed = async {
+            while s.runners.is_briefed("ch/wren")
+                || s.runners.busy("ch/wren")
+                || s.doing()[0] != "unknown"
+            {
+                pause(10).await;
+            }
+        };
+        let failed = tokio::time::timeout(Duration::from_secs(20), failed).await;
+        assert!(failed.is_ok(), "still told: {}", s.doing());
+        std::fs::rename(&away, &bin).unwrap();
+        s.wake_for("stand up").await;
+        s.until_asked(1).await;
+        let first = s.last_told();
+        assert_eq!(first.matches(TOLD).count(), 1, "{briefed}: {first}");
+        s.watcher.until("finished a turn").await;
+        s.wake_for("sit down").await;
+        s.until_asked(2).await;
+        assert!(!s.last_told().contains(TOLD), "{}", s.last_told());
+        s.stop();
+    }
+}
+
+#[tokio::test]
 async fn a_look_that_finds_nothing_does_not_use_up_the_instructions() {
     let mut s = unbriefed(60_000).await;
     s.read_all().await;
