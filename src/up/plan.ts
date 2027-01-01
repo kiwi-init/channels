@@ -62,6 +62,7 @@ function primary(first: Placed, rest: readonly Placed[]): Placed {
 }
 
 function planOne(at: SeatAt, b: SeatRecord, live: (b: SeatRecord) => Liveness, view: ViewLaunch): SeatPlan {
+  if (b.runner) return { ...at, kind: "running", why: "it's a headless agent: it comes back by itself when something is new for it" };
   if (b.hold && !b.hold.holder) return { ...at, kind: "unknown", why: OLDER_LOOP };
   if (b.hold && !holderGone(b.hold)) return { ...at, kind: "running", why: b.hold.up ? "another kiwi up is starting it" : "its kiwi loop holds it" };
   if (b.hold && !b.hold.up)
