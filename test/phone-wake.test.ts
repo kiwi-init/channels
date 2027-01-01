@@ -5,9 +5,10 @@ import { wakeList } from "@kiwi/core/phone-wake.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { MAX_WAKE } from "@kiwi/core/push.ts";
 import { handedOver, type ChannelState, type Member } from "@kiwi/core/state.ts";
+import type { Room } from "@kiwi/core/state/types.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
-import { Room } from "../ios/engine/room.ts";
+import { Room as PhoneRoom } from "../ios/engine/room.ts";
 
 const seat = (name: string, over: Partial<Member> = {}): Member => ({
   name,
@@ -25,7 +26,7 @@ const seat = (name: string, over: Partial<Member> = {}): Member => ({
 const jowUser = { user: "user_jow", name: "Jow", handle: "jow" };
 const mayaUser = { user: "user_maya", name: "Maya", handle: "maya" };
 
-function channel(extra: Member[] = []): Pick<ChannelState, "members"> {
+function channel(extra: Member[] = [], rooms: Room[] = []): Pick<ChannelState, "members" | "rooms"> {
   const members = [
     seat("jow", { owner: true }),
     seat("jow-2", { sponsor: jowUser }),
@@ -36,7 +37,7 @@ function channel(extra: Member[] = []): Pick<ChannelState, "members"> {
     seat("win", { kind: "agent", sponsor: jowUser }),
     ...extra,
   ];
-  return { members: new Map(members.map((m) => [m.name, m])) };
+  return { members: new Map(members.map((m) => [m.name, m])), rooms: new Map(rooms.map((r) => [r.id, r])) };
 }
 
 const pks = (...names: string[]) => names.map((n) => `${n}-pk`.padEnd(43, "x"));
@@ -67,6 +68,17 @@ describe("whose phones a message wakes", () => {
     expect(sorted(wakeList(state, "jow-2", { kind: "ask", esc: true, to: ["jow", "maya"], step: { holds: ["T7"] } }))).toEqual(sorted(pks("maya", "maya-phone")));
   });
 
+  test("in a members-only room only its members are woken, on every phone they have", () => {
+    const state = channel([], [{ id: "plans", name: "plans", createdBy: "maya", at: 1, members: ["win", "maya"].map((name) => ({ name, pk: pks(name)[0]! })) }]);
+    const ask = { kind: "ask", esc: true, to: ["jow"] };
+    expect(sorted(wakeList(state, "win", { ...ask, room: "plans" }))).toEqual(sorted(pks("maya", "maya-phone")));
+    expect(wakeList(state, "win", { ...ask, room: "general" })).toHaveLength(5);
+  });
+
+  test("a room the channel's state doesn't know yet wakes nobody", () => {
+    expect(wakeList(state, "win", { kind: "ask", esc: true, to: ["jow"], room: "not-known-yet" })).toEqual([]);
+  });
+
   test("someone who left isn't woken, and the list stops at MAX_WAKE", () => {
     expect(wakeList(channel([seat("gone", { active: false })]), "atlas", { kind: "ask", esc: true, to: ["gone"], step: {} })).toEqual([]);
     const crowd = Array.from({ length: MAX_WAKE + 5 }, (_, i) => seat(`p${i}`));
@@ -92,7 +104,7 @@ describe("a phone's own sends", () => {
       follow: (): (() => void) => () => {},
     } as unknown as Keyring;
     const seat = { code: "code", label: "jow-phone", idName: "jow-phone", name: "general", pk: pks("jow-phone")[0], access: {} } as unknown as ChannelIdentityView;
-    const room = new Room(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
+    const room = new PhoneRoom(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
     await room.start();
     await new Promise((done) => setTimeout(done, 200));
     await room.send("@maya can you look?", null, [], null);
@@ -103,7 +115,7 @@ describe("a phone's own sends", () => {
 });
 
 describe("a phone's answer to a question (#2514)", () => {
-  async function phoneAnswering(...messages: Message[]): Promise<{ room: Room; sent: { body?: string; opts: SendOptions }[] }> {
+  async function phoneAnswering(...messages: Message[]): Promise<{ room: PhoneRoom; sent: { body?: string; opts: SendOptions }[] }> {
     const joined = (name: string, over: Partial<Joined> = {}): Joined => ({ name, pk: pks(name)[0]!, xpk: "x", owner: false, at: 0, active: true, kind: "human", ...over });
     const roster = [joined("jow", { owner: true, sponsor: jowUser }), joined("jow-phone", { sponsor: jowUser }), joined("lead", { kind: "agent" }), joined("wren", { kind: "agent" })];
     const sent: { body?: string; opts: SendOptions }[] = [];
@@ -124,7 +136,7 @@ describe("a phone's answer to a question (#2514)", () => {
       },
     } as unknown as Keyring;
     const seat = { code: "code", label: "jow-phone", idName: "jow-phone", name: "general", pk: pks("jow-phone")[0], access: {} } as unknown as ChannelIdentityView;
-    const room = new Room(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
+    const room = new PhoneRoom(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
     await room.start();
     await new Promise((done) => setTimeout(done, 200));
     for (const message of messages) deliver({ _tag: "Message", message, row: null });
@@ -174,7 +186,7 @@ describe("a phone's reply to a step (#2515)", () => {
       },
     } as unknown as Keyring;
     const seat = { code: "code", label: "jow-phone", idName: "jow-phone", name: "general", pk: pks("jow-phone")[0], access: {} } as unknown as ChannelIdentityView;
-    const room = new Room(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
+    const room = new PhoneRoom(keyring, seat, { emit: () => {}, lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
     await room.start();
     await new Promise((done) => setTimeout(done, 200));
     const step = {
