@@ -339,6 +339,12 @@ impl Session {
         }
     }
 
+    /// `store`, which keeps nothing more for this member once it left.
+    pub(crate) fn ours(&self, store: &Store) -> Store {
+        let keys = self.keys.as_deref();
+        store.written_by(&self.access.room, &self.access.id, self.history, keys)
+    }
+
     fn room(&self) -> String {
         self.access.room.clone()
     }
@@ -393,7 +399,7 @@ impl Session {
             return Ok(());
         };
         self.history = loaded.history;
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let store = &self.ours(store);
         self.aside = loaded.aside;
         let read = |v: Vec<Value>| -> Vec<Message> {
             v.into_iter()
@@ -547,7 +553,7 @@ impl Session {
     }
 
     async fn replay_whole(&mut self, store: &Store, now: i64) -> End {
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let store = &self.ours(store);
         let based = self.base.as_ref().map_or(0, |b| b.n);
         let (whole, head) = match self.whole_log(based, now).await {
             Ok(Some(whole)) => whole,
@@ -595,7 +601,7 @@ impl Session {
             waited = place;
         }
         self.cached(store)?;
-        let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let ours = self.ours(store);
         self.replay_private(&ours, now).await;
         if !self.stale() {
             return Ok(None);
@@ -640,7 +646,7 @@ impl Session {
     }
 
     async fn read_on(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let store = &self.ours(store);
         self.read_again(store, now).await;
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
@@ -804,7 +810,8 @@ impl Session {
             return Ok(c);
         }
         let head = super::info::head(&self.access).await?;
-        Ok(store
+        Ok(self
+            .ours(store)
             .cursor_start(&self.home, &self.alias, &me, head)
             .unwrap_or(head))
     }
@@ -820,7 +827,9 @@ impl Session {
             .unwrap_or(0)
             < upto;
         if behind {
-            let _ = store.cursor_write(&self.home, &self.alias, &me, upto);
+            let _ = self
+                .ours(store)
+                .cursor_write(&self.home, &self.alias, &me, upto);
         }
         self.mark_read(upto).await;
     }
@@ -965,7 +974,7 @@ impl Session {
         {
             self.healed = true;
             turn = None;
-            let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
+            let ours = self.ours(store);
             let wrong = |base: &Value| {
                 kiwi_core::base_wire::base_from_wire(base)
                     .is_some_and(|b| kiwi_core::agent_state::poisoned(&b, &roster))
@@ -1079,8 +1088,7 @@ impl Session {
         {
             return None;
         }
-        store
-            .written_by(&self.access.id, self.history, self.keys.as_deref())
+        self.ours(store)
             .log_change(&self.room(), Change::Trim { base: &base })
             .ok()
             .filter(|done| *done)?;
@@ -1214,9 +1222,10 @@ impl Session {
         });
         let ahead: Vec<i64> = shown.iter().map(|m| m.seq).filter(|s| *s > up_to).collect();
         let me = self.me().to_string();
-        let _ = store.cursor_write(&self.home, &self.alias, &me, up_to);
+        let ours = self.ours(store);
+        let _ = ours.cursor_write(&self.home, &self.alias, &me, up_to);
         if !ahead.is_empty() {
-            let _ = store.seen_mark(&self.home, &self.alias, &me, &ahead);
+            let _ = ours.seen_mark(&self.home, &self.alias, &me, &ahead);
         }
         if let Some(l) = last {
             self.mark_read(l).await;
@@ -1243,7 +1252,9 @@ impl Session {
 
     pub fn landed(&mut self, store: &Store, handed: &Handed) {
         let me = self.me().to_string();
-        let _ = store.seen_mark(&self.home, &self.alias, &me, &handed.seen);
+        let _ = self
+            .ours(store)
+            .seen_mark(&self.home, &self.alias, &me, &handed.seen);
         self.handed_older(store, handed.gone);
         if self.has_more() {
             self.tell_older();

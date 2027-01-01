@@ -554,6 +554,7 @@ pub fn forget_member(
     name: &str,
     seat: &SeatKey,
 ) -> Result<bool, String> {
+    store.leaves(&seat.room, &seat.pk);
     let mut files = Deleting::default();
     let wiped = config::update(home, |cfg| {
         drop_member(home, store, cfg, alias, name, seat, &mut files)
@@ -582,6 +583,7 @@ pub fn forget_gone(
     seat: &SeatKey,
     closed: bool,
 ) -> Result<Forgot, String> {
+    store.leaves(&seat.room, &seat.pk);
     let mut files = Deleting::default();
     let mut whole = false;
     let forgot = config::update(home, |cfg| -> Result<Forgot, String> {
@@ -1399,6 +1401,23 @@ mod tests {
         }
     }
 
+    fn saves_where_it_reads(store: &Store, h: &Path) {
+        for save in [
+            store.position_start(h, "Main", "ash", 1),
+            store.cursor_start(h, "Main", "ash", 2).map(|_| ()),
+            store.cursor_write(h, "Main", "ash", 3),
+            store.seen_mark(h, "Main", "ash", &[5]),
+        ] {
+            save.unwrap();
+        }
+    }
+
+    fn reads_of_ash(store: &Store, h: &Path) -> (Option<i64>, Vec<i64>) {
+        let seen = store.seen_read(h, "Main", "ash").unwrap();
+        let at = store.cursor_read(h, "Main", "ash").unwrap();
+        (at, seen.into_iter().collect())
+    }
+
     fn late_answers_kept(h: &Path, store: &Store) -> Vec<&'static str> {
         super::super::answers::set_in(h, "r1", "info", "1", &json!({}));
         let row: kiwi_core::member_record::RecordMember = serde_json::from_value(json!({
@@ -1486,13 +1505,18 @@ mod tests {
                 pk: "ash-pk".into(),
                 ..kiwi_proto::Identity::generate("ash")
             };
-            let of_ash = store.written_by(&id, store.history("r1"), Some(h));
+            let of_ash = store.written_by("r1", &id, store.history("r1"), Some(h));
             let row = |seq: i64| [json!({"seq": seq, "body": "hello"})];
             assert!(of_ash.log_append("r1", &row(1)).unwrap());
+            saves_where_it_reads(&of_ash, h);
+            assert_eq!(reads_of_ash(&store, h), (Some(3), vec![5]));
 
             assert_eq!(forget_member(h, &store, "Main", "ash", &ash()), Ok(false));
             assert_eq!(late_answers_kept(h, &store), Vec::<&str>::new(), "{mine}");
             assert!(!of_ash.log_append("r1", &row(2)).unwrap(), "{mine}");
+            store.forget_reads("Main", "ash").unwrap();
+            saves_where_it_reads(&of_ash, h);
+            assert_eq!(reads_of_ash(&store, h), (None, vec![]), "{mine}");
             assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
             let file = identity_dir(h, "r1").join("ash.json");
             assert_eq!(held_at(&file).unwrap().key, key);
@@ -1518,6 +1542,8 @@ mod tests {
             keep_joined(h, &again, &joined).unwrap();
             assert!(!config::load(h).unwrap().contains_key(LEFT));
             assert!(of_ash.log_append("r1", &row(3)).unwrap(), "{mine}");
+            saves_where_it_reads(&of_ash, h);
+            assert_eq!(reads_of_ash(&store, h), (Some(3), vec![5]), "{mine}");
             assert_eq!(late_answers_kept(h, &store), all, "{mine}");
         }
     }

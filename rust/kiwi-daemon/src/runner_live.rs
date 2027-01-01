@@ -597,8 +597,8 @@ impl Runners {
                 found.is_ok_and(|f| f.is_some())
             };
             let echoes: Vec<i64> = people.iter().filter(|l| had(l)).map(|l| l.seq).collect();
-            let _ = shared
-                .store
+            let _ = s
+                .ours(&shared.store)
                 .seen_mark(&shared.home, channel, agent, &echoes);
             people.retain(|l| !echoes.contains(&l.seq));
             msgs.retain(|m| !echoes.contains(&m.seq));

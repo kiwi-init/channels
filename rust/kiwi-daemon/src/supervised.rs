@@ -314,8 +314,8 @@ impl Turns {
             return false;
         };
         let store = &shared.store;
-        let room = shared.access(channel, agent).map(|a| a.room);
-        let room = room.unwrap_or_default();
+        let access = shared.access(channel, agent);
+        let room = access.as_ref().map(|a| a.room.clone()).unwrap_or_default();
         let mut heard = Vec::new();
         if let Some(now) = now {
             let mut read = Vec::new();
@@ -333,7 +333,13 @@ impl Turns {
                 }
                 read.push(l.seq);
             }
-            if store.seen_mark(&self.home, channel, agent, &read).is_ok() {
+            let marked = access.is_none_or(|a| {
+                store
+                    .written_by(&room, &a.id, store.history(&room), Some(&shared.home))
+                    .seen_mark(&shared.home, channel, agent, &read)
+                    .is_ok()
+            });
+            if marked {
                 now.unread = now.unread.saturating_sub(read.len());
             }
             if now.unread == 0

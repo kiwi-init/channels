@@ -1365,6 +1365,48 @@ fn a_command_as_a_member_that_left_is_refused_and_saves_nothing() {
 }
 
 #[test]
+fn a_read_let_through_before_the_leave_saves_no_reading_position_after_it() {
+    on_the_daemons_stack(async || {
+        for key_stays in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "cat"])]).await;
+            let mine = if key_stays { json!("torn") } else { json!({}) };
+            crate::hooks::config::update(h, |cfg| {
+                cfg.insert("aside".into(), json!({ "mine": mine }));
+            })
+            .unwrap();
+            let store = &d.shared.store;
+            let ann = d.shared.session("away", "ann").unwrap();
+            let cat = d.shared.session("away", "cat").unwrap();
+            let handed = crate::session::behind::Handed {
+                member: String::new(),
+                seen: vec![9],
+                gone: None,
+            };
+            let place = |name: &str| {
+                let seen = store.seen_read(h, "away", name).unwrap();
+                (store.cursor_read(h, "away", name).unwrap(), seen.len())
+            };
+            ann.lock().await.commit_delivered(store, 5).await;
+            ann.lock().await.landed(store, &handed);
+            assert_eq!(place("ann"), (Some(5), 1));
+
+            leaves(h, "away", "ann", true).await;
+            assert_eq!(has_key(h, "away", "ann"), key_stays);
+            assert_eq!(place("ann"), (None, 0));
+            for seat in [&ann, &cat] {
+                seat.lock().await.commit_delivered(store, 7).await;
+                seat.lock().await.landed(store, &handed);
+            }
+            assert_eq!(place("ann"), (None, 0), "the key stays: {key_stays}");
+            assert_eq!(place("cat"), (Some(7), 1));
+            d.shared.stop();
+        }
+    });
+}
+
+#[test]
 fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();

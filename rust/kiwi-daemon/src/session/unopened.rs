@@ -1117,7 +1117,9 @@ mod tests {
                 ch.give_key(&mut s.access);
                 ch.read(s).await;
             }
-            let ours = ch.store.written_by(&ch.access.id, old.history, Some(home));
+            let ours = ch
+                .store
+                .written_by("ROOM", &ch.access.id, old.history, Some(home));
             let base = json!({ "n": 1 });
             let keep = Change::KeepBase { base: &base };
             assert!(!ours.log_change("ROOM", keep).unwrap());

@@ -1556,6 +1556,9 @@ impl Store {
                 .map(|f| f as i64)
                 .unwrap_or(0);
             self.with(|db| {
+                if self.reader_left() {
+                    return Ok(());
+                }
                 db.execute(
                     "INSERT OR IGNORE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
                     params![channel, agent, seq],
@@ -1571,6 +1574,9 @@ impl Store {
                 .filter_map(|s| s.parse().ok())
                 .collect();
             self.with(|db| {
+                if self.reader_left() {
+                    return Ok(());
+                }
                 for s in seqs {
                     db.execute(
                         "INSERT OR IGNORE INTO seen (channel, agent, seq) VALUES (?1, ?2, ?3)",
@@ -1599,6 +1605,9 @@ impl Store {
     pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
+            if self.reader_left() {
+                return Ok(());
+            }
             db.execute(
                 "INSERT OR REPLACE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
                 params![channel, agent, seq],
@@ -1610,6 +1619,9 @@ impl Store {
     pub fn position_start(&self, home: &Path, channel: &str, agent: &str, at: i64) -> Result<()> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
+            if self.reader_left() {
+                return Ok(());
+            }
             let tx = db.transaction()?;
             tx.execute(
                 "DELETE FROM seen WHERE channel = ?1 AND agent = ?2",
@@ -1626,6 +1638,9 @@ impl Store {
     pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
+            if self.reader_left() {
+                return Ok(seq);
+            }
             let tx = db.transaction()?;
             tx.execute(
                 "INSERT OR IGNORE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
@@ -1658,6 +1673,9 @@ impl Store {
         }
         let cursor = self.cursor_read(home, channel, agent)?.unwrap_or(0);
         self.with(|db| {
+            if self.reader_left() {
+                return Ok(());
+            }
             let tx = db.transaction()?;
             tx.execute(
                 "DELETE FROM seen WHERE channel = ?1 AND agent = ?2 AND seq <= ?3",
