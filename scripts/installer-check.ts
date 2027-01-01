@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { NO_HOME } from "../test/kiwi-home.ts";
+import { describeWindow, waitForShownWindow } from "./shown-window.ts";
 
 const { values } = parseArgs({ options: { setup: { type: "string" }, "without-powershell": { type: "boolean", default: false } } });
 if (process.platform !== "win32" || !values.setup || !process.env.CI) {
@@ -34,6 +35,8 @@ function startIn(folder: string): ChildProcess {
 
 async function startApp(): Promise<ChildProcess> {
   const app = spawn(path.join(installed, "Channels.exe"), [], { env, stdio: "ignore" });
+  const { shown, windows } = await waitForShownWindow(app.pid ?? 0, "Channels", 45_000);
+  check(shown !== null, `the app shows its window (${windows.map(describeWindow).join("; ") || "it has none"})`);
   await Bun.sleep(8_000);
   check(running(app), "the app runs");
   return app;
