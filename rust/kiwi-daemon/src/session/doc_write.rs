@@ -25,7 +25,6 @@ use kiwi_proto::doc::{
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -252,9 +251,16 @@ struct OpenDoc {
     doc: Doc,
     before: Snapshot,
     th: String,
-    until: Instant,
     tx: SplitSink<Socket, WsMessage>,
     rx: SplitStream<Socket>,
+}
+
+impl OpenDoc {
+    async fn close(mut self) {
+        let unsub = json!({"t": "doc.unsub", "th": self.th}).to_string();
+        let _ = self.tx.send(WsMessage::Text(unsub)).await;
+        let _ = self.tx.close().await;
+    }
 }
 
 pub(super) struct DocLine {
@@ -283,6 +289,7 @@ impl DocLine {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Words {
     AsSent,
     Edited(String),
@@ -290,9 +297,11 @@ enum Words {
 }
 
 fn put_line(doc: &Doc, line: &DocLine, author: &str, words: &Words) {
+    let there = blocks_of(doc).into_iter().find(|b| b.id == line.id);
     let text = match words {
-        Words::AsSent if blocks_of(doc).iter().any(|b| b.id == line.id) => return,
+        Words::AsSent if there.is_some() => return,
         Words::AsSent => &line.text,
+        Words::Edited(text) if there.is_some_and(|b| b.text == *text) => return,
         Words::Edited(text) => {
             remove_block(doc, &line.id);
             text
@@ -307,14 +316,40 @@ fn put_line(doc: &Doc, line: &DocLine, author: &str, words: &Words) {
     mark_posted(doc, &line.id);
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineEnd {
+    Written,
+    Deleted,
+    Unconfirmed(String),
+}
+
+impl LineEnd {
+    pub fn notice(&self) -> Option<String> {
+        match self {
+            Self::Written | Self::Deleted => None,
+            Self::Unconfirmed(why) => {
+                Some(format!("but the shared doc didn't confirm its line: {why}"))
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct SentToDoc {
     pub seq: i64,
-    pub no_line: Option<String>,
+    pub line: LineEnd,
 }
 
-pub fn no_line_words(why: &str) -> String {
-    format!("but its line isn't in the shared doc: {why}")
+#[derive(Default)]
+struct LineSoFar {
+    unanswered: Option<Vec<u8>>,
+    end: Option<LineEnd>,
+}
+
+async fn within_doc_wait<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(DOC_WAIT, work)
+        .await
+        .unwrap_or_else(|_| Err(format!("it took over {} s", DOC_WAIT.as_secs())))
 }
 
 impl Session {
@@ -326,14 +361,17 @@ impl Session {
         at: &DocPlace,
         work: impl FnOnce(&Doc) -> T,
     ) -> Result<T, String> {
-        let open = self.open_doc(since, at).await?;
-        let out = work(&open.doc);
-        self.save_doc(open).await?;
-        Ok(out)
+        within_doc_wait(async {
+            let mut open = self.open_doc(since, at).await?;
+            let out = work(&open.doc);
+            self.save_doc(&mut open, &mut None).await?;
+            open.close().await;
+            Ok(out)
+        })
+        .await
     }
 
     async fn open_doc(&mut self, since: i64, at: &DocPlace) -> Result<OpenDoc, String> {
-        let until = Instant::now() + DOC_WAIT;
         crate::relay::tls_provider();
         let query = kiwi_core::wire::speaking_query(&format!("since={}", since.max(0)));
         let token = kiwi_proto::auth::sign_request(
@@ -351,9 +389,8 @@ impl Session {
         if let Ok(v) = HeaderValue::from_str(&protocols) {
             req.headers_mut().insert("Sec-WebSocket-Protocol", v);
         }
-        let (ws, _) = tokio::time::timeout_at(until, tokio_tungstenite::connect_async(req))
+        let (ws, _) = tokio_tungstenite::connect_async(req)
             .await
-            .map_err(|_| "opening the channel's socket took over 15 s".to_string())?
             .map_err(|e| format!("the channel's socket failed: {e}"))?;
         let (mut tx, mut rx) = ws.split();
         let th = at.th.clone();
@@ -363,16 +400,9 @@ impl Session {
             .await
             .map_err(|e| format!("the channel's socket failed: {e}"))?;
         let doc = Doc::new();
-        let mut refused: Option<String> = None;
         // Read until the doc has caught up.
         loop {
-            let frame =
-                tokio::time::timeout_at(until, rx.next())
-                    .await
-                    .map_err(|_| match &refused {
-                        Some(r) => format!("the relay refused the thread's doc: {r}"),
-                        None => "reading the thread's doc took over 15 s".into(),
-                    })?;
+            let frame = rx.next().await;
             let Some(Ok(WsMessage::Text(t))) = frame else {
                 match frame {
                     None | Some(Err(_)) | Some(Ok(WsMessage::Close(_))) => {
@@ -386,11 +416,8 @@ impl Session {
             };
             let kind = f.get("t").and_then(Value::as_str);
             if kind == Some("err") && f.get("th").and_then(Value::as_str) == Some(&th) {
-                refused = f.get("error").and_then(Value::as_str).map(str::to_string);
-                return Err(format!(
-                    "the relay refused the thread's doc: {}",
-                    refused.unwrap_or_default()
-                ));
+                let why = f.get("error").and_then(Value::as_str).unwrap_or_default();
+                return Err(format!("the relay refused the thread's doc: {why}"));
             }
             if f.get("th").and_then(Value::as_str) != Some(&th) {
                 continue;
@@ -424,24 +451,26 @@ impl Session {
             doc,
             before,
             th,
-            until,
             tx,
             rx,
         })
     }
 
-    async fn save_doc(&mut self, open: OpenDoc) -> Result<(), String> {
+    async fn save_doc(
+        &mut self,
+        open: &mut OpenDoc,
+        unanswered: &mut Option<Vec<u8>>,
+    ) -> Result<(), String> {
         let OpenDoc {
             doc,
             before,
             th,
-            until,
-            mut tx,
-            mut rx,
+            tx,
+            rx,
         } = open;
         let room = self.access.room.clone();
         let update = doc.transact().encode_state_as_update_v1(&before.state_map);
-        let changed = doc.transact().snapshot() != before;
+        let changed = doc.transact().snapshot() != *before;
         if changed {
             let mut e = self.access.epoch;
             if self.access.key(e).is_none() {
@@ -453,7 +482,7 @@ impl Session {
                 .key(e)
                 .ok_or_else(|| format!("no key for epoch {e}"))?
                 .to_string();
-            let sealed = seal_update(&key, &room, &th, &self.access.id, &update)
+            let sealed = seal_update(&key, &room, th, &self.access.id, &update)
                 .ok_or("the doc update couldn't be sealed")?;
             if sealed.ct.len() > MAX_CT_LENGTH {
                 return Err("the line is too big for the shared doc".into());
@@ -461,13 +490,12 @@ impl Session {
             let id = new_doc_id();
             let frame =
                 json!({"t": "doc", "id": id, "th": th, "iv": sealed.iv, "ct": sealed.ct, "e": e});
+            *unanswered = Some(update);
             tx.send(WsMessage::Text(frame.to_string()))
                 .await
                 .map_err(|e| format!("the channel's socket failed: {e}"))?;
             loop {
-                let frame = tokio::time::timeout_at(until, rx.next())
-                    .await
-                    .map_err(|_| "the relay didn't take the doc update in time".to_string())?;
+                let frame = rx.next().await;
                 let Some(Ok(WsMessage::Text(t))) = frame else {
                     match frame {
                         None | Some(Err(_)) | Some(Ok(WsMessage::Close(_))) => {
@@ -484,17 +512,14 @@ impl Session {
                     Some("ack") if mine => break,
                     Some("err") if mine => {
                         let why = f.get("error").and_then(Value::as_str).unwrap_or("refused");
-                        return Err(format!(
-                            "the relay didn't take the doc update in time: {why}"
-                        ));
+                        return Err(format!("the relay refused the doc update: {why}"));
                     }
                     _ => {}
                 }
             }
+            *before = doc.transact().snapshot();
+            *unanswered = None;
         }
-        let unsub = json!({"t": "doc.unsub", "th": th}).to_string();
-        let _ = tx.send(WsMessage::Text(unsub)).await;
-        let _ = tx.close().await;
         Ok(())
     }
 
@@ -504,11 +529,18 @@ impl Session {
         since: i64,
         line: &DocLine,
         seq: i64,
-    ) -> Option<String> {
-        if self.write_line(store, since, line, seq).await.is_ok() {
-            return None;
+    ) -> LineEnd {
+        let mut so_far = LineSoFar::default();
+        let mut why = String::new();
+        for _ in 0..2 {
+            let tried =
+                within_doc_wait(self.write_line(store, since, line, seq, &mut so_far)).await;
+            if let Some(end) = so_far.end.take() {
+                return end;
+            }
+            why = tried.err().unwrap_or_default();
         }
-        self.write_line(store, since, line, seq).await.err()
+        LineEnd::Unconfirmed(why)
     }
 
     async fn write_line(
@@ -517,13 +549,29 @@ impl Session {
         since: i64,
         line: &DocLine,
         seq: i64,
+        so_far: &mut LineSoFar,
     ) -> Result<(), String> {
-        let open = self.open_doc(since, &line.at).await?;
-        let words = tokio::time::timeout_at(open.until, self.words_now(store, seq))
-            .await
-            .map_err(|_| "reading the message again took over 15 s".to_string())??;
-        put_line(&open.doc, line, self.me(), &words);
-        self.save_doc(open).await
+        let mut open = self.open_doc(since, &line.at).await?;
+        if let Some(update) = &so_far.unanswered {
+            apply_update(&open.doc, update);
+        }
+        let mut words = self.words_now(store, seq).await?;
+        loop {
+            put_line(&open.doc, line, self.me(), &words);
+            self.save_doc(&mut open, &mut so_far.unanswered).await?;
+            so_far.end = Some(match words {
+                Words::AsSent | Words::Edited(_) => LineEnd::Written,
+                Words::Deleted => LineEnd::Deleted,
+            });
+            let now = self.words_now(store, seq).await?;
+            if now == words {
+                break;
+            }
+            so_far.end = None;
+            words = now;
+        }
+        open.close().await;
+        Ok(())
     }
 
     async fn words_now(&mut self, store: &Store, seq: i64) -> Result<Words, String> {
@@ -570,8 +618,8 @@ impl Session {
         let mut sending = opts;
         sending.block = Some(line.block());
         let seq = self.post_msg(store, &body, sending).await?;
-        let no_line = self.line_of(store, state.head, &line, seq).await;
-        Ok(SentToDoc { seq, no_line })
+        let line = self.line_of(store, state.head, &line, seq).await;
+        Ok(SentToDoc { seq, line })
     }
 }
 

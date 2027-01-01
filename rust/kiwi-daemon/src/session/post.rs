@@ -3,7 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
-use super::doc_write::{DocLine, DocPlace, doc_place_of, goes_to_general};
+use super::doc_write::{DocLine, DocPlace, LineEnd, doc_place_of, goes_to_general};
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
@@ -146,7 +146,7 @@ pub struct Placed {
     pub under: Option<(i64, String)>,
     pub general: bool,
     pub read_by: Option<&'static str>,
-    pub no_line: Option<String>,
+    pub line: Option<LineEnd>,
 }
 
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
@@ -597,7 +597,7 @@ impl Session {
                 under: None,
 general,
 read_by,
-no_line: None,
+line: None,
             }),
             Err(SendError::Refused(Refusal::Relay(e))) if e.tag == "Taken" => {
                 let holds: i64 = e
@@ -650,7 +650,7 @@ no_line: None,
                         under: None,
 general,
 read_by,
-no_line: None,
+line: None,
                     });
                 };
                 if let Some(mine) = messages.iter().find(|m| {
@@ -669,7 +669,7 @@ no_line: None,
                     under: Some((first.seq, first.from.clone())),
 general,
 read_by,
-no_line: None,
+line: None,
                 })
             }
             Err(e) => Err(e),
@@ -678,7 +678,7 @@ no_line: None,
         .await;
         let mut placed = placed?;
         if let Some(line) = &line {
-            placed.no_line = self.line_of(store, state.head, line, placed.seq).await;
+            placed.line = Some(self.line_of(store, state.head, line, placed.seq).await);
         }
         Ok(placed)
     }

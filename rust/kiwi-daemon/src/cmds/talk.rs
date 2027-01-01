@@ -4,7 +4,7 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::behind::{STILL_FETCHING, gone_note};
-use crate::session::doc_write::{doc_place_of, goes_to_general, no_line_words};
+use crate::session::doc_write::{LineEnd, doc_place_of, goes_to_general};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
 use crate::session::where_is::wired;
@@ -777,12 +777,38 @@ fn text_or_file(c: &CmdParams, at: usize) -> Result<String, Failure> {
     Ok(raw.strip_suffix('\n').unwrap_or(&raw).to_string())
 }
 
-fn done_beside(text: String, data: Value, stderr: Option<&str>) -> Out {
+fn done_beside(text: String, data: Value, stderr: &[String]) -> Out {
     let mut out = done(text, data)?;
-    if let Some(line) = stderr {
-        out["stderr"] = json!(line);
+    if !stderr.is_empty() {
+        out["stderr"] = json!(stderr.join("\n"));
     }
     Ok(out)
+}
+
+fn beside_answers(seq: i64, read_by: Option<&str>, line: Option<&LineEnd>) -> Vec<String> {
+    let notice = line.and_then(LineEnd::notice);
+    read_by
+        .map(str::to_owned)
+        .into_iter()
+        .chain(notice.map(|words| format!("channels: sent #{seq}, {words}")))
+        .collect()
+}
+
+fn sent_but_unheard(seq: i64, read_by: Option<&str>, line: Option<&LineEnd>, why: &str) -> Value {
+    let notice = line
+        .and_then(LineEnd::notice)
+        .map_or(String::new(), |words| format!(", {words}"));
+    let said: Vec<String> = std::iter::once(format!("channels: sent #{seq}{notice}"))
+        .chain(read_by.map(str::to_owned))
+        .chain([wait_failed(seq, why)])
+        .collect();
+    json!({ "text": "", "data": { "seq": seq }, "stderr": said.join("\n"), "exit": 1 })
+}
+
+fn wait_failed(seq: i64, why: &str) -> String {
+    format!(
+        "channels: waiting for an answer to #{seq} failed: {why}; don't send it again, replies will still arrive when you listen"
+    )
 }
 
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
@@ -1017,25 +1043,20 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     .map_err(|e| fail(e.text()))?;
     (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
-    let (seq, into_doc, no_line) = match doc {
+    let (seq, line) = match doc {
         Some(place) => {
             let sent = s
                 .send_to_doc(&shared.store, &body, &place, opts)
                 .await
                 .map_err(|e| fail(e.text()))?;
-            let no_line = sent.no_line.as_deref().map(no_line_words);
-            let into_doc = no_line.as_ref().map_or_else(
-                || ", into its shared doc".to_owned(),
-                |words| format!(", {words}"),
-            );
-            (sent.seq, into_doc, no_line)
+            (sent.seq, Some(sent.line))
         }
         None => {
             let seq = s
                 .post_msg(&shared.store, &body, opts)
                 .await
                 .map_err(|e| fail(e.text()))?;
-            (seq, String::new(), None)
+            (seq, None)
         }
     };
     if let Some(id) = answers {
@@ -1043,26 +1064,33 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let Some((wait_text, secs)) = wait else {
         let said = if asking { "asked" } else { "sent" };
+        let into_doc = match &line {
+            None | Some(LineEnd::Deleted) => String::new(),
+            Some(LineEnd::Written) => ", into its shared doc".to_owned(),
+            Some(end @ LineEnd::Unconfirmed(_)) => end
+                .notice()
+                .map_or(String::new(), |words| format!(", {words}")),
+        };
         let lines: Vec<String> = std::iter::once(format!("{said} #{seq}{went}{into_doc}"))
             .chain(notes)
             .collect();
-        return done_beside(lines.join("\n"), json!({ "seq": seq }), read_by);
+        let beside = beside_answers(seq, read_by, line.as_ref().filter(|_| c.json));
+        return done_beside(lines.join("\n"), json!({ "seq": seq }), &beside);
     };
-    let beside: Vec<String> = read_by
-        .map(str::to_owned)
-        .into_iter()
-        .chain(no_line.map(|words| format!("channels: sent #{seq}, {words}")))
-        .collect();
     // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
-    let replies = s
+    let heard = s
         .await_replies(
             &shared.store,
             seq,
             head,
             std::time::Duration::from_secs(secs as u64),
         )
-        .await
-        .map_err(|e| fail(e.text()))?;
+        .await;
+    let replies = match heard {
+        Ok(replies) => replies,
+        Err(e) => return Ok(sent_but_unheard(seq, read_by, line.as_ref(), &e.text())),
+    };
+    let beside = beside_answers(seq, read_by, line.as_ref());
     if replies.is_empty() {
         return Ok(json!({
             "text": "",
@@ -1080,8 +1108,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
         .collect();
     let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
-    let beside = (!beside.is_empty()).then(|| beside.join("\n"));
-    done_beside(lines.join("\n"), data, beside.as_deref())
+    done_beside(lines.join("\n"), data, &beside)
 }
 
 /// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
@@ -1469,17 +1496,28 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let mut from = head;
         let mut heard: Vec<kiwi_core::wire::Message> = Vec::new();
         let mut outcome = "";
+        let unheard = |why: &str| {
+            let said: Vec<String> = stderr_notes
+                .iter()
+                .cloned()
+                .chain([wait_failed(seq, why)])
+                .collect();
+            json!({ "text": text, "data": data, "stderr": said.join("\n"), "exit": 1 })
+        };
         while now_ms() < deadline {
             let left = ((deadline - now_ms()) as u64).div_ceil(1000).max(1);
-            let replies = s
+            let heard_now = s
                 .await_replies(
                     &shared.store,
                     seq,
                     from,
                     std::time::Duration::from_secs(left),
                 )
-                .await
-                .map_err(|e| fail(e.text()))?;
+                .await;
+            let replies = match heard_now {
+                Ok(replies) => replies,
+                Err(e) => return Ok(unheard(&e.text())),
+            };
             if replies.is_empty() {
                 let rest = deadline - now_ms();
                 if rest > 0 {
@@ -1488,10 +1526,10 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 break;
             }
             from = replies.iter().map(|r| r.seq).fold(from, i64::max);
-            let view = s
-                .state(&shared.store, now_ms())
-                .await
-                .map_err(|e| fail(e.text()))?;
+            let view = match s.state(&shared.store, now_ms()).await {
+                Ok(view) => view,
+                Err(e) => return Ok(unheard(&e.text())),
+            };
             let finished = replies.iter().find(|r| {
                 view.state
                     .members
@@ -1758,8 +1796,8 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .said_posted(&alias, &agent, placed.seq, &id, &body);
     }
     let mut text = format!("sent #{}", placed.seq);
-    if let Some(why) = &placed.no_line {
-        text.push_str(&format!(", {}", no_line_words(why)));
+    if let Some(words) = placed.line.as_ref().and_then(LineEnd::notice) {
+        text.push_str(&format!(", {words}"));
     }
     if let Some((answer, by)) = &placed.under {
         text.push_str(&format!(
@@ -1772,7 +1810,12 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             text.push_str(&format!("\n{n}"));
         }
     }
-    done_beside(text, json!({ "seq": placed.seq }), placed.read_by)
+    let beside = beside_answers(
+        placed.seq,
+        placed.read_by,
+        placed.line.as_ref().filter(|_| c.json),
+    );
+    done_beside(text, json!({ "seq": placed.seq }), &beside)
 }
 
 fn to_sql(c: &Cell) -> rusqlite::types::Value {
@@ -2345,6 +2388,42 @@ async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
 mod tests {
     use super::*;
     use kiwi_core::wire::Message;
+
+    #[test]
+    fn a_line_the_doc_did_not_confirm_is_told_beside_the_answers() {
+        let lost = LineEnd::Unconfirmed("the channel's socket closed".into());
+        let told = "channels: sent #7, but the shared doc didn't confirm its line: the channel's socket closed";
+        assert_eq!(beside_answers(7, None, Some(&lost)), [told]);
+        assert_eq!(
+            beside_answers(7, Some("read by both"), Some(&lost)),
+            ["read by both", told]
+        );
+        for quiet in [None, Some(LineEnd::Written), Some(LineEnd::Deleted)] {
+            assert!(beside_answers(7, None, quiet.as_ref()).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_wait_that_failed_says_first_that_the_message_went_out() {
+        let lost = LineEnd::Unconfirmed("it took over 15 s".into());
+        for (line, first) in [
+            (None, "channels: sent #7"),
+            (Some(LineEnd::Written), "channels: sent #7"),
+            (
+                Some(lost),
+                "channels: sent #7, but the shared doc didn't confirm its line: it took over 15 s",
+            ),
+        ] {
+            let out = sent_but_unheard(7, Some("read by both"), line.as_ref(), "no relay");
+            let said: Vec<&str> = out["stderr"].as_str().unwrap().lines().collect();
+            assert_eq!(said[..2], [first, "read by both"]);
+            assert!(said[2].contains("failed: no relay; don't send it again"));
+            assert_eq!(
+                (&out["data"], &out["exit"]),
+                (&json!({"seq": 7}), &json!(1))
+            );
+        }
+    }
 
     #[test]
     fn what_was_decided_before_shows_no_text_of_a_deleted_message() {
