@@ -4,7 +4,7 @@
 
 use crate::Shared;
 use crate::agent::{Ctl, is_over};
-use crate::session::people::{Forgot, PRIVATE_LEFT, SeatKey, forget_gone, gone_here};
+use crate::session::people::{Forgot, PRIVATE_LEFT, SeatKey, forget_gone, gone_here, same_seat};
 use crate::session::relay_api::noting_gone;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -896,9 +896,12 @@ pub(crate) async fn gone_text(
             };
             let forgot = forget_gone(&shared.home, &shared.store, &alias, &name, &gone, closed);
             let left = match &forgot {
-                Ok(Forgot::OwnerStays | Forgot::UnreadStays) => false,
-                Ok(Forgot::Agent(_) | Forgot::Channel(_) | Forgot::OthersStay(_)) => true,
-                Err(_) => gone_here(&shared.home, &name, &gone),
+                Ok(Forgot::OwnerStays) => false,
+                Ok(_) => true,
+                Err(_) => {
+                    gone_here(&shared.home, &name, &gone)
+                        || same_seat(&shared.home, &alias, &name, &gone)
+                }
             };
             if left {
                 crate::cmds::run::left_for_good(shared, &alias, &name);

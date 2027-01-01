@@ -1383,31 +1383,116 @@ fn a_leave_that_cant_forget_everything_here_still_ends_the_agents_runner() {
         assert!(d.shared.agent("away", "bob").is_some());
 
         let again = leaves(h, "away", "ann", false).await;
-        assert_eq!(again["data"]["member"], "ann", "{again}");
-        assert!(!has_key(h, "away", "ann"));
+        let refused = "ann left this channel on this computer; join again to use it";
+        assert_eq!(again["error"], refused, "{again}");
         d.shared.stop();
+    });
+}
+
+const REMOVED: Reply = |_| {
+    Some(
+        "HTTP/1.1 403 Forbidden\r\ncontent-length: 40\r\nconnection: close\r\n\r\n{\"error\":\"not a member of this channel\"}",
+    )
+};
+
+const CLOSED: Reply = |_| {
+    Some(
+        "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\nconnection: close\r\n\r\n{\"error\":\"no such channel\"}",
+    )
+};
+
+#[cfg(unix)]
+#[test]
+fn whichever_way_an_agent_is_out_its_runner_ends_although_its_key_cant_be_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    on_the_daemons_stack(async || {
+        const LEFT: Reply = |_| Some(OK);
+        let key = "its key can't be deleted";
+        let config = "config.json can't be written";
+        let other = "another key can't be read";
+        for (way, replies, whys) in [
+            ("here", None, &[key][..]),
+            ("left", Some(LEFT), &[key, config][..]),
+            ("removed", Some(REMOVED), &[key, config, other][..]),
+            ("closed", Some(CLOSED), &[key, config, other][..]),
+        ] {
+            for why in whys {
+                let home = tempfile::tempdir().unwrap();
+                let h = home.path();
+                let relay = match replies {
+                    Some(replies) => Some(relay_that(replies).await),
+                    None => None,
+                };
+                let at = match &relay {
+                    Some(relay) => relay.url(),
+                    None => "http://127.0.0.1:9".into(),
+                };
+                let d = in_channels(h, &[("away", &at, &["ann"])]).await;
+                keeps_a_runner(h, &d, "ann");
+                d.shared.host(&a_runner(h, "ann"));
+                let keys = h.join("identities/room-away");
+                let closes = match *why {
+                    w if w == key => Some(keys.as_path()),
+                    w if w == config => Some(h),
+                    _ => None,
+                };
+                let may = |mode| {
+                    let to = std::fs::Permissions::from_mode(mode);
+                    if let Some(dir) = closes {
+                        std::fs::set_permissions(dir, to).unwrap();
+                    }
+                };
+                if *why == other {
+                    std::fs::write(keys.join("odd.json"), "torn").unwrap();
+                }
+                may(0o500);
+                let said = leaves(h, "away", "ann", replies.is_none()).await;
+                may(0o700);
+                let case = format!("{way}, {why}: {said}");
+                assert_eq!(said["ok"], false, "{case}");
+                assert!(has_key(h, "away", "ann"), "{case}");
+                let nobody = (Vec::<String>::new(), Vec::<String>::new());
+                assert_eq!(runners_kept(h, &d), nobody, "{case}");
+                let runs = |d: &Daemon| {
+                    let ann = d.shared.agent("away", "ann");
+                    ann.is_some_and(|h| h.spec.headless)
+                };
+                assert!(!runs(&d), "{case}");
+                if *why == key {
+                    let said = said["error"].as_str().unwrap_or_default();
+                    assert!(said.contains("couldn't delete"), "{case}");
+                    assert!(said.contains("ann.json"), "{case}");
+                    let cfg = crate::hooks::config::load(h).unwrap();
+                    assert!(crate::hooks::config::channel(&cfg, "away").is_none());
+                    let pk = crate::keys::saved_pk(h, "room-away", "ann").unwrap();
+                    assert!(session::people::has_left(&cfg, "room-away", &pk), "{case}");
+                }
+                d.shared.stop();
+
+                let d = Daemon::start(h, Plugins::default()).await.unwrap();
+                assert!(!runs(&d), "{case}");
+                if *why == config {
+                    let again = leaves(h, "away", "ann", false).await;
+                    assert!(!has_key(h, "away", "ann"), "{case}, {again}");
+                }
+                if *why != other {
+                    assert!(d.shared.agent("away", "ann").is_none(), "{case}");
+                }
+                d.shared.stop();
+            }
+        }
     });
 }
 
 #[test]
 fn whichever_way_an_agent_is_out_its_runner_ends_although_something_here_cant_be_deleted() {
     on_the_daemons_stack(async || {
-        let removed: Reply = |_| {
-            Some(
-                "HTTP/1.1 403 Forbidden\r\ncontent-length: 40\r\nconnection: close\r\n\r\n{\"error\":\"not a member of this channel\"}",
-            )
-        };
-        let closed: Reply = |_| {
-            Some(
-                "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\nconnection: close\r\n\r\n{\"error\":\"no such channel\"}",
-            )
-        };
         let left: Reply = |_| Some(OK);
         let ways: [(&str, Option<Reply>); 4] = [
             ("here", None),
             ("left", Some(left)),
-            ("removed", Some(removed)),
-            ("closed", Some(closed)),
+            ("removed", Some(REMOVED)),
+            ("closed", Some(CLOSED)),
         ];
         for (way, replies) in ways {
             for key_stays in [false, true] {
@@ -1461,9 +1546,8 @@ fn a_leave_here_that_forgets_nothing_leaves_the_agent_running() {
         let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann"])]).await;
         keeps_a_runner(h, &d, "ann");
         d.shared.host(&a_runner(h, "ann"));
-        let keys = h.join("identities/room-away");
         let may = |mode| {
-            std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(mode)).unwrap();
+            std::fs::set_permissions(h, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         may(0o500);
         let said = leaves(h, "away", "ann", true).await;

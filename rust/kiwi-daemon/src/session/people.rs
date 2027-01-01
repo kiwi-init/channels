@@ -3,7 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::key_files::{drop_key, is_there, key_stays, key_still, keys_fit, keys_staying};
+use super::key_files::{is_there, key_stays, key_still, keys_fit, keys_staying, leave_key};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -211,6 +211,14 @@ pub fn left_in(
 pub fn gone_here(home: &Path, name: &str, seat: &SeatKey) -> bool {
     !is_there(&super::join::identity_path(home, &seat.room, name))
         || config::load(home).is_ok_and(|cfg| has_left(&cfg, &seat.room, &seat.pk))
+}
+
+/// Whether `name` in the channel called `alias` here is still the one with the key of `seat`.
+pub fn same_seat(home: &Path, alias: &str, name: &str, seat: &SeatKey) -> bool {
+    let here = config::load(home).is_ok_and(|cfg| {
+        config::channel(&cfg, alias).and_then(|c| config::s(c, "roomId")) == Some(&seat.room)
+    });
+    here && crate::keys::saved_pk(home, &seat.room, name).as_ref() == Some(&seat.pk)
 }
 
 /// The names of the members of `room` here: whoever has a key file and didn't leave.
@@ -437,8 +445,10 @@ fn drop_channel(
         .map(str::to_string);
     config::last_look()?;
     if let Some(room) = room {
-        super::key_files::drop_room_keys(home, cfg, &room)?;
-        keep_left(cfg, &room, Vec::new());
+        let stuck = super::key_files::drop_room_keys(home, cfg, &room)?;
+        let left = stuck.iter().map(|k| k.pk.as_str().into()).collect();
+        keep_left(cfg, &room, left);
+        files.failed.extend(stuck.into_iter().map(|k| k.why));
     }
     drop_entry(home, store, cfg, alias, files)
 }
@@ -503,9 +513,10 @@ fn drop_member(
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
     config::last_look()?;
-    let stays = key_stays(home, cfg, name, seat)?.is_some();
-    if !stays {
-        drop_key(home, cfg, name, seat)?;
+    let mut stays = key_stays(home, cfg, name, seat)?.is_some();
+    if !stays && let Some(stuck) = leave_key(home, cfg, name, seat)? {
+        files.failed.push(stuck.why);
+        stays = true;
     }
     note_left(cfg, room, &seat.pk, stays);
     let cursor = cursor_dir(home, alias).join(safe(name));

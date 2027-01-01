@@ -353,7 +353,47 @@ pub fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), Strin
     change(home, room, &id.name, was, Some(id), None).map(|_| ())
 }
 
-pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<(), String> {
+/// A key file whose member left and that couldn't be deleted.
+#[derive(Debug)]
+pub struct Stuck {
+    pub pk: String,
+    pub why: String,
+}
+
+/// Deletes the key file of a member who leaves, or says why it stays.
+pub fn leave_key(
+    home: &Path,
+    cfg: &Config,
+    name: &str,
+    seat: &SeatKey,
+) -> Result<Option<Stuck>, String> {
+    let path = identity_path(home, &seat.room, name);
+    match holds(&path, name, &seat.pk, &owners_of(cfg, &seat.room)?)? {
+        Some(held) => take_out(home, cfg, &seat.room, &held),
+        None => Ok(None),
+    }
+}
+
+fn take_out(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<Option<Stuck>, String> {
+    let copied = keep_copies(home, cfg, room, held);
+    last_look()?;
+    let gone = copied
+        .map_err(|e| e.trim_end_matches(&format!(", so {SO}")).to_owned())
+        .and_then(|()| std::fs::remove_file(&held.path).map_err(|e| e.to_string()));
+    Ok(match gone {
+        Ok(()) => {
+            changed(held.path.display());
+            None
+        }
+        Err(e) => Some(Stuck {
+            pk: held.pk.clone().unwrap_or_default(),
+            why: format!("{} ({e})", held.path.display()),
+        }),
+    })
+}
+
+/// Deletes the key files of `room`, and returns those that couldn't be deleted.
+pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<Vec<Stuck>, String> {
     let (held, unread) = held_in(home, room);
     if let Some(path) = unread.first() {
         return Err(may_be_a_key(path));
@@ -368,16 +408,12 @@ pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<(), Strin
         let pk = k.pk.as_deref().ok_or_else(|| may_be_a_key(&k.path))?;
         checked.extend(holds(&k.path, &k.name, pk, &owners)?);
     }
+    let mut stuck = Vec::new();
     for k in &checked {
-        keep_copies(home, cfg, room, k)?;
-    }
-    for k in &checked {
-        last_look()?;
-        remove(&k.path)?;
-        changed(k.path.display());
+        stuck.extend(take_out(home, cfg, room, k)?);
     }
     let _ = std::fs::remove_dir(identity_dir(home, room));
-    Ok(())
+    Ok(stuck)
 }
 
 #[cfg(test)]
