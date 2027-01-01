@@ -554,12 +554,6 @@ pub fn reveal_nonce(
     })
 }
 
-/// Keep what a join got in config.json: the channel's keys merged with the ones held
-/// (`keepHeld`), or a new channel entry under `alias`.
-pub fn keep(home: &Path, alias: &str, relay: &str, room: &str, j: &Joined) -> Result<(), String> {
-    config::update(home, |c| keep_in(c, alias, relay, room, j))
-}
-
 pub fn keep_keys(
     home: &Path,
     room: &str,
@@ -587,7 +581,10 @@ pub fn keep_keys(
     })
 }
 
+/// Keep what a join got in config.json: the channel's keys merged with the ones held
+/// (`keepHeld`), or a new channel entry under `alias`.
 pub fn keep_in(c: &mut config::Config, alias: &str, relay: &str, room: &str, j: &Joined) {
+    super::people::note_left(c, room, &j.id.pk, false);
     let channels = c
         .entry("channels")
         .or_insert_with(|| Value::Object(Map::new()));
@@ -795,6 +792,61 @@ pub(crate) mod tests {
         an_invite_lets_a_seat_in(true).await;
     }
 
+    #[tokio::test]
+    async fn a_key_that_left_counts_again_after_a_new_invite_is_redeemed() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let fork = Identity::generate("fork-1");
+        save_identity(h, ROOM, &fork).unwrap();
+        let owner = Identity::generate("owner");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let now = crate::store::now_ms();
+        let lead = Identity::generate("lead");
+        let token =
+            crate::invite::mint_invite(&lead, ROOM, Some("fork-1"), Some("Fork"), None, now)
+                .unwrap();
+        let nonce = peek_invite(&token).unwrap().nonce;
+        let (url, _) = relay(owner.clone(), key.clone(), nonce).await;
+        let main = json!({"relay": url, "roomId": ROOM, "ownerPk": owner.pk, "epoch": 0, "keys": {"0": key}, "as": "lead"});
+        let cfg = json!({"channels": {"main": main}, "left": {ROOM: [fork.pk]}});
+        std::fs::write(h.join("config.json"), cfg.to_string()).unwrap();
+        let d = crate::Daemon::start(h, crate::Plugins::default())
+            .await
+            .unwrap();
+        crate::builtin::redeem(&d.shared, "main", "fork-1", None, &token, None, None, None)
+            .await
+            .unwrap();
+        let cfg = config::load(h).unwrap();
+        assert!(!super::super::people::has_left(&cfg, ROOM, &fork.pk));
+        d.shared.stop();
+    }
+
+    #[test]
+    fn whoever_is_kept_in_a_channel_has_not_left_it() {
+        for channels in [json!({}), json!("torn")] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let left = json!({"r1": ["fox-pk", "ash-pk"], "r2": ["fox-pk"]});
+            let cfg = json!({"channels": channels, "left": left});
+            std::fs::write(h.join("config.json"), cfg.to_string()).unwrap();
+            let fox = Joined {
+                id: Identity {
+                    pk: "fox-pk".into(),
+                    ..Identity::generate("fox")
+                },
+                owner_pk: "boss-pk".into(),
+                owner_xpk: "boss-xpk".into(),
+                epoch: 0,
+                keys: Map::new(),
+                signed_keys: false,
+                resumed: false,
+            };
+            config::update(h, |c| keep_in(c, "main", "https://x", "r1", &fox)).unwrap();
+            let cfg = config::load(h).unwrap();
+            assert_eq!(cfg["left"], json!({"r1": ["ash-pk"], "r2": ["fox-pk"]}));
+        }
+    }
+
     async fn an_invite_lets_a_seat_in(kept_before: bool) {
         let home = tempfile::tempdir().unwrap();
         if kept_before {
@@ -853,7 +905,7 @@ pub(crate) mod tests {
         .identity(ROOM, "fork-1")
         .unwrap();
         assert_eq!(saved.pk, j.id.pk);
-        keep(home.path(), "main", &url, ROOM, &j).unwrap();
+        config::update(home.path(), |c| keep_in(c, "main", &url, ROOM, &j)).unwrap();
         let cfg = config::load(home.path()).unwrap();
         let ch = config::channel(&cfg, "main").unwrap();
         assert_eq!(ch["as"], "lead");

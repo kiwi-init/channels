@@ -9,8 +9,8 @@ use crate::session::card::Refreshed;
 use crate::session::http::{Url, connects};
 use crate::session::key_files::key_after;
 use crate::session::people::{
-    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
-    owner_cant_leave, set_aside,
+    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, gone_here, identity_dir, keys_in,
+    members_in, owner_cant_leave, set_aside,
 };
 use crate::session::relay_api::noting_gone;
 use crate::session::send::{Post, SendError};
@@ -345,14 +345,11 @@ fn forget_here(
     let room = seat.room.as_str();
     let deleted = forget_member(&shared.home, &shared.store, alias, me, seat);
     if let Err(e) = &deleted
-        && keys_in(&shared.home, room).names.iter().any(|n| n == me)
+        && !gone_here(&shared.home, me, seat)
     {
         return Err(fail(e.clone()));
     }
-    if let Some(h) = shared.agent(alias, me).filter(|h| h.spec.harness == "none") {
-        shared.close_seat(alias, me);
-        h.tell(crate::agent::Ctl::Stop);
-    }
+    super::run::left_for_good(shared, alias, me);
     let mut kept = deleted.map_err(fail)?;
     let stays = |e: rusqlite::Error| {
         fail(format!(
@@ -362,8 +359,7 @@ fn forget_here(
     shared.store.forget_reads(alias, me).map_err(stays)?;
     let cfg = config::load(&shared.home).map_err(fail)?;
     let whole = config::channel(&cfg, alias).is_none();
-    let left = keys_in(&shared.home, room);
-    let mut others = left.names;
+    let mut others = members_in(&cfg, &shared.home, room);
     others.retain(|n| !whole && n != me);
     if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
@@ -372,10 +368,38 @@ fn forget_here(
     Ok(Forgotten {
         whole,
         others,
-        unread: left.unread.into_iter().next(),
+        unread: keys_in(&shared.home, room).unread.into_iter().next(),
         after: key_after(&shared.home, me, seat),
         kept,
     })
+}
+
+/// An agent on its way out of its channel. Unless it left, it stays when this is dropped.
+pub(crate) struct Leaver<'a> {
+    shared: &'a Shared,
+    alias: &'a str,
+    name: &'a str,
+    left: bool,
+}
+
+impl<'a> Leaver<'a> {
+    pub(crate) fn new(shared: &'a Shared, alias: &'a str, name: &'a str) -> Self {
+        shared.plugins.harness.leaves(alias, name);
+        Self {
+            shared,
+            alias,
+            name,
+            left: false,
+        }
+    }
+}
+
+impl Drop for Leaver<'_> {
+    fn drop(&mut self) {
+        if !self.left && self.shared.agent(self.alias, self.name).is_some() {
+            self.shared.plugins.harness.stays(self.alias, self.name);
+        }
+    }
 }
 
 async fn gone_for_good(
@@ -503,20 +527,14 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             _ => Err(fail(owner_cant_leave(&flags))),
         };
     }
-    if here
-        && shared
-            .agent(&alias, &me)
-            .is_some_and(|h| h.spec.harness != "none")
-    {
-        return Err(fail(format!(
-            "the daemon runs {me}, so nothing was forgotten: end it first with `kiwi agent end {me} {}`",
-            channel_option(&alias)
-        )));
-    }
     let key = seat_key(&s);
     let keys = keys_in(&shared.home, &key.room);
     if !keys.names.contains(&me) {
         return Err(fail(format!("{me} isn't in {alias} on this computer")));
+    }
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    if let Some(left) = session::people::left_here(&cfg, &shared.home, &key.room, &me) {
+        return Err(fail(left));
     }
     let relay = Url::parse(&s.access.relay).ok_or_else(|| {
         fail(format!(
@@ -535,6 +553,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             away = stays_away(&relay, why, f) => away?,
             () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
         }
+        let _leaver = Leaver::new(shared, &alias, &me);
         let gone = forget_here(shared, &alias, &me, &key)?;
         return done(
             format!(
@@ -549,12 +568,16 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             }),
         );
     }
-    let left = s.leave(&shared.store).await.map_err(|e| fail(e.text()))?;
-    let (back, failed) = match left {
-        Leaving::Left { back, failed } => (back, failed),
-        Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
+    let mut leaver = Leaver::new(shared, &alias, &me);
+    let left = match s.leave(&shared.store).await {
+        Ok(Leaving::Left { back, failed }) => Ok((back, failed)),
+        Ok(Leaving::NotReached(u)) => Err(answers_badly(&u.origin, &u.why)),
+        Err(e) => Err(fail(e.text())),
     };
+    let (back, failed) = left?;
+    leaver.left = true;
     let gone = forget_here(shared, &alias, &me, &key)
+        .inspect_err(|_| super::run::left_for_good(shared, &alias, &me))
         .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();
     if !back.is_empty() {

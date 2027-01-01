@@ -407,6 +407,7 @@ impl Shared {
         if old_harness.is_some_and(|o| o != spec.harness) {
             self.plugins.harness.park(&row.channel, &row.agent);
         }
+        self.plugins.harness.stays(&row.channel, &row.agent);
         let h = agent::start(
             spec,
             &self.hub,
@@ -635,7 +636,10 @@ impl Shared {
                 };
                 // server.ts keys a seat by room and key: two aliases of one room host it once,
                 // under the first alias (the hub has one link per room and agent).
-                if pk == owner || !seen.insert((room.to_string(), pk.to_string())) {
+                if pk == owner
+                    || session::people::has_left(&settings.cfg, room, pk)
+                    || !seen.insert((room.to_string(), pk.to_string()))
+                {
                     continue;
                 }
                 let elsewhere = |agents: &BTreeMap<(String, String), AgentHandle>| {
@@ -705,12 +709,10 @@ impl Shared {
     }
 
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
-        self.agents
-            .lock()
-            .unwrap()
-            .values()
-            .map(|a| a.spec.dir.clone())
-            .collect()
+        let mut dirs = self.plugins.harness.last_turns();
+        let agents = self.agents.lock().unwrap();
+        dirs.extend(agents.values().map(|a| a.spec.dir.clone()));
+        dirs
     }
 }
 
@@ -843,6 +845,16 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        for room in session::people::rooms_with_left(home) {
+            store.forgets(home, &room);
+        }
+        match store.drop_left_members(home) {
+            Ok(0) => {}
+            Ok(n) => log(format!(
+                "deleted the saved members of {n} channels left before"
+            )),
+            Err(e) => log(format!("the saved members of channels left before: {e}")),
+        }
         store.keep_cleaning(home, std::time::Duration::ZERO);
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
@@ -896,7 +908,15 @@ impl Daemon {
         });
         shared.store.said_lost().map_err(io)?;
         let _ = runners.shared.set(Arc::downgrade(&shared));
+        let cfg = hooks::config::load(home).unwrap_or_default();
         for row in shared.store.agents().map_err(io)? {
+            if let Some(left) =
+                session::people::left_in(&cfg, home, &row.channel, row.room.as_deref(), &row.agent)
+            {
+                log(format!("{}: {left}", row.channel));
+                let _ = shared.store.drop_agent(&row.channel, &row.agent);
+                continue;
+            }
             if Path::new(&row.dir).is_dir() {
                 let h = shared.host(&row);
                 if h.spec.headless && row.session.is_none() && row.brief.is_some() {

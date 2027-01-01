@@ -1,6 +1,8 @@
 use crate::devices::{listed_computer, read_device_list};
+use crate::hooks::config;
 use crate::keys::{ProtoKeys, safe};
 use crate::pairing::{key_ok, paused_or_removed, read_only};
+use crate::session::people::has_left;
 use kiwi_proto::Identity;
 use kiwi_proto::identity::verify_text;
 use serde_json::{Map, Value, json};
@@ -65,7 +67,7 @@ fn proof(home: &Path, ask: &Ask, now: i64) -> Result<Option<Value>, String> {
     let Some((me, links)) = listed_here(&m, now) else {
         return Ok(None);
     };
-    let here = keys_here(home, &ask.room);
+    let here = keys_here(home, &ask.room)?;
     let agents: Vec<Value> = ask
         .agents
         .iter()
@@ -96,20 +98,23 @@ fn listed_here(m: &Map<String, Value>, now: i64) -> Option<(Identity, &Vec<Value
     (!paused_or_removed(device, &me.pk)).then_some((me, links))
 }
 
-fn keys_here(home: &Path, room: &str) -> HashSet<String> {
+/// The keys of `room` here that can sign and whose agent didn't leave.
+fn keys_here(home: &Path, room: &str) -> Result<HashSet<String>, String> {
+    let cfg = config::load(home)?;
     let keys = ProtoKeys {
         home: home.to_owned(),
     };
     let dir = home.join("identities");
-    [dir.join(safe(room)), dir]
+    Ok([dir.join(safe(room)), dir]
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
         .filter_map(|f| name_in(&f.path()))
         .filter_map(|name| keys.identity(room, &name))
         .filter(can_sign)
+        .filter(|id| !has_left(&cfg, room, &id.pk))
         .map(|id| id.pk)
-        .collect()
+        .collect())
 }
 
 fn name_in(file: &Path) -> Option<String> {

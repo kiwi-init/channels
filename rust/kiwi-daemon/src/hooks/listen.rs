@@ -269,7 +269,7 @@ pub fn plan(
                 .and_then(|c| c.get("roomId"))
                 .and_then(Value::as_str);
             if let Some(room) = room
-                && !crate::session::people::identities_in(home, room).contains(&ag)
+                && !crate::session::people::members_in(cfg, home, room).contains(&ag)
             {
                 return None;
             }

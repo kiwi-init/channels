@@ -286,10 +286,13 @@ fn resolve_as(ctx: &Ctx, who: &Here, a: &Ask) -> Result<(String, String), String
     if seats::seat_held_away(&cfg, &alias, &name, ctx) {
         return Err(held_text(&alias, &name));
     }
-    if let Some(room) = room_of(&cfg, &alias)
-        && !crate::session::people::identities_in(home, room).contains(&name)
-    {
-        return Err(format!("{name} has no key in \"{alias}\" on this machine"));
+    if let Some(room) = room_of(&cfg, &alias) {
+        if !crate::session::people::identities_in(home, room).contains(&name) {
+            return Err(format!("{name} has no key in \"{alias}\" on this machine"));
+        }
+        if let Some(left) = crate::session::people::left_here(&cfg, home, room, &name) {
+            return Err(left);
+        }
     }
     Ok((alias, name))
 }
@@ -534,7 +537,7 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
             };
             let mine: Vec<String> = room
                 .as_deref()
-                .map(|r| crate::session::people::identities_in(ctx.home, r))
+                .map(|r| crate::session::people::members_in(cfg, ctx.home, r))
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|n| !skip(n))

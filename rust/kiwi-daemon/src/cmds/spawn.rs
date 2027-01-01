@@ -2941,6 +2941,27 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[test]
+    fn a_member_that_left_and_is_spawned_again_with_its_old_key_has_not_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let fox = kiwi_proto::Identity::generate("fox");
+        let cfg = json!({"channels": {}, "left": {"r1": [fox.pk]}});
+        std::fs::write(home.join("config.json"), cfg.to_string()).unwrap();
+        let joined = j::Joined {
+            id: fox.clone(),
+            owner_pk: "pk".into(),
+            owner_xpk: "xpk".into(),
+            epoch: 1,
+            keys: Map::new(),
+            signed_keys: false,
+            resumed: false,
+        };
+        keep_spawned(home, &fox_task(home, "r1"), &joined, None).unwrap();
+        let cfg = config::load(home).unwrap();
+        assert!(!crate::session::people::has_left(&cfg, "r1", &fox.pk));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_join_and_a_spawned_join_of_two_rooms_with_one_title_keep_two_channels() {

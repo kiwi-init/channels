@@ -8,6 +8,7 @@ import {
   cachePath,
   changeCache,
   clearOutgrown,
+  fileRecordMemory,
   forgetCache,
   loadCache,
   readBase,
@@ -34,7 +35,7 @@ beforeEach(() => {
   was = process.env.KIWI_HOME;
   process.env.KIWI_HOME = home;
   mkdirSync(identityDir(ROOM), { recursive: true });
-  writeFileSync(join(identityDir(ROOM), "wren.json"), "{}");
+  writeFileSync(join(identityDir(ROOM), "wren.json"), JSON.stringify({ name: "wren" }));
 });
 
 afterEach(() => {
@@ -246,4 +247,16 @@ test("a torn base still counts as none, so the history can be written again", ()
   expect(change({ kind: "replay", head: 6, messages: rows(1, 6) })).toBe(true);
   expect(loadCache(ROOM)).toMatchObject({ base: null, aside: false });
   expect(seqs()).toEqual([1, 2, 3, 4, 5, 6]);
+});
+
+test("an answer that comes after a leave is not kept beside a key file that can't be read", () => {
+  const record = { name: "wren", pk: "pk" } as unknown as Parameters<typeof fileRecordMemory.set>[2];
+  const kept = () => {
+    fileRecordMemory.set(ROOM, "pk", record);
+    return fileRecordMemory.get(ROOM, "pk") !== null;
+  };
+  writeFileSync(join(identityDir(ROOM), "wren.json"), "{");
+  expect(kept()).toBe(false);
+  writeFileSync(join(identityDir(ROOM), "finch.json"), JSON.stringify({ name: "finch" }));
+  expect(kept()).toBe(true);
 });

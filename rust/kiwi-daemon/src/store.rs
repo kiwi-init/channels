@@ -6,7 +6,7 @@ use kiwi_proto::Identity;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -130,6 +130,7 @@ pub struct Store {
     pub path: PathBuf,
     pub(crate) reads: Arc<crate::session::shown::Reads>,
     forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
+    leavers: Arc<Mutex<HashSet<(String, String)>>>,
     thrown_away: Arc<Mutex<HashMap<String, u64>>>,
     writer: Writer,
 }
@@ -138,6 +139,7 @@ pub struct Store {
 enum Writer {
     Anyone,
     Agent {
+        room: String,
         name: String,
         pk: String,
         history: u64,
@@ -207,6 +209,7 @@ impl Store {
             path: path.to_owned(),
             reads: Arc::default(),
             forgotten: Arc::default(),
+            leavers: Arc::default(),
             thrown_away: Arc::default(),
             writer: Writer::Anyone,
         })
@@ -223,6 +226,7 @@ impl Store {
             path: PathBuf::from(":memory:"),
             reads: Arc::default(),
             forgotten: Arc::default(),
+            leavers: Arc::default(),
             thrown_away: Arc::default(),
             writer: Writer::Anyone,
         })
@@ -234,9 +238,14 @@ impl Store {
     }
 
     pub(crate) fn forgets(&self, home: &Path, room: &str) {
-        let keys = crate::session::people::identity_dir(home, room);
         let mut forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
-        forgotten.insert(room.to_owned(), keys);
+        forgotten.insert(room.to_owned(), home.to_owned());
+    }
+
+    /// The member with the key `pk` is about to leave `room` on this computer.
+    pub(crate) fn leaves(&self, room: &str, pk: &str) {
+        let mut leavers = self.leavers.lock().unwrap_or_else(|p| p.into_inner());
+        leavers.insert((room.to_owned(), pk.to_owned()));
     }
 
     pub(crate) fn history(&self, room: &str) -> u64 {
@@ -249,9 +258,16 @@ impl Store {
         *gone.entry(room.to_owned()).or_default() += 1;
     }
 
-    pub(crate) fn written_by(&self, id: &Identity, history: u64, keys: Option<&Path>) -> Store {
+    pub(crate) fn written_by(
+        &self,
+        room: &str,
+        id: &Identity,
+        history: u64,
+        keys: Option<&Path>,
+    ) -> Store {
         Store {
             writer: Writer::Agent {
+                room: room.to_owned(),
                 name: id.name.clone(),
                 pk: id.pk.clone(),
                 history,
@@ -262,26 +278,41 @@ impl Store {
     }
 
     pub(crate) fn has_left(&self, room: &str) -> bool {
-        if let Writer::Agent {
-            name,
-            pk,
-            history,
-            keys,
-        } = &self.writer
-        {
-            let key_gone = keys
-                .as_ref()
-                .is_some_and(|home| crate::keys::saved_pk(home, room, name).as_ref() != Some(pk));
-            if key_gone || *history != self.history(room) {
+        let old =
+            matches!(&self.writer, Writer::Agent { history, .. } if *history != self.history(room));
+        old || self.writer_left(room)
+    }
+
+    /// Whether the agent that writes left its channel and isn't back: where it reads is then
+    /// not kept. A key that is only away for a moment is no leave: unsaved, the agent would
+    /// get the same messages twice.
+    pub(crate) fn reader_left(&self) -> bool {
+        let Writer::Agent { room, pk, .. } = &self.writer else {
+            return false;
+        };
+        let leavers = self.leavers.lock().unwrap_or_else(|p| p.into_inner());
+        let left = leavers.contains(&(room.clone(), pk.clone()));
+        drop(leavers);
+        left && self.writer_left(room)
+    }
+
+    fn writer_left(&self, room: &str) -> bool {
+        if let Writer::Agent { name, pk, keys, .. } = &self.writer {
+            let key_gone = keys.as_ref().is_some_and(|home| {
+                crate::keys::saved_pk(home, room, name).as_ref() != Some(pk)
+                    || crate::settings::read(home)
+                        .is_some_and(|now| crate::session::people::has_left(&now.cfg, room, pk))
+            });
+            if key_gone {
                 return true;
             }
         }
         let forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
-        forgotten.get(room).is_some_and(|keys| match &self.writer {
-            Writer::Anyone => !keys.exists(),
+        forgotten.get(room).is_some_and(|home| match &self.writer {
+            Writer::Anyone => !crate::session::people::still_here(home, room),
             Writer::Agent { name, pk, .. } => {
-                crate::keys::pk_in(&keys.join(format!("{}.json", crate::keys::safe(name)))).as_ref()
-                    != Some(pk)
+                let key = crate::session::key_files::identity_path(home, room, name);
+                crate::keys::pk_in(&key).as_ref() != Some(pk)
             }
         })
     }

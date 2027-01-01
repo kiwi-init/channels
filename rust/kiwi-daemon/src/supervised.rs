@@ -17,6 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 
+/// How long an agent that left may go on with the turn it is in.
+const LAST_TURN: Duration = Duration::from_secs(6 * 3600);
+const LOOKS_WHETHER_OVER: Duration = Duration::from_millis(200);
+
+#[derive(Clone)]
 pub struct Supervised {
     sup: Supervisor,
     added: Arc<Mutex<HashSet<String>>>,
@@ -216,6 +221,12 @@ impl Turns {
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let mut now = loop {
+            while self.runners.is_leaving(id) {
+                if !self.added.lock().unwrap().contains(id) {
+                    return Look::Done;
+                }
+                tokio::time::sleep(LOOKS_WHETHER_OVER).await;
+            }
             let now = self.runners.wanted(channel, agent).await;
             if headless && why == Start::Messages {
                 match now.as_ref().filter(|w| !w.offline).map(|w| w.unread) {
@@ -226,6 +237,7 @@ impl Turns {
             }
             match self.runners.start(id, &why, now.as_ref(), self.first_ms) {
                 Try::Now => break now,
+                Try::Later if self.runners.is_leaving(id) => {}
                 Try::Later => return Look::Done,
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
@@ -314,8 +326,8 @@ impl Turns {
             return false;
         };
         let store = &shared.store;
-        let room = shared.access(channel, agent).map(|a| a.room);
-        let room = room.unwrap_or_default();
+        let access = shared.access(channel, agent);
+        let room = access.as_ref().map(|a| a.room.clone()).unwrap_or_default();
         let mut heard = Vec::new();
         if let Some(now) = now {
             let mut read = Vec::new();
@@ -333,7 +345,13 @@ impl Turns {
                 }
                 read.push(l.seq);
             }
-            if store.seen_mark(&self.home, channel, agent, &read).is_ok() {
+            let marked = access.is_none_or(|a| {
+                store
+                    .positions_of(&room, &a.id, store.history(&room), Some(&shared.home))
+                    .seen_mark(&shared.home, channel, agent, &read)
+                    .is_ok()
+            });
+            if marked {
                 now.unread = now.unread.saturating_sub(read.len());
             }
             if now.unread == 0
@@ -847,9 +865,38 @@ impl Harness for Supervised {
         Ok(())
     }
 
+    fn leaves(&self, channel: &str, agent: &str) {
+        self.runners.leaves(&agent_id(channel, agent));
+    }
+
+    fn stays(&self, channel: &str, agent: &str) {
+        self.runners.stays(&agent_id(channel, agent));
+    }
+
+    fn last_turns(&self) -> Vec<PathBuf> {
+        self.runners.last_turns()
+    }
+
     fn park(&self, channel: &str, agent: &str) {
-        self.codex.forget(channel, agent);
         let id = agent_id(channel, agent);
+        if self.runners.is_leaving(&id) && self.runners.busy(&id) {
+            let (me, channel, agent) = (self.clone(), channel.to_owned(), agent.to_owned());
+            tokio::spawn(async move {
+                let until = std::time::Instant::now() + LAST_TURN;
+                while me.runners.is_leaving(&id)
+                    && me.runners.busy(&id)
+                    && std::time::Instant::now() < until
+                {
+                    tokio::time::sleep(LOOKS_WHETHER_OVER).await;
+                }
+                if me.runners.is_leaving(&id) {
+                    me.runners.idle(&id);
+                    me.park(&channel, &agent);
+                }
+            });
+            return;
+        }
+        self.codex.forget(channel, agent);
         if self.added.lock().unwrap().remove(&id) {
             self.sup.end(id);
         }

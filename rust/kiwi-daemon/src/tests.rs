@@ -1290,10 +1290,13 @@ fn a_key_that_cannot_be_read_keeps_the_channel_and_the_member_still_leaves() {
             &[("away", gone, &["ann"]), ("near", &relay.url(), &["cat"])],
         )
         .await;
-        for (channel, name) in [("away", "ann"), ("near", "cat")] {
+        for (channel, name, text) in [
+            ("away", "ann", "{ torn"),
+            ("near", "cat", r#"{"name":"boss"}"#),
+        ] {
             let keys = h.join("identities").join(format!("room-{channel}"));
             let theirs = keys.join("boss.json");
-            std::fs::write(&theirs, "{ torn").unwrap();
+            std::fs::write(&theirs, text).unwrap();
             let left = leaves(h, channel, name, channel == "away").await;
             let text = left["text"].as_str().unwrap();
             let stays = format!(
@@ -1309,6 +1312,493 @@ fn a_key_that_cannot_be_read_keeps_the_channel_and_the_member_still_leaves() {
         }
         let calls = relay.seat_calls();
         assert!(calls.iter().any(|c| c.starts_with("DELETE")), "{calls:?}");
+    });
+}
+
+#[test]
+fn a_member_that_left_has_no_seat_after_a_restart_although_its_key_file_stays() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let gone = "http://127.0.0.1:9";
+        let d = in_channels(
+            h,
+            &[("away", gone, &["ann", "bob"]), ("near", gone, &["cat"])],
+        )
+        .await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        std::fs::write(h.join("identities/room-near/boss.json"), "{ torn").unwrap();
+        leaves(h, "away", "ann", true).await;
+        leaves(h, "near", "cat", true).await;
+        assert!(has_key(h, "near", "cat"));
+        assert!(has_key(h, "away", "ann") && has_key(h, "away", "bob"));
+        d.shared.stop();
+        let d = Daemon::start(h, Plugins::default()).await.unwrap();
+        assert!(d.shared.agent("away", "bob").is_some());
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert!(d.shared.agent("near", "cat").is_none());
+        assert!(d.shared.store.has_left("room-near"));
+        assert!(!d.shared.store.has_left("room-away"));
+    });
+}
+
+fn a_runner(h: &Path, name: &str) -> store::AgentRow {
+    serde_json::from_value(json!({
+        "channel": "away", "agent": name, "dir": h, "harness": "claude",
+        "relay": "http://127.0.0.1:9", "room": "room-away", "brief": "do it", "at": 1
+    }))
+    .unwrap()
+}
+
+fn keeps_a_runner(h: &Path, d: &Daemon, name: &str) {
+    d.shared.store.put_agent(&a_runner(h, name)).unwrap();
+    let list = h.join("agents/runners.json");
+    std::fs::create_dir_all(h.join("agents")).unwrap();
+    let text = std::fs::read_to_string(&list).unwrap_or_else(|_| "[]".into());
+    let mut all: Vec<Value> = serde_json::from_str(&text).unwrap();
+    all.push(json!({ "alias": "away", "as": name, "dir": h, "harness": "claude" }));
+    std::fs::write(&list, json!(all).to_string()).unwrap();
+}
+
+fn runners_kept(h: &Path, d: &Daemon) -> (Vec<String>, Vec<String>) {
+    let rows = d.shared.store.agents().unwrap();
+    let text = std::fs::read_to_string(h.join("agents/runners.json")).unwrap();
+    let all: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let names = all.iter().map(|v| v["as"].as_str().unwrap().to_owned());
+    (rows.into_iter().map(|r| r.agent).collect(), names.collect())
+}
+
+#[test]
+fn a_leave_ends_the_agents_runner_here_whatever_happens_to_its_key_file() {
+    on_the_daemons_stack(async || {
+        for (key_stays, here) in [(true, true), (false, true), (false, false)] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let relay = relay_that(|_| Some(OK)).await;
+            let at = if here {
+                "http://127.0.0.1:9".into()
+            } else {
+                relay.url()
+            };
+            let d = in_channels(h, &[("away", &at, &["ann", "bob"])]).await;
+            if key_stays {
+                crate::hooks::config::update(h, |cfg| {
+                    cfg.insert("aside".into(), json!({ "mine": "torn" }));
+                })
+                .unwrap();
+            }
+            for name in ["ann", "bob"] {
+                keeps_a_runner(h, &d, name);
+                d.shared.host(&a_runner(h, name));
+            }
+            let left = leaves(h, "away", "ann", here).await;
+            assert_eq!(left["data"]["member"], "ann", "{left}");
+            assert_eq!(has_key(h, "away", "ann"), key_stays);
+            let bob = || (vec!["bob".to_owned()], vec!["bob".to_owned()]);
+            assert_eq!(runners_kept(h, &d), bob());
+            assert!(d.shared.agent("away", "ann").is_none());
+            d.shared.stop();
+
+            let d = Daemon::start(h, Plugins::default()).await.unwrap();
+            assert!(d.shared.agent("away", "ann").is_none());
+            assert!(d.shared.agent("away", "bob").is_some());
+            assert_eq!(runners_kept(h, &d), bob());
+            d.shared.stop();
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_leave_that_cant_forget_everything_here_still_ends_the_agents_runner() {
+    use std::os::unix::fs::PermissionsExt;
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(|_| Some(OK)).await;
+        let d = in_channels(h, &[("away", &relay.url(), &["ann", "bob"])]).await;
+        for name in ["ann", "bob"] {
+            keeps_a_runner(h, &d, name);
+            d.shared.host(&a_runner(h, name));
+        }
+        let keys = h.join("identities/room-away");
+        let may = |mode| {
+            std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o500);
+        let partly = leaves(h, "away", "ann", false).await;
+        may(0o700);
+        let why = partly["error"].as_str().unwrap_or_default();
+        assert!(
+            why.contains("something stayed on this computer"),
+            "{partly}"
+        );
+        assert!(has_key(h, "away", "ann"));
+        let bob = || (vec!["bob".to_owned()], vec!["bob".to_owned()]);
+        assert_eq!(runners_kept(h, &d), bob());
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert!(d.shared.agent("away", "bob").is_some());
+
+        let again = leaves(h, "away", "ann", false).await;
+        let refused = "ann left this channel on this computer; join again to use it";
+        assert_eq!(again["error"], refused, "{again}");
+        d.shared.stop();
+    });
+}
+
+const REMOVED: Reply = |_| {
+    Some(
+        "HTTP/1.1 403 Forbidden\r\ncontent-length: 40\r\nconnection: close\r\n\r\n{\"error\":\"not a member of this channel\"}",
+    )
+};
+
+const CLOSED: Reply = |_| {
+    Some(
+        "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\nconnection: close\r\n\r\n{\"error\":\"no such channel\"}",
+    )
+};
+
+#[cfg(unix)]
+#[test]
+fn whichever_way_an_agent_is_out_its_runner_ends_although_its_key_cant_be_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    on_the_daemons_stack(async || {
+        const LEFT: Reply = |_| Some(OK);
+        let key = "its key can't be deleted";
+        let config = "config.json can't be written";
+        let other = "another key can't be read";
+        for (way, replies, whys) in [
+            ("here", None, &[key][..]),
+            ("left", Some(LEFT), &[key, config][..]),
+            ("removed", Some(REMOVED), &[key, config, other][..]),
+            ("closed", Some(CLOSED), &[key, config, other][..]),
+        ] {
+            for why in whys {
+                let home = tempfile::tempdir().unwrap();
+                let h = home.path();
+                let relay = match replies {
+                    Some(replies) => Some(relay_that(replies).await),
+                    None => None,
+                };
+                let at = match &relay {
+                    Some(relay) => relay.url(),
+                    None => "http://127.0.0.1:9".into(),
+                };
+                let d = in_channels(h, &[("away", &at, &["ann"])]).await;
+                keeps_a_runner(h, &d, "ann");
+                d.shared.host(&a_runner(h, "ann"));
+                let keys = h.join("identities/room-away");
+                let closes = match *why {
+                    w if w == key => Some(keys.as_path()),
+                    w if w == config => Some(h),
+                    _ => None,
+                };
+                let may = |mode| {
+                    let to = std::fs::Permissions::from_mode(mode);
+                    if let Some(dir) = closes {
+                        std::fs::set_permissions(dir, to).unwrap();
+                    }
+                };
+                if *why == other {
+                    std::fs::write(keys.join("odd.json"), "torn").unwrap();
+                }
+                may(0o500);
+                let said = leaves(h, "away", "ann", replies.is_none()).await;
+                may(0o700);
+                let case = format!("{way}, {why}: {said}");
+                assert_eq!(said["ok"], false, "{case}");
+                assert!(has_key(h, "away", "ann"), "{case}");
+                let nobody = (Vec::<String>::new(), Vec::<String>::new());
+                assert_eq!(runners_kept(h, &d), nobody, "{case}");
+                let runs = |d: &Daemon| {
+                    let ann = d.shared.agent("away", "ann");
+                    ann.is_some_and(|h| h.spec.headless)
+                };
+                assert!(!runs(&d), "{case}");
+                if *why == key {
+                    let said = said["error"].as_str().unwrap_or_default();
+                    assert!(said.contains("couldn't delete"), "{case}");
+                    assert!(said.contains("ann.json"), "{case}");
+                    let cfg = crate::hooks::config::load(h).unwrap();
+                    assert!(crate::hooks::config::channel(&cfg, "away").is_none());
+                    let pk = crate::keys::saved_pk(h, "room-away", "ann").unwrap();
+                    assert!(session::people::has_left(&cfg, "room-away", &pk), "{case}");
+                }
+                d.shared.stop();
+
+                let d = Daemon::start(h, Plugins::default()).await.unwrap();
+                assert!(!runs(&d), "{case}");
+                if *why == config {
+                    let again = leaves(h, "away", "ann", false).await;
+                    assert!(!has_key(h, "away", "ann"), "{case}, {again}");
+                }
+                if *why != other {
+                    assert!(d.shared.agent("away", "ann").is_none(), "{case}");
+                }
+                d.shared.stop();
+            }
+        }
+    });
+}
+
+#[test]
+fn whichever_way_an_agent_is_out_its_runner_ends_although_something_here_cant_be_deleted() {
+    on_the_daemons_stack(async || {
+        let left: Reply = |_| Some(OK);
+        let ways: [(&str, Option<Reply>); 4] = [
+            ("here", None),
+            ("left", Some(left)),
+            ("removed", Some(REMOVED)),
+            ("closed", Some(CLOSED)),
+        ];
+        for (way, replies) in ways {
+            for key_stays in [false, true] {
+                let home = tempfile::tempdir().unwrap();
+                let h = home.path();
+                let relay = match replies {
+                    Some(replies) => Some(relay_that(replies).await),
+                    None => None,
+                };
+                let at = match &relay {
+                    Some(relay) => relay.url(),
+                    None => "http://127.0.0.1:9".into(),
+                };
+                let d = in_channels(h, &[("away", &at, &["ann"])]).await;
+                if key_stays {
+                    crate::hooks::config::update(h, |cfg| {
+                        cfg.insert("aside".into(), json!({ "mine": "torn" }));
+                    })
+                    .unwrap();
+                }
+                keeps_a_runner(h, &d, "ann");
+                d.shared.host(&a_runner(h, "ann"));
+                std::fs::create_dir_all(h.join("downloads")).unwrap();
+                std::fs::write(h.join("downloads/room-away"), "no folder").unwrap();
+
+                let said = leaves(h, "away", "ann", replies.is_none()).await;
+                let why = said["error"].as_str().unwrap_or_default();
+                let case = format!("{way}, key stays: {key_stays}: {said}");
+                assert!(why.contains("couldn't delete"), "{case}");
+                assert_eq!(has_key(h, "away", "ann"), key_stays, "{case}");
+                let nobody = (Vec::<String>::new(), Vec::<String>::new());
+                assert_eq!(runners_kept(h, &d), nobody, "{case}");
+                assert!(d.shared.agent("away", "ann").is_none(), "{case}");
+                d.shared.stop();
+
+                let d = Daemon::start(h, Plugins::default()).await.unwrap();
+                assert!(d.shared.agent("away", "ann").is_none(), "{case}");
+                d.shared.stop();
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_leave_here_that_forgets_nothing_leaves_the_agent_running() {
+    use std::os::unix::fs::PermissionsExt;
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann"])]).await;
+        keeps_a_runner(h, &d, "ann");
+        d.shared.host(&a_runner(h, "ann"));
+        let may = |mode| {
+            std::fs::set_permissions(h, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o500);
+        let said = leaves(h, "away", "ann", true).await;
+        may(0o700);
+        assert_eq!(said["ok"], false, "{said}");
+        assert!(has_key(h, "away", "ann"));
+        assert!(d.shared.agent("away", "ann").is_some());
+        let ann = vec!["ann".to_owned()];
+        assert_eq!(runners_kept(h, &d), (ann.clone(), ann));
+        d.shared.stop();
+    });
+}
+
+#[test]
+fn of_two_leaves_at_the_same_time_one_leaves_and_the_other_is_refused() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "bob"])]).await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        d.shared.host(&a_runner(h, "ann"));
+        let (one, two) = tokio::join!(
+            leaves(h, "away", "ann", true),
+            leaves(h, "away", "ann", true)
+        );
+        let (left, refused) = match one["ok"] == true {
+            true => (one, two),
+            false => (two, one),
+        };
+        assert_eq!(left["data"]["member"], "ann", "{left}");
+        let why = "ann left this channel on this computer; join again to use it";
+        assert_eq!(refused["error"], why, "{refused}");
+        assert!(has_key(h, "away", "ann"));
+        assert!(d.shared.agent("away", "ann").is_none());
+    });
+}
+
+#[test]
+fn a_runner_left_over_from_a_leave_that_was_cut_off_is_not_started_again() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "bob"])]).await;
+        for name in ["ann", "bob"] {
+            keeps_a_runner(h, &d, name);
+        }
+        let pk = crate::keys::saved_pk(h, "room-away", "ann").unwrap();
+        crate::hooks::config::update(h, |cfg| {
+            session::people::note_left(cfg, "room-away", &pk, true)
+        })
+        .unwrap();
+        d.shared.stop();
+
+        let d = Daemon::start(h, Plugins::default()).await.unwrap();
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert!(d.shared.agent("away", "bob").is_some());
+        assert_eq!(runners_kept(h, &d).0, ["bob"]);
+
+        let start = json!({ "_": ["ann"], "channel": "away", "no-worktree": true });
+        let start = Client::new(h)
+            .await
+            .cmd(&["agent", "start"], start, h)
+            .await;
+        let refused = "ann left this channel on this computer; join again to use it";
+        assert_eq!(start["error"], refused, "{start}");
+        assert!(d.shared.agent("away", "ann").is_none());
+        d.shared.stop();
+    });
+}
+
+#[test]
+fn a_member_that_left_is_named_nowhere_as_here_although_its_key_file_stays() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let agents: &[&str] = &["ann", "bob", "cat"];
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", agents)]).await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        let asks = |path: &[&str], words: &[&str]| kiwi_ipc::CmdParams {
+            path: path.iter().map(|p| p.to_string()).collect(),
+            args: serde_json::Map::from_iter([("_".into(), json!(words))]),
+            cwd: h.join("work"),
+            ..Default::default()
+        };
+        leaves(h, "away", "ann", true).await;
+        let left = leaves(h, "away", "bob", true).await;
+        let text = left["text"].as_str().unwrap();
+        assert!(text.contains("The channel stays here for cat\n"), "{text}");
+        assert!(has_key(h, "away", "ann") && has_key(h, "away", "bob"));
+
+        let listed = crate::cmds::channels::list(&d.shared, &asks(&["channel"], &[])).unwrap();
+        assert_eq!(listed["data"][0]["agents"], json!(["cat"]));
+
+        let wake = async |words: &[&str]| {
+            let asked = asks(&["internal"], words);
+            crate::cmds::wake::cmd(&d.shared, &asked).await.unwrap()
+        };
+        let seats = wake(&["wake", "seats"]).await.unwrap();
+        assert_eq!(seats["text"], "away/cat: on");
+        let off = |name| ["wake", "seat", "room-away", name, "off"];
+        assert!(wake(&off("ann")).await.is_err());
+        assert!(wake(&off("cat")).await.is_ok());
+
+        let none = serde_json::Map::new();
+        let guessed = session::seat_for(h, &none, &none, &h.join("work"));
+        assert_eq!(guessed.unwrap(), ("away".into(), "cat".into()));
+        d.shared.stop();
+    });
+}
+
+#[test]
+fn a_command_as_a_member_that_left_is_refused_and_saves_nothing() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "cat"])]).await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        leaves(h, "away", "ann", true).await;
+        assert!(has_key(h, "away", "ann"));
+        let config = std::fs::read_to_string(h.join("config.json")).unwrap();
+        let refused = "ann left this channel on this computer; join again to use it";
+
+        let args = json!({ "channel": "away", "as": "ann", "_": ["away"] });
+        let asked = kiwi_ipc::CmdParams {
+            path: vec!["channel".into(), "use".into()],
+            args: args.as_object().unwrap().clone(),
+            cwd: h.join("work"),
+            ..Default::default()
+        };
+        let none = serde_json::Map::new();
+        let any = session::seat_for(h, &asked.args, &none, &h.join("work"));
+        assert_eq!(any.unwrap_err(), refused);
+        let used = crate::cmds::join::use_channel(h, &asked).unwrap_err();
+        assert_eq!(used.error, refused);
+        let again = leaves(h, "away", "ann", true).await;
+        assert_eq!(again["error"], refused);
+
+        let now = std::fs::read_to_string(h.join("config.json")).unwrap();
+        assert_eq!(now, config);
+        d.shared.stop();
+    });
+}
+
+#[test]
+fn a_read_let_through_before_the_leave_saves_no_reading_position_after_it() {
+    on_the_daemons_stack(async || {
+        for key_stays in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "cat"])]).await;
+            let mine = if key_stays { json!("torn") } else { json!({}) };
+            crate::hooks::config::update(h, |cfg| {
+                cfg.insert("aside".into(), json!({ "mine": mine }));
+            })
+            .unwrap();
+            let store = &d.shared.store;
+            let ann = d.shared.session("away", "ann").unwrap();
+            let cat = d.shared.session("away", "cat").unwrap();
+            let handed = crate::session::behind::Handed {
+                member: String::new(),
+                seen: vec![9],
+                gone: None,
+            };
+            let place = |name: &str| {
+                let seen = store.seen_read(h, "away", name).unwrap();
+                (store.cursor_read(h, "away", name).unwrap(), seen.len())
+            };
+            ann.lock().await.commit_delivered(store, 5).await;
+            ann.lock().await.landed(store, &handed);
+            assert_eq!(place("ann"), (Some(5), 1));
+
+            leaves(h, "away", "ann", true).await;
+            assert_eq!(has_key(h, "away", "ann"), key_stays);
+            assert_eq!(place("ann"), (None, 0));
+            for seat in [&ann, &cat] {
+                seat.lock().await.commit_delivered(store, 7).await;
+                seat.lock().await.landed(store, &handed);
+            }
+            assert_eq!(place("ann"), (None, 0), "the key stays: {key_stays}");
+            assert_eq!(place("cat"), (Some(7), 1));
+            d.shared.stop();
+        }
     });
 }
 
@@ -1329,7 +1819,7 @@ fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
 }
 
 #[test]
-fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
+fn the_owners_key_is_not_forgotten_and_nothing_changes_while_its_daemon_runs_an_agent() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
@@ -1356,15 +1846,10 @@ fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
             brief: None,
             at: store::now_ms(),
         });
-        for name in ["ann", "boss"] {
-            let run = leaves(h, "away", name, true).await;
-            let why = run["error"].as_str().unwrap();
-            assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
-            assert!(has_key(h, "away", name));
-        }
-        let ended = json!({ "_": ["ann"], "channel": "away" });
-        let ended = Client::new(h).await.cmd(&["agent", "end"], ended, h).await;
-        assert_eq!(ended["ok"], true, "{ended}");
+        let run = leaves(h, "away", "boss", true).await;
+        let why = run["error"].as_str().unwrap();
+        assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
+        assert!(has_key(h, "away", "boss"));
         let gone = leaves(h, "away", "ann", true).await;
         assert_eq!(gone["data"]["member"], "ann", "{gone}");
         assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));
