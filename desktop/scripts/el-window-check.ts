@@ -1,9 +1,9 @@
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { chromium, type Locator, type Page } from "playwright-core";
 import { agentCli } from "../../scripts/drive-app.ts";
 import { startLocalRelay } from "../../scripts/local-relay.ts";
@@ -24,7 +24,7 @@ if (missing.length) {
   console.error(`not installed: ${missing.join(", ")}\n${USAGE}`);
   process.exit(2);
 }
-const exe = resolve(given);
+let exe = resolve(given);
 const out = resolve(kept);
 for (const theirs of ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]) delete process.env[theirs];
 
@@ -132,6 +132,36 @@ function prepare(): void {
   chmodSync(join(bin, "xdg-open"), 0o755);
 }
 
+const LAUNCHER_BYTES = 4_096;
+
+function imageIn(file: string): string | null {
+  if (file.endsWith(".AppImage")) return file;
+  return statSync(file).size > LAUNCHER_BYTES ? null : (/"([^"]+\.AppImage)"/.exec(readFileSync(file, "utf8"))?.[1] ?? null);
+}
+
+const installs = [join(root, "app"), join(root, "home", "Applications"), join(root, "home", ".local", "share", "Channels")];
+const fileAt = (file: string): string => {
+  const { ino, size, mtimeMs } = statSync(file);
+  return `${ino} ${size} ${mtimeMs}`;
+};
+let packed = "";
+
+function whereNoUpdateGoes(): void {
+  const image = imageIn(exe);
+  if (image) {
+    for (const dir of installs) mkdirSync(dir, { recursive: true });
+    exe = join(installs[0]!, basename(image));
+    cpSync(image, exe);
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1";
+    for (const dir of installs) chmodSync(dir, 0o555);
+  }
+  packed = fileAt(exe);
+}
+
+function sameApp(): void {
+  if (fileAt(exe) !== packed) throw new Error(`${exe} is no longer the app this check was given: something replaced it, perhaps the app's own update`);
+}
+
 const ANY_HOST = 0xffff;
 
 function cookieForAnyScreen(): Buffer {
@@ -166,6 +196,7 @@ let app: ChildProcess;
 let debugPort = 0;
 
 const start = (...links: string[]): ChildProcess => {
+  sameApp();
   const started = launch("dbus-run-session", ["--", exe, "--no-sandbox", `--remote-debugging-port=${debugPort}`, ...links], ["ignore", "pipe", "pipe"]);
   for (const from of [started.stdout, started.stderr]) from?.on("data", (chunk: Buffer) => appendFileSync(appLog, chunk));
   return started;
@@ -425,6 +456,7 @@ async function endAll(graceMs: number): Promise<string[]> {
   }
   signal("SIGTERM", ours());
   if (!(await gone(ours, 2_000)) && !(await kill(ours))) wrong.push(`still running: ${ours().join(", ")}`);
+  for (const dir of installs) if (existsSync(dir)) chmodSync(dir, 0o755);
   rmSync(root, { recursive: true, force: true });
   return wrong;
 }
@@ -447,6 +479,7 @@ let failed = false;
 
 try {
   prepare();
+  whereNoUpdateGoes();
   await step("a screen of its own, with a window manager", ownScreen);
   await step("a relay of its own", async () => {
     const { port } = await startLocalRelay(join(root, "relay"), null, { rateLimits: false });
@@ -651,6 +684,8 @@ try {
     await until("the app ended", 20_000, () => !running(app));
     if (app.exitCode !== 1) throw new Error(`the app ended with ${app.exitCode ?? app.signalCode}, not 1`);
   });
+
+  await step("the app is still the file this check was given", async () => sameApp());
 } catch (e) {
   failed = true;
   if (!stopped) {
