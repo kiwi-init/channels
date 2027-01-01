@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const USAGE: &str = "usage: channels up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · channels up --seat HANDLE [-c CHANNEL] [--pane] [--bind-timeout SECONDS] [--answer-wait SECONDS] · channels up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
+const TOO_OLD: &str = "this kiwi command is too old for that: update it";
 const BIND_MS: u64 = 60_000;
 const ANSWER_MS: u64 = 60_000;
 const REPORT_KEEP_MS: i64 = 86_400_000;
@@ -107,6 +108,9 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if pos(c, 0).is_some() {
         return Err(usage(None));
     }
+    if given(c, "reports").is_some() {
+        return Err(fail(TOO_OLD));
+    }
     if let Some(ticket) = given(c, "redeem") {
         return match redeem_ticket(&shared.home, ticket, now_ms()) {
             Some(token) => reply(token.clone(), json!({ "token": token }), 0),
@@ -143,9 +147,7 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         if flag(c, MEMBER) {
             return member(shared, channel_of(c).as_deref().unwrap_or(""), handle).await;
         }
-        return Err(fail(
-            "up --seat starts an agent in your terminal, and this kiwi command is too old for that: update it",
-        ));
+        return Err(fail(TOO_OLD));
     }
     every_seat(shared, c, bind_ms, answer_ms).await
 }

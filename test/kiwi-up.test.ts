@@ -1029,7 +1029,7 @@ test("a seat with no launch record resumes as today, and through a launcher once
   expect(launched(g.spawned[0]!.argv)).toEqual(["claude-glm", "--x", "--resume", "dev-old", "--", RESUMED_PROMPT]);
 });
 
-test("when the login shell's variables couldn't be read, the row says the launch wasn't checked, and a seat that then doesn't answer is told about --set-launcher (#21470)", async () => {
+test("when the login shell's variables couldn't be read, the seat is still started, and one that then doesn't answer is told about --set-launcher (#21470)", async () => {
   place(dir, wrapped());
   expect(planUp(loadConfig(), testLive, undefined, (b) => launchView(b, null)).map((p) => p.kind)).toEqual(["restore"]);
   const f = fake();
