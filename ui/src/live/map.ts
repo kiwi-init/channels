@@ -55,7 +55,6 @@ import {
   type Task as CoreTask,
 } from "@kiwi/core/state.ts"
 import type { GithubCheck, GithubIssue, GithubPr } from "@kiwi/core/state/github.ts"
-import { withAgentColors } from "@kiwi/app/avatar-pick.ts"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
 import { handoffLabel } from "@kiwi/app/handoff.ts"
 import { permissionCode, visibleText } from "@kiwi/app/permission-view.ts"
@@ -159,17 +158,6 @@ function activityOf(here: Online | undefined): Activity | undefined {
   }
 }
 
-function workOf(state: ChannelState, m: StateMember): { red?: true; doneAt?: number } {
-  let doneAt: number | undefined
-  let red = false
-  for (const t of state.tasks.values()) {
-    if (t.owner !== m.name || t.cancelled) continue
-    if (t.state === "done") doneAt = Math.max(doneAt ?? 0, t.updatedAt)
-    else if (t.state === "doing" || t.state === "review") red ||= stageOf(state, t).stage === "red"
-  }
-  return { ...(red ? { red: true } : {}), ...(doneAt !== undefined ? { doneAt } : {}) }
-}
-
 function loadOf(state: ChannelState, m: StateMember): Load | undefined {
   const l = memberLoad(state, m.name)
   if (!showsLoad(m, l)) return undefined
@@ -245,7 +233,6 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
     owner: m.owner,
     you: m.name === me,
     ...seatOfIn(state, m),
-    ...(human ? {} : { face: m.name === state.lead ? "lead" : m.persona?.role }),
     presence: m.name === me || here ? (human && here?.activity?.state === "idle" ? "away" : "online") : "offline",
     ...(activity ? { activity } : {}),
     ...(reach && reach !== "unknown" ? { reach } : {}),
@@ -264,7 +251,6 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
     ...(!human && sponsorsAgent(state.members, me, m.name) ? { yours: true } : {}),
     ...(m.card?.note ? { about: m.card.note } : {}),
     ...(load ? { load } : {}),
-    ...(human ? {} : workOf(state, m)),
     ...(!m.owner && !canPost(m.scopes) ? { readOnly: true } : {}),
     ...(!human && wakes.has(m.name) ? { wakes: wakes.get(m.name) === true } : {}),
     ...(unarmed ? { unarmed } : {}),
@@ -297,7 +283,7 @@ export function peopleOf(
 ): Person[] {
   const byName = new Map(roster.filter((r) => r.active).map((r) => [r.name, r]))
   const deaf = (p: Person): Person => (p.kind === "agent" && !online.has(p.name) && asleep.includes(p.name) ? { ...p, deaf: true } : p)
-  return withAgentColors([...state.members.values()].filter((m) => m.active && m.kind !== "computer").map((m) => deaf(personOf(state, m, byName.get(m.name), online.get(m.name), me, wakes))))
+  return [...state.members.values()].filter((m) => m.active && m.kind !== "computer").map((m) => deaf(personOf(state, m, byName.get(m.name), online.get(m.name), me, wakes)))
 }
 
 export function formerOf(state: ChannelState, me: string): Person[] {

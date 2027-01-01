@@ -1,7 +1,12 @@
 import "~/i18n/en/live-view"
-import { startOfDay } from "~/header-line"
 import { t } from "~/i18n/i18n"
 import type { Channel, Task } from "~/model"
+
+export const startOfDay = (now: number): number => {
+  const d = new Date(now)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
 
 const live = (channel: Pick<Channel, "tasks">): Task[] => channel.tasks.filter((t) => !t.archived && !t.cancelled)
 

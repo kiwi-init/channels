@@ -106,10 +106,6 @@
   --c-violet: #b48cff;
   --c-pink: #f783ac;
   --c-brown: #c8a27a;
-  --h-claude: #d97757;
-  --h-codex: #ececec;
-  --h-gemini: #6ea8fe;
-  --h-opencode: #c9c9c9;
 
   --white: #fff;
   --img-edge: light-dark(oklch(0 0 0 / 0.1), oklch(1 0 0 / 0.1));
@@ -223,10 +219,6 @@
   --c-violet: #7a4fd6;
   --c-pink: #c2386f;
   --c-brown: #8a5a2b;
-  --h-claude: #c15f3c;
-  --h-codex: #111;
-  --h-gemini: #2f6fe4;
-  --h-opencode: #444;
   --plate: var(--bg-2);
   --float: var(--bg);
   --shadow-float: 0 0 0 1px var(--line-2), 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 12px rgb(0 0 0 / 0.06);
@@ -268,10 +260,6 @@
     --c-violet: #7a4fd6;
     --c-pink: #c2386f;
     --c-brown: #8a5a2b;
-    --h-claude: #c15f3c;
-    --h-codex: #111;
-    --h-gemini: #2f6fe4;
-    --h-opencode: #444;
     --plate: var(--bg-2);
     --float: var(--bg);
     --shadow-float: 0 0 0 1px var(--line-2), 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 12px rgb(0 0 0 / 0.06);

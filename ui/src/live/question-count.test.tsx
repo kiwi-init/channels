@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 
 import { markSeen, type RowNews, useMarks, useOpenNews } from "@kiwi/channel/news.ts"
+import { readerOf } from "@kiwi/channel/reader.ts"
 import { useNewsHere, useRowNews } from "~/live/question-count"
 
 const container = () => ({
@@ -35,7 +36,7 @@ interface Counts {
 }
 
 async function counted(room: string, Reader: (p: { whole: boolean; say: (c: Counts) => void }) => null): Promise<Counts[]> {
-  markSeen(room, 9, 2)
+  markSeen(readerOf(room, "pk-jow"), 9, 2)
   const out: Counts[] = []
   let last: Counts = { shown: undefined, stored: undefined }
   const root = createRoot(container() as unknown as Element)
@@ -53,13 +54,13 @@ const heldThenReal: Counts[] = [
 ]
 
 test("another channel's row keeps the two questions known before, until the history is in and there are none", async () => {
-  const rows = [{ code: "garden", room: "room-garden", head: 9 }]
+  const rows = [{ code: "garden", room: "room-garden", pk: "pk-jow", head: 9 }]
   const partial = [{ code: "garden", asks: [], behind: true as const }]
   const complete = [{ code: "garden", asks: [] }]
   expect(
     await counted("room-garden", ({ whole, say }) => {
       const news: RowNews[] = useRowNews(rows, NONE, whole ? complete : partial)
-      say({ shown: news[0]?.needs, stored: useMarks()["room-garden"]?.needs })
+      say({ shown: news[0]?.needs, stored: useMarks()["room-garden:pk-jow"]?.needs })
       return null
     })
   ).toEqual(heldThenReal)
@@ -68,9 +69,32 @@ test("another channel's row keeps the two questions known before, until the hist
 test("the open channel does the same", async () => {
   expect(
     await counted("room-open", ({ whole, say }) => {
-      useNewsHere({ room: "room-open", unread: 0, needs: 0, mentions: 0, top: 9, shown: true, whole })
-      say({ shown: useOpenNews()?.needs, stored: useMarks()["room-open"]?.needs })
+      useNewsHere({ reader: readerOf("room-open", "pk-jow"), unread: 0, needs: 0, mentions: 0, top: 9, shown: true, whole })
+      say({ shown: useOpenNews()?.needs, stored: useMarks()["room-open:pk-jow"]?.needs })
       return null
     })
   ).toEqual(heldThenReal)
+})
+
+test("a row shows the dot and the questions of the account that is active in its channel, also after a change of account (#3827)", async () => {
+  const row = (pk: string) => [{ code: "shared", room: "room-shared", pk, head: 12 }]
+  markSeen(readerOf("room-shared", "pk-maya"), 12, 0)
+  markSeen(readerOf("room-shared", "pk-sam"), 9, 2)
+  const seen: unknown[] = []
+  const List = ({ rows }: { rows: ReturnType<typeof row> }) => {
+    const [news] = useRowNews(rows, NONE, [])
+    seen.push([rows[0]?.pk, news?.fresh, news?.needs])
+    return null
+  }
+  const root = createRoot(container() as unknown as Element)
+  const [maya, sam] = [row("pk-maya"), row("pk-sam")]
+  await act(async () => root.render(<List rows={maya} />))
+  await act(async () => root.render(<List rows={sam} />))
+  await act(async () => root.render(<List rows={maya} />))
+  await act(async () => root.unmount())
+  expect(seen).toEqual([
+    ["pk-maya", false, 0],
+    ["pk-sam", true, 2],
+    ["pk-maya", false, 0],
+  ])
 })

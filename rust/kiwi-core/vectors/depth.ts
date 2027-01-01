@@ -30,6 +30,30 @@ for (const [first, last] of [
 ] as const)
   texts.push([`a repeated name, ${first} levels and then ${last}`, Math.max(first, last) <= 127, await repeated(first, last)]);
 
+const number = async (text: string) => (await signed({ kind: "msg", body: "hi", later: "NUMBER" })).replace('"NUMBER"', text);
+for (const [name, text] of [
+  ["1e400", "1e400"],
+  ["-1e400", "-1e400"],
+  ["1.5E+400", "1.5E+400"],
+  ["400 digits", "9".repeat(400)],
+  ["250 digits and an exponent of 70", `${"9".repeat(250)}e70`],
+  ["just past the largest", "1.7976931348623159e308"],
+] as const)
+  texts.push([`a number too large, ${name}`, false, await number(text)]);
+texts.push(["a number too large, replaced by a later value", false, (await signed({ kind: "msg", body: "hi", later: 1 })).replace('"later":', '"later":1e400,"later":')]);
+for (const [name, later] of [
+  ["1e308", 1e308],
+  ["the largest", Number.MAX_VALUE],
+  ["1e400 inside quotes", 'x"1e400'],
+  ["400 digits inside quotes", "9".repeat(400)],
+] as const)
+  texts.push([`fine, ${name}`, true, await signed({ kind: "msg", body: "hi", later })]);
+for (const [name, text, value] of [
+  ["zero with a large exponent", "0e400", 0],
+  ["a very small number", "1e-400", 0],
+] as const)
+  texts.push([`fine, ${name}`, true, (await signed({ kind: "msg", body: "hi", later: value })).replace('"later":0', `"later":${text}`)]);
+
 const cases: object[] = [];
 for (const [name, want, text] of texts) {
   const letter = { room: "r1", n: 1, ...(await sealed(text, `${room}/room/r1/1`)) };

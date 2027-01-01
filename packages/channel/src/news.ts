@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import { bridge } from "@kiwi/secrets/secrets.ts";
+import { type Reader, readersIn, roomOf } from "./reader.ts";
 import { pendingWrite, writeLater } from "./write-behind.ts";
 
-// What's new where. For each channel this browser keeps the last seq it saw there, and how many
+// What's new where. For each channel and account this browser keeps the last seq it saw there, and how many
 // questions there were waiting on this person when they last looked. A closed channel can only say
 // "new" (the listing carries its head, not its messages); the open one counts exactly.
 
@@ -16,7 +17,7 @@ export interface Mark {
 
 /** The open channel, counted from its messages (only what reaches this person). */
 export interface OpenNews {
-  room: string;
+  reader: Reader;
   /** Arrived while this tab was in the background, or in a room of it that isn't in view. */
   unread: number;
   needs: number;
@@ -40,15 +41,17 @@ export interface RowNews {
   mentions: number;
 }
 
+export type Marks = Readonly<Record<string, Mark>>;
+
 const KEY = "mc.news";
 const listeners = new Set<() => void>();
-let marks: Record<string, Mark> | null = null;
+let marks: Marks | null = null;
 let open: OpenNews | null = null;
 
-function readMarks(): Record<string, Mark> {
+function readMarks(): Marks {
   if (!marks) {
     try {
-      marks = (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Mark>) ?? {};
+      marks = (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Marks) ?? {};
     } catch {
       marks = {};
     }
@@ -60,18 +63,25 @@ function emit() {
   for (const l of listeners) l();
 }
 
-function writeMark(room: string, next: Mark) {
-  marks = { ...readMarks(), [room]: next };
+function keep(next: Marks) {
+  marks = next;
   writeLater(KEY, JSON.stringify(marks));
   emit();
 }
 
-export function forgetNews(room: string): void {
-  const { [room]: gone, ...rest } = readMarks();
-  if (!gone) return;
-  marks = rest;
-  writeLater(KEY, JSON.stringify(marks));
-  emit();
+const writeMark = (reader: Reader, next: Mark) => keep({ ...readMarks(), [reader]: next });
+
+export const markOf = (all: Marks, reader: Reader): Mark | undefined => all[reader] ?? all[roomOf(reader)];
+
+function sharedOut(all: Marks, room: string): Marks {
+  const { [room]: old, ...rest } = all;
+  if (!old) return all;
+  return { ...Object.fromEntries(readersIn(room).map((reader) => [reader, old])), ...rest };
+}
+
+export function forgetNews(reader: Reader): void {
+  const { [reader]: gone, ...rest } = sharedOut(readMarks(), roomOf(reader));
+  if (gone) keep(rest);
 }
 
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
@@ -86,39 +96,37 @@ if (typeof window !== "undefined") {
 }
 
 /** The channel was in view up to `seq`, with `needs` questions waiting on this person. */
-export function markSeen(room: string, seq: number, needs: number) {
-  const prev = readMarks()[room];
+export function markSeen(reader: Reader, seq: number, needs: number) {
+  const prev = markOf(readMarks(), reader);
   if (prev && prev.seen >= seq && prev.needs === needs) return;
-  writeMark(room, { seen: Math.max(prev?.seen ?? 0, seq), needs });
+  writeMark(reader, { seen: Math.max(prev?.seen ?? 0, seq), needs });
 }
 
 /** The channel is read up to `seq` without having been in view: what waits on this person still waits. */
-export function markSeenTo(room: string, seq: number) {
-  const prev = readMarks()[room];
+export function markSeenTo(reader: Reader, seq: number) {
+  const prev = markOf(readMarks(), reader);
   if (prev && prev.seen >= seq) return;
-  writeMark(room, { seen: seq, needs: prev?.needs ?? 0 });
+  writeMark(reader, { seen: seq, needs: prev?.needs ?? 0 });
 }
 
-export function markNeeds(room: string, needs: number) {
-  const prev = readMarks()[room];
+export function markNeeds(reader: Reader, needs: number) {
+  const prev = markOf(readMarks(), reader);
   if (!prev || prev.needs === needs) return;
-  writeMark(room, { seen: prev.seen, needs });
+  writeMark(reader, { seen: prev.seen, needs });
 }
 
-export const needsNow = (room: string, found: number, whole: boolean): number => (whole ? found : Math.max(found, readMarks()[room]?.needs ?? 0));
+export const needsNow = (reader: Reader, found: number, whole: boolean): number => (whole ? found : Math.max(found, markOf(readMarks(), reader)?.needs ?? 0));
 
 /** A channel seen for the first time starts with nothing new: its first listing isn't a backlog. */
-export function startMarks(heads: { room: string; head?: number }[]) {
-  const known = readMarks();
-  const fresh = heads.filter((h) => h.head !== undefined && !known[h.room]);
-  if (!fresh.length) return;
-  marks = { ...known, ...Object.fromEntries(fresh.map((h) => [h.room, { seen: h.head!, needs: 0 }])) };
-  writeLater(KEY, JSON.stringify(marks));
-  emit();
+export function startMarks(heads: { reader: Reader; head?: number }[]) {
+  const was = readMarks();
+  const known = heads.reduce((all, h) => sharedOut(all, roomOf(h.reader)), was);
+  const fresh = heads.flatMap((h) => (h.head !== undefined && !known[h.reader] ? [[h.reader, { seen: h.head, needs: 0 }] as const] : []));
+  if (known !== was || fresh.length) keep({ ...known, ...Object.fromEntries(fresh) });
 }
 
 export function setOpenNews(next: OpenNews | null) {
-  if (open === next || (open && next && open.room === next.room && open.unread === next.unread && open.needs === next.needs && open.mentions === next.mentions)) return;
+  if (open === next || (open && next && open.reader === next.reader && open.unread === next.unread && open.needs === next.needs && open.mentions === next.mentions)) return;
   open = next;
   emit();
 }
@@ -127,9 +135,9 @@ export const useMarks = () => useSyncExternalStore(subscribe, readMarks);
 export const useOpenNews = () => useSyncExternalStore(subscribe, () => open);
 
 /** What a channel row shows: the open channel counts, the others compare their head with the mark. */
-export function rowNews(row: { room: string; head?: number }, marks: Record<string, Mark>, open: OpenNews | null): RowNews {
-  if (open?.room === row.room) return { open: true, fresh: open.unread > 0, count: open.unread, needs: open.needs, mentions: open.mentions };
-  const mark = marks[row.room];
+export function rowNews(row: { reader: Reader; head?: number }, marks: Marks, open: OpenNews | null): RowNews {
+  if (open?.reader === row.reader) return { open: true, fresh: open.unread > 0, count: open.unread, needs: open.needs, mentions: open.mentions };
+  const mark = markOf(marks, row.reader);
   return { open: false, fresh: !!mark && row.head !== undefined && row.head > mark.seen, count: 0, needs: mark?.needs ?? 0, mentions: 0 };
 }
 

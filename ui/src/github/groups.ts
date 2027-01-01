@@ -1,32 +1,7 @@
 import "~/i18n/en/github-later"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
-import type { Check, Issue, PullRequest } from "~/model"
-
-export type Shown = "open" | "closed"
-
-type GroupKey = "fail" | "running" | "ready" | "none" | "merged" | "closed" | "free" | "held" | "done" | "dropped"
-
-export interface Group<T> {
-  key: GroupKey
-  label: string
-  rows: T[]
-}
-
-const HEADS: Record<GroupKey, Key> = {
-  fail: "github.groups.fail",
-  running: "github.groups.running",
-  ready: "github.groups.ready",
-  none: "github.groups.none",
-  merged: "github.groups.merged",
-  closed: "github.groups.closed",
-  free: "github.groups.free",
-  held: "github.groups.held",
-  done: "github.groups.done",
-  dropped: "github.groups.dropped",
-}
-
-const isOpen = (x: { state: string }): boolean => x.state === "open" || x.state === "draft"
+import type { Check, PullRequest } from "~/model"
 
 export function ciOf(pr: PullRequest): "fail" | "running" | "ready" | "none" {
   const ticks = pr.ticks
@@ -34,35 +9,6 @@ export function ciOf(pr: PullRequest): "fail" | "running" | "ready" | "none" {
   if (ticks?.running || pr.checks === "running") return "running"
   if ((ticks && ticks.passed > 0) || pr.checks === "pass") return "ready"
   return "none"
-}
-
-function grouped<T>(rows: readonly T[], order: readonly GroupKey[], keyOf: (row: T) => GroupKey): Group<T>[] {
-  const out = new Map<GroupKey, T[]>(order.map((k) => [k, []]))
-  for (const r of rows) out.get(keyOf(r))?.push(r)
-  return order.flatMap((key) => {
-    const list = out.get(key) ?? []
-    return list.length ? [{ key, label: t(HEADS[key]), rows: list }] : []
-  })
-}
-
-export function prGroups(prs: readonly PullRequest[], shown: Shown): Group<PullRequest>[] {
-  return shown === "open"
-    ? grouped(prs.filter(isOpen), ["fail", "running", "ready", "none"], (p) => ciOf(p))
-    : grouped(
-        prs.filter((p) => !isOpen(p)),
-        ["merged", "closed"],
-        (p) => (p.state === "merged" ? "merged" : "closed")
-      )
-}
-
-export function issueGroups(issues: readonly Issue[], shown: Shown): Group<Issue>[] {
-  return shown === "open"
-    ? grouped(issues.filter(isOpen), ["free", "held"], (i) => (i.task === undefined ? "free" : "held"))
-    : grouped(
-        issues.filter((i) => !isOpen(i)),
-        ["done", "dropped"],
-        (i) => (i.reason === "not_planned" ? "dropped" : "done")
-      )
 }
 
 export function matches(item: { title: string; number: number; repo: string; by?: string; branch?: string }, query: string): boolean {

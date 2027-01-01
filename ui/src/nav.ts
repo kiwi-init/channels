@@ -4,7 +4,7 @@ import { createContext, use, useCallback, useContext, useEffect } from "react"
 import { handingBack } from "~/kit/hand-back"
 import { dialogOpen } from "~/kit/keys"
 import { onTouch } from "~/kit/touch"
-import type { Account, Actions, App, Channel, ChannelTile, Prefs, Where } from "~/model"
+import type { Account, Actions, App, Channel, ChannelTile, Where } from "~/model"
 import { keepPlace, keptPlace, spotAt, spotKey, whereKey, type Spot, type Tab } from "~/places"
 
 export type SpecPart = "spec" | "inside" | "result"
@@ -251,17 +251,12 @@ const whole = (ctx: Ctx | null): Ctx => {
 }
 
 export const NavContext = createContext<Nav | undefined>(undefined)
-export const PrefsContext = createContext<Prefs | undefined>(undefined)
 export const AccountContext = createContext<Account | null | undefined>(undefined)
 export const NamesContext = createContext<ReadonlyMap<string, string> | null | undefined>(undefined)
 export const OpenContext = createContext<Channel | null | undefined>(undefined)
 
 export function useNav(): Nav {
   return use(NavContext) ?? whole(use(AppContext)).nav
-}
-
-export function useAppPrefs(): Prefs {
-  return use(PrefsContext) ?? whole(use(AppContext)).app.prefs
 }
 
 export function useAppAccount(): Account | null {

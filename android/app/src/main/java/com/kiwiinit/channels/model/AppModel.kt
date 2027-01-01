@@ -601,6 +601,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     }
 
     suspend fun answer(code: String, seq: Int, text: String, saidOpen: Boolean, item: Pending? = null) {
+        endPicks(code) { it == seq }
         ask(
             buildJsonObject {
                 put("op", "answer")
@@ -1010,6 +1011,9 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         if (landed.isNotEmpty()) sentAs[code] = (sentAs[code] ?: emptyMap()) + landed
         pending.putAll(settledPending(code, room.sideKey, room.side, pending.toMap(), feeds.toMap()))
         dropLandedAnswers(code, room)
+        if (room.connection != Connection.Live) return
+        val open = room.asks.map { it.seq }.toSet()
+        endPicks(code) { it !in open }
     }
 
     private fun dropLandedAnswers(code: String, room: RoomView) {

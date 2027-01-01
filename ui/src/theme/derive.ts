@@ -1,43 +1,41 @@
-import type { Appearance } from "../model"
 import { CHANNELS_DARK, CHANNELS_LIGHT } from "./channels"
 
-export const TOKENS = [
-  "bg",
-  "bg-2",
-  "bg-3",
-  "ink",
-  "ink-2",
-  "ink-3",
-  "line",
-  "line-2",
-  "line-3",
-  "wash",
-  "wash-2",
-  "scrim",
-  "link",
-  "on-ink",
-  "accent",
-  "accent-wash",
-  "live",
-  "doing",
-  "review",
-  "decide",
-  "decide-wash",
-  "alert",
-  "alert-wash",
-  "c-red",
-  "c-orange",
-  "c-yellow",
-  "c-green",
-  "c-teal",
-  "c-blue",
-  "c-indigo",
-  "c-violet",
-  "c-pink",
-  "c-brown",
-] as const
+type Appearance = "dark" | "light"
 
-type TokenName = (typeof TOKENS)[number]
+type TokenName =
+  | "bg"
+  | "bg-2"
+  | "bg-3"
+  | "ink"
+  | "ink-2"
+  | "ink-3"
+  | "line"
+  | "line-2"
+  | "line-3"
+  | "wash"
+  | "wash-2"
+  | "scrim"
+  | "link"
+  | "on-ink"
+  | "accent"
+  | "accent-wash"
+  | "live"
+  | "doing"
+  | "review"
+  | "decide"
+  | "decide-wash"
+  | "alert"
+  | "alert-wash"
+  | "c-red"
+  | "c-orange"
+  | "c-yellow"
+  | "c-green"
+  | "c-teal"
+  | "c-blue"
+  | "c-indigo"
+  | "c-violet"
+  | "c-pink"
+  | "c-brown"
 
 export type Colors = Record<TokenName, string>
 
@@ -80,8 +78,6 @@ const LEVELS = {
   dark: { line: 0.06, line2: 0.09, line3: 0.13, wash: 0.045, wash2: 0.08, accent: 0.14, decide: 0.12, alert: 0.12 },
   light: { line: 0.06, line2: 0.09, line3: 0.13, wash: 0.035, wash2: 0.06, accent: 0.08, decide: 0.1, alert: 0.08 },
 } as const
-
-export const isHex = (c: string): boolean => /^#[0-9a-f]{6}$/i.test(c.trim())
 
 function rgb(c: string): Rgb {
   const s = c.trim()

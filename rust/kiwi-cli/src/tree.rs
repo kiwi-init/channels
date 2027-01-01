@@ -322,7 +322,7 @@ pub struct Send {
     /// The text from a file
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
-    /// A question; with --wait, block until it's answered
+    /// A question; with --wait, block until it's answered (--json: JSON Lines, one answer per line)
     #[arg(long)]
     pub ask: bool,
     /// A decision only a person can make (was ask-human)

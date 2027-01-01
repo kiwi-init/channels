@@ -5,7 +5,6 @@ import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
 import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
-import { withAgentColors } from "@kiwi/app/avatar-pick.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
 import { HANDOFF_DONE } from "@kiwi/core/protocol.ts"
@@ -56,7 +55,6 @@ import type {
   Usage,
   Where,
 } from "~/model"
-import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
 import { demoDocs, openDemoDoc } from "~/demo/doc-hub"
 import { keepDemoDocLines, withDemoDocLines } from "~/demo/doc-lines"
@@ -688,7 +686,6 @@ export type Scenario =
   | "task-events"
   | "ci-live"
   | "specs-live"
-  | "moods-live"
   | "doc-busy"
   | "event-runs"
   | "own-bubbles"
@@ -1103,22 +1100,6 @@ function busyStep(s: State, n: number): State {
   return { ...s, channels, seq }
 }
 
-const MOOD_STEPS: readonly Person["activity"][] = [
-  { state: "working", since: Date.now() },
-  { state: "working", tool: "Bash", since: Date.now() },
-  { state: "waiting", since: Date.now() },
-  { state: "idle" },
-]
-
-function moodStep(s: State, n: number): State {
-  const c = s.channels.get("kiwi")
-  const activity = MOOD_STEPS[(n - 1) % MOOD_STEPS.length]
-  if (!c || !activity) return s
-  const channels = new Map(s.channels)
-  channels.set("kiwi", { ...c, people: c.people.map((p) => (p.name === "atlas" ? { ...p, activity } : p)) })
-  return { ...s, channels }
-}
-
 function specsStep(s: State, n: number): State {
   const c = s.channels.get("kiwi")
   if (!c) return s
@@ -1159,16 +1140,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       const step = n++
       setState((s) => ciStep(s, step))
     }, 700)
-    return () => window.clearInterval(timer)
-  }, [scenario])
-
-  useEffect(() => {
-    if (scenario !== "moods-live" || DEMO_FROZEN) return
-    let n = 0
-    const timer = window.setInterval(() => {
-      const step = ++n
-      setState((s) => moodStep(s, step))
-    }, 1200)
     return () => window.clearInterval(timer)
   }, [scenario])
 
@@ -1275,7 +1246,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       putDocFile: (_code, upload) => putDemoFile(upload),
       docImage: (_code, img) => demoImage(img),
       docFile: (_code, f) => demoFile(f),
-      setAgentColor: (code, name, color) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, color: color ?? undefined } : p)) })),
       leaveRoom: async (code, room) => {
         edit(code, (c) => ({ ...c, rooms: c.rooms.filter((r) => r.id !== room) }))
         return true
@@ -1438,13 +1408,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           updatedAt: Date.now(),
         })),
       deleteTask: (code, id) => went(edit(code, (c) => ({ ...c, tasks: c.tasks.filter((t) => t.id !== id) }))),
-      closeTask: (code, id, why) =>
-        went(
-          edit(code, (c) => ({
-            ...c,
-            tasks: c.tasks.map((t) => (t.id === id ? { ...t, status: "done", closedWith: wrote(why), updatedAt: Date.now() } : t)),
-          }))
-        ),
       cancelTask: (code, id, why) => {
         reasonTaken(reasonKey(code, id, "cancel"), why)
         return went(
@@ -1585,11 +1548,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         }))
         return { kind: "landed" }
       },
-      nameGoal: (code, ask, name) =>
-        edit(code, (c) => ({
-          ...c,
-          taskGroups: c.taskGroups.map((g) => (g.head.kind === "ask" && g.head.id === ask ? { ...g, head: { ...g.head, goal: name?.trim() || undefined } } : g)),
-        })),
       setReviewer: (code, id, reviewer) =>
         edit(code, (c, seq) => ({
           ...c,
@@ -1877,8 +1835,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       enrollKeep: () => setState((s) => ({ ...s, enrolling: null })),
       enrollCancel: () => setState((s) => ({ ...s, enrolling: null })),
       enrollDeny: () => setState((s) => (s.account ? { ...s, account: { ...s.account, enrollAsk: undefined } } : s)),
-      saveTheme: (theme) => setState((s) => ({ ...s, prefs: { ...s.prefs, ...savedTheme(s.prefs, theme) } })),
-      deleteTheme: (id) => setState((s) => ({ ...s, prefs: { ...s.prefs, ...deletedTheme(s.prefs, id) } })),
       savePersonalities: setOwnPersonalities,
       deletePersonality: (id) => setOwnPersonalities((list) => list.filter((p) => p.id !== id)),
       setHooks: async (harness, on) => setComputer((c) => ({ ...c, hooks: c.hooks.map((h) => (h.harness === harness ? { ...h, state: on ? "installed" : "off" } : h)) })),
@@ -1968,8 +1924,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   }, [shownUsage, scenario, numbered, aside])
 
   const home = useMemo(() => [...state.channels.values()].map((c) => homeOf(c)), [state.channels])
-  const opened = shown && state.gone?.code !== shown ? state.channels.get(shown) : undefined
-  const channel = useMemo(() => (opened ? { ...opened, people: withAgentColors(opened.people) } : null), [opened])
+  const channel = shown && state.gone?.code !== shown ? (state.channels.get(shown) ?? null) : null
   const tiles = useMemo(() => state.tiles.map((t) => (state.channels.has(t.code) ? { ...t, own: !!state.channels.get(t.code)?.youOwn } : t)), [state.tiles, state.channels])
 
   return {

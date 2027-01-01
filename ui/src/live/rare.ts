@@ -2,21 +2,12 @@ import { cutText, wholeText } from "@kiwi/core/whole-text.ts"
 import "~/i18n/en/live-later"
 import "~/i18n/en/specs"
 import { ANYONE, type OnScreen, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import {
-  approveTask as approving,
-  cancelTask as cancelling,
-  changeReviewer,
-  closeLanding,
-  deleteTask as deleting,
-  endStep as endingStep,
-  finishTask as finishing,
-  sendBackTask,
-} from "@kiwi/channel/task-sends.ts"
+import { approveTask as approving, cancelTask as cancelling, changeReviewer, deleteTask as deleting, endStep as endingStep, finishTask as finishing, sendBackTask } from "@kiwi/channel/task-sends.ts"
 import { closedDigest } from "@kiwi/channel/task-digest.ts"
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission-answers.ts"
-import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type SpecVerdict, type StepReply } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type SpecVerdict, type StepReply } from "@kiwi/core/protocol.ts"
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
 import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
 import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
@@ -87,15 +78,6 @@ export async function cancelTask(code: string, id: number, why: string, on: Seen
   )
 }
 
-export async function closeTask(code: string, id: number, why: string, on: Seen): Promise<void> {
-  const run = need(code)
-  const task = run.state.tasks.get(id)
-  if (!task) throw new Error(goneWords("unsent", run, id, on))
-  const note = why.trim()
-  if (!note) throw new Error(t("live.rare.say.why.closed"))
-  await decides(run, id, on, (shown) => closeLanding(task, note, shown))
-}
-
 export async function editTask(code: string, id: number, change: { title?: string; detail?: string }): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
@@ -152,12 +134,6 @@ export async function setReviewer(code: string, id: number, reviewer: string): P
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
   if (reviewer !== ANYONE) memberOf(run, reviewer)
   await sends(run, changeReviewer(task, reviewer, run.me))
-}
-
-export async function nameGoal(code: string, ask: number, name: string | null): Promise<void> {
-  const run = need(code)
-  const clean = cutText(name?.trim() ?? "", MAX_GOAL_NAME) || null
-  await event(run, clean ? `named the goal of #${ask}: ${clean}` : `#${ask}'s goal unnamed`, { op: "ask.name", ask, name: clean })
 }
 
 export async function newSpec(code: string, words: string, text: string): Promise<number> {

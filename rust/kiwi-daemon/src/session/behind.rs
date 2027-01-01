@@ -764,7 +764,7 @@ pub(crate) mod tests {
             ch
         }
 
-        fn event(&self, seq: i64, ev: Value) -> Value {
+        pub(crate) fn event(&self, seq: i64, ev: Value) -> Value {
             use kiwi_proto::crypto::seal;
             let p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ev": ev, "ts": 1});
             let p = self.ash.sign(p.as_object().unwrap()).unwrap();

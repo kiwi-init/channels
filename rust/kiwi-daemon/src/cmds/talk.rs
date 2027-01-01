@@ -802,13 +802,28 @@ fn sent_but_unheard(seq: i64, read_by: Option<&str>, line: Option<&LineEnd>, why
         .chain(read_by.map(str::to_owned))
         .chain([wait_failed(seq, why)])
         .collect();
-    json!({ "text": "", "data": { "seq": seq }, "stderr": said.join("\n"), "exit": 1 })
+    json!({ "text": "", "lines": true, "stderr": said.join("\n"), "exit": 1 })
 }
 
 fn wait_failed(seq: i64, why: &str) -> String {
     format!(
         "channels: waiting for an answer to #{seq} failed: {why}; don't send it again, replies will still arrive when you listen"
     )
+}
+
+fn answer_lines(
+    answers: &[kiwi_core::wire::Message],
+    json: bool,
+    me: &str,
+) -> Result<String, crate::Failure> {
+    let lines: Vec<String> = answers
+        .iter()
+        .map(|m| match json {
+            true => serde_json::to_string(m).map_err(|e| fail(e.to_string())),
+            false => Ok(kiwi_core::format::format_message(m, None, None, Some(me))),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(lines.join("\n"))
 }
 
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
@@ -1100,15 +1115,16 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .collect::<Vec<_>>()
                 .join("\n"),
             "exit": 2,
+            "lines": true,
         }));
     }
-    let me = s.me().to_string();
-    let lines: Vec<String> = replies
-        .iter()
-        .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
-        .collect();
-    let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
-    done_beside(lines.join("\n"), data, &beside)
+    let mut out = done_beside(
+        answer_lines(&replies, c.json, s.me())?,
+        Value::Null,
+        &beside,
+    )?;
+    out["lines"] = Value::Bool(true);
+    Ok(out)
 }
 
 /// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
@@ -2419,10 +2435,27 @@ mod tests {
             assert_eq!(said[..2], [first, "read by both"]);
             assert!(said[2].contains("failed: no relay; don't send it again"));
             assert_eq!(
-                (&out["data"], &out["exit"]),
-                (&json!({"seq": 7}), &json!(1))
+                (&out["text"], &out["lines"], &out["exit"]),
+                (&json!(""), &json!(true), &json!(1))
             );
+            assert_eq!(out.get("data"), None);
         }
+    }
+
+    #[test]
+    fn several_answers_are_one_json_object_per_line() {
+        let answers = [(5, "yes,\nhere"), (6, "and here")].map(|(seq, body)| {
+            serde_json::from_value::<Message>(json!({ "v": 1, "id": "a", "from": "jon",
+                "kind": "msg", "body": body, "re": [4], "ts": 0, "seq": seq, "sigOk": true }))
+            .unwrap()
+        });
+        let said = answer_lines(&answers, true, "dev").unwrap();
+        let read: Vec<Value> = said
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(read, answers.map(|m| serde_json::to_value(m).unwrap()));
+        assert_eq!(answer_lines(&[], true, "dev").unwrap(), "");
     }
 
     #[test]

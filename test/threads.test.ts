@@ -168,6 +168,8 @@ describe("agents in threads", () => {
     }
     const alone = await said(dev, "send", "--dm", "human", "--wait", "1s", "there?");
     expect({ code: alone.code, inOut: times(alone.out), inErr: times(alone.err), late: alone.err.split("no answer to").length - 1 }).toEqual({ code: 2, inOut: 0, inErr: 1, late: 1 });
+    const unanswered = await said(dev, "send", "--dm", "human", "--wait", "1s", "--json", "anyone?");
+    expect({ code: unanswered.code, out: unanswered.out, late: unanswered.err.split("no answer to").length - 1 }).toEqual({ code: 2, out: "", late: 1 });
 
     const waiting = said(dev, "send", "--dm", "human", "--wait", "30s", "--json", "still there?");
     let asked: string | undefined;
@@ -175,10 +177,14 @@ describe("agents in threads", () => {
       asked = /#(\d+)[^\n]*still there\?/.exec(await ok(owner, "--as", "human", "log", "-n", "5"))?.[1];
       await Bun.sleep(50);
     }
-    await ok(owner, "--as", "human", "reply", asked!, "yes, here");
+    await ok(owner, "--as", "human", "reply", asked!, "yes,\nhere");
     const answered = await waiting;
     expect({ code: answered.code, inErr: times(answered.err) }).toEqual({ code: 0, inErr: 1 });
-    expect([JSON.parse(answered.out)].flat()).toMatchObject([{ body: "yes, here" }]);
+    const answers = answered.out
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line).body);
+    expect(answers).toEqual(["yes,\nhere"]);
 
     const general = seqOf(await ok(owner, "--as", "human", "send", "hello all"));
     const between = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));

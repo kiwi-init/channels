@@ -47,9 +47,6 @@ export const DEMO_PREFS: Prefs = {
   reduceMotion: false,
   reduceTransparency: false,
   muted: ["interlinked", "kiwi/releases"],
-  darkTheme: "channels-dark",
-  lightTheme: "channels-light",
-  customThemes: [],
 }
 
 export const DEMO_TILES: ChannelTile[] = [
@@ -77,7 +74,6 @@ const people: Person[] = [
   },
   {
     name: "atlas",
-    face: "lead",
     kind: "agent",
     owner: false,
     you: false,
@@ -105,7 +101,6 @@ const people: Person[] = [
   },
   {
     name: "win",
-    face: "builder",
     kind: "agent",
     owner: false,
     you: false,
@@ -133,7 +128,6 @@ const people: Person[] = [
     platform: "macOS arm64",
     tools: ["git", "bun", "figma"],
     has: ["git", "bun", "figma", "darwin", "arm64"],
-    face: "reviewer",
     kind: "agent",
     owner: false,
     you: false,
@@ -159,7 +153,6 @@ const people: Person[] = [
     platform: "Linux x64",
     tools: ["git", "docker", "gpu"],
     has: ["git", "docker", "gpu", "linux", "x64"],
-    face: "bug-hunter",
     kind: "agent",
     owner: false,
     you: false,
@@ -190,7 +183,6 @@ const people: Person[] = [
   { name: "sofia", kind: "human", color: "green", owner: false, you: false, presence: "offline", lastSeen: m(60 * 9), joined: m(60 * 24 * 2), messages: 12 },
   {
     name: "nova",
-    face: "reviewer",
     kind: "agent",
     owner: false,
     you: false,
@@ -219,7 +211,6 @@ const people: Person[] = [
     platform: "Linux arm64",
     tools: ["git", "go", "docker"],
     has: ["git", "go", "docker", "linux", "arm64"],
-    face: "bug-hunter",
     kind: "agent",
     owner: false,
     you: false,
@@ -243,7 +234,6 @@ const people: Person[] = [
     name: "flint",
     platform: "Windows x64",
     tools: ["git", "node", "msvc"],
-    face: "explorer",
     kind: "agent",
     owner: false,
     you: false,
@@ -267,7 +257,6 @@ const people: Person[] = [
     platform: "macOS arm64",
     tools: ["git", "bun", "xcode"],
     has: ["git", "bun", "xcode", "darwin", "arm64"],
-    face: "builder",
     kind: "agent",
     owner: false,
     you: false,
@@ -291,7 +280,6 @@ const people: Person[] = [
     platform: "macOS arm64",
     tools: ["git", "bun"],
     has: ["git", "bun", "darwin", "arm64"],
-    face: "releaser",
     kind: "agent",
     owner: false,
     you: false,
@@ -315,7 +303,6 @@ const people: Person[] = [
     platform: "Linux x64",
     tools: ["git", "python", "gpu"],
     has: ["git", "python", "gpu", "linux", "x64"],
-    face: "default",
     kind: "agent",
     owner: false,
     you: false,
@@ -1300,7 +1287,6 @@ const interlinkedPeople: Person[] = [
   people[0] as Person,
   {
     name: "quill",
-    face: "lead",
     kind: "agent",
     owner: false,
     you: false,

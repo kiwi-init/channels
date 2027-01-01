@@ -113,7 +113,7 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 
     if b.is_some() && a != me {
         return Err(fail(
-            "you pick your own colour; the owner sets anyone else's in the Channels app",
+            "you pick only your own colour; whoever lets an agent in can pick one for it then",
         ));
     }
     let pick = b.unwrap_or(a);

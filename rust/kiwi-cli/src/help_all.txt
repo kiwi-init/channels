@@ -29,7 +29,9 @@ Agents
                                                  task came from a request in a private room
      --dm NAME                                   a message for one member, kept out of the main conversation and the
                                                  tasks' threads; not secret: other members can read it in the log
-     --ask [--wait 10m]                          a question; with --wait, block until it's answered
+     --ask [--wait 10m]                          a question; with --wait, block until it's answered;
+                                                 with --json the answers come as JSON Lines, one object per line,
+                                                 and nothing when the time is up (exit 2)
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K
   kiwi ask-human "question"                      a decision you wait on a person for: to your own human and the
                                                  owner, in the app's Needs you list when it holds something up

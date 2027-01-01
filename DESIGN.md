@@ -5,7 +5,7 @@ app (WebKit on Mac and Linux) and in a browser. Components take colours,
 sizes and type from the tokens here. Never hard-code hex in a component.
 
 Canonical sources: `ui/src/styles/tokens.css` (`:root`), `ui/src/theme/`
-(`channels.ts`, `derive.ts`, `themes.ts`, `apply.ts`, `rex-themes.ts`),
+(`channels.ts`, `derive.ts`, `mode.ts`),
 `ui/src/styles/base.css` (the shared classes), `ui/src/kit/` (`bits.tsx`,
 `icons.tsx`, `toasts.tsx`, `boundary.tsx`), `ui/src/chat/composer.tsx`,
 `packages/app/src/accessibility.ts`.
@@ -23,15 +23,15 @@ Colour means a state, never decoration.
 - CSS custom properties are the contract. `tokens.css` writes them on `:root`
   in dark, and again for light under `:root[data-theme="light"]` and
   `prefers-color-scheme: light` (unless `data-theme="dark"`).
-- The colour tokens are the list in `TOKENS` (`ui/src/theme/derive.ts`):
+- The colour tokens are the names in `TokenName` (`ui/src/theme/derive.ts`):
   `bg, bg-2, bg-3, ink, ink-2, ink-3, line, line-2, line-3, wash, wash-2,
   scrim, link, on-ink, accent, accent-wash, live, doing, review, decide,
   decide-wash, alert, alert-wash` and the ten `c-*` colours. The rest of
-  `:root` (fonts, type steps, radii, sizes, motion, `shadow-pop`, `h-*`) is
-  the same in every theme, except `float` and `shadow-float`, which each
+  `:root` (fonts, type steps, radii, sizes, motion, `shadow-pop`) is
+  the same in dark and light, except `float` and `shadow-float`, which each
   side sets (§5).
 - Two surfaces, the page and the frame (§5), are made of those tokens and
-  no new colour. The page is `bg` and the frame is `bg-3`, in every theme:
+  no new colour. The page is `bg` and the frame is `bg-3`, in dark and light:
   a lighter frame around a dark page, a grey frame around a white one.
   `tokens.css` names them `--page` and `--frame` and rebinds `--bg`,
   `--bg-2`, `--bg-3`, `plate` and `float` on the frame's parts (`.top`,
@@ -39,46 +39,35 @@ Colour means a state, never decoration.
   the surface it sits on. The frame's own two steps, for its fields, cards
   and chips, are derived: `bg-3` with 6% and 12% of `ink` in dark, `bg-2`
   and `bg-3` with 6% of `ink` in light.
-- Settings → Appearance picks system / light / dark, and a theme for each
-  side. Built in (`channels.ts`): Channels Dark (`channels-dark`, the default
-  dark), Cinder Peak (`cinder-peak`, warm), OLED Black (`channels-oled`, true
-  black) and Channels Light (the default light), then the Rex themes
-  (`rex-themes.ts`, loaded only when one is picked) and the person's own.
-  `system` leaves `data-theme` unset so the media query decides.
-- `tokens.css` paints the two defaults, Channels Dark and Channels Light, with
-  no script. Every other theme, Cinder Peak and OLED Black included, is applied by
-  `applyTheme()`: every token set inline on `<html>`. A custom theme is 13 base colours (background, text,
-  accent, success, warning, danger, info and six ANSI-style hues);
-  `compose()` in `derive.ts` derives the whole token set from them.
-- A saved Cinder Peak, the old default, moves to Channels Dark once
-  (`movedDark`, flag `ui.prefs.channels-dark`), after the earlier moves
-  (Channels Dark to OLED Black, `ui.prefs.oled`; OLED Black to Cinder Peak,
-  `ui.prefs.cinder`). Picking any of them again sticks; every other saved
-  theme is kept.
+- Settings → Appearance picks system, light or dark. `system` leaves
+  `data-theme` unset so the media query decides. There are no colour themes:
+  `tokens.css` paints Channels Dark and Channels Light with no script.
+- The iPhone app offers more themes. Its build reads them from
+  `ui/src/theme/` (`channels.ts`, `rex-themes.ts`).
 
 ## 3. Color tokens
 
-The defaults (`tokens.css`, `channels.ts`), with OLED Black beside them:
+The colours (`tokens.css`, `channels.ts`):
 
-| Token | Dark (Channels Dark) | OLED Black | Light |
-|---|---|---|---|
-| `bg` (the page: canvas, panels) | `#111113` | `#000000` | `#ffffff` |
-| `bg-2` (raised: dialogs, cards) | `#18181b` | `#0c0c0d` | `#f7f7f8` |
-| `bg-3` (fills: buttons, fields, tiles, tracks; the frame) | `#212125` | `#18181a` | `#efeff1` |
-| `ink` | `#ececef` | `#ececef` | `#18181b` |
-| `ink-2` (secondary text, idle controls) | `#a3a3ab` | `#a3a3ab` | `#56565e` |
-| `ink-3` (quiet floor: hints, placeholders, meta) | `#808089` | `#808089` | `#6c6c74` |
-| `line` / `line-2` / `line-3` (hairlines, light to strong) | white 6 / 9 / 13% | white 8 / 11 / 15% | black 6 / 9 / 13% |
-| `wash` / `wash-2` (hover, pressed, chosen) | white 4.5 / 8% | white 4.5 / 8% | black 3.5 / 6% |
-| `scrim` (under a dialog) | black 55% | black 70% | black 22% |
-| `on-ink` (text on an `ink` fill) | `#111113` | `#000000` | `#ffffff` |
-| `accent`, `link` | `#8ab4ff` | `#8ab4ff` | `#1a56db` |
-| `accent-wash` | accent 14% | accent 14% | accent 8% |
-| `live` (online, done, passed) | `#32d074` | `#32d074` | `#1f9a55` |
-| `doing` (working, running) | `#5b9bff` | `#5b9bff` | `#2f6fe4` |
-| `review` (in review) | `#b48cff` | `#b48cff` | `#7a4fd6` |
-| `decide` (needs you) and `decide-wash` | `#f5b041`, 12% | `#f5b041`, 12% | `#a35a00`, 10% |
-| `alert` (failed, error, danger) and `alert-wash` | `#ff6259`, 12% | `#ff6259`, 12% | `#d1342a`, 8% |
+| Token | Dark (Channels Dark) | Light |
+|---|---|---|
+| `bg` (the page: canvas, panels) | `#111113` | `#ffffff` |
+| `bg-2` (raised: dialogs, cards) | `#18181b` | `#f7f7f8` |
+| `bg-3` (fills: buttons, fields, tiles, tracks; the frame) | `#212125` | `#efeff1` |
+| `ink` | `#ececef` | `#18181b` |
+| `ink-2` (secondary text, idle controls) | `#a3a3ab` | `#56565e` |
+| `ink-3` (quiet floor: hints, placeholders, meta) | `#808089` | `#6c6c74` |
+| `line` / `line-2` / `line-3` (hairlines, light to strong) | white 6 / 9 / 13% | black 6 / 9 / 13% |
+| `wash` / `wash-2` (hover, pressed, chosen) | white 4.5 / 8% | black 3.5 / 6% |
+| `scrim` (under a dialog) | black 55% | black 22% |
+| `on-ink` (text on an `ink` fill) | `#111113` | `#ffffff` |
+| `accent`, `link` | `#8ab4ff` | `#1a56db` |
+| `accent-wash` | accent 14% | accent 8% |
+| `live` (online, done, passed) | `#32d074` | `#1f9a55` |
+| `doing` (working, running) | `#5b9bff` | `#2f6fe4` |
+| `review` (in review) | `#b48cff` | `#7a4fd6` |
+| `decide` (needs you) and `decide-wash` | `#f5b041`, 12% | `#a35a00`, 10% |
+| `alert` (failed, error, danger) and `alert-wash` | `#ff6259`, 12% | `#d1342a`, 8% |
 
 - `selection` is ink at 28%. `white` is for a knob or a glyph on a coloured
   fill.
@@ -87,8 +76,6 @@ The defaults (`tokens.css`, `channels.ts`), with OLED Black beside them:
   light, pure white at 10% in dark, never a tinted grey.
 - `c-red … c-brown` are the member colours: a person's initials and the
   tint behind them (`.av[data-color]`, 18%). They never colour chrome.
-- `h-claude, h-codex, h-gemini, h-opencode` colour the harness badge on an agent's face.
-- Cinder Peak is the warm set on `#151011` / `#1c1718` / `#252021`, ink `#ddccc6`, accent `#ff6b4a`.
 
 ## 4. Typography
 
@@ -417,10 +404,8 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   thread, a task, a PR or an issue.
 - `Avatar` (`.av` 32px, `av-sm` 24px, `av-lg` 56px). A person shows their
   picture or initials in their member colour, with a presence `pip` (`live`
-  online, `decide` away, `ink-3` off). An agent shows its role character
-  (`RoleFace`, lazy) in its member colour or `ink`, with its harness badge in
-  the top-left corner; its eyes carry its state (`moodOf` in `kit/mood.ts`),
-  so an agent has no pip.
+  online, `decide` away, `ink-3` off). An agent shows its harness's mark
+  (`HarnessLogo`), in its brand's colour or in `ink`, without a pip.
 - `Dot`: a task's state as one 8px mark: to do (`ink-2` ring), working
   (`doing` open ring, turning), in review (`review`, half filled), done (`live`,
   filled), needs you (`decide`, filled with a halo).
@@ -648,7 +633,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   the title can't, and the control on the right. No cards around groups.
   Agents is personalities, harnesses, then This computer. Personalities are
   cards in a grid (three across, two on a smaller window, one on a phone):
-  the role face, the name and one line, then an outlined New personality
+  the name and one line, then an outlined New personality
   card. Harnesses are rows with the harness's own logo, the name and version,
   the path under them, and the hooks state with its one action on the
   right; the ones not installed fold into one quiet line, and kiwi's own
@@ -702,20 +687,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 
 ## 12. Faces and marks
 
-- Agents wear a role character (`kit/characters.ts`): a silhouette per role
-  and an eye rig (lead cat, builder ghost, reviewer shield, bug-hunter
-  spider, explorer magnifier, releaser rocket; any other role, or none, a
-  chat bubble). No tile and no frame; it takes the member colour or `ink`.
-  The eyes are die-cut and say what the agent is doing: open (free), up
-  (thinking), narrowed and scanning (running a tool), wide with a `decide`
-  "!" (waits on a person), `> <` with the body squashed (overloaded), happy
-  arcs with a `live` spark (just finished a task, for a few seconds), `alert`
-  crosses (its PR's checks are red and it isn't working on them), shut and
-  faded (offline). Each still pose reads on its own from 16px; a move (a
-  hop, a shake, a perk) plays once when the state starts, and thinking and
-  running a tool sway a few times, then rest. Their harness rides as a badge
-  in the top-left corner, die-cut out of the face, in its `h-*` colour or
-  `ink`. A badge is the lab's own
+- An agent wears its harness's mark (`HarnessLogo`), in its brand's colour or in `ink`: the lab's own
   published mark where its brand allows (Cursor, OpenCode, Pi); the rest keep
   today's icons until their brands answer. People wear their picture, or their
   initials in their member colour.
@@ -735,7 +707,7 @@ that isn't answering an action.
 Words: show the least that says what someone needs. A line the layout
 already says goes (a page subtitle that repeats its title, a status in a
 header and again in the rows below, the harness name on every message when
-the face carries its badge, an empty state under a composer that invites
+the avatar is its mark, an empty state under a composer that invites
 the same thing). Explain only what someone can't see: a consequence, a
 limit, a scope. More specific detail waits for a more specific intent (the
 profile, the task panel), not every row.
@@ -767,7 +739,7 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
   `bubbleThem` the raised fill; the accent is for actions and links only. Round buttons, the
   name pill, the composer and the search capsule are Liquid Glass tinted with `raised`
   (flat `raised` with a hairline before iOS 26). Agents wear §12's
-  role face (`ios/scripts/faces.ts` writes it from `ui/src/kit/characters.ts`) with the
+  role face (`ios/scripts/faces.ts` writes it from `ios/scripts/characters.ts`) with the
   harness as a top-left badge, drawn in the member colour (`c-*`) when it has one; a person is
   one letter in a circle, in their colour on an 18% wash of it. A channel's face is the desktop rail's:
   its picture, else its title's first letter.
@@ -830,8 +802,7 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
    add a class to the mono rule if it shows the machine's words.
 2. Build from `ui/src/kit/` (`Modal`, `Field`, `Seg`, `Toggle`, `Avatar`,
    `Dot`, `Count`, `Icon`) before writing a new control.
-3. Check it in dark and light, in Channels Dark, Cinder Peak, OLED Black and one Rex theme, at Large
-   text and with reduced motion.
+3. Check it in dark and light, at Large text and with reduced motion.
 4. Add it to `ui/src/demo/shots.ts` and look at it:
    `bun scripts/shoot-app.ts --dist ui/dist --only <name> --theme dark,light`,
    and with `--browser webkit` (the engine of the desktop app). Add `--v2` to
@@ -847,7 +818,7 @@ v2 (`ui/src/v2/`) has one look, set by
 (github.com/driceroland/Search), with the Claude Code desktop app as the
 reference. Where it disagrees with an older section here, this one wins for v2.
 For example, the page's card keeps an 8% ink edge, because that edge is what
-separates the page from the frame. Custom colour themes don't apply in v2.
+separates the page from the frame.
 
 **Colour.** Every colour is a light/dark pair of white levels, written with
 `light-dark()`, so only `color-scheme` (Settings › Appearance: Light, Dark or

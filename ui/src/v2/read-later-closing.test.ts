@@ -25,7 +25,7 @@ test("Mark all as read is on the disk when the window closes while Undo is still
     const reader = readerOf(code, "pk-jow")
     return () => {
       markSeenIn(reader, { [READ_FLOOR]: 30 })
-      markSeenTo(code, 30)
+      markSeenTo(reader, 30)
     }
   }
   readLater(
@@ -36,5 +36,5 @@ test("Mark all as read is on the disk when the window closes while Undo is still
   page.dispatchEvent(new Event("pagehide"))
   const kept = (key: string) => JSON.parse(disk.get(key) ?? "null")
   expect(["a", "b"].map((code) => kept(`mc.places-seen.${code}:pk-jow`))).toEqual([{ [READ_FLOOR]: 30 }, { [READ_FLOOR]: 30 }])
-  expect(kept("mc.news")).toEqual({ a: { seen: 30, needs: 0 }, b: { seen: 30, needs: 0 } })
+  expect(kept("mc.news")).toEqual({ "a:pk-jow": { seen: 30, needs: 0 }, "b:pk-jow": { seen: 30, needs: 0 } })
 })

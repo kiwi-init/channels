@@ -13,7 +13,6 @@ import { Empty } from "~/kit/empty"
 import { Toggle } from "~/kit/form"
 import { Modal } from "~/kit/modal"
 import { Track } from "~/kit/glide"
-import { Swatches } from "~/kit/swatches"
 import { Icon } from "~/kit/icons"
 import { ageOf, ago } from "~/kit/time"
 import { copyText } from "~/kit/toasts"
@@ -25,7 +24,6 @@ import { contextOf } from "~/doing"
 import { lineOf } from "~/v2/lead-state"
 import { Confirm, Group, InlineEdit, Row } from "~/settings/controls"
 import { personGo } from "~/person-go"
-import { useLook } from "~/kit/look"
 
 const since = (at: number): string => {
   const age = ageOf(at)
@@ -276,7 +274,6 @@ function Facts({ channel, person }: { channel: Channel; person: Person }) {
 function Manage({ channel, person }: { channel: Channel; person: Person }) {
   const { app, go, toast } = useApp()
   const [confirm, setConfirm] = useState(false)
-  const look = useLook()
   const agent = person.kind === "agent"
   const roles = [...new Set(["lead", ...(person.role ? [person.role] : [])])]
   const persona = personaOf(app.personas, person.persona)
@@ -346,11 +343,6 @@ function Manage({ channel, person }: { channel: Channel; person: Person }) {
                 </select>
                 <Icon name="down" size={14} />
               </span>
-            </Row>
-          )}
-          {agent && look !== "logos" && (
-            <Row label={t("modals.profile.colour")} hint={t("modals.profile.colour.hint")} wide>
-              <Swatches color={person.color} onPick={(c) => app.actions.setAgentColor(channel.code, person.name, c)} />
             </Row>
           )}
         </Group>

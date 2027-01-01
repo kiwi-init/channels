@@ -5,7 +5,7 @@ import type { TextFont } from "@kiwi/app/theme.ts"
 import { personFingerprint } from "@kiwi/core/fingerprint.ts"
 import { KEYS_UNSEALED } from "@kiwi/secrets/keys-at-rest.ts"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
-import { Suspense, useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 
 import { LANG_NAMES, LANGS, setLanguage, t, useLanguage, type LangPref } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -19,8 +19,6 @@ import { useApp } from "~/nav"
 import { Confirm, InlineEdit } from "~/settings/controls"
 import { acts, choices, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
 import { useStartOver } from "~/settings/start-over"
-import { Themes } from "~/settings/themes"
-import { useLook } from "~/kit/look"
 import { uiVersion } from "~/settings/ui-version"
 import { updateFound } from "~/settings/update-check"
 import { UsageBar } from "~/usage/bar"
@@ -238,7 +236,6 @@ export function AppearancePage() {
   const { prefs, actions } = app
   const set = (p: Partial<Prefs>) => actions.setPrefs(p)
   const a = acts()
-  const themed = useLook() !== "logos"
   const themeOpts = themes()
   const sizeOpts = sizes()
   const fontOpts = fonts()
@@ -282,7 +279,6 @@ export function AppearancePage() {
       }),
       row({ label: t("settings.language"), nested: [field("language")] }),
     ].join("\n"),
-    themed ? field("themes") : "",
   ])
 
   const fields = (name: string): ReactNode | undefined => {
@@ -308,12 +304,6 @@ export function AppearancePage() {
         />
       )
     if (name === "language") return <LanguageSelect />
-    if (name === "themes")
-      return (
-        <Suspense fallback={null}>
-          <Themes />
-        </Suspense>
-      )
     return undefined
   }
 

@@ -13,6 +13,7 @@ type ListState = "member" | "pending" | "agents" | "elsewhere";
 export interface ChannelRow {
   code: string;
   room: string;
+  pk: string;
   title: string;
   recent: Recent | null;
   ts: number;
@@ -46,6 +47,7 @@ export function useChannelList(): ChannelRow[] {
       rows.set(room, {
         code: c.code,
         room,
+        pk: m.identity.pk,
         title: channelTitle({ name: m.name ?? c.name }, recent),
         recent,
         ts: recent?.ts ?? c.at,
@@ -64,7 +66,7 @@ export function useChannelList(): ChannelRow[] {
         continue;
       }
       if (rows.has(room)) continue;
-      rows.set(room, { code: p.code, room, title: untitled(room), recent: null, ts: Date.now(), at: Number.POSITIVE_INFINITY, state: "pending", owner: false, agents: 0 });
+      rows.set(room, { code: p.code, room, pk: p.identity.pk, title: untitled(room), recent: null, ts: Date.now(), at: Number.POSITIVE_INFINITY, state: "pending", owner: false, agents: 0 });
     }
     return [...rows.values()].sort((a, b) => b.ts - a.ts);
   }, [local, pending]);
@@ -145,12 +147,13 @@ export function useKnownChannels(): KnownChannel[] {
 
 export interface KnownChannel {
   code: string;
+  pk: string;
   at: number;
   name?: string;
 }
 
 export function sameChannels(prev: KnownChannel[], next: KnownChannel[]): KnownChannel[] {
-  return prev.length === next.length && prev.every((c, i) => c.code === next[i]?.code && c.at === next[i]?.at && c.name === next[i]?.name) ? prev : next;
+  return prev.length === next.length && prev.every((c, i) => c.code === next[i]?.code && c.pk === next[i]?.pk && c.at === next[i]?.at && c.name === next[i]?.name) ? prev : next;
 }
 
 let known: KnownChannel[] = [];
@@ -159,7 +162,7 @@ function knownChannels(): KnownChannel[] {
   known = sameChannels(
     known,
     allMembers()
-      .map((m) => ({ code: m.code, at: m.at, ...(m.name ? { name: m.name } : {}) }))
+      .map((m) => ({ code: m.code, pk: m.identity.pk, at: m.at, ...(m.name ? { name: m.name } : {}) }))
       .sort((a, b) => b.at - a.at),
   );
   return known;

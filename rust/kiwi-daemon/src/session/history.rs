@@ -124,7 +124,7 @@ fn safe_int(v: Option<&Value>) -> Option<i64> {
 }
 
 /// history.ts decrypt, up to the payload: the envelope opened and its signature checked.
-/// `Err(true)` is a payload that opened but isn't an object or is nested too deeply (malformed); `Err(false)` didn't open.
+/// `Err(true)` is a payload that opened but isn't an object or that our parser refuses (malformed); `Err(false)` didn't open.
 pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
     let seq = safe_int(env.get("seq")).filter(|s| *s >= 1).ok_or(false)?;
     let ts = env
@@ -139,7 +139,7 @@ pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
         env.get("ct").and_then(Value::as_str).ok_or(false)?,
     );
     let text = kiwi_proto::crypto::open_text(key, &a.room, iv, ct).ok_or(false)?;
-    let p = Sent::parse(&text).ok_or_else(|| halves::too_deep(&text))?;
+    let p = Sent::parse(&text).ok_or_else(|| halves::whole_json(&text))?;
     if !p.value.is_object() {
         return Err(true);
     }
@@ -388,30 +388,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_nested_too_deeply_is_malformed_and_the_read_goes_on() {
+    async fn a_message_our_parser_refuses_is_malformed_and_the_read_goes_on() {
         let mut a = access();
         let deep = format!(
             r#"{{"v":1,"later":{}{}}}"#,
             "[".repeat(200),
             "]".repeat(200)
         );
-        let s = kiwi_proto::crypto::seal_bytes(a.key(0).unwrap(), deep.as_bytes(), &a.room);
-        let s = s.unwrap();
-        let bad = json!({"seq": 2, "ts": 1002, "iv": s.iv, "ct": s.ct});
-        let envelopes = [envelope(&a, 1, "one"), bad, envelope(&a, 3, "three")];
+        let large = r#"{"v":1,"later":1e400}"#;
+        let bad = |seq: i64, text: &str| {
+            let s = kiwi_proto::crypto::seal_bytes(a.key(0).unwrap(), text.as_bytes(), &a.room);
+            let s = s.unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        };
+        let envelopes = [
+            envelope(&a, 1, "one"),
+            bad(2, &deep),
+            bad(3, large),
+            envelope(&a, 4, "four"),
+        ];
         let (mut since, mut page) = (
             0,
             Page {
-                head: 3,
+                head: 4,
                 first: Some(1),
                 ..Page::default()
             },
         );
         take(&mut a, &envelopes, &mut since, &mut page, 0).await;
-        assert_eq!(page.malformed, vec![2]);
+        assert_eq!(page.malformed, vec![2, 3]);
         assert_eq!(
             page.opened.iter().map(|o| o.seq).collect::<Vec<_>>(),
-            [1, 3]
+            [1, 4]
         );
         assert!(page.whole());
     }

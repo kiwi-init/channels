@@ -1,11 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreBinaries": [
-    "hyprctl",
-    "swaybg",
-    "gsettings",
     "xdg-user-dir",
-    "weston-screenshooter",
     "iconutil",
     "clang",
     "cc",
@@ -15,18 +11,11 @@
     "mksquashfs",
     "reg",
     "hdiutil",
-    "lsappinfo",
     "dbus-send",
     "gdbus",
     "xdotool",
-    "openbox",
-    "wmctrl",
-    "swaymsg",
-    "grim",
     "secret-tool",
-    "readelf",
-    "sips",
-    "screencapture"
+    "readelf"
   ],
   "workspaces": {
     ".": {

@@ -194,7 +194,7 @@ try {
   const MAIN_DRAFT = "begun in the main chat";
   const DIRECT_DRAFT = "begun in the direct chat";
   const PICTURE = { name: "old.png", mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
-  const OLD_KEYS = ["kiwi:v2", "kiwi:v2:off", "mc.panes"];
+  const OLD_KEYS = ["kiwi:v2", "kiwi:v2:off", "mc.panes", "mc.tint", "mc.accent", "ui.prefs.oled", "ui.prefs.cinder", "ui.prefs.channels-dark"];
   const chat = composer(page);
   await chat.fill(MAIN_DRAFT);
   const draftKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("kiwi:draft:")));
@@ -205,7 +205,20 @@ try {
       const [code] = main.slice("kiwi:draft:".length).split(":");
       localStorage.setItem(direct, JSON.stringify({ text: words, at: Date.now() }));
       localStorage.setItem("kiwi:v2:off", "1");
-      localStorage.setItem("ui.prefs", JSON.stringify({ muted: [code], folders: [{ id: "f", name: "work", codes: [code], open: true }], tabOrder: [code] }));
+      localStorage.setItem(
+        "ui.prefs",
+        JSON.stringify({
+          muted: [code],
+          folders: [{ id: "f", name: "work", codes: [code], open: true }],
+          tabOrder: [code],
+          darkTheme: "mine",
+          lightTheme: "merino-light",
+          customThemes: [{ id: "mine", name: "Mine", appearance: "dark", base: { background: "#200000", text: "#ffeeee", accent: "#ff0055" } }],
+        }),
+      );
+      localStorage.setItem("mc.appearance", "dark");
+      localStorage.setItem("mc.tint", "#ff0055");
+      for (const key of ["mc.accent", "ui.prefs.oled", "ui.prefs.cinder", "ui.prefs.channels-dark"]) localStorage.setItem(key, "1");
       localStorage.setItem("mc.panes", JSON.stringify({ [code ?? ""]: { root: { kind: "leaf", id: "main", nav: null }, focus: "main" } }));
       const db = await new Promise<IDBDatabase>((done, fail) => {
         const open = indexedDB.open("kiwi-drafts", 3);
@@ -228,9 +241,13 @@ try {
     await page.locator(".stash-chip", { hasText: "1" }).waitFor({ timeout: 5000 });
     await until(async () => (await draftKeys()).length === 2);
     const left = await page.evaluate((keys) => [...keys.filter((k) => localStorage.getItem(k) !== null), ...Object.keys(JSON.parse(localStorage.getItem("ui.prefs") ?? "{}"))], OLD_KEYS);
-    if (["folders", "tabOrder", ...OLD_KEYS].some((k) => left.includes(k)) || !left.includes("muted")) throw new Error(`saved after the update: ${left.join(", ")}`);
+    if (["folders", "tabOrder", "darkTheme", "lightTheme", "customThemes", ...OLD_KEYS].some((k) => left.includes(k)) || !left.includes("muted"))
+      throw new Error(`saved after the update: ${left.join(", ")}`);
     if ((await page.evaluate(() => (JSON.parse(localStorage.getItem("ui.prefs") ?? "{}") as { muted: string[] }).muted.length)) !== 1) throw new Error("the channel isn't muted any more");
   }
+  at = "whoever had a colour theme and a tint gets the dark they had, without either";
+  const paints = await page.evaluate(() => ({ mode: document.documentElement.dataset.theme, tint: document.documentElement.style.getPropertyValue("--tint") }));
+  if (paints.mode !== "dark" || paints.tint) throw new Error(`the page shows ${JSON.stringify(paints)}`);
   const oldRow = page.locator(".stash-row", { hasText: `${DIRECT_DRAFT} · ${PICTURE.name}` });
   await page.locator(".stash-chip").click();
   await oldRow.filter({ hasText: `From your chat with ${AGENT}` }).click();

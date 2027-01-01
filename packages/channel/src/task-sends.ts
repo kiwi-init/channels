@@ -24,13 +24,6 @@ export function cancelTask(t: Frozen<Task>, note: string, me: string, on: OnScre
   };
 }
 
-export function closeLanding(t: Frozen<Task>, why: string, on: OnScreen | undefined): TaskSend {
-  return {
-    body: `${taskId(t.id)} closed without landing: ${why}`,
-    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", close: why, ...on }, ...toOwner(t) },
-  };
-}
-
 const others = (names: (string | undefined)[], me: string): { to: string[] } | Record<string, never> => {
   const to = [...new Set(names.filter((n): n is string => !!n && n !== me))];
   return to.length ? { to } : {};

@@ -2,7 +2,7 @@ use kiwi_core::private_room::open_letter;
 use kiwi_core::room_rules::RoomLetter;
 use kiwi_core::wire::{malformation_of, well_formed};
 use kiwi_proto::crypto::{open_sent, open_text};
-use kiwi_proto::halves::{Sent, too_deep};
+use kiwi_proto::halves::{Sent, whole_json};
 use serde_json::{Value, json};
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -10,7 +10,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 #[test]
-fn a_message_nested_too_deeply_is_refused_also_inside_a_letter() {
+fn a_message_only_one_parser_takes_is_refused_also_inside_a_letter() {
     let v: Value = serde_json::from_str(include_str!("../vectors/depth.json")).unwrap();
     let (key, room) = (s(&v, "key"), s(&v, "room"));
     let read = |sent: Option<Sent>| sent.is_some_and(|s| well_formed(&s.value) && s.verify());
@@ -30,7 +30,8 @@ fn a_message_nested_too_deeply_is_refused_also_inside_a_letter() {
         );
         assert_eq!(read(open_letter(room, &letter, key)), want, "{name}");
         let text = open_text(key, room, s(m, "iv"), s(m, "ct")).unwrap();
-        assert_eq!(too_deep(&text), !want, "{name}");
+        assert_eq!(Sent::parse(&text).is_some(), want, "{name}");
+        assert!(whole_json(&text), "{name}");
     }
 }
 

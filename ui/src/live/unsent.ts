@@ -2,7 +2,7 @@ import { forgetSeen } from "@kiwi/app/threads.ts"
 import { forgetUnopened } from "@kiwi/channel/unopened.ts"
 import { forgetNews } from "@kiwi/channel/news.ts"
 import { readerLeaving } from "@kiwi/channel/reader.ts"
-import { seatsIn, whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
+import { whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
 
 import { boxesOf, takeUnkept } from "~/chat/box-key"
@@ -147,8 +147,8 @@ whenOut(forgetBoxes)
 whenForgotten((member) => {
   forgetBoxes(member)
   const { pk } = member.identity
-  if (seatsIn(member.code).every((other) => other === pk)) forgetNews(member.access.roomId)
   const reader = readerLeaving(member.access.roomId, pk)
+  forgetNews(reader)
   forgetSeen(reader)
   forgetUnopened(reader)
   forgetAsides(reader)
@@ -456,8 +456,6 @@ export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending
   const next = list.filter((p) => !owedAgain(p) || !landed.has(p.id))
   return next.length === list.length ? list : next
 }
-
-export const unsentBlock = (list: readonly Pending[], key: number): string | null => list.find((p) => p.key === key)?.block?.id ?? null
 
 export function ownMedia(media: BlockFiles | undefined): Pick<SendOptions, "imgs" | "files"> {
   return {

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { applyStoredAppearance, nextTextSize, parseTextFont, setAppearance, setTextFont, setTextSize, setTint } from "./theme";
+import { applyStoredAppearance, nextTextSize, parseTextFont, setAppearance, setTextFont, setTextSize } from "./theme";
 
 test("the zoom keys step through Settings' text sizes, stop at either end, and ⌘0 goes back to Default", () => {
   expect(nextTextSize("default", "bigger")).toBe("large");
@@ -64,9 +64,6 @@ test("private or sandboxed storage doesn't break boot or the appearance setters"
   expect(styles.get("--text-scale")).toBe("1.25");
   expect(() => setTextFont("inter")).not.toThrow();
   expect(dataset.font).toBe("inter");
-  expect(() => setTint("#123456")).not.toThrow();
-  expect(dataset.tint).toBe("");
-  expect(styles.get("--tint")).toBe("#123456");
 });
 
 test("a full storage still applies the look for this load", () => {
@@ -89,7 +86,4 @@ test("a full storage still applies the look for this load", () => {
   expect(dataset.theme).toBe("light");
   expect(() => setTextSize("larger")).not.toThrow();
   expect(styles.get("--text-scale")).toBe("1.4");
-  expect(() => setTint("#abcdef")).not.toThrow();
-  expect(dataset.tint).toBe("");
-  expect(styles.get("--tint")).toBe("#abcdef");
 });

@@ -10,8 +10,6 @@ import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { blockAfter, blocks, startBlock } from "~/chat/doc/blocks"
 import { docFeed } from "~/chat/doc/feed-of"
 import { giveBackBlock, onGiveBack, takeOutBlock } from "~/chat/doc/give-back"
-import type { Pending } from "~/live/map"
-import { unsentBlock } from "~/live/unsent"
 import { LiveDoc } from "~/chat/doc/live"
 import { postFinished, type Finished } from "~/chat/doc/post"
 import { FRAGMENT, isBack, isSent, schema } from "~/chat/doc/schema"
@@ -255,14 +253,7 @@ describe("a person's block posts as their message when they press Enter", () => 
     const id = start(doc, "jow", "ship it")
     start(doc, "jow")
     await wait(0)
-    const failed: Pending[] = [
-      { key: 7, where: { kind: "main" } as Pending["where"], text: "ship it", at: 1, failed: "offline", block: { th: "th1", id } },
-      { key: 8, where: { kind: "main" } as Pending["where"], text: "not a doc line", at: 2, failed: "offline" },
-    ]
-    expect(unsentBlock(failed, 8)).toBeNull()
-    const back = unsentBlock(failed, 7)
-    if (!back) throw new Error("no block")
-    giveBackBlock(back)
+    giveBackBlock(id)
     expect(blocksOf(doc).find((b) => b.id === id)?.sent ?? false).toBe(false)
     doc.transact(() => threadOf(doc).delete(threadOf(doc).length - 1, 1))
     start(doc, "jow")
