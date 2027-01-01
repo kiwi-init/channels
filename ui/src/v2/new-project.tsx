@@ -7,7 +7,6 @@ import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts
 import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
@@ -222,7 +221,6 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
             className="v2-folder-pick v2-new-who"
             aria-labelledby={`${id}-label ${id}`}
             onClick={() => {
-              haptic("alignment")
               setOpen(true)
             }}
           >
@@ -386,7 +384,6 @@ function QueuedAsk({ code, text, onUndo }: { code: string; text: string; onUndo?
           type="button"
           className="v2-pulse-act"
           onClick={() => {
-            haptic("alignment")
             holdFirstAsk(code, null)
             onUndo?.()
           }}
@@ -481,7 +478,6 @@ export function StartCard({ channel }: { channel: Channel }) {
     )
   if (!channel.youOwn) return null
   const show = (next: StartCardState) => {
-    haptic("alignment")
     setStartCard(channel.code, next)
   }
   if (state === "form" || why !== undefined)
@@ -524,7 +520,6 @@ function StartingCard({ channel, at }: { channel: Channel; at: number | undefine
   const send = () => {
     const said = text.trim()
     if (!said) return
-    haptic("generic")
     holdFirstAsk(channel.code, said)
     setText("")
   }

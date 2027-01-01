@@ -12,7 +12,6 @@ import { earlierAnswer } from "~/chat/earlier"
 import { dropUnused, type KeptPictures } from "~/chat/kept-pictures"
 import { pictureBox } from "~/chat/picture-box"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
-import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { FlatFeed, opensThread } from "~/chat/flat"
 import { quotedExcerpt } from "~/chat/quote"
@@ -466,7 +465,6 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             type="button"
             className="msg-leaving-undo"
             onClick={() => {
-              haptic("alignment")
               undoHeld()
             }}
           >

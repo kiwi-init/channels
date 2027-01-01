@@ -2,7 +2,6 @@ import "~/i18n/en/v2"
 import { useState } from "react"
 
 import { t } from "~/i18n/i18n"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { notePlace, placeOf, type Place } from "~/live/remote-places"
 import { FolderPick, folderName, recentFolders, usableFolder } from "~/v2/folder-pick"
@@ -39,7 +38,6 @@ export function PlaceTray({ code }: { code: string }) {
         aria-expanded={open}
         title={place?.folder}
         onClick={() => {
-          haptic("alignment")
           setOpen(!open)
         }}
       >

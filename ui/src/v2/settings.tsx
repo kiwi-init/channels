@@ -6,7 +6,6 @@ import { useEffect, useRef } from "react"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { useGlide } from "~/kit/glide"
-import { haptic } from "~/kit/haptic"
 import { settleUnsaid, useSayHeld } from "~/kit/held"
 import { GlyphIcon, Icon } from "~/kit/icons"
 import { useNow } from "~/kit/time"
@@ -51,7 +50,7 @@ export function SettingsSheet() {
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return
         if (lastHeld) {
           e.preventDefault()
-          if (undoHeld(lastHeld.id)) haptic("levelChange")
+          undoHeld(lastHeld.id)
         }
       }
     }
@@ -76,7 +75,6 @@ export function SettingsSheet() {
                     aria-current={on ? "page" : undefined}
                     onClick={() => {
                       if (!on) {
-                        haptic("alignment")
                         go({ to: "settings", section: id })
                       }
                     }}

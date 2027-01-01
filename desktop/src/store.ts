@@ -9,6 +9,7 @@ import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
 import type { KeysView } from "./keys-server.ts";
 import { asideSeats } from "./public-channel.ts";
+import { indexNames } from "./seats.ts";
 import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
 
@@ -147,6 +148,8 @@ export const keysView = (): KeysView => ({
   mine: store.computers.map((c) => c.machinePk),
   signedOut: signedOutHere(),
 });
+
+export const keptIndexes = (): string[] => (storeBroken === null ? indexNames({ channels: store.channels, aside: store.aside }) : []);
 
 export function requirePerson(): Identity {
   const p = store.person;

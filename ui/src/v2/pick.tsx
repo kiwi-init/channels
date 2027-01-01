@@ -2,7 +2,6 @@ import { type CSSProperties, type KeyboardEvent, type ReactNode, useId, useRef, 
 
 import { cx } from "~/kit/bits"
 import { Track } from "~/kit/glide"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 
 export interface PickOption {
@@ -52,7 +51,6 @@ function Chips({ label, value, options, onChange, className }: { label: string; 
           title={o.note}
           onClick={() => {
             if (o.id === value) return
-            haptic("alignment")
             onChange(o.id)
           }}
         >

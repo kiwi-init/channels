@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react"
 import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
 import { autofocus } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { useStillHere } from "~/kit/still-here"
 import { announce } from "~/kit/toasts"
@@ -61,7 +60,6 @@ export function JoinSheet() {
       }
       if (info.state === "gone") setFailed(t("v2.join.gone"))
       else {
-        haptic("alignment")
         setFound({ info, by: c })
       }
     } catch (err) {
@@ -88,7 +86,6 @@ export function JoinSheet() {
     if (nameProblem) return
     setBusy(true)
     setFailed(null)
-    haptic("generic")
     try {
       const joined = await app.actions.joinChannel(invite.code, name.trim())
       used(by, typedName)

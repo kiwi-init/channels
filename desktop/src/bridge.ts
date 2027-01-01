@@ -438,8 +438,6 @@ export interface MachineView {
 
 export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" | RemoteRefusal };
 
-export type Haptic = "alignment" | "levelChange" | "generic";
-
 export interface KiwiBridge {
   /** The relay URL injected at load (query param, else the default). */
   readonly relayUrl: string;
@@ -520,7 +518,7 @@ export interface KiwiBridge {
   windowMaximized(): Promise<boolean>;
   onMaximized(cb: (maximized: boolean) => void): () => void;
   getUpdate(): Promise<UpdateView | null>;
-  onUpdate(cb: (u: UpdateView) => void): () => void;
+  onUpdate(cb: (u: UpdateView | null) => void): () => void;
   /** Restart into the downloaded update. */
   installUpdate(): Promise<boolean>;
   checkUpdate(): Promise<UpdateCheckView>;
@@ -536,7 +534,6 @@ export interface KiwiBridge {
   takeDroppedFiles(): Promise<DroppedFile[]>;
   takePastedImage(): Promise<PastedImage | null>;
   setBadge(count: number): Promise<void>;
-  haptic(kind: Haptic): Promise<void>;
   pageDrawn(): Promise<void>;
   setAppearance(appearance: "system" | "light" | "dark"): Promise<void>;
   /** An uncaught error while the UI boots, or one that brought the whole UI down. */

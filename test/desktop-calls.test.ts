@@ -78,7 +78,7 @@ describe("window.kiwi on any transport", () => {
     const heard: string[] = [];
     const offs = [
       bridge.onStore((s) => heard.push(`store ${s.relayUrl}`)),
-      bridge.onUpdate((u) => heard.push(`update ${u.version}`)),
+      bridge.onUpdate((u) => heard.push(`update ${u?.version}`)),
       bridge.onGithubCode((c) => heard.push(`githubCode ${c.code}`)),
       bridge.onDeepLink((url) => heard.push(`deepLink ${url}`)),
       bridge.onTextStep((step) => heard.push(`textStep ${step}`)),
@@ -121,14 +121,6 @@ describe("main's handlers reach the shell only through the host", () => {
     did.length = 0;
     await bridge.pageDrawn();
     expect(did).toEqual(["pageDrawn"]);
-  });
-
-  test("the page's haptic taps the trackpad through the host; anything but alignment, levelChange or generic is refused", async () => {
-    did.length = 0;
-    await bridge.haptic("alignment");
-    await bridge.haptic("generic");
-    for (const bad of ["", "Alignment", "boom"]) await expect(bridge.haptic(bad as "levelChange")).rejects.toThrow("a haptic is alignment, levelChange or generic");
-    expect(did).toEqual(["haptic alignment", "haptic generic"]);
   });
 
   test("the page's theme reaches the window's appearance; anything but system, light or dark is refused", async () => {

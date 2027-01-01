@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 
-import { haptic } from "~/kit/haptic"
 import { store } from "~/live/value"
 import type { Channel, Where } from "~/model"
 import { useActions } from "~/nav"
@@ -54,21 +53,18 @@ export function useStartCard(code: string): StartCardState {
   return useMemo(() => said ?? (keptAway(code) ? "away" : "card"), [said, code])
 }
 
-export function joinedNow(code: string): { ours: boolean; ask?: string } {
+export function joinedNow(code: string): string | undefined {
   const ask = firstAsks.get().get(code)
-  const ours = starts.get().has(code) || ask !== undefined
   if (starts.get().has(code)) mark(code, null)
-  if (ask === undefined) return { ours }
-  holdFirstAsk(code, null)
-  return { ours, ask }
+  if (ask !== undefined) holdFirstAsk(code, null)
+  return ask
 }
 
 export function useFirstAsk(channel: Channel, joined: boolean): void {
   const actions = useActions()
   useEffect(() => {
     if (!joined) return
-    const { ours, ask } = joinedNow(channel.code)
-    if (ours) haptic("levelChange")
+    const ask = joinedNow(channel.code)
     if (ask) void actions.send(channel.code, GENERAL, ask)
   }, [joined, channel.code, actions])
 }

@@ -11,7 +11,7 @@ export type Serves<K extends Call> = Pick<Handlers, K>;
 
 export interface Pushes {
   store: StoreSnapshot;
-  update: UpdateView;
+  update: UpdateView | null;
   githubCode: { code: string; url: string };
   deepLink: string;
   textStep: TextStep;
@@ -107,7 +107,6 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     takeDroppedFiles: () => t.call("takeDroppedFiles"),
     takePastedImage: () => t.call("takePastedImage"),
     setBadge: (count) => t.call("setBadge", count),
-    haptic: (kind) => t.call("haptic", kind),
     pageDrawn: () => t.call("pageDrawn"),
     setAppearance: (appearance) => t.call("setAppearance", appearance),
     uiError: (message) => t.call("uiError", message),

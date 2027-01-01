@@ -5,7 +5,6 @@ import { useState, type ReactNode } from "react"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { failedToast } from "~/kit/failed"
-import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import type { Finding, Harness, ThisComputer } from "~/model"
 import { useApp } from "~/nav"
@@ -145,11 +144,9 @@ export function AgentsPage() {
     if (busy.has(hook.harness)) return
     const on = hook.state !== "installed"
     if (!on) {
-      haptic("generic")
       holdRemoveHooks(hook.harness, t("settings.agents.hooks.removing"), () => runHook(hook, false))
       return
     }
-    haptic("generic")
     const wasOff = hook.state === "missing" || hook.state === "off"
     runHook(hook, true)
     if (wasOff) changeUndoable(t("settings.undo.changed", { label: hook.label, value: t("settings.agents.hooks.on") }), () => runHook(hook, false))
@@ -157,12 +154,10 @@ export function AgentsPage() {
 
   const updateAll = () => {
     if (!stale.length) return
-    haptic("levelChange")
     for (const hook of stale) runHook(hook, true)
   }
 
   const run = () => {
-    haptic("alignment")
     setCheck("running")
     actions.checkComputer().then(
       (f) => setCheck(f ?? "failed"),
@@ -204,7 +199,6 @@ export function AgentsPage() {
                 computer.contextLine,
                 a.act(t("settings.agents.checkpoint"), () => {
                   const was = Boolean(computer.contextLine)
-                  haptic("alignment")
                   actions.setContextLine(!was)
                   changeUndoable(t("settings.agents.checkpoint"), () => actions.setContextLine(was))
                 }),

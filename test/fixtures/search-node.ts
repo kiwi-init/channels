@@ -11,7 +11,12 @@ const ROOM = "f".repeat(32);
 const roster: Roster = [{ name: "win", pk: "pk-win", owner: true, at: 0, active: true, kind: "agent" }];
 const line = (seq: number): Message => ({ v: 1, id: `m${seq}`, seq, from: "win", pk: "pk-win", sigOk: true, kind: "msg", body: `note ${seq} about the archive`, ts: seq, rts: seq }) as Message;
 
-const host = new SearchHost(() => nodeSearchWorker(worker), 60_000, 60_000);
+const host = new SearchHost(
+  () => nodeSearchWorker(worker),
+  () => {},
+  60_000,
+  60_000,
+);
 await host.open("c", { file, key: "a".repeat(43), roomId: ROOM });
 await host.feed(
   "c",

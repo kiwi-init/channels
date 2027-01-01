@@ -5,7 +5,6 @@ import { isTopic, MEMORY_MAX, summaryOf, topicOf, type MemoryNote } from "@kiwi/
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { fold } from "~/kit/fold"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import type { Channel } from "~/model"
 import { shown } from "~/names"
@@ -74,14 +73,12 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   })
   // A note kept under an older plain key moves to memory.TOPIC when it's saved.
   const save = async (topic: string, text: string, was = ""): Promise<boolean> => {
-    haptic("generic")
     const key = `memory.${topic}`
     if (!(await app.actions.setFact(code, key, text))) return false
     if (was && was !== key) void app.actions.clearFact(code, was)
     return true
   }
   const forget = async (note: MemoryNote) => {
-    haptic("levelChange")
     refocus.current = { kind: "gone", topic: note.topic, index: shown.indexOf(note) }
     setOpen(null)
     const field = noteField(note.topic)

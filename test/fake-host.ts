@@ -35,7 +35,6 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
     droppedFiles: async () => [],
     pastedImage: async () => null,
     badge: (count) => void did.push(`badge ${count}`),
-    haptic: (kind) => void did.push(`haptic ${kind}`),
     pageDrawn: () => void did.push("pageDrawn"),
     appearance: (appearance) => void did.push(`appearance ${appearance}`),
     windowControl: (action) => void did.push(`window ${action}`),

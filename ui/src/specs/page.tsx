@@ -10,7 +10,6 @@ import { chooseReply, composerKey } from "~/chat/drafts"
 import { replyByNumber } from "~/chat/reply"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { MoreButton } from "~/kit/more-button"
 import { ago } from "~/kit/time"
@@ -130,7 +129,6 @@ export function SpecPage({ channel, spec }: { channel: Channel; spec: Spec }) {
   }
   const edit = () => {
     if (specSaveOnItsWay(channel.code, spec)) return
-    haptic("alignment")
     setReturned(undefined)
     setMore("text")
     setEditing(true)
@@ -393,7 +391,6 @@ function Decide({ channel, spec, onChanges, hold }: { channel: Channel; spec: Sp
                     className="spec-gate-link"
                     aria-expanded={showDiff}
                     onClick={() => {
-                      haptic("alignment")
                       setShowDiff((was) => !was)
                     }}
                   >

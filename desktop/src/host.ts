@@ -1,4 +1,4 @@
-import type { DroppedFile, Haptic, PastedImage } from "./bridge.ts";
+import type { DroppedFile, PastedImage } from "./bridge.ts";
 import type { Push, Pushes } from "./calls.ts";
 import type { ExternalUrl } from "./guard.ts";
 import type { HostToKeys } from "./keys-server.ts";
@@ -23,7 +23,6 @@ export interface Host {
   droppedFiles(): Promise<DroppedFile[]>;
   pastedImage(): Promise<PastedImage | null>;
   badge(count: number): void;
-  haptic(kind: Haptic): void;
   pageDrawn(): void;
   appearance(appearance: "system" | "light" | "dark"): void;
   windowControl(action: "minimize" | "maximize" | "close"): void;
