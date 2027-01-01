@@ -81,6 +81,9 @@ export function fileTask(look: Filing, task: Task, re: number | undefined, byPer
 
 const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({ id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
 
+export const goneHeads = (heads: readonly AskHead[], tasks: ReadonlyMap<number, Task>, isAgent: (name: string) => boolean): Set<number> =>
+  new Set(heads.filter((h) => isAgent(h.by) && (h.pk !== undefined || tasks.get(h.id)?.issue === undefined)).map((h) => h.id));
+
 export function fileUnfiled(tasks: ReadonlyMap<number, Task>, byPerson: (task: Task) => boolean): AskHead[] {
   return [...tasks.values()].flatMap((task): AskHead[] => {
     if (task.ask !== undefined) return [];

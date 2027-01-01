@@ -5,8 +5,9 @@ import { omit } from "@kiwi/core/omit.ts";
 import { olderRules, type Message } from "@kiwi/core/protocol.ts";
 import { prOfTask } from "@kiwi/core/prs.ts";
 import { publicBase, publicBoard } from "@kiwi/core/public-base.ts";
-import { askWords, fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
+import { askWords, fold, type ChannelState, type FoldBase, type Roster, type Spec } from "@kiwi/core/state.ts";
 import { unpackAsks } from "@kiwi/core/state/asks.ts";
+import { withTitleOnly } from "@kiwi/core/state/specs.ts";
 import { unpackAuthors } from "@kiwi/core/state/authors.ts";
 import saved from "../rust/kiwi-core/vectors/rules_40.json";
 
@@ -23,6 +24,8 @@ interface Case {
   messages: Message[];
   lands: Landing[];
   prs?: [task: number, pr: number | null][];
+  open?: [task: number, state: string, cancelled: boolean][];
+  rooms?: [seq: number, room: string][];
 }
 
 interface Filtered {
@@ -48,7 +51,7 @@ function landing(s: ChannelState, m: Message): Landing {
   return { seq: m.seq, ...(ask !== undefined ? { ask } : {}), ...(goal !== undefined ? { goal } : {}) };
 }
 
-describe.each(cases)("$name", ({ messages, lands, firstSaved, prs }) => {
+describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms }) => {
   const landed = (s: ChannelState, after = 0) =>
     lands
       .filter((l) => l.seq > after)
@@ -60,11 +63,15 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs }) => {
       );
   const whole = on(messages, null).state;
   const picked = (s: ChannelState) => (prs ?? []).map(([id]) => [id, prOfTask(s.github, s.branchPrefix, s.tasks.get(id)!)?.number ?? null]);
+  const tasks = (s: ChannelState): [number, string, boolean][] => [...s.tasks.values()].map((t) => [t.id, t.state, !!t.cancelled]);
+  const roomsOf = (s: ChannelState, after = 0) => (rooms ?? []).filter(([seq]) => seq > after).map(([seq]) => [seq, s.roomOf.get(seq) ?? "general"]);
   const who = (s: ChannelState) => [...s.askHeads.values()].map(({ id, by, pk, room, goal }) => ({ id, by, pk, room, goal })).sort((a, b) => a.id - b.id);
 
   test("with the whole history, as recorded", () => {
     expect(landed(whole)).toEqual(lands);
     expect(picked(whole)).toEqual(prs ?? []);
+    if (open) expect(tasks(whole)).toEqual(open);
+    expect(roomsOf(whole)).toEqual(rooms ?? []);
   });
 
   test("from a saved state, and from a state saved from it, at every cut", () => {
@@ -72,7 +79,10 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs }) => {
     for (const { seq } of messages.filter((m) => m.seq >= firstSaved)) {
       const { state } = on(messages, on(messages, first, seq).base);
       expect(landed(state, seq)).toEqual(lands.filter((l) => l.seq > seq));
-      expect([...state.specs]).toEqual([...whole.specs]);
+      const asKept = [...whole.specs].map(([ask, sp]) => [ask, state.specs.get(ask)?.titleOnly ? withTitleOnly(sp as Spec) : sp]);
+      expect([...state.specs]).toEqual(asKept as [number, Spec][]);
+      expect(tasks(state)).toEqual(tasks(whole));
+      expect(roomsOf(state, seq)).toEqual(roomsOf(whole, seq));
       expect(who(state)).toEqual(who(whole));
       expect(picked(state)).toEqual(picked(whole));
     }
@@ -95,6 +105,89 @@ test("a request of a name that is an agent's today is none", () => {
   expect([...state.askHeads.keys()]).toEqual([1, 4]);
 });
 
+describe("a name that was a person's when the state was saved and is an agent's today", () => {
+  const asAgent = (name: string) =>
+    roster.flatMap((m) =>
+      m.name === name
+        ? [
+            { ...m, active: false },
+            { ...m, kind: "agent" as const, pk: "pk-other", sponsor: undefined },
+          ]
+        : [m],
+    );
+  const common = { v: 1 as const, sigOk: true, ops: 37, body: "" };
+  const at = (seq: number) => ({ id: `m${seq}`, seq, ts: now - 20_000_000 + seq * 1000, rts: now - 20_000_000 + seq * 1000 });
+  const ev = (seq: number, from: string, e: object, more: object = {}) => ({ ...common, ...at(seq), from, pk: `pk-${from}`, kind: "event", ev: e, ...more }) as unknown as Message;
+  const messages = [
+    ev(1, "ana", { op: "task.add", title: "on its own" }),
+    ev(2, "lead", { op: "task.add", title: "a part of it", from: 1 }),
+    ev(3, "ana", { op: "task.add", title: "of an issue", issue: { repo: "o/r", number: 3 } }),
+    { ...common, ...at(4), from: "ana", pk: "pk-ana", kind: "msg", body: "words" } as Message,
+    ev(5, "lead", { op: "spec.set", ask: 4, text: "# Its spec" }),
+    ev(6, "lead", { op: "task.add", title: "under the request" }, { re: [4] }),
+    ev(7, "rui", { op: "task.add", title: "by a person, under the request" }, { re: [4] }),
+  ];
+  const mine = (s: ChannelState) => [[...s.askHeads.keys()], [...s.specs.keys()], [...s.tasks.values()].map((t) => [t.id, t.ask])];
+
+  test("has the same requests as with the whole history", () => {
+    const { base } = on(messages, null);
+    const before = structuredClone(base);
+    const today = asAgent("ana");
+    const whole = mine(fold(messages, today, now));
+    expect(whole).toEqual([
+      [3, 7],
+      [],
+      [
+        [1, undefined],
+        [2, undefined],
+        [3, 3],
+        [6, undefined],
+        [7, 7],
+      ],
+    ]);
+    expect(mine(fold([], today, now, null, null, base))).toEqual(whole);
+    expect(base).toEqual(before);
+  });
+});
+
+test.each(cases)("a saved state is readable for the rules before: $name", ({ messages, firstSaved }) => {
+  const wires: unknown[] = [];
+  const save = (from: FoldBase | null, through: number): FoldBase => {
+    const kept: { base?: FoldBase } = {};
+    fold(
+      messages.filter((m) => m.seq > (from?.n ?? 0) && m.seq <= through),
+      roster,
+      now,
+      null,
+      null,
+      from,
+      (b) => void (kept.base = b),
+    );
+    const wire = JSON.parse(JSON.stringify(toWire(kept.base!)));
+    wires.push(wire, JSON.parse(JSON.stringify(toWire(publicBoard(kept.base!)))));
+    return baseFromWire(wire)!;
+  };
+  save(save(save(null, firstSaved), Infinity), Infinity);
+  for (const wire of wires as { askHeads: { words: unknown; at: unknown }[] }[]) for (const head of wire.askHeads) expect([typeof head.words, typeof head.at]).toEqual(["string", "number"]);
+});
+
+test("a request whose words are gone is saved with a mark of its own, and read without them", () => {
+  const { base } = on(cases[0]!.messages, null, 11_500);
+  const again = on(cases[0]!.messages, base).base;
+  const wire = JSON.parse(JSON.stringify(toWire(again)));
+  expect(wire.askHeads[0]).toEqual({ id: 1, by: "ana", pk: "pk-ana", words: "", at: 0, room: "general", lost: true });
+  expect(baseFromWire(wire)!.askHeads![0]).toEqual({ id: 1, by: "ana", pk: "pk-ana", room: "general" });
+});
+
+test.each(["authors", "askedBy", "olderAsks", "olderPlaces"] as const)("a saved state whose %s goes past its last message is none", (field) => {
+  const wire = JSON.parse(JSON.stringify(toWire(on(cases[3]!.messages, null, 11_500).base)));
+  const names = ["pk-ana general ana"];
+  const packed = (runs: number[]) => baseFromWire({ ...wire, [field]: { names, runs } });
+  expect(packed([1, 11_500, 0])).not.toBeNull();
+  expect(packed([1, 11_501, 0])).toBeNull();
+  expect(packed([1, 1e15, 0, -1e15, 1, 0])).toBeNull();
+});
+
 test("an old request without its words says where they are", () => {
   const { state, base } = on(cases[0]!.messages, null, 11_500);
   const later = on([], base).state;
@@ -110,7 +203,7 @@ describe("the state outsiders get", () => {
   const letter = (m: Message): Message => {
     const sealed = { room: "hutroom1", n: 1, iv: "a", ct: "b" };
     const { id, seq, from, pk, sigOk, ts, rts, ops } = m as Message & { ops: number };
-    const ev = m.ev ? { op: "room.seal", id: "hutroom1", n: 1, keys: ["x"], meta: { iv: "a", ct: "b" } } : { op: "room.msg", ...sealed };
+    const ev = m.ev?.op === "room.create" ? { op: "room.seal", id: "hutroom1", n: 1, keys: ["x"], meta: { iv: "a", ct: "b" } } : { op: "room.msg", ...sealed };
     return { v: 1, id, seq, from, pk, sigOk, ts, rts, ops, kind: "event", body: "", ev } as unknown as Message;
   };
   const whole = on(
@@ -124,15 +217,30 @@ describe("the state outsiders get", () => {
     expect(plain(publicBoard(base))).toEqual(plain(board));
   });
 
-  test.each(["answered", "chatBy", "roomOf", "threadOf", "threadPeople", "reactions", "placeOf", "tasks", "leadAsks", "leadOwned", "checks"] as const)(
-    "has the same %s as with the whole history",
-    (field) => {
-      expect(plain(given[field] ?? null)).toEqual(plain(whole.base[field] ?? null));
-    },
-  );
+  test.each(["answered", "chatBy", "roomOf", "threadOf", "threadPeople", "reactions", "tasks", "leadAsks", "leadOwned", "checks"] as const)("has the same %s as with the whole history", (field) => {
+    expect(plain(given[field] ?? null)).toEqual(plain(whole.base[field] ?? null));
+  });
+
+  test("has the same place for every message its own members have one for", () => {
+    const placed = new Set(base.placeOf.map(([seq]) => seq));
+    expect(given.placeOf).toEqual(whole.base.placeOf.filter(([seq]) => placed.has(seq)));
+    expect(whole.base.placeOf.filter(([seq]) => !placed.has(seq)).map(([seq]) => seq)).toEqual([9019, 9021]);
+  });
 
   test.each(["authors", "askedBy"] as const)("has the same %s as with the whole history", (field) => {
     expect(unpackAuthors(given[field])).toEqual(unpackAuthors(whole.base[field]));
+  });
+
+  test("has the same deletions as with the whole history", () => {
+    expect(given.deleted.map(([seq]) => seq)).toEqual(whole.base.deleted.map(([seq]) => seq));
+  });
+
+  test("names no number outsiders don't have, in no refusal and no note", () => {
+    expect(base.rejected.map(([seq]) => seq)).toEqual([9017, 9018, 9021]);
+    expect(board.rejected.map(([seq]) => seq)).toEqual([9018]);
+    expect(board.trust.filter(([seq]) => [9001, 9002, 9003, 9021].includes(seq))).toEqual([]);
+    expect(board.trust.map(([seq]) => seq)).toEqual(expect.arrayContaining([9006, 9017, 9018]));
+    expect(board.offDuty!.notes.map((n) => n.seq)).toEqual([9018]);
   });
 
   test("has the same requests, questions and specs", () => {

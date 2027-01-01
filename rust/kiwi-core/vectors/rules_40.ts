@@ -21,6 +21,8 @@ interface Case {
   messages: Raw[];
   lands: Landing[];
   prs?: [task: number, pr: number | null][];
+  open?: [task: number, state: string, cancelled: boolean][];
+  rooms?: [seq: number, room: string][];
 }
 
 const seat = (name: string, kind: "human" | "agent", more: object = {}) => ({ name, pk: `pk-${name}`, owner: false, at: T, active: true, kind, ...more });
@@ -175,6 +177,70 @@ const cases: Case[] = [
       [5, null],
     ],
   },
+  {
+    name: "the spec of a request is deleted long after it was closed",
+    firstSaved: 11_500,
+    messages: [
+      say(1, "ana"),
+      ev(2, "lead", { op: "spec.set", ask: 1, text: "# The export\n\n- [ ] one" }),
+      ev(3, "ana", { op: "spec.result", ask: 1, verdict: "accepted", note: "good" }),
+      ev(4, "ana", task("still open when its spec is deleted"), { re: [1] }),
+      say(5, "ana"),
+      ev(6, "lead", { op: "spec.set", ask: 5, text: "no title" }),
+      ev(7, "ana", { op: "spec.result", ask: 5, verdict: "dropped" }),
+      say(8, "rui"),
+      ev(9, "lead", { op: "spec.set", ask: 8, text: "# Another" }),
+      ev(10, "rui", { op: "spec.result", ask: 8, verdict: "accepted" }),
+      onDay(35, say(6000, "dev")),
+      onDay(35, say(11_500, "dev")),
+      onDay(36, ev(12_001, "lead", { op: "spec.set", ask: 1, text: "- [ ] two" })),
+      onDay(36, ev(12_002, "ana", { op: "spec.approve", ask: 5, v: 6 })),
+      onDay(36, ev(12_003, "jow", { op: "specs.only.set", on: true })),
+      onDay(36, ev(12_004, "lead", task("under an accepted one"), { re: [1] })),
+      onDay(36, ev(12_005, "lead", task("under a dropped one"), { re: [5] })),
+      onDay(36, ev(12_006, "ana", { op: "spec.delete", ask: 1 })),
+      onDay(36, ev(12_007, "ana", { op: "spec.delete", ask: 5 })),
+      onDay(36, ev(12_008, "lead", task("under a deleted one"), { re: [1] })),
+      onDay(36, ev(12_009, "lead", { op: "spec.set", ask: 1, text: "- [ ] three" })),
+      onDay(36, ev(12_010, "ana", { op: "spec.delete", ask: 5 })),
+    ],
+    lands: [
+      { seq: 12_001, refused: "#1's spec is accepted, so it no longer changes" },
+      { seq: 12_002, refused: "#5's spec is dropped, so it no longer changes" },
+      { seq: 12_003 },
+      { seq: 12_004, refused: "#1's spec is accepted: no new work goes under it" },
+      { seq: 12_005, refused: "#5's spec is dropped: no new work goes under it" },
+      { seq: 12_006 },
+      { seq: 12_007 },
+      { seq: 12_008, refused: "#1 has no spec yet: write one (kiwi spec write 1 --file spec.md), and a person approves it before any task is filed" },
+      { seq: 12_009 },
+      { seq: 12_010, refused: "#5 has no spec to delete" },
+    ],
+    open: [[4, "done", true]],
+  },
+  {
+    name: "a reply to a closed spec and to a word about it goes to its room",
+    firstSaved: 11_500,
+    messages: [
+      say(1, "ana"),
+      ev(2, "lead", { op: "spec.set", ask: 1, text: "# The export" }),
+      say(3, "rui", { re: [1] }),
+      ev(4, "ana", { op: "spec.approve", ask: 1, v: 2 }),
+      ev(5, "ana", { op: "spec.result", ask: 1, verdict: "accepted" }),
+      say(6, "ana"),
+      onDay(35, say(6000, "dev")),
+      onDay(35, say(11_500, "dev")),
+      onDay(36, say(12_001, "rui", { re: [1] })),
+      onDay(36, say(12_002, "rui", { re: [3] })),
+      onDay(36, say(12_003, "rui", { re: [6] })),
+    ],
+    lands: [{ seq: 12_001 }, { seq: 12_002 }, { seq: 12_003 }],
+    rooms: [
+      [12_001, "spec:1"],
+      [12_002, "spec:1"],
+      [12_003, "general"],
+    ],
+  },
 ];
 
 const hut = { room: "hutroom1" };
@@ -194,13 +260,19 @@ const block = (at: number): Raw[] => [
   ev(at + 14, "lead", { op: "task.add", title: "a part", from: at + 10 }, { re: [at + 1] }),
   ev(at + 15, "rui", { op: "msg.react", seq: at + 1, emoji: "👍" }),
   ev(at + 16, "jow", { op: "ask.close", ask: at + 3 }),
+  ev(at + 17, "lead", { op: "spec.ready", ask: at + 1, v: at }),
+  ev(at + 18, "lead", { op: "spec.ready", ask: at + 6, v: at }),
+  ev(at + 19, "jow", { op: "msg.delete", seq: at + 2 }, hut),
+  ev(at + 20, "rui", { op: "msg.delete", seq: at + 7 }),
+  say(at + 21, "rui", hut),
 ];
 const members = ["jow", "ana"].map((name) => ({ name, pk: `pk-${name}` }));
 const messages = [ev(1, "jow", { op: "room.create", id: "hutroom1", name: "hut", members }), ...block(10), say(6000, "dev"), ...block(9000), say(11_500, "dev")];
 const now = T + 100 * 86_400_000;
 const kept: { base?: FoldBase } = {};
 fold(messages as unknown as Message[], roster as unknown as Roster, now, null, null, null, (b) => void (kept.base = b));
-const base: FoldBase = { ...kept.base!, secret: [["hutroom1", { n: 1, seals: [] }]] };
+const ticked = (ask: number, seq: number) => ({ kind: "ticked" as const, ask, boxes: 1, seq });
+const base: FoldBase = { ...kept.base!, secret: [["hutroom1", { n: 1, seals: [] }]], offDuty: { left: [["lead", 9000]], notes: [ticked(9001, 9017), ticked(9006, 9018)] } };
 const filtered = { messages, base, board: publicBoard(base) };
 
 writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered })}\n`);

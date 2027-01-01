@@ -268,6 +268,7 @@ export interface Spec {
   changes?: number[];
   wordsAt?: number;
   room?: string;
+  titleOnly?: true;
 }
 
 export interface Edit {

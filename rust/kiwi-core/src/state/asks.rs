@@ -1,5 +1,7 @@
 //! Port of packages/core/src/state/asks.ts.
 
+use std::collections::HashSet;
+
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
@@ -225,6 +227,19 @@ fn head_of_task(task: &Task, at: i64) -> AskHead {
         goal: None,
         goal_by: None,
     }
+}
+
+pub fn gone_heads(
+    heads: &[AskHead],
+    tasks: &OMap<i64, Task>,
+    is_agent: impl Fn(&str) -> bool,
+) -> HashSet<i64> {
+    let on_issue = |id: &i64| tasks.get(id).is_some_and(|t| t.issue.is_some());
+    heads
+        .iter()
+        .filter(|h| is_agent(&h.by) && (h.pk.is_some() || !on_issue(&h.id)))
+        .map(|h| h.id)
+        .collect()
 }
 
 pub fn file_unfiled(

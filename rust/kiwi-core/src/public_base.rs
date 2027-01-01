@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use crate::room_rules::Shut;
 use crate::serde_util::OMap;
 use crate::state::asks::{pack_asks, unpack_asks};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -47,6 +48,9 @@ fn closed_numbers(base: &FoldBase) -> HashSet<i64> {
         RoomThen::Known(room) => sealed.contains(room).then_some(*seq),
         RoomThen::None => None,
     }));
+    let shut = Shut::Members.why("");
+    let refused = base.rejected.iter().filter(|(_, why)| *why == shut);
+    closed.extend(refused.map(|(seq, _)| *seq));
     let authors = base.authors.as_ref().and_then(unpack_authors);
     let wrote = base.chat_by.iter().chain(authors.iter().flatten());
     closed.extend(wrote.map(|(seq, _)| *seq).filter(|seq| {
@@ -63,6 +67,14 @@ fn told_by(packed: &Option<Value>, closed: &HashSet<i64>) -> Option<Value> {
         .filter(|(seq, _)| !closed.contains(seq))
         .collect();
     serde_json::to_value(pack_authors(&told)).ok()
+}
+
+fn names_one(why: &str, closed: &HashSet<i64>) -> bool {
+    why.split('#').skip(1).any(|rest| {
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        let digits = &rest[..end.unwrap_or(rest.len())];
+        digits.parse().is_ok_and(|seq: i64| closed.contains(&seq))
+    })
 }
 
 pub fn public_board(base: &FoldBase) -> FoldBase {
@@ -113,6 +125,10 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
         false => serde_json::to_value(pack_places(&places)).ok(),
     };
     out.edits = Vec::new();
+    out.deleted.retain(|(seq, _)| told(seq));
+    out.trust.retain(|(seq, _)| told(seq));
+    out.rejected
+        .retain(|(seq, why)| told(seq) && !names_one(why, &closed));
     out.passed_asks = None;
     out.step_questions = None;
     for check in out.checks.iter_mut().flatten() {
@@ -126,9 +142,11 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
         }
     }
     if let Some(Some(off)) = &mut out.off_duty {
-        off.notes.retain(
-            |n| !matches!(n, DutyNote::Answer { ask, seq, .. } if !told(ask) || !told(seq)),
-        );
+        off.notes.retain(|n| match n {
+            DutyNote::Answer { ask, seq, .. } => told(ask) && told(seq),
+            DutyNote::Ticked { ask, .. } => told(ask),
+            _ => true,
+        });
         for note in &mut off.notes {
             if let DutyNote::Answer { seq, said, .. } = note {
                 *said = format!("#{seq}");

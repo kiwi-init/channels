@@ -211,6 +211,7 @@ fn approved_spec(text: &str, approved: &str) -> Spec {
         }),
         result: None,
         backs: vec![],
+        title_only: false,
         comments: None,
         changes: None,
         words_at: None,

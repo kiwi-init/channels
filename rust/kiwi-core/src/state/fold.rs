@@ -22,8 +22,8 @@ use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
-    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, pack_asks, read_handed_over,
-    unpack_asks, with_room,
+    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, gone_heads, pack_asks,
+    read_handed_over, unpack_asks, with_room,
 };
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -58,6 +58,7 @@ use crate::state::repos::repos_of;
 use crate::state::rooms::{named_by_number, room_name, spec_room, spec_room_id};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
+    with_title_only,
 };
 use crate::state::tasks::{
     FromWho, ReviewMark, back_to_review, check_change_refusal, close_cancelled,
@@ -1278,8 +1279,14 @@ impl Cursor {
             c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
             let mut heads = f.older_asks.as_ref().map(unpack_asks).unwrap_or_default();
             heads.extend(f.ask_heads.iter().flatten().cloned());
-            heads.retain(|h| h.pk.is_none() || c.members.get(&h.by).is_none_or(is_person));
             let members = &c.members;
+            let gone_asks = gone_heads(&heads, &c.tasks, |by| {
+                members.get(by).is_some_and(|m| !is_person(m))
+            });
+            heads.retain(|h| !gone_asks.contains(&h.id));
+            for task in c.tasks.values_mut() {
+                task.ask = task.ask.filter(|ask| !gone_asks.contains(ask));
+            }
             heads.extend(file_unfiled(&mut c.tasks, |t| {
                 members.get(&t.created_by).is_some_and(is_person)
             }));
@@ -1297,6 +1304,7 @@ impl Cursor {
                 .specs
                 .iter()
                 .flatten()
+                .filter(|s| !gone_asks.contains(&s.ask))
                 .map(|s| (s.ask, s.clone()))
                 .collect();
             if stepless {
@@ -3445,15 +3453,18 @@ impl Cursor {
         let kept_specs: Vec<Spec> = self
             .specs
             .values()
-            .filter(|sp| {
-                sp.result
-                    .as_ref()
-                    .is_none_or(|r| !closed_long_ago(r.at, hw))
+            .map(|sp| match &sp.result {
+                Some(r) if closed_long_ago(r.at, hw) => with_title_only(sp),
+                _ => sp.clone(),
             })
-            .cloned()
             .collect();
         let mut filed_under: HashSet<Option<i64>> = self.tasks.values().map(|t| t.ask).collect();
-        filed_under.extend(kept_specs.iter().map(|s| Some(s.ask)));
+        filed_under.extend(
+            kept_specs
+                .iter()
+                .filter(|s| !s.title_only)
+                .map(|s| Some(s.ask)),
+        );
         for holds in self.holds_of.values() {
             filed_under.extend(holds.iter().map(|h| Some(*h)));
         }

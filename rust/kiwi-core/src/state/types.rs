@@ -958,6 +958,8 @@ pub struct Spec {
     pub words_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false", rename = "titleOnly")]
+    pub title_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

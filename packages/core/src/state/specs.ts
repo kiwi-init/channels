@@ -1,4 +1,5 @@
 import { isEnded } from "../finished.ts";
+import { omit } from "../omit.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
 import { askOfMessage, type Lookup } from "./asks.ts";
@@ -9,6 +10,7 @@ import type { AskHead, ChannelState, Member, Spec, Task } from "./types.ts";
 const MAX_BACKS = 20;
 const MAX_EDITORS = 40;
 const MAX_COMMENTS = 100;
+const OLD_TITLE_MAX = 200;
 
 export type SpecStage = "draft" | "queued" | "working" | "delivered" | "accepted" | "dropped";
 
@@ -160,6 +162,25 @@ export function cancelledWithSpec<T extends Frozen<Task>>(state: { tasks: Readon
 export function specTitleOf(text: string): string | null {
   const line = text.split("\n").find((l) => /^#\s+\S/.test(l));
   return line ? line.replace(/^#\s+/, "").trim() : null;
+}
+
+export function withTitleOnly(spec: Spec): Spec {
+  const { ask, v, by, at, started, edits, editors, result, comments, room } = spec;
+  const title = specTitleOf(spec.text)?.slice(0, OLD_TITLE_MAX);
+  return {
+    ask,
+    text: title ? `# ${title}` : "",
+    v,
+    by,
+    at,
+    started,
+    edits,
+    editors,
+    ...(result ? { result: omit(result, "note") } : {}),
+    backs: [],
+    ...(room !== undefined ? { ...(comments ? { comments } : {}), room } : {}),
+    titleOnly: true,
+  };
 }
 
 export function specTitle(spec: Pick<Spec, "text" | "ask">): string {

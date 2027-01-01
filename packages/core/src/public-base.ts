@@ -1,6 +1,6 @@
 import { omit } from "./omit.ts";
 import { GENERAL_ROOM, PLACES_RULES, type Message } from "./protocol.ts";
-import { publicView } from "./room-rules.ts";
+import { publicView, SHUT } from "./room-rules.ts";
 import { packAsks, unpackAsks } from "./state/asks.ts";
 import { packAuthors, unpackAuthors, type Authors } from "./state/authors.ts";
 import type { DutyNote } from "./state/types.ts";
@@ -49,8 +49,10 @@ export function publicBoard(base: FoldBase): FoldBase {
   for (const [seq, room] of rooms) if (sealed.has(room)) closed.add(seq);
   for (const [seq, { room }] of places) if (room === null || (room !== undefined && sealed.has(room))) closed.add(seq);
   for (const [seq] of [...base.chatBy, ...(unpackAuthors(base.authors) ?? [])]) if (!rooms.has(seq) && places.get(seq)?.room === undefined) closed.add(seq);
+  for (const [seq, why] of base.rejected) if (why === SHUT.members) closed.add(seq);
   const told = <T>(pairs: [number, T][]): [number, T][] => pairs.filter(([seq]) => !closed.has(seq));
   const toldBy = (packed: Authors | undefined): Authors => packAuthors(new Map(told(unpackAuthors(packed) ?? [])));
+  const namesNone = (why: string): boolean => [...why.matchAll(/#(\d+)/g)].every(([, seq]) => !closed.has(Number(seq)));
   const askHeads = base.askHeads?.filter((h) => !closed.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
   const olderAsks = unpackAsks(base.olderAsks).filter((h) => !closed.has(h.id) && h.room !== undefined && !sealed.has(h.room));
   const toldPlaces = new Map([...places].filter(([seq]) => !closed.has(seq)));
@@ -74,6 +76,9 @@ export function publicBoard(base: FoldBase): FoldBase {
     tasks: base.tasks.map((t) => (t.ask !== undefined && closed.has(t.ask) ? omit(t, "ask") : t)),
     ...(base.specs ? { specs: base.specs.filter((sp) => !closed.has(sp.ask)) } : {}),
     edits: [],
+    deleted: told(base.deleted),
+    trust: told(base.trust),
+    rejected: told(base.rejected).filter(([, why]) => namesNone(why)),
     ...(base.checks
       ? {
           checks: base.checks
@@ -88,7 +93,12 @@ export function publicBoard(base: FoldBase): FoldBase {
       : {}),
     ...(base.offDuty
       ? {
-          offDuty: { ...base.offDuty, notes: base.offDuty.notes.flatMap((n): DutyNote[] => (n.kind !== "answer" ? [n] : closed.has(n.ask) || closed.has(n.seq) ? [] : [{ ...n, said: `#${n.seq}` }])) },
+          offDuty: {
+            ...base.offDuty,
+            notes: base.offDuty.notes.flatMap((n): DutyNote[] =>
+              n.kind !== "answer" ? (n.kind === "ticked" && closed.has(n.ask) ? [] : [n]) : closed.has(n.ask) || closed.has(n.seq) ? [] : [{ ...n, said: `#${n.seq}` }],
+            ),
+          },
         }
       : {}),
     rooms: base.rooms.filter((r) => !sealed.has(r.id)),
