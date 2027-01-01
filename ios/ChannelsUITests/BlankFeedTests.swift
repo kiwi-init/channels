@@ -21,7 +21,7 @@ final class BlankFeedTests: XCTestCase {
         try await screen.enter(after: .milliseconds(800))
         let app = screen.app
         let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer")
+        XCTAssertTrue(field.waitForExistence(timeout: toStart), "the composer")
         field.tap()
         try await Task.sleep(for: .milliseconds(900))
         try look(screen, field, "the keyboard opened")

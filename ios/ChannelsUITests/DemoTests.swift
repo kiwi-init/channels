@@ -6,7 +6,7 @@ final class DemoTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: toStart))
         add(shot(app, "demo list"))
 
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
@@ -32,7 +32,7 @@ final class DemoTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: toStart))
         XCTAssertTrue(app.buttons["You"].firstMatch.opens(app.staticTexts["Relay"]), "the You screen")
         add(shot(app, "demo you"))
         XCTAssertFalse(app.buttons["Link Again"].exists, "the sample can't link, so it doesn't offer to")
@@ -44,7 +44,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: 15))
+        XCTAssertTrue(general.waitForExistence(timeout: toStart))
         XCTAssertTrue(general.opens(app.staticTexts["A step for you"]), "the sample's step card")
         XCTAssertTrue(app.staticTexts["bun run sign"].exists, "the step's command")
         add(shot(app, "demo step"))
@@ -63,7 +63,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-standOpen", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: 15))
+        XCTAssertTrue(general.waitForExistence(timeout: toStart))
         let head = app.buttons["The phone release is one review away."]
         XCTAssertTrue(general.opens(head), "the lead's last report shows at once")
         XCTAssertTrue(app.staticTexts["Where things stand"].exists, "the page says what it is")
@@ -80,7 +80,7 @@ final class DemoTests: XCTestCase {
     func testAConversationForTwo() throws {
         let app = try twoPeople()
         XCTAssertTrue(
-            app.staticTexts["From here on, new messages are sent to you and Ana alone"].waitForExistence(timeout: 15), "the line between open and closed messages")
+            app.staticTexts["From here on, new messages are sent to you and Ana alone"].waitForExistence(timeout: toStart), "the line between open and closed messages")
         let everyone = everyoneReads(app)
         XCTAssertEqual(everyone.count, 1, "the open question's card says who reads the answer")
         add(shot(app, "two people"))
@@ -96,7 +96,7 @@ final class DemoTests: XCTestCase {
     @MainActor
     func testAnAnswerToAPersonWithoutARoomSaysWhoReadsIt() throws {
         let app = try twoPeople(["-noRoom", "YES"])
-        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15), "the question")
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: toStart), "the question")
         XCTAssertEqual(everyoneReads(app).count, 0, "nothing is said before an answer")
         answerAna(app)
         XCTAssertTrue(everyoneReads(app).firstMatch.waitForExistence(timeout: 5), "the line above the box says who reads the answer")
@@ -109,13 +109,13 @@ final class DemoTests: XCTestCase {
         let refused = ["-noRoom", "YES", "-firstLineRefused", "YES", "-cardLog", log.path]
         let app = try twoPeople(refused)
         let why = app.staticTexts["Ana's app is too old for direct messages like this and has to be updated first, so nothing was sent."]
-        XCTAssertTrue(why.waitForExistence(timeout: 15), "the reason stands at the line")
+        XCTAssertTrue(why.waitForExistence(timeout: toStart), "the reason stands at the line")
         XCTAssertTrue(app.staticTexts["Not Delivered"].exists)
         add(shot(app, "two people refused"))
         app.terminate()
 
         let later = try twoPeople(refused + ["-openAgain", "YES"])
-        XCTAssertTrue(later.staticTexts["Tuesday is fine"].waitForExistence(timeout: 15), "the line is still there after the app was closed")
+        XCTAssertTrue(later.staticTexts["Tuesday is fine"].waitForExistence(timeout: toStart), "the line is still there after the app was closed")
         XCTAssertTrue(later.images["unsentPhoto"].firstMatch.exists, "with its picture")
         XCTAssertEqual(try sends(log).count, 1, "nothing goes out by itself")
         add(shot(later, "line kept"))
@@ -136,7 +136,7 @@ final class DemoTests: XCTestCase {
         later.terminate()
 
         let last = try twoPeople(refused + ["-openAgain", "YES"])
-        XCTAssertTrue(last.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15))
+        XCTAssertTrue(last.staticTexts["Which day do we ship?"].waitForExistence(timeout: toStart))
         XCTAssertFalse(last.staticTexts["Tuesday is fine"].exists, "a line that went out isn't kept")
     }
 
@@ -144,7 +144,7 @@ final class DemoTests: XCTestCase {
     func testARefusedAnswerStaysWithItsQuestion() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let app = try answerAndLeave("refused", ["-cardLog", log.path])
-        XCTAssertTrue(app.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason stands above the box")
+        XCTAssertTrue(app.staticTexts["Not sent: no connection"].waitForExistence(timeout: toStart), "the reason stands above the box")
         try holdsTheAnswer(app)
         add(shot(app, "two people answer back"))
 
@@ -159,7 +159,7 @@ final class DemoTests: XCTestCase {
 
         let retry = sign()
         let later = try whileAway("refused", ["-openAgain", "YES", "-cardLog", log.path, "-retryWith", retry.path])
-        XCTAssertTrue(later.staticTexts["Not sent: no connection"].waitForExistence(timeout: 15), "the reason is still there after the app was closed")
+        XCTAssertTrue(later.staticTexts["Not sent: no connection"].waitForExistence(timeout: toStart), "the reason is still there after the app was closed")
         try holdsTheAnswer(later)
         later.buttons["Send"].firstMatch.tap()
         XCTAssertTrue(later.buttons["Remove"].firstMatch.waitForNonExistence(timeout: 5), "no picture can be taken out while the answer is out")
@@ -249,7 +249,7 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func whileAway(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
         let app = try twoPeople(["-noRoom", "YES", "-answerWhileAway", how] + more)
-        XCTAssertTrue(app.staticTexts["Which day do we ship?"].firstMatch.waitForExistence(timeout: 15), "the question")
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].firstMatch.waitForExistence(timeout: toStart), "the question")
         return app
     }
 
@@ -278,7 +278,7 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func holdsTheAnswer(_ app: XCUIApplication) throws {
-        XCTAssertTrue(app.staticTexts["Ana: Which day do we ship?"].waitForExistence(timeout: 15), "the box shows the question")
+        XCTAssertTrue(app.staticTexts["Ana: Which day do we ship?"].waitForExistence(timeout: toStart), "the box shows the question")
         XCTAssertEqual(box(app).value as? String, "Tuesday", "the words are back")
         XCTAssertEqual(app.images.matching(identifier: "attached").count, 1, "the picture is back once")
         XCTAssertFalse(app.staticTexts["Not Delivered"].exists, "and stands nowhere else")
@@ -312,14 +312,14 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func keepALine(_ start: String) throws {
         let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-keptStart", start])
-        XCTAssertTrue(app.staticTexts["Not Delivered"].waitForExistence(timeout: 15), "the line was refused")
+        XCTAssertTrue(app.staticTexts["Not Delivered"].waitForExistence(timeout: toStart), "the line was refused")
         app.terminate()
     }
 
     @MainActor
     private func keptLine(_ start: String) throws -> Bool {
         let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-openAgain", "YES", "-keptStart", start])
-        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: 15), "the conversation")
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: toStart), "the conversation")
         let line = app.staticTexts["Tuesday is fine"].exists
         XCTAssertEqual(app.images["unsentPhoto"].firstMatch.exists, line, "a line and its picture stay together")
         app.terminate()
@@ -336,7 +336,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-demoLong", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: 15))
+        XCTAssertTrue(general.waitForExistence(timeout: toStart))
         let field = box(app)
         XCTAssertTrue(general.opens(field), "a #general of 300 long messages opens, as a real one does")
         field.tap()
@@ -653,7 +653,7 @@ final class DemoTests: XCTestCase {
     private func reviewThatMoves(_ log: URL? = nil, _ more: [String] = []) throws -> XCUIApplication {
         let app = try demo(more + (log.map { ["-cardLog", $0.path] } ?? []))
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: 15))
+        XCTAssertTrue(general.waitForExistence(timeout: toStart))
         XCTAssertTrue(general.opens(text(app, "round 1 at aaaaaaaaa")), "the card shows the round and its commit")
         return app
     }
