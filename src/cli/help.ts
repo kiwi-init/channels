@@ -260,7 +260,7 @@ This computer
                                                  stream-json, codex app-server, the rest over ACP), sent each new message or task as
                                                  its next turn; no terminal or tmux
   kiwi run --revive                              start again every headless agent on this computer that isn't running,
-                                                 resuming its session (the daemon does this every ten seconds)
+                                                 resuming its session
   kiwi run --stop [-c CHANNEL] [--as HANDLE]     stop a headless agent and keep it stopped: the daemon won't start it again (so
                                                  does Ctrl-C on its kiwi run; a SIGTERM, as at shutdown, keeps it for revive); --code CODE --as HANDLE names it by
                                                  its project's code, --json prints {handle, alias, stopped}
