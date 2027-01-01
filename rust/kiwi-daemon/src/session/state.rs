@@ -655,7 +655,7 @@ impl Session {
         let kept = self.owed_changes.is_empty() && (self.saved > 0 || self.base.is_some());
         let end = match &read {
             Ok(_) if kept => End::Saved,
-            Err(e) if !e.stops_everybody() => End::OnlyMine,
+            Err(e) if e.only_mine() => End::OnlyMine,
             Ok(_) | Err(_) => End::Failed,
         };
         let turn = self.pool.turns.end(Some(first), end);
@@ -728,14 +728,22 @@ impl Session {
                 .or(fetched.as_ref())
                 .map(|b| b.n)
                 .unwrap_or(0);
-            let hole = start.is_some_and(|f| f > floor + 1);
+            let missing = start.filter(|f| *f > floor + 1);
+            let known = self.pool.beginning();
+            let known = known.filter(|b| missing.is_some_and(|f| f <= b.usable));
+            let hole = missing.is_some() && known.is_none();
             let from = if hole { floor } else { held_to.max(floor) };
             let page = match whole {
                 Some((w, head)) if from == 0 => (w, None, head),
                 _ => {
                     let p = history::history(&mut self.access, from, now).await?;
                     self.head = Some(p.head);
-                    (self.read_page(&p), p.first, p.head)
+                    let messages = self.read_page(&p);
+                    if let (0, Some(relay)) = (from, p.first) {
+                        let usable = self.unopened.usable_from(relay);
+                        self.pool.begins(rows::Beginning { relay, usable });
+                    }
+                    (messages, p.first, p.head)
                 }
             };
             let (fresh_msgs, page_first, page_head) = page;
@@ -745,6 +753,13 @@ impl Session {
                 self.base = None;
                 self.behind.rebuilt();
                 self.owed_changes.push(Owed::Drop { first });
+            } else if let Some(begins) = known.filter(|b| b.relay > floor + 1) {
+                self.partial = true;
+                if self.base.take().is_some() {
+                    self.behind.rebuilt();
+                    let first = begins.relay;
+                    self.owed_changes.push(Owed::Drop { first });
+                }
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
                 self.owed_changes.push(Owed::Keep { base });
@@ -1596,11 +1611,23 @@ pub(crate) mod tests {
         dir: tempfile::TempDir,
     }
 
+    fn unusable(key: &str, seq: i64) -> Value {
+        let s = kiwi_proto::crypto::seal(key, "ROOM", &json!([seq]), false).unwrap();
+        json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+    }
+
     impl NothingSaved {
         async fn with(messages: i64) -> NothingSaved {
+            NothingSaved::from(1, 1, messages).await
+        }
+
+        async fn from(first: i64, usable: i64, last: i64) -> NothingSaved {
             let id = kiwi_proto::Identity::generate("wren");
             let key = kiwi_proto::crypto::new_channel_key();
-            let envs = (1..=messages).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+            let envs = (first..=last).map(|s| match s < usable {
+                true => unusable(&key, s),
+                false => envelope(&id, &key, s, &format!("hi {s}")),
+            });
             let asked = Arc::new(Mutex::new(Vec::new()));
             let members = json!([record(&id, &key, &id)]);
             let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
@@ -1640,6 +1667,128 @@ pub(crate) mod tests {
         assert_eq!(asked_for(&here.asked, "since=0&"), 1);
         assert_eq!(asked_for(&here.asked, "/snapshot"), 1);
         here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_channel_whose_start_is_gone_or_unusable_is_downloaded_once_between_them() {
+        for (first, usable) in [(4, 4), (1, 4), (3, 5)] {
+            let mut here = NothingSaved::from(first, usable, 9).await;
+            for _ in 0..2 {
+                let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+                for look in futures_util::future::join_all(looks).await {
+                    assert_eq!(seqs(look), (usable..=9).collect::<Vec<_>>());
+                }
+            }
+            assert_eq!(asked_for(&here.asked, "since=0&"), 1, "{first} {usable}");
+            assert!(asked_for(&here.asked, "since=9&") >= 4);
+            let partial = here.crew.iter().filter(|s| s.partial()).count();
+            assert_eq!(partial, if first > 1 { 5 } else { 0 });
+            here.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_that_covers_the_lost_start_is_still_taken_later() {
+        let mut here = NothingSaved::from(4, 4, 9).await;
+        let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            assert!(look.is_ok());
+        }
+        let owner = here.crew[0].access.id.clone();
+        let key = here.crew[0].access.key(0).unwrap().to_string();
+        let mut base = None;
+        let mut keep = |b: FoldBase| base = Some(b);
+        let roster = Roster::default();
+        fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
+        let mut base: FoldBase = base.unwrap();
+        base.n = 5;
+        let snapshot = sealed_by(&owner, &key, &base);
+        let envs = (4..=9).map(|s| envelope(&owner, &key, s, &format!("hi {s}")));
+        let members = json!([record(&owner, &key, &owner)]);
+        let asked = here.asked.clone();
+        asked.lock().unwrap().clear();
+        let (relay, server) = relay_serving(envs.collect(), members, snapshot, asked).await;
+        for s in &mut here.crew {
+            s.access.relay = relay.clone();
+            s.state(&here.store, 5_000).await.unwrap();
+            assert_eq!(s.base.as_ref().map(|b| b.n), Some(5));
+        }
+        assert_eq!(asked_for(&here.asked, "since=0&"), 0);
+        server.abort();
+        here.server.abort();
+    }
+
+    async fn refuses_after_a_page(
+        page: Value,
+        refusal: &'static str,
+    ) -> (
+        String,
+        Arc<Mutex<(usize, usize)>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}", l.local_addr().unwrap());
+        let together = Arc::new(Mutex::new((0, 0)));
+        let counts = together.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let (counts, page) = (counts.clone(), page.to_string());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let asked = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let fine = |body: &str| {
+                        let len = body.len();
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n{body}"
+                        )
+                    };
+                    let answer = if asked.contains("since=0&") {
+                        fine(&page)
+                    } else if asked.contains("since=2&") {
+                        {
+                            let mut now = counts.lock().unwrap();
+                            now.0 += 1;
+                            now.1 = now.1.max(now.0);
+                        }
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        counts.lock().unwrap().0 -= 1;
+                        refusal.to_string()
+                    } else {
+                        fine("{}")
+                    };
+                    let _ = s.write_all(answer.as_bytes()).await;
+                });
+            }
+        });
+        (relay, together, server)
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_is_for_everybody_ends_the_wait_for_all_at_once() {
+        let too_many = "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 29\r\n\
+                        connection: close\r\n\r\n{\"error\":\"too many requests\"}";
+        let closed = "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\n\
+                      connection: close\r\n\r\n{\"error\":\"no such channel\"}";
+        for refusal in [too_many, closed] {
+            let mut here = NothingSaved::with(1).await;
+            let id = here.crew[0].access.id.clone();
+            let key = here.crew[0].access.key(0).unwrap().to_string();
+            let messages = [1, 2].map(|s| envelope(&id, &key, s, "hi"));
+            let page = json!({"messages": messages, "head": 4});
+            let (relay, together, server) = refuses_after_a_page(page, refusal).await;
+            here.crew
+                .iter_mut()
+                .for_each(|s| s.access.relay = relay.clone());
+            let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+            for look in futures_util::future::join_all(looks).await {
+                let refused = look.err().unwrap();
+                assert!(refusal.contains("429") == (refused.status() == Some(429)));
+            }
+            assert_eq!(together.lock().unwrap().1, 4);
+            server.abort();
+            here.server.abort();
+        }
     }
 
     #[tokio::test]
@@ -2425,6 +2574,33 @@ pub(crate) mod tests {
         dir: tempfile::TempDir,
     }
 
+    fn sealed_by(owner: &kiwi_proto::Identity, key: &str, base: &FoldBase) -> Value {
+        use kiwi_core::snapshot::{bound_to, snapshot_plain, statement};
+        let hash = |b: &[u8]| {
+            let hex = kiwi_proto::crypto::blob_id(b);
+            let raw: Vec<u8> = (0..32)
+                .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+                .collect();
+            kiwi_proto::b64url(&raw)
+        };
+        let plain = snapshot_plain("ROOM", base).to_string().into_bytes();
+        let blocks: Vec<&[u8]> = plain.chunks(60_000).collect();
+        let mut packed = Vec::new();
+        for (i, block) in blocks.iter().enumerate() {
+            let len = block.len() as u16;
+            packed.push(u8::from(i + 1 == blocks.len()));
+            packed.extend(len.to_le_bytes());
+            packed.extend((!len).to_le_bytes());
+            packed.extend(*block);
+        }
+        let (n, hashed) = (base.n, hash(&plain));
+        let s = kiwi_proto::crypto::seal_bytes(key, &packed, &bound_to("ROOM", n, 0)).unwrap();
+        let over = hash(format!("{}.{}", s.iv, s.ct).as_bytes());
+        let said = statement("ROOM", n, 0, &hashed, &over);
+        let signed = owner.sign(said.as_object().unwrap()).unwrap();
+        json!({"n": n, "e": 0, "iv": s.iv, "ct": s.ct, "hash": hashed, "sig": signed["sig"]})
+    }
+
     impl PrivateRoom {
         fn store(&self, name: &str) -> Store {
             Store::open(&self.dir.path().join(name)).unwrap()
@@ -2474,31 +2650,7 @@ pub(crate) mod tests {
         }
 
         fn sealed(&self, base: &FoldBase) -> Value {
-            use kiwi_core::snapshot::{bound_to, snapshot_plain, statement};
-            let hash = |b: &[u8]| {
-                let hex = kiwi_proto::crypto::blob_id(b);
-                let raw: Vec<u8> = (0..32)
-                    .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
-                    .collect();
-                kiwi_proto::b64url(&raw)
-            };
-            let plain = snapshot_plain("ROOM", base).to_string().into_bytes();
-            let blocks: Vec<&[u8]> = plain.chunks(60_000).collect();
-            let mut packed = Vec::new();
-            for (i, block) in blocks.iter().enumerate() {
-                let len = block.len() as u16;
-                packed.push(u8::from(i + 1 == blocks.len()));
-                packed.extend(len.to_le_bytes());
-                packed.extend((!len).to_le_bytes());
-                packed.extend(*block);
-            }
-            let (n, hashed) = (base.n, hash(&plain));
-            let s = kiwi_proto::crypto::seal_bytes(&self.key, &packed, &bound_to("ROOM", n, 0))
-                .unwrap();
-            let over = hash(format!("{}.{}", s.iv, s.ct).as_bytes());
-            let said = statement("ROOM", n, 0, &hashed, &over);
-            let signed = self.owner.sign(said.as_object().unwrap()).unwrap();
-            json!({"n": n, "e": 0, "iv": s.iv, "ct": s.ct, "hash": hashed, "sig": signed["sig"]})
+            sealed_by(&self.owner, &self.key, base)
         }
 
         async fn legacy(&self, store: &Store, trimmed: Option<i64>) {
