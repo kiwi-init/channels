@@ -19,6 +19,20 @@ struct SecondTaps {
 
 extension XCUIElement {
     @MainActor
+    func comesUp() -> Bool {
+        let start = Date.now
+        let there = waitForExistence(timeout: toStart)
+        let seconds = Date.now.timeIntervalSince(start)
+        if seconds > 15 { print("SLOW START \(Int(seconds)) s") }
+        return there
+    }
+
+    @MainActor
+    func goes(within seconds: TimeInterval) -> Bool {
+        waitForNonExistence(timeout: seconds) || !exists
+    }
+
+    @MainActor
     func opens(_ what: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         tap()
         if what.waitForExistence(timeout: 10) { return true }
@@ -29,9 +43,9 @@ extension XCUIElement {
     @MainActor
     func closes(_ what: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         tap()
-        if what.waitForNonExistence(timeout: 10) { return true }
+        if what.goes(within: 10) { return true }
         tapAgain(file, line)
-        return what.waitForNonExistence(timeout: 10)
+        return what.goes(within: 10)
     }
 
     @MainActor

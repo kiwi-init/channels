@@ -10,7 +10,7 @@ final class LanguageTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-shot", "settings", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: toStart))
+        XCTAssertTrue(app.tabBars.buttons["You"].comesUp())
         let row = languageRow(app)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the Language row in You")
         add(shot(app, "language en"))
@@ -33,7 +33,7 @@ final class LanguageTests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-demo", "YES", "-shot", "settings", "-language", "system", "-AppleLanguages", "(\(language))", "-AppleLocale", locale]
             app.launch()
-            XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: toStart), "the app follows a phone set to \(language)")
+            XCTAssertTrue(app.tabBars.buttons[tab].comesUp(), "the app follows a phone set to \(language)")
             XCTAssertTrue(languageRow(app).waitForExistence(timeout: 5), "the Language row in \(tab)")
             add(shot(app, "system \(name) you"))
             app.terminate()
