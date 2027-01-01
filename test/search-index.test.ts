@@ -1,15 +1,16 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { b64url, fromB64url } from "@kiwi/core/bytes.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { Roster } from "@kiwi/core/state.ts";
-import { SearchCore } from "../desktop/src/search-core.ts";
+import { oneByOne, SearchCore } from "../desktop/src/search-core.ts";
 import { stampFor } from "../desktop/src/search-feed.ts";
-import type { FoldInputs, SearchAsk, SearchOp, SearchReply } from "../desktop/src/search-types.ts";
-import { SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
+import type { FoldInputs, SearchAsk, SearchCalls, SearchOp, SearchReply } from "../desktop/src/search-types.ts";
+import { ENDS_WITHIN_MS, MAX_ENDS, SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
+import { removeIndexFile } from "../desktop/src/search-files.ts";
 import { SearchIndex, type IndexStamp } from "../desktop/src/search-index.ts";
 import { openIndex, sealIndex } from "../desktop/src/search-store.ts";
 import { bunSearchWorker } from "./bun-workers.ts";
@@ -17,6 +18,7 @@ import { bunSearchWorker } from "./bun-workers.ts";
 const dir = mkdtempSync(join(tmpdir(), "kiwi-search-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+const quiet = (): void => {};
 const ROOM = "f".repeat(32);
 const key = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
 const roster: Roster = [
@@ -110,6 +112,14 @@ describe("the sealed index file (T977)", () => {
     }
   });
 
+  test("an index that opens but whose base can't be read is rebuilt, not refused for good", async () => {
+    const k = key();
+    const index = SearchIndex.empty();
+    const set = index.set.bind(index);
+    index.set = (name, value) => set(name, name === "base" ? "{half" : value);
+    expect(await openIndex(await sealIndex(index, { base: null, from: 1, through: 3 }, k, ROOM), k, ROOM)).toBeNull();
+  });
+
   test("stays the WebCrypto AES-GCM file it was, both ways, past one chunk", async () => {
     const k = key();
     const aes = await crypto.subtle.importKey("raw", fromB64url(k), "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -159,8 +169,6 @@ describe("the worker's core (T977)", () => {
     expect(await c.handle({ id: 1, op: "open", code: "c", file, key: k, roomId: ROOM })).toEqual({ through: 400 });
     const found = await c.handle({ id: 2, op: "search", code: "c", query: "note", rooms: ["general"], limit: 500 });
     expect(found && "hits" in found ? found.hits.length : 0).toBe(400);
-    await c.handle({ id: 3, op: "forget", code: "c" });
-    expect(existsSync(file)).toBe(false);
   });
 
   test("dropping a room seals the index at once", async () => {
@@ -224,17 +232,19 @@ function inProcess(): Fake {
     const core = new SearchCore();
     let reply: (r: SearchReply) => void = () => {};
     let dead = false;
-    let queue: Promise<void> = Promise.resolve();
+    const sent = new Map<number, SearchAsk>();
+    const run = oneByOne(core, (r) => {
+      if (dead) return;
+      const ask = sent.get(r.id);
+      if (r.ok && ask) done.push(ask);
+      reply(r);
+    });
     return {
       postMessage: (ask) => {
         asks.push(ask);
         if (held.has(ask.op)) return;
-        queue = queue.then(() =>
-          core.handle(ask).then(
-            (value) => void (!dead && (done.push(ask), reply({ id: ask.id, ok: true, value }))),
-            (e: Error) => void (!dead && reply({ id: ask.id, ok: false, error: e.message })),
-          ),
-        );
+        sent.set(ask.id, ask);
+        run(ask);
       },
       terminate: () => void ((dead = true), ended++),
       onReply: (fn) => void (reply = fn),
@@ -247,7 +257,7 @@ function inProcess(): Fake {
 describe("the search host (T977)", () => {
   test("a worker that dies loses only what wasn't sealed yet: search says it's still indexing, and feeding from there brings it all back", async () => {
     const w = inProcess();
-    const host = new SearchHost(w.spawn, 60_000, 10);
+    const host = new SearchHost(w.spawn, quiet, 60_000, 10);
     const at = { file: join(dir, "crash.idx"), key: key(), roomId: ROOM };
     await host.open("c", at);
     expect(await host.feed("c", lines(1, 200), inputs, 1)).toBe(200);
@@ -273,7 +283,7 @@ describe("the search host (T977)", () => {
 
   test("feeds are sealed together on a timer, not one by one", async () => {
     const w = inProcess();
-    const host = new SearchHost(w.spawn, 60_000, 300);
+    const host = new SearchHost(w.spawn, quiet, 60_000, 300);
     const at = { file: join(dir, "batched.idx"), key: key(), roomId: ROOM };
     await host.open("c", at);
     for (let i = 0; i < 10; i++) await host.feed("c", lines(i * 10 + 1, i * 10 + 10), inputs, i * 10 + 1);
@@ -286,7 +296,7 @@ describe("the search host (T977)", () => {
 
   test("an idle channel is sealed and unloaded, the worker ends, and the next search starts it again with nothing lost", async () => {
     const w = inProcess();
-    const host = new SearchHost(w.spawn, 20, 60_000);
+    const host = new SearchHost(w.spawn, quiet, 20, 60_000);
     const at = { file: join(dir, "idle.idx"), key: key(), roomId: ROOM };
     await host.open("c", at);
     await host.feed("c", lines(1, 5), inputs, 1);
@@ -300,9 +310,87 @@ describe("the search host (T977)", () => {
     host.stop();
   });
 
+  test("leaving deletes the index while its worker is still saving it, and never starts a worker for that", async () => {
+    const w = inProcess();
+    const host = new SearchHost(w.spawn, quiet, 60_000, 60_000);
+    const at = { file: join(dir, "left.idx"), key: key(), roomId: ROOM };
+    await host.open("c", at);
+    await host.feed("c", lines(1, 2_000), inputs, 1);
+    const saved = host.close();
+    await host.forget("c");
+    await removeIndexFile(at.file);
+    await saved;
+    expect(existsSync(at.file)).toBe(false);
+    const before = w.spawned();
+    await host.forget("c");
+    expect(w.spawned()).toBe(before);
+  });
+
+  test("leaving waits for a save that has begun, so the file can't come back after it was deleted", async () => {
+    const gate = Promise.withResolvers<void>();
+    const began = Promise.withResolvers<void>();
+    class Slow extends SearchCore {
+      override async handle(ask: SearchAsk): Promise<SearchCalls[SearchOp]["value"]> {
+        if (ask.op === "save") {
+          began.resolve();
+          await gate.promise;
+        }
+        return super.handle(ask);
+      }
+    }
+    let reply: (r: SearchReply) => void = () => {};
+    const run = oneByOne(new Slow(), (r) => reply(r));
+    const host = new SearchHost(() => ({ postMessage: run, terminate: () => {}, onReply: (fn) => void (reply = fn), onExit: () => {} }), quiet, 60_000, 1);
+    const folder = mkdtempSync(join(dir, "held-"));
+    const file = join(folder, "held.idx");
+    await host.open("c", { file, key: key(), roomId: ROOM });
+    await host.feed("c", lines(1, 50), inputs, 1);
+    await began.promise;
+    let left = false;
+    const leaving = host
+      .forget("c")
+      .then(() => (left = true))
+      .then(() => removeIndexFile(file));
+    await Bun.sleep(30);
+    expect(left).toBe(false);
+    gate.resolve();
+    await leaving;
+    expect(readdirSync(folder)).toEqual([]);
+    host.stop();
+  });
+
+  test("a channel whose index ends the worker again and again is left alone and logged, and the others go on", async () => {
+    const w = inProcess();
+    const said: string[] = [];
+    const host = new SearchHost(w.spawn, (text) => said.push(text), 60_000, 60_000);
+    const big = { file: join(dir, "big.idx"), key: key(), roomId: ROOM };
+    w.hold(["open"]);
+    for (let i = 1; i <= MAX_ENDS; i++) {
+      const opening = host.open("big", big);
+      w.kill();
+      await expect(opening).rejects.toThrow("the search worker stopped");
+    }
+    w.hold([]);
+    expect(said).toHaveLength(MAX_ENDS);
+    expect(said.at(-1)).toContain(`"open", ${MAX_ENDS} of ${MAX_ENDS} times within an hour for this channel, so this channel's search index rests`);
+    const spawned = w.spawned();
+    await expect(host.open("big", big)).rejects.toThrow("rests for now");
+    await expect(host.search("big", "note", ["general"], 10, 5)).rejects.toThrow("rests for now");
+    expect(w.spawned()).toBe(spawned);
+    await host.open("small", { file: join(dir, "small.idx"), key: key(), roomId: ROOM });
+    expect(await host.feed("small", lines(1, 5), inputs, 1)).toBe(5);
+    setSystemTime(Date.now() + ENDS_WITHIN_MS);
+    try {
+      expect(await host.open("big", big)).toBe(0);
+    } finally {
+      setSystemTime();
+    }
+    host.stop();
+  });
+
   test("the worker stays while another channel is still open", async () => {
     const w = inProcess();
-    const host = new SearchHost(w.spawn, 100, 60_000);
+    const host = new SearchHost(w.spawn, quiet, 100, 60_000);
     await host.open("a", { file: join(dir, "two-a.idx"), key: key(), roomId: ROOM });
     await host.open("b", { file: join(dir, "two-b.idx"), key: key(), roomId: ROOM });
     await host.feed("a", lines(1, 5), inputs, 1);
@@ -319,7 +407,7 @@ describe("the search host (T977)", () => {
 
   test("quitting seals what wasn't sealed yet and ends the worker", async () => {
     const w = inProcess();
-    const host = new SearchHost(w.spawn, 60_000, 60_000);
+    const host = new SearchHost(w.spawn, quiet, 60_000, 60_000);
     const at = { file: join(dir, "quit.idx"), key: key(), roomId: ROOM };
     await host.open("c", at);
     await host.feed("c", lines(1, 50), inputs, 1);
@@ -332,11 +420,12 @@ describe("the search host (T977)", () => {
   test("runs in a real Bun Worker, which ends when idle and starts again", async () => {
     let spawned = 0;
     let ended = 0;
-    const host = new SearchHost(() => {
+    const spawn = () => {
       spawned++;
       const w = bunSearchWorker();
       return { ...w, terminate: () => (ended++, w.terminate()) };
-    }, 50);
+    };
+    const host = new SearchHost(spawn, quiet, 50);
     await host.open("c", { file: join(dir, "real.idx"), key: key(), roomId: ROOM });
     await host.feed("c", lines(1, 50), inputs, 1);
     expect((await host.search("c", "archive", ["general"], 100, 50)).hits.length).toBe(50);

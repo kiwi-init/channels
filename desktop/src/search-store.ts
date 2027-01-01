@@ -1,11 +1,12 @@
 import { createCipheriv, createDecipheriv } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 
 import { fromB64url } from "@kiwi/core/bytes.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 
 import { sameRules, stampFor, type Fed } from "./search-feed.ts";
+import { sweepStaleSaves } from "./search-files.ts";
 import { SearchIndex } from "./search-index.ts";
 
 const MAGIC = Uint8Array.of(0x6b, 0x73, 0x69, 0x01);
@@ -73,16 +74,13 @@ export async function openIndex(file: Uint8Array, key: string, roomId: string): 
     index.close();
     return null;
   }
-  const base = JSON.parse(index.get("base") ?? "null") as FoldBase | null;
-  return { index, fed: { base, from: stamp.from, through: stamp.through } };
-}
-
-async function sweepStaleSaves(file: string): Promise<void> {
-  const dir = path.dirname(file);
-  const stale = new RegExp(`^${path.basename(file).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.(\\d+)\\.tmp$`);
-  for (const name of await readdir(dir).catch(() => [])) {
-    const pid = stale.exec(name)?.[1];
-    if (pid && Number(pid) !== process.pid) await rm(path.join(dir, name), { force: true }).catch(() => null);
+  try {
+    const base = JSON.parse(index.get("base") ?? "null") as FoldBase | null;
+    return { index, fed: { base, from: stamp.from, through: stamp.through } };
+  } catch {
+    // Without its base the index can't go on from where it was, so it is rebuilt from the archive instead.
+    index.close();
+    return null;
   }
 }
 
@@ -105,5 +103,3 @@ export async function writeIndexFile(file: string, index: SearchIndex, fed: Fed,
   }
   await rename(tmp, file);
 }
-
-export const removeIndexFile = (file: string): Promise<void> => rm(file, { force: true });

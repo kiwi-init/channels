@@ -34,7 +34,7 @@ import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./ol
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { endAfterFailure, quitOnce } from "./quit-once.ts";
-import { brokenStore, keysView, mutate, openStore, snapshot, store, unreadableStore } from "./store.ts";
+import { brokenStore, keptIndexes, keysView, mutate, openStore, snapshot, store, unreadableStore } from "./store.ts";
 import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { appSecretTool } from "./secret-tool.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
@@ -167,7 +167,7 @@ let toPage: (frame: KeysFrame) => void = () => {};
 
 const keys = keysController({
   spawn: () => utilityWorker(path.join(app.getAppPath(), "keys.mjs")),
-  init: () => ({ type: "init", dir: dataDir, ...keysView() }),
+  init: () => ({ type: "init", dir: dataDir, indexes: keptIndexes(), ...keysView() }),
   answer: answerKeys,
   trouble: (text) => logMainLine(`keys process: ${text}`),
   toPage: (frame) => toPage(frame),

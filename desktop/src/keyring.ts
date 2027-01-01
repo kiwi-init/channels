@@ -57,7 +57,7 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 const OLDER_PAGE = 500;
 const DOC_SYNC_MS = 4_000;
 const OLD_WRITER = "A newer Channels writes in this thread. Restart Channels to keep typing";
-import { channelAccess, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
+import { channelAccess, indexName, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, type Settled } from "./seats.ts";
 
 export interface KeyHost {
   relay(): string;
@@ -392,7 +392,14 @@ export class Keyring implements ChannelOps {
 
   async forget(code: string): Promise<void> {
     for (const check of this.joinChecks) if (check.code === code) check.cancelled = true;
-    await this.searcher()?.host.forget(code);
+    const s = this.searcher();
+    if (s) {
+      await s.host.forget(code);
+      for (const c of this.host.seats()) {
+        const roomId = c.code === code ? channelAccess(c)?.roomId : undefined;
+        if (roomId) await s.place.remove(s.place.file(indexName(roomId, c.pk)));
+      }
+    }
     this.letGo(code);
     await this.host.forget(code);
   }
@@ -467,7 +474,15 @@ export class Keyring implements ChannelOps {
   private searcher(): { host: SearchHost; place: SearchPlace } | null {
     if (this.searching === undefined) {
       const place = this.host.search?.() ?? null;
-      this.searching = place ? { host: new SearchHost(() => place.spawn()), place } : null;
+      this.searching = place
+        ? {
+            host: new SearchHost(
+              () => place.spawn(),
+              (text) => place.trouble(text),
+            ),
+            place,
+          }
+        : null;
     }
     return this.searching;
   }
@@ -481,7 +496,7 @@ export class Keyring implements ChannelOps {
     const seat = this.seat(code, true);
     const access = channelAccess(seat);
     if (!s || !access) return null;
-    await s.host.open(code, { file: s.place.file(`${access.roomId}-${seat.pk.replace(/[^A-Za-z0-9_-]/g, "")}.idx`), key: await indexKey(seat.sk, access.roomId), roomId: access.roomId });
+    await s.host.open(code, { file: s.place.file(indexName(access.roomId, seat.pk)), key: await indexKey(seat.sk, access.roomId), roomId: access.roomId });
     return { host: s.host, access };
   }
 

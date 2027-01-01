@@ -175,7 +175,7 @@ export interface KeysView {
 }
 
 export type HostToKeys =
-  | ({ type: "init"; dir: string } & KeysView)
+  | ({ type: "init"; dir: string; indexes: string[] } & KeysView)
   | ({ type: "seats" } & KeysView)
   | { type: "flush" }
   | { type: "relay"; relay: string }

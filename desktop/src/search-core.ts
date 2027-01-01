@@ -1,7 +1,7 @@
 import { covers, feed, NOTHING_FED, type Fed } from "./search-feed.ts";
 import { SearchIndex } from "./search-index.ts";
-import { readIndexFile, removeIndexFile, writeIndexFile } from "./search-store.ts";
-import type { SearchAsk, SearchCalls, SearchOp } from "./search-types.ts";
+import { readIndexFile, writeIndexFile } from "./search-store.ts";
+import type { SearchAsk, SearchCalls, SearchOp, SearchReply } from "./search-types.ts";
 
 interface Open {
   index: SearchIndex;
@@ -52,12 +52,9 @@ export class SearchCore {
         if (o) await this.save(o);
         return null;
       }
-      case "forget": {
-        const o = this.open.get(ask.code);
+      case "forget":
         this.close(ask.code);
-        if (o) await removeIndexFile(o.file);
         return null;
-      }
       case "unload":
         await this.unload(ask.code);
         return null;
@@ -103,4 +100,17 @@ export class SearchCore {
     this.open.get(code)?.index.close();
     this.open.delete(code);
   }
+}
+
+export function oneByOne(core: SearchCore, answer: (reply: SearchReply) => void): (ask: SearchAsk) => void {
+  let queue: Promise<void> = Promise.resolve();
+  return (ask) => {
+    queue = queue.then(async () => {
+      const reply: SearchReply = await core.handle(ask).then(
+        (value): SearchReply => ({ id: ask.id, ok: true, value }),
+        (e: unknown): SearchReply => ({ id: ask.id, ok: false, error: e instanceof Error ? e.message : String(e) }),
+      );
+      answer(reply);
+    });
+  };
 }
