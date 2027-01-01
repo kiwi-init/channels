@@ -6,7 +6,7 @@ final class DemoTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: toStart))
+        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].comesUp())
         add(shot(app, "demo list"))
 
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
@@ -32,7 +32,7 @@ final class DemoTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].waitForExistence(timeout: toStart))
+        XCTAssertTrue(app.staticTexts["A sample channel. Sign in to see yours."].comesUp())
         XCTAssertTrue(app.buttons["You"].firstMatch.opens(app.staticTexts["Relay"]), "the You screen")
         add(shot(app, "demo you"))
         XCTAssertFalse(app.buttons["Link Again"].exists, "the sample can't link, so it doesn't offer to")
@@ -44,7 +44,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: toStart))
+        XCTAssertTrue(general.comesUp())
         XCTAssertTrue(general.opens(app.staticTexts["A step for you"]), "the sample's step card")
         XCTAssertTrue(app.staticTexts["bun run sign"].exists, "the step's command")
         add(shot(app, "demo step"))
@@ -63,7 +63,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-standOpen", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: toStart))
+        XCTAssertTrue(general.comesUp())
         let head = app.buttons["The phone release is one review away."]
         XCTAssertTrue(general.opens(head), "the lead's last report shows at once")
         XCTAssertTrue(app.staticTexts["Where things stand"].exists, "the page says what it is")
@@ -80,7 +80,7 @@ final class DemoTests: XCTestCase {
     func testAConversationForTwo() throws {
         let app = try twoPeople()
         XCTAssertTrue(
-            app.staticTexts["From here on, new messages are sent to you and Ana alone"].waitForExistence(timeout: toStart), "the line between open and closed messages")
+            app.staticTexts["From here on, new messages are sent to you and Ana alone"].comesUp(), "the line between open and closed messages")
         let everyone = everyoneReads(app)
         XCTAssertEqual(everyone.count, 1, "the open question's card says who reads the answer")
         add(shot(app, "two people"))
@@ -96,7 +96,7 @@ final class DemoTests: XCTestCase {
     @MainActor
     func testAnAnswerToAPersonWithoutARoomSaysWhoReadsIt() throws {
         let app = try twoPeople(["-noRoom", "YES"])
-        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: toStart), "the question")
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].comesUp(), "the question")
         XCTAssertEqual(everyoneReads(app).count, 0, "nothing is said before an answer")
         answerAna(app)
         XCTAssertTrue(everyoneReads(app).firstMatch.waitForExistence(timeout: 5), "the line above the box says who reads the answer")
@@ -107,7 +107,7 @@ final class DemoTests: XCTestCase {
     func testAFirstLineToAPersonAndTheConversationInTheList() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let app = try twoPeople(["-noRoom", "YES", "-firstLine", "YES", "-cardLog", log.path])
-        XCTAssertTrue(box(app).waitForExistence(timeout: toStart), "a conversation with a person has a box")
+        XCTAssertTrue(box(app).comesUp(), "a conversation with a person has a box")
         XCTAssertEqual(box(app).placeholderValue, "Message Ana")
         XCTAssertEqual(everyoneReads(app).count, 0, "a line to a person isn't open, so nothing is said")
         add(shot(app, "two people box"))
@@ -132,7 +132,7 @@ final class DemoTests: XCTestCase {
     func testAPersonWhoLeftHasNoBoxButCanStillBeAnswered() throws {
         let app = try twoPeople(["-noRoom", "YES", "-hasLeft", "YES"])
         let why = app.staticTexts["Ana isn't in the channel any more, so you can't write here."]
-        XCTAssertTrue(why.waitForExistence(timeout: toStart), "a sentence stands in place of the box")
+        XCTAssertTrue(why.comesUp(), "a sentence stands in place of the box")
         XCTAssertFalse(box(app).exists)
         add(shot(app, "two people left"))
         answerAna(app)
@@ -145,20 +145,20 @@ final class DemoTests: XCTestCase {
         let refused = ["-noRoom", "YES", "-firstLineRefused", "YES", "-cardLog", log.path]
         let app = try twoPeople(refused)
         let why = app.staticTexts["Ana's app is too old for direct messages like this and has to be updated first, so nothing was sent."]
-        XCTAssertTrue(why.waitForExistence(timeout: toStart), "the reason stands at the line")
+        XCTAssertTrue(why.comesUp(), "the reason stands at the line")
         XCTAssertTrue(app.staticTexts["Not Delivered"].exists)
         add(shot(app, "two people refused"))
         app.terminate()
 
         let later = try twoPeople(refused + ["-openAgain", "YES"])
-        XCTAssertTrue(later.staticTexts["Tuesday is fine"].waitForExistence(timeout: toStart), "the line is still there after the app was closed")
+        XCTAssertTrue(later.staticTexts["Tuesday is fine"].comesUp(), "the line is still there after the app was closed")
         XCTAssertTrue(later.images["unsentPhoto"].firstMatch.exists, "with its picture")
         XCTAssertEqual(try sends(log).count, 1, "nothing goes out by itself")
         add(shot(later, "line kept"))
         let again = later.buttons["Try Again"].firstMatch
         XCTAssertTrue(later.buttons["Not delivered"].firstMatch.opens(again), "the line can be tried again")
         again.tap()
-        XCTAssertTrue(later.staticTexts["Not Delivered"].waitForNonExistence(timeout: 5), "the second try goes out")
+        XCTAssertTrue(later.staticTexts["Not Delivered"].goes(within: 5), "the second try goes out")
         let tries = try sends(log)
         XCTAssertEqual(tries.map { $0["body"] as? String }, ["Tuesday is fine", "Tuesday is fine"])
         let photos = tries.map { ($0["imgs"] as? [[String: Any]])?.map { $0["data"] as? String } }
@@ -172,7 +172,7 @@ final class DemoTests: XCTestCase {
         later.terminate()
 
         let last = try twoPeople(refused + ["-openAgain", "YES"])
-        XCTAssertTrue(last.staticTexts["Which day do we ship?"].waitForExistence(timeout: toStart))
+        XCTAssertTrue(last.staticTexts["Which day do we ship?"].comesUp())
         XCTAssertFalse(last.staticTexts["Tuesday is fine"].exists, "a line that went out isn't kept")
     }
 
@@ -198,13 +198,13 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(later.staticTexts["Not sent: no connection"].waitForExistence(timeout: toStart), "the reason is still there after the app was closed")
         try holdsTheAnswer(later)
         later.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(later.buttons["Remove"].firstMatch.waitForNonExistence(timeout: 5), "no picture can be taken out while the answer is out")
+        XCTAssertTrue(later.buttons["Remove"].firstMatch.goes(within: 5), "no picture can be taken out while the answer is out")
         XCTAssertEqual(box(later).value as? String, "Tuesday", "the box shows the answer that is out")
         XCTAssertFalse(box(later).isEnabled, "and takes no words")
         XCTAssertFalse(later.buttons["Add photos"].firstMatch.isEnabled, "nor pictures")
         add(shot(later, "two people retry"))
         try Data().write(to: retry)
-        XCTAssertTrue(question(later).waitForNonExistence(timeout: 10), "the second try goes out")
+        XCTAssertTrue(question(later).goes(within: 10), "the second try goes out")
         later.terminate()
         let tries = try sends(log)
         XCTAssertEqual(tries.map { $0["op"] as? String }, ["answer", "answer"], "the picture goes inside the answer")
@@ -250,7 +250,7 @@ final class DemoTests: XCTestCase {
         add(shot(app, "two people photo loading"))
 
         try answerTheLast(app)
-        XCTAssertTrue(question(app).waitForNonExistence(timeout: 5), "another question is open")
+        XCTAssertTrue(question(app).goes(within: 5), "another question is open")
         XCTAssertEqual(slots(app).count, 0, "and isn't held up")
         XCTAssertTrue(app.buttons["Send"].firstMatch.isEnabled)
         try Data().write(to: photo)
@@ -277,7 +277,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(close.closes(close))
         XCTAssertEqual(slots(app).count, 2, "both are still loading")
         try Data().write(to: photo)
-        XCTAssertTrue(slots(app).firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(slots(app).firstMatch.goes(within: 10))
         XCTAssertEqual(pictures(app).count, 2, "both are in the box")
         app.terminate()
     }
@@ -285,7 +285,7 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func whileAway(_ how: String, _ more: [String] = []) throws -> XCUIApplication {
         let app = try twoPeople(["-noRoom", "YES", "-answerWhileAway", how] + more)
-        XCTAssertTrue(app.staticTexts["Which day do we ship?"].firstMatch.waitForExistence(timeout: toStart), "the question")
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].firstMatch.comesUp(), "the question")
         return app
     }
 
@@ -297,7 +297,7 @@ final class DemoTests: XCTestCase {
         box(app).tap()
         box(app).typeText("Tuesday")
         app.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(box(app).waitForNonExistence(timeout: 10), "the conversation is closed while the answer is out")
+        XCTAssertTrue(box(app).goes(within: 10), "the conversation is closed while the answer is out")
         try Data().write(to: back)
         return app
     }
@@ -351,14 +351,14 @@ final class DemoTests: XCTestCase {
     @MainActor
     private func keepALine(_ start: String) throws {
         let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-keptStart", start])
-        XCTAssertTrue(app.staticTexts["Not Delivered"].waitForExistence(timeout: toStart), "the line was refused")
+        XCTAssertTrue(app.staticTexts["Not Delivered"].comesUp(), "the line was refused")
         app.terminate()
     }
 
     @MainActor
     private func keptLine(_ start: String) throws -> Bool {
         let app = try twoPeople(["-noRoom", "YES", "-firstLineRefused", "YES", "-openAgain", "YES", "-keptStart", start])
-        XCTAssertTrue(app.staticTexts["Which day do we ship?"].waitForExistence(timeout: toStart), "the conversation")
+        XCTAssertTrue(app.staticTexts["Which day do we ship?"].comesUp(), "the conversation")
         let line = app.staticTexts["Tuesday is fine"].exists
         XCTAssertEqual(app.images["unsentPhoto"].firstMatch.exists, line, "a line and its picture stay together")
         app.terminate()
@@ -375,7 +375,7 @@ final class DemoTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-demoLong", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: toStart))
+        XCTAssertTrue(general.comesUp())
         let field = box(app)
         XCTAssertTrue(general.opens(field), "a #general of 300 long messages opens, as a real one does")
         field.tap()
@@ -395,7 +395,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(text(app, "round 2 at bbbbbbbbb").exists, "and shows the round that is open now")
         add(shot(app, "review changed"))
         approve.tap()
-        XCTAssertTrue(approve.waitForNonExistence(timeout: 5), "the next press counts")
+        XCTAssertTrue(approve.goes(within: 5), "the next press counts")
         add(shot(app, "review approved"))
     }
 
@@ -411,7 +411,7 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "add a test", "the words are still there")
         add(shot(app, "send back changed"))
         app.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Ready for your review"].waitForNonExistence(timeout: 5), "the next press counts")
+        XCTAssertTrue(app.staticTexts["Ready for your review"].goes(within: 5), "the next press counts")
         XCTAssertFalse(app.staticTexts[Self.changed].exists, "and the old news is gone")
     }
 
@@ -473,7 +473,7 @@ final class DemoTests: XCTestCase {
         field.typeText("add a test")
         app.buttons["Send Back"].firstMatch.tap()
         field.typeText(" and a note")
-        XCTAssertTrue(field.waitForNonExistence(timeout: 15), "the page closes once it is confirmed")
+        XCTAssertTrue(field.goes(within: 15), "the page closes once it is confirmed")
         let next = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 2 at bbbbbbbbb'")).firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5), "the next round")
         XCTAssertTrue(next.opens(field))
@@ -514,7 +514,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the words were for round 1")
         XCTAssertEqual(field.value as? String, "add a test")
         app.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Ready for your review"].waitForNonExistence(timeout: 5), "the next press counts")
+        XCTAssertTrue(app.staticTexts["Ready for your review"].goes(within: 5), "the next press counts")
     }
 
     @MainActor
@@ -523,14 +523,14 @@ final class DemoTests: XCTestCase {
         let photo = app.images["attached"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 5), "a photo waits in the chat")
         XCTAssertTrue(asksForTheReason(app))
-        XCTAssertTrue(photo.waitForNonExistence(timeout: 5), "it isn't part of the reason")
+        XCTAssertTrue(photo.goes(within: 5), "it isn't part of the reason")
         let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
         field.tap()
         field.typeText("add a test")
         app.buttons["Send"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5))
         app.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Ready for your review"].waitForNonExistence(timeout: 5), "sent back")
+        XCTAssertTrue(app.staticTexts["Ready for your review"].goes(within: 5), "sent back")
         XCTAssertTrue(photo.waitForExistence(timeout: 5), "the photo still waits")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Not sent'")).firstMatch.exists)
     }
@@ -553,7 +553,7 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu again")
         XCTAssertTrue(settles(log, "card thread 1 hidden"), "it covers the card again")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "closed without a choice")
+        XCTAssertTrue(copy.goes(within: 5), "closed without a choice")
         XCTAssertTrue(settles(log, "card thread 1 shown"), "the card is back again")
         add(XCTAttachment(contentsOfFile: log))
     }
@@ -585,29 +585,27 @@ final class DemoTests: XCTestCase {
         add(shot(app, "line back in view"))
     }
 
-    @MainActor
     private func reports(_ log: URL, _ count: Int, _ prefix: String = "") -> Bool {
-        let end = Date.now.addingTimeInterval(10)
-        while Date.now < end {
-            if let steps = try? reported(log), steps.filter({ prefix.isEmpty || $0.hasPrefix(prefix) }).count >= count { return true }
-            RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
-        }
-        return false
+        looks { ((try? reported(log)) ?? []).filter { prefix.isEmpty || $0.hasPrefix(prefix) }.count >= count }
     }
 
     private func settles(_ log: URL, _ step: String) -> Bool {
-        let end = Date.now.addingTimeInterval(10)
-        var since: Date?
+        var since = Date.now
         var count = 0
-        while Date.now < end {
+        return looks {
             let steps = (try? reported(log)) ?? []
-            if steps.last != step || steps.count != count { since = nil }
+            if steps.last != step || steps.count != count { since = .now }
             count = steps.count
-            if steps.last == step, since == nil { since = .now }
-            if let since, Date.now.timeIntervalSince(since) >= 1 { return true }
+            return steps.last == step && Date.now.timeIntervalSince(since) >= 1
+        }
+    }
+
+    private func looks(_ there: () -> Bool) -> Bool {
+        for _ in 0..<100 {
+            if there() { return true }
             RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
         }
-        return false
+        return there()
     }
 
     private func reported(_ log: URL) throws -> [String] {
@@ -670,8 +668,9 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func hasTheFocus(_ field: XCUIElement) {
-        let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: toStart), .completed, "the box has the focus")
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        let wait = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)], timeout: toStart)
+        XCTAssertTrue(wait == .completed || focused.evaluate(with: field), "the box has the focus")
     }
 
     @MainActor
@@ -692,7 +691,7 @@ final class DemoTests: XCTestCase {
     private func reviewThatMoves(_ log: URL? = nil, _ more: [String] = []) throws -> XCUIApplication {
         let app = try demo(more + (log.map { ["-cardLog", $0.path] } ?? []))
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: toStart))
+        XCTAssertTrue(general.comesUp())
         XCTAssertTrue(general.opens(text(app, "round 1 at aaaaaaaaa")), "the card shows the round and its commit")
         return app
     }

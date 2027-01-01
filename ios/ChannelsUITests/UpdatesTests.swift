@@ -11,7 +11,7 @@ final class UpdatesTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-shot", "channel", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let icon = app.buttons["updates"]
-        XCTAssertTrue(icon.waitForExistence(timeout: toStart), "an Updates icon in the top bar")
+        XCTAssertTrue(icon.comesUp(), "an Updates icon in the top bar")
         let rows = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "GitHub: "))
         XCTAssertEqual(rows.count, 0, "no updates rows in the feed")
         add(shot(app, "feed without updates"))
