@@ -32,7 +32,7 @@ pub fn list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     for (alias, ch) in &channels {
         let txt = |k: &str| ch.get(k).and_then(Value::as_str).unwrap_or_default();
         let agents: Vec<String> =
-            crate::session::people::identities_in(&shared.home, txt("roomId"))
+            crate::session::people::members_in(&cfg, &shared.home, txt("roomId"))
                 .into_iter()
                 .filter(|n| n != txt("owner") && n != txt("person"))
                 .collect();

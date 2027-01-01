@@ -92,7 +92,7 @@ fn default_name(
     let ch = cfg.get("channels").and_then(|m| m.get(alias));
     let owner = ch.and_then(|ch| ch.get("owner")).and_then(Value::as_str);
     let person = ch.and_then(|ch| ch.get("person")).and_then(Value::as_str);
-    let mine: Vec<String> = crate::session::people::identities_in(home, room)
+    let mine: Vec<String> = crate::session::people::members_in(cfg, home, room)
         .into_iter()
         .filter(|n| Some(n.as_str()) != owner && Some(n.as_str()) != person)
         .collect();

@@ -8,7 +8,7 @@ use crate::hooks::config;
 use crate::session::http::{Url, connects};
 use crate::session::key_files::key_after;
 use crate::session::people::{
-    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
+    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in, members_in,
     owner_cant_leave, set_aside,
 };
 use crate::session::relay_api::noting_gone;
@@ -276,8 +276,7 @@ fn forget_here(
     shared.store.forget_reads(alias, me).map_err(stays)?;
     let cfg = config::load(&shared.home).map_err(fail)?;
     let whole = config::channel(&cfg, alias).is_none();
-    let left = keys_in(&shared.home, room);
-    let mut others = left.names;
+    let mut others = members_in(&cfg, &shared.home, room);
     others.retain(|n| !whole && n != me);
     if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
@@ -286,7 +285,7 @@ fn forget_here(
     Ok(Forgotten {
         whole,
         others,
-        unread: left.unread.into_iter().next(),
+        unread: keys_in(&shared.home, room).unread.into_iter().next(),
         after: key_after(&shared.home, me, seat),
         kept,
     })

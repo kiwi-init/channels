@@ -188,6 +188,13 @@ pub fn still_here(home: &Path, room: &str) -> bool {
     })
 }
 
+/// The names of the members of `room` here: whoever has a key file and didn't leave.
+pub fn members_in(cfg: &Config, home: &Path, room: &str) -> Vec<String> {
+    let mut held = held_in(home, room).0;
+    held.retain(|k| is_member(cfg, room, k));
+    held.into_iter().map(|k| k.name).collect()
+}
+
 /// identities.ts identitiesIn: the names of the keys kept for `room`.
 pub fn identities_in(home: &Path, room: &str) -> Vec<String> {
     keys_in(home, room).names

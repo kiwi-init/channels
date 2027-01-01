@@ -1286,6 +1286,49 @@ fn a_member_that_left_has_no_seat_after_a_restart_although_its_key_file_stays() 
 }
 
 #[test]
+fn a_member_that_left_is_named_nowhere_as_here_although_its_key_file_stays() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let agents: &[&str] = &["ann", "bob", "cat"];
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", agents)]).await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        let asks = |path: &[&str], words: &[&str]| kiwi_ipc::CmdParams {
+            path: path.iter().map(|p| p.to_string()).collect(),
+            args: serde_json::Map::from_iter([("_".into(), json!(words))]),
+            cwd: h.join("work"),
+            ..Default::default()
+        };
+        leaves(h, "away", "ann", true).await;
+        let left = leaves(h, "away", "bob", true).await;
+        let text = left["text"].as_str().unwrap();
+        assert!(text.contains("The channel stays here for cat\n"), "{text}");
+        assert!(has_key(h, "away", "ann") && has_key(h, "away", "bob"));
+
+        let listed = crate::cmds::channels::list(&d.shared, &asks(&["channel"], &[])).unwrap();
+        assert_eq!(listed["data"][0]["agents"], json!(["cat"]));
+
+        let wake = async |words: &[&str]| {
+            let asked = asks(&["internal"], words);
+            crate::cmds::wake::cmd(&d.shared, &asked).await.unwrap()
+        };
+        let seats = wake(&["wake", "seats"]).await.unwrap();
+        assert_eq!(seats["text"], "away/cat: on");
+        let off = |name| ["wake", "seat", "room-away", name, "off"];
+        assert!(wake(&off("ann")).await.is_err());
+        assert!(wake(&off("cat")).await.is_ok());
+
+        let none = serde_json::Map::new();
+        let guessed = session::seat_for(h, &none, &none, &h.join("work"));
+        assert_eq!(guessed.unwrap(), ("away".into(), "cat".into()));
+        d.shared.stop();
+    });
+}
+
+#[test]
 fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();
