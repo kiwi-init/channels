@@ -1,5 +1,5 @@
-use super::host::{self, Env, PaneSpot, Process};
-use super::seat::{SEAT_TOKEN, STOP_GRACE, Session, UP_LAUNCH, below, sessions_below};
+use super::host::{self, Env, Group, Life, PaneSpot, Process};
+use super::seat::{KILL_GRACE, SEAT_TOKEN, STOP_GRACE, Session, UP_LAUNCH, below, sessions_below};
 use super::{drop_ticket, new_ticket};
 use crate::hooks::config;
 use kiwi_core::up::launch::word;
@@ -178,23 +178,29 @@ impl Session for PaneSession {
     fn ended(&mut self) -> Option<i32> {
         self.look();
         let gone = match &self.found {
-            Some(process) => !process.runs(),
+            Some(process) => process.life() == Life::Gone,
             None => self.seen && self.marked.is_empty(),
         };
         gone.then_some(0)
     }
 
-    fn stop(&mut self) {
-        let marked = marked(self.spot.shell, &self.ticket);
-        let mut all: Vec<Process> = marked.into_iter().filter_map(Process::of).collect();
-        all.extend(self.found.clone().filter(|found| !all.contains(found)));
-        for (kill, grace) in [(false, STOP_GRACE), (true, SETTLE)] {
-            host::signal(&all, kill);
+    fn left(&mut self) -> Option<i32> {
+        self.ended()
+    }
+
+    fn stop(&mut self) -> bool {
+        let mut all = Group::of(marked(self.spot.shell, &self.ticket));
+        if let Some(found) = &self.found {
+            all.add(found);
+        }
+        for (kill, grace) in [(false, STOP_GRACE), (true, KILL_GRACE)] {
+            all.signal(kill);
             let late = Instant::now() + grace;
-            while all.iter().any(Process::runs) && Instant::now() < late {
+            while !all.gone() && Instant::now() < late {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
+        all.gone()
     }
 }
 

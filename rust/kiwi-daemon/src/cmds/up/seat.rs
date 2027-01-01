@@ -1,8 +1,9 @@
-use super::host::{self, CommandKind, Env, Process};
+use super::host::{self, CommandKind, Env, Group, Life, Process};
 use super::pane::{self, Typed};
 use super::{
     ANSWER_MS, BIND_MS, READY_MS, abandon_reserved, baselines, bind_reserved, channel_of, given,
-    hand_over, hex, hold_seat, plain_io, seat_channel, seconds, unbind_reserved, write_report_file,
+    hand_over, hex, hold_seat, plain_io, seat_channel, seconds, settle_reserved, unbind_reserved,
+    write_report_file,
 };
 use crate::hooks::config;
 use crate::hooks::procs::{Procs, System, Tree, descends_from};
@@ -35,9 +36,15 @@ const POLL: Duration = Duration::from_millis(100);
 const LATE_POLL: Duration = Duration::from_secs(1);
 const SCAN: Duration = Duration::from_millis(500);
 pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
+pub(super) const KILL_GRACE: Duration = Duration::from_secs(2);
 
 const CLOCK_SLACK_MS: i64 = 5_000;
 const STOPPED: &str = "kiwi up was stopped before it answered, and the agent was stopped with it: run kiwi up again to bring it back";
+const STOPPED_UNSURE: &str = "kiwi up was stopped before it answered";
+const UNSURE: &str =
+    "Kiwi couldn't confirm that the agent stopped: look for it before you run kiwi up again";
+const CLOSED_AGAIN: &str =
+    "its session was opened by hand and closed again meanwhile: run kiwi up again";
 const INTERRUPTED: i32 = 130;
 const LOOKS_FOR_ANOTHER: Duration = Duration::from_secs(3);
 
@@ -69,7 +76,8 @@ pub(super) trait Session {
     fn place(&self) -> Option<String>;
     fn claude(&mut self) -> Option<u32>;
     fn ended(&mut self) -> Option<i32>;
-    fn stop(&mut self);
+    fn left(&mut self) -> Option<i32>;
+    fn stop(&mut self) -> bool;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -268,16 +276,18 @@ impl Run<'_> {
                     return Ok(0);
                 }
                 loop {
-                    if let Some(code) = run.ended() {
+                    if let Some(code) = run.left() {
                         return Ok(code);
                     }
                     if self.stopped() {
-                        run.stop();
-                        let _ = writeln!(
-                            std::io::stderr(),
-                            "kiwi up: stopped, and {} with it: run kiwi up again to bring it back in session {session}",
-                            self.who()
-                        );
+                        let who = self.who();
+                        let line = match run.stop() {
+                            true => format!(
+                                "stopped, and {who} with it: run kiwi up again to bring it back in session {session}"
+                            ),
+                            false => format!("{who}: stopped, but {UNSURE}"),
+                        };
+                        let _ = writeln!(std::io::stderr(), "kiwi up: {line}");
                         return Ok(INTERRUPTED);
                     }
                     std::thread::sleep(POLL);
@@ -343,6 +353,7 @@ impl Run<'_> {
                         .and_then(|h| h.get("up"))
                         .and_then(Value::as_bool)
                         == Some(true)
+                        || r.contains_key(super::UP_BY)
                 });
                 Err(Restored::Running(
                     match up {
@@ -424,11 +435,11 @@ impl Run<'_> {
             launch,
         };
         if let Some(open) = s(last, "session").and_then(|id| begun.opened_elsewhere(None, id)) {
-            let has = begun.yields_to(&open);
-            return Restored::Running(format!(
-                "its session is already open in process {}, started by hand, and {has}",
+            let opened = format!(
+                "its session is already open in process {}, started by hand",
                 open.pid
-            ));
+            );
+            return begun.yields_to(&open, &opened);
         }
         let session: Result<Box<dyn Session>, String> = match self.typed {
             true => pane::start(
@@ -493,6 +504,7 @@ impl Run<'_> {
             config_dir: config_dir.to_path_buf(),
             found: None,
             scanned: None,
+            checked: None,
         })
     }
 
@@ -573,6 +585,7 @@ impl Run<'_> {
             config_dir: PathBuf::new(),
             found: None,
             scanned: None,
+            checked: None,
         };
         let pid = run.child.id();
         let deadline = Instant::now() + Duration::from_millis(self.bind_ms);
@@ -587,10 +600,8 @@ impl Run<'_> {
                 if bind_reserved(self.home, &self.alias, &self.handle, token, bound) {
                     return Ok(run);
                 }
-                run.stop();
-                return Err(
-                    "its reservation was gone before MiniMax Code could take the seat".into(),
-                );
+                let why = "its reservation was gone before MiniMax Code could take the seat";
+                return Err(stopped_why(why, run.stop()));
             }
             std::thread::sleep(Duration::from_millis(250));
         }
@@ -598,8 +609,15 @@ impl Run<'_> {
             Some(_) => "MiniMax Code exited before resuming its session",
             None => "MiniMax Code didn't show the saved session in its pane",
         };
-        run.stop();
-        Err(why.into())
+        Err(stopped_why(why, run.stop()))
+    }
+}
+
+fn stopped_why(why: &str, sure: bool) -> String {
+    match (sure, why) {
+        (true, why) => why.to_string(),
+        (false, STOPPED) => format!("{STOPPED_UNSURE}; {UNSURE}"),
+        (false, why) => format!("{why}; {UNSURE}"),
     }
 }
 
@@ -698,18 +716,27 @@ impl Begun<'_> {
                 run: session,
             },
             Err(why) => {
-                session.stop();
+                let sure = session.stop();
+                let by_hand = |open: &OpenSession| {
+                    format!(
+                        "its session was opened by hand meanwhile, in process {}",
+                        open.pid
+                    )
+                };
                 match why {
-                    NotSeated::Failed(why) => {
-                        self.give_back();
+                    NotSeated::ByHand(open) if sure => self.yields_to(&open, &by_hand(&open)),
+                    NotSeated::ByHand(open) => {
+                        self.run.abandon(&self.token);
+                        let why = stopped_why(&by_hand(&open), sure);
                         Restored::Failed { why, place }
                     }
-                    NotSeated::ByHand(open) => {
-                        let has = self.yields_to(&open);
-                        Restored::Running(format!(
-                            "its session was opened by hand meanwhile, in process {}, and {has}",
-                            open.pid
-                        ))
+                    NotSeated::Failed(why) => {
+                        match sure {
+                            true => self.give_back(),
+                            false => self.run.abandon(&self.token),
+                        }
+                        let why = stopped_why(&why, sure);
+                        Restored::Failed { why, place }
                     }
                 }
             }
@@ -722,14 +749,30 @@ impl Begun<'_> {
         self.run.abandon(&self.token);
     }
 
-    fn yields_to(&self, open: &OpenSession) -> &'static str {
+    fn yields_to(&self, open: &OpenSession, opened: &str) -> Restored {
         let seat = (self.run.alias.as_str(), self.run.handle.as_str());
-        let to = (open.pid, open.session.as_str());
-        if open.known && hand_over(self.run.home, seat, &self.token, &self.prior, to) {
-            return "that one has the seat now and listens from its next prompt on";
+        let another = claude_session(&self.config_dir, open.pid)
+            .is_some_and(|now| now.session_id != open.session);
+        let given = open.process.as_ref().filter(|_| !another).is_some_and(|p| {
+            let to = (p, open.session.as_str());
+            hand_over(self.run.home, seat, &self.token, &self.prior, to)
+        });
+        if given {
+            return Restored::Running(format!(
+                "{opened}, and that one has the seat now and listens from its next prompt on"
+            ));
         }
         self.give_back();
-        "that one gets the seat with its next message"
+        let life = match &open.process {
+            Some(process) => process.life(),
+            None => host::life_of(open.pid),
+        };
+        match another || life == Life::Gone {
+            true => failed(CLOSED_AGAIN),
+            false => Restored::Running(format!(
+                "{opened}, and that one gets the seat with its next message"
+            )),
+        }
     }
 
     fn opened_elsewhere(&self, own: Option<u32>, id: &str) -> Option<OpenSession> {
@@ -819,7 +862,8 @@ impl Begun<'_> {
             };
             return Err(why.into());
         }
-        if !self.has_the_seat(pid, &id) {
+        let seat = (run.alias.as_str(), run.handle.as_str());
+        if !settle_reserved(run.home, seat, &self.token, (pid, &id))? {
             return Err("another process took its seat while it was starting".into());
         }
         let missing = match (&self.launch, System.env_names(pid)) {
@@ -827,16 +871,6 @@ impl Begun<'_> {
             _ => vec![],
         };
         Ok((id, heard, missing))
-    }
-
-    fn has_the_seat(&self, pid: u32, id: &str) -> bool {
-        let cfg = config::load(self.run.home).unwrap_or_default();
-        kiwi_core::up::placed(&cfg).iter().any(|(_, b)| {
-            s(b, "alias") == Some(&self.run.alias)
-                && s(b, "as") == Some(&self.run.handle)
-                && s(b, "session") == Some(id)
-                && n(b, "pid") == Some(i64::from(pid))
-        })
     }
 
     fn cant_wake(&self, id: &str) -> Option<String> {
@@ -939,8 +973,15 @@ struct Terminal {
     child: Child,
     place: Option<String>,
     config_dir: PathBuf,
-    found: Option<u32>,
+    found: Option<Process>,
     scanned: Option<Instant>,
+    checked: Option<Instant>,
+}
+
+impl Terminal {
+    fn reaped(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)))
+    }
 }
 
 impl Session for Terminal {
@@ -949,20 +990,34 @@ impl Session for Terminal {
     }
 
     fn claude(&mut self) -> Option<u32> {
-        let root = self.child.id();
-        if self.found.is_some() {
-            return self.found;
+        if self.found.is_none() && !self.reaped() {
+            let root = self.child.id();
+            if claude_session(&self.config_dir, root).is_some() {
+                self.found = Process::of(root);
+            } else if self.scanned.is_none_or(|at| at.elapsed() >= SCAN) {
+                self.scanned = Some(Instant::now());
+                let below = sessions_below(&self.config_dir, root).into_iter().next();
+                self.found = below.and_then(Process::of);
+            }
         }
-        if claude_session(&self.config_dir, root).is_some() {
-            self.found = Some(root);
-        } else if self.scanned.is_none_or(|at| at.elapsed() >= SCAN) {
-            self.scanned = Some(Instant::now());
-            self.found = sessions_below(&self.config_dir, root).into_iter().next();
-        }
-        self.found
+        self.found.as_ref().map(|p| p.pid)
     }
 
     fn ended(&mut self) -> Option<i32> {
+        if let Some(code) = self.left() {
+            return Some(code);
+        }
+        let root = self.child.id();
+        let agent = self.found.as_ref().filter(|p| p.pid != root)?;
+        let cheap = cfg!(target_os = "linux");
+        if !cheap && self.checked.is_some_and(|at| at.elapsed() < SCAN) {
+            return None;
+        }
+        self.checked = Some(Instant::now());
+        (agent.life() == Life::Gone).then_some(0)
+    }
+
+    fn left(&mut self) -> Option<i32> {
         match self.child.try_wait() {
             Ok(Some(status)) => Some(status.code().unwrap_or(1)),
             Ok(None) => None,
@@ -970,22 +1025,33 @@ impl Session for Terminal {
         }
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> bool {
         let root = self.child.id();
-        let pids = std::iter::once(root).chain(below(root));
-        let all: Vec<Process> = pids.filter_map(Process::of).collect();
-        host::signal(&all, false);
-        let late = Instant::now() + STOP_GRACE;
-        while Instant::now() < late {
-            let _ = self.child.try_wait();
-            if !all.iter().any(Process::runs) {
-                return;
-            }
-            std::thread::sleep(POLL);
+        let mut reaped = self.reaped();
+        let mut all = Group::of(if reaped { vec![] } else { below(root) });
+        if let Some(agent) = self.found.as_ref().filter(|p| p.pid != root) {
+            all.add(agent);
         }
-        host::signal(&all, true);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        for (kill, grace) in [(false, STOP_GRACE), (true, KILL_GRACE)] {
+            if !reaped && kill {
+                let _ = self.child.kill();
+            } else if !reaped {
+                host::send(root, false);
+            }
+            all.signal(kill);
+            let late = Instant::now() + grace;
+            loop {
+                reaped = reaped || self.reaped();
+                if reaped && all.gone() {
+                    return true;
+                }
+                if Instant::now() >= late {
+                    break;
+                }
+                std::thread::sleep(POLL);
+            }
+        }
+        false
     }
 }
 
@@ -1000,7 +1066,7 @@ pub(super) fn below(root: u32) -> Vec<u32> {
 struct OpenSession {
     pid: u32,
     session: String,
-    known: bool,
+    process: Option<Process>,
 }
 
 fn open_sessions(config_dir: &Path) -> Vec<OpenSession> {
@@ -1026,7 +1092,7 @@ fn open_sessions(config_dir: &Path) -> Vec<OpenSession> {
             Some(OpenSession {
                 pid,
                 session,
-                known: began.is_some(),
+                process: began.and_then(|_| Process::of(pid)),
             })
         })
         .collect()
@@ -1059,7 +1125,114 @@ pub(super) fn readers(cfg: &Map<String, Value>, alias: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{GONE, a_seat_that_is_free, seat_in};
     use super::*;
+
+    struct Left {
+        sure: bool,
+    }
+
+    impl Session for Left {
+        fn place(&self) -> Option<String> {
+            None
+        }
+        fn claude(&mut self) -> Option<u32> {
+            Some(GONE)
+        }
+        fn ended(&mut self) -> Option<i32> {
+            Some(0)
+        }
+        fn left(&mut self) -> Option<i32> {
+            Some(0)
+        }
+        fn stop(&mut self) -> bool {
+            self.sure
+        }
+    }
+
+    #[test]
+    fn an_agent_that_may_still_run_keeps_its_seat_and_the_report_says_so() {
+        for sure in [true, false] {
+            let home = a_seat_that_is_free();
+            let home = home.path();
+            let config_dir = home.join("claude");
+            std::fs::create_dir_all(config_dir.join("sessions")).unwrap();
+            let state = config_dir.join(format!("sessions/{GONE}.json"));
+            std::fs::write(state, r#"{"sessionId":"s2"}"#).unwrap();
+            let stop = AtomicBool::new(false);
+            let run = Run {
+                home,
+                env: Default::default(),
+                vars: BTreeMap::new(),
+                alias: "main".into(),
+                handle: "wren".into(),
+                bind_ms: 1_000,
+                answer_ms: 1_000,
+                report: None,
+                typed: false,
+                stop: &stop,
+            };
+            let (_, prior) = hold_seat(home, "main", "wren", "first");
+            let begun = Begun {
+                run: &run,
+                token: "first".into(),
+                prior,
+                dir: "/w".into(),
+                config_dir,
+                resume: None,
+                from: 0,
+                prompt: FRESH_PROMPT,
+                by_hand: vec![],
+                launch: LaunchView::Unrecorded { launcher: None },
+            };
+            let Restored::Failed { why, .. } = begun.settle(Box::new(Left { sure })) else {
+                panic!("it came back");
+            };
+            assert_eq!(why.contains(UNSURE), !sure, "{why}");
+            let seat = seat_in(home);
+            assert_eq!(seat["session"], if sure { "s1" } else { "s2" }, "{seat}");
+            assert!(seat.get("hold").is_none() && seat.get("upBy").is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    fn terminal(line: &str) -> Terminal {
+        Terminal {
+            child: Command::new("sh").args(["-c", line]).spawn().unwrap(),
+            place: None,
+            config_dir: PathBuf::new(),
+            found: None,
+            scanned: None,
+            checked: None,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_is_confirmed_only_when_everything_is_gone() {
+        let mut own = terminal("exec sleep 60");
+        host::UNREADABLE.set(own.child.id());
+        assert!(own.ended().is_none());
+        assert!(own.stop());
+        assert!(own.reaped() && own.stop());
+
+        let mut launcher = terminal("sleep 60 & wait");
+        let root = launcher.child.id();
+        let agent = loop {
+            if let Some(pid) = below(root).pop() {
+                break pid;
+            }
+            std::thread::sleep(POLL);
+        };
+        launcher.found = Process::of(agent);
+        host::UNREADABLE.set(agent);
+        assert!(launcher.ended().is_none());
+        assert!(!launcher.stop());
+        assert_eq!(host::life_of(agent), Life::Runs);
+        host::UNREADABLE.set(0);
+        assert!(launcher.stop());
+        assert_eq!(host::life_of(agent), Life::Gone);
+    }
 
     #[test]
     fn a_report_says_answered_only_when_an_answer_was_seen() {

@@ -27,7 +27,7 @@ for prompt; do :; done
 echo "$$ $id $KIWI_AS" >> "$HOME/started"
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/work"
 state="$HOME/.claude/sessions/$$.json"
-trap 'rm -f "$state"; exit 0' TERM INT HUP
+trap '[ -e "$HOME/slow" ] && touch "$HOME/ending" && sleep 2; rm -f "$state"; exit 0' TERM INT HUP
 export CLAUDECODE=1 CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=$id
 printf '{"session_id":"%s","cwd":"%s","source":"startup"}' "$id" "$PWD" |
   "$CHANNELS_BIN" --harness claude hook session-start > "$HOME/hook.$$" 2>&1
@@ -209,6 +209,7 @@ impl Work {
         let seat = self.seat();
         assert!(seat.get("hold").is_none(), "{seat}");
         assert!(seat.get("upKey").is_none(), "{seat}");
+        assert!(seat.get("upBy").is_none(), "{seat}");
         assert_eq!(seat["session"], "s1", "{seat}");
     }
 
@@ -690,6 +691,69 @@ fn an_agent_that_answers_and_is_gone_is_not_reported_as_back() {
 }
 
 #[test]
+fn a_launcher_that_stays_does_not_hide_that_its_agent_is_gone() {
+    use rustix::process::Signal;
+    for (answers, why) in [
+        (true, "answered and then exited"),
+        (false, "exited before it answered"),
+    ] {
+        let work = Work::with_an_agent_started_by_hand_that_is_gone();
+        let keeper = work.home.bin().join("keeper");
+        let claude = work.home.bin().join("claude");
+        let script = format!(
+            "#!/bin/sh\necho $$ > \"$HOME/keeper\"\n{} \"$@\"\ntouch \"$HOME/left\"\nwhile :; do sleep 0.2; done\n",
+            claude.display()
+        );
+        std::fs::write(&keeper, script).unwrap();
+        std::fs::set_permissions(&keeper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let set = format!("channel up --set-launcher {} --seat wren", keeper.display());
+        work.home.run(&set);
+
+        let (up, pid) = thinking(&work, "channel up --seat wren");
+        let keeper = std::fs::read_to_string(work.path("keeper")).unwrap();
+        let keeper: u32 = keeper.trim().parse().unwrap();
+        assert_ne!(keeper, pid);
+        signal(up.id(), Signal::Stop);
+        if answers {
+            work.add_to_the_transcript(answer());
+        }
+        signal(pid, Signal::Kill);
+        until("the launcher's wait", &work.home, || {
+            work.path("left").exists().then_some(())
+        });
+        assert!(alive(keeper));
+        signal(up.id(), Signal::Cont);
+        let out = work.ended(up);
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(said(&out).contains(why), "{}", said(&out));
+        assert!(!alive(keeper));
+        work.free_again();
+    }
+}
+
+#[test]
+fn a_session_opened_by_hand_and_closed_again_is_not_reported_as_running() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    std::fs::write(work.path("slow"), "").unwrap();
+    let (up, pid) = thinking(&work, "channel up --seat wren");
+    let mut hand = work.idle_by_hand();
+    until("the agent's end", &work.home, || {
+        work.path("ending").exists().then_some(())
+    });
+    hand.kill().unwrap();
+    hand.wait().unwrap();
+    let out = work.ended(up);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("opened by hand and closed again"),
+        "{}",
+        said(&out)
+    );
+    assert!(!alive(pid));
+    work.free_again();
+}
+
+#[test]
 fn an_agent_whose_seat_was_taken_is_not_reported_as_back() {
     use rustix::process::Signal;
     let work = Work::with_an_agent_started_by_hand_that_is_gone();
@@ -748,6 +812,7 @@ fn the_report_says_only_what_was_seen() {
             Some(work.report(id)).filter(|r| r["result"] == "restored")
         });
         assert_eq!(report["why"], why, "{report}");
+        assert!(work.seat().get("upBy").is_none(), "{}", work.seat());
         work.end(pid);
         work.ended(up);
     }

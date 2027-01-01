@@ -258,34 +258,107 @@ pub fn carried(env: &Env) -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    Runs,
+    Gone,
+    Unknown,
+}
+
+pub fn life_of(pid: u32) -> Life {
+    use crate::lock::Alive;
+    match System.state(pid) {
+        Alive::Runs if crate::hooks::procs::ended(pid) => Life::Gone,
+        Alive::Runs => Life::Runs,
+        Alive::Gone => Life::Gone,
+        Alive::Unknown => Life::Unknown,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static UNREADABLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn start_of(pid: u32) -> Option<String> {
+    #[cfg(test)]
+    if UNREADABLE.get() == pid {
+        return None;
+    }
+    crate::hooks::procs::start_now(pid)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
     pub pid: u32,
-    started: String,
+    pub started: String,
 }
 
 impl Process {
     pub fn of(pid: u32) -> Option<Process> {
-        let started = crate::hooks::procs::start_now(pid)?;
+        let started = start_of(pid)?;
         Some(Process { pid, started })
     }
 
-    pub fn runs(&self) -> bool {
-        System.alive(self.pid) && Process::of(self.pid).as_ref() == Some(self)
+    pub fn life(&self) -> Life {
+        match (life_of(self.pid), start_of(self.pid)) {
+            (Life::Runs, Some(started)) if started != self.started => Life::Gone,
+            (Life::Runs, None) if life_of(self.pid) != Life::Gone => Life::Unknown,
+            (Life::Runs, None) => Life::Gone,
+            (life, _) => life,
+        }
     }
 }
 
-pub fn signal(processes: &[Process], kill: bool) {
+pub fn send(pid: u32, kill: bool) {
     #[cfg(unix)]
-    for process in processes.iter().filter(|p| p.runs()) {
+    {
         use rustix::process::{Pid, Signal, kill_process};
-        let raw = i32::try_from(process.pid).ok().and_then(Pid::from_raw);
+        let raw = i32::try_from(pid).ok().and_then(Pid::from_raw);
         if let Some(pid) = raw {
             let _ = kill_process(pid, if kill { Signal::Kill } else { Signal::Term });
         }
     }
     #[cfg(not(unix))]
-    let _ = (processes, kill);
+    let _ = (pid, kill);
+}
+
+pub struct Group {
+    known: Vec<Process>,
+    unread: Vec<u32>,
+}
+
+impl Group {
+    pub fn of(pids: Vec<u32>) -> Group {
+        let mut group = Group {
+            known: vec![],
+            unread: vec![],
+        };
+        for pid in pids {
+            match Process::of(pid) {
+                Some(process) => group.known.push(process),
+                None => group.unread.push(pid),
+            }
+        }
+        group
+    }
+
+    pub fn add(&mut self, process: &Process) {
+        if !self.known.contains(process) {
+            self.known.push(process.clone());
+        }
+    }
+
+    pub fn signal(&self, kill: bool) {
+        for process in self.known.iter().filter(|p| p.life() == Life::Runs) {
+            send(process.pid, kill);
+        }
+    }
+
+    pub fn gone(&self) -> bool {
+        self.known.iter().all(|p| p.life() == Life::Gone)
+            && self.unread.iter().all(|pid| life_of(*pid) == Life::Gone)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1140,13 +1213,19 @@ mod tests {
             started: "another start".into(),
             ..process.clone()
         };
-        assert!(process.runs() && !earlier.runs());
-        signal(std::slice::from_ref(&earlier), true);
+        let only = |process: &Process| {
+            let mut group = Group::of(vec![]);
+            group.add(process);
+            group
+        };
+        assert_eq!(process.life(), Life::Runs);
+        assert!(only(&earlier).gone() && !only(&process).gone());
+        only(&earlier).signal(true);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(child.try_wait().unwrap().is_none());
-        signal(std::slice::from_ref(&process), true);
+        only(&process).signal(true);
         child.wait().unwrap();
-        assert!(!process.runs());
+        assert!(only(&process).gone());
     }
 
     #[test]
