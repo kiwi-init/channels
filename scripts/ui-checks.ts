@@ -10,7 +10,6 @@ export const PARTS = {
       "ui-still.ts --dist ui/dist",
       "ui-scroll-fps.ts --check --dist ui/dist",
       "ui-feed-width.ts --dist ui/dist",
-      "ui-doc-select-race.ts",
       "ui-scroll-up.ts --dist ui/dist",
       "ui-history-arrows.ts --dist ui/dist",
       "ui-settings-remove.ts --dist ui/dist",

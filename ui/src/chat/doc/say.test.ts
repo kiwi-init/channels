@@ -99,6 +99,23 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     live.destroy()
   })
 
+  test("lines said before the connection opens go out once each, in order and into this thread, also when it opens again", async () => {
+    const { live, posts, open } = liveFor("jow")
+    live.say("first", null, () => {})
+    live.say("second", { re: 12 }, () => {})
+    await wait(0)
+    expect(posts).toEqual([])
+    open()
+    open()
+    await wait(0)
+    const ids = blocksOf(live.doc).map((b) => b.id)
+    expect(posts).toEqual([
+      { text: "first", th: "th1", id: ids[0]! },
+      { text: "second", th: "th1", id: ids[1]!, re: 12 },
+    ])
+    live.destroy()
+  })
+
   test("a refused send leaves the doc and comes back as your draft", async () => {
     const { live, posts, open } = liveFor("jow", () => false)
     const back: string[] = []
