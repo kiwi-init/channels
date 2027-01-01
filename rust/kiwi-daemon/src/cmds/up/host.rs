@@ -967,6 +967,13 @@ pub struct PaneSpot {
     pub shell: u32,
     pub cwd: String,
     pub place: String,
+    pub tty: String,
+}
+
+impl PaneSpot {
+    pub fn is_back_at_its_prompt(&self) -> bool {
+        at_a_prompt(&self.tty) && children(self.shell) == 0
+    }
 }
 
 /// `paneFor` with the host probe: the seat's pane, when it can be typed into.
@@ -1066,6 +1073,7 @@ pub fn pane_spot(
         shell: at.pid,
         cwd: at.path,
         place: at.place,
+        tty: at.tty,
     })
 }
 

@@ -16,8 +16,8 @@ pub struct Session {
 
 pub struct Saved {
     pub transcript: PathBuf,
-    workspace: String,
-    title: Option<String>,
+    pub workspace: String,
+    pub title: Option<String>,
     pub status: String,
     pub updated_at: i64,
 }

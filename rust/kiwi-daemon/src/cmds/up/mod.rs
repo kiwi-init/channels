@@ -567,6 +567,7 @@ enum Settled {
     Gone,
     Unsure,
     Taken,
+    Left,
 }
 
 fn settle_reserved(
@@ -578,13 +579,15 @@ fn settle_reserved(
 ) -> Result<Settled, String> {
     let key = crate::hooks::seats::key_of(token);
     config::update(home, |cfg| {
-        let has = records_of(cfg, alias, as_).iter().any(|b| {
+        let seats = records_of(cfg, alias, as_);
+        let has = seats.iter().any(|b| {
             s(b, "session") == Some(session)
                 && b.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
         });
         match life() {
             host::Life::Gone => Settled::Gone,
             host::Life::Unknown => Settled::Unsure,
+            host::Life::Runs if seats.is_empty() => Settled::Left,
             host::Life::Runs if !has => Settled::Taken,
             host::Life::Runs => {
                 for_each_seat_mut(cfg, alias, as_, |b| forget_up(b, &key));
@@ -1177,6 +1180,10 @@ mod tests {
         hold_seat(home, ("main", "wren"), token, &|_, _| false)
     }
 
+    pub(super) fn forget_the_seat(home: &Path) {
+        let _ = config::update(home, |cfg| cfg.insert("bindings".into(), json!({})));
+    }
+
     pub(super) fn seat_in(home: &Path) -> Value {
         Value::Object(config::load(home).unwrap())["bindings"]["/w"][0].clone()
     }
@@ -1320,6 +1327,11 @@ mod tests {
                     assert!(another_up_has(seat_in(home).as_object().unwrap()));
                     assert_eq!(settle("s2", Runs), Ok(Settled::Back));
                     assert!(seat_in(home).get(UP_BY).is_none());
+                    let kept = config::load(home).unwrap();
+                    forget_the_seat(home);
+                    assert_eq!(settle("s2", Runs), Ok(Settled::Left));
+                    assert_eq!(settle("s2", Gone), Ok(Settled::Gone));
+                    let _ = config::update(home, |cfg| *cfg = kept);
                 }
             }
             let (held, _) = hold(home, "next");

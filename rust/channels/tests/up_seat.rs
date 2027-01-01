@@ -298,6 +298,25 @@ fn up_types_into_the_agents_old_pane_when_its_shell_is_idle() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn an_agent_that_ends_at_once_in_its_old_pane_is_not_waited_for() {
+    if no_tmux() {
+        return;
+    }
+    let work = Work::with_an_agent_gone_from_its_tmux_pane();
+    work.mode("dies");
+    let out = work.ended(work.up("channel up --since 7d"));
+    assert!(
+        said(&out).contains("Claude Code exited before it started a session"),
+        "{}",
+        said(&out)
+    );
+    let shown = work.in_tmux(&["capture-pane", "-p", "-J", "-t", "=old:"]);
+    assert!(shown.contains("KIWI_UP_TICKET="), "{shown}");
+    work.free_again();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn up_never_types_into_a_pane_with_an_editor_open() {
     if no_tmux() {
         return;
@@ -844,6 +863,25 @@ fn a_session_opened_by_hand_and_closed_again_is_not_reported_as_running() {
     );
     assert!(!alive(pid));
     work.free_again();
+}
+
+#[test]
+fn an_agent_that_was_removed_while_up_waits_is_said_to_be_gone() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let (up, pid) = thinking(&work, "channel up --seat wren");
+    let path = work.home.kiwi().join("config.json");
+    let mut cfg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    cfg["bindings"] = json!({});
+    std::fs::write(&path, cfg.to_string()).unwrap();
+    work.add_to_the_transcript(answer());
+    let out = work.ended(up);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("the agent left or was removed meanwhile"),
+        "{}",
+        said(&out)
+    );
+    assert!(!alive(pid));
 }
 
 #[test]

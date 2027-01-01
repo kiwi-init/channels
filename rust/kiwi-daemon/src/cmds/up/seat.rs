@@ -19,7 +19,7 @@ use kiwi_core::up::launch_record::{LaunchView, launch_view, missing_names};
 use kiwi_core::up::outcome::{is_report_id, not_answering_why, placed_why};
 use kiwi_core::up::plan::{Choice, PlanKind, SeatPlan, StartKind, plan_up};
 use kiwi_core::up::ready::{NO_ANSWER_YET, Report, ReportResult};
-use kiwi_core::up::{Record, has_channel, n, s};
+use kiwi_core::up::{Record, has_channel, n, records_of, s};
 use kiwi_core::wake::{WakeHarness, WakePath, WakeRecord, wake_path};
 use kiwi_harness::claude_session::{Status, claude_session};
 use kiwi_harness::claude_transcript::{
@@ -45,6 +45,7 @@ const STOPPED: &str = "kiwi up was stopped before it answered, and the agent was
 const STOPPED_UNSURE: &str = "kiwi up was stopped before it answered";
 const UNSURE: &str =
     "Kiwi couldn't confirm that the agent stopped: look for it before you run kiwi up again";
+const LEFT_MEANWHILE: &str = "the agent left or was removed meanwhile";
 const CLOSED_AGAIN: &str =
     "its session was opened by hand and closed again meanwhile: run kiwi up again";
 const INTERRUPTED: i32 = 130;
@@ -234,6 +235,13 @@ impl Run<'_> {
 
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    fn unless_it_left(&self, why: &'static str) -> &'static str {
+        match config::load(self.home) {
+            Ok(cfg) if records_of(&cfg, &self.alias, &self.handle).is_empty() => LEFT_MEANWHILE,
+            _ => why,
+        }
     }
 
     fn tell(&self, restored: Restored) -> Result<i32, String> {
@@ -616,11 +624,12 @@ impl Run<'_> {
                     return Ok(run);
                 }
                 let why = "its reservation was gone before MiniMax Code could take the seat";
-                return Err(stopped_why(why, run.stop()));
+                return Err(stopped_why(self.unless_it_left(why), run.stop()));
             }
             std::thread::sleep(Duration::from_millis(250));
         }
         let why = match run.ended() {
+            _ if self.stopped() => STOPPED,
             Some(_) => "MiniMax Code exited before resuming its session",
             None => "MiniMax Code didn't show the saved session in its pane",
         };
@@ -836,7 +845,8 @@ impl Begun<'_> {
             (&self.token, &json!(sizes_of(&self.sizes, &id))),
             bound,
         ) {
-            return Err("its reservation was gone before the session could take the seat".into());
+            let why = "its reservation was gone before the session could take the seat";
+            return Err(run.unless_it_left(why).into());
         }
         let ready = deadline.max(Instant::now() + Duration::from_millis(READY_MS));
         while launch_seen(run.home, &self.token, &run.alias, &run.handle).as_ref() != Some(&id) {
@@ -847,10 +857,9 @@ impl Begun<'_> {
                 return Err(STOPPED.into());
             }
             if Instant::now() >= ready {
-                return Err(
-                    "the new session's hooks never reported taking the seat (kiwi hooks status)"
-                        .into(),
-                );
+                let why =
+                    "the new session's hooks never reported taking the seat (kiwi hooks status)";
+                return Err(run.unless_it_left(why).into());
             }
             std::thread::sleep(POLL);
         }
@@ -880,6 +889,7 @@ impl Begun<'_> {
             session.life()
         })? {
             Settled::Back => None,
+            Settled::Left => Some(LEFT_MEANWHILE),
             Settled::Taken => Some("another process took its seat while it was starting"),
             Settled::Unsure => Some("Kiwi couldn't confirm that Claude Code still runs"),
             Settled::Gone if heard == Heard::Answer => Some("Claude Code answered and then exited"),
@@ -1153,7 +1163,7 @@ pub(super) fn readers(cfg: &Map<String, Value>, alias: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{GONE, a_seat_that_is_free, hold, seat_in};
+    use super::super::tests::{GONE, a_seat_that_is_free, forget_the_seat, hold, seat_in};
     use super::*;
 
     struct Left {
@@ -1181,49 +1191,114 @@ mod tests {
         }
     }
 
+    fn run_in<'a>(home: &'a Path, stop: &'a AtomicBool) -> Run<'a> {
+        Run {
+            home,
+            env: Default::default(),
+            vars: BTreeMap::new(),
+            alias: "main".into(),
+            handle: "wren".into(),
+            bind_ms: 1_000,
+            answer_ms: 1_000,
+            report: None,
+            typed: false,
+            stop,
+        }
+    }
+
+    fn why_it_failed(home: &Path, sure: bool, meanwhile: impl FnOnce()) -> String {
+        let config_dir = home.join("claude");
+        std::fs::create_dir_all(config_dir.join("sessions")).unwrap();
+        let state = config_dir.join(format!("sessions/{GONE}.json"));
+        std::fs::write(state, r#"{"sessionId":"s2"}"#).unwrap();
+        let stop = AtomicBool::new(false);
+        let run = run_in(home, &stop);
+        let (_, prior) = hold(home, "first");
+        meanwhile();
+        let begun = Begun {
+            run: &run,
+            token: "first".into(),
+            prior,
+            dir: "/w".into(),
+            config_dir,
+            resume: None,
+            sizes: Sizes::new(),
+            prompt: FRESH_PROMPT,
+            by_hand: vec![],
+            launch: LaunchView::Unrecorded { launcher: None },
+        };
+        match begun.settle(Box::new(Left { sure })) {
+            Restored::Failed { why, .. } => why,
+            _ => panic!("it came back"),
+        }
+    }
+
     #[test]
     fn an_agent_that_may_still_run_keeps_its_seat_and_the_report_says_so() {
         for sure in [true, false] {
             let home = a_seat_that_is_free();
             let home = home.path();
-            let config_dir = home.join("claude");
-            std::fs::create_dir_all(config_dir.join("sessions")).unwrap();
-            let state = config_dir.join(format!("sessions/{GONE}.json"));
-            std::fs::write(state, r#"{"sessionId":"s2"}"#).unwrap();
-            let stop = AtomicBool::new(false);
-            let run = Run {
-                home,
-                env: Default::default(),
-                vars: BTreeMap::new(),
-                alias: "main".into(),
-                handle: "wren".into(),
-                bind_ms: 1_000,
-                answer_ms: 1_000,
-                report: None,
-                typed: false,
-                stop: &stop,
-            };
-            let (_, prior) = hold(home, "first");
-            let begun = Begun {
-                run: &run,
-                token: "first".into(),
-                prior,
-                dir: "/w".into(),
-                config_dir,
-                resume: None,
-                sizes: Sizes::new(),
-                prompt: FRESH_PROMPT,
-                by_hand: vec![],
-                launch: LaunchView::Unrecorded { launcher: None },
-            };
-            let Restored::Failed { why, .. } = begun.settle(Box::new(Left { sure })) else {
-                panic!("it came back");
-            };
+            let why = why_it_failed(home, sure, || {});
             assert_eq!(why.contains(UNSURE), !sure, "{why}");
             let seat = seat_in(home);
             assert_eq!(seat["session"], if sure { "s1" } else { "s2" }, "{seat}");
             assert!(seat.get("hold").is_none() && seat.get("upBy").is_none());
         }
+    }
+
+    #[test]
+    fn a_seat_that_is_gone_before_the_session_has_it_is_said_to_be_gone() {
+        let home = a_seat_that_is_free();
+        let home = home.path();
+        assert_eq!(
+            why_it_failed(home, true, || forget_the_seat(home)),
+            LEFT_MEANWHILE
+        );
+        let home = a_seat_that_is_free();
+        let home = home.path();
+        let why = why_it_failed(home, true, || {
+            super::super::abandon_reserved(home, "main", "wren", "first");
+        });
+        assert!(why.starts_with("its reservation was gone"), "{why}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_while_minimax_code_starts_is_said_to_be_a_stop() {
+        let home = a_seat_that_is_free();
+        let session = mcode::Session {
+            id: "mvs_1".into(),
+            data_dir: home.path().join("mcode"),
+        };
+        let saved = mcode::Saved {
+            transcript: PathBuf::new(),
+            workspace: "/w".into(),
+            title: None,
+            status: "idle".into(),
+            updated_at: 1,
+        };
+        let why = |line: &str, stopped: bool| {
+            let bin = home.path().join("mcode.sh");
+            let written = Command::new("sh")
+                .args([
+                    "-c",
+                    r#"printf '#!/bin/sh\n%s\n' "$1" > "$0" && chmod 755 "$0""#,
+                ])
+                .args([bin.to_str().unwrap(), line])
+                .status();
+            assert!(written.unwrap().success());
+            let stop = AtomicBool::new(stopped);
+            let run = run_in(home.path(), &stop);
+            let dir = home.path().to_str().unwrap();
+            let (bin, none) = (bin.to_str().unwrap(), &Value::Null);
+            run.resume_mcode(bin, dir, none, none, "first", (&session, &saved))
+                .err()
+        };
+        assert_eq!(why("exec sleep 60", true).as_deref(), Some(STOPPED));
+        let silent = why("exec sleep 60", false).unwrap();
+        assert!(silent.contains("didn't show the saved session"), "{silent}");
+        let gone = why("exit 3", false).unwrap();
+        assert!(gone.contains("exited before resuming"), "{gone}");
     }
 
     #[cfg(unix)]

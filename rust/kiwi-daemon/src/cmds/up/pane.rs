@@ -1,6 +1,6 @@
 use super::host::{self, Env, Group, Life, PaneSpot, Process};
 use super::seat::{KILL_GRACE, SEAT_TOKEN, STOP_GRACE, Session, UP_LAUNCH, below, sessions_below};
-use super::{drop_ticket, new_ticket};
+use super::{drop_ticket, new_ticket, ticket_path};
 use crate::hooks::config;
 use kiwi_core::up::launch::word;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ pub struct PaneSession {
     config_dir: PathBuf,
     found: Option<Process>,
     seen: bool,
+    over: bool,
     scanned: Option<Instant>,
     marked: Vec<u32>,
 }
@@ -71,6 +72,7 @@ pub fn start(
         config_dir: typed.config_dir.to_path_buf(),
         found: None,
         seen: false,
+        over: false,
         scanned: None,
         marked: vec![],
     })
@@ -145,6 +147,9 @@ impl PaneSession {
         self.scanned = Some(Instant::now());
         self.marked = marked(self.spot.shell, &self.ticket);
         self.seen |= !self.marked.is_empty();
+        let used_up = || !ticket_path(&self.home, &self.ticket).exists();
+        self.over =
+            self.marked.is_empty() && (self.seen || used_up() && self.spot.is_back_at_its_prompt());
         if self.found.is_none() && self.seen {
             self.found = sessions_below(&self.config_dir, self.spot.shell)
                 .into_iter()
@@ -179,7 +184,7 @@ impl Session for PaneSession {
         self.look();
         let gone = match &self.found {
             Some(process) => process.life() == Life::Gone,
-            None => self.seen && self.marked.is_empty(),
+            None => self.over,
         };
         gone.then_some(0)
     }
