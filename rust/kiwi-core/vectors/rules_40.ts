@@ -24,6 +24,8 @@ interface Case {
   open?: [task: number, state: string, cancelled: boolean][];
   rooms?: [seq: number, room: string][];
   kept?: [spec: number, text: string][];
+  titles?: [task: number, title: string, words: string | null][];
+  texts?: (string | null)[];
 }
 
 const seat = (name: string, kind: "human" | "agent", more: object = {}) => ({ name, pk: `pk-${name}`, owner: false, at: T, active: true, kind, ...more });
@@ -246,6 +248,45 @@ const cases: Case[] = [
       [12_002, "spec:1"],
       [12_003, "general"],
     ],
+  },
+  {
+    name: "a title that is cut in a character of two units",
+    firstSaved: 11_500,
+    messages: [
+      ev(1, "ana", task(`${"a".repeat(199)}🌿 and more`)),
+      ev(2, "lead", task("short")),
+      ev(3, "lead", { op: "task.update", task: 2, title: `${"b".repeat(199)}🌿 and more` }),
+      say(4, "ana", { body: `${"c".repeat(199)}🌿 and more` }),
+      ev(5, "lead", task("under it"), { re: [4] }),
+      say(6, "ana"),
+      say(6000, "dev"),
+      say(11_500, "dev"),
+      ev(12_001, "lead", task("under it too"), { re: [4] }),
+    ],
+    lands: [
+      { seq: 1, ask: 1 },
+      { seq: 5, ask: 4 },
+      { seq: 12_001, ask: 4 },
+    ],
+    titles: [
+      [1, "a".repeat(199), "a".repeat(199)],
+      [2, "b".repeat(199), null],
+      [5, "under it", "c".repeat(199)],
+    ],
+  },
+  {
+    name: "other texts that are cut in a character of two units",
+    firstSaved: 11_500,
+    messages: early([
+      say(1, "ana"),
+      say(2, "ana"),
+      ev(3, "jow", { op: "charter.set", text: `${"a".repeat(1999)}🌿 and more` }),
+      ev(4, "jow", { op: "room.create", id: "room0001", name: `${"r".repeat(38)}🌿 and more` }),
+      ev(5, "lead", { op: "ask.name", ask: 2, name: `${"g".repeat(78)}🌿 and more` }),
+      ev(6, "jow", { op: "hold.set", on: true, note: `${"h".repeat(499)}🌿 and more` }),
+    ]),
+    lands: [{ seq: 5, ask: 2, goal: `${"g".repeat(78)}…` }],
+    texts: ["a".repeat(1999), "h".repeat(499), `${"r".repeat(38)}…`],
   },
 ];
 

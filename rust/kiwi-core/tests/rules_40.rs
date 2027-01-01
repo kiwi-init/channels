@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 
 const SAVED_AT: i64 = 11_500;
 
+type Titled = (i64, String, Option<String>);
+
 struct Case {
     name: String,
     lands: Vec<Value>,
@@ -20,6 +22,8 @@ struct Case {
     open: Option<Value>,
     rooms: Vec<(i64, String)>,
     kept: Option<Vec<(i64, String)>>,
+    titles: Vec<Titled>,
+    texts: Option<Vec<Option<String>>>,
     messages: Vec<Message>,
 }
 
@@ -39,6 +43,8 @@ fn saved() -> Saved {
         open: c.get("open").cloned(),
         rooms: serde_json::from_value(c["rooms"].clone()).unwrap_or_default(),
         kept: serde_json::from_value(c["kept"].clone()).unwrap(),
+        titles: serde_json::from_value(c["titles"].clone()).unwrap_or_default(),
+        texts: serde_json::from_value(c["texts"].clone()).unwrap(),
         messages: serde_json::from_value(c["messages"].clone()).unwrap(),
     });
     Saved {
@@ -125,6 +131,24 @@ fn rooms(s: &ChannelState, case: &Case, after: i64) -> Vec<(i64, String)> {
     late.map(|(seq, _)| (*seq, room(seq).to_owned())).collect()
 }
 
+fn titled(s: &ChannelState, case: &Case) -> Vec<Titled> {
+    let one = |id: &i64| {
+        let task = &s.tasks[id];
+        let head = task.ask.and_then(|ask| s.ask_heads.get(&ask));
+        (*id, task.title.clone(), head.and_then(|h| h.words.clone()))
+    };
+    case.titles.iter().map(|(id, ..)| one(id)).collect()
+}
+
+fn written(s: &ChannelState, case: &Case) -> Option<Vec<Option<String>>> {
+    case.texts.as_ref()?;
+    Some(vec![
+        s.charter.as_ref().map(|c| c.text.clone()),
+        s.hold.as_ref().and_then(|h| h.note.clone()),
+        s.rooms.get("room0001").map(|r| r.name.clone()),
+    ])
+}
+
 fn as_kept(whole: &ChannelState, state: &ChannelState) -> Vec<Spec> {
     let short = |ask: &i64| state.specs.get(ask).is_some_and(|sp| sp.title_only);
     let kept = |sp: &Spec| match short(&sp.ask) {
@@ -142,6 +166,8 @@ fn with_the_whole_history_as_recorded() {
         assert_eq!(landed(&state, case, 0), case.lands, "{}", case.name);
         assert_eq!(picked(&state, case), case.prs, "{}", case.name);
         assert_eq!(rooms(&state, case, 0), case.rooms, "{}", case.name);
+        assert_eq!(titled(&state, case), case.titles, "{}", case.name);
+        assert_eq!(written(&state, case), case.texts, "{}", case.name);
         if let Some(open) = &case.open {
             assert_eq!(tasks(&state), *open, "{}", case.name);
         }
@@ -178,6 +204,8 @@ fn from_a_saved_state_and_from_one_saved_from_it_at_every_cut() {
             assert_eq!(specs, as_kept(&whole, &state), "{}", case.name);
             assert_eq!(tasks(&state), tasks(&whole), "{}", case.name);
             assert_eq!(rooms(&state, case, cut), rooms(&whole, case, cut));
+            assert_eq!(titled(&state, case), case.titles, "{}", case.name);
+            assert_eq!(written(&state, case), case.texts, "{}", case.name);
             let known = |s: &ChannelState| s.ask_heads.keys().copied().collect::<Vec<_>>();
             assert_eq!(known(&state), known(&whole), "{}", case.name);
             assert_eq!(picked(&state, case), case.prs, "{} at {cut}", case.name);

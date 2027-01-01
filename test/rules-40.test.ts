@@ -27,6 +27,8 @@ interface Case {
   open?: [task: number, state: string, cancelled: boolean][];
   rooms?: [seq: number, room: string][];
   kept?: [spec: number, text: string][];
+  titles?: [task: number, title: string, words: string | null][];
+  texts?: (string | null)[];
 }
 
 interface Filtered {
@@ -52,7 +54,7 @@ function landing(s: ChannelState, m: Message): Landing {
   return { seq: m.seq, ...(ask !== undefined ? { ask } : {}), ...(goal !== undefined ? { goal } : {}) };
 }
 
-describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, kept }) => {
+describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, kept, titles, texts }) => {
   const landed = (s: ChannelState, after = 0) =>
     lands
       .filter((l) => l.seq > after)
@@ -66,6 +68,12 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, 
   const picked = (s: ChannelState) => (prs ?? []).map(([id]) => [id, prOfTask(s.github, s.branchPrefix, s.tasks.get(id)!)?.number ?? null]);
   const tasks = (s: ChannelState): [number, string, boolean][] => [...s.tasks.values()].map((t) => [t.id, t.state, !!t.cancelled]);
   const roomsOf = (s: ChannelState, after = 0) => (rooms ?? []).filter(([seq]) => seq > after).map(([seq]) => [seq, s.roomOf.get(seq) ?? "general"]);
+  const titled = (s: ChannelState) =>
+    (titles ?? []).map(([id]) => {
+      const { title, ask } = s.tasks.get(id)!;
+      return [id, title, (ask !== undefined && s.askHeads.get(ask)?.words) || null];
+    });
+  const written = (s: ChannelState) => texts && [s.charter?.text ?? null, s.hold?.note ?? null, s.rooms.get("room0001")?.name ?? null];
   const who = (s: ChannelState) => [...s.askHeads.values()].map(({ id, by, pk, room, goal }) => ({ id, by, pk, room, goal })).sort((a, b) => a.id - b.id);
 
   test("with the whole history, as recorded", () => {
@@ -73,6 +81,8 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, 
     expect(picked(whole)).toEqual(prs ?? []);
     if (open) expect(tasks(whole)).toEqual(open);
     expect(roomsOf(whole)).toEqual(rooms ?? []);
+    expect(titled(whole)).toEqual(titles ?? []);
+    expect(written(whole)).toEqual(texts);
   });
 
   test("from a saved state, and from a state saved from it, at every cut", () => {
@@ -85,6 +95,8 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, 
       expect([...state.specs]).toEqual(asKept as [number, Spec][]);
       expect(tasks(state)).toEqual(tasks(whole));
       expect(roomsOf(state, seq)).toEqual(roomsOf(whole, seq));
+      expect(titled(state)).toEqual(titles ?? []);
+      expect(written(state)).toEqual(texts);
       expect(who(state)).toEqual(who(whole));
       expect(picked(state)).toEqual(picked(whole));
     }
