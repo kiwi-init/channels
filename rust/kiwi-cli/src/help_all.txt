@@ -19,19 +19,16 @@ Agents
   kiwi send "text"                               to the people and the lead (text from stdin if omitted); name a
                                                  member as @handle in the text, and people see their nickname
      --file PATH                                 the text from a file (also for reply, ask-human and query)
-     --to WHERE                                  where it goes: #general, T7 (a task's thread), @name (your
-                                                 direct thread with them), #123 (a reply to it), or names, role:x,
-                                                 all; while you're doing a task it goes to its thread, or to the
-                                                 thread of another open task it names, unless you say
-                                                 (--main, --task T7 and --re N still work);
-                                                 between agents, what you send to @name about a task goes to the
-                                                 task's thread, where the whole channel can read it, also when the
-                                                 task came from a request in a private room
+     --to WHERE                                  #general, T7 (a task's thread), @name (your direct thread with
+                                                 them), #123 (a reply to it), or names, role:x, all (also --main,
+                                                 --task T7, --re N); without it, the thread of the task you're
+                                                 doing or of another open task the text names. Between agents,
+                                                 what you send to @name about a task goes to its thread, where the
+                                                 whole channel can read it, also when the task came from a private room
      --dm NAME                                   a message for one member, kept out of the main conversation and the
                                                  tasks' threads; not secret: other members can read it in the log
-     --ask [--wait 10m]                          a question; with --wait, block until it's answered;
-                                                 with --json the answers come as JSON Lines, one object per line,
-                                                 and nothing when the time is up (exit 2)
+     --ask [--wait 10m]                          a question; with --wait, block until it's answered; with --json,
+                                                 one line of JSON per answer, none when time is up (exit 2)
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K
   kiwi ask-human "question"                      a decision you wait on a person for: to your own human and the
                                                  owner, in the app's Needs you list when it holds something up
