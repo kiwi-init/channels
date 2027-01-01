@@ -235,6 +235,56 @@ pub fn run(argv: &[String], ms: u64) -> Ran {
     }
 }
 
+const CARRIED: &[&str] = &["CHANNELS_HOME", "KIWI_HOME", "CLAUDE_CONFIG_DIR"];
+
+pub fn carried(env: &Env) -> Vec<(String, String)> {
+    CARRIED
+        .iter()
+        .filter_map(|k| Some((k.to_string(), var(env, k)?.to_string())))
+        .collect()
+}
+
+pub fn signal(pids: &[u32], kill: bool) {
+    #[cfg(unix)]
+    for pid in pids {
+        use rustix::process::{Pid, Signal, kill_process};
+        let raw = i32::try_from(*pid).ok().and_then(Pid::from_raw);
+        if let Some(pid) = raw {
+            let _ = kill_process(pid, if kill { Signal::Kill } else { Signal::Term });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (pids, kill);
+}
+
+fn shown(socket: &str, pane: &str, format: &str, env: &Env) -> Option<String> {
+    let tmux = tmux_bin(env)?.to_string_lossy().into_owned();
+    let argv = [
+        tmux.as_str(),
+        "-u",
+        "-S",
+        socket,
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        format,
+    ];
+    let said = run(&argv.map(str::to_string), 5_000);
+    Some(said.stdout.trim().to_string()).filter(|t| said.ok && !t.is_empty())
+}
+
+pub fn own_place(env: &Env) -> Option<String> {
+    let socket = var(env, "TMUX")?.split(',').next()?;
+    let pane = var(env, "TMUX_PANE")?;
+    shown(socket, pane, "#{session_name}:#{window_index}", env)
+}
+
+pub fn pane_title(tmux: &Value, env: &Env) -> Option<String> {
+    let part = |k: &str| tmux.get(k).and_then(Value::as_str);
+    shown(part("socket")?, part("pane")?, "#{pane_title}", env)
+}
+
 const TMUX_SESSION: &str = "kiwi";
 
 /// `tmuxLauncher`: one tmux window per seat, in the current session inside tmux, else in a
@@ -242,6 +292,7 @@ const TMUX_SESSION: &str = "kiwi";
 pub struct TmuxLauncher {
     pub bin: String,
     pub inside: bool,
+    pub carried: Vec<(String, String)>,
 }
 
 impl Launcher for TmuxLauncher {
@@ -285,7 +336,7 @@ impl Launcher for TmuxLauncher {
             s("-n"),
             at.as_.clone(),
         ]);
-        for (k, v) in env {
+        for (k, v) in self.carried.iter().chain(env) {
             cmd.extend([s("-e"), format!("{k}={v}")]);
         }
         cmd.extend(argv.iter().cloned());
@@ -324,13 +375,14 @@ impl Launcher for TmuxLauncher {
 }
 
 /// Start a process on its own, detached from the daemon (`detach`). The error, if it couldn't.
-pub fn detach(argv: &[String]) -> Option<String> {
+pub fn detach(argv: &[String], env: &[(String, String)]) -> Option<String> {
     let Some((cmd, rest)) = argv.split_first() else {
         return Some("nothing to start".into());
     };
     let mut c = Command::new(cmd);
     c.quiet();
     c.args(rest)
+        .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -788,8 +840,21 @@ fn children(pid: u32) -> usize {
     seen.len() - 1
 }
 
-/// `paneFor` with the host probe: the place of the seat's pane, when it can be typed into.
-pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Result<String, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneSpot {
+    pub socket: String,
+    pub pane: String,
+    pub shell: u32,
+    pub cwd: String,
+    pub place: String,
+}
+
+/// `paneFor` with the host probe: the seat's pane, when it can be typed into.
+pub fn pane_spot(
+    rec: Option<&Map<String, Value>>,
+    dir: &str,
+    tmux: &str,
+) -> Result<PaneSpot, String> {
     let Some(rec) = rec else {
         return Err("no tmux pane is recorded for it".into());
     };
@@ -869,8 +934,13 @@ pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Resu
             at.place
         ));
     }
-    let _ = at.id;
-    Ok(at.place)
+    Ok(PaneSpot {
+        socket: socket.into(),
+        pane: at.id,
+        shell: at.pid,
+        cwd: at.path,
+        place: at.place,
+    })
 }
 
 // ---- what a launcher names ------------------------------------------------------------------

@@ -1,0 +1,897 @@
+use super::host::{self, CommandKind, Env};
+use super::pane::{self, Typed};
+use super::{
+    ANSWER_MS, BIND_MS, READY_MS, abandon_reserved, baselines, bind_reserved, channel_of, given,
+    hex, hold_seat, plain_io, seat_channel, seconds, unbind_reserved, write_report_file,
+};
+use crate::hooks::config;
+use crate::hooks::procs::{Procs, System, Tree, descends_from};
+use crate::hooks::seats::{Ctx, key_of, true_place};
+use crate::loops::claude::{Claude, claude_dir};
+use crate::loops::recipe::Recipe;
+use crate::mcode;
+use crate::store::now_ms;
+use kiwi_core::loop_recipes::{ClaudeStart, claude_argv};
+use kiwi_core::up::all::Reservation;
+use kiwi_core::up::launch::word;
+use kiwi_core::up::launch_record::{LaunchView, launch_view, missing_names};
+use kiwi_core::up::outcome::{is_report_id, not_answering_why, placed_why};
+use kiwi_core::up::plan::{Choice, PlanKind, SeatPlan, StartKind, plan_up};
+use kiwi_core::up::ready::{NO_ANSWER_YET, Report, ReportResult};
+use kiwi_core::up::{Record, has_channel, n, s};
+use kiwi_core::wake::{WakeHarness, WakePath, WakeRecord, wake_path};
+use kiwi_harness::claude_session::{Status, claude_session};
+use kiwi_harness::claude_transcript::{Answer, answer, transcript_at, transcript_size};
+use kiwi_ipc::CmdParams;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const POLL: Duration = Duration::from_millis(100);
+const LATE_POLL: Duration = Duration::from_secs(1);
+const SCAN: Duration = Duration::from_millis(500);
+pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
+
+pub const SEAT_TOKEN: &str = "KIWI_SEAT_TOKEN";
+pub const UP_LAUNCH: &str = "KIWI_UP";
+
+const RESUMED_PROMPT: &str = "kiwi up restarted this session after the computer restarted. Check `kiwi status` and the repository before you carry on: things may have moved since.";
+const FRESH_PROMPT: &str = "kiwi up started this fresh session for your seat after the computer restarted. Carry on from the checkpoints above; check the repository before you act on them.";
+
+pub(super) const LEFT_BEHIND: &[&str] = &[
+    SEAT_TOKEN,
+    "CHANNELS_SEAT_TOKEN",
+    UP_LAUNCH,
+    "CHANNELS_UP",
+    "KIWI_UP_TICKET",
+    "KIWI_CHANNEL",
+    "CHANNELS_CHANNEL",
+    "CHANNELS_AS",
+];
+
+pub enum Member {
+    Member,
+    Left,
+    Closed,
+    Unverified(String),
+}
+
+pub(super) trait Session {
+    fn place(&self) -> Option<String>;
+    fn claude(&mut self) -> Option<u32>;
+    fn ended(&mut self) -> Option<i32>;
+    fn stop(&mut self);
+}
+
+enum Restored {
+    Back {
+        session: String,
+        resumed: bool,
+        missing: Vec<String>,
+        run: Box<dyn Session>,
+    },
+    Running(String),
+    Failed {
+        why: String,
+        place: Option<String>,
+    },
+}
+
+fn failed(why: impl Into<String>) -> Restored {
+    Restored::Failed {
+        why: why.into(),
+        place: None,
+    }
+}
+
+struct Run<'a> {
+    home: &'a Path,
+    env: Env,
+    vars: BTreeMap<String, String>,
+    alias: String,
+    handle: String,
+    bind_ms: u64,
+    answer_ms: u64,
+    report: Option<String>,
+    typed: bool,
+    stop: &'a AtomicBool,
+}
+
+pub fn run(
+    home: &Path,
+    c: &CmdParams,
+    member: &dyn Fn(&str, &str) -> Member,
+    stop: &AtomicBool,
+) -> Result<i32, String> {
+    let handle = given(c, "seat").unwrap_or("").to_string();
+    let report = given(c, "report").map(str::to_string);
+    if report.as_deref().is_some_and(|id| !is_report_id(id)) {
+        return Err(super::USAGE.into());
+    }
+    let bind_ms = seconds(c, "bind-timeout", BIND_MS).map_err(|f| f.error)?;
+    let answer_ms = seconds(c, "answer-wait", ANSWER_MS).map_err(|f| f.error)?;
+    let refused = |why: String| {
+        if let Some(id) = &report {
+            write_report_file(home, id, &said(ReportResult::Failed, &why, None));
+        }
+        Err(why)
+    };
+    let cfg = config::load(home)?;
+    let Some(alias) = seat_channel(&cfg, &handle, channel_of(c).as_deref()) else {
+        return refused(format!(
+            "{handle} has a seat in several channels, or none, on this computer: pass -c CHANNEL"
+        ));
+    };
+    match member(&alias, &handle) {
+        Member::Member => {}
+        Member::Left => {
+            return refused(format!(
+                "{handle} left {alias} or was removed: kiwi up starts only current members"
+            ));
+        }
+        Member::Closed => {
+            return refused(format!(
+                "the owner closed {alias}: kiwi up starts only current members"
+            ));
+        }
+        Member::Unverified(why) => {
+            return refused(format!(
+                "{handle}'s membership in {alias} couldn't be checked, so nothing started: {why}"
+            ));
+        }
+    }
+    let vars: BTreeMap<String, String> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    let run = Run {
+        home,
+        env: vars.iter().map(|(k, v)| (k.clone(), json!(v))).collect(),
+        vars,
+        alias,
+        handle,
+        bind_ms,
+        answer_ms,
+        report,
+        typed: super::flag(c, "pane"),
+        stop,
+    };
+    let restored = run.restore();
+    run.tell(restored)
+}
+
+fn said(result: ReportResult, why: &str, place: Option<String>) -> Report {
+    Report {
+        result,
+        why: why.to_string(),
+        vars: vec![],
+        place,
+    }
+}
+
+impl Run<'_> {
+    fn write(&self, report: Report) {
+        if let Some(id) = &self.report {
+            write_report_file(self.home, id, &report);
+        }
+    }
+
+    fn who(&self) -> String {
+        format!("{} in {}", self.handle, self.alias)
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    fn tell(&self, restored: Restored) -> Result<i32, String> {
+        match restored {
+            Restored::Running(why) => {
+                self.write(said(ReportResult::Running, &why, None));
+                println!("{}: {why}; nothing started", self.who());
+                Ok(0)
+            }
+            Restored::Failed { why, place } => {
+                self.write(said(ReportResult::Failed, &why, place.clone()));
+                Err(format!(
+                    "{} didn't come back: {}",
+                    self.who(),
+                    placed_why(&why, place.as_deref())
+                ))
+            }
+            Restored::Back {
+                session,
+                resumed,
+                missing,
+                mut run,
+            } => {
+                let mut why = match resumed {
+                    true => "it resumed its session and answered".to_string(),
+                    false => "a fresh session took the seat and answered".to_string(),
+                };
+                if !missing.is_empty() {
+                    why = format!("{why}; not restored: {}", missing.join(", "));
+                }
+                let place = run.place();
+                self.write(Report {
+                    result: ReportResult::Restored,
+                    why,
+                    vars: missing,
+                    place: place.clone(),
+                });
+                let back = match resumed {
+                    true => "is back, resuming",
+                    false => "is back in a fresh",
+                };
+                let back = placed_why(&format!("{back} session {session}"), place.as_deref());
+                eprintln!("kiwi up: {} {back}", self.who());
+                if self.typed {
+                    return Ok(0);
+                }
+                loop {
+                    if let Some(code) = run.ended() {
+                        return Ok(code);
+                    }
+                    std::thread::sleep(POLL);
+                }
+            }
+        }
+    }
+
+    fn plan(&self) -> Result<Option<SeatPlan>, String> {
+        let cfg = config::load(self.home)?;
+        let base = baselines(&cfg, &self.env, &|b| {
+            s(b, "alias") == Some(&self.alias) && s(b, "as") == Some(&self.handle)
+        });
+        let view = |b: &Record, dir: &str| launch_view(b, base.get(dir).and_then(Option::as_ref));
+        Ok(plan_up(&cfg, &plain_io(&view), &|_, _| Choice::Start)
+            .into_iter()
+            .find(|p| p.at.alias == self.alias && p.at.as_ == self.handle))
+    }
+
+    fn no_seat(&self) -> Restored {
+        failed(format!(
+            "{} has no seat in {} on this computer",
+            self.handle, self.alias
+        ))
+    }
+
+    fn restore(&self) -> Restored {
+        let plan = match self.plan() {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return self.no_seat(),
+            Err(why) => return failed(why),
+        };
+        let start = match plan.kind {
+            PlanKind::Running { why } => return Restored::Running(why),
+            PlanKind::Start(start)
+            | PlanKind::Idle { start, .. }
+            | PlanKind::Stopped { start, .. } => start,
+            PlanKind::Launch { why, .. }
+            | PlanKind::Unsupported { why }
+            | PlanKind::Tool { why, .. }
+            | PlanKind::Unknown { why }
+            | PlanKind::Skipped { why, .. } => return failed(why),
+        };
+        match start {
+            StartKind::Loop { .. } => failed(format!(
+                "{} runs under kiwi loop: run kiwi up without --seat, and it starts the loop again",
+                self.who()
+            )),
+            StartKind::RestoreMcode { session } => self.restore_mcode(&plan.at.dir, &session),
+            StartKind::RestoreClaude { launch } => self.restore_claude(launch),
+        }
+    }
+
+    fn reserve(&self, token: &str) -> Result<Vec<(String, Record)>, Restored> {
+        let (held, prior) = hold_seat(self.home, &self.alias, &self.handle, token);
+        match held {
+            Reservation::Held => Ok(prior),
+            Reservation::NoSeat => Err(self.no_seat()),
+            Reservation::Running => Err(Restored::Running("its session is still running".into())),
+            Reservation::Starting => {
+                let up = prior.iter().any(|(_, r)| {
+                    r.get("hold")
+                        .and_then(|h| h.get("up"))
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                });
+                Err(Restored::Running(
+                    match up {
+                        true => "another kiwi up is starting it",
+                        false => "its kiwi loop holds it",
+                    }
+                    .into(),
+                ))
+            }
+            Reservation::Unknown(why) => Err(failed(why)),
+        }
+    }
+
+    fn abandon(&self, token: &str) {
+        abandon_reserved(self.home, &self.alias, &self.handle, token);
+    }
+
+    fn restore_claude(&self, launch: LaunchView) -> Restored {
+        let claude = Claude::new(&self.vars);
+        let bin = match program("claude", &self.vars) {
+            Ok(bin) => bin,
+            Err(why) => return failed(why),
+        };
+        let (launcher, args) = match &launch {
+            LaunchView::Ready { launcher, args, .. } => (launcher.clone(), args.clone()),
+            LaunchView::Unrecorded { launcher } => (launcher.clone(), vec![]),
+            LaunchView::NeedsLauncher { .. } | LaunchView::NotReplayable { .. } => (None, vec![]),
+        };
+        let shell = host::launch_shell(&host::login_shell(&self.env));
+        if let Some(first) = launcher.as_ref().and_then(|w| w.first()) {
+            let kind = host::command_kind(&shell, first, &self.env);
+            if let Some(why) = launcher_refusal(first, kind, self.typed, &shell) {
+                return failed(why);
+            }
+        }
+        if let Some(note) = claude.hooks(self.home) {
+            eprintln!("kiwi up: Claude Code's Kiwi hooks {note}");
+        }
+        let token = hex(32);
+        let prior = match self.reserve(&token) {
+            Ok(prior) => prior,
+            Err(ended) => return ended,
+        };
+        let Some((dir, last)) = prior.iter().max_by_key(|(_, r)| n(r, "at").unwrap_or(0)) else {
+            self.abandon(&token);
+            return self.no_seat();
+        };
+        let config_dir = claude_dir(&self.vars);
+        let resume = s(last, "session")
+            .filter(|id| transcript_at(&config_dir, id).is_some())
+            .map(str::to_string);
+        let words = launcher.unwrap_or_else(|| vec![bin]);
+        let model =
+            s(last, "model").filter(|m| !m.is_empty() && !args.iter().any(|a| a == "--model"));
+        let prompt = match resume {
+            Some(_) => RESUMED_PROMPT,
+            None => FRESH_PROMPT,
+        };
+        let tail = claude_argv(&ClaudeStart {
+            resume: resume.as_deref(),
+            model,
+            prompt,
+            ..Default::default()
+        });
+        let by_hand: Vec<String> = words.iter().chain(&args).cloned().collect();
+        let argv: Vec<String> = by_hand.iter().chain(&tail[1..]).cloned().collect();
+        let begun = Begun {
+            run: self,
+            from: resume
+                .as_deref()
+                .map_or(0, |id| transcript_size(&config_dir, id)),
+            config_dir,
+            token: token.clone(),
+            prior: prior.clone(),
+            dir: dir.clone(),
+            resume,
+            prompt,
+            by_hand,
+            launch,
+        };
+        let session: Result<Box<dyn Session>, String> = match self.typed {
+            true => pane::start(
+                self.home,
+                &self.env,
+                (&self.alias, &self.handle),
+                &Typed {
+                    argv: &argv,
+                    dir,
+                    config_dir: &begun.config_dir,
+                },
+                &token,
+            )
+            .map(|p| Box::new(p) as Box<dyn Session>),
+            false => self
+                .spawn(&shell, &argv, dir, &token, &begun.config_dir)
+                .map(|t| Box::new(t) as Box<dyn Session>),
+        };
+        let restored = match session {
+            Ok(session) => begun.settle(session),
+            Err(why) => {
+                self.abandon(&token);
+                failed(why)
+            }
+        };
+        let _ = std::fs::remove_file(seen_path(self.home, &token));
+        restored
+    }
+
+    fn child_env(&self, token: &str) -> BTreeMap<String, String> {
+        let mut env = self.vars.clone();
+        env.retain(|k, _| {
+            !LEFT_BEHIND.contains(&k.as_str())
+                && !kiwi_harness::env::SESSION_MARKERS.contains(&k.as_str())
+        });
+        env.insert(SEAT_TOKEN.into(), token.into());
+        env.insert(UP_LAUNCH.into(), "1".into());
+        env.insert("KIWI_CHANNEL".into(), self.alias.clone());
+        env.insert("KIWI_AS".into(), self.handle.clone());
+        env
+    }
+
+    fn spawn(
+        &self,
+        shell: &str,
+        argv: &[String],
+        dir: &str,
+        token: &str,
+        config_dir: &Path,
+    ) -> Result<Terminal, String> {
+        let words = login_words(shell, argv);
+        let child = Command::new(&words[0])
+            .args(&words[1..])
+            .current_dir(dir)
+            .env_clear()
+            .envs(self.child_env(token))
+            .spawn()
+            .map_err(|e| format!("{} couldn't start: {e}", words[0]))?;
+        Ok(Terminal {
+            child,
+            place: host::own_place(&self.env),
+            config_dir: config_dir.to_path_buf(),
+            found: None,
+            scanned: None,
+        })
+    }
+
+    fn restore_mcode(&self, dir: &str, session: &Value) -> Restored {
+        let env = self.vars.clone().into_iter().collect();
+        let tree = Tree {
+            procs: &System,
+            pid: Some(std::process::id()),
+        };
+        let cwd = PathBuf::from(dir);
+        let tmux = true_place(&Ctx {
+            home: self.home,
+            env: &env,
+            tree: &tree,
+            cwd: &cwd,
+            listeners: vec![],
+            now: now_ms(),
+        });
+        let Some(tmux) = tmux else {
+            return failed("MiniMax Code needs its own tmux pane for Kiwi to wake it");
+        };
+        let saved = mcode::remembered(&json!({ "mcode": session }))
+            .and_then(|known| Some((mcode::saved(&known)?, known)));
+        let Some((saved, known)) = saved else {
+            return failed("MiniMax Code's saved session couldn't be read");
+        };
+        let bin = match program("mcode", &self.vars) {
+            Ok(bin) => bin,
+            Err(why) => return failed(why),
+        };
+        let token = hex(32);
+        let prior = match self.reserve(&token) {
+            Ok(prior) => prior,
+            Err(ended) => return ended,
+        };
+        let place = host::own_place(&self.env);
+        let same = prior
+            .iter()
+            .any(|(d, r)| d == dir && r.get("mcode") == Some(session));
+        let ended = match same {
+            true => self.resume_mcode(&bin, dir, session, &tmux, &token, (&known, &saved)),
+            false => Err("its saved session changed while it was starting".to_string()),
+        };
+        self.abandon(&token);
+        match ended {
+            Ok(run) => Restored::Back {
+                session: known.id,
+                resumed: true,
+                missing: vec![],
+                run: Box::new(run),
+            },
+            Err(why) => Restored::Failed { why, place },
+        }
+    }
+
+    fn resume_mcode(
+        &self,
+        bin: &str,
+        dir: &str,
+        session: &Value,
+        tmux: &Value,
+        token: &str,
+        (known, saved): (&mcode::Session, &mcode::Saved),
+    ) -> Result<Terminal, String> {
+        let title = || host::pane_title(tmux, &self.env);
+        let before = title();
+        let wanted = mcode::pane_title(known, saved);
+        let child = Command::new(bin)
+            .args(["--session", &known.id])
+            .current_dir(dir)
+            .env("MINIMAX_DATA_DIR", &known.data_dir)
+            .spawn()
+            .map_err(|e| format!("{bin} couldn't start: {e}"))?;
+        let mut run = Terminal {
+            child,
+            place: host::own_place(&self.env),
+            config_dir: PathBuf::new(),
+            found: None,
+            scanned: None,
+        };
+        let pid = run.child.id();
+        let deadline = Instant::now() + Duration::from_millis(self.bind_ms);
+        while run.ended().is_none() && !self.stopped() && Instant::now() < deadline {
+            let shown = title();
+            let exact = match mcode::session_of(pid) {
+                Some(open) => open == *known,
+                None => shown != before && shown.as_deref() == Some(wanted.as_str()),
+            };
+            if exact && System.start(pid).is_some() {
+                let bound = json!({ "harness": "mcode", "session": format!("mcode-pid-{pid}"), "pid": pid, "mcode": session, "tmux": tmux });
+                if bind_reserved(self.home, &self.alias, &self.handle, token, bound) {
+                    return Ok(run);
+                }
+                run.stop();
+                return Err(
+                    "its reservation was gone before MiniMax Code could take the seat".into(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let why = match run.ended() {
+            Some(_) => "MiniMax Code exited before resuming its session",
+            None => "MiniMax Code didn't show the saved session in its pane",
+        };
+        run.stop();
+        Err(why.into())
+    }
+}
+
+fn program(name: &'static str, vars: &BTreeMap<String, String>) -> Result<String, String> {
+    use crate::harness_path::{HarnessPath, LOOKUP_WAIT, lookup};
+    let look = lookup(
+        HarnessPath::here(),
+        vars.get("PATH").cloned(),
+        LOOKUP_WAIT,
+        move |at, caller| crate::loops::driver::which_in(name, name, caller, at),
+    );
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(look)
+        .found(name, "isn't on your login shell's PATH")
+}
+
+fn login_words(shell: &str, argv: &[String]) -> Vec<String> {
+    if cfg!(windows) {
+        return argv.to_vec();
+    }
+    let mut words: Vec<String> = vec![shell.into(), "-ilc".into()];
+    match shell.ends_with("/fish") {
+        true => words.push("exec $argv".into()),
+        false => words.extend(["exec \"$@\"".into(), "kiwi-launch".into()]),
+    }
+    words.extend(argv.iter().cloned());
+    words
+}
+
+fn launcher_refusal(
+    command: &str,
+    kind: Option<CommandKind>,
+    typed: bool,
+    shell: &str,
+) -> Option<String> {
+    let name = shell.rsplit('/').next().unwrap_or(shell);
+    let only_typed = |what: String| {
+        format!(
+            "its launcher {command} is {what}, which runs only when kiwi up types it into the agent's own pane, and that pane can't take it now: make it a script on your PATH"
+        )
+    };
+    match kind {
+        None | Some(CommandKind::Executable) => None,
+        Some(CommandKind::Function) => {
+            (!typed && name != "zsh").then(|| only_typed(format!("a {name} function")))
+        }
+        Some(CommandKind::Alias) => (!typed).then(|| only_typed("an alias".into())),
+        Some(CommandKind::Builtin) => Some(format!(
+            "its launcher {command} is a shell builtin, not a command that starts Claude Code"
+        )),
+        Some(CommandKind::Missing) => Some(format!(
+            "its launcher {command} isn't a command your login shell knows"
+        )),
+    }
+}
+
+fn seen_path(home: &Path, token: &str) -> PathBuf {
+    home.join("up").join(format!("{}.seen", key_of(token)))
+}
+
+fn launch_seen(home: &Path, token: &str, alias: &str, handle: &str) -> Option<String> {
+    let text = std::fs::read_to_string(seen_path(home, token)).ok()?;
+    let seen: Value = serde_json::from_str(&text).ok()?;
+    let took = seen.get("seats")?.as_array()?.iter().any(|b| {
+        b.get("alias").and_then(Value::as_str) == Some(alias)
+            && b.get("as").and_then(Value::as_str) == Some(handle)
+    });
+    took.then(|| seen.get("session")?.as_str().map(str::to_string))?
+}
+
+struct Begun<'a> {
+    run: &'a Run<'a>,
+    token: String,
+    prior: Vec<(String, Record)>,
+    dir: String,
+    config_dir: PathBuf,
+    resume: Option<String>,
+    from: u64,
+    prompt: &'static str,
+    by_hand: Vec<String>,
+    launch: LaunchView,
+}
+
+impl Begun<'_> {
+    fn settle(&self, mut session: Box<dyn Session>) -> Restored {
+        let place = session.place();
+        match self.seated(session.as_mut()) {
+            Ok((id, missing)) => Restored::Back {
+                resumed: self.resume.is_some(),
+                session: id,
+                missing,
+                run: session,
+            },
+            Err(why) => {
+                session.stop();
+                let (alias, handle) = (&self.run.alias, &self.run.handle);
+                unbind_reserved(self.run.home, alias, handle, &self.token, &self.prior);
+                self.run.abandon(&self.token);
+                Restored::Failed { why, place }
+            }
+        }
+    }
+
+    fn seated(&self, session: &mut dyn Session) -> Result<(String, Vec<String>), String> {
+        let run = self.run;
+        let deadline = Instant::now() + Duration::from_millis(run.bind_ms);
+        let (pid, id) = loop {
+            let found = session
+                .claude()
+                .and_then(|pid| Some((pid, claude_session(&self.config_dir, pid)?.session_id)));
+            if let Some(found) = found {
+                break found;
+            }
+            if session.ended().is_some() {
+                return Err("Claude Code exited before it started a session".into());
+            }
+            if run.stopped() {
+                return Err("stopped before the session took the seat".into());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "Claude Code didn't start a session within {}s",
+                    run.bind_ms / 1000
+                ));
+            }
+            std::thread::sleep(POLL);
+        };
+        let bound = json!({ "harness": "claude", "session": id, "pid": pid });
+        if !bind_reserved(run.home, &run.alias, &run.handle, &self.token, bound) {
+            return Err("its reservation was gone before the session could take the seat".into());
+        }
+        let ready = deadline.max(Instant::now() + Duration::from_millis(READY_MS));
+        while launch_seen(run.home, &self.token, &run.alias, &run.handle).as_ref() != Some(&id) {
+            if session.ended().is_some() {
+                return Err("Claude Code exited before its hooks took the seat".into());
+            }
+            if run.stopped() || Instant::now() >= ready {
+                return Err(
+                    "the new session's hooks never reported taking the seat (kiwi hooks status)"
+                        .into(),
+                );
+            }
+            std::thread::sleep(POLL);
+        }
+        if let Some(why) = self.cant_wake(&id) {
+            return Err(format!("the new session can't be woken: {why}"));
+        }
+        if let Err(silent) = self.answered(session, pid, &id) {
+            let unchecked = match &self.launch {
+                LaunchView::Ready { checked: false, .. } => {
+                    "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
+                }
+                _ => "",
+            };
+            return Err(not_answering_why(
+                &format!("{silent}{unchecked}"),
+                &self.by_hand(&id),
+            ));
+        }
+        let missing = match (&self.launch, System.env_names(pid)) {
+            (LaunchView::Ready { vars, .. }, Some(names)) => missing_names(vars, &names),
+            _ => vec![],
+        };
+        Ok((id, missing))
+    }
+
+    fn cant_wake(&self, id: &str) -> Option<String> {
+        let cfg = config::load(self.run.home).unwrap_or_default();
+        let hooks = std::fs::read_to_string(self.config_dir.join("settings.json"))
+            .is_ok_and(|t| t.contains("hook listen"));
+        let key = kiwi_core::wake::wake_key(&self.run.alias, &self.run.handle);
+        let webhook = cfg
+            .get("wakeHooks")
+            .and_then(|h| h.get(key))
+            .is_some_and(Value::is_object);
+        let record = WakeRecord {
+            harness: Some(WakeHarness::Claude),
+            session: Some(id.to_string()),
+            ..Default::default()
+        };
+        match wake_path(Some(&record), hooks, webhook, Default::default()) {
+            WakePath::None { why } => Some(why),
+            _ => None,
+        }
+    }
+
+    fn by_hand(&self, id: &str) -> String {
+        let resume = match self.resume {
+            Some(_) => vec!["--resume".to_string(), id.to_string()],
+            None => vec![],
+        };
+        let words: Vec<String> = self
+            .by_hand
+            .iter()
+            .chain(&resume)
+            .map(|w| word(w))
+            .collect();
+        format!("cd {} && {}", word(&self.dir), words.join(" "))
+    }
+
+    fn answered(&self, session: &mut dyn Session, pid: u32, id: &str) -> Result<(), String> {
+        let from = match self.resume.as_deref() == Some(id) {
+            true => self.from,
+            false => 0,
+        };
+        let look = || answer(&self.config_dir, id, from, self.prompt);
+        let wait_by = Instant::now() + Duration::from_millis(self.run.answer_ms);
+        let mut begun: Option<i64> = None;
+        let mut busy = false;
+        let mut told = false;
+        loop {
+            match look() {
+                Answer::Answered | Answer::Interrupted => return Ok(()),
+                Answer::Error(line) => return Err(line),
+                Answer::Begun => begun = begun.or_else(|| Some(now_ms())),
+                Answer::None => {}
+            }
+            let state = claude_session(&self.config_dir, pid);
+            let status = state.as_ref().and_then(|s| s.status);
+            if matches!(status, Some(Status::Busy | Status::Waiting)) {
+                busy = true;
+                begun = begun.or_else(|| Some(now_ms()));
+            }
+            let idle = matches!(status, Some(Status::Idle | Status::Shell));
+            let since = state.and_then(|s| s.since).map(|at| at as i64);
+            if let Some(at) = begun
+                && idle
+                && (busy || since.is_some_and(|since| since > at))
+            {
+                return match look() {
+                    Answer::Answered | Answer::Interrupted => Ok(()),
+                    Answer::Error(line) => Err(line),
+                    _ => Err("its first turn ended without an answer".into()),
+                };
+            }
+            if session.ended().is_some() {
+                return Err("Claude Code exited before it answered".into());
+            }
+            if !told && Instant::now() >= wait_by {
+                told = true;
+                self.run
+                    .write(said(ReportResult::Waiting, NO_ANSWER_YET, None));
+                eprintln!(
+                    "kiwi up: {}: {NO_ANSWER_YET}; still watching for its first answer",
+                    self.run.who()
+                );
+            }
+            std::thread::sleep(if told { LATE_POLL } else { POLL });
+        }
+    }
+}
+
+struct Terminal {
+    child: Child,
+    place: Option<String>,
+    config_dir: PathBuf,
+    found: Option<u32>,
+    scanned: Option<Instant>,
+}
+
+impl Session for Terminal {
+    fn place(&self) -> Option<String> {
+        self.place.clone()
+    }
+
+    fn claude(&mut self) -> Option<u32> {
+        let root = self.child.id();
+        if self.found.is_some() {
+            return self.found;
+        }
+        if claude_session(&self.config_dir, root).is_some() {
+            self.found = Some(root);
+        } else if self.scanned.is_none_or(|at| at.elapsed() >= SCAN) {
+            self.scanned = Some(Instant::now());
+            self.found = sessions_below(&self.config_dir, root).into_iter().next();
+        }
+        self.found
+    }
+
+    fn ended(&mut self) -> Option<i32> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(status.code().unwrap_or(1)),
+            Ok(None) => None,
+            Err(_) => Some(1),
+        }
+    }
+
+    fn stop(&mut self) {
+        let root = self.child.id();
+        let mut all = vec![root];
+        all.extend(below(root));
+        host::signal(&all, false);
+        let late = Instant::now() + STOP_GRACE;
+        while Instant::now() < late {
+            let _ = self.child.try_wait();
+            if !all.iter().any(|p| System.alive(*p)) {
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
+        host::signal(&all, true);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub(super) fn below(root: u32) -> Vec<u32> {
+    let all = crate::loops::files::processes();
+    crate::loops::files::descendants_of(root, &all)
+        .into_iter()
+        .map(|p| p.pid)
+        .collect()
+}
+
+pub(super) fn sessions_below(config_dir: &Path, root: u32) -> Vec<u32> {
+    let Ok(files) = std::fs::read_dir(config_dir.join("sessions")) else {
+        return vec![];
+    };
+    files
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().into_string().ok()?;
+            name.strip_suffix(".json")?.parse::<u32>().ok()
+        })
+        .filter(|pid| {
+            let tree = Tree {
+                procs: &System,
+                pid: Some(*pid),
+            };
+            System.alive(*pid)
+                && descends_from(root, &tree)
+                && claude_session(config_dir, *pid).is_some()
+        })
+        .collect()
+}
+
+pub(super) fn readers(cfg: &Map<String, Value>, alias: &str) -> Vec<String> {
+    if !has_channel(cfg, alias) {
+        return vec![];
+    }
+    kiwi_core::up::placed(cfg)
+        .into_iter()
+        .filter(|(_, b)| s(b, "alias") == Some(alias))
+        .filter_map(|(_, b)| s(&b, "as").map(str::to_string))
+        .collect()
+}

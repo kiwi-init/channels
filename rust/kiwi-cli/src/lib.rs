@@ -22,6 +22,8 @@ use output::Style;
 use serde_json::{Map, Value};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// The release build stamps KIWI_VERSION; the installer checks the last word of `--version`.
 pub const VERSION: &str = match option_env!("KIWI_VERSION") {
@@ -42,7 +44,10 @@ pub struct Alone {
     /// Whether a hook that found no daemon should start one: its session has a seat here.
     pub wants_daemon: fn(&Path, &HookParams) -> bool,
     pub session_up: fn(&HookParams) -> Box<dyn Fn() -> bool>,
+    pub seat: fn(&Path, &CmdParams, Ask, &AtomicBool) -> Result<i32, String>,
 }
+
+pub type Ask<'a> = &'a dyn Fn(&CmdParams) -> Answer;
 
 /// What a command does when no daemon answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +263,15 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     {
         stop_loop_on_signal(&body);
     }
+    if starts_a_seat(&params) {
+        return match (alone.seat)(&client::home(), &params, &ask_daemon, &stop_asked()) {
+            Ok(code) => code,
+            Err(why) => {
+                output::error(Style::stderr(cli.global.no_color), &why, None);
+                1
+            }
+        };
+    }
     let sock = kiwi_ipc::socket_path(&client::home());
     let without = missing(&params.path);
     let ask = |body: &Map<String, Value>| {
@@ -317,6 +331,34 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
         Ok(r) => print_reply(style, json, &r),
         Err(e) => failed(Style::stderr(cli.global.no_color), json, &e),
     }
+}
+
+fn starts_a_seat(p: &CmdParams) -> bool {
+    const OTHERS: &[&str] = &["dry-run", "only", "set-launcher", "reports", "redeem"];
+    let given = |k: &str| match p.args.get(k) {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(_) => true,
+    };
+    p.path == ["channel", "up"] && given("seat") && !OTHERS.iter().any(|k| given(k))
+}
+
+fn ask_daemon(p: &CmdParams) -> Answer {
+    let body = match serde_json::to_value(p) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    daemon::open()?.call("cmd", &body)
+}
+
+fn stop_asked() -> Arc<AtomicBool> {
+    let asked = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        let _ = [SIGTERM, SIGINT, SIGHUP].map(|s| signal_hook::flag::register(s, asked.clone()));
+    }
+    asked
 }
 
 fn failed(style: Style, json: bool, e: &client::Error) -> i32 {
