@@ -155,7 +155,7 @@ impl Codex {
         if self.steering > 0 {
             return;
         }
-        if let Some(said) = self.turns.take() {
+        if let Some(said) = self.turns.take(out) {
             let mut params = json!({ "threadId": self.thread, "input": input_of(&said) });
             if let Some(effort) = &self.spec.effort {
                 params["effort"] = json!(effort);
@@ -211,8 +211,11 @@ impl Harness for Codex {
         self.turns.push(text);
         self.pump(out);
     }
+    fn go_on(&mut self, out: &mut Out) {
+        self.pump(out);
+    }
     fn say(&mut self, said: &Said, out: &mut Out) {
-        if self.turns.waiting() || !self.steer(said, out) {
+        if self.turns.waiting() || out.telling.is_due() || !self.steer(said, out) {
             self.turns.push(said.clone());
             self.pump(out);
         }
@@ -284,7 +287,10 @@ impl Harness for Codex {
             Incoming::Reply {
                 tag: Req::Turn,
                 result: Err(e),
-            } => self.ended(AgentEvent::turn_failed(e), out),
+            } => {
+                out.telling.turned_down();
+                self.ended(AgentEvent::turn_failed(e), out);
+            }
             Incoming::Reply {
                 tag: Req::Interrupt,
                 ..

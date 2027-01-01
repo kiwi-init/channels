@@ -103,7 +103,7 @@ impl Pi {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(Said { text, .. }) = self.turns.take() {
+        if let Some(Said { text, .. }) = self.turns.take(out) {
             let mut cmd = Map::new();
             cmd.insert("type".into(), json!("prompt"));
             cmd.insert("message".into(), json!(text));
@@ -133,6 +133,7 @@ impl Pi {
                     let e = s(row.get("error"))
                         .unwrap_or("pi refused the prompt")
                         .to_owned();
+                    out.telling.turned_down();
                     self.end(AgentEvent::turn_failed(e), out);
                 } else if s(obj(row.get("data")).get("disposition")) == Some("handled") {
                     self.settle(false, out);

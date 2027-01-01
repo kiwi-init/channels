@@ -987,23 +987,11 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                 Err(_) => (
                     s.head().await.unwrap_or(0).max(0) as u64,
                     false,
-                    format!(
-                        "You're {} in \"{}\". Check `kiwi listen --now`.",
-                        req.name, req.alias
-                    )
-                    .into(),
+                    String::new().into(),
                 ),
             }
         }
-        None => (
-            0,
-            false,
-            format!(
-                "You're {} in \"{}\". Check `kiwi listen --now`.",
-                req.name, req.alias
-            )
-            .into(),
-        ),
+        None => (0, false, String::new().into()),
     };
 
     let row = AgentRow {

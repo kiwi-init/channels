@@ -11,6 +11,7 @@ use kiwi_core::brief::Given;
 use kiwi_harness::AgentEvent;
 use kiwi_harness::Quiet;
 use kiwi_harness::spec::TurnUsage;
+use kiwi_harness::{Instructions, Reminder};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -34,65 +35,14 @@ type Turn = (
     Option<TurnUsage>,
 );
 
-/// Instructions that were handed over, as a program got them.
-#[derive(Clone, Debug)]
-pub struct Instructions {
-    pub text: String,
-    pub saved: Option<String>,
-    pub at: i64,
-    pub times: u32,
-    wrote: Option<String>,
-}
-
-/// A program that runs may still never have read its instructions, so they count as given
-/// only once the agent worked or a turn ended well. They belong to a session: another one
-/// was told nothing.
-#[derive(Default)]
-enum Told {
+/// The instructions its program would be given now.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Handed {
     #[default]
-    Not,
-    NotThisSession,
-    Sent(Instructions),
-    Missed(Instructions),
-    Given,
-}
-
-impl Told {
-    fn worked(&mut self) {
-        if matches!(self, Told::Sent(_)) {
-            *self = Told::Given;
-        }
-    }
-
-    /// Some programs write an error as if the agent had said it, and then end the turn with
-    /// the same words.
-    fn wrote(&mut self, text: &str) {
-        let Told::Sent(now) = self else { return };
-        match now.wrote.replace(text.to_owned()) {
-            Some(before) if before != text => *self = Told::Given,
-            _ => {}
-        }
-    }
-
-    fn failed(&mut self, said: [Option<&str>; 2]) {
-        *self = match std::mem::take(self) {
-            Told::Sent(now) => match &now.wrote {
-                Some(wrote) if !said.contains(&Some(wrote.as_str())) => Told::Given,
-                _ => Told::Missed(now),
-            },
-            told => told,
-        };
-    }
-
-    fn in_another_session(&mut self) {
-        if matches!(self, Told::Given) {
-            *self = Told::NotThisSession;
-        }
-    }
-
-    fn proven(&self) -> bool {
-        matches!(self, Told::Not | Told::Given)
-    }
+    None,
+    /// The ones it was started with, which may say more than the channel does.
+    First,
+    Read,
 }
 
 #[derive(Default)]
@@ -128,8 +78,10 @@ struct Live {
     key: Option<(Option<i64>, usize)>,
     tries: u32,
     nudged: Option<i64>,
-    told: Told,
-    unsaved: bool,
+    /// Whether its session has its instructions, and whether its program runs now.
+    told: bool,
+    runs: bool,
+    handed: Handed,
     in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
@@ -237,6 +189,8 @@ pub struct Runners {
     live: Arc<Mutex<HashMap<String, Live>>>,
     leavers: Arc<Mutex<std::collections::HashSet<String>>>,
     pub shared: Arc<OnceLock<Weak<Shared>>>,
+    /// Where the programs keep their sessions is read from here.
+    pub(crate) env: Arc<OnceLock<crate::joined_activity::Env>>,
 }
 
 fn split(id: &str) -> Option<(&str, &str)> {
@@ -332,6 +286,7 @@ impl Runners {
             let mut all = self.live.lock().unwrap();
             let Some(l) = all.get_mut(id) else { return };
             l.claim();
+            l.runs = true;
             l.said = None;
             l.tools = 0;
             activity(l, "working", None)
@@ -350,9 +305,9 @@ impl Runners {
                 return false;
             };
             l.busy = false;
+            l.runs = false;
             l.named = None;
             if !given_again {
-                l.told.failed([None, None]);
                 let given = std::mem::take(&mut l.given);
                 l.held.splice(0..0, given);
                 l.missed = true;
@@ -387,11 +342,9 @@ impl Runners {
             match e {
                 AgentEvent::Tool { name, .. } => {
                     l.tools += 1;
-                    l.told.worked();
                     Some(activity(l, "working", Some(name)))
                 }
                 AgentEvent::Text { text } => {
-                    l.told.wrote(text);
                     l.said = Some(text.clone());
                     None
                 }
@@ -401,11 +354,7 @@ impl Runners {
                 }
                 AgentEvent::Started { session_id, model } => {
                     let now = Some(session_id.clone()).filter(|s| !s.is_empty());
-                    if now.is_some() && l.session.is_some() && now != l.session {
-                        l.told.in_another_session();
-                    }
                     l.session = now;
-                    l.unsaved = true;
                     if let Some(m) = model.as_ref().filter(|m| !m.is_empty()) {
                         l.model = Some(m.clone());
                     }
@@ -424,11 +373,6 @@ impl Runners {
                     l.busy = false;
                     l.named = None;
                     l.failed = !*ok;
-                    match ok {
-                        true => l.told.worked(),
-                        false if given_again => {}
-                        false => l.told.failed([error.as_deref(), result.as_deref()]),
-                    }
                     let agent = split(id).map_or(id, |(_, agent)| agent);
                     let given = given_again.then(|| std::mem::take(&mut l.given));
                     let news = l.judge(agent, *ok, error.as_deref().or(result.as_deref()));
@@ -618,73 +562,49 @@ impl Runners {
         }
     }
 
-    pub fn is_briefed(&self, id: &str) -> bool {
+    pub fn is_told(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|l| l.told)
+    }
+
+    /// Whether the next prompt for `id` needs nothing new to go in front of it.
+    pub(crate) fn needs(&self, id: &str) -> Needs {
         let all = self.live.lock().unwrap();
-        all.get(id)
-            .is_some_and(|l| matches!(l.told, Told::Sent(_) | Told::Given))
+        match all.get(id) {
+            Some(l) if l.told && l.runs => Needs::Nothing,
+            Some(l) if l.told || l.handed != Handed::None => Needs::ALook,
+            _ => Needs::Instructions,
+        }
     }
 
-    pub fn briefed(&self, id: &str, text: &str, saved: Option<String>) {
+    pub(crate) fn handed(&self, id: &str, now: Handed) {
         if let Some(l) = self.live.lock().unwrap().get_mut(id) {
-            let times = match &l.told {
-                Told::Missed(before) => before.times + 1,
-                _ => 1,
-            };
-            l.told = Told::Sent(Instructions {
-                text: text.to_owned(),
-                saved,
-                at: crate::store::now_ms(),
-                times,
-                wrote: None,
-            });
+            l.handed = now;
         }
     }
 
-    /// The instructions that were handed over in a turn that came to nothing.
-    pub fn missed(&self, id: &str) -> Option<Instructions> {
-        match &self.live.lock().unwrap().get(id)?.told {
-            Told::Missed(missed) => Some(missed.clone()),
-            _ => None,
-        }
+    /// Whether its program was handed any instructions since it was added.
+    pub(crate) fn was_handed(&self, id: &str) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| l.handed != Handed::None)
     }
 
-    /// `id` is about to resume `session`, which was saved because it knew its instructions.
-    pub fn comes_back_to(&self, id: &str, session: Option<&str>) {
-        let Some(session) = session.filter(|s| !s.is_empty()) else {
-            return;
-        };
+    pub fn has_its_first(&self, id: &str) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| l.handed == Handed::First)
+    }
+
+    /// The session `id` is in now, and whether that one has its instructions.
+    pub fn in_session(&self, id: &str, session: Option<&str>, told: bool) {
         let mut all = self.live.lock().unwrap();
         let l = all.entry(id.to_string()).or_default();
-        l.session = Some(session.to_owned());
-        l.told = Told::Given;
+        l.session = session.filter(|s| !s.is_empty()).map(str::to_owned);
+        l.told = told;
     }
 
-    pub fn dropped(&self, id: &str) {
+    pub fn ended(&self, id: &str) {
         if let Some(l) = self.live.lock().unwrap().get_mut(id) {
-            l.session = None;
-            l.told.in_another_session();
+            l.runs = false;
         }
-    }
-
-    pub fn has_kept(&self, id: &str) {
-        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
-            l.told = Told::Given;
-        }
-    }
-
-    pub fn parked(&self, id: &str) {
-        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
-            l.told.failed([None, None]);
-        }
-    }
-
-    /// The session to come back to after a restart, once. One that may be without its
-    /// instructions isn't worth that: a new one gets them.
-    pub fn session_to_save(&self, id: &str) -> Option<String> {
-        let mut all = self.live.lock().unwrap();
-        let l = all.get_mut(id).filter(|l| l.unsaved && l.told.proven())?;
-        l.unsaved = false;
-        l.session.clone()
     }
 
     pub fn carry(&self, id: &str) -> Carry {
@@ -832,45 +752,32 @@ impl Runners {
         })
     }
 
+    /// What `id` is told after its program lost track: its instructions as they are now, for a
+    /// session without them, and where its work stands.
     pub async fn standing(
         &self,
         channel: &str,
         agent: &str,
         lost: LostTrack,
-    ) -> Option<kiwi_harness::Reminder> {
-        let Ok(reminder) = self.read_standing(channel, agent, lost).await? else {
-            return Some(unread_reminder());
-        };
-        let id = crate::supervised::agent_id(channel, agent);
-        if let (LostTrack::Fresh, Some(whole)) = (lost, &reminder)
-            && !self.is_briefed(&id)
-        {
-            self.briefed(&id, &whole.text, None);
-        }
-        reminder
-    }
-
-    pub async fn instructions(
-        &self,
-        channel: &str,
-        agent: &str,
-        saved: Option<String>,
-    ) -> Option<kiwi_harness::Reminder> {
-        match self.read_standing(channel, agent, LostTrack::Fresh).await {
-            Some(Ok(fresh)) => fresh,
-            _ => saved.map(|text| kiwi_harness::Reminder {
-                text,
-                if_briefed: String::new(),
-            }),
+    ) -> (Option<Instructions>, Option<Reminder>) {
+        match self.read(channel, agent, Some(lost)).await {
+            None => (None, None),
+            Some(Err(_)) => (None, Some(unread_reminder())),
+            Some(Ok((now, reminder))) => (Some(now), reminder),
         }
     }
 
-    async fn read_standing(
+    pub async fn instructions(&self, channel: &str, agent: &str) -> Option<Instructions> {
+        let (now, _) = self.read(channel, agent, None).await?.ok()?;
+        Some(now)
+    }
+
+    async fn read(
         &self,
         channel: &str,
         agent: &str,
-        lost: LostTrack,
-    ) -> Option<Result<Option<kiwi_harness::Reminder>, Refusal>> {
+        lost: Option<LostTrack>,
+    ) -> Option<Result<(Instructions, Option<Reminder>), Refusal>> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
         let mut s = seat.lock().await;
@@ -887,14 +794,9 @@ impl Runners {
             role: role.as_deref(),
             messages: Some(&messages),
         };
-        Some(Ok(reminder_of(
-            &view.state,
-            channel,
-            agent,
-            given,
-            lost,
-            now,
-        )))
+        let brief = kiwi_core::brief::hosted_briefing(&view.state, agent, channel, now, given);
+        let reminder = lost.and_then(|lost| reminder_of(&view.state, agent, given, lost, now));
+        Some(Ok((instructions_of(brief), reminder)))
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -1412,13 +1314,27 @@ fn turn_record(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LostTrack {
     Restarted,
-    Fresh,
     Compacted,
 }
 
-fn unread_reminder() -> kiwi_harness::Reminder {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Needs {
+    Nothing,
+    /// It has them, or got them read out before: a quick look whether they changed is enough.
+    ALook,
+    Instructions,
+}
+
+pub(crate) fn instructions_of(brief: kiwi_core::brief::Briefing) -> Instructions {
+    Instructions {
+        text: brief.text,
+        standing: brief.standing,
+    }
+}
+
+fn unread_reminder() -> Reminder {
     let text = "Kiwi couldn't read the channel just now. See your open work with `kiwi task` and `kiwi status`.";
-    kiwi_harness::Reminder {
+    Reminder {
         text: text.into(),
         if_briefed: text.into(),
     }
@@ -1426,12 +1342,11 @@ fn unread_reminder() -> kiwi_harness::Reminder {
 
 fn reminder_of(
     state: &kiwi_core::ChannelState,
-    channel: &str,
     agent: &str,
     given: Given,
     lost: LostTrack,
     now: i64,
-) -> Option<kiwi_harness::Reminder> {
+) -> Option<Reminder> {
     let lead = state.lead.as_deref() == Some(agent);
     let resumed = || {
         let max = kiwi_core::reentry::REENTRY_MAX;
@@ -1442,22 +1357,15 @@ fn reminder_of(
         }
     };
     match lost {
-        LostTrack::Fresh => {
-            let brief = kiwi_core::brief::hosted_briefing(state, agent, channel, now, given);
-            Some(kiwi_harness::Reminder {
-                text: brief.text,
-                if_briefed: brief.standing,
-            })
-        }
-        LostTrack::Restarted => Some(kiwi_harness::Reminder {
-            text: if lead { resumed() } else { String::new() },
+        LostTrack::Restarted => Some(Reminder {
+            text: String::new(),
             if_briefed: if lead {
                 resumed()
             } else {
                 kiwi_core::brief::with_role(state, given.role, resumed())
             },
         }),
-        LostTrack::Compacted => lead.then(|| kiwi_harness::Reminder {
+        LostTrack::Compacted => lead.then(|| Reminder {
             text: resumed(),
             if_briefed: resumed(),
         }),
@@ -1490,31 +1398,26 @@ mod tests {
     #[test]
     fn what_a_seat_is_reminded_of_follows_how_it_lost_track_and_whether_it_leads() {
         let of = |lead: &str, asks, lost| {
-            reminder_of(&led(lead, asks), "lab", "boss", Given::default(), lost, 2)
+            reminder_of(&led(lead, asks), "boss", Given::default(), lost, 2)
         };
         let open = || vec![asked(4, "still open?")];
         let board = "The board you keep as lead:\n#4 question from bo to cy: still open?";
-        let both = |text: &str| {
-            Some(kiwi_harness::Reminder {
+        let says = |text: &str, if_briefed: &str| {
+            Some(Reminder {
                 text: text.into(),
-                if_briefed: text.into(),
+                if_briefed: if_briefed.into(),
             })
         };
         let talk = kiwi_core::brief::TALK;
-        for lost in [LostTrack::Restarted, LostTrack::Compacted] {
-            assert_eq!(
-                of("boss", open(), lost),
-                both(&format!("{talk}\n\n{board}"))
-            );
-            assert_eq!(of("boss", vec![], lost), both(""));
+        let whole = format!("{talk}\n\n{board}");
+        let (restarted, compacted) = (LostTrack::Restarted, LostTrack::Compacted);
+        assert_eq!(of("boss", open(), restarted), says("", &whole));
+        assert_eq!(of("boss", open(), compacted), says(&whole, &whole));
+        for lost in [restarted, compacted] {
+            assert_eq!(of("boss", vec![], lost), says("", ""));
         }
-        assert_eq!(of("ana", open(), LostTrack::Restarted), both(""));
-        assert_eq!(of("ana", open(), LostTrack::Compacted), None);
-        let fresh = of("boss", open(), LostTrack::Fresh).unwrap();
-        assert_eq!(fresh.if_briefed, board);
-        let start = format!("{talk}\n\nYou're boss in the Kiwi Channels");
-        assert!(fresh.text.starts_with(&start));
-        assert!(fresh.text.ends_with(board));
+        assert_eq!(of("ana", open(), restarted), says("", ""));
+        assert_eq!(of("ana", open(), compacted), None);
     }
 
     #[cfg(unix)]
@@ -1545,26 +1448,24 @@ mod tests {
             let brief =
                 kiwi_core::brief::briefing(&was, "boss", "lab", 2, "kiwi", Given::default());
             assert!(brief.text.contains("closed in turn one"));
-            sup.brief("lab/boss", brief.text, brief.standing);
+            sup.instructions("lab/boss", instructions_of(brief));
+            sup.deliver("lab/boss", "stand up");
             let is = led("boss", now_open.clone());
             let mut starts = 0;
             while starts < 3 {
                 let e = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv());
                 match e.await.expect("an event").expect("the supervisor") {
                     SupEvent::Spawned { .. } => starts += 1,
-                    SupEvent::Reviving { run, .. } => sup.remind(
-                        "lab/boss",
-                        run,
-                        reminder_of(
-                            &is,
-                            "lab",
-                            "boss",
-                            Given::default(),
-                            LostTrack::Restarted,
-                            3,
-                        )
-                        .unwrap(),
-                    ),
+                    SupEvent::Refused { agent, refused } => {
+                        sup.looked(agent, "s-1", refused.at, false);
+                    }
+                    SupEvent::Reviving { run, .. } => {
+                        let given = Given::default();
+                        let brief = kiwi_core::brief::hosted_briefing(&is, "boss", "lab", 3, given);
+                        sup.instructions("lab/boss", instructions_of(brief));
+                        let reminder = reminder_of(&is, "boss", given, LostTrack::Restarted, 3);
+                        sup.remind("lab/boss", run, reminder.unwrap());
+                    }
                     _ => {}
                 }
             }

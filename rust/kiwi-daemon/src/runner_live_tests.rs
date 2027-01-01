@@ -1092,7 +1092,7 @@ async fn a_blocked_lead_that_is_killed_gets_its_board_back_and_the_owner_hears_i
     let last = s.last_ask();
     assert_eq!(s.turns(), 3);
     assert_eq!((count(&last, "OLD BOARD"), count(&last, board)), (0, 1));
-    assert_eq!(count(&last, "INSTRUCTIONS"), 0, "{last}");
+    assert_eq!(count(&last, "INSTRUCTIONS"), 1, "{last}");
     assert_eq!(s.watcher.letters().await.len(), 2);
     s.stop();
 }
@@ -1201,7 +1201,7 @@ async fn a_role_is_told_as_it_is_now_and_not_at_all_once_it_is_removed() {
     let mut s = Scene::start("", 60_000).await;
     let fresh = |r: &Runners| {
         let r = r.clone();
-        async move { r.standing("ch", "wren", LostTrack::Fresh).await.unwrap() }
+        async move { r.instructions("ch", "wren").await.unwrap() }
     };
     let line = "You were started for";
     assert!(!fresh(&s.runners).await.text.contains(line));
@@ -1276,15 +1276,17 @@ const INIT: &str = r#"echo '{"type":"system","subtype":"init","session_id":"s1"}
 
 #[tokio::test]
 async fn an_agent_without_a_session_is_told_its_instructions_when_a_message_wakes_it() {
-    for session in [None, Some("s1".to_string())] {
+    for told in [false, true] {
         let mut s = Scene::start("", 60_000).await;
         s.mend();
         has_role(&mut s).await;
-        s.ask.session = session.clone();
+        if told {
+            s.was_told_in("s1");
+        }
         s.wake();
         s.until_asked(1).await;
         let first = s.last_told();
-        let times = usize::from(session.is_none());
+        let times = usize::from(!told);
         assert_eq!(first.matches("You're wren in the Kiwi").count(), times);
         assert_eq!(first.matches(ROLE).count(), times, "{first}");
         assert!(first.contains("A message waits for you"), "{first}");
@@ -1317,10 +1319,13 @@ async fn whatever_wakes_an_agent_first_it_is_told_its_instructions_once() {
         ("doc line", DOC_LINE),
         ("schedule", "stand up"),
     ] {
-        for session in [None, Some("s1".to_string())] {
-            let times = usize::from(session.is_none());
+        for (session, told) in [(None, false), (Some("s1"), false), (Some("s1"), true)] {
+            let times = usize::from(!told);
             let mut s = unbriefed(60_000).await;
-            s.ask.session = session;
+            s.ask.session = session.map(str::to_string);
+            if told {
+                s.was_told_in("s1");
+            }
             match way {
                 "message" => s.wake(),
                 "doc line" => {
@@ -1381,15 +1386,12 @@ async fn after_a_first_start_that_failed_the_next_one_brings_the_instructions() 
             s.wake();
         }
         let failed = async {
-            while s.runners.is_briefed("ch/wren")
-                || s.runners.busy("ch/wren")
-                || s.doing()[0] != "unknown"
-            {
+            while s.runners.busy("ch/wren") || s.doing()[0] != "unknown" {
                 pause(10).await;
             }
         };
         let failed = tokio::time::timeout(Duration::from_secs(20), failed).await;
-        assert!(failed.is_ok(), "still told: {}", s.doing());
+        assert!(failed.is_ok(), "{}", s.doing());
         std::fs::rename(&away, &bin).unwrap();
         s.wake_for("stand up").await;
         s.until_asked(1).await;
@@ -1413,7 +1415,10 @@ async fn a_first_turn_that_began_and_failed_did_not_give_the_instructions() {
         let store = s.daemon.shared.store.clone();
         let row = serde_json::from_value(row).unwrap();
         store.put_agent(&row).unwrap();
-        let saved = || store.agents().unwrap()[0].session.clone();
+        let saved = || {
+            let session = store.agents().unwrap()[0].session.clone();
+            (session.unwrap(), store.told("ch", "wren").unwrap().unwrap())
+        };
         s.mark("bad");
         match briefed {
             true => s.brief(),
@@ -1422,7 +1427,7 @@ async fn a_first_turn_that_began_and_failed_did_not_give_the_instructions() {
         s.until_turn_over(1).await;
         s.watcher.until("had a turn fail").await;
         assert_eq!(s.runners.session("ch/wren").as_deref(), Some("s1"));
-        assert_eq!(saved(), None, "{briefed}");
+        assert_eq!(saved(), ("s1".into(), String::new()), "{briefed}");
 
         s.mend();
         s.wake_for("stand up").await;
@@ -1430,7 +1435,7 @@ async fn a_first_turn_that_began_and_failed_did_not_give_the_instructions() {
         let next = s.last_told();
         assert_eq!(next.matches(TOLD).count(), 1, "{briefed}: {next}");
         s.watcher.until("finished a turn").await;
-        assert_eq!(saved().as_deref(), Some("s1"), "{briefed}");
+        assert_eq!(saved(), ("s1".into(), "s1".into()), "{briefed}");
 
         s.mark("bad");
         s.wake_for("sit down").await;
@@ -1444,23 +1449,6 @@ async fn a_first_turn_that_began_and_failed_did_not_give_the_instructions() {
         );
         s.stop();
     }
-}
-
-#[tokio::test]
-async fn an_agent_at_its_limit_gets_its_instructions_twice_at_most_until_it_goes_on() {
-    let mut s = Scene::start("Claude usage limit reached", 40).await;
-    has_role(&mut s).await;
-    s.wake();
-    s.until_asked(5).await;
-    let told = |s: &Scene| s.asks().iter().filter(|t| t.contains(TOLD)).count();
-    assert_eq!(told(&s), 2, "{:?}", s.asks());
-    s.mend();
-    s.watcher.until("finished a turn").await;
-    let before = s.asks().len();
-    s.wake_for("stand up").await;
-    s.until_asked(before + 1).await;
-    assert_eq!(told(&s), 3, "{:?}", s.asks());
-    s.stop();
 }
 
 const OPENCODE: &str = r#"#!/bin/sh
@@ -1507,7 +1495,7 @@ async fn what_kiwi_says_about_a_session_at_its_start_is_not_the_agent_writing() 
 }
 
 #[tokio::test]
-async fn a_session_that_replaces_one_that_cant_be_resumed_gets_the_instructions_next() {
+async fn a_session_that_replaces_one_that_cant_be_resumed_gets_the_instructions_at_once() {
     let mut s = unbriefed(60_000).await;
     s.runs("opencode", OPENCODE);
     let row = json!({
@@ -1518,8 +1506,8 @@ async fn a_session_that_replaces_one_that_cant_be_resumed_gets_the_instructions_
     let row = serde_json::from_value(row).unwrap();
     store.put_agent(&row).unwrap();
     let saved = || store.agents().unwrap()[0].session.clone();
-    s.ask.session = Some("a-1".into());
-    for (nth, told, kept) in [(1, false, "a-1"), (2, true, "a-2"), (3, false, "a-2")] {
+    s.was_told_in("a-1");
+    for (nth, told) in [(1, true), (2, false), (3, false)] {
         s.wake_for(&format!("wake {nth}")).await;
         s.until_turn_over(nth).await;
         let last = s.last_ask();
@@ -1527,7 +1515,7 @@ async fn a_session_that_replaces_one_that_cant_be_resumed_gets_the_instructions_
         assert_eq!(last.contains(TOLD), told, "{nth}: {last}");
         assert_eq!(s.runners.session("ch/wren").as_deref(), Some("a-2"));
         pause(200).await;
-        assert_eq!(saved().as_deref(), Some(kept), "{nth}");
+        assert_eq!(saved().as_deref(), Some("a-2"), "{nth}");
     }
     s.stop();
 }
@@ -1549,7 +1537,7 @@ async fn a_new_session_whose_first_turn_fails_still_gets_the_instructions() {
     s.kill_agent();
     s.until_turn_over(2).await;
     assert!(s.last_told().contains(TOLD), "{}", s.last_told());
-    assert!(s.runners.missed("ch/wren").is_some());
+    assert!(!s.runners.is_told("ch/wren"));
 
     s.mend();
     for (nth, told) in [(3, true), (4, false)] {
@@ -1560,38 +1548,6 @@ async fn a_new_session_whose_first_turn_fails_still_gets_the_instructions() {
         assert_eq!(last.contains(TOLD), told, "{nth}: {last}");
     }
     s.stop();
-}
-
-#[tokio::test]
-async fn instructions_count_as_given_once_the_agent_worked() {
-    let text = |t: &str| AgentEvent::Text { text: t.into() };
-    let note = |t: &str| AgentEvent::Note { text: t.into() };
-    let tool = || AgentEvent::tool("1", "Bash", "ls".to_string());
-    let bad = || AgentEvent::turn_failed("You've hit your limit");
-    for (events, given) in [
-        (vec![bad()], false),
-        (vec![text("You've hit your limit"), bad()], false),
-        (vec![text("Let me look."), bad()], true),
-        (
-            vec![text("Let me look."), text("You've hit your limit"), bad()],
-            true,
-        ),
-        (vec![tool(), bad()], true),
-        (vec![note("no gpt-9"), note("no max"), bad()], false),
-    ] {
-        let runners = Runners::default();
-        runners.delivered("ch/wren", "claude", None, Path::new("/w"));
-        runners.briefed("ch/wren", "the instructions", None);
-        assert!(runners.is_briefed("ch/wren"));
-        events.iter().for_each(|e| runners.event("ch/wren", e));
-        assert_eq!(runners.is_briefed("ch/wren"), given, "{events:?}");
-        assert_eq!(runners.missed("ch/wren").is_none(), given, "{events:?}");
-    }
-    let runners = Runners::default();
-    runners.delivered("ch/wren", "claude", None, Path::new("/w"));
-    runners.briefed("ch/wren", "the instructions", None);
-    runners.parked("ch/wren");
-    assert!(runners.missed("ch/wren").is_some());
 }
 
 #[tokio::test]
@@ -1712,7 +1668,7 @@ async fn two_first_wakes_at_once_tell_the_instructions_once_and_first() {
 #[tokio::test]
 async fn a_restored_agent_gets_its_instructions_as_they_are_now_or_the_saved_ones_offline() {
     for offline in [false, true] {
-        let mut s = unbriefed(60_000).await;
+        let mut s = unbriefed(500).await;
         s.read_all().await;
         s.ask.why = String::new();
         s.ask.standing = Some(String::new());
@@ -2141,14 +2097,9 @@ async fn a_look_that_fails_starts_no_turn_and_is_tried_again_until_it_can_tell()
     pause(400).await;
     assert_eq!(s.turns(), 1, "a schedule needs no relay, a message does");
     s.line(Line::Open);
-    s.until_asked(3).await;
+    s.until_asked(2).await;
     pause(400).await;
-    assert_eq!(
-        s.turns(),
-        3,
-        "its instructions, then the person's words, once it can tell"
-    );
-    assert!(s.asks()[1].contains(kiwi_core::brief::TALK));
+    assert_eq!(s.turns(), 2, "the person's words, once it can tell");
     assert!(s.last_told().ends_with("): for the lead"));
     s.stop();
 }
@@ -2299,4 +2250,392 @@ async fn the_session_of_an_agent_kiwi_started_as_it_works() {
     let body = crate::agent_session::body(s.home.path(), &env, &seat, id).unwrap();
     assert!(body.to_string().contains("12 pass"), "{body}");
     s.stop();
+}
+
+const STEPS: &str = r#"#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"method":"initialize"'*)
+      echo "{$id,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}" ;;
+    *'"method":"session/resume"'*)
+      if [ -e DIR/keeps ]; then echo "{$id,\"result\":{}}"
+      else echo "{$id,\"error\":{\"code\":-32002,\"message\":\"session not found\"}}"; fi ;;
+    *'"method":"session/new"'*) touch DIR/keeps; echo "{$id,\"result\":{\"sessionId\":\"a-2\"}}" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      n=$(grep -c '' DIR/asked)
+      while [ ! -e "DIR/say-$n" ] && [ ! -e DIR/free ]; do sleep 0.02; done
+      why=$(cat "DIR/say-$n" 2>/dev/null)
+      if [ -n "$why" ]; then
+        echo "{$id,\"error\":{\"code\":-32600,\"message\":\"$why\"}}"
+      else
+        printf '%s\n' "$line" >> DIR/answered
+        echo "{$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+      fi
+      echo x >> DIR/turns ;;
+  esac
+done
+"#;
+
+impl Scene {
+    async fn in_steps(first_ms: u64) -> Scene {
+        let mut s = unbriefed(first_ms).await;
+        s.runs("opencode", STEPS);
+        s.is_saved();
+        s
+    }
+
+    fn is_saved(&self) {
+        let row = json!({
+            "channel": "ch", "agent": "wren", "dir": self.work.path(),
+            "harness": self.ask.harness, "at": 1
+        });
+        let row = serde_json::from_value(row).unwrap();
+        self.daemon.shared.store.put_agent(&row).unwrap();
+    }
+
+    fn was_told_in(&mut self, session: &str) {
+        self.was_saved_in(session);
+        let store = &self.daemon.shared.store;
+        store.set_told("ch", "wren", session).unwrap();
+    }
+
+    fn was_saved_in(&mut self, session: &str) {
+        let store = &self.daemon.shared.store;
+        let (dir, harness) = (self.work.path(), &self.ask.harness);
+        let row = json!({
+            "channel": "ch", "agent": "wren", "dir": dir, "harness": harness,
+            "at": 1, "session": session
+        });
+        store
+            .put_agent(&serde_json::from_value(row).unwrap())
+            .unwrap();
+        self.ask.session = Some(session.into());
+    }
+
+    fn says(&self, nth: usize, error: &str) {
+        let part = self.work.path().join("part");
+        std::fs::write(&part, error).unwrap();
+        std::fs::rename(part, self.work.path().join(format!("say-{nth}"))).unwrap();
+    }
+
+    fn answered(&self) -> Vec<String> {
+        let answered = std::fs::read_to_string(self.work.path().join("answered"));
+        let answered = answered.unwrap_or_default();
+        answered.lines().map(str::to_string).collect()
+    }
+
+    async fn until_answered(&self, times: usize) {
+        for _ in 0..600 {
+            if self.answered().len() >= times {
+                return;
+            }
+            pause(25).await;
+        }
+        panic!("answered {}, not {times}", self.answered().len());
+    }
+
+    fn kiwi_restarts(&mut self, first_ms: u64) {
+        let runners = Runners::default();
+        let _ = runners.shared.set(Arc::downgrade(&self.daemon.shared));
+        let home = self.home.path().to_path_buf();
+        let store = self.daemon.shared.store.clone();
+        self.ask.session = store.agents().unwrap()[0].session.clone();
+        self.sup = Supervised::start_with(home, store, runners.clone(), first_ms, quick_ends());
+        self.runners = runners;
+    }
+
+    fn knew_its_instructions_from_the_first_answer_on(&self) {
+        let answered = self.answered();
+        let told = answered.iter().filter(|a| a.contains(TOLD)).count();
+        assert!(answered[0].contains(TOLD), "{answered:#?}");
+        assert_eq!(told, 1, "{answered:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_session_whose_first_turn_fails_gets_its_instructions_on_kiwis_own_nudge() {
+    let mut s = Scene::in_steps(150).await;
+    s.ask.session = Some("a-1".into());
+    s.says(1, "no answer");
+    s.mark("free");
+    s.wake();
+    s.until_answered(1).await;
+    s.read_all().await;
+    s.wake_for("stand up").await;
+    s.until_answered(2).await;
+    s.knew_its_instructions_from_the_first_answer_on();
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_earlier_turn_that_ends_well_does_not_prove_instructions_that_were_refused() {
+    let mut s = Scene::in_steps(60_000).await;
+    s.read_all().await;
+    s.ask.session = Some("a-1".into());
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    s.wake_for("sit down").await;
+    s.says(1, "");
+    s.says(2, "no answer");
+    s.until_turn_over(2).await;
+    s.mark("free");
+    s.kiwi_restarts(60_000);
+    s.wake_for("walk").await;
+    s.until_answered(2).await;
+    s.knew_its_instructions_from_the_first_answer_on();
+    s.stop();
+}
+
+#[tokio::test]
+async fn words_queued_behind_refused_instructions_bring_them_along() {
+    let mut s = Scene::in_steps(60_000).await;
+    s.read_all().await;
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "paint the door").await;
+    s.ask.why = UNREAD_MESSAGES.into();
+    s.ask.unread = 1;
+    s.wake();
+    s.until_asked(1).await;
+    s.ch.tell_wren(&ash, "and the gate").await;
+    s.wake();
+    pause(500).await;
+    s.says(1, "no answer");
+    s.mark("free");
+    s.until_answered(1).await;
+    s.knew_its_instructions_from_the_first_answer_on();
+    s.stop();
+}
+
+#[tokio::test]
+async fn after_any_number_of_refused_tries_the_first_answer_had_the_instructions() {
+    let s = Scene::in_steps(40).await;
+    for nth in 1..=4 {
+        s.says(nth, "Claude usage limit reached");
+    }
+    s.mark("free");
+    s.wake();
+    s.until_answered(1).await;
+    s.knew_its_instructions_from_the_first_answer_on();
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_session_that_went_on_without_readable_instructions_gets_them_after_a_restart() {
+    let mut s = Scene::in_steps(100).await;
+    s.read_all().await;
+    s.ask.brief = None;
+    s.mark("free");
+    s.line(Line::Cut);
+    s.wake_for("stand up").await;
+    s.until_answered(1).await;
+    assert!(!s.answered()[0].contains(TOLD));
+    s.until_turn_over(1).await;
+    pause(200).await;
+    s.line(Line::Open);
+    s.kiwi_restarts(100);
+    assert_eq!(s.ask.session.as_deref(), Some("a-2"));
+    for (nth, told) in [(2, true), (3, false)] {
+        s.wake_for(&format!("wake {nth}")).await;
+        s.until_answered(nth).await;
+        assert_eq!(s.answered()[nth - 1].contains(TOLD), told, "{nth}");
+    }
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_agent_that_is_stopped_while_it_waits_for_its_instructions_is_told_nothing_more() {
+    let mut s = Scene::in_steps(2_000).await;
+    s.read_all().await;
+    s.line(Line::Cut);
+    s.wake_for("stand up").await;
+    let waits = || s.agent_log().contains("waits for its instructions");
+    for _ in 0..200 {
+        if waits() {
+            break;
+        }
+        pause(25).await;
+    }
+    assert!(waits(), "{}", s.agent_log());
+    s.sup.park("ch", "wren");
+    pause(7_500).await;
+    assert_eq!(s.runners.needs("ch/wren"), Needs::Instructions);
+
+    s.line(Line::Open);
+    s.mark("free");
+    s.wake_for("sit down").await;
+    s.until_answered(1).await;
+    s.knew_its_instructions_from_the_first_answer_on();
+    assert!(!s.answered()[0].contains("as they were saved"));
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_agent_started_again_gets_nothing_that_waited_for_the_one_before() {
+    let mut s = Scene::in_steps(1_500).await;
+    s.read_all().await;
+    s.line(Line::Cut);
+    s.wake_for("stand up").await;
+    for _ in 0..200 {
+        if s.agent_log().contains("waits for its instructions") {
+            break;
+        }
+        pause(25).await;
+    }
+    s.sup.park("ch", "wren");
+    for _ in 0..200 {
+        if !s.sup.is_live("ch", "wren") {
+            break;
+        }
+        pause(5).await;
+    }
+    assert!(!s.sup.is_live("ch", "wren"));
+    s.wake_for("sit down").await;
+    s.line(Line::Open);
+    s.mark("free");
+    s.until_answered(1).await;
+    pause(3_000).await;
+    let asked = s.asks().into_iter();
+    let prompts: Vec<String> = asked.filter(|a| a.contains("session/prompt")).collect();
+    assert_eq!(prompts.len(), 1, "{prompts:#?}");
+    assert!(prompts[0].contains("sit down"), "{prompts:#?}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_session_opened_in_place_of_a_told_one_gets_the_saved_instructions() {
+    let mut s = Scene::in_steps(60_000).await;
+    s.read_all().await;
+    s.was_told_in("a-1");
+    s.line(Line::Cut);
+    s.mark("free");
+    s.wake_for("stand up").await;
+    s.until_answered(1).await;
+    let first = &s.answered()[0];
+    assert!(first.contains("a-2") && first.contains("as they were saved"));
+    s.stop();
+}
+
+const WORKS: &str = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}'
+done
+"#;
+
+#[tokio::test]
+async fn instructions_of_a_turn_that_kiwi_did_not_see_end_are_given_again() {
+    let mut s = unbriefed(60_000).await;
+    s.read_all().await;
+    s.runs("claude", WORKS);
+    s.is_saved();
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    assert!(s.last_told().contains(TOLD));
+    s.until_doing(&json!(["working", "Bash"])).await;
+    let told = s.daemon.shared.store.told("ch", "wren").unwrap();
+    assert_eq!(told.unwrap_or_default(), "");
+    s.kiwi_restarts(60_000);
+    s.wake_for("sit down").await;
+    s.until_asked(2).await;
+    assert!(s.last_told().contains(TOLD), "{}", s.last_told());
+    s.stop();
+}
+
+const COMPACTS: &str = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+  while [ ! -e DIR/go ]; do sleep 0.02; done
+  echo '{"type":"system","subtype":"compact_boundary"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
+  echo x >> DIR/turns
+done
+"#;
+
+#[tokio::test]
+async fn a_late_read_for_an_agent_that_left_does_not_cost_the_next_start_its_instructions() {
+    let mut s = unbriefed(1_000).await;
+    s.read_all().await;
+    s.runs("claude", COMPACTS);
+    s.is_saved();
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    assert!(s.runners.was_handed("ch/wren"));
+    let at = ("ch".to_string(), "wren".to_string());
+    let seat = s.daemon.shared.sessions.lock().unwrap()[&at].clone();
+    let reading = seat.lock().await;
+    s.mark("go");
+    s.until_turn_over(1).await;
+    pause(200).await;
+    s.sup.park("ch", "wren");
+    for _ in 0..200 {
+        if !s.runners.was_handed("ch/wren") {
+            break;
+        }
+        pause(25).await;
+    }
+    assert!(!s.sup.is_live("ch", "wren"));
+    drop(reading);
+    pause(1_000).await;
+    s.line(Line::Cut);
+    s.wake_for("sit down").await;
+    s.until_asked(2).await;
+    let told = s.last_told();
+    assert!(told.contains("as they were saved"), "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_session_that_an_older_kiwi_saved_beside_an_older_note_is_told() {
+    let mut s = unbriefed(60_000).await;
+    s.read_all().await;
+    s.was_told_in("s0");
+    s.was_saved_in("s1");
+    let store = &s.daemon.shared.store;
+    assert_eq!(store.told("ch", "wren").unwrap().as_deref(), Some("s0"));
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    assert_eq!(s.last_told().matches(TOLD).count(), 1, "{}", s.last_told());
+    s.stop();
+}
+
+const KEEPS: &str = r#"#!/bin/sh
+mkdir -p DIR/config/projects/w
+id=11111111-2222-4333-8444-555555555555
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if [ -e DIR/keeps ]; then
+    printf '%s\n' "$line" | sed "s/^{/{\"timestamp\":\"$at\",/" >> DIR/config/projects/w/$id.jsonl
+  fi
+  echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$id\"}"
+  echo '{"type":"result","subtype":"error","is_error":true,"errors":["no answer"]}'
+  echo x >> DIR/turns
+done
+"#;
+
+#[tokio::test]
+async fn instructions_that_claude_kept_from_a_refused_prompt_are_not_repeated() {
+    for keeps in [true, false] {
+        let mut s = unbriefed(60_000).await;
+        s.runs("claude", KEEPS);
+        let claude = s.work.path().join("config").to_string_lossy().into_owned();
+        let env = [("CLAUDE_CONFIG_DIR".to_string(), claude)];
+        s.runners.env.set(env.into()).unwrap();
+        if keeps {
+            s.mark("keeps");
+        }
+        for nth in 1..=3 {
+            s.wake_for(&format!("wake {nth}")).await;
+            s.until_turn_over(nth).await;
+            pause(300).await;
+            let told = nth == 1 || !keeps;
+            assert_eq!(s.last_told().contains(TOLD), told, "{keeps}, {nth}");
+        }
+        assert_eq!(s.runners.is_told("ch/wren"), keeps);
+        s.stop();
+    }
 }

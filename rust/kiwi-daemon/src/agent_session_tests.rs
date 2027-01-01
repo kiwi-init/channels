@@ -76,6 +76,19 @@ fn a_program_kept_what_its_own_transcript_shows() {
 }
 
 #[test]
+fn words_that_began_with_spaces_are_found_behind_the_instructions() {
+    for (said, prompt, found) in [
+        ("  paint it\n— jo", "INSTRUCTIONS\n\n  paint it\n— jo", true),
+        ("\n\tpaint it", "INSTRUCTIONS\n\n\n\tpaint it", true),
+        ("  paint it", "  paint it", true),
+        ("paint it", "INSTRUCTIONS\n\nplease paint it", false),
+        ("paint it", "INSTRUCTIONS\npaint it", false),
+    ] {
+        assert_eq!(told(prompt, said.trim()), found, "{prompt:?}");
+    }
+}
+
+#[test]
 fn a_tool_left_open_when_the_agent_is_told_more_is_stopped() {
     let mut all = claude();
     all.push(json!({ "type": "user", "timestamp": "2026-12-28T20:01:00.000Z", "message": { "content": "Go on" } }));

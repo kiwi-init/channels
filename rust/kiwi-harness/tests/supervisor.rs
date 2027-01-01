@@ -5,7 +5,7 @@ use kiwi_harness::env::agent_env;
 use kiwi_harness::process::alive;
 use kiwi_harness::supervisor::{AgentState, Launch};
 use kiwi_harness::{
-    AgentEvent, HarnessKind, Knobs, Reminder, Run, SessionSpec, SupEvent, Supervisor,
+    AgentEvent, HarnessKind, Instructions, Knobs, Reminder, Run, SessionSpec, SupEvent, Supervisor,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -19,6 +19,8 @@ struct World {
     rx: UnboundedReceiver<SupEvent>,
     dir: PathBuf,
     seen: Vec<SupEvent>,
+    /// What is answered when somebody has to look whether a refused prompt was kept.
+    kept: Option<bool>,
 }
 
 fn outside_env() -> impl Iterator<Item = (String, String)> {
@@ -50,6 +52,7 @@ impl World {
             rx,
             dir,
             seen: Vec::new(),
+            kept: Some(false),
         }
     }
 
@@ -70,6 +73,14 @@ impl World {
             Launch::Headless(self.spec(kind, agent)),
             session.map(str::to_owned),
         );
+    }
+
+    fn instructions(&self, text: &str, standing: &str) {
+        let now = Instructions {
+            text: text.into(),
+            standing: standing.into(),
+        };
+        self.sup.instructions("wren", now);
     }
 
     fn log_path(&self) -> PathBuf {
@@ -93,12 +104,24 @@ impl World {
             match tokio::time::timeout(left, self.rx.recv()).await {
                 Ok(Some(e)) => {
                     self.seen.push(e.clone());
+                    self.look(&e);
                     if hit(&e) {
                         return e;
                     }
                 }
                 _ => panic!("no {what} within 15 s; saw {:#?}", self.seen),
             }
+        }
+    }
+
+    fn look(&self, e: &SupEvent) {
+        if let (SupEvent::Refused { agent, refused }, Some(kept)) = (e, self.kept) {
+            let session = self.seen.iter().rev().find_map(|e| match e {
+                SupEvent::Session { session, .. } => session.clone(),
+                _ => None,
+            });
+            let session = session.unwrap_or_default();
+            self.sup.looked(agent, session, refused.at, kept);
         }
     }
 
@@ -295,18 +318,15 @@ async fn work_a_harness_never_answered_before_it_exited_is_given_again() {
                 },
             );
             w.add(kind, "wren", None);
-            w.sup.brief(
-                "wren",
-                format!("INSTRUCTIONS\n\nBOARD A\n\nstart with #{word}"),
-                "BOARD A",
-            );
+            w.instructions("INSTRUCTIONS\n\nBOARD A", "BOARD A");
+            w.sup.deliver("wren", format!("start with #{word}"));
             w.sup.deliver("wren", "AND THIS");
             w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
                 .await;
             assert!(ok(&w.answer("wren").await));
             let again = w.said("wren").pop().unwrap();
             let whole = format!(
-                "echo: {}\n\nINSTRUCTIONS\n\nstart with #{word}\n\nAND THIS",
+                "echo: INSTRUCTIONS\n\n{}\n\nstart with #{word}\n\nAND THIS",
                 Knobs::default().revive_text
             );
             if again != whole || w.sup.status().await[0].owed != 0 {
@@ -348,12 +368,12 @@ async fn work_given_to_a_harness_that_never_started_its_session_is_given_again()
         let e = w
             .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
             .await;
-        assert!(matches!(e, SupEvent::Reviving { fresh: true, .. }));
+        assert!(matches!(e, SupEvent::Reviving { resume: None, .. }));
         let told_of = |hit: fn(&SupEvent) -> bool| w.seen.iter().filter(|e| hit(e)).count();
         assert_eq!(told_of(|e| matches!(e, SupEvent::Unanswered { .. })), 1);
         let ended = |e: &SupEvent| matches!(e, SupEvent::Agent { event, .. } if matches!(event, AgentEvent::TurnEnd { .. }));
         assert_eq!(told_of(ended), 0, "{kind:?}");
-        w.remind("wren", told("INSTRUCTIONS"));
+        w.instructions("INSTRUCTIONS", "");
         assert!(ok(&w.answer("wren").await));
         w.sup.deliver("wren", "LAST");
         w.until("the last answer", |e| {
@@ -383,8 +403,8 @@ async fn a_reminder_later_than_the_answer_to_the_brief_never_repeats_the_instruc
             },
         );
         w.add(HarnessKind::Claude, "wren", Some("dead-1"));
-        w.sup
-            .brief("wren", "INSTRUCTIONS\n\nBOARD A\n\nUSER", "BOARD A");
+        w.instructions("INSTRUCTIONS\n\nBOARD A", "BOARD A");
+        w.sup.deliver("wren", "USER");
         w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
             .await;
         assert!(ok(&w.answer("wren").await));
@@ -392,7 +412,7 @@ async fn a_reminder_later_than_the_answer_to_the_brief_never_repeats_the_instruc
         w.remind(
             "wren",
             Reminder {
-                text: format!("INSTRUCTIONS\n\n{board}"),
+                text: "NOT THIS".into(),
                 if_briefed: board.into(),
             },
         );
@@ -405,6 +425,7 @@ async fn a_reminder_later_than_the_answer_to_the_brief_never_repeats_the_instruc
         let count = |what: &str| said.matches(what).count();
         assert_eq!((count("INSTRUCTIONS"), count("USER")), (1, 1), "{said}");
         assert_eq!((count("BOARD A"), count("BOARD B")), (0, n), "{said}");
+        assert_eq!(count("NOT THIS"), 0, "{said}");
         w.sup.shutdown().await;
     }
 }
@@ -439,18 +460,14 @@ fn told(text: impl Into<String>) -> Reminder {
 async fn a_first_brief_given_again_carries_only_the_newest_standing() {
     let given_again = [
         ("BOARD B", "BOARD B", "BOARD B\n\n"),
-        ("", "BOARD B", "BOARD B\n\n"),
-        ("WHOLE NEW BRIEF, BOARD B", "BOARD B", "BOARD B\n\n"),
+        ("", "BOARD B", ""),
         ("", "", ""),
     ];
     for (n, (text, if_briefed, head)) in given_again.into_iter().enumerate() {
         let mut w = World::new(&format!("brief-{n}"), knobs());
         w.add(HarnessKind::Claude, "wren", None);
-        w.sup.brief(
-            "wren",
-            "INSTRUCTIONS\n\nBOARD A: T1 open\n\nstart with #crash",
-            "BOARD A: T1 open",
-        );
+        w.instructions("INSTRUCTIONS\n\nBOARD A: T1 open", "BOARD A: T1 open");
+        w.sup.deliver("wren", "start with #crash");
         w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
             .await;
         w.remind(
@@ -464,7 +481,7 @@ async fn a_first_brief_given_again_carries_only_the_newest_standing() {
         assert_eq!(
             w.said("wren").pop().unwrap(),
             format!(
-                "echo: {head}{}\n\nINSTRUCTIONS\n\nstart with #crash",
+                "echo: INSTRUCTIONS\n\n{head}{}\n\nstart with #crash",
                 Knobs::default().revive_text
             )
         );
@@ -491,11 +508,8 @@ async fn a_restart_that_beats_its_reminder_still_never_repeats_an_old_board() {
             },
         );
         w.add(HarnessKind::Claude, "wren", None);
-        w.sup.brief(
-            "wren",
-            "INSTRUCTIONS\n\nBOARD A\n\nUSER #hang on",
-            "BOARD A",
-        );
+        w.instructions("INSTRUCTIONS\n\nBOARD A", "BOARD A");
+        w.sup.deliver("wren", "USER #hang on");
         w.spawned("wren").await;
         if live {
             w.remind("wren", told("#hangforever BOARD L"));
@@ -510,7 +524,7 @@ async fn a_restart_that_beats_its_reminder_still_never_repeats_an_old_board() {
         assert_eq!(
             w.said("wren").pop().unwrap(),
             format!(
-                "echo: {}\n\nINSTRUCTIONS\n\nUSER #hang on",
+                "echo: INSTRUCTIONS\n\n{}\n\nUSER #hang on",
                 Knobs::default().revive_text
             )
         );
@@ -571,64 +585,177 @@ async fn a_reminder_asked_for_before_a_restart_is_ignored_after_it() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_fresh_start_that_dies_before_its_instructions_are_answered_is_fresh_again() {
-    let mut w = World::new(
-        "fresh-again",
+/// Each kind of lane, alone in its process or not.
+const LANES: [(HarnessKind, bool); 5] = [
+    (HarnessKind::Claude, false),
+    (HarnessKind::Codex, true),
+    (HarnessKind::Codex, false),
+    (HarnessKind::Cursor, false),
+    (HarnessKind::Pi, false),
+];
+
+fn lane_world(name: &str, kind: HarnessKind, share_codex: bool) -> World {
+    World::new(
+        &format!("{name}-{kind:?}-{share_codex}"),
         Knobs {
-            fresh_after: 100,
+            share_codex,
             park_after: None,
+            fresh_after: 100,
             ..knobs()
         },
-    );
-    let revived = |e: SupEvent| match e {
-        SupEvent::Reviving { fresh, resume, .. } => (fresh, resume.is_some()),
-        _ => unreachable!(),
-    };
-    w.add(HarnessKind::Claude, "wren", Some("dead-1"));
-    w.sup.deliver("wren", "WORK #crash");
-    let e = w
-        .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
-        .await;
-    assert_eq!(revived(e), (true, false));
-    w.remind("wren", told("INSTRUCTIONS #hangforever"));
-    let (pid, ..) = w.spawned("wren").await;
-    w.until("start", |e| {
-        matches!(
-            e,
-            SupEvent::Agent {
-                event: AgentEvent::Started { .. },
-                ..
-            }
-        )
-    })
-    .await;
-    assert!(
-        std::process::Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let e = w
-        .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
-        .await;
-    assert_eq!(revived(e), (true, true));
-    w.remind("wren", told("INSTRUCTIONS"));
-    assert!(ok(&w.answer("wren").await));
-    while w
-        .said("wren")
-        .last()
-        .is_none_or(|t| !t.contains("INSTRUCTIONS"))
-    {
-        assert!(ok(&w.answer("wren").await));
+    )
+}
+
+fn told_in(w: &World) -> Vec<bool> {
+    let inputs = inputs(w);
+    inputs.iter().map(|t| t.contains("INSTRUCTIONS")).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_reads_its_instructions_until_a_turn_with_them_ends_well_and_never_again() {
+    for (kind, share) in LANES {
+        let mut w = lane_world("told-once", kind, share);
+        w.add(kind, "wren", None);
+        w.instructions("INSTRUCTIONS", "");
+        for words in [
+            "one #fail",
+            "two #fail",
+            "three #fail",
+            "four",
+            "five",
+            "six #fail",
+        ] {
+            w.sup.deliver("wren", words);
+            w.answer("wren").await;
+        }
+        w.sup.park("wren");
+        w.parked("wren").await;
+        w.instructions("INSTRUCTIONS AS THEY ARE NOW", "");
+        w.sup.deliver("wren", "seven #crash");
+        w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        w.answer("wren").await;
+        let told = told_in(&w);
+        let once = [true, true, true, true, false, false, false, false];
+        assert_eq!(told, once, "{kind:?}: {:#?}", inputs(&w));
+        let knows = |e: &&SupEvent| matches!(e, SupEvent::Session { told: true, .. });
+        assert_eq!(w.seen.iter().filter(knows).count(), 1, "{kind:?}");
+        w.sup.shutdown().await;
     }
-    assert_eq!(w.sup.status().await[0].owed, 0);
-    w.sup.deliver("wren", "then #crash");
-    let e = w
-        .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
-        .await;
-    assert_eq!(revived(e), (false, true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_dies_after_some_work_gets_its_instructions_once_more() {
+    for (kind, share) in LANES {
+        let mut w = lane_world("works-dies", kind, share);
+        w.add(kind, "wren", None);
+        w.instructions("INSTRUCTIONS", "");
+        w.sup.deliver("wren", "one #works #crash");
+        assert!(ok(&w.answer("wren").await));
+        w.sup.deliver("wren", "two");
+        assert!(ok(&w.answer("wren").await));
+        assert_eq!(
+            told_in(&w),
+            [true, true, false],
+            "{kind:?}: {:#?}",
+            inputs(&w)
+        );
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_was_told_before_is_not_told_again_and_a_given_one_is() {
+    for (kind, share) in LANES {
+        for knows in [true, false] {
+            let mut w = lane_world(&format!("came-back-{knows}"), kind, share);
+            w.add(kind, "wren", Some("s-1"));
+            if knows {
+                w.sup.told("wren", "s-1");
+            }
+            w.instructions("INSTRUCTIONS", "");
+            for words in ["one", "two"] {
+                w.sup.deliver("wren", words);
+                assert!(ok(&w.answer("wren").await));
+            }
+            assert_eq!(told_in(&w), [!knows, false], "{kind:?}");
+            w.sup.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_already_running_does_not_prove_instructions_queued_behind_it() {
+    for (kind, share) in LANES {
+        let mut w = lane_world("behind", kind, share);
+        w.add(kind, "wren", None);
+        w.sup.deliver("wren", "one #slow");
+        while inputs(&w).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        w.instructions("INSTRUCTIONS", "");
+        w.sup.deliver("wren", "two #fail");
+        w.sup.deliver("wren", "three");
+        w.sup.deliver("wren", "four");
+        while inputs(&w).len() < 4 {
+            w.answer("wren").await;
+        }
+        let claude_kept_it = kind == HarnessKind::Claude;
+        let told = [false, true, !claude_kept_it, false];
+        assert_eq!(told_in(&w), told, "{kind:?}: {:#?}", inputs(&w));
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_refused_prompt_the_next_ones_wait_until_somebody_looked_whether_it_was_kept() {
+    for (kind, share) in LANES.into_iter().take(3) {
+        for kept in [true, false] {
+            let mut w = lane_world(&format!("looked-{kept}"), kind, share);
+            w.kept = None;
+            w.add(kind, "wren", None);
+            w.instructions("INSTRUCTIONS", "");
+            w.sup.deliver("wren", "one #slow #fail");
+            let refused = |e: &SupEvent| matches!(e, SupEvent::Refused { .. });
+            if kind == HarnessKind::Codex {
+                while inputs(&w).is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                w.sup.deliver("wren", "two #fail");
+            }
+            let e = w.until("refusal", refused).await;
+            if kind == HarnessKind::Claude {
+                w.sup.deliver("wren", "two #fail");
+            }
+            w.sup.deliver("wren", "three");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(told_in(&w), [true], "{kind:?}: {:#?}", inputs(&w));
+
+            w.kept = Some(kept);
+            w.look(&e);
+            while inputs(&w).len() < 3 {
+                w.answer("wren").await;
+            }
+            let behind = !kept && kind == HarnessKind::Codex;
+            assert_eq!(told_in(&w), [true, !kept, behind], "{kind:?}, {kept}");
+            w.sup.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_of_a_person_during_a_turn_without_instructions_bring_them_along() {
+    let mut w = lane_world("steer", HarnessKind::Codex, true);
+    w.add(HarnessKind::Codex, "wren", None);
+    w.sup.deliver("wren", "one #slow");
+    while inputs(&w).is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    w.instructions("INSTRUCTIONS", "");
+    w.sup.say("wren", "paint the door".into(), "1");
+    w.answer("wren").await;
+    assert!(ok(&w.answer("wren").await));
+    assert_eq!(told_in(&w), [false, true], "{:#?}", inputs(&w));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -868,8 +995,8 @@ async fn a_stuck_agent_woken_with_its_whole_brief_reads_the_board_once_also_when
         w.until("stuck", |e| matches!(e, SupEvent::Stuck { .. }))
             .await;
         let words = if dies { "start with #crash" } else { "start" };
-        let brief = format!("INSTRUCTIONS\n\nBOARD A\n\n{words}");
-        w.sup.brief("wren", brief, "BOARD A");
+        w.instructions("INSTRUCTIONS\n\nBOARD A", "BOARD A");
+        w.sup.deliver("wren", words);
         w.until("the restart", |e| matches!(e, SupEvent::Reviving { .. }))
             .await;
         if dies {
@@ -1457,8 +1584,8 @@ async fn work_owed_outlives_a_restart_that_finds_no_program() {
     let mut spec = w.spec(HarnessKind::Claude, "wren");
     spec.bin = bin.clone();
     w.sup.add("wren", Launch::Headless(spec), None);
-    w.sup
-        .brief("wren", "INSTRUCTIONS\n\nBOARD A\n\nUSER #crash", "BOARD A");
+    w.instructions("INSTRUCTIONS\n\nBOARD A", "BOARD A");
+    w.sup.deliver("wren", "USER #crash");
     w.until("exit", |e| {
         matches!(
             e,

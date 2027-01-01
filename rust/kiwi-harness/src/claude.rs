@@ -237,7 +237,10 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
 pub struct Claude {
     brief: Said,
     session: Option<String>,
+    waiting: VecDeque<Said>,
     open: VecDeque<String>,
+    carrier: Option<String>,
+    in_turn: bool,
     names_answered: bool,
     calls: VecDeque<(String, String)>,
     named: VecDeque<(String, String)>,
@@ -249,7 +252,10 @@ impl Claude {
         Claude {
             brief: spec.first(),
             session: spec.resume.clone(),
+            waiting: VecDeque::new(),
             open: VecDeque::new(),
+            carrier: None,
+            in_turn: false,
             names_answered: false,
             calls: VecDeque::new(),
             named: VecDeque::new(),
@@ -258,9 +264,8 @@ impl Claude {
     }
 
     fn tell(&mut self, said: &Said, out: &mut Out) {
-        let id = new_id();
-        out.write(user_line(said, &id));
-        self.open.push_back(id);
+        self.waiting.push_back(said.clone());
+        self.go_on(out);
     }
 
     fn note_calls(&mut self, row: &Map<String, Value>) {
@@ -345,6 +350,20 @@ impl Harness for Claude {
     fn say(&mut self, said: &Said, out: &mut Out) {
         self.tell(said, out);
     }
+    fn go_on(&mut self, out: &mut Out) {
+        while !out.telling.waits()
+            && let Some(mut said) = self.waiting.pop_front()
+        {
+            let id = new_id();
+            if out.telling.complete(&mut said.text) {
+                out.telling
+                    .carrier_runs(self.open.is_empty() && !self.in_turn);
+                self.carrier = Some(id.clone());
+            }
+            out.write(user_line(&said, &id));
+            self.open.push_back(id);
+        }
+    }
     /// Claude Code in headless mode can't interrupt a turn: stop the session and resume it.
     fn interrupt(&mut self, _out: &mut Out) -> bool {
         false
@@ -366,9 +385,17 @@ impl Harness for Claude {
             }
             if let AgentEvent::Started { session_id, .. } = &e {
                 self.session = Some(session_id.clone());
+                self.in_turn = true;
             }
             if matches!(e, AgentEvent::TurnEnd { .. }) {
+                self.in_turn = false;
                 out.answered = self.answered(line);
+                let waits = self.carrier.take_if(|id| !self.open.contains(id)).is_none();
+                out.telling.carrier_runs(!waits);
+                out.event(e);
+                out.telling
+                    .carrier_runs(self.carrier.as_ref() == self.open.front());
+                continue;
             }
             out.event(e);
         }
@@ -554,6 +581,38 @@ mod tests {
                 { "type": "text", "text": "what is this?" }
             ])
         );
+    }
+
+    #[test]
+    fn work_in_a_turn_it_started_itself_does_not_prove_instructions_sent_meanwhile() {
+        let init = json!({ "type": "system", "subtype": "init", "session_id": "s-9" });
+        let work = json!({ "type": "assistant", "message": { "content": [
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } }
+        ] } });
+        let end = json!({ "type": "result", "is_error": false, "result": "own",
+            "origin": { "kind": "task-notification" } });
+        let mut claude = Claude::new(&spec());
+        let mut out = Out {
+            telling: crate::telling::Telling::of(None, true),
+            ..Out::default()
+        };
+        out.telling.instructions(crate::Instructions {
+            text: "INSTRUCTIONS".into(),
+            standing: String::new(),
+        });
+        claude.line(&init.to_string(), &mut out);
+        claude.send("paint it", &mut out);
+        assert!(out.writes[0].contains("INSTRUCTIONS"));
+        claude.line(&work.to_string(), &mut out);
+        assert!(!out.telling.state().1);
+        claude.line(&end.to_string(), &mut out);
+        assert!(!out.telling.state().1);
+        claude.line(&init.to_string(), &mut out);
+        claude.line(&work.to_string(), &mut out);
+        assert!(!out.telling.state().1);
+        let end = json!({ "type": "result", "is_error": true, "errors": ["limit"] });
+        claude.line(&end.to_string(), &mut out);
+        assert!(out.telling.state().1);
     }
 
     #[test]

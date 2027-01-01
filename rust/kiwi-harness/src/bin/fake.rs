@@ -9,7 +9,7 @@
 //!
 //! Every message is answered `echo: <message>`. Words in a message change what happens:
 //! `#hang` never answers and `#crash` exits 3 mid-turn (unless the message is a revive),
-//! `#hangforever` never answers at all, `#fail` fails the turn, `#child` starts a
+//! `#works` uses a tool first, `#hangforever` never answers at all, `#slow` answers after 0.4 s, `#fail` fails the turn, `#child` starts a
 //! `sleep 300` grandchild first. `#takes2` waits for two more messages and answers all three in
 //! one turn, `#alone` has Claude Code start and end a turn of its own first, and `#oldid` names a
 //! message from another run as answered too. With `FAKE_NO_LIST` set, Claude Code doesn't say which
@@ -54,6 +54,9 @@ fn act(text: &str) -> Act {
     }
     // A revived session is told so first; it then answers, unless told to hang forever.
     let revived = text.contains("Kiwi restarted");
+    if text.contains("#slow") {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
     if text.contains("#crash") && !revived {
         std::process::exit(3);
     }
@@ -212,6 +215,10 @@ fn claude(session: String) {
         if text.contains("#bg") {
             in_background(&text);
         }
+        if text.contains("#works") {
+            let call = json!({ "type": "tool_use", "id": "w1", "name": "Bash", "input": {} });
+            say(json!({ "type": "assistant", "message": { "content": [call] } }));
+        }
         if text.contains("#alone") {
             say(
                 json!({ "type": "result", "subtype": "success", "is_error": false, "result": "by itself", "origin": { "kind": "task-notification" } }),
@@ -271,6 +278,12 @@ fn codex() {
                         json!({ "method": "turn/completed", "params": { "threadId": th, "turn": { "id": "tu", "status": status } } }),
                     )
                 };
+                if text.contains("#works") {
+                    let item = json!({ "type": "commandExecution", "id": "w1", "command": "ls" });
+                    say(
+                        json!({ "method": "item/completed", "params": { "threadId": th, "item": item } }),
+                    );
+                }
                 match act(&text) {
                     Act::Hang => {}
                     Act::Fail => done("failed"),
@@ -311,6 +324,12 @@ fn acp() {
                     .unwrap_or("")
                     .to_owned();
                 hear(&text);
+                if text.contains("#works") {
+                    let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "w1", "title": "ls", "kind": "execute" });
+                    say(
+                        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session, "update": call } }),
+                    );
+                }
                 match act(&text) {
                     Act::Hang => {}
                     Act::Fail => reply(json!({ "stopReason": "refusal" })),
@@ -341,6 +360,11 @@ fn pi(session: String) {
                 say(
                     json!({ "type": "response", "id": id, "success": true, "data": { "disposition": "started" } }),
                 );
+                if text.contains("#works") {
+                    say(
+                        json!({ "type": "tool_execution_start", "toolCallId": "w1", "toolName": "bash", "args": { "command": "ls" } }),
+                    );
+                }
                 match act(&text) {
                     Act::Hang => {}
                     Act::Fail => {

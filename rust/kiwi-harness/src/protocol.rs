@@ -7,6 +7,7 @@
 
 use crate::kind::HarnessKind;
 use crate::spec::{AgentEvent, Capabilities, Said};
+use crate::telling::Telling;
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -30,6 +31,8 @@ pub struct Out {
     pub kill: bool,
     /// The harness showed a sign of life (output, a moving screen): its stall clock restarts.
     pub activity: bool,
+    /// Whether the session has its instructions. Every prompt goes past it, and every event.
+    pub telling: Telling,
 }
 
 impl Out {
@@ -40,6 +43,7 @@ impl Out {
         self.writes.push(v.to_string());
     }
     pub fn event(&mut self, e: AgentEvent) {
+        self.telling.hear(&e);
         self.events.push(e);
     }
     pub fn is_empty(&self) -> bool {
@@ -58,6 +62,8 @@ pub trait Harness: Send {
     fn say(&mut self, said: &Said, out: &mut Out) {
         self.send(&said.text, out);
     }
+    /// The daemon has looked whether a refused prompt was kept: what waited for that can go.
+    fn go_on(&mut self, _out: &mut Out) {}
     /// Asks the running turn to stop. Returns false if this harness can't.
     fn interrupt(&mut self, out: &mut Out) -> bool;
     /// One line the harness wrote to stdout.
@@ -104,11 +110,12 @@ impl Turns {
         self.busy
     }
     /// The next prompt to run, if the harness can take one now.
-    pub fn take(&mut self) -> Option<Said> {
-        if !self.ready || self.busy {
+    pub fn take(&mut self, out: &mut Out) -> Option<Said> {
+        if !self.ready || self.busy || out.telling.waits() {
             return None;
         }
-        let said = self.queue.pop_front()?;
+        let mut said = self.queue.pop_front()?;
+        out.telling.complete(&mut said.text);
         self.busy = true;
         Some(said)
     }
@@ -191,15 +198,16 @@ mod tests {
     #[test]
     fn turns_run_one_at_a_time_and_only_once_ready() {
         let mut t = Turns::default();
+        let out = &mut Out::default();
         t.push("a");
         t.push("b");
-        assert_eq!(t.take(), None);
+        assert_eq!(t.take(out), None);
         t.ready();
-        assert_eq!(t.take(), Some("a".into()));
-        assert_eq!(t.take(), None);
+        assert_eq!(t.take(out), Some("a".into()));
+        assert_eq!(t.take(out), None);
         t.ended();
-        assert_eq!(t.take(), Some("b".into()));
+        assert_eq!(t.take(out), Some("b".into()));
         t.ended();
-        assert_eq!(t.take(), None);
+        assert_eq!(t.take(out), None);
     }
 }

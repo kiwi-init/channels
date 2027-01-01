@@ -19,10 +19,11 @@ use crate::mux::{CodexMux, Route};
 use crate::process::{Proc, ProcMsg};
 use crate::protocol::{Answered, Harness, Out};
 use crate::spec::{AgentEvent, Image, Said, SessionSpec};
+use crate::telling::{Instructions, Refused, Telling};
 use crate::{HarnessKind, adapter, argv};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
@@ -118,6 +119,16 @@ pub enum SupEvent {
         agent: AgentId,
         error: String,
     },
+    /// The session the agent is in now, and whether that one has its instructions.
+    Session {
+        agent: AgentId,
+        session: Option<String>,
+        told: bool,
+    },
+    Refused {
+        agent: AgentId,
+        refused: Refused,
+    },
     Answering {
         agent: AgentId,
         ids: Vec<String>,
@@ -141,7 +152,6 @@ pub enum SupEvent {
         agent: AgentId,
         after: Duration,
         resume: Option<String>,
-        fresh: bool,
         run: Run,
     },
     /// The session can't be resumed, or kept failing: the next start is fresh.
@@ -198,6 +208,7 @@ pub enum Launch {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reminder {
+    /// For an agent that reads its instructions with it, which say where its work stands.
     pub text: String,
     pub if_briefed: String,
 }
@@ -206,7 +217,9 @@ enum Cmd {
     Add(AgentId, Box<Launch>, Option<String>),
     Deliver(AgentId, String),
     Say(AgentId, Said, String),
-    Brief(AgentId, String, String),
+    Instructions(AgentId, Instructions),
+    Told(AgentId, String),
+    Looked(AgentId, String, SystemTime, bool),
     Remind(AgentId, Run, Reminder),
     Interrupt(AgentId),
     Park(AgentId),
@@ -258,15 +271,27 @@ impl Supervisor {
         let _ = self.tx.send(Cmd::Say(agent.into(), said, id.into()));
     }
 
-    pub fn brief(
+    /// What the agent's session is told once, in front of the next prompt it is written.
+    pub fn instructions(&self, agent: impl Into<AgentId>, now: Instructions) {
+        let _ = self.tx.send(Cmd::Instructions(agent.into(), now));
+    }
+
+    /// `session` has its instructions.
+    pub fn told(&self, agent: impl Into<AgentId>, session: impl Into<String>) {
+        let _ = self.tx.send(Cmd::Told(agent.into(), session.into()));
+    }
+
+    /// Whether `session` kept the prompt that was refused at `at`. Claude Code and Codex are
+    /// written nothing between [`SupEvent::Refused`] and this.
+    pub fn looked(
         &self,
         agent: impl Into<AgentId>,
-        text: impl Into<String>,
-        standing: impl Into<String>,
+        session: impl Into<String>,
+        at: SystemTime,
+        kept: bool,
     ) {
-        let _ = self
-            .tx
-            .send(Cmd::Brief(agent.into(), text.into(), standing.into()));
+        let cmd = Cmd::Looked(agent.into(), session.into(), at, kept);
+        let _ = self.tx.send(cmd);
     }
 
     pub fn remind(&self, agent: impl Into<AgentId>, run: Run, reminder: Reminder) {
@@ -322,22 +347,9 @@ enum State {
 #[derive(Default)]
 struct Owed {
     text: String,
-    standing: Option<String>,
     reminds: bool,
     images: Vec<Image>,
     ids: Vec<String>,
-}
-
-impl Owed {
-    fn forget_standing(&mut self) {
-        if let Some(old) = self.standing.as_mut().filter(|old| !old.is_empty()) {
-            self.text =
-                self.text
-                    .replacen(&format!("\n\n{old}"), "", 1)
-                    .replacen(old.as_str(), "", 1);
-            old.clear();
-        }
-    }
 }
 
 fn whole(parts: impl IntoIterator<Item = String>) -> String {
@@ -355,10 +367,10 @@ struct Slot {
     own_turn: bool,
     background: Vec<String>,
     cut: Vec<(String, Instant)>,
-    reminder: Option<String>,
-    fresh: bool,
-    briefed: bool,
-    /// It was restarted with its whole brief, so a reminder after the restart says nothing new.
+    reminder: Option<Reminder>,
+    telling: Telling,
+    said_session: (Option<String>, bool),
+    /// It was restarted with its instructions, so a reminder after the restart says nothing new.
     told_all: bool,
     unanswered: bool,
     waiting_since: Option<std::time::Instant>,
@@ -432,7 +444,6 @@ impl Slot {
                 self.owed.push_back(owed);
             }
         }
-        self.fresh &= !done.iter().any(|o| o.reminds || o.standing.is_some());
         if done.iter().any(|o| o.reminds) && !self.owed.iter().any(|o| o.reminds) {
             self.reminder = None;
         }
@@ -442,14 +453,12 @@ impl Slot {
     fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
         self.reminder = None;
         self.told_all = false;
-        self.fresh |= self.session.is_none();
-        self.owed.iter_mut().for_each(Owed::forget_standing);
+        self.telling.forget_standing();
         self.state = State::Reviving(Instant::now() + after);
         SupEvent::Reviving {
             agent: agent.clone(),
             after,
             resume: self.session.clone(),
-            fresh: self.fresh,
             run: self.run,
         }
     }
@@ -544,8 +553,12 @@ impl Actor {
                     return;
                 }
                 let now = Instant::now();
+                let looks_back = matches!(&*launch, Launch::Headless(spec)
+                    if matches!(spec.kind, HarnessKind::Claude | HarnessKind::Codex));
                 let slot = Slot {
                     launch: *launch,
+                    telling: Telling::of(session.clone(), looks_back),
+                    said_session: (session.clone(), false),
                     session,
                     state: State::Parked,
                     owed: VecDeque::new(),
@@ -554,8 +567,6 @@ impl Actor {
                     background: Vec::new(),
                     cut: Vec::new(),
                     reminder: None,
-                    fresh: false,
-                    briefed: false,
                     told_all: false,
                     unanswered: false,
                     waiting_since: None,
@@ -580,14 +591,31 @@ impl Actor {
                     ..Owed::default()
                 },
             ),
-            Cmd::Brief(agent, text, standing) => self.deliver(
-                &agent,
-                Owed {
-                    text,
-                    standing: Some(standing),
-                    ..Owed::default()
-                },
-            ),
+            Cmd::Instructions(agent, now) => {
+                if let Some(slot) = self.slots.get_mut(&agent) {
+                    slot.telling.instructions(now);
+                }
+            }
+            Cmd::Told(agent, session) => {
+                if let Some(slot) = self.slots.get_mut(&agent) {
+                    slot.telling.told(&session);
+                }
+                self.say_session(&agent);
+            }
+            Cmd::Looked(agent, session, at, kept) => {
+                let Some(slot) = self.slots.get_mut(&agent) else {
+                    return;
+                };
+                slot.telling.looked(&session, at, kept);
+                let live = match slot.state {
+                    State::Live(host) if slot.stopping.is_none() => Some(host),
+                    _ => None,
+                };
+                self.say_session(&agent);
+                if let Some(host) = live {
+                    self.on_lane(host, &agent, |h, out| h.go_on(out));
+                }
+            }
             Cmd::Say(agent, said, id) => self.deliver(
                 &agent,
                 Owed {
@@ -604,12 +632,11 @@ impl Actor {
                 if std::mem::take(&mut slot.told_all) {
                     return;
                 }
-                let owes_brief = slot.owed.iter().any(|o| o.standing.is_some());
-                let text = if slot.briefed || owes_brief {
-                    reminder.if_briefed
-                } else {
-                    reminder.text
-                };
+                let text = match slot.telling.is_known() {
+                    true => &reminder.if_briefed,
+                    false => &reminder.text,
+                }
+                .clone();
                 match slot.state {
                     State::Parked | State::Stuck => {}
                     State::Live(_) if slot.stopping.is_none() && text.is_empty() => {}
@@ -618,11 +645,11 @@ impl Actor {
                             reminds: true,
                             ..Owed::default()
                         });
-                        slot.reminder = Some(text.clone());
+                        slot.reminder = Some(reminder);
                         self.on_lane(host, &agent, |h, out| h.send(&text, out));
                     }
                     State::Live(_) | State::Reviving(_) => {
-                        slot.reminder = Some(text);
+                        slot.reminder = Some(reminder);
                     }
                 }
             }
@@ -717,27 +744,23 @@ impl Actor {
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
-        slot.briefed |= owed.standing.is_some() && matches!(slot.state, State::Live(_));
         let said = Said {
             text: owed.text.clone(),
             images: owed.images.clone(),
         };
         let from_a_person = !owed.ids.is_empty();
-        let whole = owed.standing.as_ref().is_some_and(|s| !s.is_empty());
         slot.owe(owed);
         slot.stalls = 0;
         match slot.state {
             State::Parked => self.wake(agent, false),
             State::Stuck => {
                 let resume = slot.session.clone();
-                slot.fresh |= resume.is_none();
-                slot.told_all = whole;
-                let (fresh, run) = (slot.fresh, slot.run);
+                slot.told_all = slot.telling.is_due();
+                let run = slot.run;
                 self.emit(SupEvent::Reviving {
                     agent: agent.clone(),
                     after: Duration::ZERO,
                     resume,
-                    fresh,
                     run,
                 });
                 self.wake(agent, false);
@@ -758,23 +781,25 @@ impl Actor {
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
-        let standing = slot.owed.iter().find_map(|o| o.standing.clone());
         let untold = slot.cut.clone();
         let cut = slot.told_of_cut();
         let images: Vec<Image> = slot.owed.iter().flat_map(|o| o.images.clone()).collect();
         let ids: Vec<String> = slot.owed.iter().flat_map(|o| o.ids.clone()).collect();
         let owed = whole(std::iter::once(cut).chain(slot.owed.drain(..).map(|o| o.text)));
-        slot.briefed = standing.is_some();
         slot.unsure = false;
         // The brief is one turn, so it is one thing owed.
         slot.owed.push_back(Owed {
             text: owed.clone(),
-            standing,
             reminds: slot.reminder.is_some(),
             images: images.clone(),
             ids,
         });
-        let reminder = slot.reminder.clone().unwrap_or_default();
+        let due = slot.telling.is_due();
+        let reminder = slot
+            .reminder
+            .clone()
+            .map(|r| if due { r.text } else { r.if_briefed });
+        let reminder = reminder.unwrap_or_default();
         let notice = revive.then(|| knobs.revive_text.clone());
         let brief = whole([reminder, notice.unwrap_or_default(), owed]);
         let run = slot.run;
@@ -951,17 +976,43 @@ impl Actor {
         agent: &AgentId,
         act: impl FnOnce(&mut dyn Harness, &mut Out),
     ) {
+        let Some(h) = self.hosts.get_mut(&host) else {
+            return;
+        };
+        let Some(lane) = h.lanes.get_mut(agent) else {
+            return;
+        };
         let mut out = Out::default();
-        {
-            let Some(h) = self.hosts.get_mut(&host) else {
-                return;
-            };
-            let Some(lane) = h.lanes.get_mut(agent) else {
-                return;
-            };
-            act(lane.as_mut(), &mut out);
+        let slot = self.slots.get_mut(agent);
+        out.telling = slot.map_or_else(Telling::default, |s| std::mem::take(&mut s.telling));
+        act(lane.as_mut(), &mut out);
+        if let Some(slot) = self.slots.get_mut(agent) {
+            slot.telling = std::mem::take(&mut out.telling);
         }
         self.apply(host, agent, out);
+    }
+
+    /// Tells the daemon what changed about the agent's session and its instructions.
+    fn say_session(&mut self, agent: &AgentId) {
+        let Some(slot) = self.slots.get_mut(agent) else {
+            return;
+        };
+        let now = slot.telling.state();
+        let refused = slot.telling.take_refused();
+        if slot.said_session != now {
+            slot.said_session = now.clone();
+            self.emit(SupEvent::Session {
+                agent: agent.clone(),
+                session: now.0,
+                told: now.1,
+            });
+        }
+        if let Some(refused) = refused {
+            self.emit(SupEvent::Refused {
+                agent: agent.clone(),
+                refused,
+            });
+        }
     }
 
     fn apply(&mut self, host: u64, agent: &AgentId, out: Out) {
@@ -1044,6 +1095,7 @@ impl Actor {
                 });
             }
         }
+        self.say_session(agent);
         if out.kill {
             let shared = self.hosts.get(&host).is_some_and(|h| h.mux.is_some());
             if shared {
@@ -1204,11 +1256,14 @@ impl Actor {
         agents.sort();
         for agent in agents {
             let mut out = Out::default();
-            if let Some(lane) = h.lanes.get_mut(&agent) {
+            if let Some(lane) = h.lanes.get_mut(&agent)
+                && let Some(slot) = self.slots.get_mut(&agent)
+            {
+                out.telling = std::mem::take(&mut slot.telling);
+                out.telling.lost();
                 lane.closed(&mut out);
-                if let Some(slot) = self.slots.get_mut(&agent) {
-                    slot.waiting_since = lane.waiting_since();
-                }
+                slot.telling = std::mem::take(&mut out.telling);
+                slot.waiting_since = lane.waiting_since();
             }
             for event in out.events {
                 match event {
@@ -1235,6 +1290,10 @@ impl Actor {
     /// An agent's harness is gone: decide between parked, revived, stuck and forgotten.
     fn ended(&mut self, agent: &AgentId) {
         let knobs = self.knobs.clone();
+        if let Some(slot) = self.slots.get_mut(agent) {
+            slot.telling.lost();
+        }
+        self.say_session(agent);
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
@@ -1242,7 +1301,6 @@ impl Actor {
         slot.cut_background();
         let own_turn = std::mem::take(&mut slot.own_turn);
         slot.pid = None;
-        slot.briefed = false;
         slot.run = self.last_run.next();
         let session = slot.session.clone();
         match why {
@@ -1298,6 +1356,8 @@ impl Actor {
                 format!("the harness ended {} times in a row", slot.quick_ends)
             };
             slot.session = None;
+            slot.telling.dropped();
+            slot.said_session = slot.telling.state();
             events.push(SupEvent::SessionDropped {
                 agent: agent.clone(),
                 session: s,
