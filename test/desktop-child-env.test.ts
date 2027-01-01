@@ -7,13 +7,18 @@ import { childEnv, sessionEnv } from "../desktop/src/child-env.ts";
 type Node = { type: string; start: number; end: number } & Record<string, unknown>;
 
 const SPAWNERS = new Set(["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]);
-const ENV_BUILDERS = new Set(["childEnv", "daemonEnv", "CHILD_ENV", "browserEnv"]);
+const ENV_BUILDERS = new Set(["childEnv", "daemonEnv", "CHILD_ENV", "browserEnv", "unpackedStart"]);
 const PASSED_ON = ["desktop/src/open.ts"];
 const CHILD_PROCESS = new Set(["child_process", "node:child_process"]);
 
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && typeof (v as { type?: unknown }).type === "string";
 const idName = (v: unknown): string | null => (isNode(v) && v.type === "Identifier" && typeof v["name"] === "string" ? v["name"] : null);
 const bare = (name: string): string => name.replace(/\d+$/, "");
+
+const builds = (value: unknown): boolean => {
+  const callee = isNode(value) && value.type === "CallExpression" ? idName(value["callee"]) : null;
+  return callee !== null && ENV_BUILDERS.has(bare(callee));
+};
 
 function builtEnv(args: unknown): boolean {
   if (!Array.isArray(args)) return false;
@@ -25,9 +30,8 @@ function builtEnv(args: unknown): boolean {
       a["properties"].some((p) => {
         if (!isNode(p) || p.type !== "Property" || p["computed"] || idName(p["key"]) !== "env") return false;
         const value = p["value"];
-        if (!isNode(value) || value.type !== "CallExpression") return false;
-        const callee = idName(value["callee"]);
-        return callee !== null && ENV_BUILDERS.has(bare(callee));
+        const parts = isNode(value) && value.type === "ObjectExpression" && Array.isArray(value["properties"]) ? value["properties"] : null;
+        return parts?.length ? parts.every((part) => isNode(part) && part.type === "SpreadElement" && builds(part["argument"])) : builds(value);
       }),
   );
 }
@@ -85,7 +89,7 @@ function spawnsIn(code: string): { spawns: number; bad: string[] } {
   return { spawns, bad };
 }
 
-test("a child of the app gets only the names it keeps: never a loader, Bun or Node switch, the store key's fd number, or whatever else the app was started with", () => {
+test("a child of the app gets only the names it keeps: never a loader, Bun or Node switch, or whatever else the app was started with", () => {
   const from = {
     PATH: "/usr/bin:/bin",
     HOME: "/home/someone",
@@ -96,7 +100,6 @@ test("a child of the app gets only the names it keeps: never a loader, Bun or No
     SSH_AUTH_SOCK: "/tmp/ssh/agent",
     https_proxy: "http://proxy:3128",
     KIWI_HOME: "/tmp/kiwi-home",
-    KIWI_KEY_FD: "3",
     LD_LIBRARY_PATH: ".",
     LD_PRELOAD: "/tmp/evil.so",
     DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
@@ -120,8 +123,8 @@ test("a child of the app gets only the names it keeps: never a loader, Bun or No
     https_proxy: "http://proxy:3128",
     KIWI_HOME: "/tmp/kiwi-home",
   });
-  expect(from.KIWI_KEY_FD).toBe("3");
-  expect(childEnv({ CFFIXED_USER_HOME: "/tmp/home", KIWI_KEY_FD: "3" }, ["CFFIXED_USER_HOME", "KIWI_KEY_FD"])).toEqual({ CFFIXED_USER_HOME: "/tmp/home" });
+  expect(from.NODE_OPTIONS).toBe("--require=/tmp/evil.js");
+  expect(childEnv({ CFFIXED_USER_HOME: "/tmp/home", NODE_OPTIONS: "x" }, ["CFFIXED_USER_HOME", "NODE_OPTIONS"])).toEqual({ CFFIXED_USER_HOME: "/tmp/home" });
   expect(childEnv({ Path: "C:\\Windows", SystemRoot: "C:\\Windows", ComSpec: "cmd.exe", USERPROFILE: "C:\\Users\\a", lc_ctype: "C" })).toEqual({
     Path: "C:\\Windows",
     SystemRoot: "C:\\Windows",
@@ -131,7 +134,7 @@ test("a child of the app gets only the names it keeps: never a loader, Bun or No
   });
 });
 
-test("the person's browser keeps their session (an input method, a theme) but never the app's loader, Bun or Node switches or the key's fd number", () => {
+test("the person's browser keeps their session (an input method, a theme) but never the app's loader, Bun or Node switches", () => {
   expect(
     sessionEnv({
       PATH: "/usr/bin",
@@ -141,7 +144,6 @@ test("the person's browser keeps their session (an input method, a theme) but ne
       ld_preload: "/tmp/evil.so",
       BUN_OPTIONS: "--preload=x",
       NODE_OPTIONS: "--require=x",
-      KIWI_KEY_FD: "3",
     }),
   ).toEqual({
     PATH: "/usr/bin",
@@ -160,32 +162,29 @@ test("the check finds every way a bundle can spawn, and passes only a call whose
     'cp.spawnSync("process-env", [], { env: process.env });',
     'Bun.spawn(["startup-env"]);',
     'Bun.spawnSync({ cmd: ["ok"], env: childEnv2() });',
+    "spawn2('joined', [], { env: { ...childEnv(), ...unpackedStart() } });",
+    "spawn2('joined with its own', [], { env: { ...childEnv(), ...process.env } });",
     "const passed = execFile;",
     'const again = require("child_process");',
     "// desktop/src/open.ts",
     "function open(launch = spawn2) {}",
   ].join("\n");
   expect(spawnsIn(code)).toEqual({
-    spawns: 5,
+    spawns: 7,
     bad: [
       'spawned without an env from childEnv: desktop/src/a.ts: execFile("no-env", [], { timeout: 1 });',
       'spawned without an env from childEnv: desktop/src/a.ts: cp.spawnSync("process-env", [], { env: process.env });',
       'spawned without an env from childEnv: desktop/src/a.ts: Bun.spawn(["startup-env"]);',
+      "spawned without an env from childEnv: desktop/src/a.ts: spawn2('joined with its own', [], { env: { ...childEnv(), ...process.env } });",
       "a spawner passed on, its env unchecked: desktop/src/a.ts: const passed = execFile;",
       'child_process reached other than by import: desktop/src/a.ts: const again = require("child_process");',
     ],
   });
 });
 
-test("every spawn the Electrobun main and the keys code can reach passes an env built by childEnv: Bun.spawn's default is Bun's startup environment, which still holds KIWI_KEY_FD", async () => {
+test("every spawn the app's main process and the keys code can reach passes an env built by childEnv", async () => {
   const src = join(import.meta.dir, "../desktop/src");
-  const built = await Bun.build({
-    entrypoints: [join(src, "main-eb.ts"), join(src, "channels.ts")],
-    target: "bun",
-    external: ["electrobun", "electrobun/*"],
-    plugins: [{ name: "electrobun-internals", setup: (b) => void b.onResolve({ filter: /\/\.hutch\// }, (a) => ({ path: a.path, external: true })) }],
-    throw: false,
-  });
+  const built = await Bun.build({ entrypoints: [join(src, "main-el.ts"), join(src, "channels.ts")], target: "node", external: ["electron", "@napi-rs/keyring"], throw: false });
   expect(built.logs.map(String)).toEqual([]);
   const found = await Promise.all(built.outputs.map(async (o) => spawnsIn(await o.text())));
   expect(found.flatMap((f) => f.bad)).toEqual([]);

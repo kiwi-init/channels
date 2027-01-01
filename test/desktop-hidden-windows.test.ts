@@ -10,20 +10,16 @@ const SRC = join(import.meta.dir, "../desktop/src");
 const CHILD_PROCESS = new Set(["child_process", "node:child_process"]);
 
 const NO_WINDOWS_PROGRAM = [
-  'host-eb.ts: spawn("/bin/sh")',
-  'host-eb.ts: spawnSync("xdg-user-dir")',
   'host-el.ts: spawn("/bin/sh")',
   'legacy-keys.ts: execFile("dbus-send")',
   'menus-el.ts: execFile("dbus-send")',
   "open.ts: spawn passed on",
   'secret-service.ts: execFile("gdbus")',
   'secret-service.ts: execFile("gdbus")',
-  'secret-service.ts: spawn("gdbus")',
   "secret-tool.ts: execFile(file())",
   "signer.ts: execFile(cmd)",
   'updater.ts: spawn("/bin/sh")',
   "updater.ts: spawn(cmd)",
-  "wallpaper-path.ts: execFile(cmd)",
 ];
 
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && typeof (v as { type?: unknown }).type === "string";

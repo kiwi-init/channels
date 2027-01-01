@@ -37,6 +37,7 @@ pub fn gone_text(path: &[&str]) -> Option<&'static str> {
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
+        ["agent", "hold"] | ["channel", "icon"] => Some(Err(fail(ADMIN_GONE))),
         ["admin", "lead"] => lead(shared, c).await,
         ["admin", rest @ ..] => gone_text(rest).map(|text| Err(fail(text))),
         _ => None,
@@ -49,7 +50,7 @@ async fn lead(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         None => Some(view(shared, c).await),
         Some("standby") => Some(standby(shared, c).await),
         Some("hand") => Some(hand(shared, c).await),
-        _ => None,
+        Some(_) => Some(Err(fail(LEAD_USAGE))),
     }
 }
 

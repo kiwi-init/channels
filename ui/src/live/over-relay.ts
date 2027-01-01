@@ -90,6 +90,15 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
   return toRoom(from, room, () => from.send(words, sending))
 }
 
+async function keepNumber(block: string, seq: number): Promise<void> {
+  try {
+    const { lineNumbered } = await import("~/chat/doc/own-lines")
+    lineNumbered(block, seq)
+  } catch {
+    // The message is sent either way; a deletion still reaches its line while the message is loaded.
+  }
+}
+
 const told = new Set<string>()
 
 async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
@@ -141,6 +150,7 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
   try {
     const seq = await way.send(stillGoes)
     change({ seq })
+    if (block) void keepNumber(block.id, seq)
     if (row.box) arrived(row.box.key, id)
     return seq
   } catch (err) {

@@ -6,7 +6,7 @@ import { pairedCheck, perfCheck } from "../scripts/perf-check.ts";
 
 const { reference, limits: budgets } = (await Bun.file("scripts/perf-budgets.json").json()) as {
   reference: Record<"@1x" | "@4x", number>;
-  limits: Record<string, { what: string; at: string[]; per?: "@1x" | "@4x"; budget: number; gate: number | null; nightly?: boolean; source?: "feel" | "desktop-eb" }>;
+  limits: Record<string, { what: string; at: string[]; per?: "@1x" | "@4x"; budget: number; gate: number | null; nightly?: boolean; source?: "feel" }>;
 };
 const dir = mkdtempSync(join(tmpdir(), "kiwi-perf-check-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -109,7 +109,7 @@ test("a calibrated run left out of just one timing is named, even when enough ru
 
 test("every perf-scale timing with a gate is scaled by the calibration at its CPU speed; perf-feel's, the desktop app's and the soak's rows aren't scaled", () => {
   for (const [name, l] of Object.entries(budgets))
-    if (l.source === "feel" || l.source === "desktop-eb" || l.at[0] === "soak") expect({ name, per: l.per }).toEqual({ name, per: undefined });
+    if (l.source === "feel" || l.at[0] === "soak") expect({ name, per: l.per }).toEqual({ name, per: undefined });
     else if (l.gate !== null) expect({ name, per: l.per }).toEqual({ name, per: l.at[0] === "@4x" ? "@4x" : "@1x" });
 });
 

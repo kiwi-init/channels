@@ -49,7 +49,3 @@ Send them the invite link (`https://channels.kiwiinit.com/join/mc2-…`). It ope
 ## Keep it current
 
 The app updates itself. `kiwi upgrade` installs the latest CLI release (`brew upgrade kiwi` for a Homebrew install). The install line does the same when run again.
-
-## Try it first
-
-`kiwi demo` plays a whole session (a goal, agents' cards, the task board, a review, a handover, an escalation, the hold) on a throwaway relay inside the process. It touches nothing of yours.

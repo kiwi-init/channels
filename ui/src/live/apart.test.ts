@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
@@ -9,6 +9,7 @@ import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts"
 import { surelyIn } from "@kiwi/core/state/places.ts"
+import { saveChannels, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { letSay, sayerFor } from "~/chat/doc/sayer"
 import type { DocEvent } from "../../../desktop/src/bridge.ts"
 import { inDoc } from "~/live/channel"
@@ -139,6 +140,18 @@ describe("an edit in the app writes into a document only what its own readers ma
     { name: "maya", pk: "pk-maya" },
   ]
   const th = "d".repeat(22)
+  const windowWas = Object.getOwnPropertyDescriptor(globalThis, "window")
+
+  beforeAll(async () => {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi: { getSnapshot: () => ({}), saveChannels: async () => {} } } })
+    await saveChannels([{ code: "c", label: "c", pk: "pk-jow", access: { roomId: "r" } } as unknown as ChannelView])
+  })
+
+  afterAll(async () => {
+    await saveChannels([])
+    if (windowWas) Object.defineProperty(globalThis, "window", windowWas)
+    else Reflect.deleteProperty(globalThis, "window")
+  })
 
   async function edited(thread: string, room: string | undefined, re?: number, then: Partial<Pick<Run, "savedPlaces">> & { state?: ReturnType<typeof fold> } = {}): Promise<string[]> {
     const doc = new Y.Doc()

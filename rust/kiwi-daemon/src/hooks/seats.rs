@@ -1600,6 +1600,13 @@ pub fn bind_directory(ctx: &Ctx, dir: &str, b: Binding, opened: Option<i64>) -> 
                 next.insert(k.into(), v.clone());
             }
         }
+        if let Some(r) = replaced
+            && s(r, "upKey").is_some()
+            && s(r, "upKey") == s(&b, "upKey")
+            && let Some(up) = r.get(crate::cmds::up::UP_BY)
+        {
+            next.insert(crate::cmds::up::UP_BY.into(), up.clone());
+        }
         if let Some(bin) = &pin {
             next.insert("bin".into(), json!(bin));
         }
@@ -1993,5 +2000,20 @@ mod tests {
         assert!(address_ok("main:0.1"));
         assert!(!address_ok("main:x.1"));
         assert_eq!(model_key(" Opus[1m] "), "opus");
+    }
+
+    #[test]
+    fn a_join_in_the_same_start_keeps_the_mark_of_the_kiwi_up_that_watches_it() {
+        let seat = json!({ "alias": "main", "as": "wren", "harness": "claude", "session": "old", "upKey": "k", "upBy": { "key": "k" } });
+        for (key, kept) in [(Some("k"), true), (Some("other"), false), (None, false)] {
+            let t = T::new(json!({ "bindings": { "$W": [seat] } }));
+            let mut b = Binding::new();
+            b.insert("alias".into(), json!("main"));
+            b.insert("as".into(), json!("wren"));
+            b.extend(key.map(|k| ("upKey".to_string(), json!(k))));
+            assert!(t.run(0, vec![], |x| bind_directory(x, &t.w(), b.clone(), None)));
+            let now = seats_at(&t.cfg(), &t.w()).remove(0);
+            assert_eq!(now.contains_key("upBy"), kept, "{now:?}");
+        }
     }
 }

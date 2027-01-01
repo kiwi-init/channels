@@ -5,10 +5,10 @@ import { join } from "node:path";
 
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
-import { bunSearchWorker } from "../desktop/src/search-host.ts";
 import { acceptSeat, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { foldRoster } from "@kiwi/channel/fold-roster.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { bunSearchWorker } from "./bun-workers.ts";
 import { memoryBudget } from "./check.ts";
 
 setDefaultTimeout(60_000);
@@ -43,7 +43,7 @@ function keyring(): Keyring {
     person: () => null,
     mine: () => null,
     budget: memoryBudget(),
-    search: () => ({ file: (name) => join(searchDir, name), spawn: () => bunSearchWorker(join(import.meta.dir, "../desktop/src/search-worker.ts")) }),
+    search: () => ({ file: (name) => join(searchDir, name), spawn: () => bunSearchWorker() }),
   };
   return new Keyring(host);
 }

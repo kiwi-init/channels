@@ -28,7 +28,6 @@ const KIWI_ENV = {
   LD_LIBRARY_PATH: ".",
   BUN_OPTIONS: "--preload=/tmp/evil.ts",
   NODE_OPTIONS: "--require=/tmp/evil.js",
-  KIWI_KEY_FD: "3",
 };
 
 type Acts = "missing" | "running" | { exit: number; stderr?: string };
@@ -78,7 +77,7 @@ describe("links leave the app for the person's own browser", () => {
     expect(fallback).toEqual([]);
   });
 
-  test("on Linux without xdg-open, gio opens it, each with the link as one argument and no shell, never through Electrobun's opener (Livewire #236, T990)", async () => {
+  test("on Linux without xdg-open, gio opens it, each with the link as one argument and no shell, never through the shell's opener (Livewire #236, T990)", async () => {
     const { launch, calls } = fakeLaunch(false, ["xdg-open"]);
     const fallback: string[] = [];
     const link = web("https://example.com/b/$(touch%20x)'`");
@@ -90,7 +89,7 @@ describe("links leave the app for the person's own browser", () => {
     expect(fallback).toEqual([]);
   });
 
-  test("on Linux with neither xdg-open nor gio, the link fails to open rather than reach Electrobun's opener", async () => {
+  test("on Linux with neither xdg-open nor gio, the link fails to open rather than reach the shell's opener", async () => {
     const { launch } = fakeLaunch(true);
     const fallback: string[] = [];
     await expect(openInBrowser(web("https://example.com/c"), async (u) => void fallback.push(u), "linux", KIWI_ENV, launch)).rejects.toThrow("neither xdg-open nor gio");

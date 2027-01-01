@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { app, clipboard, dialog, nativeTheme, shell, systemPreferences, type BrowserWindow } from "electron";
+import { app, clipboard, dialog, nativeTheme, shell, type BrowserWindow } from "electron";
 
 import type { Push, Pushes } from "./calls.ts";
 import { childEnv } from "./child-env.ts";
@@ -40,16 +40,6 @@ export const attachKeys = (tell: (m: HostToKeys) => void): void => void (keysTel
 export const attachTrayUnread = (show: (count: number) => void): void => void (trayUnread = show);
 
 export const setDropped = (paths: string[]): void => void (dropped = paths);
-
-const accent = (): string | null => {
-  try {
-    const rgba = systemPreferences.getAccentColor();
-    return /^[0-9a-f]{6}/i.test(rgba) ? `#${rgba.slice(0, 6).toLowerCase()}` : null;
-  } catch {
-    // Linux has no system accent colour for Electron to read.
-    return null;
-  }
-};
 
 export function elHost(identifier: string, dataDir: string): Host {
   return {
@@ -92,8 +82,6 @@ export function elHost(identifier: string, dataDir: string): Host {
       nativeTheme.themeSource = appearance;
       shownWindow()?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors));
     },
-    wallpaper: async () => null,
-    wallpaperImage: async () => null,
     windowControl: (action) => {
       const win = shownWindow()?.win;
       if (!win) return;
@@ -103,7 +91,6 @@ export function elHost(identifier: string, dataDir: string): Host {
       else win.maximize();
     },
     windowMaximized: () => shownWindow()?.win.isMaximized() ?? false,
-    accentColor: accent,
     showWindow: () => {
       const win = shownWindow()?.win;
       if (!win) return;

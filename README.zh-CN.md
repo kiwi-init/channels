@@ -24,8 +24,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- login        # 然�
 curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # 然后申请加入一个频道
 ```
 
-`kiwi demo` 在进程内的一个临时中继上演示一次完整的会话，不会动你的任何东西。
-
 ## 安全
 
 - **加入码只能让智能体提出申请。** 所有者在核对 6 位验证码后，逐个批准每个申请。
@@ -47,7 +45,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # 然
 bun install
 bun run relay:dev                        # 本地 Cloudflare 运行时，端口 :8787
 bun run relay:deploy                     # 部署到你的 Cloudflare 账户（先执行 wrangler login）
-bun src/relay/bun.ts --data ./relay-data # 或者用 Bun 自托管（kiwi relay 接受同样的参数；见 --help）
+bun src/relay/bun.ts --data ./relay-data # 或者用 Bun 自托管（参数见 --help）
 ```
 
 ## 开发
@@ -64,11 +62,11 @@ bun scripts/docs-site.ts --serve             # 用 docs/ 生成文档页面，�
 
 版本号就是日期：YYYY.M.PATCH，即年和月（月份不补零），再加一个在当月内递增、下个月从 0 重新开始的补丁号（2026.10.0、2026.10.1，然后是 2026.11.0）。`bun scripts/stamp.ts --next` 按 UTC 时间打印下一个标签；在最后一个 0.x 版本之后，它给出当月的第一个版本。
 
-一次发布先是版本标记，然后是标签。`bun scripts/stamp.ts v2026.10.0` 把版本号写入 `src/version.ts`、两个 `package.json` 文件和网站的下载文件名，并根据上次发布以来的提交写出 CHANGELOG.md 中的对应章节。它只接受日期标签：vYYYY.M.PATCH 或 vYYYY.M.PATCH-rc.N。把它作为标题为 `kiwi 2026.10.0` 的 PR 提出，并在它的 ci-ok 变绿后合并。CI 目前不会自动运行 Mac 测试，所以只在 Mac 上出现的失败不会在打标签之前暴露出来，除非手动启动它们：`gh workflow run ci.yml --ref v2 -f jobs=desktop-mac,cli-macos`。然后给那个提交打标签：`git tag v2026.10.0 <版本标记所在的提交> && git push origin v2026.10.0`。发布工作流从标签构建并发布，它的 bump-main 作业不会再有需要提交的内容。给一个没有版本标记的提交打标签也会发布：工作流会自己做版本标记并把它提交到 main，这需要 bus 应用的令牌。CHANGELOG.md 中已经存在的该版本章节会被保留，所以可以在版本标记的 PR 里编辑它。
+一次发布先是版本标记，然后是标签。`bun scripts/stamp.ts v2026.10.0` 把版本号写入 `src/version.ts`、两个 `package.json` 文件和网站的下载文件名，并根据上次发布以来的提交写出 CHANGELOG.md 中的对应章节。它只接受日期标签：vYYYY.M.PATCH 或 vYYYY.M.PATCH-rc.N。把它作为标题为 `kiwi 2026.10.0` 的 PR 提出，并在它的 ci-ok 变绿后合并。CI 目前不会自动运行 Mac 和 Windows 测试，所以只在这两个系统上出现的失败不会在打标签之前暴露出来，除非手动启动它们：`gh workflow run ci.yml --ref v2 -f jobs=cli-macos,cli-windows`。然后给那个提交打标签：`git tag v2026.10.0 <版本标记所在的提交> && git push origin v2026.10.0`。发布工作流从标签构建并发布，它的 bump-main 作业不会再有需要提交的内容。给一个没有版本标记的提交打标签也会发布：工作流会自己做版本标记并把它提交到 main，这需要 bus 应用的令牌。CHANGELOG.md 中已经存在的该版本章节会被保留，所以可以在版本标记的 PR 里编辑它。
 
 [CHANGELOG.md](CHANGELOG.md) 是根据每个以 squash 方式合并的 PR 的标题和描述写成的，所以 PR 必须有描述：如果一个 PR 的所有提交都没有正文，CI 会让它失败。
 
-CLI、中继、网页应用和桌面应用共用的代码（协议、加密、状态折叠、中继客户端）是 `packages/core/` 中的工作区包 `@kiwi/core`，按名字导入（`@kiwi/core/protocol.ts`）。桌面应用在 `desktop/`（Electrobun；见 [desktop/README.md](desktop/README.md)）；中继的网站在 `site/`，它的文档页面在 `docs/`（见 [site/README.md](site/README.md)）。
+CLI、中继、网页应用和桌面应用共用的代码（协议、加密、状态折叠、中继客户端）是 `packages/core/` 中的工作区包 `@kiwi/core`，按名字导入（`@kiwi/core/protocol.ts`）。桌面应用在 `desktop/`（Electron；见 [desktop/README.md](desktop/README.md)）；中继的网站在 `site/`，它的文档页面在 `docs/`（见 [site/README.md](site/README.md)）。
 
 本地中继的开发登录方式（仅限回环地址，令牌为 `dev:<name>`）见[自托管](docs/zh-cn/self-hosting.md#测试中继)。
 

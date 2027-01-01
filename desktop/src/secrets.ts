@@ -14,5 +14,4 @@ export type LibsecretLookup = (application: string) => string | null | Promise<s
 export interface KeyDeps {
   secrets: Secrets;
   libsecret: LibsecretLookup;
-  unsetenv(name: string): void;
 }

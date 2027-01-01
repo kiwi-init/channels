@@ -34,7 +34,7 @@ tokio-rustls = { version = "0.26", default-features = false }
 webpki-roots = "0.26"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "0.38", default-features = false, features = ["std", "process", "system", "fs"] }
+rustix = { version = "0.38", default-features = false, features = ["std", "process", "system", "fs", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }

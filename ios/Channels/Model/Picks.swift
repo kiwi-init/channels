@@ -26,6 +26,14 @@ extension AppModel {
         picks.append(opened)
     }
 
+    func closedPicker() {
+        guard let opened = picks.first(where: { $0.state == .open }) else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            picks.removeAll { $0 == opened }
+        }
+    }
+
     func chosen(_ pictures: [PhotoSource]) {
         guard let opened = picks.first(where: { $0.state == .open }) else { return }
         picks.removeAll { $0 == opened }

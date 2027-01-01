@@ -60,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -973,7 +974,13 @@ private fun Picture(model: AppModel, code: String, seq: Int, index: Int) {
         }
     }
     val big = image
-    if (shown && big != null) Viewer(big) { shown = false }
+    if (shown && big != null) {
+        DisposableEffect(Unit) {
+            model.viewing = true
+            onDispose { model.viewing = false }
+        }
+        Viewer(big) { shown = false }
+    }
 }
 
 @Composable

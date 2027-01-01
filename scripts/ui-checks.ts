@@ -124,7 +124,6 @@ export const ELSEWHERE: Readonly<Record<string, string>> = {
   "ui-audit.ts": "a tool: what the blueprint overlay finds in the built UI, for a person to read",
   "ui-bundle.ts": "build / bundles, app",
   "ui-checks.ts": "runs these lists",
-  "ui-dev-channel.ts": "a tool: a channel with agents to work on the UI with",
   "ui-english.ts": "repo / static",
   "ui-flicker.ts": "a tool: lists every flicker of the main flows, for a person to read",
   "ui-harness.ts": "builds what the checks open",

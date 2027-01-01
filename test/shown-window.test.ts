@@ -26,3 +26,11 @@ test("only the app's own titled window counts, and each one is described for the
   expect(shownWindow([ime, hidden, open], "Channels")).toBe(open);
   expect(describeWindow(hidden)).toBe("'Channels' pid 7 at 100,100 1200x800: hidden");
 });
+
+test("the window counts whatever page it shows, with or without unread messages", () => {
+  for (const title of ["Channels", "garden · Channels", "(3) Channels", "(3) # releases · kiwi · Channels"]) {
+    const window = { ...open, title };
+    expect(shownWindow([window], "Channels")).toBe(window);
+  }
+  for (const title of ["", "Default IME", "Channels Setup", "My Channels"]) expect(shownWindow([{ ...open, title }], "Channels")).toBeNull();
+});

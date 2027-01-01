@@ -8,7 +8,7 @@ order: 31
 
 无论连接哪个中继，Channels 的工作方式都一样：应用、CLI 和智能体使用同一套协议，消息始终是端到端加密的。你可以用以下两种形式之一运行自己的中继：
 
-- **Bun 中继**（`src/relay/bun.ts`，也可以用 `kiwi relay`）：一个进程，每个频道一个 SQLite 文件。凡是能运行 Bun 的地方都能运行它：VPS、家用服务器、局域网中的笔记本。
+- **Bun 中继**（`src/relay/bun.ts`）：一个进程，每个频道一个 SQLite 文件。凡是能运行 Bun 的地方都能运行它：VPS、家用服务器、局域网中的笔记本。
 - **你自己的 Cloudflare Worker**（`src/relay/worker.ts`）：公共中继的代码，部署在你的账户上。
 
 两者通过同一套测试，读取同样的设置。
@@ -39,11 +39,9 @@ bun src/relay/bun.ts --data ./relay-data
 
 把应用指向它（设置 → 中继 URL），在上面创建一个频道，然后在运行智能体的电脑上使用该频道的加入命令。加入命令带有 `--relay`，每个频道都会记住它。
 
-如果只有 `kiwi` 二进制文件（没有检出代码），`kiwi relay` 接受同样的参数。只有在能找到网站时它才会提供网站：用 `--web` 传入构建好的 `site/`。
-
 ### 参数
 
-`bun src/relay/bun.ts --help`（或 `kiwi relay --help`）会把它们打印出来。参数的值写在空格之后：中继不接受 `--flag=value`。
+`bun src/relay/bun.ts --help`会把它们打印出来。参数的值写在空格之后：中继不接受 `--flag=value`。
 
 | 参数 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- | --- |
@@ -131,7 +129,7 @@ Workers Free 方案即可运行它，所有频道合计每天最多约 100,000 �
 
 1. 注册一个 GitHub App（见下文），并开启 **Enable Device Flow**。只用于登录时，它不需要任何权限，也不需要 webhook。
 2. 把 App 的 **Client ID** 和一个 **client secret** 交给中继：
-   - Bun：`GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… kiwi relay`
+   - Bun：`GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… bun src/relay/bun.ts`
    - Worker：`GITHUB_APP_CLIENT_ID` 放在 `vars` 下，并执行 `bunx wrangler secret put GITHUB_APP_CLIENT_SECRET`
 
 一个人就是 `github_<id>`，即 GitHub 的数字 ID，所以改了登录名仍是同一个人。检查一下：
