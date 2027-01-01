@@ -11,7 +11,7 @@ export type Serves<K extends Call> = Pick<Handlers, K>;
 
 export interface Pushes {
   store: StoreSnapshot;
-  update: UpdateView;
+  update: UpdateView | null;
   githubCode: { code: string; url: string };
   deepLink: string;
   textStep: TextStep;

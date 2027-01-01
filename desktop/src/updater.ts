@@ -64,7 +64,7 @@ function retrySoon(why: string): void {
   }, RETRY_MS);
 }
 let current: UpdateState | null = null;
-let notify: (s: UpdateState) => void = () => {};
+let notify: (s: UpdateState | null) => void = () => {};
 let running: Promise<UpdateCheck> | null = null;
 
 /** The Channels.app this runs from (…/Channels.app/Contents/MacOS/Channels). */
@@ -257,11 +257,17 @@ async function published(tag: string): Promise<boolean> {
   return !!res && res.status >= 300 && res.status < 400;
 }
 
+const isCandidate = (at: { version: string } | null): boolean => !!at?.version.includes("-");
+
 function dropCandidate(): void {
-  if (!staged?.version.includes("-") || fetching) return;
-  if (staged.dir) fs.rmSync(staged.dir, { recursive: true, force: true });
-  staged = null;
+  if (fetching) return;
+  if (isCandidate(staged)) {
+    if (staged?.dir) fs.rmSync(staged.dir, { recursive: true, force: true });
+    staged = null;
+  }
+  if (!isCandidate(current)) return;
   current = null;
+  notify(null);
 }
 
 async function check(): Promise<UpdateCheck> {
@@ -504,7 +510,7 @@ export function movedApp(): MovedView | null {
 export const dismissMovedApp = (): void => fs.rmSync(movedMarker(), { force: true });
 
 /** Start checking (packaged apps only): `onChange` hears each step, for the window and the tray. */
-export function startUpdates(onChange: (s: UpdateState) => void): void {
+export function startUpdates(onChange: (s: UpdateState | null) => void): void {
   notify = onChange;
   if (!host().app.packaged()) return;
   console.log(`Channels: update checks are on, every ${EVERY_MS / 3_600_000} h`);
