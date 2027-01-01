@@ -88,7 +88,7 @@ impl Work {
 
     fn with_an_agent_gone_from_its_tmux_pane() -> Work {
         Work::after(|work| {
-            work.in_tmux(&["new-session", "-d", "-s", "old", "-n", "old", "/bin/sh"]);
+            work.in_tmux(&["new-session", "-d", "-s", "old", "-n", "old"]);
             work.type_in_the_pane("claude --resume s1 -- hello");
             None
         })
