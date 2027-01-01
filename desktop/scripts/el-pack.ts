@@ -83,9 +83,8 @@ function copyPackage(name: string, near: string = path.join(desktop, "package.js
   return path.join(from, "package.json");
 }
 
-const KEYRING_NATIVE: Record<Target, Record<Arch, string>> = {
+const KEYRING_NATIVE: Record<Exclude<Target, "linux">, Record<Arch, string>> = {
   mac: { arm64: "@napi-rs/keyring-darwin-arm64", x64: "@napi-rs/keyring-darwin-x64" },
-  linux: { arm64: "@napi-rs/keyring-linux-arm64-gnu", x64: "@napi-rs/keyring-linux-x64-gnu" },
   win: { arm64: "@napi-rs/keyring-win32-arm64-msvc", x64: "@napi-rs/keyring-win32-x64-msvc" },
 };
 
@@ -95,17 +94,17 @@ async function stageApp(): Promise<void> {
   const ui = path.join(root, "ui", "dist");
   if (!fs.existsSync(path.join(ui, "index.html"))) throw new Error(`el-pack: ${ui} isn't built; run bun run ui:build in the repo root`);
   fs.cpSync(ui, path.join(appDir, "ui"), { recursive: true, filter: (src) => path.basename(src) !== "_headers" });
-  const keyring = copyPackage("@napi-rs/keyring");
-  try {
-    copyPackage(KEYRING_NATIVE[target][arch], keyring);
-  } catch {
-    throw new Error(`el-pack: ${KEYRING_NATIVE[target][arch]} isn't installed; pack on a ${target} ${arch} machine`);
+  if (target !== "linux") {
+    const keyring = copyPackage("@napi-rs/keyring");
+    try {
+      copyPackage(KEYRING_NATIVE[target][arch], keyring);
+    } catch {
+      throw new Error(`el-pack: ${KEYRING_NATIVE[target][arch]} isn't installed; pack on a ${target} ${arch} machine`);
+    }
   }
+  const dependencies = target === "linux" ? {} : { "@napi-rs/keyring": pkg.dependencies["@napi-rs/keyring"] };
   const manifest = JSON.parse(fs.readFileSync(path.join(appDir, "package.json"), "utf8")) as Record<string, unknown>;
-  fs.writeFileSync(
-    path.join(appDir, "package.json"),
-    `${JSON.stringify({ ...manifest, description: "Channels", author: pkg.author, homepage: pkg.homepage, dependencies: { "@napi-rs/keyring": pkg.dependencies["@napi-rs/keyring"] } }, null, 2)}\n`,
-  );
+  fs.writeFileSync(path.join(appDir, "package.json"), `${JSON.stringify({ ...manifest, description: "Channels", author: pkg.author, homepage: pkg.homepage, dependencies }, null, 2)}\n`);
 }
 
 const RUST_TARGET: Record<Target, Record<Arch, string>> = {
