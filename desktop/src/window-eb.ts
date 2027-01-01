@@ -24,6 +24,7 @@ import { ownAppImage, startsAgain } from "./update-asset.ts";
 import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
 import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
+import { showIcon } from "./window-icon-eb.ts";
 import { minWindowWidth } from "./window-size.ts";
 
 const SHOW_WITHIN_MS = 8_000;
@@ -111,6 +112,7 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
     rpc: bridge,
     ...(uiFromChannel ? { viewsRoot: uiViewsRoot() } : {}),
   });
+  if (process.platform === "win32" && win.ptr) await showIcon(win.ptr, path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico"), ebHost.app.identifier()).catch(logMainError);
   mark("webview");
   const webview = win.webview;
   view = webview;
