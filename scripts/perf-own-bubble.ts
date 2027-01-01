@@ -73,7 +73,7 @@ async function measure(width: number, height: number): Promise<void> {
     };
     requestAnimationFrame(tick);
   });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1&theme=dark`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&theme=dark`);
   const area = page.getByRole("textbox", { name: "Message" });
   await area.waitFor();
   for (let i = 0; i < count; i++) {

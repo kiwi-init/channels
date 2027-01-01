@@ -8,7 +8,7 @@ const flag = (name: string): string | undefined => {
 };
 
 if (process.argv.includes("--help")) {
-  console.log(`Breaks one part of the v2 look at a time on the demo (no relay), while it is in use, by serving the built code with a throw
+  console.log(`Breaks one part of the app at a time on the demo (no relay), while it is in use, by serving the built code with a throw
 behind one of its class names. Checks that typed text and the focus stay, that Try again and leaving work, that a held
 change keeps its Undo, and that a broken palette stays above the sheets.
 
@@ -109,7 +109,7 @@ async function withFault(className: string, run: (page: Page, broken: (on: boole
   const page = await browser.newPage({ viewport: { width: 1400, height: 760 }, colorScheme: "dark" });
   page.setDefaultTimeout(5000);
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
     await page.locator(".v2").waitFor({ timeout: 15000 });
     await page.locator(".composer textarea").first().fill(draft);
     await run(page, (on) =>

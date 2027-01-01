@@ -54,7 +54,7 @@ const settle = (page: Page) => page.evaluate(() => new Promise((done) => request
 async function visit(shot: string, checks: (page: Page) => Promise<void>) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`${shot}: page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   await page.locator("svg.icon").first().waitFor();
   await settle(page);
   await checks(page);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import AXE from "axe-core/axe.min.js" with { type: "text" };
 import { chromium, type Page } from "playwright-core";
+import { onlyKnown } from "./known-options.ts";
 
 const SHOTS = [
   "channel",
@@ -49,12 +50,14 @@ if (process.argv.includes("--help")) {
 opened in Chromium and checked, and every broken rule is listed with the shots and elements that break it. Exits 1 when any
 shot breaks one, or when a shot's dialog never opens or its opening animations never end.
 
-  bun scripts/ui-axe.ts [--dist ui/dist] [--only channel,palette] [--rules aria-allowed-role,label] [--skip region] [--v2] [--theme dark|light] [--json out.json]
+  bun scripts/ui-axe.ts [--dist ui/dist] [--only channel,palette] [--rules aria-allowed-role,label] [--skip region] [--theme dark|light] [--json out.json]
 
-Without --dist it builds ui/ into a temporary folder first. --v2 checks the v2 look (?v2=1). --rules keeps only those rule
+Without --dist it builds ui/ into a temporary folder first. --rules keeps only those rule
 ids; --skip checks every rule but those (CI skips the ones still open, so a new break fails the build). SMOKE_CHROMIUM=<path> runs on that Chromium instead of Playwright's own. Shots: ${SHOTS.join(", ")}.`);
   process.exit(0);
 }
+
+onlyKnown(process.argv.slice(2), ["--help", "--dist", "--only", "--rules", "--skip", "--theme", "--json"]);
 
 const ROOT = resolve(import.meta.dir, "..");
 const flag = (name: string): string | undefined => {
@@ -70,7 +73,6 @@ const shots = list("--only") ?? SHOTS;
 const rules = list("--rules");
 const skip = list("--skip") ?? [];
 const theme = flag("--theme") ?? "dark";
-const look = process.argv.includes("--v2") ? "&v2=1" : "";
 
 const scratch = mkdtempSync(join(tmpdir(), "kiwi-ui-axe-"));
 let dist = flag("--dist") ? resolve(flag("--dist") ?? "") : "";
@@ -124,7 +126,7 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
 try {
   for (const shot of shots) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=${theme}${look}`, { waitUntil: "networkidle" });
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=${theme}`, { waitUntil: "networkidle" });
     const why = await notReady(page, shot);
     if (why) {
       unchecked.push(`${shot}: ${why}`);

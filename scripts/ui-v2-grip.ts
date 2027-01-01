@@ -85,7 +85,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(5000);
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
   await grip(page).waitFor({ timeout: 5000 });
 

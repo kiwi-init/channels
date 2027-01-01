@@ -38,7 +38,7 @@ const expect = (ok: boolean, what: string) => {
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 const open = async (page: Page, shot: string) => {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
 };
 const closed = (l: Locator) =>

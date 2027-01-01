@@ -34,7 +34,7 @@ try {
     { shot: "dm-current-agent", label: "atlas", human: false, left: false },
   ];
   for (const c of cases) {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${c.shot}&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${c.shot}`);
     const intro = page.locator(".feed-start-title", { hasText: c.label });
     await intro.waitFor();
     const more = page.getByRole("button", { name: /^Earlier conversations/ });

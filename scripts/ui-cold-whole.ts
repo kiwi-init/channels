@@ -106,7 +106,7 @@ async function cold({ shot, list: within }: Scene, throttle: number, slow: boole
     },
     { watchMs: WATCH_MS, within },
   );
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   await page.locator(within).first().waitFor({ state: "attached" });
   await page.waitForFunction(() => (window as unknown as { __whole: Watched }).__whole.done, null, { timeout: 30_000 });
   const watched = await page.evaluate(() => (window as unknown as { __whole: Watched }).__whole);

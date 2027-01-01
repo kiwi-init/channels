@@ -12,7 +12,7 @@ if (process.argv.includes("--help")) {
   console.log(`Checks that the find-in-channel key (Ctrl+F, ⌘F on a Mac) stays out of v2's modal sheets: with Channel settings,
 Settings, New channel or the palette open it neither opens the channel's search behind them nor takes focus out of them, and
 with none open it still opens the search. Then that a message found by search is jumped to once: not again after a click on another
-agent, nor after a visit to another channel. Runs the demo (?demo&v2=1) in Chromium, no relay.
+agent, nor after a visit to another channel. Runs the demo (?demo) in Chromium, no relay.
 
   bun scripts/ui-v2-find-key.ts [--dist ui/dist]
 
@@ -46,7 +46,7 @@ try {
   const find = () => page.keyboard.press("ControlOrMeta+f");
   const searching = () => page.getByRole("combobox", { name: SEARCH }).isVisible();
   const home = async () => {
-    await page.goto(`http://127.0.0.1:${server.port}/?demo&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?demo`);
     await page.locator(".v2-side").waitFor({ timeout: 15000 });
   };
   const sheets: [string, () => Promise<unknown>][] = [

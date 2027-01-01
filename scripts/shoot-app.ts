@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 
+import { onlyKnown } from "./known-options.ts";
 import { reactionsOn, settleRequests, stopFetchOnLeave } from "./settle-requests.ts";
 import { missingStyles, sheetsIn } from "./missing-styles.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const args = process.argv.slice(2);
+onlyKnown(args, ["--url", "--dist", "--theme", "--browser", "--size", "--only", "--text-scale", "--forced-colors", "--shard"]);
 const flag = (name: string): string | undefined => {
   const i = args.indexOf(name);
   return i < 0 ? undefined : args.splice(i, 2)[1];
@@ -40,8 +42,7 @@ const engine = flag("--browser") ?? "chromium";
 const size = (flag("--size") ?? "1440x900").split("x").map(Number);
 const only = flag("--only")?.split(",").filter(Boolean);
 const textScale = flag("--text-scale");
-const v2 = args.includes("--v2") ? (args.splice(args.indexOf("--v2"), 1), true) : false;
-const sheets = dist && v2 ? sheetsIn(dist) : [];
+const sheets = dist ? sheetsIn(dist) : [];
 const forced = args.includes("--forced-colors") ? (args.splice(args.indexOf("--forced-colors"), 1), true) : false;
 const [shard = 1, shards = 1] = (flag("--shard") ?? "1/1").split("/").map(Number);
 if (!(shards >= 1 && shard >= 1 && shard <= shards)) throw new Error("--shard is i/n, with 1 <= i <= n");
@@ -137,7 +138,7 @@ try {
     page.on("framenavigated", (f) => f === page.mainFrame() && trace(`page: navigated to ${f.url().replace(base, "/")}`));
     const reactions = settleRequests(page, isReaction);
     const leave = await stopFetchOnLeave(page);
-    await page.goto(`${base}?shot=${name}&theme=${theme}&frozen${v2 ? "&v2=1" : ""}`);
+    await page.goto(`${base}?shot=${name}&theme=${theme}&frozen`);
     await page.waitForLoadState("networkidle");
     if (textScale) await page.evaluate((scale) => document.documentElement.style.setProperty("--text-scale", scale), textScale);
     await page.evaluate(() => document.fonts.ready);

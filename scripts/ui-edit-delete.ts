@@ -52,7 +52,7 @@ const grown = (where: Locator, text: string) =>
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   const mine = page.locator('article.msg[data-seq="120"]');
   const theirs = page.locator('article.msg[data-seq="113"]');
   const editor = page.getByRole("textbox", { name: "Edit message" });
@@ -146,7 +146,7 @@ try {
   await mine.locator(".msg-deleted").waitFor({ timeout: 15_000 });
   expect((await mine.locator(".msg-deleted").count()) === 1 && !(await mine.innerText()).includes("v1.0.1"), "a deleted message reads as deleted, in place");
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-working&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-working`);
   const panel = page.locator(".v2-rail .panel");
   const inPanel = panel.locator(".composer textarea");
   await inPanel.waitFor();
