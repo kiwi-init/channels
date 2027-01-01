@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const POLL: Duration = Duration::from_millis(100);
 const LATE_POLL: Duration = Duration::from_secs(1);
@@ -78,6 +78,23 @@ enum Restored {
         why: String,
         place: Option<String>,
     },
+}
+
+enum NotSeated {
+    Failed(String),
+    ByHand(u32),
+}
+
+impl From<String> for NotSeated {
+    fn from(why: String) -> Self {
+        NotSeated::Failed(why)
+    }
+}
+
+impl From<&str> for NotSeated {
+    fn from(why: &str) -> Self {
+        NotSeated::Failed(why.into())
+    }
 }
 
 fn failed(why: impl Into<String>) -> Restored {
@@ -365,6 +382,7 @@ impl Run<'_> {
         let argv: Vec<String> = by_hand.iter().chain(&tail[1..]).cloned().collect();
         let begun = Begun {
             run: self,
+            since: SystemTime::now(),
             from: resume
                 .as_deref()
                 .map_or(0, |id| transcript_size(&config_dir, id)),
@@ -621,6 +639,7 @@ fn launch_seen(home: &Path, token: &str, alias: &str, handle: &str) -> Option<St
 
 struct Begun<'a> {
     run: &'a Run<'a>,
+    since: SystemTime,
     token: String,
     prior: Vec<(String, Record)>,
     dir: String,
@@ -647,12 +666,25 @@ impl Begun<'_> {
                 let (alias, handle) = (&self.run.alias, &self.run.handle);
                 unbind_reserved(self.run.home, alias, handle, &self.token, &self.prior);
                 self.run.abandon(&self.token);
-                Restored::Failed { why, place }
+                match why {
+                    NotSeated::Failed(why) => Restored::Failed { why, place },
+                    NotSeated::ByHand(pid) => Restored::Running(format!(
+                        "its session was opened by hand meanwhile, in process {pid}, and that one keeps it"
+                    )),
+                }
             }
         }
     }
 
-    fn seated(&self, session: &mut dyn Session) -> Result<(String, Vec<String>), String> {
+    fn the_only_one(&self, pid: u32, id: &str) -> Result<(), NotSeated> {
+        let twice = open_sessions(&self.config_dir)
+            .into_iter()
+            .filter(|open| open.pid != pid && open.session == id)
+            .find(|open| open.written >= self.since);
+        twice.map_or(Ok(()), |open| Err(NotSeated::ByHand(open.pid)))
+    }
+
+    fn seated(&self, session: &mut dyn Session) -> Result<(String, Vec<String>), NotSeated> {
         let run = self.run;
         let deadline = Instant::now() + Duration::from_millis(run.bind_ms);
         let (pid, id) = loop {
@@ -672,10 +704,12 @@ impl Begun<'_> {
                 return Err(format!(
                     "Claude Code didn't start a session within {}s",
                     run.bind_ms / 1000
-                ));
+                )
+                .into());
             }
             std::thread::sleep(POLL);
         };
+        self.the_only_one(pid, &id)?;
         let bound = json!({ "harness": "claude", "session": id, "pid": pid });
         if !bind_reserved(run.home, &run.alias, &run.handle, &self.token, bound) {
             return Err("its reservation was gone before the session could take the seat".into());
@@ -694,19 +728,20 @@ impl Begun<'_> {
             std::thread::sleep(POLL);
         }
         if let Some(why) = self.cant_wake(&id) {
-            return Err(format!("the new session can't be woken: {why}"));
+            return Err(format!("the new session can't be woken: {why}").into());
         }
-        if let Err(silent) = self.answered(session, pid, &id) {
+        let answered = self.answered(session, pid, &id);
+        self.the_only_one(pid, &id)?;
+        if let Err(silent) = answered {
             let unchecked = match &self.launch {
                 LaunchView::Ready { checked: false, .. } => {
                     "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
                 }
                 _ => "",
             };
-            return Err(not_answering_why(
-                &format!("{silent}{unchecked}"),
-                &self.by_hand(&id),
-            ));
+            return Err(
+                not_answering_why(&format!("{silent}{unchecked}"), &self.by_hand(&id)).into(),
+            );
         }
         let missing = match (&self.launch, System.env_names(pid)) {
             (LaunchView::Ready { vars, .. }, Some(names)) => missing_names(vars, &names),
@@ -863,7 +898,13 @@ pub(super) fn below(root: u32) -> Vec<u32> {
         .collect()
 }
 
-pub(super) fn sessions_below(config_dir: &Path, root: u32) -> Vec<u32> {
+struct OpenSession {
+    pid: u32,
+    session: String,
+    written: SystemTime,
+}
+
+fn open_sessions(config_dir: &Path) -> Vec<OpenSession> {
     let Ok(files) = std::fs::read_dir(config_dir.join("sessions")) else {
         return vec![];
     };
@@ -871,16 +912,29 @@ pub(super) fn sessions_below(config_dir: &Path, root: u32) -> Vec<u32> {
         .flatten()
         .filter_map(|f| {
             let name = f.file_name().into_string().ok()?;
-            name.strip_suffix(".json")?.parse::<u32>().ok()
+            let pid = name.strip_suffix(".json")?.parse::<u32>().ok()?;
+            let alive = System.alive(pid);
+            Some(OpenSession {
+                pid,
+                session: claude_session(config_dir, pid)
+                    .filter(|_| alive)?
+                    .session_id,
+                written: f.metadata().ok()?.modified().ok()?,
+            })
         })
+        .collect()
+}
+
+pub(super) fn sessions_below(config_dir: &Path, root: u32) -> Vec<u32> {
+    open_sessions(config_dir)
+        .into_iter()
+        .map(|open| open.pid)
         .filter(|pid| {
             let tree = Tree {
                 procs: &System,
                 pid: Some(*pid),
             };
-            System.alive(*pid)
-                && descends_from(root, &tree)
-                && claude_session(config_dir, *pid).is_some()
+            descends_from(root, &tree)
         })
         .collect()
 }

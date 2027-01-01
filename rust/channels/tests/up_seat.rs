@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(40);
 
 const CLAUDE: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo "2.9.9 (Claude Code)"; exit 0; }
 mode=$(cat "$HOME/mode")
 [ "$mode" = dies ] && exit 3
 id=fresh-$$
@@ -131,6 +132,11 @@ impl Work {
             .collect()
     }
 
+    fn opened(&self) -> Option<u32> {
+        let text = std::fs::read_to_string(self.path("opened")).ok()?;
+        text.trim().parse().ok()
+    }
+
     fn up(&self, line: &str) -> Child {
         self.home.command(line).spawn().unwrap()
     }
@@ -147,8 +153,9 @@ impl Work {
             (self.seat()["pid"] == json!(pid)).then_some(())
         });
         let heard = until("the message", &self.home, || {
-            let text = std::fs::read_to_string(self.path(&format!("heard.{pid}"))).ok()?;
-            text.contains(words).then_some(text)
+            let text = ["hook", "heard"].map(|from| self.path(&format!("{from}.{pid}")));
+            let text = text.map(|from| std::fs::read_to_string(from).unwrap_or_default());
+            text.into_iter().find(|text| text.contains(words))
         });
         assert!(alive(pid), "{heard}");
         assert!(self.seat().get("hold").is_none(), "{}", self.seat());
@@ -283,66 +290,78 @@ fn an_agent_whose_first_answer_is_an_error_is_stopped_and_says_why() {
     assert_eq!(rows["reports"][0]["result"], "failed", "{rows}");
 }
 
-#[test]
-fn who_starts_the_agent_by_hand_while_up_waits_never_makes_two() {
-    let work = Work::with_an_agent_started_by_hand_that_is_gone();
-    work.mode("dies");
+fn slow_to_open(work: &Work) -> Child {
     std::fs::write(work.path("wait-then"), "").unwrap();
     let slow = CLAUDE.replace(
-        "[ \"$mode\" = dies ] && exit 3\n",
-        "if [ \"$KIWI_UP\" = 1 ]; then touch \"$HOME/opened\"; while [ -e \"$HOME/wait-then\" ]; do sleep 0.05; done; fi\n",
+        "mode=$(cat",
+        "if [ \"$KIWI_UP\" = 1 ]; then echo $$ > \"$HOME/opened\"; while [ -e \"$HOME/wait-then\" ]; do sleep 0.05; done; fi\nmode=$(cat",
     );
     std::fs::write(work.home.bin().join("claude"), slow).unwrap();
-    work.mode("answers");
+    let up = work.up("channel up --seat wren");
+    until("up's agent", &work.home, || work.opened());
+    assert_eq!(work.seat()["hold"]["up"], true, "{}", work.seat());
+    up
+}
 
-    let seat = work.up("channel up --seat wren");
-    until("up's agent", &work.home, || {
-        work.path("opened").exists().then_some(())
-    });
-    assert!(work.seat()["hold"]["up"] == json!(true), "{}", work.seat());
-
-    let mut hand = work.by_hand("s1");
-    let by_hand = hand.id();
+fn started_by_hand(work: &Work, session: &str) -> Child {
+    let hand = work.by_hand(session);
     until("the agent started by hand", &work.home, || {
-        work.path(&format!("heard.{by_hand}"))
-            .exists()
-            .then_some(())
+        let heard = work.path(&format!("heard.{}", hand.id()));
+        heard.exists().then_some(())
     });
-    until("its first answer", &work.home, || {
-        let started = work.started();
-        started.iter().any(|(pid, _)| *pid == by_hand).then_some(())
-    });
-    std::thread::sleep(Duration::from_secs(1));
-    assert_ne!(work.seat()["pid"], json!(by_hand), "{}", work.seat());
-    assert!(work.seat()["hold"]["up"] == json!(true), "{}", work.seat());
+    assert_eq!(work.seat()["hold"]["up"], true, "{}", work.seat());
+    hand
+}
+
+#[test]
+fn the_same_session_opened_by_hand_while_up_waits_keeps_the_seat() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let up = slow_to_open(&work);
+    let mut hand = started_by_hand(&work, "s1");
 
     let second = work.ended(work.up("channel up --seat wren"));
-    assert!(
-        said(&second).contains("another kiwi up is starting it"),
-        "{}",
-        said(&second)
-    );
+    let why = said(&second);
+    assert!(why.contains("another kiwi up is starting it"), "{why}");
 
     std::fs::remove_file(work.path("wait-then")).unwrap();
-    let pid = until("up's agent takes the seat", &work.home, || {
-        let pid = work.seat()["pid"].as_u64()? as u32;
-        work.started().iter().any(|(p, _)| *p == pid).then_some(pid)
+    let out = work.ended(up);
+    assert!(out.status.success(), "{}", said(&out));
+    let why = format!("opened by hand meanwhile, in process {}", hand.id());
+    assert!(said(&out).contains(&why), "{}", said(&out));
+    assert!(!alive(work.opened().unwrap()));
+    assert!(hand.try_wait().unwrap().is_none());
+    work.free_again();
+
+    let hook = work.home.hook("prompt", hand.id());
+    assert!(work.ended(hook).status.success());
+    assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
+    hand.kill().unwrap();
+    hand.wait().unwrap();
+}
+
+#[test]
+fn another_session_started_by_hand_while_up_waits_gets_no_seat() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let up = slow_to_open(&work);
+    let mut hand = started_by_hand(&work, "s2");
+
+    std::fs::remove_file(work.path("wait-then")).unwrap();
+    let pid = work.opened().unwrap();
+    until("up's agent takes the seat", &work.home, || {
+        (work.seat()["pid"] == pid).then_some(())
     });
-    assert_ne!(pid, by_hand);
-    let mut later = work.by_hand("s1");
-    let later_pid = later.id();
-    until("a later one started by hand", &work.home, || {
-        work.path(&format!("heard.{later_pid}"))
-            .exists()
-            .then_some(())
+    let mut later = work.by_hand("s3");
+    until("one started later", &work.home, || {
+        let heard = work.path(&format!("heard.{}", later.id()));
+        heard.exists().then_some(())
     });
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(work.seat()["pid"], json!(pid), "{}", work.seat());
+    assert_eq!(work.seat()["pid"], pid, "{}", work.seat());
+    assert_eq!(work.seat()["session"], "s1", "{}", work.seat());
 
     for child in [&mut hand, &mut later] {
         child.kill().unwrap();
         child.wait().unwrap();
     }
     work.end(pid);
-    work.ended(seat);
+    work.ended(up);
 }
