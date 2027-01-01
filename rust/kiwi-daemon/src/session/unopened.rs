@@ -1438,7 +1438,7 @@ mod tests {
         let keys = super::super::people::identity_dir(home.path(), "ROOM");
         std::fs::create_dir_all(&keys).unwrap();
         assert!(note().is_empty(), "a folder alone is no key");
-        std::fs::write(keys.join("ash.json"), r#"{"name":"ash"}"#).unwrap();
+        std::fs::write(keys.join("ash.json"), r#"{"name":"ash","pk":"ash-pk"}"#).unwrap();
         let channels = r#"{"channels":{"main":{"roomId":"ROOM"}}}"#;
         std::fs::write(home.path().join("config.json"), channels).unwrap();
         assert_eq!(note(), new);

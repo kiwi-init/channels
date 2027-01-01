@@ -105,10 +105,10 @@ pub fn held_at_dir(at: &Path) -> (Vec<Held>, Vec<PathBuf>) {
     let mut held = Vec::new();
     for p in files {
         match held_at(&p) {
-            Some(key) => held.push(key),
+            Some(key) if key.pk.is_some() => held.push(key),
             None if std::fs::symlink_metadata(&p)
                 .is_err_and(|e| e.kind() == ErrorKind::NotFound) => {}
-            None => unread.push(p),
+            _ => unread.push(p),
         }
     }
     (held, unread)
@@ -155,7 +155,7 @@ fn keep_left(cfg: &mut Config, room: &str, keys: Vec<Value>) {
 }
 
 fn is_member(cfg: &Config, room: &str, k: &Held) -> bool {
-    k.pk.as_deref().is_none_or(|pk| !has_left(cfg, room, pk))
+    k.pk.as_deref().is_some_and(|pk| !has_left(cfg, room, pk))
 }
 
 /// The rooms with a key file here whose member left.
@@ -1419,13 +1419,18 @@ mod tests {
         let part = json!({"name": "ash", "pk": "ash-pk", "xsk": "ash-xsk"});
         for (case, key, beside) in [
             ("nothing else", &whole, None),
-            ("a key that can't be read", &whole, Some("odd.json")),
-            ("another file", &whole, Some("notes.txt")),
+            ("a key that can't be read", &whole, Some(("odd.json", "{"))),
+            (
+                "a file with a name and no key",
+                &whole,
+                Some(("odd.json", r#"{"name":"odd"}"#)),
+            ),
+            ("another file", &whole, Some(("notes.txt", "{"))),
             ("a key another channel needs", &part, None),
             (
                 "a key another channel needs, and one that can't be read",
                 &part,
-                Some("odd.json"),
+                Some(("odd.json", "{")),
             ),
         ] {
             let home = tempfile::tempdir().unwrap();
@@ -1436,8 +1441,8 @@ mod tests {
                 cfg["channels"]["mine"] = json!({"roomId": "r2", "ownerPk": "ash-pk"});
             })
             .unwrap();
-            if let Some(file) = beside {
-                std::fs::write(identity_dir(h, "r1").join(file), "{").unwrap();
+            if let Some((file, text)) = beside {
+                std::fs::write(identity_dir(h, "r1").join(file), text).unwrap();
             }
             forget_member(h, &store, "Main", "ash", &ash()).unwrap();
             assert_eq!(late_answers_kept(h, &store), Vec::<&str>::new(), "{case}");

@@ -339,7 +339,7 @@ async fn launch_as(
 /// Join `channel` as `agent` with an invite, keep the keys in config.json, and return the
 /// seat's relay and room.
 #[allow(clippy::too_many_arguments)]
-async fn redeem(
+pub(crate) async fn redeem(
     shared: &Arc<Shared>,
     channel: &str,
     agent: &str,

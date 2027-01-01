@@ -61,7 +61,7 @@ mod tests {
         std::fs::write(h.join("config.json"), channels).unwrap();
         let joins = || {
             std::fs::create_dir_all(&keys).unwrap();
-            std::fs::write(keys.join("ash.json"), r#"{"name":"ash"}"#).unwrap();
+            std::fs::write(keys.join("ash.json"), r#"{"name":"ash","pk":"ash-pk"}"#).unwrap();
         };
         joins();
         answers();

@@ -1230,10 +1230,13 @@ fn a_key_that_cannot_be_read_keeps_the_channel_and_the_member_still_leaves() {
             &[("away", gone, &["ann"]), ("near", &relay.url(), &["cat"])],
         )
         .await;
-        for (channel, name) in [("away", "ann"), ("near", "cat")] {
+        for (channel, name, text) in [
+            ("away", "ann", "{ torn"),
+            ("near", "cat", r#"{"name":"boss"}"#),
+        ] {
             let keys = h.join("identities").join(format!("room-{channel}"));
             let theirs = keys.join("boss.json");
-            std::fs::write(&theirs, "{ torn").unwrap();
+            std::fs::write(&theirs, text).unwrap();
             let left = leaves(h, channel, name, channel == "away").await;
             let text = left["text"].as_str().unwrap();
             let stays = format!(

@@ -270,8 +270,8 @@ impl Store {
         {
             let key_gone = keys.as_ref().is_some_and(|home| {
                 crate::keys::saved_pk(home, room, name).as_ref() != Some(pk)
-                    || crate::hooks::config::load(home)
-                        .is_ok_and(|cfg| crate::session::people::has_left(&cfg, room, pk))
+                    || crate::settings::read(home)
+                        .is_some_and(|now| crate::session::people::has_left(&now.cfg, room, pk))
             });
             if key_gone || *history != self.history(room) {
                 return true;
