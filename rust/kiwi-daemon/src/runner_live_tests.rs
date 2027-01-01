@@ -2526,7 +2526,7 @@ done
 "#;
 
 #[tokio::test]
-async fn instructions_count_as_told_as_soon_as_the_agent_works_even_if_kiwi_dies_then() {
+async fn instructions_of_a_turn_that_kiwi_did_not_see_end_are_given_again() {
     let mut s = unbriefed(60_000).await;
     s.read_all().await;
     s.runs("claude", WORKS);
@@ -2534,19 +2534,57 @@ async fn instructions_count_as_told_as_soon_as_the_agent_works_even_if_kiwi_dies
     s.wake_for("stand up").await;
     s.until_asked(1).await;
     assert!(s.last_told().contains(TOLD));
-    let store = s.daemon.shared.store.clone();
-    let told = || store.told("ch", "wren").unwrap().unwrap_or_default();
+    s.until_doing(&json!(["working", "Bash"])).await;
+    let told = s.daemon.shared.store.told("ch", "wren").unwrap();
+    assert_eq!(told.unwrap_or_default(), "");
+    s.kiwi_restarts(60_000);
+    s.wake_for("sit down").await;
+    s.until_asked(2).await;
+    assert!(s.last_told().contains(TOLD), "{}", s.last_told());
+    s.stop();
+}
+
+const COMPACTS: &str = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+  while [ ! -e DIR/go ]; do sleep 0.02; done
+  echo '{"type":"system","subtype":"compact_boundary"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
+  echo x >> DIR/turns
+done
+"#;
+
+#[tokio::test]
+async fn a_late_read_for_an_agent_that_left_does_not_cost_the_next_start_its_instructions() {
+    let mut s = unbriefed(1_000).await;
+    s.read_all().await;
+    s.runs("claude", COMPACTS);
+    s.is_saved();
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    assert!(s.runners.was_handed("ch/wren"));
+    let at = ("ch".to_string(), "wren".to_string());
+    let seat = s.daemon.shared.sessions.lock().unwrap()[&at].clone();
+    let reading = seat.lock().await;
+    s.mark("go");
+    s.until_turn_over(1).await;
+    pause(200).await;
+    s.sup.park("ch", "wren");
     for _ in 0..200 {
-        if told() == "s-1" {
+        if !s.runners.was_handed("ch/wren") {
             break;
         }
         pause(25).await;
     }
-    assert!(s.runners.busy("ch/wren"));
-    s.kiwi_restarts(60_000);
+    assert!(!s.sup.is_live("ch", "wren"));
+    drop(reading);
+    pause(1_000).await;
+    s.line(Line::Cut);
     s.wake_for("sit down").await;
     s.until_asked(2).await;
-    assert!(!s.last_told().contains(TOLD), "{}", s.last_told());
+    let told = s.last_told();
+    assert!(told.contains("as they were saved"), "{told}");
     s.stop();
 }
 

@@ -1007,6 +1007,7 @@ impl Harness for Supervised {
         let first = self.added.add(&id);
         if first {
             self.runners.in_session(&id, ask.session.as_deref(), false);
+            self.runners.handed(&id, Handed::None);
             if ask.why != UNREAD_MESSAGES {
                 self.active.lock().unwrap().insert(id.clone());
             }
@@ -1213,8 +1214,10 @@ async fn keep_sessions(
         }
         if let Some((id, run, lost)) = lost_track(&e)
             && let Some((channel, name)) = split(id)
+            && let Some(start) = turns.added.of(id)
         {
             let (r, sup, id) = (runners.clone(), turns.sup.clone(), id.to_string());
+            let added = turns.added.clone();
             let (channel, name) = (channel.to_string(), name.to_string());
             let wait = match &e {
                 SupEvent::Reviving { after, .. } => after.saturating_sub(BOARD_READ),
@@ -1223,6 +1226,9 @@ async fn keep_sessions(
             tokio::spawn(async move {
                 tokio::time::sleep(wait).await;
                 let (now, reminder) = r.standing(&channel, &name, lost).await;
+                if !added.is(&id, start) {
+                    return;
+                }
                 let first = r.has_its_first(&id);
                 if let Some(now) = now.filter(|_| !first) {
                     r.handed(&id, Handed::Read);

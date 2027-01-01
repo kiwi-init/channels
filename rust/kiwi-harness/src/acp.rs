@@ -352,7 +352,7 @@ impl Harness for Acp {
         }
         if self.refused.take().is_some() {
             self.busy_since = None;
-            out.telling.carrier_runs(true);
+            out.telling.turned_down();
             out.event(AgentEvent::turn_failed("cancelled"));
             self.turns.ended();
             self.pump(out);
@@ -455,10 +455,13 @@ impl Harness for Acp {
                             stop => AgentEvent::turn_failed(stop),
                         }
                     }
-                    Err(e) if self.refuses(&e) && self.sent.is_none() => {
-                        AgentEvent::turn_failed("cancelled")
+                    Err(e) if self.refuses(&e) => {
+                        out.telling.turned_down();
+                        AgentEvent::turn_failed(match self.sent {
+                            None => "cancelled",
+                            Some(_) => BUSY_TOO_LONG,
+                        })
                     }
-                    Err(e) if self.refuses(&e) => AgentEvent::turn_failed(BUSY_TOO_LONG),
                     Err(e) => AgentEvent::turn_failed(e),
                 };
                 out.event(e);
@@ -973,6 +976,43 @@ mod tests {
         assert!(a.busy_since.is_none());
         let got = peer.run(&mut a, |a, out| a.send("look at #12", out));
         assert_eq!(got.last(), Some(&AgentEvent::turn_ok()));
+    }
+
+    #[test]
+    fn kimis_own_work_before_it_refuses_a_message_for_good_does_not_prove_its_instructions() {
+        for interrupted in [false, true] {
+            let mut peer = busy_twice(REFUSAL);
+            let mut a = Acp::new(&spec(HarnessKind::Kimi));
+            peer.run(&mut a, |a, out| a.start(out));
+            let mut out = Out {
+                telling: crate::telling::Telling::of(None, false),
+                ..Out::default()
+            };
+            out.telling.instructions(crate::Instructions {
+                text: "INSTRUCTIONS".into(),
+                standing: String::new(),
+            });
+            a.send("look at #12", &mut out);
+            let sent: Value = serde_json::from_str(&out.writes[0]).unwrap();
+            let text = sent["params"]["prompt"][0]["text"].as_str().unwrap();
+            assert_eq!(text, "INSTRUCTIONS\n\nlook at #12");
+            let make = json!({ "sessionUpdate": "tool_call", "toolCallId": "t9", "title": "make", "kind": "execute" });
+            a.line(&told(make), &mut out);
+            match interrupted {
+                true => a.sent = None,
+                false => a.busy_limit = Duration::ZERO,
+            }
+            let no = json!({ "jsonrpc": "2.0", "id": sent["id"], "error": { "message": REFUSAL } });
+            a.line(&no.to_string(), &mut out);
+            let why = if interrupted {
+                "cancelled"
+            } else {
+                BUSY_TOO_LONG
+            };
+            assert_eq!(out.events.last(), Some(&AgentEvent::turn_failed(why)));
+            assert!(!out.telling.state().1);
+            assert!(out.telling.is_due());
+        }
     }
 
     #[test]

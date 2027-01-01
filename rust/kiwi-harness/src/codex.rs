@@ -287,7 +287,10 @@ impl Harness for Codex {
             Incoming::Reply {
                 tag: Req::Turn,
                 result: Err(e),
-            } => self.ended(AgentEvent::turn_failed(e), out),
+            } => {
+                out.telling.turned_down();
+                self.ended(AgentEvent::turn_failed(e), out);
+            }
             Incoming::Reply {
                 tag: Req::Interrupt,
                 ..

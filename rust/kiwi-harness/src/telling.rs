@@ -1,5 +1,6 @@
 //! Whether an agent's session has its instructions. They go in front of a prompt at the moment the
-//! prompt is written, and count as told only once that very prompt led to work or a good end.
+//! prompt is written, and count as told only once the turn of that very prompt ended, well or after
+//! some work. In doubt they go again: reading them twice is a nuisance, never getting them a fault.
 
 use crate::spec::AgentEvent;
 use std::time::SystemTime;
@@ -68,11 +69,9 @@ impl Telling {
         self.looked_for = self.looked_for.filter(|waited| *waited != at);
     }
 
-    /// The session, and whether it has its instructions. A turn that worked says so before it
-    /// ends, and takes it back when it turns out to be a turn the agent started by itself.
+    /// The session, and whether it has its instructions.
     pub(crate) fn state(&self) -> (Option<String>, bool) {
-        let works = self.carrier.as_ref().is_some_and(|c| c.runs && c.worked);
-        (self.session.clone(), self.told || works)
+        (self.session.clone(), self.told)
     }
 
     pub(crate) fn take_refused(&mut self) -> Option<Refused> {
@@ -167,10 +166,14 @@ impl Telling {
         }
     }
 
+    /// The program turned the prompt itself down, so the work seen since was another turn's.
+    pub(crate) fn turned_down(&mut self) {
+        self.carrier_ended(false);
+    }
+
     /// The process is gone, and with it the turn that ran.
     pub(crate) fn lost(&mut self) {
-        let worked = self.carrier.as_ref().is_some_and(|c| c.runs && c.worked);
-        self.carrier_ended(worked);
+        self.carrier_ended(false);
     }
 
     pub(crate) fn dropped(&mut self) {
@@ -238,19 +241,18 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_that_works_says_so_before_it_ends() {
-        let tool = || AgentEvent::tool("1", "Bash", "ls");
-        let mut t = telling();
-        written(&mut t);
-        t.hear(&AgentEvent::text("Let me look."));
-        assert!(!t.state().1);
-        t.hear(&tool());
-        assert!(t.state().1);
-        t.hear(&AgentEvent::OwnTurn);
-        assert!(!t.state().1, "the tool was another turn's");
-        t.hear(&tool());
-        t.carrier_runs(false);
-        assert!(!t.state().1);
+    fn work_proves_nothing_before_the_turn_ends_or_when_the_prompt_was_turned_down() {
+        for cut in [Telling::turned_down, Telling::lost] {
+            let mut t = telling();
+            written(&mut t);
+            t.hear(&AgentEvent::tool("1", "Bash", "ls"));
+            assert!(!t.state().1);
+            cut(&mut t);
+            t.hear(&AgentEvent::turn_failed("busy"));
+            assert!(!t.state().1);
+            assert!(t.take_refused().is_some());
+            assert!(t.is_due());
+        }
     }
 
     #[test]

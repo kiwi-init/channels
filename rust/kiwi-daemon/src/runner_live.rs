@@ -577,8 +577,9 @@ impl Runners {
     }
 
     pub(crate) fn handed(&self, id: &str, now: Handed) {
-        let mut all = self.live.lock().unwrap();
-        all.entry(id.to_string()).or_default().handed = now;
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.handed = now;
+        }
     }
 
     /// Whether its program was handed any instructions since it was added.

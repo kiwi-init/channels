@@ -1260,6 +1260,7 @@ impl Actor {
                 && let Some(slot) = self.slots.get_mut(&agent)
             {
                 out.telling = std::mem::take(&mut slot.telling);
+                out.telling.lost();
                 lane.closed(&mut out);
                 slot.telling = std::mem::take(&mut out.telling);
                 slot.waiting_since = lane.waiting_since();

@@ -645,6 +645,26 @@ async fn a_session_reads_its_instructions_until_a_turn_with_them_ends_well_and_n
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_dies_after_some_work_gets_its_instructions_once_more() {
+    for (kind, share) in LANES {
+        let mut w = lane_world("works-dies", kind, share);
+        w.add(kind, "wren", None);
+        w.instructions("INSTRUCTIONS", "");
+        w.sup.deliver("wren", "one #works #crash");
+        assert!(ok(&w.answer("wren").await));
+        w.sup.deliver("wren", "two");
+        assert!(ok(&w.answer("wren").await));
+        assert_eq!(
+            told_in(&w),
+            [true, true, false],
+            "{kind:?}: {:#?}",
+            inputs(&w)
+        );
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_was_told_before_is_not_told_again_and_a_given_one_is() {
     for (kind, share) in LANES {
         for knows in [true, false] {

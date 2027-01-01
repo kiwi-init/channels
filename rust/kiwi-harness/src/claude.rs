@@ -609,6 +609,9 @@ mod tests {
         assert!(!out.telling.state().1);
         claude.line(&init.to_string(), &mut out);
         claude.line(&work.to_string(), &mut out);
+        assert!(!out.telling.state().1);
+        let end = json!({ "type": "result", "is_error": true, "errors": ["limit"] });
+        claude.line(&end.to_string(), &mut out);
         assert!(out.telling.state().1);
     }
 
