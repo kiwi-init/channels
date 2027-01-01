@@ -444,3 +444,52 @@ fn a_state_the_rules_before_saved_keeps_the_requests_an_agent_filed_from_issues(
         assert_eq!(filed(&later), filed(&all), "from {cut} to the end");
     }
 }
+
+fn board(s: &ChannelState) -> Value {
+    let owned = s.lead_owned.iter();
+    let answered = owned.filter_map(|(seq, o)| Some([*seq, o.answer.as_ref()?.seq]));
+    let checks = s.checks.values();
+    let posters = s.tasks[&5].posters.clone();
+    json!({
+        "open": s.open_asks.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        "answered": answered.collect::<Vec<_>>(),
+        "checks": checks.flat_map(|c| c.answers.iter().flatten().map(|a| a.seq)).collect::<Vec<_>>(),
+        "posters": posters.unwrap_or_default(),
+    })
+}
+
+#[test]
+fn a_reply_from_inside_a_members_only_room_answers_only_what_stands_in_that_room() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let answers = &all["answers"];
+    let recorded = |when: &str, who: &str| {
+        let mut board = answers[when].clone();
+        for field in ["open", "answered"] {
+            board[field] = answers[when][field][who].clone();
+        }
+        board
+    };
+    for who in ["inside", "outside"] {
+        let messages: Vec<Message> = serde_json::from_value(answers[who].clone()).unwrap();
+        let (then, _) = saved.on(&messages, None, answers["firstSaved"].as_i64().unwrap());
+        assert_eq!(board(&then), recorded("then", who), "{who}");
+        let (whole, _) = saved.on(&messages, None, i64::MAX);
+        assert_eq!(board(&whole), recorded("now", who), "{who}");
+        for cut in messages.iter().map(|m| m.seq) {
+            let (_, base) = saved.on(&messages, None, cut);
+            for next in messages.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+                let (_, again) = saved.on(&messages, Some(&base), next);
+                let (state, _) = saved.on(&messages, Some(&again), i64::MAX);
+                let (mut was, mut now) = (board(&state), board(&whole));
+                let kept = was["answered"].take();
+                let all = now["answered"].take();
+                assert_eq!(was, now, "{who} at {cut}, {next}");
+                let all = all.as_array().unwrap();
+                assert!(kept.as_array().unwrap().iter().all(|a| all.contains(a)));
+                assert!(kept.as_array().unwrap().contains(&json!([3, 12_003])));
+                assert_eq!(state.tasks, whole.tasks, "{who} at {cut}, {next}");
+            }
+        }
+    }
+}

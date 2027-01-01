@@ -502,6 +502,14 @@ export function cursor(
     const isApart = parent !== undefined && m.room !== undefined && !!rooms.get(m.room)?.members && roomAt(parent) !== m.room;
     return isApart ? omit(m, "re") : m;
   };
+  const closedRoomOf = (m: Message): string | undefined => {
+    const room = roomOf.get(m.seq) ?? m.room;
+    return room !== undefined && rooms.get(room)?.members ? room : undefined;
+  };
+  const answersOf = (m: Message): readonly number[] => {
+    const closed = closedRoomOf(m);
+    return closed === undefined ? (m.re ?? []) : (m.re ?? []).filter((r) => roomAt(r) === closed);
+  };
   const inThread = (m: Message): Message => {
     const placed = asPlaced(m);
     const parent = placed === m ? undefined : earlierParent(m);
@@ -886,10 +894,10 @@ export function cursor(
         const replaced = m.check?.replaces;
         const changed = replaced === undefined ? `pre-ship check #${m.seq} added after the approval` : `pre-ship check #${replaced} replaced by #${m.seq} after the approval`;
         for (const t of reopened) backToReview(t, { seq: m.seq, by: m.from, ts: at, ...(m.rts !== undefined ? { rts: m.rts } : {}) }, changed);
-        answerChecks(checks, { ...m, re: (m.re ?? []).filter((r) => !typedOnly(m, r)) }, [...members.values()].find((x) => x.owner)?.name);
+        answerChecks(checks, { ...m, re: answersOf(m).filter((r) => !typedOnly(m, r)) }, [...members.values()].find((x) => x.owner)?.name);
         if (m.choices?.length && !m.check && !m.permission)
           questions.set(m.seq, { seq: m.seq, from: m.from, ...(m.esc ? { esc: true as const } : {}), ...(m.to?.length ? { to: m.to } : {}), choices: m.choices });
-        for (const r of m.re ?? []) {
+        for (const r of answersOf(m)) {
           const answeredCheck = checks.get(r);
           if (answeredCheck?.answer?.seq === m.seq) checkAnswered(tasks, answeredCheck, { seq: m.seq, by: m.from, at, closed: closedNote });
           const question = questions.get(r);
@@ -910,10 +918,10 @@ export function cursor(
         placeOf.set(m.seq, place);
         if (editable(m)) chatBy.set(m.seq, m.from);
         if (m.kind === "done" && m.task !== undefined && tasks.get(m.task)?.state !== "done") rejected.set(m.seq, `${taskId(m.task)} isn't done here`);
-        const posted = place.kind === "task" ? tasks.get(place.task) : place.kind === "main" && room !== GENERAL_ROOM ? rooms.get(room) : undefined;
+        const about = place.kind === "task" && closedRoomOf(m) === undefined ? tasks.get(place.task) : undefined;
+        const posted = place.kind === "task" ? about : place.kind === "main" && room !== GENERAL_ROOM ? rooms.get(room) : undefined;
         if (posted && !posted.posters?.includes(m.from)) posted.posters = [...(posted.posters ?? []), m.from];
-        if (place.kind === "task") touch(tasks.get(place.task), m.from, at);
-        const about = place.kind === "task" ? tasks.get(place.task) : undefined;
+        touch(about, m.from, at);
         if (about) tickTask(about, m.seq, at, messageCounts(ctx.numbered, about, m.on, { name: m.from, person: isPerson(member) }) ? m.from : undefined);
         if (m.holds?.length && (m.kind === "ask" || m.kind === "blocking") && !m.permission) {
           holding.push(m);
@@ -941,7 +949,7 @@ export function cursor(
       member.lastSeen = Math.max(member.lastSeen, at);
       if (!isOverlay(m)) member.messages++;
 
-      for (const r of m.re ?? []) {
+      for (const r of answersOf(m)) {
         if (!(r < m.seq)) continue;
         const settles = m.kind !== "event" && (r > after || baseAsks.has(r)) && !closedAsks.has(r) && !ignored(trust.get(r)) && !typedOnly(m, r);
         const handed = leadAsks.get(r);

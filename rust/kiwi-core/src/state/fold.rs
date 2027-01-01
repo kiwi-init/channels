@@ -1871,6 +1871,19 @@ impl Cursor {
         }
     }
 
+    fn closed_room_of<'a>(&'a self, m: &'a Message) -> Option<&'a String> {
+        let room = self.room_of.get(&m.seq).or(m.room.as_ref())?;
+        let members = self.rooms.get(room)?.members.as_ref();
+        members.map(|_| room)
+    }
+
+    fn answers_of(&self, m: &Message) -> Vec<i64> {
+        let closed = self.closed_room_of(m);
+        let re = m.re.iter().flatten().copied();
+        re.filter(|r| closed.is_none_or(|room| self.room_at(*r) == Some(room)))
+            .collect()
+    }
+
     fn in_thread<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
         match (self.as_placed(m), earlier_parent(m)) {
             (Cow::Owned(_), Some(p)) if matches!(self.place_at(p), Some(Place::Task { .. })) => {
@@ -2254,12 +2267,12 @@ impl Cursor {
                     );
                 }
             }
-            let re_kept: Vec<i64> =
-                m.re.iter()
-                    .flatten()
-                    .copied()
-                    .filter(|r| !self.typed_only(m, *r))
-                    .collect();
+            let answers = self.answers_of(m);
+            let re_kept: Vec<i64> = answers
+                .iter()
+                .copied()
+                .filter(|r| !self.typed_only(m, *r))
+                .collect();
             let owner = self
                 .members
                 .values()
@@ -2288,7 +2301,7 @@ impl Cursor {
                     },
                 );
             }
-            for r in m.re.iter().flatten().copied() {
+            for r in answers {
                 let answered_check = self
                     .checks
                     .get(&r)
@@ -2366,7 +2379,9 @@ impl Cursor {
                     }
                 }
             }
+            let is_closed = self.closed_room_of(m).is_some();
             match &place {
+                Place::Task { .. } if is_closed => {}
                 Place::Task { task } => {
                     if let Some(t) = self.tasks.get_mut(task) {
                         let posters = t.posters.get_or_insert_with(Vec::new);
@@ -2385,7 +2400,9 @@ impl Cursor {
                 }
                 _ => {}
             }
-            if let Place::Task { task } = place {
+            if let Place::Task { task } = place
+                && !is_closed
+            {
                 touch(self.tasks.get_mut(&task), &m.from, at);
                 let counts = self.tasks.get(&task).is_some_and(|t| {
                     message_counts(self.numbered, t, m.on, &m.from, member_person)
@@ -2451,7 +2468,7 @@ impl Cursor {
                 member.messages += 1;
             }
         }
-        for r in m.re.iter().flatten().copied() {
+        for r in self.answers_of(m) {
             if r >= m.seq {
                 continue;
             }
