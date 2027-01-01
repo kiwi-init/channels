@@ -72,7 +72,9 @@ describe.skipIf(process.platform === "win32")("a kiwi from Homebrew is the one p
     const dir = folder();
     const home = join(dir, "home");
     mkdirSync(home);
-    const bundled = fakeKiwi(join(dir, "resources", "kiwi"), "9.9.9");
+    const resources = join(dir, "resources");
+    mkdirSync(resources);
+    writeFileSync(join(resources, "kiwi.zst"), Bun.zstdCompressSync(Buffer.from('#!/bin/sh\necho "kiwi 9.9.9"\n')));
     const script = join(dir, "run.ts");
     const root = join(import.meta.dir, "..");
     writeFileSync(
@@ -81,7 +83,7 @@ describe.skipIf(process.platform === "win32")("a kiwi from Homebrew is the one p
 import { installCli, kiwiCli } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
 import { useHost } from ${JSON.stringify(join(root, "desktop/src/host.ts"))};
 import { fakeHost } from ${JSON.stringify(join(root, "test/fake-host.ts"))};
-useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources: ${JSON.stringify(join(dir, "resources"))}, data: ${JSON.stringify(join(dir, "data"))} } }).host);
+useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources: ${JSON.stringify(resources)}, data: ${JSON.stringify(join(dir, "data"))} } }).host);
 const out = [];
 for (const step of process.argv.slice(2)) {
   if (step === "drop") rmSync(${JSON.stringify(join(dir, "brew"))}, { recursive: true, force: true });
@@ -105,7 +107,7 @@ console.log(JSON.stringify(out));
     expect(existsSync(join(dir, "install"))).toBe(false);
     rmSync(join(dir, "brew"), { recursive: true });
     brewed(join(dir, "brew"), "1.0.0");
-    expect(run("install")).toEqual([{ cli: brew, daemon: bundled }]);
+    expect(run("install")).toEqual([{ cli: brew, daemon: join(dir, "versions", "9.9.9", "kiwi") }]);
     expect(existsSync(join(home, ".zshrc"))).toBe(false);
     expect(run("drop", "install")).toEqual([{ cli: join(dir, "install", "kiwi"), daemon: join(dir, "install", "kiwi") }]);
     expect(readFileSync(join(home, ".zshrc"), "utf8")).toContain("/install:$PATH");

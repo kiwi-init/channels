@@ -5,7 +5,7 @@ import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
 import type { ComputerView } from "./bridge.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
-import { appBun, cliPath, ensureOnPath, keepCli, versioned, type KeptCli } from "./cli.ts";
+import { cliPath, ensureOnPath, keepCli, versioned, type KeptCli } from "./cli.ts";
 import { logMainLine } from "./main-log.ts";
 import {
   daemonAdopt,
@@ -33,7 +33,7 @@ function bundledKiwi(): string {
   const exe = process.platform === "win32" ? "kiwi.exe" : "kiwi";
   // The Rust CLI (channels[.exe].zst) when the app carries it, else the TypeScript kiwi.
   const rust = process.platform === "win32" ? "channels.exe" : "channels";
-  for (const name of [`${rust}.zst`, `${exe}.zst`, "kiwi.js", exe]) {
+  for (const name of [`${rust}.zst`, `${exe}.zst`]) {
     const fromPkg = path.join(host().app.path("resources"), name);
     if (host().app.packaged() && fs.existsSync(fromPkg)) return fromPkg;
   }
@@ -57,11 +57,11 @@ async function keepOwnTools(): Promise<void> {
 
 async function runnableKiwi(): Promise<string> {
   const bundled = bundledKiwi();
-  if (!bundled.endsWith(".zst") && !bundled.endsWith(".js")) return bundled;
+  if (!bundled.endsWith(".zst")) return bundled;
   // The one copy: the versions folder the installed kiwi links into. The per-version copies an older
   // app kept in its data folder (bin/kiwi-<version>, ~115 MB each) go.
   void fs.promises.rm(path.join(host().app.path("data"), "bin"), { recursive: true, force: true }).catch(() => undefined);
-  return versioned(bundled, host().app.version(), undefined, appBun());
+  return versioned(bundled, host().app.version());
 }
 
 const LOG_TRIM_EVERY_MS = 10 * 60_000;
@@ -150,7 +150,7 @@ export async function adoptDaemon(listComputer: ListComputer): Promise<ComputerV
 }
 
 async function keepOwnCli(): Promise<KeptCli> {
-  const kept = await keepCli(bundledKiwi(), host().app.version(), undefined, undefined, host().app.packaged() ? appBun() : null);
+  const kept = await keepCli(bundledKiwi(), host().app.version());
   if (!kept.homebrew) ensureOnPath((line) => noteDaemon(line));
   kiwiBin = !kept.unsure && (!kept.homebrew || compareVersions(kept.version, host().app.version()) >= 0) ? kept : { path: await runnableKiwi(), version: host().app.version() };
   return kept;

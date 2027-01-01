@@ -134,7 +134,7 @@ export interface KeptCli {
  * broken or older. Returns where it is and what version it is now. One too slow to say its version
  * (a loaded computer at login) may be newer, so it stays, marked unsure: the caller runs its own copy.
  */
-export async function keepCli(bundled: string, bundledVersion: string, prefixes: readonly string[] = brewPrefixes(), probeMs: number = PROBE_MS, bun: string | null = null): Promise<KeptCli> {
+export async function keepCli(bundled: string, bundledVersion: string, prefixes: readonly string[] = brewPrefixes(), probeMs: number = PROBE_MS): Promise<KeptCli> {
   const brew = homebrewKiwi(prefixes);
   const brewVersion = brew ? await versionOf(brew, probeMs) : null;
   if (brew && typeof brewVersion === "string") return { path: brew, version: brewVersion, updated: false, homebrew: true };
@@ -151,7 +151,7 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
     return { path: dest, version: was, updated: false, homebrew: false };
   }
   const aside = otherCli && was ? await setAside(dest, was) : null;
-  await installVersion(bundled, bundledVersion, dest, bun, aside);
+  await installVersion(bundled, bundledVersion, dest, aside);
   void tidy(dest);
   return { path: dest, version: bundledVersion, updated: true, homebrew: false };
 }
@@ -198,8 +198,8 @@ function linked(dest: string): string | null {
  * then points dest at it, in one rename (a link on macOS and Linux, a hard link on Windows). The version
  * dest pointed at before stays; older ones go. Anything that fails leaves dest as it was.
  */
-async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null, aside: string | null = null): Promise<string> {
-  const exe = await versioned(bundled, version, dest, bun);
+async function installVersion(bundled: string, version: string, dest: string, aside: string | null): Promise<string> {
+  const exe = await versioned(bundled, version, dest);
   const root = versionsDir(path.dirname(dest));
   const folder = path.dirname(exe);
   const was = linked(dest);
@@ -283,19 +283,19 @@ async function adopt(dest: string, version: string): Promise<void> {
  * moving the link: the copy the app runs before (or instead of) the installed kiwi, and the same file
  * the link points at once it's installed, so the computer holds one copy, not two.
  */
-export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null, waits: Waits = WAITS): Promise<string> {
+export async function versioned(bundled: string, version: string, dest: string = cliPath(), waits: Waits = WAITS): Promise<string> {
   const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
   const exe = path.join(folder, rustBundle(bundled) ? exeName("channels") : path.basename(dest));
   const busy = checking.get(exe);
   if (busy) return busy;
-  const done = checked(bundled, version, dest, bun, waits, folder, exe).finally(() => checking.delete(exe));
+  const done = checked(bundled, version, waits, folder, exe).finally(() => checking.delete(exe));
   checking.set(exe, done);
   return done;
 }
 
 const checking = new Map<string, Promise<string>>();
 
-async function checked(bundled: string, version: string, dest: string, bun: string | null, waits: Waits, folder: string, exe: string): Promise<string> {
+async function checked(bundled: string, version: string, waits: Waits, folder: string, exe: string): Promise<string> {
   if (
     fs.existsSync(exe) &&
     (await verify(exe, version, waits).then(
@@ -309,7 +309,7 @@ async function checked(bundled: string, version: string, dest: string, bun: stri
   const next = path.join(folder, `new-${process.pid}-${randomUUID()}-${path.basename(exe)}`);
   unfinished.add(next);
   try {
-    await place(bundled, next, bun, dest);
+    await unpack(bundled, next);
     await verify(next, version, waits);
     await fs.promises.rename(next, exe);
   } catch (e) {
@@ -350,20 +350,6 @@ async function prune(root: string, keep: readonly (string | null)[]): Promise<vo
   }
 }
 
-const placing = new Map<string, Promise<void>>();
-
-export function place(bundled: string, dest: string, bun: string | null = null, self: string = dest): Promise<void> {
-  const busy = placing.get(dest);
-  if (busy) return busy;
-  const done = unpack(bundled, dest, bun, self).finally(() => placing.delete(dest));
-  placing.set(dest, done);
-  return done;
-}
-
-const CLI_EXTERNAL = ["node-liblzma", "@mongodb-js/zstd"];
-
-const CHILD_ENV = (): NodeJS.ProcessEnv => ({ PATH: "/usr/bin:/bin", HOME: os.homedir(), TMPDIR: os.tmpdir() });
-
 const working = new Set<ChildProcess>();
 const unfinished = new Set<string>();
 let quitting = false;
@@ -371,99 +357,14 @@ let quitting = false;
 export function stopCliWork(): void {
   quitting = true;
   for (const child of working) child.kill("SIGKILL");
-  for (const tmp of unfinished) for (const file of [tmp, `${tmp}.cstemp`]) fs.rmSync(file, { force: true });
+  for (const tmp of unfinished) fs.rmSync(tmp, { force: true });
 }
 
-function run(file: string, args: string[], what: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (quitting) return reject(new Error(`${what}: Channels is quitting`));
-    const child = execFile(file, args, { timeout: 120_000, cwd: "/", env: CHILD_ENV(), windowsHide: true }, (err, _out, stderr) => {
-      working.delete(child);
-      if (err) reject(new Error(`${what}: ${stderr.trim() || err.message}`));
-      else resolve();
-    });
-    working.add(child);
-  });
-}
-
-async function compile(bundle: string, out: string): Promise<void> {
-  await run(
-    process.execPath,
-    ["build", "--compile", "--no-macros", "--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv", bundle, "--outfile", out, ...CLI_EXTERNAL.flatMap((e) => ["--external", e])],
-    `the kiwi CLI didn't build from ${bundle}`,
-  );
-  if (process.platform === "darwin") await run("/usr/bin/codesign", ["--force", "--sign", "-", out], "codesign failed");
-  await run(out, ["--version"], "the kiwi CLI built from the app doesn't run");
-}
-
-export function appBun(execPath: string = process.execPath, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (platform === "win32" || env["APPIMAGE"] || process.versions.electron) return null;
-  const at = path.resolve(execPath);
-  if (platform === "darwin" && (at.includes("/AppTranslocation/") || at.startsWith("/Volumes/"))) return null;
-  return at;
-}
-
-export function launcherScript(bun: string, cli: string, self: string): string {
-  const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-  return [
-    "#!/bin/sh",
-    `bun=${q(bun)}`,
-    `cli=${q(cli)}`,
-    // kiwi takes KIWI_LAUNCHER out of its environment as it starts, so finding it set here means
-    // a launcher started this one without kiwi running in between: a launcher whose Bun is a
-    // launcher again would exec itself forever. It stops instead, and says why.
-    'if [ -n "${KIWI_LAUNCHER:-}" ] || [ "$bun" -ef "$0" ] || [ "$cli" -ef "$0" ]; then',
-    `  echo ${q("kiwi: this launcher would start itself again, not kiwi. Open Channels again to repair it, or install kiwi on its own: curl -fsSL https://channels.kiwiinit.com/install | sh")} >&2`,
-    "  exit 126",
-    "fi",
-    'if [ ! -x "$bun" ] || [ ! -f "$cli" ]; then',
-    `  echo ${q("kiwi: the Channels app this kiwi runs on was moved or removed. Open Channels again, or install kiwi on its own: curl -fsSL https://channels.kiwiinit.com/install | sh")} >&2`,
-    "  exit 127",
-    "fi",
-    "here=$(pwd) || here=/",
-    "cd / || exit 1",
-    `KIWI_LAUNCHER=${q(self)}`,
-    'KIWI_LAUNCHER_CWD="$here"',
-    "export KIWI_LAUNCHER KIWI_LAUNCHER_CWD",
-    'exec "$bun" --no-env-file --no-install "$cli" "$@"',
-    "",
-  ].join("\n");
-}
-
-function same(a: string, b: string): boolean {
-  try {
-    const x = fs.statSync(a);
-    const y = fs.statSync(b);
-    return x.dev === y.dev && x.ino === y.ino;
-  } catch {
-    return path.resolve(a) === path.resolve(b);
-  }
-}
-
-async function launch(bun: string, bundled: string, out: string, dest: string, self: string): Promise<void> {
-  if (same(bun, dest) || same(bundled, dest) || same(bun, self) || same(bundled, self)) throw new Error(`the kiwi launcher at ${dest} would start itself (its Bun is ${bun}, its CLI ${bundled})`);
-  await fs.promises.writeFile(out, launcherScript(bun, path.resolve(bundled), self), { mode: 0o755 });
-  await run(out, ["--version"], "the kiwi CLI on the app's Bun doesn't run");
-}
-
-async function unpack(bundled: string, dest: string, bun: string | null, self: string): Promise<void> {
-  if (quitting) throw new Error("Channels is quitting");
+async function unpack(bundled: string, dest: string): Promise<void> {
   await makeDir(path.dirname(dest));
-  const tmp = `${dest}.new-${process.pid}-${randomUUID()}`;
-  unfinished.add(tmp);
-  try {
-    if (bundled.endsWith(".js")) await (bun ? launch(bun, bundled, tmp, dest, self) : compile(bundled, tmp));
-    else if (bundled.endsWith(".zst")) await pipeline(fs.createReadStream(bundled), zlib.createZstdDecompress(), fs.createWriteStream(tmp));
-    else await fs.promises.copyFile(bundled, tmp);
-    if (process.platform !== "win32") await fs.promises.chmod(tmp, 0o755);
-    await fs.promises.rename(tmp, dest);
-  } catch (e) {
-    await fs.promises.rm(tmp, { force: true });
-    await fs.promises.rm(`${tmp}.cstemp`, { force: true });
-    throw e;
-  } finally {
-    unfinished.delete(tmp);
-  }
+  if (bundled.endsWith(".zst")) await pipeline(fs.createReadStream(bundled), zlib.createZstdDecompress(), fs.createWriteStream(dest));
+  else await fs.promises.copyFile(bundled, dest);
+  if (process.platform !== "win32") await fs.promises.chmod(dest, 0o755);
 }
 
 function tidy(bin: string): Promise<void> {

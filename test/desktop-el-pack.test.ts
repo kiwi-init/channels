@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { missingDarkIcons, versionProblems } from "../desktop/scripts/el-release-check.ts";
 import { icoOf } from "../desktop/scripts/ico.ts";
-import { appBun } from "../desktop/src/cli.ts";
 import { unpacked } from "../desktop/src/search-spawn.ts";
 import { secretToolPath } from "../desktop/src/secret-tool.ts";
 
@@ -21,11 +20,6 @@ describe("the packed Electron app", () => {
     expect(secretToolPath("/opt/Channels/resources", (f) => f === "/opt/Channels/resources/secret-tool")).toBe("/opt/Channels/resources/secret-tool");
     expect(secretToolPath("/opt/Channels/resources", () => false)).toBe("secret-tool");
     expect(secretToolPath(undefined, () => true)).toBe("secret-tool");
-  });
-
-  test("names no Bun as the CLI's runtime inside Electron, whose own binary is no Bun", () => {
-    expect(appBun("/Applications/Channels.app/Contents/MacOS/bun", "darwin", {})).toBe(process.versions.electron ? null : "/Applications/Channels.app/Contents/MacOS/bun");
-    expect(appBun("/x/bun", "linux", { APPIMAGE: "/x/Channels.AppImage" })).toBeNull();
   });
 });
 
