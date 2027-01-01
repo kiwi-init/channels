@@ -1177,6 +1177,19 @@ async fn a_scheduled_task_runs_once_when_its_time_comes() {
 }
 
 #[tokio::test]
+async fn a_task_the_orchestrator_set_itself_runs_too() {
+    let w = World::start().await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the bees");
+    w.sets(&w.lead, 1, "schedule.bees", Some(&value)).await;
+    w.shared().move_clock(HOUR);
+    w.until_told(&due("bees")).await;
+    w.until_answered().await;
+    assert_eq!(w.times_due("bees"), 1);
+    assert_eq!(w.runs_noted().await, [("bee".to_owned(), run)]);
+}
+
+#[tokio::test]
 async fn an_idle_channel_is_not_looked_at_until_the_next_time_comes() {
     let w = World::start().await;
     let (when, _) = daily_in(2);
@@ -1309,9 +1322,10 @@ async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run(
         "too late",
         "set by an agent",
         "other lead",
+        "planned before another lead",
     ] {
         let w = World::start().await;
-        let (when, _) = daily_in(1);
+        let (when, run) = daily_in(1);
         let value = format!("{when} | count the ducks");
         let by = match case {
             "set by an agent" => &w.ant,
@@ -1324,7 +1338,19 @@ async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run(
                 w.sets(&w.owner, 2, "schedule.ducks", Some(&off)).await;
             }
             "deleted" => w.sets(&w.owner, 2, "schedule.ducks", None).await,
-            "other lead" => {
+            "other lead" | "planned before another lead" => {
+                if case != "other lead" {
+                    let new = book::Scheduled {
+                        room: "ROOM",
+                        by: &w.owner.pk,
+                        channel: "ch",
+                        agent: "bee",
+                        id: &format!("schedule:ducks@{run}"),
+                        claim: "never-sent-from-here",
+                        words: &due("ducks"),
+                    };
+                    w.shared().store.scheduled_keep(&new).unwrap();
+                }
                 let role = json!({ "op": "role.set", "member": "ant", "role": "lead" });
                 let ev =
                     json!({ "kind": "event", "body": "", "ev": role, "id": "another-lead-now" });
@@ -1371,6 +1397,9 @@ async fn a_task_whose_turn_failed_or_that_comes_while_it_works_is_still_done() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!((open(), w.runs_noted().await.len()), (1, 1));
+    let shown = json!(store.said_read("ROOM", &w.owner.pk).unwrap()).to_string();
+    assert!(shown.contains("bbbbbbbbbbbbbbbb"), "{shown}");
+    assert!(!shown.contains("schedule:hens@"), "{shown}");
     w.mark("bad", true);
     w.mark("slow", false);
     w.until("bbbbbbbbbbbbbbbb", published).await;
