@@ -182,7 +182,7 @@ final class DemoTests: XCTestCase {
         try holdsTheAnswer(app)
         add(shot(app, "two people answer back"))
 
-        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        try answerTheLast(app)
         let waiting = app.buttons["answerNotSent"].firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 5), "the refused answer waits beside another question")
         XCTAssertNotEqual(box(app).value as? String, "Tuesday", "its words aren't under the other question")
@@ -248,7 +248,7 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.buttons["Send"].firstMatch.isEnabled, "sending waits for it")
         add(shot(app, "two people photo loading"))
 
-        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        try answerTheLast(app)
         XCTAssertTrue(question(app).waitForNonExistence(timeout: 5), "another question is open")
         XCTAssertEqual(slots(app).count, 0, "and isn't held up")
         XCTAssertTrue(app.buttons["Send"].firstMatch.isEnabled)
@@ -267,7 +267,7 @@ final class DemoTests: XCTestCase {
     func testLookingAtAPictureTakesNothingFromTheBox() throws {
         let photo = sign()
         let app = try whileAway("refused", ["-openAgain", "YES", "-withPicture", "YES", "-photoWith", photo.path])
-        app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last?.tap()
+        try answerTheLast(app)
         let plus = app.buttons["Add photos"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 5))
         plus.tap()
@@ -664,10 +664,23 @@ final class DemoTests: XCTestCase {
 
     @MainActor
     private func answerAna(_ app: XCUIApplication) {
-        app.buttons["Something else…"].firstMatch.tap()
-        let composer = NSPredicate(format: "placeholderValue == 'Answer Ana'")
-        let view = app.textViews.matching(composer).firstMatch
-        XCTAssertTrue(view.waitForExistence(timeout: 5) || app.textFields.matching(composer).firstMatch.exists, "the box answers the question")
+        choose(app.buttons["Something else…"].firstMatch, question(app), app)
+        XCTAssertEqual(box(app).placeholderValue, "Answer Ana", "the box answers the question")
+    }
+
+    @MainActor
+    private func answerTheLast(_ app: XCUIApplication) throws {
+        let last = try XCTUnwrap(app.buttons.matching(identifier: "Something else…").allElementsBoundByIndex.last)
+        choose(last, app.staticTexts["Ana: Who writes the post?"].firstMatch, app)
+    }
+
+    @MainActor
+    private func choose(_ button: XCUIElement, _ question: XCUIElement, _ app: XCUIApplication) {
+        button.tap()
+        if !question.waitForExistence(timeout: 5) { button.tap() }
+        XCTAssertTrue(question.waitForExistence(timeout: 5), "the question stands above the box")
+        let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: box(app))
+        XCTAssertEqual(XCTWaiter().wait(for: [focus], timeout: 10), .completed, "and the box has the focus")
     }
 
     @MainActor
