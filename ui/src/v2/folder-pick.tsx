@@ -9,9 +9,7 @@ import { Icon } from "~/kit/icons"
 
 type Picker = Pick<KiwiBridge, "chooseFolder">
 
-function folderPicker(b: Partial<KiwiBridge> | null = bridge()): Picker | null {
-  return b && typeof b.chooseFolder === "function" ? (b as Picker) : null
-}
+const folderPicker = (): Picker | null => bridge()
 
 const WHOLE = [/^~$/, /^$/, /^\/(Users|home)\/[^/]+$/, /^\/root$/, /^\/var\/home\/[^/]+$/, /^[A-Za-z]:$/, /^[A-Za-z]:\\Users\\[^\\]+$/i]
 
@@ -109,7 +107,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
       const picked = await picker.chooseFolder(value.trim())
       if (picked) onChange(picked)
     } catch {
-      // The system picker didn't open (an older app or a refused dialog): the field keeps what it had.
+      // The system picker didn't open: the field keeps what it had.
     } finally {
       setOpen(false)
     }

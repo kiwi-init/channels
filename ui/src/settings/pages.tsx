@@ -362,9 +362,7 @@ type Track = "stable" | "rc"
 
 type Tracks = Pick<KiwiBridge, "updateTrack" | "setUpdateTrack">
 
-function tracks(b: Partial<KiwiBridge> | null = bridge()): Tracks | null {
-  return b && typeof b.updateTrack === "function" && typeof b.setUpdateTrack === "function" ? (b as Tracks) : null
-}
+const tracks = (): Tracks | null => bridge()
 
 function aboutPage(
   account: Account,

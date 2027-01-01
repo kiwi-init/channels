@@ -146,7 +146,6 @@ export default {
   "v2.switch.failed": "에이전트의 하네스를 전환하지 못했습니다.",
   "v2.stop.failed": "에이전트가 중지되지 않았습니다",
   "v2.start.desktop.only": "에이전트를 시작하려면 이 컴퓨터에 Channels 앱이 필요합니다.",
-  "v2.start.needs.update": "여기서 에이전트를 시작하려면 Channels 앱을 업데이트하세요.",
   "v2.new.none.yet": "이 채널에는 아직 오케스트레이터가 없습니다. 소유자가 시작합니다.",
   "v2.new.start.title": "이 채널의 오케스트레이터 시작",
   "v2.new.start.failed": "오케스트레이터가 시작되지 않았습니다: {why}",

@@ -10,7 +10,7 @@ const listeners = new Set<() => void>()
 let key: KeyState | null = null
 let asked = false
 
-export const meaningCan = (): boolean => typeof bridge()?.searchMeaning === "function"
+export const meaningCan = (): boolean => bridge() !== null
 
 export async function searchMeaning(query: string, items: MeaningItem[]): Promise<MeaningOut> {
   try {
@@ -30,7 +30,7 @@ function told(next: KeyState): void {
 
 async function loadKey(): Promise<void> {
   const b = bridge()
-  if (!b || typeof b.typesafeKey !== "function") return
+  if (!b) return
   try {
     told(await b.typesafeKey())
   } catch {

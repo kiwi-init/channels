@@ -19,10 +19,7 @@ export function usePersonalities(): Personality[] {
 
 export async function savePersonalities(list: Personality[]): Promise<void> {
   const b = bridge();
-  if (b) {
-    if (typeof b.setPersonalities !== "function") throw new Error("Update Channels to keep personalities on this Mac.");
-    return b.setPersonalities(list);
-  }
+  if (b) return b.setPersonalities(list);
   const clean = cleanPersonalities(list);
   if (clean.length !== list.length) throw new Error("A personality isn't valid: check its name, role, capabilities, areas and instructions.");
   writeLocal({ personalities: clean });

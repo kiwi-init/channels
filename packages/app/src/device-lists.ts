@@ -148,7 +148,7 @@ export async function tendLists(code: string, own: ListSet, api: ListsApi): Prom
       cut.push(...(await api.cutDevices(list, keeps)));
       done.set(list.person, revokedKey(list));
     } catch {
-      // The relay or an older app refused: the lists still decide this pass's joins, and the next pass cuts again.
+      // The relay or the app refused: the lists still decide this pass's joins, and the next pass cuts again.
     }
   }
   return { lists, cut };
