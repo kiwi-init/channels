@@ -370,6 +370,7 @@ impl Shared {
         if old_harness.is_some_and(|o| o != spec.harness) {
             self.plugins.harness.park(&row.channel, &row.agent);
         }
+        self.plugins.harness.stays(&row.channel, &row.agent);
         let h = agent::start(
             spec,
             &self.hub,
@@ -866,7 +867,15 @@ impl Daemon {
         });
         shared.store.said_lost().map_err(io)?;
         let _ = runners.shared.set(Arc::downgrade(&shared));
+        let cfg = hooks::config::load(home).unwrap_or_default();
         for row in shared.store.agents().map_err(io)? {
+            if let Some(left) =
+                session::people::left_in(&cfg, home, &row.channel, row.room.as_deref(), &row.agent)
+            {
+                log(format!("{}: {left}", row.channel));
+                let _ = shared.store.drop_agent(&row.channel, &row.agent);
+                continue;
+            }
             if Path::new(&row.dir).is_dir() {
                 let h = shared.host(&row);
                 if h.spec.headless && row.session.is_none() && row.brief.is_some() {

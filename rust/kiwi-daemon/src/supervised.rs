@@ -17,6 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 
+/// How long an agent that left may go on with the turn it is in.
+const LAST_TURN: Duration = Duration::from_secs(6 * 3600);
+const LOOKS_WHETHER_OVER: Duration = Duration::from_millis(200);
+
+#[derive(Clone)]
 pub struct Supervised {
     sup: Supervisor,
     added: Arc<Mutex<HashSet<String>>>,
@@ -216,6 +221,9 @@ impl Turns {
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let mut now = loop {
+            if self.runners.is_leaving(id) {
+                return Look::Done;
+            }
             let now = self.runners.wanted(channel, agent).await;
             if headless && why == Start::Messages {
                 match now.as_ref().filter(|w| !w.offline).map(|w| w.unread) {
@@ -335,7 +343,7 @@ impl Turns {
             }
             let marked = access.is_none_or(|a| {
                 store
-                    .written_by(&room, &a.id, store.history(&room), Some(&shared.home))
+                    .positions_of(&room, &a.id, store.history(&room), Some(&shared.home))
                     .seen_mark(&shared.home, channel, agent, &read)
                     .is_ok()
             });
@@ -853,9 +861,34 @@ impl Harness for Supervised {
         Ok(())
     }
 
+    fn leaves(&self, channel: &str, agent: &str) {
+        self.runners.leaves(&agent_id(channel, agent));
+    }
+
+    fn stays(&self, channel: &str, agent: &str) {
+        self.runners.stays(&agent_id(channel, agent));
+    }
+
     fn park(&self, channel: &str, agent: &str) {
-        self.codex.forget(channel, agent);
         let id = agent_id(channel, agent);
+        if self.runners.is_leaving(&id) && self.runners.busy(&id) {
+            let (me, channel, agent) = (self.clone(), channel.to_owned(), agent.to_owned());
+            tokio::spawn(async move {
+                let until = std::time::Instant::now() + LAST_TURN;
+                while me.runners.is_leaving(&id)
+                    && me.runners.busy(&id)
+                    && std::time::Instant::now() < until
+                {
+                    tokio::time::sleep(LOOKS_WHETHER_OVER).await;
+                }
+                if me.runners.is_leaving(&id) {
+                    me.runners.idle(&id);
+                    me.park(&channel, &agent);
+                }
+            });
+            return;
+        }
+        self.codex.forget(channel, agent);
         if self.added.lock().unwrap().remove(&id) {
             self.sup.end(id);
         }

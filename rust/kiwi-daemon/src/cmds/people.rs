@@ -263,10 +263,7 @@ fn forget_here(
     {
         return Err(fail(e.clone()));
     }
-    if let Some(h) = shared.agent(alias, me).filter(|h| h.spec.harness == "none") {
-        shared.close_seat(alias, me);
-        h.tell(crate::agent::Ctl::Stop);
-    }
+    super::run::left_for_good(shared, alias, me);
     let mut kept = deleted.map_err(fail)?;
     let stays = |e: rusqlite::Error| {
         fail(format!(
@@ -416,16 +413,6 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             _ => Err(fail(owner_cant_leave(&flags))),
         };
     }
-    if here
-        && shared
-            .agent(&alias, &me)
-            .is_some_and(|h| h.spec.harness != "none")
-    {
-        return Err(fail(format!(
-            "the daemon runs {me}, so nothing was forgotten: end it first with `kiwi agent end {me} {}`",
-            channel_option(&alias)
-        )));
-    }
     let key = seat_key(&s);
     let keys = keys_in(&shared.home, &key.room);
     if !keys.names.contains(&me) {
@@ -448,7 +435,10 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             away = stays_away(&relay, why, f) => away?,
             () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
         }
-        let gone = forget_here(shared, &alias, &me, &key)?;
+        let harness = &shared.plugins.harness;
+        harness.leaves(&alias, &me);
+        let gone =
+            forget_here(shared, &alias, &me, &key).inspect_err(|_| harness.stays(&alias, &me))?;
         return done(
             format!(
                 "{}\nthe relay at {at} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
@@ -462,11 +452,14 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             }),
         );
     }
-    let left = s.leave(&shared.store).await.map_err(|e| fail(e.text()))?;
-    let (back, failed) = match left {
-        Leaving::Left { back, failed } => (back, failed),
-        Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
+    let harness = &shared.plugins.harness;
+    harness.leaves(&alias, &me);
+    let left = match s.leave(&shared.store).await {
+        Ok(Leaving::Left { back, failed }) => Ok((back, failed)),
+        Ok(Leaving::NotReached(u)) => Err(answers_badly(&u.origin, &u.why)),
+        Err(e) => Err(fail(e.text())),
     };
+    let (back, failed) = left.inspect_err(|_| harness.stays(&alias, &me))?;
     let gone = forget_here(shared, &alias, &me, &key)
         .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();

@@ -138,6 +138,12 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let channel = arg(c, "channel")
         .ok_or_else(|| fail("say which channel: --channel <channel>"))?
         .to_string();
+    let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let room = arg(c, "room");
+    if let Some(left) = crate::session::people::left_in(&cfg, &shared.home, &channel, room, &agent)
+    {
+        return Err(fail(left));
+    }
     let no_tree = c
         .args
         .get("no-worktree")

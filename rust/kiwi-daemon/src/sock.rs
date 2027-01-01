@@ -895,6 +895,9 @@ pub(crate) async fn gone_text(
                 false => said,
             };
             let forgot = forget_gone(&shared.home, &shared.store, &alias, &name, &gone, closed);
+            if let Ok(Forgot::Agent(_) | Forgot::Channel(_) | Forgot::OthersStay(_)) = &forgot {
+                crate::cmds::run::left_for_good(shared, &alias, &name);
+            }
             let after = crate::session::key_files::key_after(&shared.home, &name, &gone);
             let key = match &after {
                 Some(after) => format!("{name}'s key {after}"),

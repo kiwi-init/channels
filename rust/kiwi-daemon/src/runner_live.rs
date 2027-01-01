@@ -171,6 +171,7 @@ pub struct Wanted {
 #[derive(Clone, Default)]
 pub struct Runners {
     live: Arc<Mutex<HashMap<String, Live>>>,
+    leavers: Arc<Mutex<std::collections::HashSet<String>>>,
     pub shared: Arc<OnceLock<Weak<Shared>>>,
 }
 
@@ -216,6 +217,24 @@ impl Runners {
     }
 
     /// The agent's harness is in a turn.
+    pub(crate) fn leaves(&self, id: &str) {
+        self.leavers.lock().unwrap().insert(id.to_owned());
+    }
+
+    pub(crate) fn stays(&self, id: &str) {
+        self.leavers.lock().unwrap().remove(id);
+    }
+
+    pub(crate) fn idle(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.busy = false;
+        }
+    }
+
+    pub(crate) fn is_leaving(&self, id: &str) -> bool {
+        self.leavers.lock().unwrap().contains(id)
+    }
+
     pub fn busy(&self, id: &str) -> bool {
         self.live.lock().unwrap().get(id).is_some_and(|l| l.busy)
     }
@@ -471,6 +490,9 @@ impl Runners {
     }
 
     pub fn start(&self, id: &str, why: &Start, now: Option<&Wanted>, first_ms: u64) -> Try {
+        if self.is_leaving(id) {
+            return Try::Later;
+        }
         let mut all = self.live.lock().unwrap();
         match (all.get_mut(id), why) {
             (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
@@ -598,7 +620,7 @@ impl Runners {
             };
             let echoes: Vec<i64> = people.iter().filter(|l| had(l)).map(|l| l.seq).collect();
             let _ = s
-                .ours(&shared.store)
+                .positions(&shared.store)
                 .seen_mark(&shared.home, channel, agent, &echoes);
             people.retain(|l| !echoes.contains(&l.seq));
             msgs.retain(|m| !echoes.contains(&m.seq));

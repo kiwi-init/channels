@@ -1285,6 +1285,105 @@ fn a_member_that_left_has_no_seat_after_a_restart_although_its_key_file_stays() 
     });
 }
 
+fn a_runner(h: &Path, name: &str) -> store::AgentRow {
+    serde_json::from_value(json!({
+        "channel": "away", "agent": name, "dir": h, "harness": "claude",
+        "relay": "http://127.0.0.1:9", "room": "room-away", "brief": "do it", "at": 1
+    }))
+    .unwrap()
+}
+
+fn keeps_a_runner(h: &Path, d: &Daemon, name: &str) {
+    d.shared.store.put_agent(&a_runner(h, name)).unwrap();
+    let list = h.join("agents/runners.json");
+    std::fs::create_dir_all(h.join("agents")).unwrap();
+    let text = std::fs::read_to_string(&list).unwrap_or_else(|_| "[]".into());
+    let mut all: Vec<Value> = serde_json::from_str(&text).unwrap();
+    all.push(json!({ "alias": "away", "as": name, "dir": h, "harness": "claude" }));
+    std::fs::write(&list, json!(all).to_string()).unwrap();
+}
+
+fn runners_kept(h: &Path, d: &Daemon) -> (Vec<String>, Vec<String>) {
+    let rows = d.shared.store.agents().unwrap();
+    let text = std::fs::read_to_string(h.join("agents/runners.json")).unwrap();
+    let all: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let names = all.iter().map(|v| v["as"].as_str().unwrap().to_owned());
+    (rows.into_iter().map(|r| r.agent).collect(), names.collect())
+}
+
+#[test]
+fn a_leave_ends_the_agents_runner_here_whatever_happens_to_its_key_file() {
+    on_the_daemons_stack(async || {
+        for (key_stays, here) in [(true, true), (false, true), (false, false)] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let relay = relay_that(|_| Some(OK)).await;
+            let at = if here {
+                "http://127.0.0.1:9".into()
+            } else {
+                relay.url()
+            };
+            let d = in_channels(h, &[("away", &at, &["ann", "bob"])]).await;
+            if key_stays {
+                crate::hooks::config::update(h, |cfg| {
+                    cfg.insert("aside".into(), json!({ "mine": "torn" }));
+                })
+                .unwrap();
+            }
+            for name in ["ann", "bob"] {
+                keeps_a_runner(h, &d, name);
+                d.shared.host(&a_runner(h, name));
+            }
+            let left = leaves(h, "away", "ann", here).await;
+            assert_eq!(left["data"]["member"], "ann", "{left}");
+            assert_eq!(has_key(h, "away", "ann"), key_stays);
+            let bob = || (vec!["bob".to_owned()], vec!["bob".to_owned()]);
+            assert_eq!(runners_kept(h, &d), bob());
+            assert!(d.shared.agent("away", "ann").is_none());
+            d.shared.stop();
+
+            let d = Daemon::start(h, Plugins::default()).await.unwrap();
+            assert!(d.shared.agent("away", "ann").is_none());
+            assert!(d.shared.agent("away", "bob").is_some());
+            assert_eq!(runners_kept(h, &d), bob());
+            d.shared.stop();
+        }
+    });
+}
+
+#[test]
+fn a_runner_left_over_from_a_leave_that_was_cut_off_is_not_started_again() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "bob"])]).await;
+        for name in ["ann", "bob"] {
+            keeps_a_runner(h, &d, name);
+        }
+        let pk = crate::keys::saved_pk(h, "room-away", "ann").unwrap();
+        crate::hooks::config::update(h, |cfg| {
+            session::people::note_left(cfg, "room-away", &pk, true)
+        })
+        .unwrap();
+        d.shared.stop();
+
+        let d = Daemon::start(h, Plugins::default()).await.unwrap();
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert!(d.shared.agent("away", "bob").is_some());
+        assert_eq!(runners_kept(h, &d).0, ["bob"]);
+
+        let start = json!({ "_": ["ann"], "channel": "away", "no-worktree": true });
+        let start = Client::new(h)
+            .await
+            .cmd(&["agent", "start"], start, h)
+            .await;
+        let refused = "ann left this channel on this computer; join again to use it";
+        assert_eq!(start["error"], refused, "{start}");
+        assert!(d.shared.agent("away", "ann").is_none());
+        d.shared.stop();
+    });
+}
+
 #[test]
 fn a_member_that_left_is_named_nowhere_as_here_although_its_key_file_stays() {
     on_the_daemons_stack(async || {
@@ -1423,7 +1522,7 @@ fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
 }
 
 #[test]
-fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
+fn the_owners_key_is_not_forgotten_and_nothing_changes_while_its_daemon_runs_an_agent() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
@@ -1450,15 +1549,10 @@ fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
             brief: None,
             at: store::now_ms(),
         });
-        for name in ["ann", "boss"] {
-            let run = leaves(h, "away", name, true).await;
-            let why = run["error"].as_str().unwrap();
-            assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
-            assert!(has_key(h, "away", name));
-        }
-        let ended = json!({ "_": ["ann"], "channel": "away" });
-        let ended = Client::new(h).await.cmd(&["agent", "end"], ended, h).await;
-        assert_eq!(ended["ok"], true, "{ended}");
+        let run = leaves(h, "away", "boss", true).await;
+        let why = run["error"].as_str().unwrap();
+        assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
+        assert!(has_key(h, "away", "boss"));
         let gone = leaves(h, "away", "ann", true).await;
         assert_eq!(gone["data"]["member"], "ann", "{gone}");
         assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));

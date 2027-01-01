@@ -22,7 +22,7 @@ impl Session {
             None
         };
         if let Some(at) = at {
-            let ours = self.ours(store);
+            let ours = self.positions(store);
             if let Err(e) = ours.position_start(&self.home, &self.alias, &me, at) {
                 crate::log(format!(
                     "{me} in {}: couldn't save where it starts reading: {e}",

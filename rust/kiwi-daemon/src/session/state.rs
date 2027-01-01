@@ -340,9 +340,15 @@ impl Session {
     }
 
     /// `store`, which keeps nothing more for this member once it left.
-    pub(crate) fn ours(&self, store: &Store) -> Store {
+    fn ours(&self, store: &Store) -> Store {
         let keys = self.keys.as_deref();
         store.written_by(&self.access.room, &self.access.id, self.history, keys)
+    }
+
+    /// Where this member reads, kept until it leaves.
+    pub(crate) fn positions(&self, store: &Store) -> super::cache::Positions {
+        let keys = self.keys.as_deref();
+        store.positions_of(&self.access.room, &self.access.id, self.history, keys)
     }
 
     fn room(&self) -> String {
@@ -811,7 +817,7 @@ impl Session {
         }
         let head = super::info::head(&self.access).await?;
         Ok(self
-            .ours(store)
+            .positions(store)
             .cursor_start(&self.home, &self.alias, &me, head)
             .unwrap_or(head))
     }
@@ -828,7 +834,7 @@ impl Session {
             < upto;
         if behind {
             let _ = self
-                .ours(store)
+                .positions(store)
                 .cursor_write(&self.home, &self.alias, &me, upto);
         }
         self.mark_read(upto).await;
@@ -1222,7 +1228,7 @@ impl Session {
         });
         let ahead: Vec<i64> = shown.iter().map(|m| m.seq).filter(|s| *s > up_to).collect();
         let me = self.me().to_string();
-        let ours = self.ours(store);
+        let ours = self.positions(store);
         let _ = ours.cursor_write(&self.home, &self.alias, &me, up_to);
         if !ahead.is_empty() {
             let _ = ours.seen_mark(&self.home, &self.alias, &me, &ahead);
@@ -1253,7 +1259,7 @@ impl Session {
     pub fn landed(&mut self, store: &Store, handed: &Handed) {
         let me = self.me().to_string();
         let _ = self
-            .ours(store)
+            .positions(store)
             .seen_mark(&self.home, &self.alias, &me, &handed.seen);
         self.handed_older(store, handed.gone);
         if self.has_more() {

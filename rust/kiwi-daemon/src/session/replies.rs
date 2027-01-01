@@ -128,7 +128,7 @@ impl Session {
         let seqs: Vec<i64> = replies.iter().map(|r| r.seq).collect();
         if !seqs.is_empty() {
             let _ = self
-                .ours(store)
+                .positions(store)
                 .seen_mark(&self.home, &self.alias, &me, &seqs);
         }
         Ok(replies)

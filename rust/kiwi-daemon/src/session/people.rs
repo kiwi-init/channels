@@ -195,6 +195,18 @@ pub fn left_here(cfg: &Config, home: &Path, room: &str, name: &str) -> Option<St
         .then(|| format!("{name} left this channel on this computer; join again to use it"))
 }
 
+/// The same for a channel by its name here, when its room isn't given.
+pub fn left_in(
+    cfg: &Config,
+    home: &Path,
+    alias: &str,
+    room: Option<&str>,
+    name: &str,
+) -> Option<String> {
+    let named = || config::s(config::channel(cfg, alias)?, "roomId");
+    left_here(cfg, home, room.or_else(named)?, name)
+}
+
 /// The names of the members of `room` here: whoever has a key file and didn't leave.
 pub fn members_in(cfg: &Config, home: &Path, room: &str) -> Vec<String> {
     let mut held = held_in(home, room).0;
@@ -1401,7 +1413,7 @@ mod tests {
         }
     }
 
-    fn saves_where_it_reads(store: &Store, h: &Path) {
+    fn saves_where_it_reads(store: &super::super::cache::Positions, h: &Path) {
         for save in [
             store.position_start(h, "Main", "ash", 1),
             store.cursor_start(h, "Main", "ash", 2).map(|_| ()),
@@ -1506,16 +1518,17 @@ mod tests {
                 ..kiwi_proto::Identity::generate("ash")
             };
             let of_ash = store.written_by("r1", &id, store.history("r1"), Some(h));
+            let places = store.positions_of("r1", &id, store.history("r1"), Some(h));
             let row = |seq: i64| [json!({"seq": seq, "body": "hello"})];
             assert!(of_ash.log_append("r1", &row(1)).unwrap());
-            saves_where_it_reads(&of_ash, h);
+            saves_where_it_reads(&places, h);
             assert_eq!(reads_of_ash(&store, h), (Some(3), vec![5]));
 
             assert_eq!(forget_member(h, &store, "Main", "ash", &ash()), Ok(false));
             assert_eq!(late_answers_kept(h, &store), Vec::<&str>::new(), "{mine}");
             assert!(!of_ash.log_append("r1", &row(2)).unwrap(), "{mine}");
             store.forget_reads("Main", "ash").unwrap();
-            saves_where_it_reads(&of_ash, h);
+            saves_where_it_reads(&places, h);
             assert_eq!(reads_of_ash(&store, h), (None, vec![]), "{mine}");
             assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
             let file = identity_dir(h, "r1").join("ash.json");
@@ -1542,7 +1555,7 @@ mod tests {
             keep_joined(h, &again, &joined).unwrap();
             assert!(!config::load(h).unwrap().contains_key(LEFT));
             assert!(of_ash.log_append("r1", &row(3)).unwrap(), "{mine}");
-            saves_where_it_reads(&of_ash, h);
+            saves_where_it_reads(&places, h);
             assert_eq!(reads_of_ash(&store, h), (Some(3), vec![5]), "{mine}");
             assert_eq!(late_answers_kept(h, &store), all, "{mine}");
         }

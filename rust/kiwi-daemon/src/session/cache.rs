@@ -1602,10 +1602,26 @@ impl Store {
         })
     }
 
-    pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
+    pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
-            if self.reader_left() {
+            let mut st =
+                db.prepare_cached("SELECT seq FROM seen WHERE channel = ?1 AND agent = ?2")?;
+            let rows = st.query_map(params![channel, agent], |r| r.get::<_, i64>(0))?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })
+    }
+}
+
+/// Saves where one member reads, and nothing more once it left. A bare `Store` can't: it
+/// doesn't know who reads.
+pub struct Positions(Store);
+
+impl Positions {
+    pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
+        self.0.import_cursor(home, channel, agent)?;
+        self.0.with(|db| {
+            if self.0.reader_left() {
                 return Ok(());
             }
             db.execute(
@@ -1617,9 +1633,9 @@ impl Store {
     }
 
     pub fn position_start(&self, home: &Path, channel: &str, agent: &str, at: i64) -> Result<()> {
-        self.import_cursor(home, channel, agent)?;
-        self.with(|db| {
-            if self.reader_left() {
+        self.0.import_cursor(home, channel, agent)?;
+        self.0.with(|db| {
+            if self.0.reader_left() {
                 return Ok(());
             }
             let tx = db.transaction()?;
@@ -1636,9 +1652,9 @@ impl Store {
     }
 
     pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
-        self.import_cursor(home, channel, agent)?;
-        self.with(|db| {
-            if self.reader_left() {
+        self.0.import_cursor(home, channel, agent)?;
+        self.0.with(|db| {
+            if self.0.reader_left() {
                 return Ok(seq);
             }
             let tx = db.transaction()?;
@@ -1656,24 +1672,14 @@ impl Store {
         })
     }
 
-    pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
-        self.import_cursor(home, channel, agent)?;
-        self.with(|db| {
-            let mut st =
-                db.prepare_cached("SELECT seq FROM seen WHERE channel = ?1 AND agent = ?2")?;
-            let rows = st.query_map(params![channel, agent], |r| r.get::<_, i64>(0))?;
-            Ok(rows.filter_map(|r| r.ok()).collect())
-        })
-    }
-
     /// cursors.ts markSeen: remember seqs read past the cursor; those at or under it go.
     pub fn seen_mark(&self, home: &Path, channel: &str, agent: &str, seqs: &[i64]) -> Result<()> {
         if seqs.is_empty() {
             return Ok(());
         }
-        let cursor = self.cursor_read(home, channel, agent)?.unwrap_or(0);
-        self.with(|db| {
-            if self.reader_left() {
+        let cursor = self.0.cursor_read(home, channel, agent)?.unwrap_or(0);
+        self.0.with(|db| {
+            if self.0.reader_left() {
                 return Ok(());
             }
             let tx = db.transaction()?;
@@ -1689,6 +1695,41 @@ impl Store {
             }
             tx.commit()
         })
+    }
+}
+
+impl Store {
+    pub(crate) fn positions_of(
+        &self,
+        room: &str,
+        id: &kiwi_proto::Identity,
+        history: u64,
+        keys: Option<&Path>,
+    ) -> Positions {
+        Positions(self.written_by(room, id, history, keys))
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    fn anyones(&self) -> Positions {
+        Positions(self.clone())
+    }
+
+    pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
+        self.anyones().cursor_write(home, channel, agent, seq)
+    }
+
+    pub fn position_start(&self, home: &Path, channel: &str, agent: &str, at: i64) -> Result<()> {
+        self.anyones().position_start(home, channel, agent, at)
+    }
+
+    pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
+        self.anyones().cursor_start(home, channel, agent, seq)
+    }
+
+    pub fn seen_mark(&self, home: &Path, channel: &str, agent: &str, seqs: &[i64]) -> Result<()> {
+        self.anyones().seen_mark(home, channel, agent, seqs)
     }
 }
 

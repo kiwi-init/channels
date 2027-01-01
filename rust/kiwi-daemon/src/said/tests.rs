@@ -1029,3 +1029,48 @@ async fn an_app_removed_on_another_branch_of_the_list_speaks_no_more() {
     let p = w.asked(&w.owner, "submit", Some(&this_mac), &m);
     assert_eq!(w.run("turn-submit", &p).await, Err("not_here"));
 }
+
+#[tokio::test]
+async fn an_agent_that_leaves_in_its_own_turn_ends_it_and_gets_no_other() {
+    let w = World::start().await;
+    let harness = w.shared().plugins.harness.clone();
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "are you there"))
+        .await
+        .unwrap();
+    w.until("aaaaaaaaaaaaaaaa", published).await;
+    w.mark("slow", true);
+    w.submit(&w.message(&w.owner, "bbbbbbbbbbbbbbbb", "leave now"))
+        .await
+        .unwrap();
+    for _ in 0..400 {
+        if w.times_told("leave now") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let seat = w.shared().agent("ch", "bee").unwrap();
+    harness.leaves("ch", "bee");
+    w.over_relay(
+        &w.owner,
+        w.message(&w.owner, "cccccccccccccccc", "one more"),
+    )
+    .await;
+    crate::cmds::run::left_for_good(w.shared(), "ch", "bee");
+    let mut done = seat.done.clone();
+    done.wait_for(|over| *over).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(harness.is_live("ch", "bee"), "it is still in its turn");
+    assert!(harness.mid_turn("ch", "bee"));
+
+    w.mark("slow", false);
+    for _ in 0..400 {
+        if !harness.is_live("ch", "bee") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!harness.is_live("ch", "bee"), "its turn is over");
+    assert_eq!(w.times_told("leave now"), 1);
+    assert_eq!(w.times_told("one more"), 0, "{}", w.told());
+    assert!(w.shared().agent("ch", "bee").is_none());
+}
