@@ -360,6 +360,11 @@ fn pi(session: String) {
                 say(
                     json!({ "type": "response", "id": id, "success": true, "data": { "disposition": "started" } }),
                 );
+                if text.contains("#works") {
+                    say(
+                        json!({ "type": "tool_execution_start", "toolCallId": "w1", "toolName": "bash", "args": { "command": "ls" } }),
+                    );
+                }
                 match act(&text) {
                     Act::Hang => {}
                     Act::Fail => {
