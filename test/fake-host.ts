@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { AppPath, Host } from "../desktop/src/host.ts";
 import type { HostToKeys } from "../desktop/src/keys-server.ts";
 
@@ -50,4 +53,9 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
     tellKeys: (m) => void told.push(m),
   };
   return { host, did, told, quits };
+}
+
+export function packKiwi(resources: string, script: string): void {
+  mkdirSync(resources, { recursive: true });
+  writeFileSync(join(resources, "kiwi.zst"), Bun.zstdCompressSync(Buffer.from(script)));
 }
