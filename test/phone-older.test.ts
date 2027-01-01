@@ -36,15 +36,17 @@ function channel(head: number, said: Record<number, Said>): Message[] {
 interface Relay {
   first?: number;
   places?: boolean;
+  authors?: boolean;
   locked?: number[];
   unsigned?: number[];
 }
 
-function phone(log: Message[], { first = 1, places = true, locked = [], unsigned = [] }: Relay = {}) {
+function phone(log: Message[], { first = 1, places = true, authors = true, locked = [], unsigned = [] }: Relay = {}) {
   const head = log.length;
   const made: { base?: FoldBase } = {};
   fold(log, roster, Date.now(), null, null, null, (b) => void (made.base = b));
   const { olderPlaces, ...bare } = made.base!;
+  if (!authors) delete bare.authors;
   const base = places && olderPlaces ? { ...bare, olderPlaces } : bare;
   const reads: number[] = [];
   const sent: unknown[] = [];
@@ -320,6 +322,14 @@ describe("an old line is shown as it stands now", () => {
     expect([removed.shown[16], removed.shown[11], removed.shown[15], removed.left]).toEqual(["first words of 16", undefined, undefined, 4]);
     for (const { text } of [key, removed]) expect(text).not.toMatch(/and old|same id|the bot's|nobody signed|then changed|question stays|late words/);
   }, 30_000);
+
+  test("a line whose author the saved state doesn't know is left out too once somebody edited it", async () => {
+    const log = channel(6_000, { 10: { from: "ana", body: "the typo" }, 100: edit("ana", 10, "the word") });
+    const p = await open(log, { authors: false });
+    const { lines, answers } = await toTheEnd(p, "main", 300);
+    expect([seqs(lines).filter((seq) => seq > 8 && seq < 12), leftIn(answers)]).toEqual([[9, 11], 1]);
+    p.room.stop();
+  });
 
   test("an edit the state knows counts also where its own row can't be read", async () => {
     const p = await open(channel(6_000, { 5_200: { from: "ana", body: "the typo" }, 5_400: edit("ana", 5_200, "the word") }), { locked: [5_400] });

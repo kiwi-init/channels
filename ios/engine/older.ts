@@ -1,5 +1,5 @@
 import type { CachedRow, Unread } from "@kiwi/core/cache-row.ts";
-import { GENERAL_ROOM, ignored, isQuiet, type Message } from "@kiwi/core/protocol.ts";
+import { editable, GENERAL_ROOM, ignored, isQuiet, type Message } from "@kiwi/core/protocol.ts";
 import { sentTo } from "@kiwi/core/room-rules.ts";
 import { sameAuthor, type ChannelState } from "@kiwi/core/state.ts";
 import { filedIn, ownPlace, placeParent, surelyIn } from "@kiwi/core/state/places.ts";
@@ -79,7 +79,7 @@ function fileAll(now: Now, all: readonly Message[]): { at: ChannelState; sure: M
   for (const e of all) {
     if (e.ev?.op !== "msg.edit" || refusedEdit(state, e)) continue;
     const m = into.get(e.ev.seq)?.m;
-    if (!m || e.seq <= m.seq || !state.chatBy.has(m.seq) || !sameAuthor(state.members.get(m.from), state.members.get(e.from))) continue;
+    if (!m || e.seq <= m.seq || !editable(m) || !sameAuthor(state.members.get(m.from), state.members.get(e.from))) continue;
     if (state.trust.has(e.seq)) edits.set(m.seq, { body: e.ev.body, at: e.rts ?? e.ts, seq: e.seq });
     else doubtful.set(m.seq, e.seq);
   }
