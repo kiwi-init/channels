@@ -785,6 +785,21 @@ fn done_beside(text: String, data: Value, stderr: Option<&str>) -> Out {
     Ok(out)
 }
 
+fn answer_lines(
+    answers: &[kiwi_core::wire::Message],
+    json: bool,
+    me: &str,
+) -> Result<String, crate::Failure> {
+    let lines: Vec<String> = answers
+        .iter()
+        .map(|m| match json {
+            true => serde_json::to_string(m).map_err(|e| fail(e.to_string())),
+            false => Ok(kiwi_core::format::format_message(m, None, None, Some(me))),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(lines.join("\n"))
+}
+
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("human").and_then(Value::as_bool) == Some(true) {
         return ask_human(shared, c).await;
@@ -1057,15 +1072,16 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .collect::<Vec<_>>()
                 .join("\n"),
             "exit": 2,
+            "lines": true,
         }));
     }
-    let me = s.me().to_string();
-    let lines: Vec<String> = replies
-        .iter()
-        .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
-        .collect();
-    let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
-    done_beside(lines.join("\n"), data, read_by)
+    let mut out = done_beside(
+        answer_lines(&replies, c.json, s.me())?,
+        Value::Null,
+        read_by,
+    )?;
+    out["lines"] = Value::Bool(true);
+    Ok(out)
 }
 
 /// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
@@ -2326,6 +2342,22 @@ async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
 mod tests {
     use super::*;
     use kiwi_core::wire::Message;
+
+    #[test]
+    fn several_answers_are_one_json_object_per_line() {
+        let answers = [(5, "yes,\nhere"), (6, "and here")].map(|(seq, body)| {
+            serde_json::from_value::<Message>(json!({ "v": 1, "id": "a", "from": "jon",
+                "kind": "msg", "body": body, "re": [4], "ts": 0, "seq": seq, "sigOk": true }))
+            .unwrap()
+        });
+        let said = answer_lines(&answers, true, "dev").unwrap();
+        let read: Vec<Value> = said
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(read, answers.map(|m| serde_json::to_value(m).unwrap()));
+        assert_eq!(answer_lines(&[], true, "dev").unwrap(), "");
+    }
 
     #[test]
     fn what_was_decided_before_shows_no_text_of_a_deleted_message() {
