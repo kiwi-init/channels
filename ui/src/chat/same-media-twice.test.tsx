@@ -69,10 +69,10 @@ const files = (box: Box): string[] => (box.nodeName === "BUTTON" ? [box.kids[0]!
 const actions = { docImage: () => new Promise(() => {}) }
 
 const drawn: Record<string, (media: BlockFiles) => ReactNode> = {
-  "before the chunk lands": (media) => <BlockFilesSpots media={media} />,
+  "before the chunk lands": (media) => <BlockFilesSpots media={media} read={undefined} open={() => {}} />,
   "once it is there": (media) => (
     <ActContext.Provider value={{ actions } as unknown as Act}>
-      <BlockFilesView code="c" media={media} open={() => {}} />
+      <BlockFilesView code="c" media={media} read={undefined} kept={new Map()} open={() => {}} />
     </ActContext.Provider>
   ),
 }

@@ -165,8 +165,17 @@ impl Session {
                 continue;
             };
             match self.store_sealed(&raw).await {
-                Ok((id, key)) => out.push(json!({ "name": img["name"], "mime": img["mime"],
-                                                  "ref": { "id": id, "key": key, "size": raw.len() } })),
+                Ok((id, key)) => {
+                    let mut named = img;
+                    if let Some(named) = named.as_object_mut() {
+                        named.remove("data");
+                        named.insert(
+                            "ref".into(),
+                            json!({ "id": id, "key": key, "size": raw.len() }),
+                        );
+                    }
+                    out.push(named);
+                }
                 Err(_) => out.push(img),
             }
         }

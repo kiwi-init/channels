@@ -1,8 +1,10 @@
 import * as Effect from "effect/Effect";
 import { fromBase64, toBase64 } from "../crypto.ts";
+import { measureImage } from "../measure-image.ts";
 import { MAX_IMAGE_BYTES, type ImageAttachment, type InlineImage } from "../protocol.ts";
 import { Rejected } from "../refusals.ts";
 import { fetchBlob, openSized, storeSealed } from "./blob-io.ts";
+import { pictureSizeOf } from "../picture-size.ts";
 import type { ChannelCore } from "./core.ts";
 import { gone, type MemberRefusal } from "./errors.ts";
 import type { Relay } from "./relay.ts";
@@ -12,6 +14,16 @@ export interface ImagesFx {
   image(img: ImageAttachment): Effect.Effect<string | null, MemberRefusal, Relay>;
   images(imgs: readonly ImageAttachment[]): Effect.Effect<InlineImage[], MemberRefusal, Relay>;
   putImage(img: InlineImage): Effect.Effect<ImageAttachment, MemberRefusal | Rejected, Relay>;
+}
+
+function sized(img: ImageAttachment): ImageAttachment {
+  const size = img.data === undefined ? null : measureImage(img.data);
+  return size ? { ...img, ...size } : img;
+}
+
+function allSized(given: ImageAttachment[]): ImageAttachment[] {
+  const imgs = given.map(sized);
+  return imgs.some((img, i) => img !== given[i]) ? imgs : given;
 }
 
 const NO_BLOBS = "this channel's relay doesn't hold images yet: it needs an update";
@@ -46,7 +58,7 @@ export class ChannelImages {
       if (info.blobs !== true) return yield* new Rejected(NO_BLOBS);
       const { id, key, blob } = yield* storeSealed(this.ch, raw).pipe(Effect.mapError(gone));
       blobMemory.set(this.ch.roomId, id, blob);
-      const stored: ImageAttachment = { name: img.name, mime: img.mime, ref: { id, key, size: raw.length } };
+      const stored: ImageAttachment = { name: img.name, mime: img.mime, ref: { id, key, size: raw.length }, ...measureImage(img.data) };
       return stored;
     }),
 
@@ -59,8 +71,9 @@ export class ChannelImages {
     }),
   };
 
-  stored(imgs: ImageAttachment[]): Effect.Effect<ImageAttachment[], never, Relay> {
+  stored(given: ImageAttachment[]): Effect.Effect<ImageAttachment[], never, Relay> {
     return Effect.gen({ self: this }, function* () {
+      const imgs = allSized(given);
       if (!imgs.some((i) => i.data !== undefined)) return imgs;
       const info = yield* Effect.option(this.ch.fx.info());
       if (info._tag === "None" || info.value.blobs !== true) return imgs;
@@ -74,7 +87,7 @@ export class ChannelImages {
             const raw = fromBase64(img.data);
             const { id, key, blob } = yield* storeSealed(this.ch, raw);
             blobMemory.set(this.ch.roomId, id, blob);
-            const ref: ImageAttachment = { name: img.name, mime: img.mime, ref: { id, key, size: raw.length } };
+            const ref: ImageAttachment = { name: img.name, mime: img.mime, ref: { id, key, size: raw.length }, ...pictureSizeOf(img) };
             return ref;
           }).pipe(Effect.orElseSucceed(() => img)),
         { concurrency: 4 },

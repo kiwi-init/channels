@@ -1,5 +1,6 @@
 import "~/i18n/en/spawn"
 import { cutText } from "@kiwi/core/whole-text.ts"
+import { pictureSizeOf } from "@kiwi/core/picture-size.ts"
 import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
@@ -217,7 +218,7 @@ export function makeActions(): Actions {
       if (!(await appCan("putImage"))) throw new Error(t("live.actions.update.for.media"))
       const stored = await link(code).putImage(upload)
       if (!stored.ref) throw new Error(t("live.actions.not.stored", { name: upload.name }))
-      return { name: stored.name, mime: stored.mime, ref: stored.ref }
+      return { name: stored.name, mime: stored.mime, ref: stored.ref, ...pictureSizeOf(stored) }
     },
     putDocFile: async (code, upload) => {
       if (!(await appCan("putFileData"))) throw new Error(t("live.actions.update.for.media"))

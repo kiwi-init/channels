@@ -1,3 +1,4 @@
+import type { PictureSize } from "@kiwi/core/picture-size.ts"
 import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
@@ -372,6 +373,8 @@ export interface DocImage {
   name: string
   mime: string
   ref: { id: string; key: string; size: number }
+  width?: number
+  height?: number
 }
 
 export interface DocFile {
@@ -401,14 +404,10 @@ export interface Image {
   height: number
   alt: string
   id?: string
+  bytes?: number
 }
 
-export interface PictureSize {
-  width: number
-  height: number
-}
-
-export type ImageSpot = { spot: string; alt: string } & ({ state: "waiting"; size?: PictureSize } | { state: "failed" | "gone" })
+export type ImageSpot = { spot: string; alt: string; id?: string; bytes?: number } & ({ state: "waiting"; size?: PictureSize; twin?: string } | { state: "failed" | "gone" })
 
 export interface Reaction {
   emoji: string
@@ -462,6 +461,7 @@ export interface Message {
   images?: (Image | ImageSpot)[]
   files?: readonly DocFile[]
   docMedia?: BlockFiles
+  docRead?: ReadonlyMap<string, Image>
   reactions?: Reaction[]
   ask?: string
   system?: boolean

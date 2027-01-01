@@ -580,3 +580,11 @@ describe("an agent's colour on the phone (T623)", () => {
     expect(color("nova")).not.toBe(color("win"));
   });
 });
+
+test("the phones read a message whose picture says its size, or says nonsense, like any other", async () => {
+  const img = { name: "a.png", mime: "image/png", data: "iVBORw0KGgo=" };
+  const imgs = [img, { ...img, width: 1200, height: 750 }, { ...img, width: "wide", height: -1 }] as NonNullable<Message["imgs"]>;
+  const log = await signedLog([say("dev", "look", { imgs })]);
+  expect(log[0]!.sigOk).toBe(true);
+  expect(view(log, "jow").messages.map((m) => [m.body, m.images])).toEqual([["look", 3]]);
+});

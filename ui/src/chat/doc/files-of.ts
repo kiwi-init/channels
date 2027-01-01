@@ -2,6 +2,8 @@ import type * as Y from "yjs"
 
 import { mediaOfBlock } from "@kiwi/core/doc/blocks.ts"
 
+import { pictureSizeOf } from "@kiwi/core/picture-size.ts"
+
 import type { BlockFiles } from "~/model"
 
 export function withoutPictures(text: string, imgs: BlockFiles["imgs"]): string {
@@ -15,5 +17,5 @@ export function withoutPictures(text: string, imgs: BlockFiles["imgs"]): string 
 
 export function filesOf(doc: Y.Doc, block: string): BlockFiles {
   const { imgs, files } = mediaOfBlock(doc, block)
-  return { imgs: imgs.flatMap((i) => (i.ref ? [{ name: i.name, mime: i.mime, ref: i.ref }] : [])), files }
+  return { imgs: imgs.flatMap((i) => (i.ref ? [{ name: i.name, mime: i.mime, ref: i.ref, ...pictureSizeOf(i) }] : [])), files }
 }

@@ -17,7 +17,7 @@ import { sharedWith } from "@kiwi/core/state/reset.ts"
 import { surelyIn } from "@kiwi/core/state/places.ts"
 import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
-import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
+import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type ImageAttachment, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
 import { sameSeats } from "~/live/board"
 import { besideTheirRoom } from "@kiwi/app/dm.ts"
@@ -596,7 +596,7 @@ export interface Pending {
 }
 
 export interface Pictures {
-  get(seq: number, i: number, alt: string, id?: string): Image | ImageSpot
+  get(seq: number, i: number, alt: string, img?: ImageAttachment): Image | ImageSpot
 }
 
 function whereOf(state: ChannelState, m: Wire, seat: string): Where {
@@ -762,7 +762,7 @@ export function messagesOf(
     const reactions = reactionsOf(seen, m.seq)
     const prs = prLinks(text).map((link) => prOf(seen, link))
     const said = phraseOf(m, me, (name) => (name === me ? "you" : nameIn(seen, name)), new Set((m.re ?? []).flatMap((seq) => bySeq.get(seq)?.from ?? [])))
-    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name, img.ref?.id)] : []))
+    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name, img)] : []))
     return {
       seq: m.seq,
       from: m.from,
