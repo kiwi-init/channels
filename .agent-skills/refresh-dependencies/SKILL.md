@@ -105,7 +105,7 @@ A refresh can push a bundle over its gate:
 - The CLI bundle: `BUDGET_BYTES` in `scripts/build-cli.ts`, checked by
   `bun run build`.
 - The ui bundle: `bun scripts/ui-bundle.ts`.
-- The desktop images: `desktop/scripts/eb-size.ts`.
+- The desktop app: `BUDGET` in `desktop/scripts/el-pack.ts`.
 
 Raising a budget needs the owner's approval in words. Quote the measured size
 in the PR, as #1016 does for the AppImage.
