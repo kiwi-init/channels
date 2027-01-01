@@ -21,12 +21,14 @@ export type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Wherea
 
 type Filing = Pick<ChannelStateDraft, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
+export const askWordsIn = (body: string): string => cutText(body.trim(), ASK_WORDS_MAX);
+
 export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string, at: number, room: string | undefined): AskHead {
   return {
     id: m.seq,
     by: m.from,
     pk,
-    words: cutText(String(m.body ?? "").trim(), ASK_WORDS_MAX),
+    words: askWordsIn(String(m.body ?? "")),
     at,
     ...(room !== undefined ? { room } : {}),
   };

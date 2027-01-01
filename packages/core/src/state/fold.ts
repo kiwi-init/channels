@@ -30,7 +30,7 @@ import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
 import { lookupIn, MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
 import { rootOf, SHUT, shutTo } from "../room-rules.ts";
-import { askHeadOf, askOfMessage, fileTask, fileUnfiled, goneHeads, markIssues, packAsks, readHandedOver, unpackAsks, withRoom } from "./asks.ts";
+import { askHeadOf, askWordsIn, askOfMessage, fileTask, fileUnfiled, goneHeads, markIssues, packAsks, readHandedOver, unpackAsks, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate, withTitleOnly } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
@@ -99,7 +99,7 @@ import type {
   DutyNote,
 } from "./types.ts";
 import { inRoom } from "../room-rules.ts";
-import { DUTY_SAID_MAX, keptOffDuty, newlyTicked, withoutDeleted } from "./duty-notes.ts";
+import { keptOffDuty, newlyTicked, saidIn, saidNow } from "./duty-notes.ts";
 import { packAuthors, unpackAuthors } from "./authors.ts";
 import { same } from "./same.ts";
 
@@ -399,7 +399,7 @@ export function cursor(
   let duty: Duty | null = from?.duty ?? null;
   let checkpoint: LeadCheckpoint | null = from?.checkpoint ?? null;
   const dutyLeft = new Map<string, number>(from?.offDuty?.left);
-  let dutyNotes = withoutDeleted(from?.offDuty?.notes ?? [], new Map(from?.deleted));
+  let dutyNotes = saidNow(from?.offDuty?.notes ?? [], new Map(from?.deleted), new Map(from?.edits));
   const dutyNote = (note: DutyNote): void => void (dutyLeft.size && dutyNotes.push(note));
   const closedNote = (task: Pick<Task, "id" | "title">, seq: number): void => dutyNote({ kind: "closed", task: task.id, title: task.title, seq });
   const standbys = new Map<string, Standby>(from?.standbys);
@@ -537,12 +537,16 @@ export function cursor(
   const goneAsks = goneHeads(heads, (by) => asPerson(by) === false);
   for (const t of tasks.values()) if (t.ask !== undefined && goneAsks.has(t.ask)) delete t.ask;
   const unfiled = fileUnfiled(tasks, (t) => asPerson(t.createdBy) === true);
+  const worded = (h: AskHead): AskHead => {
+    const edit = edits.get(h.id);
+    return deleted.has(h.id) ? { ...h, words: DELETED } : edit ? { ...h, words: askWordsIn(edit.body) } : h;
+  };
   const askHeads = shown<number, AskHead>(
     heads
       .filter((h) => !goneAsks.has(h.id))
       .concat(unfiled)
       .sort((a, b) => a.id - b.id)
-      .map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]),
+      .map((h) => [h.id, withRoom(worded(h), { roomOf, tasks })]),
   );
   const specs = shown<number, Spec>(from?.specs?.filter((sp) => !goneAsks.has(sp.ask)).map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
@@ -975,7 +979,7 @@ export function cursor(
           ask: r,
           by: m.from,
           seq: m.seq,
-          said: inlineText(String(m.body ?? ""), DUTY_SAID_MAX),
+          said: saidIn(String(m.body ?? "")),
           ...(lostRoom(m.seq) || lostRoom(r) ? {} : { room: roomOf.get(m.seq) ?? GENERAL_ROOM }),
         });
         if (settles && handed && !handed.answer && answersLeadAsk(members, handed, isLeadNow(member) ? m.from : null, m.from)) {
@@ -1046,13 +1050,15 @@ export function cursor(
         if (author === undefined) reject(`no message #${ev.seq} that can be edited or deleted`);
         else if (!sameAuthor(members.get(author), member)) reject(`only who wrote #${ev.seq} edits or deletes it`);
         else if (deleted.has(ev.seq)) reject(`#${ev.seq} is already deleted`);
-        else if (ev.op === "msg.edit") edits.set(ev.seq, { body: ev.body, at, seq: m.seq });
         else {
-          deleted.set(ev.seq, at);
-          edits.delete(ev.seq);
+          if (ev.op === "msg.edit") edits.set(ev.seq, { body: ev.body, at, seq: m.seq });
+          else {
+            deleted.set(ev.seq, at);
+            edits.delete(ev.seq);
+          }
           const head = askHeads.get(ev.seq);
-          if (head) askHeads.set(ev.seq, { ...head, words: DELETED });
-          dutyNotes = withoutDeleted(dutyNotes, deleted);
+          if (head) askHeads.set(ev.seq, worded(head));
+          dutyNotes = saidNow(dutyNotes, deleted, edits);
         }
         return;
       }

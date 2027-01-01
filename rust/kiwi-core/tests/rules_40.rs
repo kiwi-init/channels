@@ -7,7 +7,7 @@ use kiwi_core::state::asks::unpack_asks;
 use kiwi_core::state::authors::unpack_authors;
 use kiwi_core::state::fold::fold_with_base;
 use kiwi_core::state::specs::with_title_only;
-use kiwi_core::state::types::{FoldBase, Roster, SecretRoom, Spec};
+use kiwi_core::state::types::{DutyNote, FoldBase, Roster, SecretRoom, Spec};
 use kiwi_core::wire::Message;
 use serde_json::{Map, Value, json};
 
@@ -663,6 +663,74 @@ fn what_is_refused_in_the_open_stays_known_outside_next_to_what_is_refused_in_a_
         for seq in &general {
             assert_eq!(json!(state.trust[seq]), "verified", "#{seq}");
             assert_eq!(state.room_of[seq], "general", "#{seq}");
+        }
+    }
+}
+
+#[test]
+fn an_edit_changes_the_words_of_a_request_and_of_an_answer_quoted_to_the_lead() {
+    let saved: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let edited = &saved["edited"];
+    let roster: Roster = serde_json::from_value(edited["roster"].clone()).unwrap();
+    let now = saved["now"].as_i64().unwrap();
+    let go = |messages: &[Message], from: Option<&FoldBase>, through: i64| {
+        let after = from.map_or(0, |b| b.n);
+        let part: Vec<Message> = messages
+            .iter()
+            .filter(|m| m.seq > after && m.seq <= through)
+            .cloned()
+            .collect();
+        let mut kept = None;
+        let mut keep = |b: FoldBase| kept = Some(b);
+        let state = fold_with_base(&part, &roster, now, None, None, from, Some(&mut keep));
+        (state, base_from_wire(&to_wire(&kept.unwrap())).unwrap())
+    };
+    let view = |s: &ChannelState| json!([s.ask_heads, s.off_duty, s.tasks]);
+    for case in edited["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let messages: Vec<Message> = serde_json::from_value(case["messages"].clone()).unwrap();
+        let (whole, _) = go(&messages, None, i64::MAX);
+        let refused: Vec<i64> = whole.rejected.keys().copied().collect();
+        assert_eq!(json!(refused), case["refused"], "{name}");
+        if let Some(words) = case["words"].as_str() {
+            let head = &whole.ask_heads[&1];
+            assert_eq!(head.words.as_deref(), Some(words), "{name}");
+            assert_eq!(head.goal.as_deref(), Some("the goal"), "{name}");
+        } else {
+            let off = json!(whole.off_duty);
+            assert_eq!(off["notes"][0]["said"], case["said"], "{name}");
+        }
+        for cut in messages.iter().map(|m| m.seq) {
+            let (_, base) = go(&messages, None, cut);
+            let mut first_words = base.clone();
+            let changed: Vec<i64> = base.edits.iter().map(|(seq, _)| *seq).collect();
+            for h in first_words.ask_heads.iter_mut().flatten() {
+                if changed.contains(&h.id) {
+                    h.words = Some("first words".into());
+                }
+            }
+            for n in first_words
+                .off_duty
+                .iter_mut()
+                .flatten()
+                .flat_map(|o| &mut o.notes)
+            {
+                if let DutyNote::Answer { seq, said, .. } = n
+                    && changed.contains(seq)
+                {
+                    *said = "first words".into();
+                }
+            }
+            for rules in [38, 40] {
+                first_words.rules = Some(rules);
+                let (state, _) = go(&messages, Some(&first_words), i64::MAX);
+                assert_eq!(view(&state), view(&whole), "{name}, rules {rules} at {cut}");
+            }
+            for then in messages.iter().map(|m| m.seq).filter(|s| *s >= cut) {
+                let (_, again) = go(&messages, Some(&base), then);
+                let (state, _) = go(&messages, Some(&again), i64::MAX);
+                assert_eq!(view(&state), view(&whole), "{name} at {cut} and {then}");
+            }
         }
     }
 }

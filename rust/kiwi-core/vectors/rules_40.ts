@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { publicBoard } from "../../../packages/core/src/public-base.ts";
-import { fold, type FoldBase, type Roster } from "../../../packages/core/src/state.ts";
+import { fold, handedOver, type FoldBase, type Roster } from "../../../packages/core/src/state.ts";
 
 const T = 1_800_000_000_000;
 
@@ -509,6 +509,42 @@ const copies = {
   ],
 };
 
+const edit = (seq: number, from: string, of: number, body: string) => ev(seq, from, { op: "msg.edit", seq: of, body });
+const asked = (...more: Raw[]): Raw[] => [
+  say(1, "ana", { body: "first words" }),
+  ev(2, "lead", task("a task"), { re: [1] }),
+  ev(3, "ana", { op: "ask.name", ask: 1, name: "the goal" }),
+  ...more,
+  say(6000, "dev"),
+  say(11_500, "dev"),
+  say(11_501, "dev"),
+];
+const answeredAway = (...more: Raw[]): Raw[] => [
+  ev(1, "jow", { op: "lead.standby", name: "dev", on: true }),
+  say(2, "helper", { kind: "blocking", to: ["lead"], body: handedOver("helper", "Which database?", {}) }),
+  ev(3, "lead", { op: "lead.duty", to: "dev", from: 0, checkpoint: "#2 is open" }),
+  say(4, "dev", { re: [2], to: ["helper"], body: "first words" }),
+  ...more,
+  say(6000, "helper"),
+  say(11_500, "helper"),
+  say(11_501, "helper"),
+];
+const edited = {
+  roster: [...roster, seat("helper", "agent")],
+  cases: [
+    { name: "a request edited twice", messages: asked(edit(4, "ana", 1, "second words"), edit(5, "ana-phone", 1, "third words")), words: "third words", refused: [] },
+    { name: "the same two edits the other way round", messages: asked(edit(4, "ana-phone", 1, "third words"), edit(5, "ana", 1, "second words")), words: "second words", refused: [] },
+    { name: "an edit long after the request", messages: [...asked(), edit(11_502, "ana", 1, "second words")], words: "second words", refused: [] },
+    { name: "an edit longer than a heading", messages: asked(edit(4, "ana", 1, `  ${"long ".repeat(60)}`)), words: "long ".repeat(40), refused: [] },
+    { name: "an edit by somebody else", messages: asked(edit(4, "rui", 1, "not mine")), words: "first words", refused: [4] },
+    { name: "deleted after an edit", messages: asked(edit(4, "ana", 1, "second words"), ev(5, "ana", { op: "msg.delete", seq: 1 })), words: "[deleted]", refused: [] },
+    { name: "edited after it was deleted", messages: asked(ev(4, "ana", { op: "msg.delete", seq: 1 }), edit(5, "ana", 1, "second words")), words: "[deleted]", refused: [5] },
+    { name: "an answer given while the lead was away, edited twice", messages: answeredAway(edit(5, "dev", 4, "second words"), edit(6, "dev", 4, "third\nwords")), said: "third words", refused: [] },
+    { name: "such an answer, edited by somebody else", messages: answeredAway(edit(5, "helper", 4, "not mine")), said: "first words", refused: [5] },
+    { name: "such an answer, deleted after an edit", messages: answeredAway(edit(5, "dev", 4, "second words"), ev(6, "dev", { op: "msg.delete", seq: 4 })), said: "[deleted]", refused: [] },
+  ],
+};
+
 const far = 2 ** 53;
 const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["empty", [], true],
@@ -537,4 +573,4 @@ const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["two parts", [1, 1], true],
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, noisy, copies, lists })}\n`);
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, noisy, copies, edited, lists })}\n`);
