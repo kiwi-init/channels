@@ -1,7 +1,6 @@
 import "~/i18n/en/v2"
 
 import { t } from "~/i18n/i18n"
-import { haptic } from "~/kit/haptic"
 import { clock, dateFormat, sameDay, useNow } from "~/kit/time"
 import type { Channel, CheckpointAgent, CheckpointRound } from "~/model"
 import { nickname } from "~/names"
@@ -32,7 +31,6 @@ export function Checkpoints({ channel }: { channel: Channel }) {
   const agents = channel.people.filter((p) => p.kind === "agent" && !p.left)
   if (!agents.length) return null
   const ask = () => {
-    haptic("alignment")
     askCheckpoints(
       channel.code,
       agents.filter((p) => p.reach === "running").map((p) => p.name)

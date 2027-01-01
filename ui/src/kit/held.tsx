@@ -3,7 +3,6 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
 import "~/i18n/en/settings"
 import { t } from "~/i18n/i18n"
-import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
 import { type Held as Change, heldNow, holdAgain, holdValue, settleHeld, undoHeld, useHeld as useHeldStore, whenOver } from "~/v2/held"
@@ -24,16 +23,14 @@ export function useHeld(id: string, commit: (value: string) => void): Held {
   }, [commit])
   const hold = useCallback(
     (next: string, label: string) => {
-      haptic("generic")
       holdValue(id, label, next, () => {
-        haptic("levelChange")
         sending.current(next)
       })
     },
     [id]
   )
   const undo = useCallback(() => {
-    if (undoHeld(id)) haptic("alignment")
+    undoHeld(id)
   }, [id])
   const flush = useCallback(() => settleHeld(id), [id])
   return { value: live?.value ?? null, at: live?.until ?? 0, hold, undo, flush }
@@ -56,8 +53,7 @@ function say(changes: readonly Change[], where: (id: string) => string | undefin
       label: t("settings.undo"),
       lasts: { key: id, until: (over) => whenOver(held, over) },
       run: () => {
-        if (heldNow().includes(held) && undoHeld(id)) haptic("levelChange")
-        else announce(t("v2.held.too.late", { what: text }), "error")
+        if (!(heldNow().includes(held) && undoHeld(id))) announce(t("v2.held.too.late", { what: text }), "error")
       },
     })
   }

@@ -17,7 +17,6 @@ import {
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
 import type { Channel } from "~/model"
@@ -85,7 +84,6 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
   const editing = can ? asked : null
   const names = all.map((s) => s.name)
   const save = (s: Schedule): Promise<boolean> => {
-    haptic("generic")
     return app.actions.setFact(code, `${SCHEDULE_FACT}${s.name}`, scheduleText(s))
   }
   const renamed = async (was: Schedule, name: string, how: Renaming) => {
@@ -94,7 +92,6 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
     if (end === "removed" && facts.has(`${RAN_FACT}${was.name}`)) void app.actions.clearFact(code, `${RAN_FACT}${was.name}`)
   }
   const remove = async (name: string) => {
-    haptic("levelChange")
     setEditing(null)
     const words = kept.get(name)
     const cleared = await Promise.all(scheduleFacts(name, facts).map((key) => app.actions.clearFact(code, key)))

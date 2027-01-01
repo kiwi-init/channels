@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Details, failedToast, failure, type Failure } from "~/kit/failed"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago, useNow } from "~/kit/time"
 import { copyText } from "~/kit/toasts"
@@ -147,7 +146,6 @@ function InlineForgetAgents({ device, agents, onCancel, onForget }: { device: De
         <ForgetChoice
           on={!keep}
           pick={() => {
-            haptic("alignment")
             setKeep(false)
           }}
           label={t("settings.computers.forget.lost")}
@@ -156,7 +154,6 @@ function InlineForgetAgents({ device, agents, onCancel, onForget }: { device: De
         <ForgetChoice
           on={keep}
           pick={() => {
-            haptic("alignment")
             setKeep(true)
           }}
           label={t("settings.computers.forget.keep")}
@@ -364,12 +361,10 @@ export function ComputersPage() {
   }
 
   const startForgetDevice = (d: Device, runner: Device | null, keepAgents?: LaunchedAgent[]) => {
-    haptic("generic")
     holdForgetDevice(actions, t("settings.computers.forgetting", { device: d.label }), d, runner, keepAgents)
   }
 
   const startForgetComputer = (c: Computer) => {
-    haptic("generic")
     holdForgetComputer(actions, t("settings.computers.forgetting", { device: c.label }), c)
   }
 
@@ -378,7 +373,6 @@ export function ComputersPage() {
     void actions.launchedFrom(ids).then(
       (agents) => {
         if (agents.length) {
-          haptic("alignment")
           setForgetting({ row: d, runner, agents })
         } else {
           startForgetDevice(d, runner)
@@ -396,18 +390,15 @@ export function ComputersPage() {
   const a = acts()
   const hooks: Hooks = {
     renew: (rowId, ...ids) => {
-      haptic("generic")
       actions.renewDevice(...ids)
       flashRenewed([rowId])
     },
     forgetDevice: askForgetDevice,
     forgetComputer: (c) => {
       if (!isPhone(c)) return startForgetComputer(c)
-      haptic("alignment")
       setAskingPhone(c.id)
     },
     toggle: (id) => {
-      haptic("alignment")
       setShown((was) => (was === id ? null : id))
     },
     link: setLinking,
@@ -416,7 +407,6 @@ export function ComputersPage() {
 
   const renewAll = () => {
     if (!due.ids.length) return
-    haptic("levelChange")
     actions.renewDevice(...due.ids)
     flashRenewed(due.rows)
   }
@@ -434,7 +424,6 @@ export function ComputersPage() {
       : toggle(
           remote.on,
           a.act(t("settings.computers.remote"), () => {
-            haptic("alignment")
             remote.set(!remote.on)
           }),
           say("settings.computers.remote.hint"),

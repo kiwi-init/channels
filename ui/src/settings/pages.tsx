@@ -10,7 +10,6 @@ import { useEffect, useState, type ReactNode } from "react"
 import { LANG_NAMES, LANGS, setLanguage, t, useLanguage, type LangPref } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Details, failedToast, failure, type Failure } from "~/kit/failed"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { hostOf } from "~/kit/host-of"
 import { copyText } from "~/kit/toasts"
@@ -128,7 +127,6 @@ export function AccountPage() {
   const a = acts()
   const startUnlink = () => {
     if (!account.github) return
-    haptic("generic")
     holdUnlink(actions, t("settings.account.unlinking", { login: account.github.login }))
   }
   const md = accountPage(account, usage, loginKey, !!unlinkHeld, over.md(a), a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
@@ -207,7 +205,6 @@ function LanguageSelect() {
           const prev = pref
           const next = e.target.value as LangPref
           if (next === prev) return
-          haptic("alignment")
           setLanguage(next)
           const label = next === "system" ? t("settings.language.system") : LANG_NAMES[next]
           changeUndoable(t("settings.undo.changed", { label: t("settings.language"), value: label }), () => setLanguage(prev))
@@ -237,7 +234,6 @@ export function AppearancePage() {
 
   const pickWithUndo = <T,>(label: string, valueLabel: string, apply: (v: T) => void, prev: T, next: T) => {
     if (prev === next) return
-    haptic("alignment")
     apply(next)
     changeUndoable(t("settings.undo.changed", { label, value: valueLabel }), () => apply(prev))
   }
@@ -346,7 +342,6 @@ function featureRows(a: Acts, on: readonly string[]): string[] {
         on.includes(n.id),
         a.act(n.title, () => {
           const was = on.includes(n.id)
-          haptic("alignment")
           setFeature(n.id, !was)
           changeUndoable(n.title, () => setFeature(n.id, was))
         }),

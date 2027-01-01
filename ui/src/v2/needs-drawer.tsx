@@ -2,7 +2,6 @@ import "~/i18n/en/v2"
 import { Suspense, useEffect, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { later } from "~/kit/later"
 import type { Channel } from "~/model"
@@ -23,7 +22,6 @@ export function NeedsDrawer({ channel, onClose }: { channel: Channel; onClose: (
   if (count > 0 && clear) setClear(false)
   useEffect(() => {
     if (!clear) return
-    haptic("levelChange")
     const timer = setTimeout(onClose, CLEAR_MS)
     return () => clearTimeout(timer)
   }, [clear, onClose])

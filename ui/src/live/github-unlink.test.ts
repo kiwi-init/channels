@@ -14,7 +14,6 @@ g.window = {
   addEventListener: () => {},
   kiwi: {
     getSnapshot: () => ({}),
-    haptic: async () => {},
     onStore: () => {},
     onGithubCode: () => {},
     githubCancel: async () => {},

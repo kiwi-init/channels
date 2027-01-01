@@ -9,7 +9,6 @@ import { PRESETS } from "@kiwi/core/presets.ts"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Toggle } from "~/kit/form"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { useApp } from "~/nav"
 import { Row, Seg } from "~/settings/controls"
@@ -132,7 +131,6 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
   const own = app.ownPersonalities
   const set = (patch: Partial<Personality>) => setDraft((d) => ({ ...d, ...patch }))
   const toggle = (c: Capability) => {
-    haptic("alignment")
     set({ capabilities: CAPABILITIES.filter((x) => (x === c ? !draft.capabilities.includes(c) : draft.capabilities.includes(x))) })
   }
   const addArea = () => {
@@ -238,7 +236,6 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
             type="button"
             className="btn is-danger is-small"
             onClick={() => {
-              haptic("generic")
               holdDeletePersonality(app.actions, t("settings.personalities.deleted", { name: start.name }), start.id)
               onDone()
             }}

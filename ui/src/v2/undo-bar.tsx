@@ -3,7 +3,6 @@ import { useState } from "react"
 import "~/i18n/en/settings"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { undoHeld, type Held } from "~/v2/held"
 
@@ -23,7 +22,7 @@ function Bar({ held, more, tone }: { held: Held; more: number; tone: "live" | "a
         type="button"
         className="v2-set-undo-btn"
         onClick={() => {
-          if (undoHeld(held.id)) haptic("levelChange")
+          undoHeld(held.id)
         }}
       >
         {t("settings.undo")}

@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react"
 
-import { haptic } from "~/kit/haptic"
 import type { Account, Actions, Computer, Device, KeptAgent, LaunchedAgent, ThisComputer } from "~/model"
 import { hold, undoable, useHeld, type Held } from "~/v2/held"
 
@@ -22,7 +21,6 @@ export const isDestructive = (id: string): boolean => id.startsWith(SETTINGS_HOL
 export const changeUndoable = (label: string, revert: () => void): void => undoable(SETTINGS_CHANGE, label, revert)
 
 const landed = (run: () => void) => (): void => {
-  haptic("generic")
   run()
 }
 

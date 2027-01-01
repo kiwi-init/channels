@@ -20,7 +20,6 @@ import { RailIcons } from "~/v2/rail-icons"
 import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
 import { sayLost } from "~/kit/held"
-import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
@@ -415,7 +414,6 @@ function ColumnGrip({
         if (!g) return
         const to = dragColumn(g.from, g.x - e.clientX, limits)
         if (to.icons !== g.icons) {
-          haptic("alignment")
           g.icons = to.icons
           setHeld({ icons: to.icons })
           if (!onFold) onLive(to)
@@ -552,7 +550,6 @@ function useLetIn(channel: Channel | null) {
     const step = letInStep(asked.current, code ? { code, waiting } : null)
     asked.current = step.asked
     if (!step.joined) return
-    haptic("levelChange")
     announce(t("v2.join.in", { name: title }))
   }, [code, waiting, title])
 }

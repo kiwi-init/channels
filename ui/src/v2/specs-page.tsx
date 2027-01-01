@@ -8,7 +8,6 @@ import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Failed, failure, type Failure } from "~/kit/failed"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { mod } from "~/kit/keys"
 import { ago } from "~/kit/time"
@@ -175,7 +174,6 @@ function InlineNewSpec({ channel, onClose }: { channel: Channel; onClose: () => 
       setBusy(false)
       return
     }
-    haptic("generic")
     setBusy(false)
     onClose()
     go({ to: "spec", ask, part: "spec" })
@@ -245,7 +243,6 @@ export function SpecsPage({ channel }: { channel: Channel }) {
             type="button"
             className="v2-specs-new"
             onClick={() => {
-              haptic("alignment")
               setMaking(true)
             }}
           >

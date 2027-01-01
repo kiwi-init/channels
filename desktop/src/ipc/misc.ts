@@ -27,7 +27,6 @@ export function miscCalls(
   | "takeDroppedFiles"
   | "takePastedImage"
   | "setBadge"
-  | "haptic"
   | "pageDrawn"
   | "setAppearance"
   | "windowControl"
@@ -68,10 +67,6 @@ export function miscCalls(
       host.badge(count);
     },
     pageDrawn: () => host.pageDrawn(),
-    haptic: (kind: string) => {
-      if (kind !== "alignment" && kind !== "levelChange" && kind !== "generic") throw new Error("a haptic is alignment, levelChange or generic");
-      host.haptic(kind);
-    },
     setAppearance: (appearance: string) => {
       if (appearance !== "system" && appearance !== "light" && appearance !== "dark") throw new Error("an appearance is system, light or dark");
       host.appearance(appearance);

@@ -6,7 +6,6 @@ import { effortsFor, type Choice, type Kit } from "@kiwi/core/kits.ts"
 import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { Pick } from "~/v2/pick"
 
@@ -106,7 +105,6 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
   }
   const reach = (i: number) => {
     if (i === (held.current ?? at)) return
-    haptic(i === 0 || i === last ? "levelChange" : "alignment")
     held.current = i
     setDrag(i)
   }
@@ -115,7 +113,6 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
     setDrag(null)
     const id = options[i]?.id
     if (id === undefined || i === at) return
-    haptic("generic")
     onChange(id)
   }
   const finish = () => {
@@ -144,7 +141,6 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
           if (e.button !== 0) return
           holdStill(e)
           const i = stop(e)
-          if (i !== shown) haptic("alignment")
           held.current = i
           setDrag(i)
         }}

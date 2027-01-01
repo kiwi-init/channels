@@ -6,7 +6,6 @@ import type { RemoteFolders } from "@kiwi/core/remote-start.ts"
 import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { store } from "~/live/value"
 import type { Computer, RemoteLook } from "~/model"
@@ -60,7 +59,6 @@ export function RemoteFolder({ on, device, value, onChange }: { on: string; devi
   }, [placesOn, on])
   useEffect(load, [load])
   const again = () => {
-    haptic("alignment")
     setNow({ at: "asking" })
     load()
   }
@@ -112,7 +110,6 @@ function Browse({ on, device, look, value, onChange }: { on: string; device: str
     }
   }
   const show = () => {
-    haptic("alignment")
     setOpen(true)
     void go(value || look.home || "/", !!value)
   }
@@ -156,7 +153,6 @@ function Browse({ on, device, look, value, onChange }: { on: string; device: str
                     type="button"
                     disabled={busy}
                     onClick={() => {
-                      haptic("alignment")
                       void go(under(at.path, name))
                     }}
                   >
@@ -193,7 +189,6 @@ function Browse({ on, device, look, value, onChange }: { on: string; device: str
               aria-pressed={f === value}
               title={f}
               onClick={() => {
-                haptic("alignment")
                 asked.current++
                 setOpen(false)
                 onChange(f)

@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Track } from "~/kit/glide"
-import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { HeldStrip } from "~/kit/held"
 import { Icon } from "~/kit/icons"
@@ -43,14 +42,12 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
     if (commitNow) {
       if (target.value === value) return
       const prev = value
-      haptic("alignment")
       onChange(target.value)
       onCommit(prev, target.value)
       return
     }
     if (target.value !== drag.current.last) {
       drag.current.last = target.value
-      haptic("alignment")
       onChange(target.value)
     }
   }
@@ -78,7 +75,6 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
     setDragging(false)
     setSettingsPreviewing(false)
     if (last !== start) {
-      haptic("levelChange")
       onCommit(start, last)
     }
   }
@@ -167,7 +163,6 @@ export function FontPicker({ value, options, onChange }: { value: TextFont; opti
           aria-pressed={v === value}
           onClick={() => {
             if (v === value) return
-            haptic("alignment")
             onChange(v)
           }}
         >
@@ -185,7 +180,7 @@ export function SettingsHeld({ held }: { held: Held }) {
       at={held.until}
       undo={t("settings.undo")}
       onUndo={() => {
-        if (undoHeld(held.id)) haptic("levelChange")
+        undoHeld(held.id)
       }}
     />
   )

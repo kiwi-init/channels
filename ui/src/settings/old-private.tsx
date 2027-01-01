@@ -4,7 +4,6 @@ import { useEffect, useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { Confirm } from "~/kit/confirm"
-import { haptic } from "~/kit/haptic"
 import { dateFormat } from "~/kit/time"
 import { announce } from "~/kit/toasts"
 import type { Key } from "~/i18n/en"
@@ -77,7 +76,6 @@ export function useOldPrivate(): OldPrivateHere {
     if (held.kind !== "listed") return
     ask(false)
     setHeld({ kind: "working" })
-    haptic("levelChange")
     const gone = await deleteOldPrivate(held.mark).catch((err: unknown): OldPrivateGone => {
       console.error("deleteOldPrivate", err)
       return "unknown"

@@ -6,7 +6,6 @@ import { draftedWith } from "~/chat/drafted"
 import { useRestored } from "~/chat/drafts"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
-import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
@@ -96,11 +95,9 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
     if (!was) return
     writeAccess(stateOf(p), was, writes(p.name))
     drop(p.name)
-    haptic("levelChange")
   }
   const remove = (p: Person) => {
     setTools(null)
-    haptic("generic")
     hold(removeKey(channel.code, p.name), shown(p), () => app.actions.removeMember(channel.code, p.name))
   }
   useRestored()
@@ -144,7 +141,7 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
                     undoAccess: () => undoAccess(p),
                     remove: () => remove(p),
                     undoRemove: () => {
-                      if (undoHeld(removeKey(channel.code, p.name))) haptic("levelChange")
+                      undoHeld(removeKey(channel.code, p.name))
                     },
                   }
                 : null
