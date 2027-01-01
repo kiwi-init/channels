@@ -13,7 +13,7 @@ import { Awareness } from "y-protocols/awareness"
 import * as Y from "yjs"
 import type { DocEvent, WireError } from "../../../desktop/src/bridge.ts"
 import { followLines, OTHERS_FIRST_MS } from "~/chat/doc/follow-lines"
-import { linePosted } from "~/chat/doc/own-lines"
+import { linePosted, OWN_LINES_KEY } from "~/chat/doc/own-lines"
 import { t } from "~/i18n/i18n"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
@@ -21,6 +21,18 @@ import { saveChannels, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { publish, type Run } from "~/live/store"
 import type { Channel } from "~/model"
 import { wrote } from "~/words"
+
+const disk = new Map<string, string>()
+const storageWas = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) },
+})
+
+afterAll(() => {
+  if (storageWas) Object.defineProperty(globalThis, "localStorage", storageWas)
+  else Reflect.deleteProperty(globalThis, "localStorage")
+})
 
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } }]
 const actions = makeActions()
@@ -76,6 +88,8 @@ let gate: Y.Doc | null
 let lost: object
 let isSynced: boolean
 let sending: Promise<void>
+let hangs: boolean
+let unloaded: number
 
 function shown(): void {
   const all = [...messages, ...events].sort((a, b) => a.seq - b.seq)
@@ -90,7 +104,7 @@ function shown(): void {
       docs: new Map([["main", "th1"]]),
       ...lost,
     },
-    messages: all,
+    messages: all.filter((m) => m.seq !== unloaded),
     roster,
     send: async (_body: string, opts: SendOptions) => {
       sent.push(opts)
@@ -100,7 +114,7 @@ function shown(): void {
     },
     ch: {
       pk: "pk-jow",
-      olderRows: async () => ({ rows: [], done: true }),
+      olderRows: () => (hangs ? new Promise(() => {}) : Promise.resolve({ rows: [], done: true })),
       openRows: async (rows: readonly Wire[]) => rows,
       doc: (_thread: string, _th: string, on: (e: DocEvent) => void) => {
         opens++
@@ -147,6 +161,9 @@ beforeEach(async () => {
   gate = null
   lost = {}
   isSynced = true
+  hangs = false
+  unloaded = 0
+  disk.clear()
   over = 0
   stop = onAnnounce((text, _tone, action) => {
     said.push({ text, action })
@@ -414,7 +431,7 @@ test("a change that never got to write because a newer Channels writes there off
   expect(notices()).toEqual([[notEdited(), undefined]])
 })
 
-const correct = (seq: number, edited: string | null) => actions.correctLine!("c", seq, edited)
+const correct = (seq: number, edited: string | null, block = "") => actions.correctLine!("c", seq, edited, { thread: "main", block })
 
 test("a line is corrected only to what its message is known to say", async () => {
   arrive.whole()
@@ -779,4 +796,206 @@ test("an edit whose channel leaves the app's list while it is being sent leaves 
   event(head, { op: "msg.edit", seq: 1, body: "mine" })
   arrive.whole()
   expect(await isPressed()).toBe(false)
+})
+
+const ownLine = (words: string): string => {
+  const id = say(host, words)
+  messages.push({ v: 1, id: "m9", seq: 9, from: "jow", pk: "pk-jow", sigOk: true, ts: 9000, kind: "msg", body: words, block: { th: "th1", id } } as Wire)
+  return id
+}
+
+const fromEarlierWindow = (words: string): string => {
+  const id = ownLine(words)
+  disk.set(OWN_LINES_KEY, JSON.stringify([{ block: id, seq: 9 }]))
+  return id
+}
+
+const shutsOut = (): void => {
+  gate = new Y.Doc()
+  Y.applyUpdate(gate, Y.encodeStateAsUpdate(host))
+  raiseWriterFloor(gate, DOC_LEVEL + 1)
+}
+
+const shutsOutLater = (): (() => void) => {
+  const open = new Y.Doc()
+  Y.applyUpdate(open, Y.encodeStateAsUpdate(host))
+  gate = open
+  return () => raiseWriterFloor(open, DOC_LEVEL + 1)
+}
+
+test("after a restart an edit leaves the line as it is", async () => {
+  arrive.whole()
+  const id = fromEarlierWindow("posted words")
+  event(101, { op: "msg.edit", seq: 9, body: "new words" })
+  const follower = followLines(host, "jow", correct)
+  follower.take([{ seq: 9, from: "jow", at: 1, text: wrote("new words"), block: id, where: { kind: "room", room: "general" }, edited: 101_000 }])
+  await passes(OTHERS_FIRST_MS + 100)
+  await passes(100)
+  follower.stop()
+  expect(texts()).toEqual(["old words", "other words", "posted words"])
+})
+
+test("a message deleted outside the loaded messages takes its line along, and only its own", async () => {
+  arrive.whole()
+  const id = fromEarlierWindow("deleted words")
+  unloaded = 9
+  event(101, { op: "msg.delete", seq: 9 })
+  const follower = followLines(host, "jow", correct)
+  follower.take([])
+  await passes(100)
+  expect(texts()).toEqual(["old words", "other words", "deleted words"])
+  follower.take([], (seq) => actions.isDeleted!("c", seq))
+  await passes(100)
+  follower.stop()
+  expect(texts()).toEqual(["old words", "other words"])
+  expect(blocksOf(host).some((b) => b.id === id)).toBe(false)
+})
+
+test("a message that isn't loaded and isn't deleted keeps its line", async () => {
+  arrive.whole()
+  const id = fromEarlierWindow("kept words")
+  unloaded = 9
+  shown()
+  expect(actions.isDeleted!("c", 9)).toBe(false)
+  expect(await correct(9, null, id)).toBe("no-doc")
+  expect(texts()).toEqual(["old words", "other words", "kept words"])
+})
+
+test.each([
+  ["an edit", { op: "msg.edit", seq: 1, body: "new words" }, "new words", () => notEdited()],
+  ["a deletion", { op: "msg.delete", seq: 1 }, null, () => notDeleted()],
+] as const)("a line's correction to %s that is refused after it was written says so", async (_, ev, words, notice) => {
+  shutsOut()
+  arrive.whole()
+  event(101, ev)
+  void correct(1, words)
+  await passes(1_000)
+  expect(notices()).toEqual([[notice(), undefined]])
+  await passes(60_000)
+  expect(notices()).toHaveLength(1)
+})
+
+test("a deletion goes in time though the correction before it waits for an older message that never comes", async () => {
+  arrive.whole()
+  const id = ownLine("posted words")
+  linePosted(id, "posted words")
+  messages = messages.map((m) => ({ ...m, re: [5] }))
+  lost = { placeOf: new Map(), threadOf: new Map(), roomOf: new Map() }
+  hangs = true
+  const line = { seq: 9, from: "jow", at: 1, block: id, where: { kind: "room", room: "general" } } as const
+  const follower = followLines(host, "jow", correct)
+  event(101, { op: "msg.edit", seq: 9, body: "new words" })
+  follower.take([{ ...line, text: wrote("new words"), edited: 101_000 }])
+  await passes(OTHERS_FIRST_MS + 100)
+  event(102, { op: "msg.delete", seq: 9 })
+  follower.take([{ ...line, text: wrote(""), deleted: true }])
+  await passes(100)
+  expect(texts()).toEqual(["old words", "other words", "posted words"])
+  await passes(15_000)
+  await passes(100)
+  follower.stop()
+  expect(texts()).toEqual(["old words", "other words"])
+})
+
+test.each([
+  ["its place is looked up", 0],
+  ["its document opens", 10],
+] as const)("an edit's correction that turns into a deletion while %s is told as a deletion", async (_, ms) => {
+  const shuts = shutsOutLater()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  void correct(1, "new words")
+  if (ms) await passes(ms)
+  expect(opens).toBe(ms ? 1 : 0)
+  shuts()
+  event(102, { op: "msg.delete", seq: 1 })
+  arrive.whole()
+  await passes(1_000)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
+})
+
+test.each([
+  ["refused after it was written", false],
+  ["refused at once", true],
+] as const)("a deletion %s replaces the notice of the edit refused before it, once", async (_, isKnown) => {
+  shutsOut()
+  arrive.whole()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  void correct(1, "new words")
+  await passes(1_000)
+  expect(notices()).toEqual([[notEdited(), undefined]])
+  if (isKnown) raiseWriterFloor(host, DOC_LEVEL + 1)
+  event(102, { op: "msg.delete", seq: 1 })
+  void correct(1, null)
+  await passes(16_000)
+  const both = [
+    [notEdited(), undefined],
+    [notDeleted(), undefined],
+  ]
+  expect(notices()).toEqual(both)
+  void correct(1, null)
+  await passes(16_000)
+  expect(notices()).toEqual(both)
+})
+
+test("a correction refused at once says nothing of its own", async () => {
+  raiseWriterFloor(host, DOC_LEVEL + 1)
+  arrive.whole()
+  event(101, { op: "msg.delete", seq: 1 })
+  const end = correct(1, null)
+  await passes(16_000)
+  expect(await end).toBe("stuck")
+  expect(said).toEqual([])
+})
+
+test.each([
+  ["isn't loaded", 9],
+  ["is loaded", 0],
+] as const)("a deleted message that %s keeps its line until its thread is known, and then takes it along", async (_, hidden) => {
+  arrive.whole()
+  fromEarlierWindow("deleted words")
+  unloaded = hidden
+  lost = { docs: new Map() }
+  event(101, { op: "msg.delete", seq: 9 })
+  const follower = followLines(host, "jow", correct)
+  follower.take([], (seq) => actions.isDeleted!("c", seq))
+  await passes(100)
+  expect(texts()).toEqual(["old words", "other words", "deleted words"])
+  lost = {}
+  shown()
+  await passes(OTHERS_FIRST_MS + 100)
+  await passes(100)
+  follower.stop()
+  expect(texts()).toEqual(["old words", "other words"])
+})
+
+test.each([
+  ["at once", true],
+  ["late too", false],
+] as const)("an edit's refusal that comes after its message's deletion was refused %s is told as a deletion, once", async (_, isKnown) => {
+  shutsOut()
+  arrive.whole()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  const edit = correct(1, "new words")
+  await passes(5)
+  expect(await edit).toBe("done")
+  expect(notices()).toEqual([])
+  if (isKnown) raiseWriterFloor(host, DOC_LEVEL + 1)
+  event(102, { op: "msg.delete", seq: 1 })
+  const deletion = correct(1, null)
+  await passes(5)
+  expect(await deletion).toBe(isKnown ? "stuck" : "done")
+  expect(notices()).toEqual([])
+  await passes(100)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
+})
+
+test("an edit of mine that is refused after its message was deleted elsewhere is told as a deletion", async () => {
+  shutsOut()
+  arrive.whole()
+  actions.editMessage("c", 1, "new words")
+  await passes(5)
+  expect(notices()).toEqual([])
+  event(head + 1, { op: "msg.delete", seq: 1 })
+  await passes(100)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
 })
