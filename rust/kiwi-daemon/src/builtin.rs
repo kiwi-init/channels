@@ -2,13 +2,14 @@
 //! Anything else goes to the registered [`crate::Commands`] (kiwi-core's handlers).
 
 use crate::agent::{self, AgentHandle, AgentSpec, SeatSpec};
+use crate::hooks::config::{Config, alias, seats_at};
 use crate::seat_turns::Turn;
 use crate::store::{AgentRow, now_ms};
 use crate::worktree;
 use crate::{Failure, Shared};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 type Out = Result<Value, Failure>;
@@ -40,22 +41,26 @@ fn done(text: String, data: Value) -> Out {
     Ok(json!({ "text": text, "data": data }))
 }
 
-fn in_channels(shared: &Shared) -> Result<bool, String> {
-    let config = crate::hooks::config::load(&shared.home)?;
-    Ok(config
-        .get("channels")
-        .and_then(Value::as_object)
-        .is_some_and(|m| !m.is_empty()))
+fn bound_channel(config: &Config, cwd: &Path) -> Option<String> {
+    cwd.ancestors()
+        .flat_map(|dir| seats_at(config, &dir.to_string_lossy()))
+        .map(|seat| alias(&seat).to_string())
+        .next()
 }
 
 async fn lock(shared: &Arc<Shared>, c: &CmdParams, verb: &str) -> Out {
-    if in_channels(shared).map_err(fail)? {
+    let config = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let channels = config.get("channels").and_then(Value::as_object);
+    if channels.is_some_and(|m| !m.is_empty()) {
         return match verb {
             "release" => crate::cmds::leases::unlock(shared, c).await,
             _ => crate::cmds::leases::lock(shared, c).await,
         };
     }
-    if let Some(named) = crate::session::resolve::named_channel(&c.args, &c.env) {
+    let named = crate::session::resolve::named_channel(&c.args, &c.env)
+        .map(str::to_string)
+        .or_else(|| bound_channel(&config, &c.cwd));
+    if let Some(named) = named {
         return Err(fail(format!(
             "unknown channel \"{named}\": {} is in no channel (is KIWI_HOME the right folder?)",
             shared.home.display()

@@ -2,7 +2,7 @@
 //! listed and let go by the seat the command speaks for.
 
 use super::{Out, arg, done, fail, fail_exit, pos};
-use crate::session::lease::{Blocks, Left};
+use crate::session::lease::{AFTER_SKEW_MS, Blocks, Left};
 use crate::session::send::SendError;
 use crate::session::state::Session;
 use crate::store::now_ms;
@@ -48,36 +48,55 @@ struct Asked<'a> {
     blocks: Blocks,
 }
 
+async fn look(
+    shared: &Shared,
+    seat: &Mutex<Session>,
+    name: &str,
+) -> Result<Option<Lease>, SendError> {
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s.state(&shared.store, now_ms()).await?;
+    Ok(view.state.leases.get(name).cloned())
+}
+
 async fn ask(
     shared: &Shared,
     seat: &Mutex<Session>,
+    me: &str,
     a: &Asked<'_>,
     until: Option<i64>,
-) -> Result<Lease, Failure> {
-    let mut unsure = false;
+) -> Result<Option<Lease>, Failure> {
+    let late = || until.is_none_or(|u| now_ms() >= u);
     loop {
-        let mut s = seat.lock().await;
-        if unsure {
-            s.look_again();
-            let me = s.me().to_string();
-            if let Ok(view) = s.state(&shared.store, now_ms()).await
-                && let Some(l) = view.state.leases.get(a.name)
-                && place_in(l, &me) > 0
-            {
-                return Ok(l.clone());
-            }
-        }
-        let asked = s
+        let from = now_ms() - AFTER_SKEW_MS;
+        let asked = seat
+            .lock()
+            .await
             .lease(&shared.store, a.name, a.ttl, a.note, Some(a.blocks))
             .await;
-        drop(s);
         let e = match asked {
-            Ok(l) => return Ok(l),
+            Ok(l) => return Ok(Some(l)),
+            Err(e) if !e.passes() => return Err(stopped(&e, a.name, false)),
             Err(e) => e,
         };
-        unsure |= e.passes();
-        if !e.passes() || until.is_none_or(|u| now_ms() >= u) {
+        let holds = |l: &Lease| l.holder.as_deref() == Some(me);
+        let landed = |l: &Lease| {
+            place_in(l, me) > 0 || (holds(l) && l.until >= from + (a.ttl * 1000.0) as i64)
+        };
+        let unsure = loop {
+            match look(shared, seat, a.name).await {
+                Ok(Some(l)) if landed(&l) => return Ok(Some(l)),
+                Ok(l) => break l.as_ref().is_some_and(holds),
+                Err(e) if !e.passes() => return Err(stopped(&e, a.name, true)),
+                Err(_) if late() => break true,
+                Err(_) => tokio::time::sleep(WAIT_POLL).await,
+            }
+        };
+        if until.is_none() {
             return Err(stopped(&e, a.name, unsure));
+        }
+        if late() {
+            return Ok(None);
         }
         tokio::time::sleep(WAIT_POLL).await;
     }
@@ -86,10 +105,16 @@ async fn ask(
 async fn leave(shared: &Shared, seat: &Mutex<Session>, name: &str) -> Result<Left, SendError> {
     let until = now_ms() + LEAVE_WITHIN_MS;
     loop {
-        let left = seat.lock().await.leave_line(&shared.store, name).await;
+        let left = seat
+            .lock()
+            .await
+            .leave_line(&shared.store, name, until)
+            .await;
         match left {
             Err(e) if e.passes() && now_ms() < until => {}
-            left => return left,
+            Ok(None) => {}
+            Ok(Some(left)) => return Ok(left),
+            Err(e) => return Err(e),
         }
         tokio::time::sleep(WAIT_POLL).await;
     }
@@ -99,6 +124,34 @@ fn stays(name: &str, holder: &str) -> String {
     format!(
         "you stay in line, because a person who leaves it ends {holder}'s hold (kiwi unlock {name} does that)"
     )
+}
+
+async fn time_up(
+    shared: &Shared,
+    seat: &Mutex<Session>,
+    me: &str,
+    name: &str,
+    wait_text: &str,
+    mut out: Vec<String>,
+) -> Out {
+    let end = match leave(shared, seat, name).await {
+        Ok(Left::Mine(l)) => {
+            out.push(lease_line(&l, me, now_ms()));
+            return done(out.join("\n"), json!(l));
+        }
+        Ok(Left::Stays { holder }) => stays(name, &holder),
+        Ok(Left::Out) => format!("you left the line (kiwi lock {name} --wait asks again)"),
+        Err(e) if e.out_of_the_channel() => return Err(fail(e.text())),
+        Err(e) => format!(
+            "leaving the line failed ({}), so you may still be in it: kiwi unlock {name} leaves it",
+            e.text()
+        ),
+    };
+    Ok(json!({
+        "text": out.join("\n"),
+        "stderr": format!("channels: {name} wasn't yours within {wait_text}: {end}"),
+        "exit": 2,
+    }))
 }
 
 /// `["lock"]` and `["lock", "take"]`: list, or take NAME.
@@ -172,7 +225,10 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         note: arg(c, "note"),
         blocks,
     };
-    let lease = ask(shared, &seat, &asked, until).await?;
+    let wait_text = arg(c, "wait").unwrap_or_default();
+    let Some(lease) = ask(shared, &seat, &me, &asked, until).await? else {
+        return time_up(shared, &seat, &me, &name, wait_text, vec![]).await;
+    };
     if lease.holder.as_deref() == Some(me.as_str()) {
         return done(lease_line(&lease, &me, now_ms()), json!(lease));
     }
@@ -238,25 +294,7 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     }
-    let wait_text = arg(c, "wait").unwrap_or_default();
-    let end = match leave(shared, &seat, &name).await {
-        Ok(Left::Mine(l)) => {
-            out.push(lease_line(&l, &me, now_ms()));
-            return done(out.join("\n"), json!(l));
-        }
-        Ok(Left::Stays { holder }) => stays(&name, &holder),
-        Ok(Left::Out) => format!("you left the line (kiwi lock {name} --wait asks again)"),
-        Err(e) if e.out_of_the_channel() => return Err(fail(e.text())),
-        Err(e) => format!(
-            "leaving the line failed ({}), so you may still be in it: kiwi unlock {name} leaves it",
-            e.text()
-        ),
-    };
-    Ok(json!({
-        "text": out.join("\n"),
-        "stderr": format!("channels: {name} wasn't yours within {wait_text}: {end}"),
-        "exit": 2,
-    }))
+    time_up(shared, &seat, &me, &name, wait_text, out).await
 }
 
 /// `["lock", "release"]` (`kiwi unlock NAME`).
@@ -300,9 +338,14 @@ mod tests {
 
     impl Line {
         async fn behind_ash() -> Line {
-            let ch = Channel::new(1, |_| ("ash", "hello".into())).await;
-            let line = Line::of(ch).await;
+            let line = Line::with_nobody().await;
             line.ash(json!({ "op": "lease.take", "name": "build", "ttl": 600 }));
+            line
+        }
+
+        async fn with_nobody() -> Line {
+            let line = Line::of(Channel::new(1, |_| ("ash", "hello".into())).await).await;
+            line.kept().envs[0]["ts"] = json!(now_ms());
             line
         }
 
@@ -318,10 +361,13 @@ mod tests {
         }
 
         fn ash(&self, ev: Value) {
+            self.ash_at(ev, now_ms());
+        }
+
+        fn ash_at(&self, ev: Value, at: i64) {
             let mut kept = self.kept();
             let seq = kept.envs.len() as i64 + 1;
-            kept.envs
-                .push(self.ch.event_at(seq, ev, now_ms(), now_ms()));
+            kept.envs.push(self.ch.event_at(seq, ev, at, at));
         }
 
         fn lock(&self, wait: Option<&str>) -> JoinHandle<Out> {
@@ -417,9 +463,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_person_whose_wait_ran_out_leaves_the_agent_its_lease() {
-        let ch = Channel::new(1, |_| ("ash", "hello".into())).await;
-        let line = Line::of(ch).await;
-        line.kept().envs[0]["ts"] = json!(now_ms());
+        let line = Line::with_nobody().await;
         ended(line.lock(None)).await.unwrap();
         let out = ended(line.lock_as("ash", Some("3s"))).await.unwrap();
         assert_eq!(out["exit"], 2, "{out}");
@@ -453,9 +497,71 @@ mod tests {
     async fn an_ask_whose_answer_was_lost_keeps_its_place() {
         let line = Line::behind_ash().await;
         line.kept().posts = Posts::AnswerLost;
-        let e = ended(line.lock(None)).await.unwrap_err().error;
-        assert!(e.contains("you may hold build or be in line for it"), "{e}");
+        let out = ended(line.lock(None)).await.unwrap();
+        assert_eq!(out["exit"], IN_LINE, "{out}");
         assert_eq!(line.wrens_place().await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_free_lock_whose_answer_was_lost_is_held() {
+        for wait in [None, Some("3s"), Some("60s")] {
+            let line = Line::with_nobody().await;
+            line.kept().posts = Posts::AnswerLost;
+            let out = ended(line.lock(wait)).await.unwrap();
+            assert_eq!(out["data"]["holder"], "wren", "{out}");
+            assert_eq!(out.get("exit"), None);
+            assert_eq!(line.kept().envs.len(), 1 + 3, "one ask, sent three times");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_renewal_that_never_arrived_is_not_told_as_one() {
+        let line = Line::with_nobody().await;
+        let seat = line.d.shared.session("main", "wren").unwrap();
+        let store = &line.d.shared.store;
+        let short = seat
+            .lock()
+            .await
+            .lease(store, "build", 600.0, None, None)
+            .await;
+        assert!(short.is_ok());
+        line.kept().posts = Posts::Refused;
+        let e = ended(line.lock(None)).await.unwrap_err().error;
+        assert!(e.contains("you may hold build"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_channel_busy_for_the_whole_wait_ends_it_like_any_other() {
+        let line = Line::behind_ash().await;
+        line.kept().down = Some(BUSY);
+        let out = ended(line.lock(Some("3s"))).await.unwrap();
+        assert_eq!(out["exit"], 2);
+        let said = out["stderr"].as_str().unwrap();
+        assert!(said.contains("you may still be in it"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn an_ask_that_never_arrived_is_not_told_as_a_place() {
+        let line = Line::behind_ash().await;
+        line.kept().posts = Posts::Refused;
+        let e = ended(line.lock(None)).await.unwrap_err().error;
+        assert!(!e.contains("you may hold build"), "{e}");
+        let out = ended(line.lock(Some("3s"))).await.unwrap();
+        assert_eq!(out["exit"], 2, "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_hold_about_to_run_out_when_the_wait_ends_is_waited_for() {
+        let line = Line::with_nobody().await;
+        let taken = now_ms() - 592_000;
+        line.kept().envs[0]["ts"] = json!(taken);
+        line.ash_at(
+            json!({ "op": "lease.take", "name": "build", "ttl": 600 }),
+            taken,
+        );
+        let out = ended(line.lock(Some("2s"))).await.unwrap();
+        assert_eq!(out["data"]["holder"], "wren", "{out}");
+        assert_eq!(out.get("exit"), None);
     }
 
     #[tokio::test]

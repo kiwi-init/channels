@@ -967,6 +967,15 @@ async fn a_lock_in_no_channel_says_so() {
     let empty = asked(&[], json!({}), json!({})).await.unwrap();
     assert_eq!(empty["text"], format!("no leases {here}"));
 
+    let bound = json!({ "channels": {}, "bindings": {
+        (home.path().parent().unwrap().to_string_lossy()): { "alias": "side", "as": "wren" }
+    } });
+    std::fs::write(home.path().join("config.json"), bound.to_string()).unwrap();
+    for verb in [&["take"][..], &["release"], &[]] {
+        let e = asked(verb, build(), json!({})).await.unwrap_err();
+        assert!(e.error.contains("unknown channel \"side\""), "{}", e.error);
+    }
+
     std::fs::write(home.path().join("config.json"), "{ broken").unwrap();
     for verb in [&["take"][..], &["release"], &[]] {
         let e = asked(verb, build(), json!({})).await.unwrap_err();

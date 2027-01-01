@@ -18,7 +18,7 @@ use kiwi_core::wire::TaskState;
 use serde_json::json;
 
 const MAX_LEASE_SECONDS: f64 = kiwi_proto::message::MAX_LEASE_SECONDS as f64;
-const AFTER_SKEW_MS: i64 = kiwi_proto::wire::AFTER_SKEW_MS as i64;
+pub(crate) const AFTER_SKEW_MS: i64 = kiwi_proto::wire::AFTER_SKEW_MS as i64;
 const RENEW_RACES: usize = 5;
 
 /// Which task a new lease waits on (`--task`): a named one, or the one this seat is doing.
@@ -248,24 +248,29 @@ impl Session {
         &mut self,
         store: &Store,
         name: &str,
-    ) -> Result<Left, SendError> {
+        until: i64,
+    ) -> Result<Option<Left>, SendError> {
         let me = self.me().to_string();
         self.look_again();
         let state = self.now_state(store).await?;
         let Some(lease) = state.leases.get(name) else {
-            return Ok(Left::Out);
+            return Ok(Some(Left::Out));
         };
-        match &lease.holder {
-            Some(h) if *h == me => Ok(Left::Mine(lease.clone())),
-            _ if place_in(lease, &me) == 0 => Ok(Left::Out),
+        let now = now_ms();
+        let soon = now < until && lease.until <= until && next_in(lease, now) == Some(me.as_str());
+        let left = match &lease.holder {
+            Some(h) if *h == me => Left::Mine(lease.clone()),
+            _ if place_in(lease, &me) == 0 => Left::Out,
+            Some(_) if soon => return Ok(None),
             Some(h) if state.members.get(&me).is_some_and(is_person) => {
-                Ok(Left::Stays { holder: h.clone() })
+                Left::Stays { holder: h.clone() }
             }
             _ => {
                 self.free_lease(store, name, None).await?;
-                Ok(Left::Out)
+                Left::Out
             }
-        }
+        };
+        Ok(Some(left))
     }
 
     async fn free_lease(
@@ -336,17 +341,17 @@ mod tests {
         wren.lease(&ch.store, "build", 600.0, None, None)
             .await
             .unwrap();
-        let held = wren.leave_line(&ch.store, "build").await.unwrap();
-        assert!(matches!(held, Left::Mine(l) if l.holder.as_deref() == Some("wren")));
-        let out = ash.leave_line(&ch.store, "build").await.unwrap();
-        assert_eq!(out, Left::Out);
+        let held = wren.leave_line(&ch.store, "build", 0).await.unwrap();
+        assert!(matches!(held, Some(Left::Mine(l)) if l.holder.as_deref() == Some("wren")));
+        let out = ash.leave_line(&ch.store, "build", 0).await.unwrap();
+        assert_eq!(out, Some(Left::Out));
         assert_eq!(ch.kept.lock().unwrap().envs.len(), 2);
         ash.lease(&ch.store, "build", 600.0, None, None)
             .await
             .unwrap();
         let holder = "wren".to_string();
-        let stays = ash.leave_line(&ch.store, "build").await.unwrap();
-        assert_eq!(stays, Left::Stays { holder });
+        let stays = ash.leave_line(&ch.store, "build", 0).await.unwrap();
+        assert_eq!(stays, Some(Left::Stays { holder }));
         let state = ash.now_state(&ch.store).await.unwrap();
         assert_eq!(state.leases["build"].holder.as_deref(), Some("wren"));
     }
