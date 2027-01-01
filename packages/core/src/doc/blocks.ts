@@ -336,6 +336,16 @@ function retype(t: Y.XmlText, from: string, to: string): void {
   if (to.length - head - tail) t.insert(head, to.slice(head, to.length - tail));
 }
 
+export function blockWords(doc: Y.Doc, id: string): string | null {
+  const nodes = blockElement(doc, id)?.toArray();
+  return nodes
+    ? nodes
+        .filter((node) => !isMedia(node))
+        .map(lineText)
+        .join("\n")
+    : null;
+}
+
 export function rewriteBlock(doc: Y.Doc, id: string, text: string): boolean {
   const el = blockElement(doc, id);
   const meta = el && metaOf(el);
