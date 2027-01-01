@@ -491,6 +491,7 @@ try {
     const page = await newPage(port);
     const gone = await lost(page, key, name);
     if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${name})`);
+    if (process.platform === "win32") await showsItsWindow();
     if (name === STARTS.at(-1)?.name) {
       await sendsTheDraft(page);
       say("the draft that came over was sent, picture included, with the account that came over");
