@@ -6,7 +6,6 @@ import { binDir } from "@kiwi/core/node/shell-path.ts";
 import { VERSION } from "../version.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { bindingFor } from "./listeners.ts";
-import { launcher } from "../launcher.ts";
 import { SOURCE_HOOKS_ENV } from "./source-hooks.ts";
 
 const MARK = "# kiwi";
@@ -38,8 +37,8 @@ export type HookWrite = { kind: "wrote"; what: string } | { kind: "refused"; why
 
 class SourceHooks extends Error {}
 
-export function sourceHooksRefused(env: Record<string, string | undefined> = process.env, main: string = Bun.main, via: string | null = launcher): string | null {
-  if (via || !/\.(ts|js)$/.test(main) || env[SOURCE_HOOKS_ENV] === "1") return null;
+export function sourceHooksRefused(env: Record<string, string | undefined> = process.env, main: string = Bun.main): string | null {
+  if (!/\.(ts|js)$/.test(main) || env[SOURCE_HOOKS_ENV] === "1") return null;
   return `wrote no hooks: this kiwi runs from source (${main}), so its hooks would run this checkout and break once it moves. Install them with the installed kiwi (\`kiwi hooks install\`), or set ${SOURCE_HOOKS_ENV}=1 to write them from here`;
 }
 
@@ -73,7 +72,6 @@ export function liveSelf(own: string[], installed: string = join(binDir(), "kiwi
 }
 
 export function selfArgv(): string[] {
-  if (launcher) return liveSelf([launcher]);
   const compiled = !/\.(ts|js)$/.test(Bun.main);
   return compiled ? liveSelf([stableBin(process.execPath)]) : [Bun.which("bun") ?? process.execPath, Bun.main];
 }
@@ -109,7 +107,6 @@ export function selfIdentity(): string | null {
 }
 
 function selfRunnable(): boolean {
-  if (launcher) return runnable(launcher);
   if (!/\.(ts|js)$/.test(Bun.main)) return runnable(process.execPath);
   try {
     return statSync(Bun.main).isFile() && runnable(Bun.which("bun") ?? process.execPath);
