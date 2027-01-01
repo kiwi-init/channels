@@ -7,6 +7,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -19,13 +21,18 @@ import com.kiwiinit.channels.engine.QuoteView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.wire
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.Feed
 import com.kiwiinit.channels.model.Filter
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.rows
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,7 +57,13 @@ class DeletedTest {
     private val design = Spot(DEV, DESIGN_ROOM)
     private val app get() = RuntimeEnvironment.getApplication()
 
-    private fun start(): AppModel = sample(app) { JsonNull }
+    private val pictures = mutableListOf<Int>()
+
+    private fun start(): AppModel = sample(app) { request ->
+        if (request.getValue("op").jsonPrimitive.content != "image") return@sample JsonNull
+        pictures += request.getValue("seq").jsonPrimitive.int
+        JsonPrimitive(PICTURE)
+    }
 
     private fun MessageView.gone() = copy(body = "", shown = "", plain = "", images = 0, reactions = emptyList(), deleted = true)
 
@@ -80,6 +93,7 @@ class DeletedTest {
     fun aDeletedMessageSaysSoAndAnEditedOneShowsItsNewWords() {
         val model = start()
         show(model, general)
+        compose.onRoot().captureRoboImage("build/screens/message-before.png")
         model.hears(line(model, 5).gone(), line(model, 6).now("Fixed at the root."))
         compose.waitForIdle()
         compose.onNodeWithText("Fonts on dark mode are broken in the entire app").assertDoesNotExist()
@@ -114,6 +128,25 @@ class DeletedTest {
         assertEquals(listOf("", "Keep the lead first.", "This one"), lines.map { it.shown })
         assertEquals(listOf(true, false, false), lines.map { it.deleted })
         assertEquals(QuoteView(first.seq, first.from, "", deleted = true), lines.last().quote)
+    }
+
+    @Test
+    fun aPictureThatIsOpenClosesWhenItsMessageIsDeleted() {
+        val model = start()
+        val sketch = model.feeds.getValue(design.id).messages.last().copy(images = 1)
+        model.feeds[design.id] = Feed(listOf(sketch), whole = true)
+        show(model, design)
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Picture").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Picture").performClick()
+        compose.onNodeWithContentDescription("Share").assertExists()
+        assertEquals(listOf(sketch.seq), pictures)
+
+        model.hears(sketch.gone())
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Share").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Picture").assertDoesNotExist()
+        runBlocking { model.image(DEV, sketch.seq, 0) }
+        assertEquals("it isn't in memory any more", listOf(sketch.seq, sketch.seq), pictures)
     }
 
     @Test

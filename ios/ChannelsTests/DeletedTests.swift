@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import Channels
@@ -39,6 +41,45 @@ final class DeletedTests: XCTestCase {
         XCTAssertEqual(LiveAgents.line(room), "All green")
     }
 
+    func testTheConversationShowsADeletedAndAnEditedMessage() async throws {
+        let (model, sample) = try start()
+        var room = sample
+        room.messages = [line(901, "The release is on Tuesday."), line(902, "My private number is in the notes."), line(903, "Did you see it?", quoting: 902)]
+        model.take(.room(room))
+        let window = try show(model, room.code)
+        defer { window.isHidden = true }
+        try await shot(window, "messages before")
+        room.messages = [
+            line(901, "The release is on Thursday.", edited: true), line(902, "", deleted: true), line(903, "Did you see it?", quoting: 902, quoteDeleted: true),
+        ]
+        room.changed = Array(room.messages.prefix(2))
+        model.take(.room(room))
+        try await shot(window, "messages deleted and edited")
+    }
+
+    private func show(_ model: AppModel, _ code: String) throws -> UIWindow {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw XCTSkip("no screen") }
+        let lock = Lock()
+        lock.locked = false
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ConversationScreen(start: Spot(code: code)) }
+                .environment(model)
+                .environment(lock)
+                .environment(\.scenePhase, .active))
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private func shot(_ window: UIWindow, _ name: String) async throws {
+        try await Task.sleep(for: .seconds(1))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func start() throws -> (AppModel, RoomView) {
         let model = AppModel()
         let room = try Demo.room()
@@ -53,10 +94,13 @@ final class DeletedTests: XCTestCase {
         model.take(.room(room))
     }
 
-    private func line(_ seq: Int, _ words: String, from: String = "ana", quoting: Int? = nil, deleted: Bool = false, edited: Bool = false) -> MessageView {
+    private func line(_ seq: Int, _ words: String, from: String = "ana", quoting: Int? = nil, quoteDeleted: Bool = false, deleted: Bool = false, edited: Bool = false)
+        -> MessageView
+    {
         MessageView(
             seq: seq, from: from, at: Double(seq) * 1000, kind: "msg", body: words, event: false, mine: false,
-            quote: quoting.map { QuoteView(seq: $0, from: "ana", words: "the secret") }, choices: [], chosen: nil, waiting: false, images: 0, task: nil, reactions: [],
+            quote: quoting.map { QuoteView(seq: $0, from: "ana", words: quoteDeleted ? "" : "the secret", deleted: quoteDeleted) }, choices: [], chosen: nil, waiting: false,
+            images: 0, task: nil, reactions: [],
             shown: words, plain: words, deleted: deleted, edited: edited)
     }
 }

@@ -356,7 +356,10 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 }
                 if (room.changed.isNotEmpty() && room.changed != before?.changed) {
                     for (id in feeds.keys.filter { it.startsWith("${room.code}|") }) feeds[id] = feeds.getValue(id).with(room.changed)
-                    if (room.changed.any { it.deleted }) File(app.cacheDir, "shared").deleteRecursively()
+                    if (room.changed.any { it.deleted }) {
+                        pictures.evictAll()
+                        File(app.cacheDir, "shared").deleteRecursively()
+                    }
                 }
                 feeds["${room.code}|${room.place}"] = Feed(room.messages, room.whole)
                 rooms[room.code] = room

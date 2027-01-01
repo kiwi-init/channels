@@ -309,6 +309,7 @@ final class AppModel {
             let wentLive = room.connection == .live && rooms[room.code]?.connection != .live
             if let changed = room.changed, !changed.isEmpty, changed != rooms[room.code]?.changed {
                 for (id, feed) in feeds where id.hasPrefix("\(room.code)|") { feeds[id] = feed.with(changed) }
+                if changed.contains(where: \.isDeleted) { pictures.removeAllObjects() }
             }
             feeds["\(room.code)|\(room.place)"] = Feed(messages: room.messages, whole: room.whole)
             defer { settle(room.code) }
