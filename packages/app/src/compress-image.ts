@@ -67,7 +67,6 @@ async function fitCanvas(width: number, height: number, limit: number, draw: Dra
 }
 
 async function viaApp(b: KiwiBridge, file: Blob, limit: number): Promise<Compressed | null> {
-  if (!("compressImage" in b)) return null;
   const got = await b.compressImage(await readBase64(file), limit).catch(() => null);
   return got ? { mime: got.type, data: got.data } : null;
 }

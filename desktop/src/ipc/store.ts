@@ -1,7 +1,7 @@
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import type { ComputerView, PendingItem, PersonView } from "../bridge.ts";
 import type { Serves } from "../calls.ts";
-import { mergePublicChannels, migrateEntries, movedRelay, normalizeRelay, publicComputer, publicPerson } from "../guard.ts";
+import { mergePublicChannels, migrateEntries, movedRelay, normalizeRelay, publicPerson } from "../guard.ts";
 import type { Host } from "../host.ts";
 import { unpairAt } from "../remote.ts";
 import { mutate, personSigner, store } from "../store.ts";
@@ -16,7 +16,7 @@ function unpair(gone: readonly ComputerView[]): void {
   for (const c of gone) void unpairAt(asker, c.machinePk);
 }
 
-export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "saveComputers" | "forgetComputer" | "setPending"> {
+export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "forgetComputer" | "setPending"> {
   return {
     setRelayUrl: (url: string) => {
       const norm = normalizeRelay(url);
@@ -60,14 +60,6 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
         s.migrated = true;
       });
       return added;
-    },
-    saveComputers: (computers: ComputerView[]) => {
-      const kept = new Set(computers.map((c) => c.machinePk));
-      const gone = store.computers.filter((c) => !c.own && !kept.has(c.machinePk));
-      const own = store.computers.filter((c) => c.own);
-      const others = computers.filter((c) => !own.some((o) => o.machinePk === c.machinePk));
-      mutate((s) => (s.computers = [...own, ...others.map(publicComputer)]));
-      unpair(gone);
     },
     forgetComputer: (machinePk: string) => {
       const gone = store.computers.filter((c) => c.machinePk === machinePk);

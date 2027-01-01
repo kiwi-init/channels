@@ -23,7 +23,7 @@ import { bootId, pidAlive } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll, type Outcome } from "../../up/all.ts";
 import { tmuxLauncher } from "../../up/launch.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
-import { dryRunLine, membershipIn, nicknameOf, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
+import { dryRunLine, membershipIn, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
 import { beforeThisBoot, readRunning, stoppedThisBoot, type StoppedSeat } from "../../up/running.ts";
 import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
 import { restoreSeat, type RestoreDeps, type Started } from "../../up/restore.ts";
@@ -35,7 +35,7 @@ import { args, opt } from "../args.ts";
 import { type Command, die, keepDaemon, out } from "../context.ts";
 
 const USAGE =
-  "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --seat HANDLE [-c CHANNEL] [--pane] [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --reports ID[,ID]... --json · kiwi up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
+  "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --seat HANDLE [-c CHANNEL] [--pane] [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
 const BIND_MS = 60_000;
 const ANSWER_MS = 60_000;
 const REPORT_KEEP_MS = 86_400_000;
@@ -131,7 +131,7 @@ const readMembers = (alias: string, handles: readonly string[]) =>
     for (const as of handles) {
       const read = yield* openSession(alias, ch, as).pipe(
         Effect.flatMap((s) => s.state()),
-        Effect.map(({ state }): Roll => new Map([...state.members.values()].map((m) => [m.name, { active: m.active, ...(m.display ? { display: m.display } : {}) }]))),
+        Effect.map(({ state }): Roll => new Map([...state.members.values()].map((m) => [m.name, m.active]))),
         Effect.catchCause((cause) => Effect.succeed(closedIn(cause) ? CLOSED : (Cause.pretty(cause).split("\n")[0] ?? "the channel couldn't be read").replace(/^Error: /, ""))),
       );
       if (typeof read !== "string") return read;
@@ -319,7 +319,6 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
           ? {
               result: "restored",
               why: `${restored.resumed ? "it resumed its session and answered" : "a fresh session took the seat and answered"}${restored.missing.length ? `; not restored: ${restored.missing.join(", ")}` : ""}`,
-              ...(restored.missing.length ? { vars: restored.missing } : {}),
               ...(restored.place ? { place: restored.place } : {}),
             }
           : { result: restored.kind, why: restored.why, ...(restored.kind === "failed" && restored.place ? { place: restored.place } : {}) },
@@ -364,16 +363,6 @@ const followWaiting = (waiting: readonly Extract<Outcome, { result: "waiting" }>
     return failed;
   });
 
-const reportsNow = (ids: readonly string[]) =>
-  Effect.sync(() =>
-    ids.map((report) => {
-      const r = readReport(report);
-      return r
-        ? { report, result: r.result, why: placedWhy(r.why, r.place), ...(r.vars?.length ? { vars: r.vars } : {}), ...(r.place ? { place: r.place } : {}) }
-        : { report, result: "failed" as const, why: "no report for it: the seat's kiwi up ended without writing one" };
-    }),
-  );
-
 const everySeat = (bindMs: number, answerMs: number) =>
   Effect.gen(function* () {
     const selection = readSelection(opt.only);
@@ -391,14 +380,13 @@ const everySeat = (bindMs: number, answerMs: number) =>
     if (typeof picked === "string") return yield* die(picked);
     const planned = picked.map((p) => (p.kind === "stopped" && namedOnly(selection, p) ? p.start : p));
     const tmux = Bun.which(process.env.KIWI_TMUX || "tmux");
-    if (!planned.length) return out(opt.json ? JSON.stringify({ seats: [], tmux: tmux !== null }) : "no seats on this computer");
+    if (!planned.length) return out(opt.json ? JSON.stringify({ seats: [] }) : "no seats on this computer");
     pruneReports(Date.now() - REPORT_KEEP_MS);
     pruneTickets();
-    const member = yield* membership(readersFor(every, planned));
-    const plans = withMembers(planned, member);
+    const plans = withMembers(planned, yield* membership(readersFor(every, planned)));
     if (opt["dry-run"] && opt.json) {
       const ran = new Set((ranBefore() ?? []).map((s) => `${s.alias}\u0000${s.as}`));
-      return out(JSON.stringify({ seats: plans.map((p) => planJson(p, ran.has(`${p.alias}\u0000${p.as}`), nicknameOf(member(p.alias, p.as)))), tmux: tmux !== null }));
+      return out(JSON.stringify({ seats: plans.map((p) => planJson(p, ran.has(`${p.alias}\u0000${p.as}`))) }));
     }
     if (opt["dry-run"]) {
       for (const p of plans) out(dryRunLine(p));
@@ -474,11 +462,6 @@ export const upCommands: Record<string, Command> = {
         return token ? 0 : 1;
       }
       if (opt["set-launcher"] !== undefined) return yield* setLauncher(opt["set-launcher"], opt.seat);
-      if (opt.reports !== undefined) {
-        const ids = opt.reports.split(",").filter(Boolean);
-        if (!opt.json || !ids.length || !ids.every(isReportId) || opt.seat !== undefined || opt.only !== undefined || opt["dry-run"]) return yield* die(USAGE);
-        return out(JSON.stringify({ reports: yield* reportsNow(ids) }));
-      }
       const bindMs = yield* secondsOpt("bind-timeout", BIND_MS);
       const answerMs = yield* secondsOpt("answer-wait", ANSWER_MS);
       if (opt.seat !== undefined) {

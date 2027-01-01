@@ -19,6 +19,14 @@ export function uiBooted(): void {
   booted = true;
 }
 
+export function pageDrawn(): void {
+  void bridge()
+    ?.pageDrawn()
+    .catch(() => {
+      // The window still shows by itself: when Chromium says the page is painted, or after its limit.
+    });
+}
+
 export const uiFailed = (error: unknown): void => report("uiError", error);
 
 export const pageFailed = (error: unknown, before?: string, after?: string): void => report("pageError", error, before, after);

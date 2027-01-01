@@ -560,7 +560,7 @@ export class Channel {
   private async openRoom(say: string, name: string, members: RoomMember[], kind: { dm?: true; self?: true }): Promise<string> {
     const id = newRoomId();
     const seq = await this.send(say, { kind: "event", ev: { op: "room.create", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
-    this.core.memberRooms.set(id, { members, ...kind, seq });
+    this.core.listRoom(id, seq, { members, ...kind, seq });
     return id;
   }
 
@@ -651,14 +651,10 @@ export class Channel {
       const members = everySeat(roster, withMe(this.core.identity, change.members))
         .filter((w) => here.has(w.pk) || w.pk === this.core.identity.pk)
         .map(({ name, pk }) => ({ name, pk }));
-      const same = members.length === now.members.length && members.every((m) => now.members.some((x) => x.pk === m.pk));
-      if (!same) {
-        const name = this.core.roomNow.get(id)?.meta?.name ?? "";
-        const kind = { ...(now.dm ? { dm: true as const } : {}), ...(now.self ? { self: true as const } : {}) };
-        sent = await this.send("changed who a room is for", { kind: "event", ev: { op: "room.members", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
-        const seq = this.core.memberRooms.get(id)?.seq;
-        this.core.memberRooms.set(id, { members, ...kind, ...(seq === undefined ? {} : { seq }) });
-      }
+      const name = this.core.roomNow.get(id)?.meta?.name ?? "";
+      const kind = { ...(now.dm ? { dm: true as const } : {}), ...(now.self ? { self: true as const } : {}) };
+      sent = await this.send("changed who a room is for", { kind: "event", ev: { op: "room.members", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
+      this.core.listRoom(id, sent, { members, ...kind });
     }
     return sent;
   }
@@ -674,7 +670,7 @@ export class Channel {
   async leaveRoom(id: string): Promise<number> {
     if (!this.core.memberRooms.has(id) && !this.core.roomNow.get(id)?.meta) throw new Error("you're not in that members-only room");
     const seq = await this.send("left the room", { kind: "event", ev: { op: "room.leave", id } });
-    this.core.memberRooms.delete(id);
+    this.core.leftRoom(id, seq, this.core.name);
     return seq;
   }
 

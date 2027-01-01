@@ -3,7 +3,7 @@
 //! kiwi-core (`kiwi_core::up`); this module reads config.json, probes processes, reads each
 //! channel's roster through the daemon's sessions and opens the tmux windows.
 //!
-//! Here: `up [--dry-run] [--json] [--since 7d] [--only C[/H]]...`, `up --reports IDS --json`,
+//! Here: `up [--dry-run] [--json] [--since 7d] [--only C[/H]]...`,
 //! `up --set-launcher 'COMMAND' --seat H`, `up --redeem TICKET`. `up --seat H` runs a
 //! foreground harness with the person's terminal, so the CLI runs it in its own process
 //! (`seat::run`) and asks the daemon only whether the agent is still a member.
@@ -23,9 +23,9 @@ use kiwi_core::up::launch_record::{LaunchView, launch_view};
 use kiwi_core::up::liveness::{Liveness, session_liveness};
 use kiwi_core::up::plan::{
     Choice, Membership, PlanIo, PlanKind, Roll, SeatPlan, Startable, dry_run_line, membership_in,
-    nickname_of, plan_json, plan_up, running_at_shutdown, used_since, with_members,
+    plan_json, plan_up, running_at_shutdown, used_since, with_members,
 };
-use kiwi_core::up::ready::{Report, ReportResult, read_report, report_ids, reports_row};
+use kiwi_core::up::ready::{Report, ReportResult, read_report};
 use kiwi_core::up::running::{
     RunningFile, before_this_boot, next_running, read_running, running_json, stopped_this_boot,
 };
@@ -37,7 +37,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: channels up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · channels up --seat HANDLE [-c CHANNEL] [--pane] [--bind-timeout SECONDS] [--answer-wait SECONDS] · channels up --reports ID[,ID]... --json · channels up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
+const USAGE: &str = "usage: channels up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · channels up --seat HANDLE [-c CHANNEL] [--pane] [--bind-timeout SECONDS] [--answer-wait SECONDS] · channels up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
+const TOO_OLD: &str = "this kiwi command is too old for that: update it";
 const BIND_MS: u64 = 60_000;
 const ANSWER_MS: u64 = 60_000;
 const REPORT_KEEP_MS: i64 = 86_400_000;
@@ -107,6 +108,9 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if pos(c, 0).is_some() {
         return Err(usage(None));
     }
+    if given(c, "reports").is_some() {
+        return Err(fail(TOO_OLD));
+    }
     if let Some(ticket) = given(c, "redeem") {
         return match redeem_ticket(&shared.home, ticket, now_ms()) {
             Some(token) => reply(token.clone(), json!({ "token": token }), 0),
@@ -127,22 +131,6 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.to_string()))?;
     }
-    if let Some(raw) = given(c, "reports") {
-        let ids = report_ids(raw);
-        let bad = !c.json
-            || ids.is_none()
-            || given(c, "seat").is_some()
-            || list(c, "only").is_some()
-            || flag(c, "dry-run");
-        let Some(ids) = ids.filter(|_| !bad) else {
-            return Err(usage(None));
-        };
-        let rows: Vec<Value> = ids
-            .iter()
-            .map(|id| reports_row(id, read_report_file(&shared.home, id).as_ref()))
-            .collect();
-        return reply(String::new(), json!({ "reports": rows }), 0);
-    }
     let bind_ms = seconds(c, "bind-timeout", BIND_MS)?;
     let answer_ms = seconds(c, "answer-wait", ANSWER_MS)?;
     if let Some(handle) = given(c, "seat") {
@@ -159,9 +147,7 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         if flag(c, MEMBER) {
             return member(shared, channel_of(c).as_deref().unwrap_or(""), handle).await;
         }
-        return Err(fail(
-            "up --seat starts an agent in your terminal, and this kiwi command is too old for that: update it",
-        ));
+        return Err(fail(TOO_OLD));
     }
     every_seat(shared, c, bind_ms, answer_ms).await
 }
@@ -174,7 +160,7 @@ async fn member(shared: &Arc<Shared>, alias: &str, handle: &str) -> Out {
     readers.sort_by_key(|h| h != handle);
     let roll = read_members(shared, alias, &readers).await;
     let (is, why) = match membership_in(alias, Some(&roll), handle) {
-        Membership::Member { .. } => ("member", None),
+        Membership::Member => ("member", None),
         Membership::Left => ("left", None),
         Membership::Closed => ("closed", None),
         Membership::Unverified(why) => ("unverified", Some(why)),
@@ -836,7 +822,7 @@ async fn read_members(shared: &Arc<Shared>, alias: &str, handles: &[String]) -> 
                         .members
                         .0
                         .values()
-                        .map(|m| (m.name.clone(), (m.active, m.display.clone())))
+                        .map(|m| (m.name.clone(), m.active))
                         .collect(),
                 );
             }
@@ -973,7 +959,7 @@ async fn every_seat(shared: &Arc<Shared>, c: &CmdParams, bind_ms: u64, answer_ms
     if planned.is_empty() {
         return reply(
             "no seats on this computer".into(),
-            json!({ "seats": [], "tmux": tmux.is_some() }),
+            json!({ "seats": [] }),
             0,
         );
     }
@@ -986,20 +972,14 @@ async fn every_seat(shared: &Arc<Shared>, c: &CmdParams, bind_ms: u64, answer_ms
         let ran: HashSet<(String, String)> = before.unwrap_or_default().into_iter().collect();
         let rows: Vec<Value> = plans
             .iter()
-            .map(|p| {
-                plan_json(
-                    p,
-                    ran.contains(&(p.at.alias.clone(), p.at.as_.clone())),
-                    nickname_of(&member(&p.at.alias, &p.at.as_)),
-                )
-            })
+            .map(|p| plan_json(p, ran.contains(&(p.at.alias.clone(), p.at.as_.clone()))))
             .collect();
         let text = plans
             .iter()
             .map(dry_run_line)
             .collect::<Vec<_>>()
             .join("\n");
-        return reply(text, json!({ "seats": rows, "tmux": tmux.is_some() }), 0);
+        return reply(text, json!({ "seats": rows }), 0);
     }
     let json_out = c.json;
     let inside = var(&env, "TMUX").is_some();

@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import type { ChannelIdentityView, ComputerView, PersonView } from "../desktop/src/bridge.ts";
-import { csp, externalUrl, mergeChannels, normalizeRelay, publicComputer, snapshotOf, writePrivate } from "../desktop/src/guard.ts";
+import type { ChannelIdentityView, PersonView } from "../desktop/src/bridge.ts";
+import { csp, externalUrl, mergeChannels, normalizeRelay, snapshotOf, writePrivate } from "../desktop/src/guard.ts";
 
 describe("the window shows the app and nothing else (T183)", () => {
   test("only http(s) leaves for the system browser", () => {
@@ -88,11 +88,6 @@ describe("the renderer can't change a saved channel's keys (T203)", () => {
     expect(() => mergeChannels(stored, [ch({ "0": "k0" }, { xsk: "evil" })])).toThrow("can't change");
     expect(() => mergeChannels(stored, [ch({ "0": "evil" })])).toThrow("can't change");
     expect(() => mergeChannels(stored, [ch({ "1": "k1" })])).toThrow("can't change");
-  });
-
-  test("a computer keeps its public fields only", () => {
-    const sneaky = { label: "mac", os: "macos", machinePk: "m", machineXpk: "mx", personPk: "p", at: 1, sk: "secret" } as ComputerView;
-    expect(publicComputer(sneaky)).toEqual({ label: "mac", os: "macos", machinePk: "m", machineXpk: "mx", personPk: "p", at: 1 });
   });
 });
 

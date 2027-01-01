@@ -132,9 +132,6 @@ for (const c of calls) {
 // reply is right is the tests' part; this only catches a refused flag or command, or no reply at all.
 const APP_CALLS: string[][] = [
   ["doctor", "--json"],
-  ["up", "--json"],
-  ["up", "--dry-run", "--json"],
-  ["up", "--reports", "r1", "--json"],
   ["hooks", "status", "--json"],
   ["spawn", "--code", "mc2-parity", "--as", "parity-fox", "--folder", root, "--invite", "x", "--harness", "claude", "--nick", "Parity", "--relay", "http://127.0.0.1:9", "--json"],
   ["run", "--stop", "--code", "mc2-parity", "--as", "parity-fox", "--json"],

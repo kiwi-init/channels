@@ -19,7 +19,11 @@ import type { SettingsFx } from "./settings.ts";
 import type { SnapshotsFx } from "./snapshots.ts";
 
 import type { RoomMember, RoomMeta, RoomNow, RoomSeal } from "../room-rules.ts";
+import type { FoldBase } from "../state.ts";
 import type { Message } from "../protocol.ts";
+
+type MemberRoom = { members: RoomMember[]; dm?: true; self?: true; seq?: number };
+
 export interface ChannelFx extends KeysFx, InfoFx, SettingsFx, RequestsFx, MembersFx, DelegationsFx, HistoryFx, SnapshotsFx, SendFx, ImagesFx, FilesFx, LiveFx, GithubFx {}
 
 export class ChannelCore {
@@ -33,7 +37,9 @@ export class ChannelCore {
   readonly keyless = new Set<number>();
   readonly skipped = new Set<number>();
   readonly publicRooms = new Set<string>();
-  readonly memberRooms = new Map<string, { members: RoomMember[]; dm?: true; self?: true; seq?: number }>();
+  readonly memberRooms = new Map<string, MemberRoom>();
+  private readonly newestLists = new Map<string, { at: number; room: MemberRoom }>();
+  private readonly leftAt = new Map<string, Map<string, number>>();
   readonly roomNow = new Map<string, RoomNow>();
   readonly roomSeals = new Map<string, { seq: number; seal: RoomSeal }[]>();
   readonly sealSteps = new Map<number, { proven?: boolean; opened?: RoomMeta }>();
@@ -53,18 +59,42 @@ export class ChannelCore {
     const ev = m.ev;
     if (ev?.op === "room.create" && !ev.members) this.publicRooms.add(ev.id);
     else if ((ev?.op === "room.create" || ev?.op === "room.members") && ev.members) {
-      const had = this.memberRooms.get(ev.id);
-      const was = ev.op === "room.members" ? had : undefined;
+      const was = ev.op === "room.members" ? this.newestLists.get(ev.id)?.room : undefined;
       const dm = was ? was.dm : ev.dm;
       const self = was ? was.self : ev.self;
-      this.memberRooms.set(ev.id, { members: ev.members, ...(dm ? { dm: true as const } : {}), ...(self ? { self: true as const } : {}), seq: had?.seq ?? m.seq });
-    } else if (ev?.op === "room.leave" && m.from === this.name) this.memberRooms.delete(ev.id);
+      this.listRoom(ev.id, m.seq, { members: ev.members, ...(dm ? { dm: true as const } : {}), ...(self ? { self: true as const } : {}), seq: m.seq });
+    } else if (ev?.op === "room.leave") this.leftRoom(ev.id, m.seq, m.from);
   }
 
-  learnBase(rooms: readonly { id: string; members?: RoomMember[]; dm?: true; self?: true }[]): void {
-    for (const r of rooms)
+  learnBase(base: Pick<FoldBase, "n" | "rooms">): void {
+    for (const r of base.rooms)
       if (!r.members) this.publicRooms.add(r.id);
-      else if (!this.memberRooms.has(r.id)) this.memberRooms.set(r.id, { members: r.members, ...(r.dm ? { dm: true as const } : {}), ...(r.self ? { self: true as const } : {}) });
+      else this.listRoom(r.id, base.n, { members: r.members, ...(r.dm ? { dm: true as const } : {}), ...(r.self ? { self: true as const } : {}) });
+  }
+
+  listRoom(id: string, at: number, room: MemberRoom): void {
+    const had = this.newestLists.get(id);
+    if (had && had.at > at) return;
+    const seq = had ? (had.room.seq ?? room.seq) : room.seq;
+    this.newestLists.set(id, { at, room: { ...room, ...(seq === undefined ? {} : { seq }) } });
+    this.showRoom(id);
+  }
+
+  leftRoom(id: string, at: number, who: string): void {
+    const left = this.leftAt.get(id) ?? new Map<string, number>();
+    left.set(who, Math.max(at, left.get(who) ?? at));
+    this.leftAt.set(id, left);
+    this.showRoom(id);
+  }
+
+  private showRoom(id: string): void {
+    const list = this.newestLists.get(id);
+    if (!list) return;
+    const { at, room } = list;
+    const left = room.dm || room.self ? undefined : this.leftAt.get(id);
+    const gone = (who: string) => (left?.get(who) ?? at) > at;
+    if (gone(this.name)) this.memberRooms.delete(id);
+    else this.memberRooms.set(id, { ...room, members: room.members.filter((m) => !gone(m.name)) });
   }
 
   get roomId(): string {

@@ -37,10 +37,7 @@ type AppClipboard = Pick<KiwiBridge, "copyText">
 
 export type CopyOutcome = { kind: "copied"; by: "browser" | "app" } | { kind: "failed"; browser: "no-api" | "refused"; app: "no-bridge" | "refused" }
 
-function appClipboard(): AppClipboard | null {
-  const b = bridge()
-  return b && typeof b.copyText === "function" ? b : null
-}
+const appClipboard = (): AppClipboard | null => bridge()
 
 async function browserWrite(text: string): Promise<"copied" | "no-api" | "refused"> {
   if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") return "no-api"
@@ -59,7 +56,7 @@ async function appWrite(text: string, app: AppClipboard | null): Promise<"copied
     await app.copyText(text)
     return "copied"
   } catch {
-    // An older app without copyText, or a system clipboard that didn't take it: the caller offers a manual copy.
+    // The system clipboard didn't take it: the caller offers a manual copy.
     return "refused"
   }
 }

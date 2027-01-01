@@ -17,7 +17,7 @@ export interface SeatAt {
 export type SeatPlan =
   | (SeatAt & { kind: "restore"; harness: "claude"; launch: Extract<LaunchView, { kind: "unrecorded" | "ready" }> })
   | (SeatAt & { kind: "restore"; harness: "mcode"; launch: Extract<LaunchView, { kind: "unrecorded" }>; session: McodeSession })
-  | (SeatAt & { kind: "launch"; why: string; launch: Extract<LaunchView, { kind: "needs-launcher" | "not-replayable" }> })
+  | (SeatAt & { kind: "launch"; why: string })
   | (SeatAt & { kind: "loop"; harness: LoopHarness; staleHold: boolean })
   | (SeatAt & { kind: "running"; why: string })
   | (SeatAt & { kind: "unsupported"; why: string })
@@ -37,19 +37,16 @@ const START: Choice = { kind: "start" };
 
 export type ViewLaunch = (b: SeatRecord, dir: string) => LaunchView;
 
-export type Membership = { kind: "member"; nickname?: string } | { kind: "left" } | { kind: "closed" } | { kind: "unverified"; why: string };
+export type Membership = { kind: "member" } | { kind: "left" } | { kind: "closed" } | { kind: "unverified"; why: string };
 
-export type Roll = ReadonlyMap<string, { active: boolean; display?: string }> | { kind: "closed" } | string;
+export type Roll = ReadonlyMap<string, boolean> | { kind: "closed" } | string;
 
 export function membershipIn(alias: string, roll: Roll | undefined, as: string): Membership {
   if (roll === undefined) return { kind: "unverified", why: `${alias}'s members weren't read` };
   if (typeof roll === "string") return { kind: "unverified", why: roll };
   if ("kind" in roll) return roll;
-  const seat = roll.get(as);
-  return seat?.active ? { kind: "member", ...(seat.display ? { nickname: seat.display } : {}) } : { kind: "left" };
+  return { kind: roll.get(as) ? "member" : "left" };
 }
-
-export const nicknameOf = (m: Membership): string | undefined => (m.kind === "member" ? m.nickname : undefined);
 
 type Placed = SeatAt & { record: SeatRecord };
 
@@ -91,9 +88,9 @@ function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
     const launch = view(b, at.dir);
     switch (launch.kind) {
       case "needs-launcher":
-        return { ...at, kind: "launch", launch, why: `its launcher set ${launch.vars.join(", ")}, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)` };
+        return { ...at, kind: "launch", why: `its launcher set ${launch.vars.join(", ")}, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)` };
       case "not-replayable":
-        return { ...at, kind: "launch", launch, why: `it was started with ${launch.flags.join(", ")}, which kiwi up doesn't replay: start it yourself in its folder` };
+        return { ...at, kind: "launch", why: `it was started with ${launch.flags.join(", ")}, which kiwi up doesn't replay: start it yourself in its folder` };
       case "unrecorded":
       case "ready":
         return { ...at, kind: "restore", harness: "claude", launch };
@@ -182,15 +179,14 @@ export function dryRunLine(p: SeatPlan): string {
   }
 }
 
-export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOutcome {
-  const at = { channel: p.alias, handle: p.as, folder: p.dir, before, ...(nickname ? { nickname } : {}) };
+export function planJson(p: SeatPlan, before: boolean): UpOutcome {
+  const at = { channel: p.alias, handle: p.as, folder: p.dir, before };
   switch (p.kind) {
     case "restore":
-      return { ...at, result: "planned", why: printedLine(p), ...launchFields(p.launch) };
     case "loop":
       return { ...at, result: "planned", why: printedLine(p) };
     case "launch":
-      return { ...at, result: "skipped", why: p.why, skip: "launch", ...launchFields(p.launch) };
+      return { ...at, result: "skipped", why: p.why, skip: "launch" };
     case "running":
       return { ...at, result: "running", why: p.why };
     case "unsupported":
@@ -205,19 +201,6 @@ export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOut
       return { ...at, result: "planned", why: printedLine(p.start), stopped: p.why };
     case "skipped":
       return { ...at, result: "skipped", why: p.why, skip: p.reason };
-  }
-}
-
-function launchFields(v: LaunchView): Pick<UpOutcome, "launch" | "vars"> {
-  switch (v.kind) {
-    case "unrecorded":
-      return { launch: "unrecorded" };
-    case "ready":
-      return { launch: v.checked ? "replayable" : "unchecked", ...(v.vars.length ? { vars: v.vars } : {}) };
-    case "needs-launcher":
-      return { launch: "needs-launcher", vars: v.vars };
-    case "not-replayable":
-      return { launch: "not-replayable" };
   }
 }
 

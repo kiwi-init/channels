@@ -146,7 +146,6 @@ export default {
   "v2.switch.failed": "エージェントのハーネスを切り替えられませんでした。",
   "v2.stop.failed": "エージェントが停止しませんでした",
   "v2.start.desktop.only": "エージェントの起動には、このコンピューターの Channels アプリが必要です。",
-  "v2.start.needs.update": "ここからエージェントを起動するには Channels アプリを更新してください。",
   "v2.new.none.yet": "このチャンネルにはまだオーケストレーターがいません。オーナーが起動します。",
   "v2.new.start.title": "このチャンネルのオーケストレーターを起動",
   "v2.new.start.failed": "オーケストレーターを起動できませんでした: {why}",

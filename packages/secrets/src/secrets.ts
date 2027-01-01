@@ -129,7 +129,6 @@ export async function forgetComputer(machinePk: string): Promise<void> {
     writeLocal({ computers: others() });
     return;
   }
-  if (typeof b.forgetComputer === "function") await b.forgetComputer(machinePk);
-  else await b.saveComputers(others());
+  await b.forgetComputer(machinePk);
   publish({ ...snapshot, computers: others() });
 }

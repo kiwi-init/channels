@@ -333,14 +333,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
 }
 
 fn starts_a_seat(p: &CmdParams) -> bool {
-    const OTHERS: &[&str] = &[
-        "dry-run",
-        "only",
-        "set-launcher",
-        "reports",
-        "redeem",
-        "member",
-    ];
+    const OTHERS: &[&str] = &["dry-run", "only", "set-launcher", "redeem", "member"];
     let given = |k: &str| match p.args.get(k) {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
         Some(Value::Array(a)) => !a.is_empty(),

@@ -67,10 +67,7 @@ export const enrollAsk = (() => {
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
-    if (!b?.enrollPoll) {
-      if (b) enrollTrouble.set(t("live.account.cant.approve"))
-      return
-    }
+    if (!b) return
     try {
       const asks = await b.enrollPoll()
       if (signIn.over()) return
@@ -135,7 +132,7 @@ export const devices = (() => {
   let shown = 0
   const load = async () => {
     const b = bridge()
-    if (!b?.devices) return
+    if (!b) return
     const mine = ++asked
     const signIn = signInTurn()
     try {
@@ -336,7 +333,7 @@ export const moved = (() => {
       if (!started) {
         started = true
         const b = bridge()
-        if (b && typeof b.movedApp === "function")
+        if (b)
           void b
             .movedApp()
             .then(value.set)
@@ -356,7 +353,7 @@ const stuckSwap = (() => {
       if (!started) {
         started = true
         const b = bridge()
-        if (b && typeof b.daemonStatus === "function")
+        if (b)
           void stuckHere(b)
             .then(value.set)
             .catch(() => {})
@@ -371,7 +368,7 @@ const listNotes = (() => {
   let started = false
   const load = () => {
     const b = bridge()
-    if (!b || typeof b.daemonStatus !== "function") return
+    if (!b) return
     void b
       .daemonStatus()
       .then((s) => {

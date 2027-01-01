@@ -9,7 +9,7 @@ export function useUnsealedKeys(): KeysAtRest | null {
   const [keys, setKeys] = useState<KeysAtRest | null>(null);
   useEffect(() => {
     const b = bridge();
-    if (!b?.keysAtRest) return;
+    if (!b) return;
     void b
       .keysAtRest()
       .then((k) => setKeys(k.sealed ? null : k))

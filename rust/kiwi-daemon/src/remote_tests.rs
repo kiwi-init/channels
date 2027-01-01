@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::join::identity_path;
 use crate::{Daemon, Plugins};
 use kiwi_proto::Identity;
 use kiwi_proto::crypto::{JoinCode, encode_join_code};
@@ -169,6 +170,27 @@ async fn a_start_takes_only_a_signed_invite_and_plain_fields() {
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(kept, "{}").unwrap();
     assert_eq!(w.why(w.args()).await, "taken");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_name_is_free_again_when_its_key_file_belongs_to_a_member_who_left() {
+    let w = world().await;
+    set(&w.daemon.shared, true).await.unwrap();
+    let fox = Identity::generate("fox");
+    crate::session::join::save_identity(w.home.path(), ROOM, &fox).unwrap();
+    for (left, why) in [(false, "taken"), (true, "invite")] {
+        crate::hooks::config::update(w.home.path(), |cfg| {
+            crate::session::people::note_left(cfg, ROOM, &fox.pk, left);
+        })
+        .unwrap();
+        let args = w.args();
+        let token = args["invite"].as_str().unwrap();
+        let used = read_invite(token).unwrap().nonce;
+        let at = json!({ "at": crate::store::now_ms() });
+        let store = &w.daemon.shared.store;
+        store.put_receipt(NONCES, &used, &at).unwrap();
+        assert_eq!(w.why(args).await, why);
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

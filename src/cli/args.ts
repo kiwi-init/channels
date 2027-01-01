@@ -162,7 +162,6 @@ function parse() {
         "bind-timeout": { type: "string" },
         "answer-wait": { type: "string" },
         report: { type: "string" },
-        reports: { type: "string" },
         "set-launcher": { type: "string" },
         pane: { type: "boolean" },
         redeem: { type: "string" },

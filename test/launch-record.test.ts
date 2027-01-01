@@ -139,7 +139,7 @@ test("a seat with recorded launcher variables needs a launcher; with one set it 
   expect(missingNames(["A", "B"], ["B", "C"])).toEqual(["A"]);
 });
 
-test("the plan's rows name the launch kind and the variables, never the recorded arguments or any value (#21470)", () => {
+test("the plan's rows say why a launch is skipped and name the variables, never the recorded arguments or any value (#21470)", () => {
   const dir = join(home, "proj");
   mkdirSync(dir);
   const launch = recordLaunch(["claude", "--model", "secret-model-name"], ["HOME", "ANTHROPIC_AUTH_TOKEN"]);
@@ -158,9 +158,9 @@ test("the plan's rows name the launch kind and the variables, never the recorded
     (b) => launchView(b, new Set(["HOME"])),
   );
   const rows = plans.map((p: SeatPlan) => planJson(p, true));
-  expect(rows.map((r) => [r.handle, r.result, r.skip ?? null, r.launch ?? null, r.vars ?? null])).toEqual([
-    ["need", "skipped", "launch", "needs-launcher", ["ANTHROPIC_AUTH_TOKEN"]],
-    ["old", "planned", null, "unrecorded", null],
+  expect(rows.map((r) => [r.handle, r.result, r.skip ?? null])).toEqual([
+    ["need", "skipped", "launch"],
+    ["old", "planned", null],
   ]);
   expect(rows[0]?.why).toContain("ANTHROPIC_AUTH_TOKEN");
   expect(JSON.stringify(rows)).not.toContain("secret-model-name");

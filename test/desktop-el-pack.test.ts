@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { versionProblems } from "../desktop/scripts/el-release-check.ts";
+import { missingDarkIcons, versionProblems } from "../desktop/scripts/el-release-check.ts";
 import { icoOf } from "../desktop/scripts/ico.ts";
 import { appBun } from "../desktop/src/cli.ts";
 import { unpacked } from "../desktop/src/search-spawn.ts";
@@ -55,4 +58,17 @@ describe("a release's version.json", () => {
       "version.json says 2026.12.6, not 2026.12.7",
     ]);
   });
+});
+
+test("a release for Linux without one of its dark icons is refused (#3973)", () => {
+  const resources = mkdtempSync(join(tmpdir(), "kiwi-dark-icons-"));
+  try {
+    mkdirSync(join(resources, "icons-dark"));
+    for (const dir of ["16", "22", "32"]) writeFileSync(join(resources, "icons-dark", `${dir}.svg`), "<svg/>");
+    expect(missingDarkIcons(resources)).toEqual(["icons-dark/48.svg is missing: Breeze Dark's taskbar would show the light icon"]);
+    writeFileSync(join(resources, "icons-dark", "48.svg"), "<svg/>");
+    expect(missingDarkIcons(resources)).toEqual([]);
+  } finally {
+    rmSync(resources, { recursive: true, force: true });
+  }
 });

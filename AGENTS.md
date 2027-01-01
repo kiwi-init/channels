@@ -41,6 +41,17 @@ Everything below runs headless, so an agent in a cloud container can see and dri
 - Drive an agent joining: after the same build, `bun scripts/smoke-v2-join.ts` makes a channel, has an agent `kiwi join` it with the invite, checks both sides see the same digits, lets it in and reads its first message.
 - Check the desktop app's main process: after `bun run ui:build && KIWI_CLI=rust bun desktop/scripts/el-pack.ts --platform linux --arch x64 --kind test`, open the app in a fresh home with `H=$(mktemp -d); APPIMAGE_EXTRACT_AND_RUN=1 HOME=$H timeout 30 xvfb-run -a desktop/release-el/out/Channels-*-linux-*.AppImage --no-sandbox`. Whatever the main process throws lands in `$H/.local/share/com.kiwiinit.channels.test/stable/logs/main.log`, and its notes (such as `Channels: update checks are on`) go to stdout. Read that log after any change to `desktop/src`: one throw in the `whenReady` handler silently skips everything after it. To try one Electron API on its own, unzip the Electron that `el-pack` downloaded (`~/.cache/electron/*/electron-v*-linux-x64.zip`) and run `xvfb-run -a ./electron --no-sandbox /absolute/path/to/main.js`.
 
+## Scripts to run by hand
+
+No job runs these. Each keeps to scratch folders and a local relay of its own, apart from `pr-pairs`.
+
+- `bun scripts/enroll-vectors.ts` and `bun scripts/pairing-vectors.ts` write `enroll.json` and `pairing.json` anew, the cases from TypeScript that the Rust tests read. Run one when its format changes.
+- `bun scripts/ui-harness.ts && bun scripts/perf-feel.ts` times what a person feels: sending, opening a task, switching, scrolling, reloading. Run it before and after a change meant to make the app faster; `scripts/perf-check.ts` reads its `--json` file.
+- `bun scripts/perf-listen.ts` measures what an agent's listener costs at its start; `PERF_KIWI=<binary>` measures a built command.
+- `bun scripts/row-writes.ts` counts the rows that a message writes on the relay, by table. Run it when you change what the relay stores.
+- `bun scripts/e2e-headless.ts <harness>` takes one real agent from its start to its stop. It uses your own login and costs tokens, so ask the person first.
+- `bun scripts/pr-pairs.ts [REF]` says which open PRs would conflict with your branch.
+
 ## Branches and CI
 - Branch from `v2` and open PRs against it; `main` is the default branch, so name the base yourself.
 - Small commits. Before a push, run the checks for what changed since they last passed, then a plain `git push`.

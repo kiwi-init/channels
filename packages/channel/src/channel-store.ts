@@ -55,7 +55,6 @@ const KEEP_DELAY_MS = 3_000;
 const CLOCK_MS = 15_000;
 const LONGEST_WAIT_MS = 24 * 3_600_000;
 const GITHUB_SYNC_MS = 6 * 3_600_000;
-const OLDER_APP = /no such call/;
 
 type Connection = "connecting" | "live" | "reconnecting";
 
@@ -1168,7 +1167,7 @@ export class ChannelStore {
       },
       (err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        if (!OLDER_APP.test(message)) this.health({ errors: [...others(), { what, ...(repo ? { repo } : {}), message, at: Date.now() }] });
+        this.health({ errors: [...others(), { what, ...(repo ? { repo } : {}), message, at: Date.now() }] });
         return null;
       },
     );

@@ -217,7 +217,6 @@ fn said(result: ReportResult, why: &str, place: Option<String>) -> Report {
     Report {
         result,
         why: why.to_string(),
-        vars: vec![],
         place,
     }
 }
@@ -274,7 +273,6 @@ impl Run<'_> {
                 self.write(Report {
                     result: ReportResult::Restored,
                     why,
-                    vars: missing,
                     place: place.clone(),
                 });
                 let back = match resumed {
@@ -336,7 +334,7 @@ impl Run<'_> {
             PlanKind::Start(start)
             | PlanKind::Idle { start, .. }
             | PlanKind::Stopped { start, .. } => start,
-            PlanKind::Launch { why, .. }
+            PlanKind::Launch { why }
             | PlanKind::Unsupported { why }
             | PlanKind::Tool { why, .. }
             | PlanKind::Unknown { why }

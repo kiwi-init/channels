@@ -12,10 +12,7 @@ function tell(next: readonly SharedSeat[]): void {
   for (const l of listeners) l()
 }
 
-const ask = (): Promise<SharedSeat[]> => {
-  const b = bridge()
-  return b && typeof b.sharedSeats === "function" ? b.sharedSeats() : Promise.resolve([])
-}
+const ask = async (): Promise<SharedSeat[]> => bridge()?.sharedSeats() ?? []
 
 const load = paced(ask, tell)
 

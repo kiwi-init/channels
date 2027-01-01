@@ -13,7 +13,7 @@ import { notAnsweringWhy } from "@kiwi/core/up-outcome.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
-import { membershipIn, nicknameOf, NO_SAMPLE, planJson, planUp, runningAtShutdown, usedSince, withMembers, type SeatPlan } from "../src/up/plan.ts";
+import { membershipIn, NO_SAMPLE, planJson, planUp, runningAtShutdown, usedSince, withMembers, type SeatPlan } from "../src/up/plan.ts";
 import { pickSeats, readersFor, readSelection } from "../src/up/select.ts";
 import { beforeThisBoot, nextRunning, noteRunning, readRunning } from "../src/up/running.ts";
 import { FRESH_PROMPT, RESUMED_PROMPT, restoreSeat, type RestoreDeps } from "../src/up/restore.ts";
@@ -743,27 +743,20 @@ test("kiwi up --only refuses a bad selector, an unknown seat and --seat on the c
 
 test("kiwi up's plan names the seat, the command that starts it, and whether it ran before", () => {
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
-  expect(planJson(plan, true)).toEqual({ channel: "ch", handle: "dev", folder: "/w", result: "planned", why: "kiwi up --seat dev -c ch", before: true, launch: "unrecorded" });
+  expect(planJson(plan, true)).toEqual({ channel: "ch", handle: "dev", folder: "/w", result: "planned", why: "kiwi up --seat dev -c ch", before: true });
 });
 
-test("kiwi up's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
+test("kiwi up's plan asks the channel's roster who is a member; one who left or was removed is none (spec #21470)", () => {
   const roll = new Map([
-    ["dev", { active: true, display: "coder-one" }],
-    ["ops", { active: true }],
-    ["gone", { active: false, display: "old-name" }],
+    ["dev", true],
+    ["gone", false],
   ]);
-  expect(membershipIn("ch", roll, "dev")).toEqual({ kind: "member", nickname: "coder-one" });
-  expect(membershipIn("ch", roll, "ops")).toEqual({ kind: "member" });
+  expect(membershipIn("ch", roll, "dev")).toEqual({ kind: "member" });
   expect(membershipIn("ch", roll, "gone")).toEqual({ kind: "left" });
   expect(membershipIn("ch", roll, "never")).toEqual({ kind: "left" });
   expect(membershipIn("ch", "no agent here could read it", "dev")).toEqual({ kind: "unverified", why: "no agent here could read it" });
   expect(membershipIn("ch", undefined, "dev")).toEqual({ kind: "unverified", why: "ch's members weren't read" });
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
-  const seats = [planJson(plan, true, nicknameOf(membershipIn("ch", roll, "dev"))), planJson({ ...plan, as: "ops" }, true, nicknameOf(membershipIn("ch", roll, "ops")))];
-  expect(seats.map((s) => [s.handle, s.nickname])).toEqual([
-    ["dev", "coder-one"],
-    ["ops", undefined],
-  ]);
   const [gone] = withMembers([{ ...plan, as: "gone" }], (alias, as) => membershipIn(alias, roll, as));
   expect(planJson(gone!, true)).toEqual({ channel: "ch", handle: "gone", folder: "/w", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true });
 });
@@ -923,7 +916,7 @@ test("with no answer within the wait, the seat says so once, nothing is stopped,
   expect(f.stopped).toEqual([]);
 });
 
-test("kiwi up reports a seat still waiting for its first answer with the report to follow, and keeps that report (#21470)", async () => {
+test("kiwi up says a seat still waits for its first answer, and keeps the report it follows (#21470)", async () => {
   place(dir, deadClaude("dev"));
   const launcher: Launcher = { name: "tmux", open: () => ({ kind: "opened", place: null }) };
   const forgotten: string[] = [];
@@ -942,7 +935,7 @@ test("kiwi up reports a seat still waiting for its first answer with the report 
     detach: () => null,
   };
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 90 }, 10_000, deps);
-  expect(outcomes.map(outcomeJson)).toEqual([{ channel: "ch", handle: "dev", folder: dir, result: "waiting", why: "started, no answer yet", report: "b".repeat(16) }]);
+  expect(outcomes.map(outcomeJson)).toEqual([{ channel: "ch", handle: "dev", folder: dir, result: "waiting", why: "started, no answer yet" }]);
   expect(forgotten).toEqual([]);
   expect(outcomeLine(outcomes[0]!)).toBe(`waiting  dev in ch (${dir}): started, no answer yet`);
 });
@@ -965,55 +958,24 @@ test("--answer-wait reaches every seat's own kiwi up", () => {
   ]);
 });
 
-test("kiwi up --reports gives each report's state and keeps it, so a read lost on the way is never a failure; only a report never written is (#21470)", async () => {
-  const waiting = "c".repeat(16);
-  const done = "d".repeat(16);
-  writeReport(waiting, { result: "waiting", why: "started, no answer yet" });
-  writeReport(done, { result: "restored", why: "it resumed its session and answered" });
-  const run = async (...args: string[]) => {
-    const p = spawnOwned(["bun", join(import.meta.dir, "../src/cli/main.ts"), "up", ...args], {
-      cwd: home,
-      env: { ...process.env, KIWI_HOME: home, KIWI_NO_HOOKS: "1", KIWI_TMUX: "kiwi-test-no-tmux", CLAUDE_CONFIG_DIR: join(home, "claude"), CLAUDECODE: "" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return { code: await p.exited, out, err };
-  };
-  const got = await run("--reports", `${waiting},${done}`, "--json");
-  expect(got.code).toBe(0);
-  expect(JSON.parse(got.out)).toEqual({
-    reports: [
-      { report: waiting, result: "waiting", why: "started, no answer yet" },
-      { report: done, result: "restored", why: "it resumed its session and answered" },
-    ],
-  });
-  expect(readReport(waiting)).toEqual({ result: "waiting", why: "started, no answer yet" });
-  const again = await run("--reports", done, "--json");
-  expect(JSON.parse(again.out)).toEqual({ reports: [{ report: done, result: "restored", why: "it resumed its session and answered" }] });
-  const never = await run("--reports", "e".repeat(16), "--json");
-  expect(JSON.parse(never.out)).toEqual({ reports: [{ report: "e".repeat(16), result: "failed", why: "no report for it: the seat's kiwi up ended without writing one" }] });
-  const bad = await run("--reports", "nope", "--json");
-  expect(bad.code).not.toBe(0);
-  const noJson = await run("--reports", waiting);
-  expect(noJson.code).not.toBe(0);
-  const badWait = await run("--seat", "dev", "--answer-wait", "0");
-  expect(badWait.err).toContain("--answer-wait takes whole seconds, 1 to 3600");
-});
-
-test("a report keeps its place and the variables it couldn't restore in --reports (#21470)", async () => {
+test("a report keeps its place, and one never written reads as none (#21470)", () => {
   const id = "f".repeat(16);
   const silent = notAnsweringWhy("API Error: 401", "cd /w && claude --resume s1");
-  writeReport(id, { result: "failed", why: silent, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] });
-  const p = spawnOwned(["bun", join(import.meta.dir, "../src/cli/main.ts"), "up", "--reports", id, "--json"], {
+  writeReport(id, { result: "failed", why: silent, place: "kiwi:3" });
+  expect(readReport(id)).toEqual({ result: "failed", why: silent, place: "kiwi:3" });
+  expect(readReport("e".repeat(16))).toBeNull();
+});
+
+test("--answer-wait takes whole seconds from 1", async () => {
+  const p = spawnOwned(["bun", join(import.meta.dir, "../src/cli/main.ts"), "up", "--seat", "dev", "--answer-wait", "0"], {
     cwd: home,
     env: { ...process.env, KIWI_HOME: home, KIWI_NO_HOOKS: "1", KIWI_TMUX: "kiwi-test-no-tmux", CLAUDE_CONFIG_DIR: join(home, "claude"), CLAUDECODE: "" },
     stdout: "pipe",
     stderr: "pipe",
   });
-  const out = await new Response(p.stdout).text();
-  await p.exited;
-  expect(JSON.parse(out)).toEqual({ reports: [{ report: id, result: "failed", why: `${silent}, in kiwi:3`, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] }] });
+  const err = await new Response(p.stderr).text();
+  expect(await p.exited).not.toBe(0);
+  expect(err).toContain("--answer-wait takes whole seconds, 1 to 3600");
 });
 
 const launched = (argv: readonly string[]): string[] => argv.slice(argv.indexOf("kiwi-launch") + 1);
@@ -1067,9 +1029,9 @@ test("a seat with no launch record resumes as today, and through a launcher once
   expect(launched(g.spawned[0]!.argv)).toEqual(["claude-glm", "--x", "--resume", "dev-old", "--", RESUMED_PROMPT]);
 });
 
-test("when the login shell's variables couldn't be read, the row says the launch wasn't checked, and a seat that then doesn't answer is told about --set-launcher (#21470)", async () => {
+test("when the login shell's variables couldn't be read, the seat is still started, and one that then doesn't answer is told about --set-launcher (#21470)", async () => {
   place(dir, wrapped());
-  expect(planUp(loadConfig(), testLive, undefined, (b) => launchView(b, null)).map((p) => planJson(p, true).launch)).toEqual(["unchecked"]);
+  expect(planUp(loadConfig(), testLive, undefined, (b) => launchView(b, null)).map((p) => p.kind)).toEqual(["restore"]);
   const f = fake();
   f.transcripts.add("dev-old");
   f.answer.value = { kind: "error", line: "API Error: 401 invalid x-api-key" };
@@ -1095,7 +1057,7 @@ test("after a resume, a recorded launcher variable the new session doesn't have 
     now: () => Date.now(),
     sleep: async () => {},
     newId: () => "f".repeat(16),
-    report: (): Report | null => ({ result: "restored", why: "it resumed its session and answered; not restored: ANTHROPIC_AUTH_TOKEN", vars: ["ANTHROPIC_AUTH_TOKEN"] }),
+    report: (): Report | null => ({ result: "restored", why: "it resumed its session and answered; not restored: ANTHROPIC_AUTH_TOKEN" }),
     forget: () => {},
     token: () => "t",
     keyOf: (t: string) => t,
@@ -1106,7 +1068,7 @@ test("after a resume, a recorded launcher variable the new session doesn't have 
   };
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   const rows = outcomes.map(outcomeJson);
-  expect(rows[0]).toMatchObject({ result: "restored", vars: ["ANTHROPIC_AUTH_TOKEN"] });
+  expect(rows[0]).toMatchObject({ result: "restored", why: "it resumed its session and answered; not restored: ANTHROPIC_AUTH_TOKEN" });
 });
 
 function typedPane(f: Fake, at = "main:2") {

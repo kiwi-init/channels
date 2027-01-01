@@ -2,8 +2,6 @@ type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "pla
 
 type UpSkip = "unsupported" | "tool" | "unverified" | "left" | "idle" | "unknown" | "launch";
 
-type UpLaunch = "unrecorded" | "replayable" | "unchecked" | "needs-launcher" | "not-replayable";
-
 export interface UpOutcome {
   channel: string;
   handle: string;
@@ -13,10 +11,6 @@ export interface UpOutcome {
   skip?: UpSkip;
   before?: boolean;
   stopped?: string;
-  report?: string;
-  nickname?: string;
-  launch?: UpLaunch;
-  vars?: string[];
   place?: string;
 }
 

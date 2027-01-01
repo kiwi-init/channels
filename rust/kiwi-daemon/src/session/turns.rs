@@ -150,17 +150,13 @@ impl Turns {
             };
             drop(one);
             if let Some(place) = self.waited(step, until).await {
-                let until = match place {
-                    Place::Saved => Instant::now() + WAITS,
-                    _ => until,
-                };
-                return (self.one_by_one(until, load).await, Some(place));
+                return (self.one_by_one(load).await, Some(place));
             }
         }
     }
 
-    pub(super) async fn one_by_one<T>(&self, until: Instant, load: impl FnOnce() -> T) -> T {
-        let one = timeout_at(until, self.loads.lock()).await;
+    pub(super) async fn one_by_one<T>(&self, load: impl FnOnce() -> T) -> T {
+        let one = timeout(WAITS, self.loads.lock()).await;
         load_then_pause(load, one).await
     }
 
@@ -373,6 +369,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn who_waited_too_long_for_a_download_still_loads_one_by_one() {
+        let turns = Turns::default();
+        let turn = first(&turns).await;
+        let loaded = std::cell::Cell::new(0);
+        let load = || loaded.set(loaded.get() + 1);
+        let until = Instant::now() + WAITS;
+        let waits = (0..3).map(|_| turns.first_load(until, load));
+        let mut waits = Box::pin(futures_util::future::join_all(waits));
+        let almost = WAITS - Duration::from_secs(1);
+        assert!(timeout(almost, waits.as_mut()).await.is_err());
+        let another = turns.loads.lock().await;
+        assert!(timeout(almost, waits.as_mut()).await.is_err());
+        assert_eq!(loaded.get(), 0);
+        drop(another);
+        for ((), place) in waits.await {
+            assert_eq!(place.as_ref().map(name), Some("late"));
+        }
+        assert_eq!(loaded.get(), 3);
+        drop(turn);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_save_that_takes_longer_than_the_wait_sends_nobody_off_alone() {
         let turns = Turns::default();
         let turn = first_with_nothing(&turns).await;
@@ -465,8 +483,7 @@ mod tests {
         let turns = Turns::default();
         let loaded = std::cell::Cell::new(0);
         let load = || loaded.set(loaded.get() + 1);
-        let until = Instant::now() + WAITS;
-        let loads = (0..20).map(|_| turns.one_by_one(until, load));
+        let loads = (0..20).map(|_| turns.one_by_one(load));
         let mut loads = Box::pin(futures_util::future::join_all(loads));
         let polled = std::future::poll_fn(|cx| Poll::Ready(loads.as_mut().poll(cx).is_pending()));
         assert!(polled.await);

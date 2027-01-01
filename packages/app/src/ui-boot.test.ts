@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 
 import { RelayError } from "@kiwi/core/client/relay-errors.ts";
 
-import { pageFailed, uiBooted, watchRejections, watchUiBoot } from "./ui-boot.ts";
+import { pageDrawn, pageFailed, uiBooted, watchRejections, watchUiBoot } from "./ui-boot.ts";
 
 const saved = Object.getOwnPropertyDescriptor(globalThis, "window");
 let sent: string[] = [];
@@ -15,7 +15,7 @@ const hear =
     return answer();
   };
 
-const kiwi: Record<string, unknown> = { getSnapshot: () => null, uiError: hear("uiError"), pageError: hear("pageError") };
+const kiwi: Record<string, unknown> = { getSnapshot: () => null, uiError: hear("uiError"), pageError: hear("pageError"), pageDrawn: hear("pageDrawn") };
 const page = Object.assign(new EventTarget(), { kiwi });
 
 Object.defineProperty(globalThis, "window", { value: page, configurable: true, writable: true });
@@ -39,6 +39,13 @@ const rejected = (reason: unknown): Event => {
   return e;
 };
 const failure = (message: string): Error => Object.assign(new TypeError(message), { stack: `TypeError: ${message}\n    at go (index.js:1:2)` });
+
+test("the page says that its first screen is there, and an app that can't hear it is no error", async () => {
+  answer = () => Promise.reject(new Error("the window is gone"));
+  pageDrawn();
+  await Bun.sleep(0);
+  expect(sent).toEqual(["pageDrawn "]);
+});
 
 describe("the page reports its errors", () => {
   test("one while the UI boots is the UI's; one after it booted is the page's, with its first line sent once", () => {
@@ -73,7 +80,7 @@ describe("the page reports its errors", () => {
     expect(() => pageFailed(Object.create(null))).not.toThrow();
     const { pageError } = page.kiwi;
     delete page.kiwi.pageError;
-    expect(() => pageFailed(failure("an older app"))).not.toThrow();
+    expect(() => pageFailed(failure("no such call"))).not.toThrow();
     page.kiwi.pageError = pageError;
     await new Promise((done) => setTimeout(done, 5));
     process.off("unhandledRejection", note);
