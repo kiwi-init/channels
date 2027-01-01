@@ -20,6 +20,7 @@ import { timedFetch } from "../../desktop/src/within.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
 import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
+import { Keeping } from "./keeping.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
@@ -84,7 +85,7 @@ const KEEP_EVERY_MS = 5_000;
 
 const live = new Set<string>();
 const warmed = new Set<string>();
-const keeping = new Map<string, { view: RoomView; timer: ReturnType<typeof setTimeout> }>();
+const keeping = new Keeping<RoomView>(KEEP_EVERY_MS, save);
 
 const checks = new Map<string, Signed[]>();
 const budget: SigningBudget = {
@@ -115,7 +116,6 @@ function stopAll(): void {
   sayTwoLists(false);
   for (const room of rooms.values()) room.stop();
   rooms.clear();
-  for (const k of keeping.values()) clearTimeout(k.timer);
   keeping.clear();
   live.clear();
   warmed.clear();
@@ -196,9 +196,7 @@ function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null
 function drop(code: string): void {
   rooms.get(code)?.stop();
   rooms.delete(code);
-  const pending = keeping.get(code);
-  if (pending) clearTimeout(pending.timer);
-  keeping.delete(code);
+  keeping.drop(code);
   live.delete(code);
   warmed.delete(code);
   post({ type: "gone", code });
@@ -209,27 +207,15 @@ function shown(ring: Keyring, view: RoomView): void {
   else if (warmed.has(view.code) && !live.has(view.code) && view.messages.length === 0) return;
   post({ type: "room", room: view });
   if (view.connection !== "live" || view.gone) return;
-  const pending = keeping.get(view.code);
-  if (pending) {
-    pending.view = view;
-    return;
-  }
-  const timer = setTimeout(() => {
-    const latest = keeping.get(view.code)?.view ?? view;
-    keeping.delete(view.code);
-    if (keyring !== ring) return;
-    const held =
-      rooms
-        .get(view.code)
-        ?.held()
-        .catch(() => null) ?? null;
-    Promise.all([ring.keep(view.code, latest), held])
-      .then(([sealed, rows]) => {
-        if (sealed && keyring === ring) post({ type: "kept", code: view.code, sealed: rows ? { view: sealed, ...rows } : { view: sealed } });
-      })
-      .catch(() => {});
-  }, KEEP_EVERY_MS);
-  keeping.set(view.code, { view, timer });
+  keeping.shown(view);
+}
+
+async function save(view: RoomView): Promise<void> {
+  const ring = keyring;
+  const room = rooms.get(view.code);
+  if (!ring || !room) return;
+  const [sealed, rows] = await Promise.all([ring.keep(view.code, view), room.held().catch(() => null)]);
+  if (sealed && keyring === ring && rooms.get(view.code) === room) post({ type: "kept", code: view.code, sealed: rows ? { view: sealed, ...rows } : { view: sealed } });
 }
 
 async function warm(ring: Keyring, kept: Record<string, unknown>): Promise<void> {

@@ -31,6 +31,7 @@ import { Showings } from "./decide.ts";
 import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "./late.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
+import { choicesIn, isChanged, keptWords, readWords, withoutOldWords } from "./words.ts";
 import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
@@ -39,6 +40,7 @@ const EMIT_MS = 60;
 const RETRY_FIRST_MS = 500;
 const RETRY_MOST_MS = 30_000;
 const RESUME_VERSION = 2;
+const WORDS_VERSION = 3;
 const UNPROVEN_VERSION = 1;
 const CONFIRM_MS = 10_000;
 const PLACE_MS = 8_000;
@@ -105,6 +107,7 @@ interface Resume {
   covered: boolean;
   waits: number[];
   proven: boolean;
+  words: Message[];
 }
 
 export interface Held {
@@ -116,14 +119,15 @@ function resumeOf(x: unknown): Resume | null {
   if (!x || typeof x !== "object") return null;
   const r = x as Record<string, unknown>;
   const { since, last } = r;
-  const proven = r.v === RESUME_VERSION;
-  if ((!proven && r.v !== UNPROVEN_VERSION) || !readableWire(r.bv) || !seqOk(since) || !seqOk(last) || since > last) return null;
+  const proven = r.v === RESUME_VERSION || r.v === WORDS_VERSION;
+  const words = readWords(r.words);
+  if ((!proven && r.v !== UNPROVEN_VERSION) || !readableWire(r.bv) || !seqOk(since) || !seqOk(last) || since > last || !words) return null;
   const waits: unknown = proven ? r.waits : [];
   if (!Array.isArray(waits) || !waits.every(seqOk)) return null;
   const covered = proven && (since === 0 || (r.whole === true && r.base !== null));
-  if (r.base === null) return { since, last, base: null, covered, waits, proven };
+  if (r.base === null) return { since, last, base: null, covered, waits, proven, words };
   const base = baseFromWire(r.base);
-  return base && !olderRules(base) && base.n <= last ? { since, last, base, covered, waits, proven } : null;
+  return base && !olderRules(base) && base.n <= last ? { since, last, base, covered, waits, proven, words } : null;
 }
 
 function heldOf(x: unknown): { resume: unknown; rows: unknown[] } | null {
@@ -182,7 +186,7 @@ export class Room {
   private lateTold: Late | null = null;
   private lateKnown = false;
   private readonly rows = new Map<number, CachedRow>();
-  private sealed: { last: number; since: number; base: FoldBase | null; held: Held } | null = null;
+  private sealed: { last: number; since: number; base: FoldBase | null; lines: number; changed: number; held: Held } | null = null;
   private title: string;
   private icon: ChannelIcon | null = null;
   private stopLive: (() => void) | null = null;
@@ -291,12 +295,12 @@ export class Room {
     if (!held) return;
     const at = resumeOf(await this.keyring.openKept(this.code, held.resume as CachedKept).catch(() => null));
     const opened = at ? await this.keyring.openRows(this.code, held.rows as CachedRow[]).catch(() => null) : null;
-    if (!at || !opened || opened.some((m) => !m || m.seq <= at.since || m.seq > at.last)) {
+    if (!at || !opened || [...opened, ...at.words].some((m) => !m || m.seq <= at.since || m.seq > at.last)) {
       this.hooks.log("a channel's kept history didn't open, so it loads from the relay again");
       return;
     }
     this.messages = merged(
-      [],
+      at.words,
       opened.filter((m): m is Message => !!m && !("unread" in m) && !(m.ev?.op === "room.msg" && !m.sealed)),
     );
     this.rows.clear();
@@ -321,28 +325,36 @@ export class Room {
   }
 
   async held(): Promise<Held | null> {
-    const { last, since, base } = this;
-    if (this.sealed && this.sealed.last === last && this.sealed.since === since && this.sealed.base === base) return this.sealed.held;
+    const { last, since, base, messages } = this;
+    const state = this.state ?? fold(messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base);
+    const lines = messages.length;
+    const changed = messages.filter((m) => isChanged(state, m.seq)).length;
+    const had = this.sealed;
+    if (had && had.last === last && had.since === since && had.base === base && had.lines === lines && had.changed === changed) return had.held;
     const over = this.messages.length > WINDOW;
     const failed = [...this.failed].filter((seq) => seq > (base?.n ?? 0));
     const next = over ? trimmed(this.messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base, WINDOW, 0, failed) : null;
     if (over && !next && !failed.length) return null;
     const cut = next ?? base;
     const from = over ? (cut?.n ?? 0) : -1;
-    if ([...this.messages.map((m) => m.seq), ...failed].some((seq) => seq > from && !this.rows.has(seq))) return null;
-    const rows = [...this.rows.values()].filter((r) => r.seq > from && r.seq <= last).sort((a, b) => a.seq - b.seq);
+    const choicesOf = choicesIn(messages, base);
+    const words = messages.flatMap((m) => (m.seq > from ? (withoutOldWords(m, state, choicesOf) ?? []) : []));
+    const replaced = new Set(words.map((m) => m.seq));
+    if ([...messages.map((m) => m.seq), ...failed].some((seq) => seq > from && !this.rows.has(seq) && !replaced.has(seq))) return null;
+    const rows = [...this.rows.values()].filter((r) => r.seq > from && r.seq <= last && !replaced.has(r.seq)).sort((a, b) => a.seq - b.seq);
     const resume = await this.keyring.keep(this.code, {
-      v: RESUME_VERSION,
+      v: words.length ? WORDS_VERSION : RESUME_VERSION,
       bv: BASE_WIRE_VERSION,
       since,
       last,
       base: cut ? toWire(cut) : null,
       waits: [...this.later.keys()],
       ...(this.covered ? { whole: true } : {}),
+      ...(words.length ? { words: keptWords(words) } : {}),
     });
     if (!resume) return null;
     const held = { resume, rows };
-    this.sealed = { last, since, base, held };
+    this.sealed = { last, since, base, lines, changed, held };
     return held;
   }
 
@@ -588,6 +600,7 @@ export class Room {
   }
 
   async image(seq: number, index: number): Promise<string | null> {
+    if (this.state?.deleted.has(seq)) return null;
     const img = this.messages.find((m) => m.seq === seq)?.imgs?.[index];
     return img ? this.keyring.call(this.code, "image", img) : null;
   }

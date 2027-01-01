@@ -115,6 +115,7 @@ interface QuoteView {
   seq: number;
   from: string;
   words: string;
+  deleted: boolean;
 }
 
 export interface Line {
@@ -144,6 +145,8 @@ export interface MessageView {
   task: number | null;
   reactions: ReactionView[];
   membersOnly: boolean;
+  deleted: boolean;
+  edited: boolean;
 }
 
 interface ReactionView {
@@ -309,6 +312,7 @@ export interface RoomView {
   lead: string | null;
   members: MemberView[];
   messages: MessageView[];
+  changed: MessageView[];
   side: MessageView[];
   sideKey: string | null;
   tasks: TaskView[];

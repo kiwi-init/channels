@@ -82,7 +82,7 @@ export function standView(
   board: Pick<StandView, "now" | "next" | "done">,
 ): StandView {
   const ours = new Set([...stands.asks].filter(([, l]) => l === label).map(([seq]) => seq));
-  const answer = messages.findLast((m) => ours.has(stands.answers.get(m.seq) ?? -1));
+  const answer = messages.findLast((m) => m.body !== "" && ours.has(stands.answers.get(m.seq) ?? -1));
   const answered = new Set(stands.answers.values());
   const ask = messages.findLast((m) => ours.has(m.seq));
   const waiting = ask && !answered.has(ask.seq) && (!answer || ask.seq > answer.seq) ? ask : undefined;
