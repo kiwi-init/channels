@@ -176,6 +176,10 @@ class Engine(private val app: Context, private val words: () -> Words, private v
         main.post { if (!dead) web.evaluateJavascript("kiwi.fetched(${JSONObject.quote(answer.toString())})", null) }
     }
 
+    private fun missed() {
+        main.post { if (!dead) web.evaluateJavascript("kiwi.ask(${JSONObject.quote("""{"op":"missed"}""")})", null) }
+    }
+
     private fun fail(why: String) {
         for (call in calls.values) call.completeExceptionally(EngineException(why))
         calls.clear()
@@ -185,13 +189,7 @@ class Engine(private val app: Context, private val words: () -> Words, private v
         @JavascriptInterface
         fun postMessage(text: String) {
             reader.execute {
-                val push = try {
-                    wire.decodeFromString(Push.serializer(), text)
-                } catch (e: IllegalArgumentException) {
-                    // A push this build doesn't know (a newer engine's) is skipped; the next room push carries the state again.
-                    null
-                }
-                when (push) {
+                when (val push = readPush(text) { missed() }) {
                     null -> Unit
                     is Push.Fetch -> net.execute { fetchForEngine(push) }
                     else -> {
@@ -255,3 +253,20 @@ class Engine(private val app: Context, private val words: () -> Words, private v
 })()"""
     }
 }
+
+internal fun readPush(text: String, missed: () -> Unit): Push? =
+    try {
+        wire.decodeFromString(Push.serializer(), text)
+    } catch (e: IllegalArgumentException) {
+        // A push this build doesn't know (a newer engine's) is skipped; after a room it can't read, the engine tells every change again.
+        if (typeOf(text) == "room") missed()
+        null
+    }
+
+private fun typeOf(text: String): String? =
+    try {
+        wire.parseToJsonElement(text).jsonObject["type"]?.jsonPrimitive?.contentOrNull
+    } catch (e: IllegalArgumentException) {
+        // It isn't an object with a type, so it isn't a room either.
+        null
+    }

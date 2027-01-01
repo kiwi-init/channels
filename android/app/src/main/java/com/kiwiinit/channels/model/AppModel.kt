@@ -24,6 +24,7 @@ import com.kiwiinit.channels.R
 import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.AskView
 import com.kiwiinit.channels.engine.ChangedException
+import com.kiwiinit.channels.engine.ChangeView
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
 import com.kiwiinit.channels.engine.EngineException
@@ -136,7 +137,25 @@ data class Pending(
     val given: Draft get() = Draft(body, attached)
 }
 
-data class Feed(val messages: List<MessageView>, val whole: Boolean)
+class Replying(val code: String) {
+    var to by mutableStateOf<MessageView?>(null)
+
+    fun hears(changed: List<ChangeView>) {
+        to = to?.let { held -> held.with(changed.firstOrNull { it.seq == held.seq }) }
+    }
+}
+
+data class Feed(val messages: List<MessageView>, val whole: Boolean) {
+    fun with(changed: List<ChangeView>): Feed {
+        val now = changed.associateBy { it.seq }
+        return copy(
+            messages = messages.map { m ->
+                val quote = m.quote?.let { q -> now[q.seq]?.let { q.copy(words = it.plain, deleted = it.deleted) } ?: q }
+                m.with(now[m.seq]).copy(quote = quote)
+            },
+        )
+    }
+}
 
 class AppModel(private val app: Application, private val unsent: Unsent = Unsent.onPhone(app), private val calls: (suspend (JsonObject) -> JsonElement)? = null) {
     private val scope = MainScope()
@@ -194,6 +213,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
+    val replies = mutableSetOf<Replying>()
     val pending = mutableStateMapOf<String, List<Pending>>()
     val sentAs = mutableStateMapOf<String, Map<Int, String>>()
     val visited = mutableStateListOf<Spot>()
@@ -330,7 +350,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     private suspend fun ask(request: JsonObject): JsonElement = calls?.invoke(request) ?: (engine ?: throw EngineException(words(R.string.still_starting))).ask(request)
 
-    private fun take(push: Push) {
+    fun take(push: Push) {
         when (push) {
             is Push.Saved -> {
                 store(push.saved.toString().toByteArray())
@@ -343,6 +363,14 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                     val known = before.asks.map { it.seq }.toSet()
                     val reviewed = before.reviews.map { it.task }.toSet()
                     if (room.asks.any { it.seq !in known } || room.reviews.any { it.task !in reviewed }) buzz.tryEmit(Buzz.Warn)
+                }
+                if (room.changed.isNotEmpty()) {
+                    for (id in feeds.keys.filter { it.startsWith("${room.code}|") }) feeds[id] = feeds.getValue(id).with(room.changed)
+                    for (reply in replies) if (reply.code == room.code) reply.hears(room.changed)
+                    if (room.changed.any { it.deleted }) {
+                        pictures.evictAll()
+                        File(app.cacheDir, "shared").deleteRecursively()
+                    }
                 }
                 feeds["${room.code}|${room.place}"] = Feed(room.messages, room.whole)
                 rooms[room.code] = room

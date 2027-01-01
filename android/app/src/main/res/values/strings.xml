@@ -69,6 +69,8 @@
     <string name="mark_read">Mark as read</string>
     <string name="mark_unread">Mark as unread</string>
     <string name="message">Message</string>
+    <string name="message_deleted">Message deleted</string>
+    <string name="message_edited">edited</string>
     <string name="message_who">Message %1$s</string>
     <string name="message_your_lead">Message your lead</string>
     <string name="minutes_short">%1$dm</string>

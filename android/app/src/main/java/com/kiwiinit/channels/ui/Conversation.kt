@@ -438,7 +438,8 @@ private fun BubbleRow(
     val scope = rememberCoroutineScope()
     var pull by remember { mutableFloatStateOf(0f) }
     var armed by remember { mutableStateOf(false) }
-    val onReply by rememberUpdatedState { reply(message) }
+    val deleted by rememberUpdatedState(message.deleted)
+    val onReply by rememberUpdatedState { if (!message.deleted) reply(message) }
     val onReveal by rememberUpdatedState(revealTo)
     val onRevealEnd by rememberUpdatedState(revealEnd)
     val widest = (LocalConfiguration.current.screenWidthDp * 0.78f).dp
@@ -463,7 +464,9 @@ private fun BubbleRow(
                 ) { change, amount ->
                     change.consume()
                     total += amount / density
-                    if (total > 0) {
+                    if (total > 0 && deleted) {
+                        pull = 0f
+                    } else if (total > 0) {
                         pull = min(84f, total * 0.6f)
                         val now = pull >= REPLY_AT
                         if (now != armed) {
@@ -513,7 +516,9 @@ private fun BubbleRow(
                     )
                 }
                 message.quote?.let { QuoteBubble(it, room) { jump(it.seq) } }
-                if (message.step != null) {
+                if (message.deleted) {
+                    DeletedBubble()
+                } else if (message.step != null) {
                     StepCard(model, room, message, message.step) { reply(message) }
                 } else if (message.choices.isEmpty()) {
                     BubbleBody(model, room, message, first, last) { reply(message) }
@@ -540,6 +545,17 @@ private const val REPLY_AT = 56f
 private const val REVEAL_MAX = 62f
 
 private val tapbacks = listOf("❤️", "👍", "👎", "😂", "‼️", "❓")
+
+@Composable
+private fun DeletedBubble() {
+    val tone = Tone.current
+    Text(
+        stringResource(R.string.message_deleted),
+        style = MaterialTheme.typography.bodySmall,
+        color = tone.ink3,
+        modifier = Modifier.border(1.dp, tone.wash2, RoundedCornerShape(Radius.bubble)).padding(horizontal = 14.dp, vertical = 9.dp),
+    )
+}
 
 @Composable
 private fun BubbleBody(model: AppModel, room: RoomView, message: MessageView, first: Boolean, last: Boolean, reply: () -> Unit) {
@@ -577,6 +593,9 @@ private fun BubbleBody(model: AppModel, room: RoomView, message: MessageView, fi
                 ) {
                     Markdown(message.shown, Inks(ink, if (message.mine) ink else MaterialTheme.colorScheme.primary, ink.copy(alpha = 0.12f), message.mine), selectable = false)
                 }
+            }
+            if (message.edited) {
+                Text(stringResource(R.string.message_edited), style = MaterialTheme.typography.labelSmall, color = tone.ink3, modifier = Modifier.padding(horizontal = 12.dp))
             }
         }
         if (message.reactions.isNotEmpty()) {
@@ -656,7 +675,7 @@ private fun QuoteBubble(quote: QuoteView, room: RoomView, tap: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
         Text(room.display(quote.from), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = tone.ink3)
-        Text(quote.words, style = MaterialTheme.typography.bodySmall, color = tone.ink3, maxLines = 2)
+        Text(if (quote.deleted) stringResource(R.string.message_deleted) else quote.words, style = MaterialTheme.typography.bodySmall, color = tone.ink3, maxLines = 2)
     }
 }
 

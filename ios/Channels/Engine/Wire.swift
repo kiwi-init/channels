@@ -39,6 +39,9 @@ struct QuoteView: Codable, Sendable, Hashable {
     let seq: Int
     let from: String
     let words: String
+    var deleted: Bool? = nil
+
+    var text: String { deleted == true ? spoken("Message deleted") : words }
 }
 
 struct Chosen: Codable, Sendable, Hashable {
@@ -71,29 +74,57 @@ struct StepAnswer: Codable, Sendable, Hashable {
     let outcome: StepOutcome?
 }
 
+struct ChangeView: Codable, Sendable, Hashable {
+    let seq: Int
+    let deleted: Bool
+    let body: String
+    let shown: String
+    let plain: String
+}
+
 struct MessageView: Codable, Sendable, Hashable, Identifiable {
     let seq: Int
     let from: String
     let at: Double
     let kind: String
-    let body: String
+    var body: String
     let event: Bool
     let mine: Bool
-    let quote: QuoteView?
+    var quote: QuoteView?
     let choices: [String]
     let chosen: Chosen?
     let waiting: Bool
-    let images: Int
+    var images: Int
     let task: Int?
-    let reactions: [ReactionView]
-    let shown: String
-    let plain: String
+    var reactions: [ReactionView]
+    var shown: String
+    var plain: String
     var step: StepView? = nil
     var stepAnswer: StepAnswer? = nil
     var membersOnly: Bool? = nil
     var line: String? = nil
+    var deleted: Bool? = nil
+    var edited: Bool? = nil
 
     var id: Int { seq }
+    var isDeleted: Bool { deleted == true }
+
+    func with(_ change: ChangeView?) -> MessageView {
+        guard let change else { return self }
+        var next = self
+        next.body = change.body
+        next.shown = change.shown
+        next.plain = change.plain
+        next.deleted = change.deleted
+        next.edited = !change.deleted
+        if change.deleted {
+            next.images = 0
+            next.reactions = []
+        }
+        return next
+    }
+
+    var text: String { isDeleted ? spoken("Message deleted") : plain }
     var myReaction: String? { reactions.first { $0.mine }?.emoji }
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
@@ -382,6 +413,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let lead: String?
     var members: [MemberView]
     var messages: [MessageView]
+    var changed: [ChangeView]? = nil
     let side: [MessageView]?
     var sideKey: String?
     let tasks: [TaskView]

@@ -60,6 +60,7 @@ export type Ask =
   | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
   | { op: "nudge" }
+  | { op: "missed" }
   | { op: "front"; on: boolean }
   | { op: "push"; token: string; sandbox: boolean }
   | { op: "signOut"; relay: string }
@@ -86,6 +87,7 @@ export type Push =
   | { type: "removed"; by: string }
   | { type: "twoLists"; on: boolean }
   | { type: "kept"; code: string; sealed: unknown }
+  | { type: "forget"; code: string }
   | { type: "late"; code: string; late: Late }
   | { type: "fetch"; id: number; url: string; body: string };
 
@@ -115,12 +117,21 @@ interface QuoteView {
   seq: number;
   from: string;
   words: string;
+  deleted: boolean;
 }
 
 export interface Line {
   id: string;
   at: number;
   to?: Aim | null;
+}
+
+export interface ChangeView {
+  seq: number;
+  deleted: boolean;
+  body: string;
+  shown: string;
+  plain: string;
 }
 
 export interface MessageView {
@@ -144,6 +155,8 @@ export interface MessageView {
   task: number | null;
   reactions: ReactionView[];
   membersOnly: boolean;
+  deleted: boolean;
+  edited: boolean;
 }
 
 interface ReactionView {
@@ -309,6 +322,7 @@ export interface RoomView {
   lead: string | null;
   members: MemberView[];
   messages: MessageView[];
+  changed: ChangeView[];
   side: MessageView[];
   sideKey: string | null;
   tasks: TaskView[];

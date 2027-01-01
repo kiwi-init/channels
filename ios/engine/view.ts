@@ -18,7 +18,8 @@ import { preview } from "../../ui/src/chat/preview.ts";
 import { reviewsFor } from "@kiwi/channel/task-actions.ts";
 import { shownOf } from "./decide.ts";
 import { hiddenBy, standBoard, standsIn, standView, type StandScope } from "./stand.ts";
-import type { AskView, Connection, IconView, MemberView, MessageView, NeedView, PlaceView, ReviewView, RoomView, TaskView } from "./wire.ts";
+import { asShown, DELETION } from "./words.ts";
+import type { AskView, ChangeView, Connection, IconView, MemberView, MessageView, NeedView, PlaceView, ReviewView, RoomView, TaskView } from "./wire.ts";
 
 const SHOWN = 300;
 const QUOTE_CHARS = 140;
@@ -40,6 +41,7 @@ export interface RoomInput {
   place: string;
   late?: ReadonlySet<number>;
   needs?: NeedView[];
+  told?: ReadonlyMap<number, number>;
 }
 
 const iconView = (icon: ChannelIcon | null, title: string): IconView => icon ?? { kind: "robot", robot: ROBOT_FACES[avatarIndex(title.trim().toLowerCase(), ROBOT_FACES.length)]! };
@@ -201,7 +203,11 @@ export function roomView(r: RoomInput): RoomView {
   const myself = (name: string) => name === me || rootOf(name, state.members) === root;
   const here = placeFromKey(r.place) || roomOfKey(state, me, r.place) ? r.place : "main";
   const lead = state.lead && !myself(state.lead) ? state.lead : null;
-  const stands = standsIn(r.messages, lead, myself);
+  const now = (m: Message): Message => asShown(m, state);
+  const knownTask = (id: number | null | undefined): number | null => (id != null && state.tasks.has(id) ? id : null);
+  const knownMessage = (seq: number | null): number | null => (seq !== null && seq > 0 && seq <= r.head ? seq : null);
+  const current = r.messages.map(now);
+  const stands = standsIn(current, lead, myself);
   const hidden = hiddenBy(stands);
   const visible = r.messages.filter((m) => shownIn(m, state, me, here) && !hidden(m));
   const general = here === "main" ? visible : r.messages.filter((m) => shownIn(m, state, me, "main") && !hidden(m));
@@ -210,7 +216,9 @@ export function roomView(r: RoomInput): RoomView {
   const said = (text: string) => namedMarkdown(text, nicknames);
   const plain = (text: string) => named(preview(text), nicknames);
 
-  const messageView = (m: Message, prev: Message | undefined): MessageView => {
+  const messageView = (first: Message, prev: Message | undefined): MessageView => {
+    const m = now(first);
+    const deleted = state.deleted.has(m.seq);
     const re = m.re?.length === 1 ? m.re[0]! : null;
     const quoted = re !== null && prev?.seq !== re ? bySeq.get(re) : undefined;
     const chosen = m.choices?.length ? chosenOf(m, counted(m, repliesTo.get(m.seq) ?? []), decidersOf(state, m)) : undefined;
@@ -226,19 +234,25 @@ export function roomView(r: RoomInput): RoomView {
       plain: plain(m.body),
       event: m.kind === "event",
       mine: myself(m.from),
-      quote: quoted && quoted.kind !== "event" ? { seq: quoted.seq, from: quoted.from, words: oneLine(plain(quoted.body), QUOTE_CHARS) } : null,
+      quote: quoted && quoted.kind !== "event" ? { seq: quoted.seq, from: quoted.from, words: oneLine(plain(now(quoted).body), QUOTE_CHARS), deleted: state.deleted.has(quoted.seq) } : null,
       choices: m.choices ?? [],
       chosen: chosen ? { choice: chosen.choice, by: chosen.by } : null,
       waiting: waiting.has(m.seq),
       step: m.step ?? null,
       stepAnswer: m.step ? stepAnswerOf(m) : null,
       images: m.imgs?.length ?? 0,
-      task: place?.kind === "task" ? place.task : (m.task ?? null),
-      reactions: chipsFor(state, m.seq, me, (name) => state.members.get(name)?.display ?? name),
+      task: place?.kind === "task" ? place.task : knownTask(m.task),
+      reactions: deleted ? [] : chipsFor(state, m.seq, me, (name) => state.members.get(name)?.display ?? name),
       membersOnly: state.rooms.get(roomOfMessage(state, m))?.dm === true,
+      deleted,
+      edited: !deleted && state.edits.has(m.seq),
     };
   };
 
+  const changed: ChangeView[] = [
+    ...[...state.deleted.keys()].filter((seq) => r.told?.get(seq) !== DELETION).map((seq) => ({ seq, deleted: true, body: "", shown: "", plain: "" })),
+    ...[...state.edits].filter(([seq, edit]) => r.told?.get(seq) !== edit.seq).map(([seq, { body }]) => ({ seq, deleted: false, body, shown: said(body), plain: plain(body) })),
+  ].sort((a, b) => a.seq - b.seq);
   const messages = shown.map((m, i) => messageView(m, i > 0 ? shown[i - 1] : visible[visible.length - shown.length - 1]));
   const sideKey = leadChatKey(state, me);
   const sideAll = sideKey ? r.messages.filter((m) => shownIn(m, state, me, sideKey) && !hidden(m)) : [];
@@ -365,6 +379,8 @@ export function roomView(r: RoomInput): RoomView {
     on: shownOf(state, t),
   }));
 
+  const stand = standView(standLabel(state, me, here), lead, stands, current, plain, standBoard(tasks, standScope(state, me, here)));
+
   return {
     code: r.code,
     roomId: roomIdOf(r.code),
@@ -383,17 +399,18 @@ export function roomView(r: RoomInput): RoomView {
     lead: state.lead,
     members: active.map((m) => memberView(m, state, r.online, worn)),
     messages,
+    changed,
     side,
     sideKey,
     tasks,
     asks,
     reviews,
-    needs: r.needs ?? [],
+    needs: (r.needs ?? []).map((n) => (n.kind === "permission" ? { ...n, task: knownTask(n.task) } : n)),
     last: lastChat ? messageView(lastChat, undefined) : null,
     latest: latest ? messageView(latest, undefined) : null,
     latestIn,
     place: here,
     places,
-    stand: standView(standLabel(state, me, here), lead, stands, r.messages, plain, standBoard(tasks, standScope(state, me, here))),
+    stand: { ...stand, report: stand.report && { ...stand.report, lines: stand.report.lines.map((l) => ({ ...l, task: knownTask(l.task), seq: knownMessage(l.seq) })) } },
   };
 }

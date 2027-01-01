@@ -69,6 +69,8 @@
     <string name="mark_read">标为已读</string>
     <string name="mark_unread">标为未读</string>
     <string name="message">消息</string>
+    <string name="message_deleted">消息已删除</string>
+    <string name="message_edited">已编辑</string>
     <string name="message_who">给 %1$s 发消息</string>
     <string name="message_your_lead">给负责人发消息</string>
     <string name="minutes_short">%1$d 分钟</string>

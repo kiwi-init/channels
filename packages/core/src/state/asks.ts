@@ -61,6 +61,8 @@ export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: F
   return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? (head.words ?? null) : null;
 }
 
+export const withNewWords = (head: AskHead, body: string): AskHead => (head.words === undefined ? head : { ...head, words: cutText(body.trim(), ASK_WORDS_MAX) });
+
 export const wordsGone = (state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): boolean =>
   head.words === undefined && askWords(state, { ...head, words: "" }, me) !== null;
 

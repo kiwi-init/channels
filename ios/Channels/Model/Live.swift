@@ -53,9 +53,19 @@ final class LiveAgents {
         AgentsActivity.ContentState(agents: agents(room), needs: room.asks.count + room.reviews.count + room.open.count, line: line(room))
     }
 
+    static func ending(_ attributes: AgentsActivity, _ state: AgentsActivity.ContentState, line: String?) -> AgentsActivity.ContentState {
+        var next = state
+        if state.sealed?.isEmpty == false {
+            let shown = LiveShown(attributes, state, marks: [:])
+            next = AgentsActivity.ContentState(agents: shown.agents, needs: shown.needs)
+        }
+        next.line = line
+        return next
+    }
+
     static func line(_ room: RoomView) -> String? {
         guard let lead = room.lead else { return nil }
-        let said = room.messages.last { $0.from == lead && !$0.event } ?? room.latest.flatMap { $0.from == lead && !$0.event ? $0 : nil }
+        let said = room.messages.last { $0.from == lead && !$0.event && !$0.isDeleted } ?? room.latest.flatMap { $0.from == lead && !$0.event && !$0.isDeleted ? $0 : nil }
         let first = said?.plain.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
         return first.map { String($0.prefix(90)) }
     }
@@ -102,6 +112,7 @@ final class LiveAgents {
             let state = Self.state(room)
             if let activity = shown.removeValue(forKey: key) {
                 if state.agents.isEmpty {
+                    if activity.activityState != .ended { update(activity, Self.ending(activity.attributes, activity.content.state, line: state.line)) }
                     end(activity, key)
                 } else {
                     ending.removeValue(forKey: key)?.cancel()

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Observation
 import UIKit
 
 struct Spot: Hashable, Codable, Sendable {
@@ -64,9 +65,39 @@ struct Pending: Identifiable, Equatable {
     var ask: AskView? { answer?.ask }
 }
 
+@MainActor
+@Observable
+final class Replying {
+    @ObservationIgnored let code: String
+    var to: MessageView?
+
+    init(_ code: String, to: MessageView? = nil) {
+        self.code = code
+        self.to = to
+    }
+
+    func hears(_ changed: [ChangeView]) {
+        guard let seq = to?.seq, let change = changed.first(where: { $0.seq == seq }) else { return }
+        to = to?.with(change)
+    }
+}
+
 struct Feed {
     let messages: [MessageView]
     let whole: Bool
+
+    func with(_ changed: [ChangeView]) -> Feed {
+        guard !changed.isEmpty else { return self }
+        let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        return Feed(
+            messages: messages.map { m in
+                var next = m.with(now[m.seq])
+                next.quote = m.quote.map { quote in
+                    now[quote.seq].map { QuoteView(seq: quote.seq, from: quote.from, words: $0.plain, deleted: $0.deleted) } ?? quote
+                }
+                return next
+            }, whole: whole)
+    }
 }
 
 struct Row: Identifiable {
@@ -117,7 +148,7 @@ struct Row: Identifiable {
         guard let last else { return kind == .lead ? spoken("Message \(title) directly") : spoken("No messages yet") }
         let body =
             last.body.isEmpty && last.images > 0
-            ? (last.images == 1 ? spoken("Photo") : spoken("\(last.images) Photos")) : last.plain.replacingOccurrences(of: "\n", with: " ")
+            ? (last.images == 1 ? spoken("Photo") : spoken("\(last.images) Photos")) : last.text.replacingOccurrences(of: "\n", with: " ")
         if kind == .lead { return last.mine ? spoken("You: \(body)") : body }
         return "\(last.mine ? spoken("You") : room.display(last.from))\(origin): \(body)"
     }
@@ -159,7 +190,7 @@ extension RoomView {
     func showing(_ key: String, _ feed: Feed?) -> RoomView {
         RoomView(
             code: code, title: title, icon: icon, me: me, isOwner: isOwner, connection: connection, gone: gone, error: error, head: head,
-            whole: feed?.whole ?? false, hold: hold, charter: charter, lead: lead, members: members, messages: feed?.messages ?? [], side: side,
+            whole: feed?.whole ?? false, hold: hold, charter: charter, lead: lead, members: members, messages: feed?.messages ?? [], changed: changed, side: side,
             sideKey: sideKey, tasks: tasks, asks: asks, reviews: reviews, needs: needs, last: last, latest: latest, latestIn: latestIn, place: key, places: places)
     }
 

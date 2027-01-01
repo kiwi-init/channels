@@ -69,7 +69,9 @@ data class Row(
         need?.let { return w(R.string.needs_you_line, it) }
         draft?.let { return w(R.string.draft_line, if (it.text.isEmpty()) w(R.string.photo) else it.text.oneLine()) }
         val newest = last ?: return if (kind == RowKind.Lead) w(R.string.message_your_lead) else w(R.string.no_messages_yet)
-        val body = if (newest.body.isEmpty() && newest.images > 0) {
+        val body = if (newest.deleted) {
+            w(R.string.message_deleted)
+        } else if (newest.body.isEmpty() && newest.images > 0) {
             if (newest.images == 1) w(R.string.photo) else w.count(R.plurals.n_photos, newest.images)
         } else {
             newest.plain.oneLine()

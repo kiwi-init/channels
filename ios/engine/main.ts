@@ -20,6 +20,7 @@ import { timedFetch } from "../../desktop/src/within.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
 import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
+import { asKeptNow, Keeping, keptNow } from "./keeping.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
@@ -84,7 +85,7 @@ const KEEP_EVERY_MS = 5_000;
 
 const live = new Set<string>();
 const warmed = new Set<string>();
-const keeping = new Map<string, { view: RoomView; timer: ReturnType<typeof setTimeout> }>();
+const keeping = new Keeping(KEEP_EVERY_MS, { save, forget: (code) => post({ type: "forget", code }) });
 
 const checks = new Map<string, Signed[]>();
 const budget: SigningBudget = {
@@ -115,7 +116,6 @@ function stopAll(): void {
   sayTwoLists(false);
   for (const room of rooms.values()) room.stop();
   rooms.clear();
-  for (const k of keeping.values()) clearTimeout(k.timer);
   keeping.clear();
   live.clear();
   warmed.clear();
@@ -154,8 +154,10 @@ function start(next: Saved, kept: Record<string, unknown> = {}, late: Record<str
     budget,
   });
   keyring = ring;
-  for (const seat of next.seats) openRoom(ring, seat, seat.code ? kept[seat.code] : null, seat.code ? late[seat.code] : null);
-  void warm(ring, kept);
+  for (const [code, sealed] of Object.entries(kept)) if (!keptNow(sealed)) post({ type: "forget", code });
+  const clean = Object.fromEntries(Object.entries(kept).filter(([, sealed]) => keptNow(sealed)));
+  for (const seat of next.seats) openRoom(ring, seat, seat.code ? clean[seat.code] : null, seat.code ? late[seat.code] : null);
+  void warm(ring, clean);
   watchJoins();
   if (next.device) followBookSoon();
   if (next.person) {
@@ -196,9 +198,7 @@ function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null
 function drop(code: string): void {
   rooms.get(code)?.stop();
   rooms.delete(code);
-  const pending = keeping.get(code);
-  if (pending) clearTimeout(pending.timer);
-  keeping.delete(code);
+  keeping.drop(code);
   live.delete(code);
   warmed.delete(code);
   post({ type: "gone", code });
@@ -206,30 +206,19 @@ function drop(code: string): void {
 
 function shown(ring: Keyring, view: RoomView): void {
   if (view.connection === "live") live.add(view.code);
-  else if (warmed.has(view.code) && !live.has(view.code) && view.messages.length === 0) return;
+  else if (warmed.has(view.code) && !live.has(view.code) && view.messages.length === 0) return rooms.get(view.code)?.tellAgain();
   post({ type: "room", room: view });
-  if (view.connection !== "live" || view.gone) return;
-  const pending = keeping.get(view.code);
-  if (pending) {
-    pending.view = view;
-    return;
-  }
-  const timer = setTimeout(() => {
-    const latest = keeping.get(view.code)?.view ?? view;
-    keeping.delete(view.code);
-    if (keyring !== ring) return;
-    const held =
-      rooms
-        .get(view.code)
-        ?.held()
-        .catch(() => null) ?? null;
-    Promise.all([ring.keep(view.code, latest), held])
-      .then(([sealed, rows]) => {
-        if (sealed && keyring === ring) post({ type: "kept", code: view.code, sealed: rows ? { view: sealed, ...rows } : { view: sealed } });
-      })
-      .catch(() => {});
-  }, KEEP_EVERY_MS);
-  keeping.set(view.code, { view, timer });
+  const room = rooms.get(view.code);
+  if (room && !view.gone) keeping.shown(view.code, room.changes(), view.connection === "live");
+}
+
+async function save(code: string, stands: () => boolean): Promise<void> {
+  const ring = keyring;
+  const room = rooms.get(code);
+  const view = room?.shown();
+  if (!ring || !room || !view || !stands()) return;
+  const [sealed, rows] = await Promise.all([ring.keep(code, view), room.held().catch(() => null)]);
+  if (sealed && keyring === ring && rooms.get(code) === room && stands()) post({ type: "kept", code, sealed: asKeptNow({ view: sealed, ...(rows ?? {}) }) });
 }
 
 async function warm(ring: Keyring, kept: Record<string, unknown>): Promise<void> {
@@ -828,6 +817,9 @@ async function handle(ask: Ask): Promise<unknown> {
       keyring?.nudge();
       for (const r of rooms.values()) r.nudge();
       followBookSoon();
+      return null;
+    case "missed":
+      for (const r of rooms.values()) r.tellAgain();
       return null;
     case "front":
       checkBooks(ask.on);
