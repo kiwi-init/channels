@@ -319,6 +319,7 @@ struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     let task: Int?
     let lastSeq: Int
     let last: MessageView?
+    var late: Bool? = nil
     var count: Int? = nil
     var done: Bool? = nil
     var membersOnly: Bool? = nil

@@ -165,9 +165,10 @@ fun ConversationScreen(
         }
         return
     }
-    val lastSeq = room.placeView(spot.place)?.lastSeq
-    LaunchedEffect(spot, lastSeq, resumed) {
-        if (resumed.isAtLeast(Lifecycle.State.RESUMED)) model.markRead(spot)
+    val place = room.placeView(spot.place)
+    val covered = updates || model.viewing || model.relinking
+    LaunchedEffect(spot, place?.lastSeq, place?.late, resumed, covered) {
+        if (resumed.isAtLeast(Lifecycle.State.RESUMED) && !covered) model.markRead(spot)
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().imePadding()) {

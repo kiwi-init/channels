@@ -3,6 +3,7 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Step, StepReply } from "@kiwi/core/protocol.ts";
 import type { Aim } from "@kiwi/app/dm.ts";
 import type { ChannelIdentityView, PersonView, PublicPerson } from "../../desktop/src/bridge.ts";
+import type { Late } from "./late.ts";
 
 export interface Saved {
   relay: string;
@@ -33,7 +34,7 @@ export interface EnrollStart {
 }
 
 export type Ask =
-  | { op: "start"; saved: Saved; kept?: Record<string, unknown> }
+  | { op: "start"; saved: Saved; kept?: Record<string, unknown>; late?: Record<string, unknown> }
   | { op: "enrollBegin"; relay: string; label: string; os: string; user?: string; waitMs?: number }
   | { op: "enrollAsk" }
   | { op: "enrollWait" }
@@ -54,6 +55,7 @@ export type Ask =
   | { op: "approveSpec"; code: string; ask: number; v: number }
   | { op: "askReport"; code: string; place: string }
   | { op: "open"; code: string; place: string }
+  | { op: "read"; code: string; place: string }
   | { op: "placeOf"; code: string; seq: number }
   | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
@@ -84,6 +86,7 @@ export type Push =
   | { type: "removed"; by: string }
   | { type: "twoLists"; on: boolean }
   | { type: "kept"; code: string; sealed: unknown }
+  | { type: "late"; code: string; late: Late }
   | { type: "fetch"; id: number; url: string; body: string };
 
 export type Connection = "connecting" | "live" | "reconnecting";
@@ -262,6 +265,7 @@ export interface PlaceView {
   task: number | null;
   lastSeq: number;
   last: MessageView | null;
+  late: boolean;
   count: number;
   done: boolean;
   membersOnly: boolean;

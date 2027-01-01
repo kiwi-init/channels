@@ -38,6 +38,7 @@ export interface RoomInput {
   state: ChannelState;
   online: ReadonlyMap<string, Online>;
   place: string;
+  late?: ReadonlySet<number>;
   needs?: NeedView[];
 }
 
@@ -245,12 +246,14 @@ export function roomView(r: RoomInput): RoomView {
   const side = sideShown.map((m, i) => messageView(m, i > 0 ? sideShown[i - 1] : sideAll[sideAll.length - sideShown.length - 1]));
   const lastChat = general.findLast((m) => m.kind !== "event");
   const lastIn = new Map<string, Message>();
+  const lateIn = new Set<string>();
   const countIn = new Map<string, number>();
   const apart = new Map<string, number>();
   for (const m of r.messages) {
     if (m.kind === "event" || isQuiet(m) || ignored(state.trust.get(m.seq)) || hidden(m)) continue;
     const key = spotOf(state, me, m);
     lastIn.set(key, m);
+    if (r.late?.has(m.seq) && !myself(m.from) && !state.deleted.has(m.seq)) lateIn.add(key);
     countIn.set(key, (countIn.get(key) ?? 0) + 1);
     if (state.placeOf.get(m.seq)?.kind === "main" && key.startsWith("dm:")) apart.set(key, (apart.get(key) ?? 0) + 1);
   }
@@ -276,6 +279,7 @@ export function roomView(r: RoomInput): RoomView {
       task: null,
       lastSeq: last?.seq ?? 0,
       last: last ? messageView(last, undefined) : null,
+      late: lateIn.has(key),
       count: countIn.get(key) ?? 0,
       done: false,
       membersOnly: room.members !== undefined,
@@ -302,6 +306,7 @@ export function roomView(r: RoomInput): RoomView {
       task: p.kind === "task" ? p.task : null,
       lastSeq: Math.max(summary?.last ?? 0, last?.seq ?? 0),
       last: last ? messageView(last, undefined) : null,
+      late: lateIn.has(key),
       count: summary ? summary.count + (apart.get(key) ?? 0) : (countIn.get(key) ?? 0),
       done: p.kind === "task" && (!!summary?.done || state.tasks.get(p.task)?.state === "done"),
       membersOnly: membersOnly(state, me, p),
