@@ -9,7 +9,7 @@ import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, keyOf, reserveS
 import { answerIn, claudeAnswer, claudeArgv, claudeTranscript, claudeTranscriptSize, type ClaudeAnswer, type ClaudeStatus } from "../src/loop/claude.ts";
 import { processStart } from "../src/pid.ts";
 import { seatsFor } from "../src/seats.ts";
-import { notAnsweringWhy, onlyArgs, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
+import { notAnsweringWhy } from "@kiwi/core/up-outcome.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
@@ -625,17 +625,12 @@ test("after kiwi up times out, its late loop adopts nothing: not the released se
   expect(seatOf("lp")).toMatchObject({ session: "live", pid: child.pid, loop: true });
 });
 
-test("kiwi up --json reads back on the desktop side, seat by seat, and anything else is no answer", () => {
+test("kiwi up --json gives each seat's result and why", () => {
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
-  const json = JSON.stringify({
-    seats: [outcomeJson({ plan, result: "restored", why: "it resumed its session" }), outcomeJson({ plan, result: "printed", line: "kiwi up --seat dev -c ch" }), { handle: "broken" }],
-  });
-  expect(readUpOutcomes(json)).toEqual([
+  expect([outcomeJson({ plan, result: "restored", why: "it resumed its session" }), outcomeJson({ plan, result: "printed", line: "kiwi up --seat dev -c ch" })]).toEqual([
     { channel: "ch", handle: "dev", folder: "/w", result: "restored", why: "it resumed its session" },
     { channel: "ch", handle: "dev", folder: "/w", result: "printed", why: "kiwi up --seat dev -c ch" },
   ]);
-  expect(readUpOutcomes("not json")).toBeNull();
-  expect(readUpOutcomes(JSON.stringify({ findings: [] }))).toBeNull();
 });
 
 const noOpen = () => ({
@@ -746,34 +741,9 @@ test("kiwi up --only refuses a bad selector, an unknown seat and --seat on the c
   expect(JSON.stringify(loadConfig())).toBe(before);
 }, 30_000);
 
-test("the desktop side reads kiwi up's plan with tmux, and passes only well-formed picks to kiwi up --only", () => {
+test("kiwi up's plan names the seat, the command that starts it, and whether it ran before", () => {
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
-  const seats = [planJson(plan, true)];
-  expect(readUpChoices(JSON.stringify({ seats, tmux: false }))).toEqual({
-    seats: [{ channel: "ch", handle: "dev", folder: "/w", result: "planned", why: "kiwi up --seat dev -c ch", before: true, launch: "unrecorded" }],
-    tmux: false,
-  });
-  expect(readUpChoices(JSON.stringify({ seats }))).toBeNull();
-  expect(readUpChoices("not json")).toBeNull();
-  expect(
-    readUpPicks([
-      { channel: "ch", handle: "dev" },
-      { channel: "my ch", handle: "x;y" },
-    ]),
-  ).toEqual([
-    { channel: "ch", handle: "dev" },
-    { channel: "my ch", handle: "x;y" },
-  ]);
-  expect(onlyArgs([{ channel: "ch", handle: "dev" }])).toEqual(["--only=ch/dev"]);
-  expect([[], [{ channel: "ch" }], [{ channel: "ch/x", handle: "dev" }], [{ channel: "ch", handle: " dev" }], [{ channel: "", handle: "dev" }], "ch/dev", null].map(readUpPicks)).toEqual([
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-  ]);
+  expect(planJson(plan, true)).toEqual({ channel: "ch", handle: "dev", folder: "/w", result: "planned", why: "kiwi up --seat dev -c ch", before: true, launch: "unrecorded" });
 });
 
 test("kiwi up's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
@@ -790,23 +760,19 @@ test("kiwi up's plan carries each member's nickname from the channel's roster; o
   expect(membershipIn("ch", undefined, "dev")).toEqual({ kind: "unverified", why: "ch's members weren't read" });
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
   const seats = [planJson(plan, true, nicknameOf(membershipIn("ch", roll, "dev"))), planJson({ ...plan, as: "ops" }, true, nicknameOf(membershipIn("ch", roll, "ops")))];
-  expect(readUpChoices(JSON.stringify({ seats, tmux: true }))?.seats.map((s) => [s.handle, s.nickname])).toEqual([
+  expect(seats.map((s) => [s.handle, s.nickname])).toEqual([
     ["dev", "coder-one"],
     ["ops", undefined],
   ]);
   const [gone] = withMembers([{ ...plan, as: "gone" }], (alias, as) => membershipIn(alias, roll, as));
-  expect(readUpChoices(JSON.stringify({ seats: [planJson(gone!, true)], tmux: true }))?.seats).toEqual([
-    { channel: "ch", handle: "gone", folder: "/w", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true },
-  ]);
+  expect(planJson(gone!, true)).toEqual({ channel: "ch", handle: "gone", folder: "/w", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true });
 });
 
 test("a seat in a channel the owner closed goes like a member who left, not as one whose membership couldn't be checked (T22415)", () => {
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "old", as: "dev", dir: "/w" };
   expect(membershipIn("old", { kind: "closed" }, "dev")).toEqual({ kind: "closed" });
   const [closed] = withMembers([plan], (alias, as) => membershipIn(alias, { kind: "closed" }, as));
-  expect(readUpChoices(JSON.stringify({ seats: [planJson(closed!, true)], tmux: true }))?.seats).toEqual([
-    { channel: "old", handle: "dev", folder: "/w", result: "skipped", why: "the owner closed its channel", skip: "left", before: true },
-  ]);
+  expect(planJson(closed!, true)).toEqual({ channel: "old", handle: "dev", folder: "/w", result: "skipped", why: "the owner closed its channel", skip: "left", before: true });
 });
 
 test("--only still reads a picked channel's roster through every local seat in it: a picked seat without a usable key is checked through its neighbour", () => {
@@ -822,17 +788,6 @@ test("--only still reads a picked channel's roster through every local seat in i
   const alone = () => (pickedSeats.some((r) => readableThrough.has(r.as)) ? { kind: "member" as const } : { kind: "unverified" as const, why: "no agent here could read it" });
   expect(withMembers(pickedSeats, alone).map((p) => [p.as, p.kind])).toEqual([["a", "skipped"]]);
   expect(names(readersFor(every, picked(every, ["ops/c"])))).toEqual(["ops/c"]);
-});
-
-test("kiwi up's plan decodes strictly: a malformed row or a missing tmux is no plan, an empty plan is a plan, and kiwi up --json outcomes stay lenient", () => {
-  const good = { channel: "work", handle: "a", folder: "/w", result: "planned" as const, why: "kiwi up --seat a -c work" };
-  expect(readUpChoices(JSON.stringify({ tmux: true, seats: [{ channel: "work", handle: "a", result: "planned" }] }))).toBeNull();
-  expect(readUpChoices(JSON.stringify({ tmux: true, seats: [good, { handle: "broken" }] }))).toBeNull();
-  expect(readUpChoices(JSON.stringify({ seats: [good] }))).toBeNull();
-  expect(readUpChoices(JSON.stringify({ tmux: "yes", seats: [good] }))).toBeNull();
-  expect(readUpChoices(JSON.stringify({ tmux: true, seats: [] }))).toEqual({ seats: [], tmux: true });
-  expect(readUpChoices(JSON.stringify({ tmux: false, seats: [good] }))).toEqual({ seats: [good], tmux: false });
-  expect(readUpOutcomes(JSON.stringify({ seats: [good, { handle: "broken" }] }))).toEqual([good]);
 });
 
 const entry = (type: "user" | "assistant", text: string, error = false) =>
@@ -990,26 +945,6 @@ test("kiwi up reports a seat still waiting for its first answer with the report 
   expect(outcomes.map(outcomeJson)).toEqual([{ channel: "ch", handle: "dev", folder: dir, result: "waiting", why: "started, no answer yet", report: "b".repeat(16) }]);
   expect(forgotten).toEqual([]);
   expect(outcomeLine(outcomes[0]!)).toBe(`waiting  dev in ch (${dir}): started, no answer yet`);
-  expect(readUpOutcomes(JSON.stringify({ seats: outcomes.map(outcomeJson) }))).toEqual(outcomes.map(outcomeJson));
-  expect(
-    readUpReports(
-      JSON.stringify({
-        reports: [
-          { report: "b".repeat(16), result: "restored", why: "it resumed its session and answered" },
-          { report: "nope", result: "restored", why: "x" },
-        ],
-      }),
-    ),
-  ).toEqual([{ report: "b".repeat(16), result: "restored", why: "it resumed its session and answered" }]);
-  expect(readUpReports("not json")).toBeNull();
-});
-
-test("the app asks only for well-formed report ids (#21470)", () => {
-  expect(reportIds(["b".repeat(16), "c".repeat(24)])).toEqual(["b".repeat(16), "c".repeat(24)]);
-  expect(reportIds([])).toBeNull();
-  expect(reportIds(["b".repeat(16), "../x"])).toBeNull();
-  expect(reportIds("b".repeat(16))).toBeNull();
-  expect(reportIds(Array.from({ length: 201 }, () => "b".repeat(16)))).toBeNull();
 });
 
 test("--answer-wait reaches every seat's own kiwi up", () => {
@@ -1047,15 +982,17 @@ test("kiwi up --reports gives each report's state and keeps it, so a read lost o
   };
   const got = await run("--reports", `${waiting},${done}`, "--json");
   expect(got.code).toBe(0);
-  expect(readUpReports(got.out)).toEqual([
-    { report: waiting, result: "waiting", why: "started, no answer yet" },
-    { report: done, result: "restored", why: "it resumed its session and answered" },
-  ]);
+  expect(JSON.parse(got.out)).toEqual({
+    reports: [
+      { report: waiting, result: "waiting", why: "started, no answer yet" },
+      { report: done, result: "restored", why: "it resumed its session and answered" },
+    ],
+  });
   expect(readReport(waiting)).toEqual({ result: "waiting", why: "started, no answer yet" });
   const again = await run("--reports", done, "--json");
-  expect(readUpReports(again.out)).toEqual([{ report: done, result: "restored", why: "it resumed its session and answered" }]);
+  expect(JSON.parse(again.out)).toEqual({ reports: [{ report: done, result: "restored", why: "it resumed its session and answered" }] });
   const never = await run("--reports", "e".repeat(16), "--json");
-  expect(readUpReports(never.out)).toEqual([{ report: "e".repeat(16), result: "failed", why: "no report for it: the seat's kiwi up ended without writing one" }]);
+  expect(JSON.parse(never.out)).toEqual({ reports: [{ report: "e".repeat(16), result: "failed", why: "no report for it: the seat's kiwi up ended without writing one" }] });
   const bad = await run("--reports", "nope", "--json");
   expect(bad.code).not.toBe(0);
   const noJson = await run("--reports", waiting);
@@ -1076,8 +1013,7 @@ test("a report keeps its place and the variables it couldn't restore in --report
   });
   const out = await new Response(p.stdout).text();
   await p.exited;
-  const [got] = readUpReports(out) ?? [];
-  expect(got).toEqual({ report: id, result: "failed", why: `${silent}, in kiwi:3`, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] });
+  expect(JSON.parse(out)).toEqual({ reports: [{ report: id, result: "failed", why: `${silent}, in kiwi:3`, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] }] });
 });
 
 const launched = (argv: readonly string[]): string[] => argv.slice(argv.indexOf("kiwi-launch") + 1);
@@ -1171,7 +1107,6 @@ test("after a resume, a recorded launcher variable the new session doesn't have 
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   const rows = outcomes.map(outcomeJson);
   expect(rows[0]).toMatchObject({ result: "restored", vars: ["ANTHROPIC_AUTH_TOKEN"] });
-  expect(readUpOutcomes(JSON.stringify({ seats: rows }))?.[0]?.vars).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
 });
 
 function typedPane(f: Fake, at = "main:2") {

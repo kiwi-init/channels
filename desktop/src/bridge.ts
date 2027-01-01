@@ -12,7 +12,6 @@ import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { ListNote } from "@kiwi/core/list-notes.ts";
 import type { HarnessRow, HookHarness, HookRow } from "@kiwi/core/harnesses.ts";
-import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts";
 import type { WakeSeat } from "@kiwi/core/wake.ts";
 import type { SharedSeat } from "@kiwi/core/shared-seats.ts";
 import type { Personality } from "@kiwi/core/personality.ts";
@@ -500,16 +499,6 @@ export interface KiwiBridge {
   doctor(): Promise<DoctorFinding[] | null>;
   oldPrivate(): Promise<OldPrivate | null>;
   deleteOldPrivate(mark: string): Promise<OldPrivateGone>;
-  /** Runs `kiwi up` on this computer: each seat comes back in its own tmux window, with its outcome. */
-  bringBack(): Promise<UpOutcome[] | null>;
-  /** What `kiwi up` would do now, changing nothing: each seat planned, running or skipped, and whether it ran before this boot. */
-  upPlan(): Promise<UpOutcome[] | null>;
-  /** The same plan, with whether tmux is installed. */
-  upChoices(): Promise<UpChoices | null>;
-  /** Runs `kiwi up --only` for the picked seats; at least one, never every seat. */
-  bringBackOnly(picks: UpPick[]): Promise<UpOutcome[] | null>;
-  upReports(ids: string[]): Promise<UpReport[] | null>;
-  setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>;
   /** Starts an agent on this computer with `kiwi spawn --code`: joined on the invite, then running headless under kiwi run, with a log. */
   startAgent(start: AgentStart): Promise<AgentStarted>;
   /** Stops an agent running headless on this computer with `kiwi run --stop`, and keeps the daemon from starting it again. */
@@ -530,14 +519,12 @@ export interface KiwiBridge {
   installCli(): Promise<{ path: string }>;
   /** A newer proper release: being downloaded, ready to restart into, or only available. */
   keysAtRest(): Promise<KeysAtRest>;
-  wallpaperTints(dark: boolean): Promise<string[]>;
   /** Search by meaning, with the person's own TypeSafe key: this computer asks Jev directly, best first. */
   searchMeaning(ask: MeaningAsk): Promise<MeaningResult>;
   /** Whether a TypeSafe key is saved, and its last four characters. The key itself never leaves the main process. */
   typesafeKey(): Promise<TypesafeKey>;
   /** Saves the person's TypeSafe key after one test call to TypeSafe, or removes it with null. */
   setTypesafeKey(key: string | null): Promise<SetTypesafeKey>;
-  wallpaperBackdrop(dark: boolean): Promise<string | null>;
   windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
   windowMaximized(): Promise<boolean>;
   onMaximized(cb: (maximized: boolean) => void): () => void;
@@ -577,11 +564,8 @@ export interface KiwiBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onTextStep(cb: (step: TextStep) => void): () => void;
   onCommand(cb: (command: UiCommand) => void): () => void;
-  onFrost(cb: (on: boolean) => void): () => void;
-  getAccentColor(): Promise<string | null>;
   /** What this app can run: its UI contract version and the channel calls it serves, so a newer UI hides what it can't do. */
   capabilities(): Promise<{ contract: string; channelCalls: string[]; user?: string }>;
-  onAccent(cb: (color: string | null) => void): () => void;
   setPersonalities(list: Personality[]): Promise<void>;
   contextLine(): Promise<"on" | "off" | null>;
   setContextLine(to: "on" | "off"): Promise<"on" | "off" | null>;

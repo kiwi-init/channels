@@ -11,7 +11,7 @@ import type { Host } from "./host.ts";
 import type { HostToKeys } from "./keys-server.ts";
 import { readDropped } from "./dropped.ts";
 import { followTheme } from "./frost-eb.ts";
-import { droppedPaths, pastedPng, showBadge, tapTrackpad, wallpaperImage, wallpaperPixels } from "./native-eb.ts";
+import { droppedPaths, pastedPng, showBadge, tapTrackpad } from "./native-eb.ts";
 import { freePath } from "./save-file.ts";
 import { trayUnread } from "./menus-eb.ts";
 import { relaunchAfter } from "./update-asset.ts";
@@ -90,12 +90,9 @@ export const ebHost: Host = {
     showBadge(count);
     trayUnread(count);
   },
-  accentColor: () => Utils.getAccentColor(),
   appearance: (appearance) => {
     if (shown?.win.ptr) followTheme(shown.win.ptr, appearance);
   },
-  wallpaper: (dark) => wallpaperPixels(dark),
-  wallpaperImage: (dark, width, height) => wallpaperImage(dark, width, height),
   windowControl: (action) => {
     const win = shown?.win;
     if (!win) return;

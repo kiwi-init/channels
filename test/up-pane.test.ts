@@ -3,7 +3,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaul
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readUpOutcomes } from "@kiwi/core/up-outcome.ts";
 import { loadConfig, updateConfig, type SeatRecord } from "../src/config.ts";
 import { SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
@@ -254,8 +253,7 @@ describe("kiwi up picks the place and names it", () => {
       `restored paned in ch (${DIR}): it resumed its session and answered, in main:2`,
       `failed   windowed in ch (${DIR}): started, but it is not answering: API Error, in kiwi:4`,
     ]);
-    const rows = readUpOutcomes(JSON.stringify({ seats: outcomes.map(outcomeJson) }));
-    expect(rows?.map((r) => [r.handle, r.place, r.why])).toEqual([
+    expect(outcomes.map(outcomeJson).map((r) => [r.handle, r.place, r.why])).toEqual([
       ["paned", "main:2", "it resumed its session and answered, in main:2"],
       ["windowed", "kiwi:4", "started, but it is not answering: API Error, in kiwi:4"],
     ]);

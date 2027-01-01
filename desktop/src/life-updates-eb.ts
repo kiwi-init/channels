@@ -1,4 +1,4 @@
-import Electrobun, { type BrowserWindow } from "electrobun/main";
+import type { BrowserWindow } from "electrobun/main";
 
 import { startAppLife } from "./app-life-eb.ts";
 import { mark } from "./eb-startup.ts";
@@ -39,5 +39,4 @@ export function startLife(win: BrowserWindow, release: () => void): void {
   mark("life");
   toTray = (u) => tray.refresh(u);
   onUiWaiting((u) => ebHost.push("uiUpdate", u));
-  Electrobun.events.on("accent-color-changed", (e) => ebHost.push("accent", e.data.color));
 }

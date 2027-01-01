@@ -222,7 +222,7 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
   webview.on("did-commit-navigation", () => mark("committed"));
   const look = win.ptr;
   if (look) windowLook(look, minWindowWidth(process.platform), WINDOW_SIZE.minHeight, rgb(windowBackground(false)), rgb(windowBackground(true)));
-  if (look) glassWindow(look, (on) => bridge.push("frost", on));
+  if (look) glassWindow(look);
   if (mac) win.setWindowButtonPosition(TRAFFIC_LIGHTS.x, TRAFFIC_LIGHTS.y);
   Electrobun.events.on(`new-window-open-${webview.id}`, (e: { data?: { detail?: unknown } }) => {
     const url = openedUrl(e.data?.detail);
