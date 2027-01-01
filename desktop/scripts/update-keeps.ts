@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Locator, type Page } from "playwright-core";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
+import { describeWindow, waitForShownWindow } from "../../scripts/shown-window.ts";
 import { legacyDirs, LEGACY_NAMES } from "../src/legacy-store.ts";
 import { keychainKey, seal, STORE_FILE, unseal } from "../src/store-v2.ts";
 import { shellDataDir } from "../src/store-sealed.ts";
@@ -383,6 +384,14 @@ async function liveInTheOldApp(hands: Hands): Promise<string> {
   return key;
 }
 
+async function showsItsWindow(): Promise<void> {
+  const pid = await until("the new app never started", 60_000, () => commands().find((c) => desk.newMain(c.line))?.pid ?? null);
+  const { shown, windows } = await waitForShownWindow(pid, "Channels", 45_000);
+  const seen = windows.map(describeWindow).join("; ") || "it has none";
+  if (!shown) throw new Error(`the new app shows no window (${seen})`);
+  say(`the new app shows its window (${describeWindow(shown)})`);
+}
+
 async function newPage(port: number): Promise<Page> {
   const at = `http://127.0.0.1:${port}`;
   await until("the new app never opened its page", 60_000, async () => {
@@ -478,9 +487,11 @@ try {
   say(`updated to ${version}`);
   for (const { name, port } of STARTS) {
     desk.openNew([`--remote-debugging-port=${port}`]);
+    if (process.platform === "win32") await showsItsWindow();
     const page = await newPage(port);
     const gone = await lost(page, key, name);
     if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${name})`);
+    if (process.platform === "win32") await showsItsWindow();
     if (name === STARTS.at(-1)?.name) {
       await sendsTheDraft(page);
       say("the draft that came over was sent, picture included, with the account that came over");

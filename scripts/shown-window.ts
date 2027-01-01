@@ -47,7 +47,12 @@ export function whyUnseen(w: TopWindow): string | null {
 
 export const describeWindow = (w: TopWindow): string => `'${w.title}' pid ${w.pid} at ${w.box.left},${w.box.top} ${width(w.box)}x${height(w.box)}: ${whyUnseen(w) ?? "on the screen"}`;
 
-export const shownWindow = (windows: TopWindow[], title: string): TopWindow | null => windows.find((w) => w.title === title && whyUnseen(w) === null) ?? null;
+const belongsTo = (title: string, app: string): boolean => {
+  const page = title.replace(/^\(\d+\) /, "");
+  return page === app || page.endsWith(` · ${app}`);
+};
+
+export const shownWindow = (windows: TopWindow[], app: string): TopWindow | null => windows.find((w) => belongsTo(w.title, app) && whyUnseen(w) === null) ?? null;
 
 async function openWindowsApi(): Promise<(pid: number) => TopWindow[]> {
   const { dlopen } = await import("bun:ffi");
@@ -100,12 +105,12 @@ async function openWindowsApi(): Promise<(pid: number) => TopWindow[]> {
   };
 }
 
-export async function waitForShownWindow(pid: number, title: string, ms: number): Promise<{ shown: TopWindow | null; windows: TopWindow[] }> {
+export async function waitForShownWindow(pid: number, app: string, ms: number): Promise<{ shown: TopWindow | null; windows: TopWindow[] }> {
   const windowsOf = await openWindowsApi();
   const end = performance.now() + ms;
   for (;;) {
     const windows = windowsOf(pid);
-    const shown = shownWindow(windows, title);
+    const shown = shownWindow(windows, app);
     if (shown || performance.now() > end) return { shown, windows };
     await Bun.sleep(250);
   }
