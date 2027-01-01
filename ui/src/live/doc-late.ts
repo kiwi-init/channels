@@ -14,6 +14,7 @@ export interface DocChange {
 interface Late {
   change: DocChange
   helps: boolean
+  saidGone?: boolean
 }
 
 const newest = new Map<string, symbol>()
@@ -21,11 +22,12 @@ const last = new Map<string, symbol>()
 const late = new Map<string, Map<string, Late>>()
 const showing = new Map<string, () => void>()
 
-function refused(change: DocChange): void {
-  const { chat, id } = change
+export function refusedLater({ chat, id, isGone }: Pick<DocChange, "chat" | "id" | "isGone">, isNews = true): void {
   const open = late.get(chat) ?? new Map<string, Late>()
-  if (newest.has(id) || open.has(id)) return
-  open.set(id, { change, helps: false })
+  const had = open.get(id)
+  if (newest.has(id) || (had ? had.saidGone || !isGone() : !isNews)) return
+  had?.change.over()
+  open.set(id, { change: { chat, id, isGone, start: () => Promise.resolve("stuck"), over: () => {} }, helps: false })
   late.set(chat, open)
   show(chat)
 }
@@ -35,9 +37,8 @@ async function settle(change: DocChange): Promise<boolean> {
   const turn = Symbol(id)
   newest.set(id, turn)
   last.set(id, turn)
-  let isGone = false
   const end = await change.start(() => {
-    if (last.get(id) === turn) refused({ ...change, isGone: () => isGone, over: () => {} })
+    if (last.get(id) === turn) refusedLater(change)
   })
   if (newest.get(id) !== turn) {
     change.over()
@@ -50,10 +51,7 @@ async function settle(change: DocChange): Promise<boolean> {
   was?.change.over()
   const isOpen = end === "late" || end === "stuck"
   if (isOpen) open.set(id, { change, helps: end === "late" })
-  else {
-    isGone = change.isGone()
-    change.over()
-  }
+  else change.over()
   if (open.size) late.set(chat, open)
   else late.delete(chat)
   return was !== undefined || isOpen
@@ -83,6 +81,7 @@ async function tryAgain(chat: string): Promise<void> {
 function show(chat: string): void {
   const open = [...(late.get(chat)?.values() ?? [])]
   if (!open.length) return showing.get(chat)?.()
+  for (const l of open) l.saidGone = l.change.isGone()
   const lasts = {
     key: `doc-late:${chat}`,
     until: (over: () => void) => {

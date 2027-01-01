@@ -34,17 +34,9 @@ export const SIZES: Size[] = [
   { name: "size:XXL", color: "b60205", description: `1,000+ ${NOTE}`, below: Number.POSITIVE_INFINITY },
 ];
 
-const TESTS = [
-  "test/**",
-  "**/*.test.ts",
-  "**/*.test.tsx",
-  "desktop/eb-tests/**",
-  "ios/*Tests/**",
-  "android/**/src/test/**",
-  "android/**/src/androidTest/**",
-  "scripts/ui-scroll-fps.ts",
-  "scripts/ui-stash-click.ts",
-].map((p) => new Glob(p));
+const TESTS = ["test/**", "**/*.test.ts", "**/*.test.tsx", "ios/*Tests/**", "android/**/src/test/**", "android/**/src/androidTest/**", "scripts/ui-scroll-fps.ts", "scripts/ui-stash-click.ts"].map(
+  (p) => new Glob(p),
+);
 
 export function isTest(path: string): boolean {
   return TESTS.some((g) => g.match(path));

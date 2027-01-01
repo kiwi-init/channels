@@ -8,6 +8,7 @@ import { chromium, type Locator, type Page } from "playwright-core";
 import { agentCli } from "../../scripts/drive-app.ts";
 import { startLocalRelay } from "../../scripts/local-relay.ts";
 import { closeAction } from "../src/close-action.ts";
+import { TEST_STORE_FILE } from "../src/test-store.ts";
 
 const NEEDED = ["Xvfb", "openbox", "xdotool", "xprop", "xwininfo", "dbus-run-session"];
 const USAGE = `usage (on Linux, with ${NEEDED.join(", ")} installed; it starts a screen of its own):
@@ -30,6 +31,10 @@ for (const theirs of ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]) delete proces
 const CHANNEL = "window check";
 const AGENT = "bot";
 const LINK = "https://example.com/window-check?a=1";
+const COLD = "mc2-AAAAAAAAAAAAAAAAAAAAAA-coldcoldcoldcold";
+const WARM = "mc2-AAAAAAAAAAAAAAAAAAAAAQ-warmwarmwarmwarm";
+const MESSAGE = "Error";
+const SCALE = 2;
 const SAID = `typed on a keyboard ${LINK}`;
 const FAR = 40;
 const STEP_MS = 120_000;
@@ -41,6 +46,7 @@ const root = mkdtempSync(join(tmpdir(), "kiwi-window-"));
 const bin = join(root, "bin");
 const opened = join(root, "opened.txt");
 const data = join(root, "data");
+const damaged = join(root, "damaged");
 const appLog = join(root, "app.log");
 const cookie = join(root, "xauthority");
 const env: Record<string, string> = {
@@ -158,8 +164,8 @@ async function ownScreen(): Promise<void> {
 let app: ChildProcess;
 let debugPort = 0;
 
-const start = (): ChildProcess => {
-  const started = launch("dbus-run-session", ["--", exe, "--no-sandbox", `--remote-debugging-port=${debugPort}`], ["ignore", "pipe", "pipe"]);
+const start = (...links: string[]): ChildProcess => {
+  const started = launch("dbus-run-session", ["--", exe, "--no-sandbox", `--remote-debugging-port=${debugPort}`, ...links], ["ignore", "pipe", "pipe"]);
   for (const from of [started.stdout, started.stderr]) from?.on("data", (chunk: Buffer) => appendFileSync(appLog, chunk));
   return started;
 };
@@ -183,8 +189,27 @@ async function openPage(): Promise<Page> {
   return page;
 }
 
-const shown = (): string[] => {
-  const r = spawnSync("xdotool", ["search", "--onlyvisible", "--class", "channels"], { env, encoding: "utf8", timeout: 15_000 });
+async function startAlone(...links: string[]): Promise<void> {
+  debugPort = await freePort();
+  app = start(...links);
+}
+
+const groupRuns = (leader: ChildProcess): boolean => {
+  try {
+    return process.kill(-leader.pid!, 0);
+  } catch {
+    // No process of that group is left.
+    return false;
+  }
+};
+
+async function quit(leader: ChildProcess): Promise<void> {
+  process.kill(-leader.pid!, "SIGTERM");
+  await until("the app and all it started have ended", 20_000, () => !groupRuns(leader));
+}
+
+const shown = (by: "--class" | "--name" = "--class", what = "channels"): string[] => {
+  const r = spawnSync("xdotool", ["search", "--onlyvisible", by, what], { env, encoding: "utf8", timeout: 15_000 });
   return (r.stdout ?? "").split("\n").filter(Boolean);
 };
 
@@ -298,6 +323,39 @@ async function dragFromButton(page: Page, win: string, from: Point): Promise<voi
   if (!samePlace(before, after)) throw new Error(`a drag that began on a button moved the window from ${before.x},${before.y} to ${after.x},${after.y}`);
 }
 
+async function asksAbout(page: Page, code: string): Promise<void> {
+  const field = page.getByRole("dialog", { name: "Join a channel" }).getByRole("textbox").first();
+  await field.waitFor({ timeout: 30_000 });
+  await until(`the window asks about the invite ${code}`, 15_000, async () => (await field.inputValue()) === code);
+}
+
+async function onWayland(): Promise<void> {
+  const socket = "window-check";
+  const log = openSync(join(out, "weston.log"), "w");
+  const weston = launch("weston", ["--backend=headless", `--socket=${socket}`, "--width=2560", "--height=1600", `--scale=${SCALE}`, "--idle-time=0"], ["ignore", log, log]);
+  await until("weston takes windows", 15_000, () => {
+    if (!running(weston)) throw new Error(`weston ended (${weston.exitCode ?? weston.signalCode}): ${readFileSync(join(out, "weston.log"), "utf8").trim()}`);
+    return existsSync(join(root, "run", socket));
+  });
+  const x11 = env["DISPLAY"]!;
+  delete env["DISPLAY"];
+  Object.assign(env, { WAYLAND_DISPLAY: socket, XDG_SESSION_TYPE: "wayland" });
+  try {
+    await startAlone();
+    const there = (page = await openPage());
+    await there.locator(".v2").waitFor();
+    await until(`the page is drawn at the screen's scale of ${SCALE}`, 15_000, () =>
+      there.evaluate((scale) => devicePixelRatio === scale && document.visibilityState === "visible" && innerWidth > 0, SCALE),
+    );
+    await there.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+    await quit(app);
+  } finally {
+    Object.assign(env, { DISPLAY: x11, XDG_SESSION_TYPE: "x11" });
+    delete env["WAYLAND_DISPLAY"];
+  }
+  await quit(weston);
+}
+
 let at = "";
 let page: Page | null = null;
 const step = async <T>(name: string, act: () => Promise<T>): Promise<T> => {
@@ -313,9 +371,10 @@ async function keepWhatIsThere(): Promise<void> {
   const tree = spawnSync("xwininfo", ["-root", "-tree"], { env, encoding: "utf8", timeout: 15_000 });
   writeFileSync(join(out, "windows.txt"), tree.stdout ?? String(tree.error));
   if (existsSync(appLog)) cpSync(appLog, join(out, "app.log"));
-  const main = join(data, "logs", "main.log");
-  if (existsSync(main)) cpSync(main, join(out, "main.log"));
-  for (const file of [appLog, main]) if (existsSync(file)) console.error(`--- ${file}\n${readFileSync(file, "utf8").split("\n").slice(-30).join("\n")}`);
+  const logs = [data, damaged].map((dir) => join(dir, "logs", "main.log"));
+  if (existsSync(logs[0]!)) cpSync(logs[0]!, join(out, "main.log"));
+  if (existsSync(logs[1]!)) cpSync(logs[1]!, join(out, "damaged.log"));
+  for (const file of [appLog, ...logs]) if (existsSync(file)) console.error(`--- ${file}\n${readFileSync(file, "utf8").split("\n").slice(-30).join("\n")}`);
 }
 
 function ours(): number[] {
@@ -384,11 +443,10 @@ try {
   await step("a relay of its own", async () => {
     const { port } = await startLocalRelay(join(root, "relay"), null, { rateLimits: false });
     env["KIWI_EL_RELAY"] = `http://127.0.0.1:${port}/`;
-    debugPort = await freePort();
   });
   const kiwi = agentCli(join(root, "agent"));
   const opening = async (): Promise<[Page, string]> => {
-    app = start();
+    await startAlone();
     const first = (page = await openPage());
     const win = await until("one window of Channels on the screen", 30_000, () => {
       const all = shown();
@@ -496,6 +554,38 @@ try {
     await heardClick(p, win);
     await stillHere();
   });
+
+  await step("a join link shows the hidden window and asks about its invite", async () => {
+    await press(win, control("Close window"));
+    await until("the window is out of the way", 10_000, () => !shown().includes(win) || iconic(win));
+    const second = start(`kiwi://join/${WARM}`);
+    await until("the window is on the screen again", 30_000, () => shown().includes(win) && !iconic(win));
+    await asksAbout(p, WARM);
+    await until("the second start ended by itself", 30_000, () => !running(second));
+  });
+
+  await step("a join link starts the app and asks about its invite", async () => {
+    await quit(app);
+    await startAlone(`kiwi://join/${COLD}`);
+    await asksAbout((page = await openPage()), COLD);
+    await quit(app);
+  });
+
+  if (Bun.which("weston")) await step(`the app starts on Wayland with no X server, at a scale of ${SCALE}`, onWayland);
+  else if (process.env["KIWI_EXPECT_WAYLAND"] === "1") throw new Error("weston isn't installed, so the start on Wayland can't be checked");
+  else console.log("left out: the start on Wayland (weston isn't installed)");
+
+  await step("an app that can't start says so, and ends when its message is closed", async () => {
+    mkdirSync(damaged);
+    writeFileSync(join(damaged, TEST_STORE_FILE), JSON.stringify({ channels: 0 }));
+    env["KIWI_EL_DATA"] = damaged;
+    page = null;
+    await startAlone();
+    const message = await until("the message is on the screen", 30_000, () => shown("--name", `^${MESSAGE}$`)[0] ?? null);
+    xdo("windowactivate", "--sync", message, "key", "Return");
+    await until("the app ended", 20_000, () => !running(app));
+    if (app.exitCode !== 1) throw new Error(`the app ended with ${app.exitCode ?? app.signalCode}, not 1`);
+  });
 } catch (e) {
   failed = true;
   if (!stopped) {
@@ -511,5 +601,5 @@ try {
 
 if (stopped) await Bun.sleep(5_000);
 if (failed) process.exit(1);
-console.log("ok: the window of the packed app does what its buttons, its bar and its links say");
+console.log("ok: the packed app starts, and its window does what its buttons, its bar and its links say");
 process.exit(0);

@@ -16,9 +16,12 @@ import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kiwiinit.channels.engine.Aim
+import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.LaterException
 import com.kiwiinit.channels.engine.MemberView
 import com.kiwiinit.channels.engine.PlaceView
+import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.Shut
 import com.kiwiinit.channels.model.RowKind
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.section
@@ -99,10 +102,61 @@ class TwoPeopleTest {
             places = room.places +
                 PlaceView("dm:gentle-jaguar~jow", "dm", "Codex Builder", with = listOf("gentle-jaguar", "jow"), to = Aim("agent-key", person = false)) +
                 PlaceView("dm:jow~jow-2", "dm", "Jow's laptop", with = listOf("jow", "jow-2"), to = Aim("own-key", person = true)) +
-                PlaceView("dm:jow~maya", "dm", "Maya", with = listOf("jow", "maya")),
+                PlaceView("dm:jow~maya", "dm", "Maya", with = listOf("jow", "maya")) +
+                PlaceView("dm:ana~maya", "dm", "Ana & Maya", with = listOf("ana", "maya"), withMe = false, shut = Shut.Others),
         )
-        val people = model.section(now, many = false).filter { it.kind == RowKind.Person }
-        assertEquals("one who left stays, an agent, an own device and somebody not known yet don't", listOf(TWO_PEOPLE), people.map { it.spot.place })
+        fun people(room: RoomView) = model.section(room, many = false).filter { it.kind == RowKind.Person }.map { it.spot.place }
+        assertEquals("one who left stays, an agent, an own device, two others and somebody not known yet don't", listOf(TWO_PEOPLE), people(now))
+        assertEquals("the lead has its own row, also when it is a person", emptyList<String>(), people(now.copy(lead = "ana", sideKey = TWO_PEOPLE)))
+    }
+
+    @Test
+    fun noBoxWhereNoLineCanBeSent() {
+        val model = sample(RuntimeEnvironment.getApplication())
+        twoPeople(model, room = false)
+        val room = model.rooms.getValue(DEV)
+        fun shut(how: Shut?) {
+            model.rooms[DEV] = room.copy(places = room.places.map { if (it.key == TWO_PEOPLE) it.copy(shut = how) else it })
+            compose.waitForIdle()
+        }
+        compose.setContent {
+            ChannelsTheme {
+                Surface(Modifier.fillMaxSize()) { ConversationScreen(model, Spot(DEV, TWO_PEOPLE), back = {}) }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("half a line")
+        shut(Shut.Left)
+        compose.onNodeWithText("Ana isn't in the channel any more, so you can't write here.").assertExists()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onRoot().captureRoboImage("build/screens/two-people-left.png")
+        shut(Shut.Others)
+        compose.onNodeWithText("This conversation is between two others, so you can't write here.").assertExists()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithText("Something else…").performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        shut(null)
+        compose.onNodeWithContentDescription("Cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("half a line").assertExists()
+    }
+
+    @Test
+    fun aRefusedLineWithoutAPhotoSaysWhy() {
+        val model = sample(RuntimeEnvironment.getApplication()) { request ->
+            if (request.getValue("op").jsonPrimitive.content == "send") throw EngineException("no connection")
+            JsonNull
+        }
+        twoPeople(model)
+        compose.setContent {
+            ChannelsTheme {
+                Surface(Modifier.fillMaxSize()) { ConversationScreen(model, Spot(DEV, TWO_PEOPLE), back = {}) }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("Tuesday is fine")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("no connection").assertExists()
     }
 
     @Test

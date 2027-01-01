@@ -10,8 +10,8 @@ import { build, Platform, type Configuration } from "electron-builder";
 
 import pkg from "../package.json" with { type: "json" };
 import { JOIN_SCHEME } from "../src/deep-links.ts";
-import { MB, mb, sizeOf } from "./eb-app.ts";
-import { makeDmg } from "./eb-dmg.ts";
+import { MB, mb, sizeOf } from "./sizes.ts";
+import { makeDmg } from "./dmg.ts";
 import { icoOf } from "./ico.ts";
 import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
 import { buildEl, DEV_BUILD, type ElBuild } from "./el.ts";

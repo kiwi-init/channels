@@ -6,8 +6,6 @@ export type MenuAction = "open" | "restart" | "quit" | "reload" | "devtools" | "
 
 const ui = (c: UiCommand): MenuAction => `ui-${c}`;
 
-const ACTIONS: readonly MenuAction[] = ["open", "restart", "quit", "reload", "devtools", "close", "fullscreen", "help", "text-bigger", "text-smaller", "text-reset", ...UI_COMMANDS.map(ui)];
-
 const LINUX_SHORTCUTS: readonly MenuAction[] = [
   "text-bigger",
   "text-smaller",
@@ -106,15 +104,7 @@ export function appMenu(platform: NodeJS.Platform, packaged = false): AppMenuIte
   ];
 }
 
-export function menuAction(event: unknown): MenuAction | null {
-  if (!event || typeof event !== "object") return null;
-  const data = (event as { data?: unknown }).data;
-  if (!data || typeof data !== "object") return null;
-  const action = (data as { action?: unknown }).action;
-  return ACTIONS.find((a) => a === action) ?? null;
-}
-
-export const shortcutAction = (n: number): MenuAction | null => LINUX_SHORTCUTS[n - 1] ?? null;
+const shortcutAction = (n: number): MenuAction | null => LINUX_SHORTCUTS[n - 1] ?? null;
 
 export const uiCommandOf = (action: MenuAction): UiCommand | null => UI_COMMANDS.find((c) => ui(c) === action) ?? null;
 
