@@ -9,6 +9,7 @@ import { askWords, fold, type ChannelState, type FoldBase, type Roster, type Spe
 import { unpackAsks } from "@kiwi/core/state/asks.ts";
 import { withTitleOnly } from "@kiwi/core/state/specs.ts";
 import { unpackAuthors } from "@kiwi/core/state/authors.ts";
+import saved39 from "../rust/kiwi-core/vectors/rules_39_bases.json";
 import saved from "../rust/kiwi-core/vectors/rules_40.json";
 
 interface Landing {
@@ -361,4 +362,30 @@ test("a state saved by the rules before these is an older one", () => {
   const { base } = on(cases[0]!.messages, null);
   expect(olderRules(base)).toBe(false);
   expect(olderRules({ rules: 39 })).toBe(true);
+});
+
+test("a state the rules before saved keeps the requests an agent filed from issues, also when their tasks are deleted later", () => {
+  const older = saved39 as unknown as { now: number; roster: Roster; cases: { messages: Message[]; base: unknown }[] };
+  const { messages, base: wire } = older.cases[0]!;
+  const base = baseFromWire(wire)!;
+  expect([base.rules, base.askHeads!.some((h) => h.onIssue)]).toEqual([39, false]);
+  const go = (from: FoldBase | null, through: number) => {
+    const kept: { base?: FoldBase } = {};
+    const part = messages.filter((m) => m.seq > (from?.n ?? 0) && m.seq <= through);
+    const state = fold(part, older.roster, older.now, null, null, from, (b) => void (kept.base = b));
+    return { state, base: baseFromWire(JSON.parse(JSON.stringify(toWire(kept.base!))))! };
+  };
+  const view = (s: ChannelState) => ({ heads: [...s.askHeads.values()].map(({ id, by, onIssue }) => [id, by, !!onIssue]), words: s.askHeads.get(2)?.words, specs: [...s.specs], tasks: [...s.tasks] });
+  for (const { seq } of messages.filter((m) => m.seq >= base.n)) {
+    const whole = view(go(null, seq).state);
+    expect(whole.words).toBe("the first title");
+    expect(whole.heads.filter(([, , onIssue]) => onIssue)).toEqual([
+      [2, "dev", true],
+      [5, "dev", true],
+    ]);
+    const on = go(base, seq);
+    expect(view(on.state)).toEqual(whole);
+    expect(view(go(on.base, seq).state)).toEqual(whole);
+    expect(view(go(on.base, Infinity).state)).toEqual(view(go(null, Infinity).state));
+  }
 });

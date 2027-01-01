@@ -404,3 +404,43 @@ fn a_public_board_names_no_old_request_of_a_sealed_room() {
     let told: Vec<_> = told.iter().map(|h| (h.id, h.words.as_deref())).collect();
     assert_eq!(told, [(3, Some("#3"))]);
 }
+
+type Filed = (i64, String, bool);
+
+fn filed(s: &ChannelState) -> (Vec<Filed>, Option<String>, Value, Value) {
+    let heads = s.ask_heads.values();
+    (
+        heads.map(|h| (h.id, h.by.clone(), h.on_issue)).collect(),
+        s.ask_heads.get(&2).and_then(|h| h.words.clone()),
+        json!(s.specs.values().collect::<Vec<_>>()),
+        json!(s.tasks.values().collect::<Vec<_>>()),
+    )
+}
+
+#[test]
+fn a_state_the_rules_before_saved_keeps_the_requests_an_agent_filed_from_issues() {
+    let v: Value = serde_json::from_str(include_str!("../vectors/rules_39_bases.json")).unwrap();
+    let messages: Vec<Message> = serde_json::from_value(v["cases"][0]["messages"].clone()).unwrap();
+    let base = base_from_wire(&v["cases"][0]["base"]).unwrap();
+    assert_eq!(base.rules, Some(39));
+    assert!(base.ask_heads.iter().flatten().all(|h| !h.on_issue));
+    let older = Saved {
+        now: v["now"].as_i64().unwrap(),
+        roster: serde_json::from_value(v["roster"].clone()).unwrap(),
+        cases: Vec::new(),
+    };
+    let (all, _) = older.on(&messages, None, i64::MAX);
+    for cut in messages.iter().map(|m| m.seq).filter(|seq| *seq >= base.n) {
+        let (whole, _) = older.on(&messages, None, cut);
+        let told = filed(&whole);
+        assert_eq!(told.1.as_deref(), Some("the first title"));
+        let marked: Vec<i64> = told.0.iter().filter(|h| h.2).map(|h| h.0).collect();
+        assert_eq!(marked, [2, 5]);
+        let (on, next) = older.on(&messages, Some(&base), cut);
+        assert_eq!(filed(&on), told, "at {cut}");
+        let (again, _) = older.on(&messages, Some(&next), cut);
+        assert_eq!(filed(&again), told, "saved again at {cut}");
+        let (later, _) = older.on(&messages, Some(&next), i64::MAX);
+        assert_eq!(filed(&later), filed(&all), "from {cut} to the end");
+    }
+}

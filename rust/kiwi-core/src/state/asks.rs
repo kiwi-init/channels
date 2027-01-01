@@ -237,6 +237,12 @@ fn head_of_task(task: &Task, at: i64) -> AskHead {
     }
 }
 
+pub fn mark_issues(heads: &mut [AskHead], tasks: &OMap<i64, Task>) {
+    for head in heads.iter_mut().filter(|h| h.pk.is_none()) {
+        head.on_issue |= tasks.get(&head.id).is_some_and(|t| t.issue.is_some());
+    }
+}
+
 pub fn gone_heads(heads: &[AskHead], is_agent: impl Fn(&str) -> bool) -> HashSet<i64> {
     let gone = heads.iter().filter(|h| !h.on_issue && is_agent(&h.by));
     gone.map(|h| h.id).collect()

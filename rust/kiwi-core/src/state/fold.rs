@@ -22,8 +22,8 @@ use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
-    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, gone_heads, pack_asks,
-    read_handed_over, unpack_asks, with_room,
+    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, gone_heads, mark_issues,
+    pack_asks, read_handed_over, unpack_asks, with_room,
 };
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -105,6 +105,7 @@ const KEEP_SEQS: i64 = 5_000;
 const SENT_CAP: usize = 3_000;
 const RUN_RULES: i64 = 25;
 const STEP_RULES: i64 = 27;
+const ISSUE_MARK_RULES: i64 = 40;
 const PASSED_ASKS_KEPT: usize = 500;
 
 /// The tasks a step mark closed, kept for `closedNote` in order.
@@ -1279,6 +1280,9 @@ impl Cursor {
             c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
             let mut heads = f.older_asks.as_ref().map(unpack_asks).unwrap_or_default();
             heads.extend(f.ask_heads.iter().flatten().cloned());
+            if base_rules.is_some_and(|r| r < ISSUE_MARK_RULES) {
+                mark_issues(&mut heads, &c.tasks);
+            }
             let members = &c.members;
             let gone_asks = gone_heads(&heads, |by| members.get(by).is_some_and(|m| !is_person(m)));
             heads.retain(|h| !gone_asks.contains(&h.id));

@@ -96,6 +96,9 @@ const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({
   room: GENERAL_ROOM,
 });
 
+export const markIssues = (heads: readonly AskHead[], tasks: ReadonlyMap<number, Task>): AskHead[] =>
+  heads.map((h) => (h.pk === undefined && tasks.get(h.id)?.issue ? { ...h, onIssue: true as const } : h));
+
 export const goneHeads = (heads: readonly AskHead[], isAgent: (name: string) => boolean): Set<number> => new Set(heads.filter((h) => !h.onIssue && isAgent(h.by)).map((h) => h.id));
 
 export function fileUnfiled(tasks: ReadonlyMap<number, Task>, byPerson: (task: Task) => boolean): AskHead[] {
