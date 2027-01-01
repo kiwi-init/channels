@@ -23,7 +23,9 @@ use crate::hooks::seats::rejoin::{LeftSeat, LegacySeat, Rejoin};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
-use crate::session::key_files::{add_key, drop_key, is_there, key_still, not_theirs, swap_key};
+use crate::session::key_files::{
+    add_key, drop_key, is_there, key_still, not_theirs, replace_left, swap_key,
+};
 use crate::session::people::{SeatKey, held_at, is_aside};
 use crate::session::relay_api::{self, Answer, Call, Refusal};
 use crate::session::resolve::{Moved, NotMoved};
@@ -538,6 +540,11 @@ fn has_identity(home: &Path, room: &str, name: &str) -> bool {
     }
     .identity_file(room, name)
     .is_some()
+}
+
+fn saved_in_room(home: &Path, room: &str, id: &Identity) -> bool {
+    held_at(&j::identity_path(home, room, &id.name))
+        .is_some_and(|k| k.pk.as_deref() == Some(&id.pk))
 }
 
 fn saved_pk(home: &Path, room: &str, name: &str) -> Option<String> {
@@ -1314,7 +1321,13 @@ async fn join_code(
         .as_ref()
         .and_then(|a| a.get("pk"))
         .and_then(Value::as_str);
-    let invited_member = invite_path && has_identity(home, &room, &name);
+    let has_member_key = || {
+        has_identity(home, &room, &name)
+            && !config::load(home).is_ok_and(|cfg| {
+                crate::session::people::left_here(&cfg, home, &room, &name).is_some()
+            })
+    };
+    let invited_member = invite_path && has_member_key();
     let proven_member = invited_member
         && near
             .iter()
@@ -1371,12 +1384,11 @@ async fn join_code(
                 2,
             ));
         }
-        if has_identity(home, &room, &name) {
+        if has_member_key() {
             done_asking();
             return Err(became_theirs());
         }
     }
-    let had_key = has_identity(home, &room, &name);
     let nick_src = arg(c, "nick")
         .map(str::to_string)
         .or_else(|| invited.as_ref().and_then(|i| i.nick.clone()))
@@ -1436,7 +1448,11 @@ async fn join_code(
             }
         }
     };
-    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(|e| {
+    let load = match invite_path {
+        true => j::load_invited,
+        false => j::load_identity,
+    };
+    let (mut id, existed) = load(home, &room, &name).map_err(|e| {
         done_asking();
         die(e)
     })?;
@@ -1524,7 +1540,7 @@ async fn join_code(
         }
     };
     let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
-    if had_key {
+    if existed {
         if let Ok(Some((epoch, keys))) =
             tokio::time::timeout(budget(), resume(&relay, &room, &pinned, &id))
                 .await
@@ -1581,9 +1597,12 @@ async fn join_code(
                     room: room.clone(),
                     pk: id.pk.clone(),
                 };
-                config::update(home, |cfg| swap_key(home, cfg, &seat, &next))
-                    .and_then(|swapped| swapped)
-                    .map_err(die)?;
+                config::update(home, |cfg| match replace_left(home, cfg, &seat, &next)? {
+                    true => Ok(()),
+                    false => swap_key(home, cfg, &seat, &next),
+                })
+                .and_then(|swapped| swapped)
+                .map_err(die)?;
                 id = next;
                 created = true;
                 note_made(&id);
@@ -1743,11 +1762,9 @@ async fn join_code(
         done_asking();
     }
     // identities.ts: a key kept the old way (identities/<name>.json) moves under its room.
-    config::locked(home, || {
-        match j::identity_path(home, &room, &id.name).exists() {
-            true => Ok(()),
-            false => j::save_identity(home, &room, &id),
-        }
+    config::locked(home, || match saved_in_room(home, &room, &id) {
+        true => Ok(()),
+        false => j::save_identity(home, &room, &id),
     })
     .and_then(|saved| saved)
     .map_err(die)?;

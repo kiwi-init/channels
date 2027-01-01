@@ -140,7 +140,9 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .to_string();
     let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
     let room = arg(c, "room");
-    if let Some(left) = crate::session::people::left_in(&cfg, &shared.home, &channel, room, &agent)
+    if arg(c, "invite").is_none()
+        && let Some(left) =
+            crate::session::people::left_in(&cfg, &shared.home, &channel, room, &agent)
     {
         return Err(fail(left));
     }

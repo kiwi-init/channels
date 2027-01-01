@@ -169,6 +169,29 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
     }
 }
 
+/// The key for a join whose invite names `name`. The key of a member who left is never used
+/// again: a new one takes its place.
+pub fn load_invited(home: &Path, room: &str, name: &str) -> Result<(Identity, bool), String> {
+    let left = |cfg: &config::Config| {
+        super::people::left_here(cfg, home, room, name)?;
+        Some(super::people::SeatKey {
+            room: room.into(),
+            pk: crate::keys::saved_pk(home, room, name)?,
+        })
+    };
+    if config::load(home).is_ok_and(|cfg| left(&cfg).is_some()) {
+        let next = Identity::generate(name);
+        let replaced = config::update(home, |cfg| match left(cfg) {
+            Some(seat) => super::key_files::replace_left(home, cfg, &seat, &next),
+            None => Ok(false),
+        })??;
+        if replaced {
+            return Ok((next, false));
+        }
+    }
+    load_identity(home, room, name)
+}
+
 /// Drops a key this join made. When the file holds another one by now, it stays.
 pub fn drop_made(home: &Path, room: &str, id: &Identity) {
     drop_made_if(home, room, id, || true);
@@ -182,7 +205,7 @@ pub fn drop_made_if(home: &Path, room: &str, id: &Identity, unused: impl FnOnce(
     };
     let _ = crate::hooks::config::update(home, |cfg| {
         if unused() {
-            let _ = super::key_files::drop_key(home, cfg, &id.name, &seat);
+            super::key_files::forget_made(home, cfg, &id.name, &seat);
         }
     });
 }
@@ -302,7 +325,14 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         pinned_info(relay, room, owner_fp),
     )
     .await?;
-    let (id, had) = load_identity(home, room, name)?;
+    let names_it = |token| {
+        peek_invite(token)
+            .is_some_and(|i| i.room == room && i.handle.as_deref().is_none_or(|h| h == name))
+    };
+    let (id, had) = match invite.is_some_and(names_it) {
+        true => load_invited(home, room, name)?,
+        false => load_identity(home, room, name)?,
+    };
     if !had {
         let _ = made.set(id.clone());
     }
@@ -793,8 +823,14 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_key_that_left_counts_again_after_a_new_invite_is_redeemed() {
-        let home = tempfile::tempdir().unwrap();
+    async fn who_left_starts_again_with_an_invite_and_a_new_key() {
+        for torn in [false, true] {
+            starts_again_with_an_invite(torn).await;
+        }
+    }
+
+    async fn starts_again_with_an_invite(torn: bool) {
+        let (home, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let h = home.path();
         let fork = Identity::generate("fork-1");
         save_identity(h, ROOM, &fork).unwrap();
@@ -808,17 +844,72 @@ pub(crate) mod tests {
         let nonce = peek_invite(&token).unwrap().nonce;
         let (url, _) = relay(owner.clone(), key.clone(), nonce).await;
         let main = json!({"relay": url, "roomId": ROOM, "ownerPk": owner.pk, "epoch": 0, "keys": {"0": key}, "as": "lead"});
-        let cfg = json!({"channels": {"main": main}, "left": {ROOM: [fork.pk]}});
+        let mut cfg = json!({"channels": {"main": main}, "left": {ROOM: [fork.pk]}});
+        if torn {
+            cfg["aside"] = json!({"mine": "torn"});
+        }
         std::fs::write(h.join("config.json"), cfg.to_string()).unwrap();
         let d = crate::Daemon::start(h, crate::Plugins::default())
             .await
             .unwrap();
-        crate::builtin::redeem(&d.shared, "main", "fork-1", None, &token, None, None, None)
-            .await
-            .unwrap();
+        let start = |invite: Option<&str>| {
+            let mut args =
+                json!({"_": ["fork-1"], "channel": "main", "no-worktree": true, "harness": "none"});
+            if let Some(token) = invite {
+                args["invite"] = json!(token);
+            }
+            kiwi_ipc::CmdParams {
+                path: vec!["agent".into(), "start".into()],
+                args: args.as_object().cloned().unwrap(),
+                cwd: work.path().to_path_buf(),
+                ..Default::default()
+            }
+        };
+        let run = async |c: kiwi_ipc::CmdParams| crate::builtin::cmd(&d.shared, &c).await.unwrap();
+        let refused = format!("{:?}", run(start(None)).await.unwrap_err());
+        assert!(refused.contains("fork-1 left this channel"), "{refused}");
+        run(start(Some(&token))).await.unwrap();
+
         let cfg = config::load(h).unwrap();
-        assert!(!super::super::people::has_left(&cfg, ROOM, &fork.pk));
+        let (now, existed) = load_identity(h, ROOM, "fork-1").unwrap();
+        assert!(existed && now.pk != fork.pk);
+        assert!(!super::super::people::has_left(&cfg, ROOM, &now.pk));
+        let old = crate::keys::saved_pk(h, ROOM, "fork-1-2");
+        assert_eq!(old, torn.then(|| fork.pk.clone()));
+        assert_eq!(super::super::people::has_left(&cfg, ROOM, &fork.pk), torn);
         d.shared.stop();
+    }
+
+    #[test]
+    fn a_made_key_that_cant_be_deleted_is_no_members_key() {
+        for (torn, gone) in [(false, true), (true, false)] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let aside = torn.then(|| json!({"mine": "torn"}));
+            std::fs::write(h.join("config.json"), json!({"aside": aside}).to_string()).unwrap();
+            let (ash, _) = load_invited(h, ROOM, "ash").unwrap();
+            assert!(super::super::people::has_member_key(h, ROOM, "ash"));
+            drop_made(h, ROOM, &ash);
+            assert!(!super::super::people::has_member_key(h, ROOM, "ash"));
+            assert_eq!(!identity_path(h, ROOM, "ash").exists(), gone);
+            let (next, existed) = load_invited(h, ROOM, "ash").unwrap();
+            assert!(!existed && next.pk != ash.pk);
+            assert!(super::super::people::has_member_key(h, ROOM, "ash"));
+        }
+    }
+
+    #[test]
+    fn an_invite_takes_over_no_key_that_isnt_marked_as_left() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let ash = Identity::generate("ash");
+        save_identity(h, ROOM, &ash).unwrap();
+        let cfg = json!({"left": {ROOM: ["somebody-else"], "another-room": [ash.pk]}});
+        std::fs::write(h.join("config.json"), cfg.to_string()).unwrap();
+        let (kept, existed) = load_invited(h, ROOM, "ash").unwrap();
+        assert!(existed);
+        assert_eq!(kept.pk, ash.pk);
+        assert!(super::super::people::has_member_key(h, ROOM, "ash"));
     }
 
     #[test]

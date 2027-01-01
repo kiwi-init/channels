@@ -131,6 +131,41 @@ test("an invite naming a member whose key this computer holds doesn't make a fre
   expect([named.exit, named.out]).toEqual([0, expect.stringContaining("resumed")]);
 });
 
+test.skipIf(!process.env["KIWI_PARITY_BIN"])("an agent whose key file stayed when it left comes back with the printed invite command and a new key (#3947)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("left-home");
+  const keyFile = (name: string) => join(home, "identities", access.roomId, `${name}.json`);
+  const pkOf = (name: string) => (JSON.parse(readFileSync(keyFile(name), "utf8")) as { pk: string }).pk;
+  const invited = async () => [code, "--invite", await mintInvite(owner, access.roomId, { handle: "calm-heron" }), "--timeout", "60s"];
+  const [first] = await Promise.all([run(home, await invited()), approveWhenReady(ownerCh, "calm-heron")]);
+  expect(first.exit).toBe(0);
+  const old = pkOf("calm-heron");
+
+  const path = join(home, "config.json");
+  const cfg = JSON.parse(readFileSync(path, "utf8")) as { channels: Record<string, unknown> };
+  writeFileSync(path, JSON.stringify({ ...cfg, aside: { mine: "torn" } }));
+  const leaving = spawnOwned(kiwiCmd(["leave", "-c", Object.keys(cfg.channels)[0]!, "--as", "calm-heron"]), {
+    cwd: scratch("work"),
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1", CLAUDECODE: "" },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect([await leaving.exited, await new Response(leaving.stdout).text()]).toEqual([0, expect.stringContaining("its key stays in")]);
+  expect(pkOf("calm-heron")).toBe(old);
+
+  const [back] = await Promise.all([run(home, await invited()), approveWhenReady(ownerCh, "calm-heron")]);
+  expect([back.exit, back.err]).toEqual([0, expect.stringContaining("joined")]);
+  expect(back.out).not.toContain("resumed");
+  expect(pkOf("calm-heron")).not.toBe(old);
+  expect(pkOf("calm-heron-2")).toBe(old);
+
+  const third = await run(home, await invited(), { CODEX_THREAD_ID: "fresh-thread" });
+  expect([third.exit, third.err]).toEqual([2, expect.stringContaining("who is already a member with a key on this computer")]);
+});
+
 test("an invite join that timed out before approval is finished by the same caller repeating it, on the same request (#20527)", async () => {
   const owner = await generateIdentity("boss");
   const { code, access } = await Channel.create(relay, owner, { name: "boss" });

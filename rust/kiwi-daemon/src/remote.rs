@@ -3,7 +3,7 @@ use crate::hooks::config;
 use crate::machine_inbox::{ASK_FRESH_MS, Ask, By};
 use crate::pairing;
 use crate::remote_lead::{self, Led, digest};
-use crate::session::join::{identity_path, read_invite};
+use crate::session::join::read_invite;
 use crate::{Shared, cmds};
 use kiwi_core::spawn_harnesses::is_spawn_harness;
 use kiwi_harness::HarnessKind;
@@ -675,7 +675,7 @@ async fn ready(
             h.spec.agent.eq_ignore_ascii_case(&go.handle)
                 && h.spec.seat.as_ref().is_some_and(|s| s.room == go.room)
         });
-    if seated || identity_path(&shared.home, &go.room, &go.handle).exists() {
+    if seated || crate::session::people::has_member_key(&shared.home, &go.room, &go.handle) {
         return Err("taken");
     }
     if shared
