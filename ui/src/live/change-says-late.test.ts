@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { b64url } from "@kiwi/core/bytes.ts"
@@ -24,6 +24,16 @@ import { wrote } from "~/words"
 
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } }]
 const actions = makeActions()
+
+const windowWas = Object.getOwnPropertyDescriptor(globalThis, "window")
+Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi: { getSnapshot: () => ({}), saveChannels: async () => {} } } })
+
+afterAll(() => {
+  if (windowWas) Object.defineProperty(globalThis, "window", windowWas)
+  else Reflect.deleteProperty(globalThis, "window")
+})
+
+const list = (codes: string[]): Promise<void> => saveChannels(codes.map((code) => ({ code, label: code, pk: "pk-jow", access: { roomId: "r" } }) as unknown as ChannelView))
 
 let said: { text: string; action: ToastAction | undefined }[]
 let sent: SendOptions[]
@@ -65,6 +75,7 @@ let failing: WireError | null
 let gate: Y.Doc | null
 let lost: object
 let isSynced: boolean
+let sending: Promise<void>
 
 function shown(): void {
   const all = [...messages, ...events].sort((a, b) => a.seq - b.seq)
@@ -83,7 +94,9 @@ function shown(): void {
     roster,
     send: async (_body: string, opts: SendOptions) => {
       sent.push(opts)
-      return ++head
+      const seq = ++head
+      await sending
+      return seq
     },
     ch: {
       pk: "pk-jow",
@@ -122,8 +135,10 @@ const opensAnew = (): void => {
   arrive = { whole: toWhole, unreadable: toUnreadable }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.useFakeTimers()
+  await list(["c", "other"])
+  sending = Promise.resolve()
   said = []
   sent = []
   events.length = 0
@@ -682,8 +697,6 @@ test("an edit whose document can't be read while the chat is left is tried again
   expect(said).toEqual([])
 })
 
-const list = (codes: string[]): Promise<void> => saveChannels(codes.map((code) => ({ code, label: code, pk: "pk-jow", access: { roomId: "r" } }) as unknown as ChannelView))
-
 const listeners = (): number => {
   let reads = 0
   const run = {
@@ -720,50 +733,50 @@ const listListeners = async (): Promise<number> => {
   return reads
 }
 
-const inTheList = async (run: () => Promise<void>): Promise<void> => {
-  const windowWas = Object.getOwnPropertyDescriptor(globalThis, "window")
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi: { getSnapshot: () => ({}), saveChannels: async () => {} } } })
-  try {
-    await list(["c", "other"])
-    await run()
-  } finally {
-    await list([])
-    if (windowWas) Object.defineProperty(globalThis, "window", windowWas)
-    else Reflect.deleteProperty(globalThis, "window")
-  }
-}
-
 test.each([
   ["waits for the chat to come back", 20_000],
   ["still looks for its document", 1_000],
 ] as const)("an edit that %s ends when its channel leaves the app's list, and nothing of it stays", async (_, before) => {
-  await inTheList(async () => {
-    actions.editMessage("c", 1, "mine")
-    await passes(500)
-    event(head, { op: "msg.edit", seq: 1, body: "mine" })
-    publish(null)
-    await passes(before)
-    await list(["c"])
-    await passes(100)
-    expect([listeners(), await isPressed()]).toEqual([1, true])
-    await list([])
-    await passes(20_000)
-    expect(said).toEqual([])
-    expect([listeners(), await listListeners()]).toEqual([0, 0])
-    arrive.whole()
-    expect(await isPressed()).toBe(false)
-  })
+  actions.editMessage("c", 1, "mine")
+  await passes(500)
+  event(head, { op: "msg.edit", seq: 1, body: "mine" })
+  publish(null)
+  await passes(before)
+  await list(["c"])
+  await passes(100)
+  expect([listeners(), await isPressed()]).toEqual([1, true])
+  await list([])
+  await passes(20_000)
+  expect(said).toEqual([])
+  expect([listeners(), await listListeners()]).toEqual([0, 0])
+  arrive.whole()
+  expect(await isPressed()).toBe(false)
 })
 
 test("a deletion still looking for its line says nothing once its channel has left the app's list", async () => {
-  await inTheList(async () => {
-    host = new Y.Doc()
-    actions.deleteMessage("c", 1)
-    await passes(1_000)
-    publish(null)
-    await list([])
-    await passes(20_000)
-    expect(said).toEqual([])
-    expect(await listListeners()).toBe(0)
-  })
+  host = new Y.Doc()
+  actions.deleteMessage("c", 1)
+  await passes(1_000)
+  publish(null)
+  await list([])
+  await passes(20_000)
+  expect(said).toEqual([])
+  expect(await listListeners()).toBe(0)
+})
+
+test("an edit whose channel leaves the app's list while it is being sent leaves nothing behind", async () => {
+  const held = Promise.withResolvers<void>()
+  sending = held.promise
+  actions.editMessage("c", 1, "mine")
+  await passes(100)
+  expect(sent).toHaveLength(1)
+  publish(null)
+  await list(["other"])
+  held.resolve()
+  await passes(20_000)
+  expect(said).toEqual([])
+  expect([listeners(), await listListeners()]).toEqual([0, 0])
+  event(head, { op: "msg.edit", seq: 1, body: "mine" })
+  arrive.whole()
+  expect(await isPressed()).toBe(false)
 })

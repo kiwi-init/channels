@@ -12,7 +12,7 @@ export interface ChatStay {
 
 export function stayIn(code: string): ChatStay {
   let hasLeft = !openedRun(code)
-  let isOver = false
+  let isOver = !loadMember(code)
   const waiting = new Set<() => void>()
   const goOn = (): void => {
     for (const go of waiting) go()
