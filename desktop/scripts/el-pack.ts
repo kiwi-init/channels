@@ -197,7 +197,7 @@ function config(): Configuration {
     electronVersion: pkg.devDependencies.electron,
     directories: { app: appDir, output: out, buildResources: path.join(desktop, "build") },
     compression: "maximum",
-    npmRebuild: false,
+    ...(target === "linux" ? { npmRebuild: true, beforeBuild: () => Promise.resolve(false) } : { npmRebuild: false }),
     nodeGypRebuild: false,
     asar: true,
     asarUnpack: ["**/*.node", "search.mjs"],
@@ -268,8 +268,19 @@ function winArchive(): string[] {
   return [zip];
 }
 
+const packerNeeds = createRequire(createRequire(createRequire(path.join(desktop, "package.json")).resolve("electron-builder")).resolve("app-builder-lib/package.json"));
+
+function checkModules(app: string): string[] {
+  const { listPackage } = packerNeeds("@electron/asar") as { listPackage: (archive: string, options: { isPack: boolean }) => string[] };
+  const archive = path.join(target === "mac" ? path.join(app, "Contents", "Resources") : path.join(app, "resources"), "app.asar");
+  const named = (files: string[]): string[] => [...new Set(files.flatMap((f) => /^node_modules\/((?:@[^/]+\/)?[^/@][^/]*)\//.exec(f.replaceAll("\\", "/").replace(/^\//, ""))?.[1] ?? []))].sort();
+  const meant = named((fs.readdirSync(appDir, { recursive: true }) as string[]).map(String));
+  const packed = named(listPackage(archive, { isPack: false }));
+  return packed.join() === meant.join() ? [] : [`the app holds the modules ${packed.join(", ") || "(none)"}, and was given ${meant.join(", ") || "(none)"}`];
+}
+
 async function checkFuses(app: string): Promise<string[]> {
-  const fusesLib = createRequire(createRequire(createRequire(path.join(desktop, "package.json")).resolve("electron-builder")).resolve("app-builder-lib/package.json"))("@electron/fuses") as {
+  const fusesLib = packerNeeds("@electron/fuses") as {
     getCurrentFuseWire: (file: string) => Promise<Record<string, unknown>>;
     FuseV1Options: Record<string, number>;
   };
@@ -295,7 +306,7 @@ const platform = target === "mac" ? Platform.MAC : target === "win" ? Platform.W
 await build({ targets: platform.createTarget(), config: config(), publish: "never" });
 const app = unpackedApp();
 const archives = target === "mac" ? macArchives(app) : target === "win" ? winArchive() : [path.join(out, appImageName(version, arch))];
-const problems = await checkFuses(app);
+const problems = [...(await checkFuses(app)), ...checkModules(app)];
 if (target === "linux") {
   const squashfs = spawnSync(process.execPath, [path.join(import.meta.dir, "appimage-squashfs.ts"), out], { stdio: "inherit" });
   if (squashfs.status !== 0) problems.push("the AppImage's runtime or squashfs would keep it from opening, or from opening fast (desktop/scripts/appimage-squashfs.ts)");
