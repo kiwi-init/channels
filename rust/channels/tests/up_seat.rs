@@ -583,8 +583,10 @@ fn a_session_a_person_left_open_gets_the_seat_and_nothing_starts() {
     });
     work.mode("answers");
     let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
-    let file = std::fs::File::options().write(true).open(&state).unwrap();
-    file.set_modified(long_ago).unwrap();
+    if cfg!(target_os = "linux") {
+        let file = std::fs::File::options().write(true).open(&state).unwrap();
+        file.set_modified(long_ago).unwrap();
+    }
 
     let out = work.ended(work.up("channel up --seat wren"));
     assert!(out.status.success(), "{}", said(&out));
