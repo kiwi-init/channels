@@ -6,6 +6,7 @@ use crate::hooks::config;
 use crate::hooks::procs::{Env, Procs, System, alive_off_thread, start_off_thread};
 use crate::hooks::seats;
 use crate::keys::ProtoKeys;
+use crate::loops::has_a_loop;
 use crate::seat_turns::{Stop, Turn};
 use crate::session::card::Detected;
 use crate::store::{AgentRow, now_ms};
@@ -406,7 +407,7 @@ async fn bind_seat_hold_for(
     harness: &str,
     model: Option<&str>,
     token: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let dir_str = dir.to_string_lossy().into_owned();
     let key = seats::key_of(token);
     let now = now_ms();
@@ -431,8 +432,11 @@ async fn bind_seat_hold_for(
     let model = model.map(str::to_string);
     crate::codex_queue::on_blocking_pool(move || {
         config::update(&shared.home, |cfg| {
+            if shared.loops.is_running(&alias, &name) {
+                return false;
+            }
             if !shared.turns.is_last(&alias, &name, turn) {
-                return;
+                return true;
             }
             let mut at = config::seats_at(cfg, &dir_str);
             at.retain(|b| !(config::alias(b) == alias && config::agent(b) == name));
@@ -452,10 +456,35 @@ async fn bind_seat_hold_for(
             seat.insert("seen".into(), json!(now));
             at.push(seat);
             config::store(cfg, &dir_str, at);
+            true
         })
     })
     .await
-    .map(|_| ())
+    .map(|bound| bound != Ok(false))
+}
+
+pub(crate) async fn unmark_gone(home: &Path, row: &AgentRow) {
+    let (home, row) = (home.to_path_buf(), row.clone());
+    let _ = crate::codex_queue::on_blocking_pool(move || {
+        config::update(&home, |cfg| {
+            let mut at = config::seats_at(cfg, &row.dir);
+            let mut changed = false;
+            for b in &mut at {
+                if config::alias(b) == row.channel
+                    && config::agent(b) == row.agent
+                    && b.get("runner").and_then(Value::as_bool) == Some(true)
+                {
+                    b.remove("runner");
+                    b.remove("hold");
+                    changed = true;
+                }
+            }
+            if changed {
+                config::store(cfg, &row.dir, at);
+            }
+        })
+    })
+    .await;
 }
 
 fn room_of_code(code: &str) -> Result<String, Failure> {
@@ -793,12 +822,20 @@ enum Started {
     NotHere,
     /// Someone stopped, ended or started it again while it was starting.
     Overtaken,
+    HasALoop,
 }
 
 fn overtaken(name: &str, alias: &str) -> Failure {
     fail(format!(
         "{name} in {alias} didn't start: it was stopped or started again in the meantime"
     ))
+}
+
+fn refused_by_loop(shared: &Shared, alias: &str, name: &str, turn: Turn) -> Failure {
+    shared.turns.if_last(alias, name, turn, || {
+        forget_runner(&shared.home, alias, name);
+    });
+    has_a_loop(alias, name)
 }
 
 async fn start_runner_in_daemon(
@@ -853,7 +890,7 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
         .filter(|m| !m.is_empty() && *m != "default")
         .map(str::to_string);
     let token = new_token().map_err(fail)?;
-    bind_seat_hold_for(
+    let bound = bind_seat_hold_for(
         shared,
         req.turn,
         &req.alias,
@@ -865,6 +902,9 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
     )
     .await
     .map_err(|e| fail(format!("couldn't hold the seat ({e})")))?;
+    if !bound {
+        return Ok(Started::HasALoop);
+    }
 
     let canon = canonical_harness(Some(&req.harness));
     let detected = Detected::here(req.caller_env.clone(), Some(req.dir.clone()), canon).await;
@@ -1276,6 +1316,9 @@ async fn switch_impl(
             "{name} in {alias} isn't started by kiwi run on this computer, so it can't switch harness here"
         )));
     };
+    if shared.loops.is_running(&alias, &name) {
+        return Err(has_a_loop(&alias, &name));
+    }
     let caller_env = env_of(c);
     let kind = HarnessKind::from_str(harness).map_err(fail)?;
     let bin = find_harness(kind, &caller_env, "isn't on your login shell's PATH")
@@ -1338,6 +1381,9 @@ async fn switch_impl(
         .await?;
         if started == Started::Overtaken {
             return Err(overtaken(&name, &alias));
+        }
+        if started == Started::HasALoop {
+            return Err(refused_by_loop(shared, &alias, &name, turn));
         }
         started == Started::Yes
     };
@@ -1485,6 +1531,9 @@ async fn start_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     .await?;
     if started == Started::Overtaken {
         return Err(overtaken(&name, &alias));
+    }
+    if started == Started::HasALoop {
+        return Err(refused_by_loop(shared, &alias, &name, turn));
     }
     done(
         format!("{name} in {alias} runs on {harness}"),
@@ -2084,6 +2133,147 @@ mod tests {
         assert_eq!(ended["data"]["ended"], "fox");
         assert_eq!(role().as_deref(), Some("docs"));
         desk.close().await;
+    }
+
+    #[cfg(unix)]
+    async fn soon<T>(asked: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(20), asked)
+            .await
+            .expect("it isn't refused, it waits for the loop's session")
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_with_a_loop_gets_no_headless_session() {
+        let desk = desk().await;
+        let shared = desk.d.shared.clone();
+        let seats = || {
+            config::seats_at(
+                &config::load(&desk.home).unwrap(),
+                &desk.proj.to_string_lossy(),
+            )
+        };
+        desk.start().await.unwrap();
+        desk.stop().await.unwrap();
+        let ask = params(
+            &["agent", "loop"],
+            json!({ "channel": "main", "as": "fox" }),
+            &desk.proj,
+            desk.env.clone(),
+        );
+        let session = shared.session("main", "fox").unwrap();
+        let loop_waits = session.lock().await;
+        crate::loops::cmd(&shared, &ask).await.unwrap();
+        let held = seats();
+        assert!(held[0].contains_key("hold") && !held[0].contains_key("runner"));
+
+        let refused = "fox in main is run by a loop, and two sessions can't share one seat";
+        assert_eq!(soon(desk.start()).await.unwrap_err().error, refused);
+        assert!(!desk.listed(runners_path(&desk.home)));
+        assert_eq!(soon(desk.restart()).await.unwrap_err().error, refused);
+        let mut launch = crate::builtin::Launch::new("main", "fox");
+        launch.dir = desk.proj.clone();
+        launch.worktree = Some(crate::builtin::Tree::default());
+        let Err(launched) = soon(crate::builtin::launch(&shared, launch)).await else {
+            panic!("a headless session started beside the loop");
+        };
+        assert_eq!(launched.error, refused);
+        keep_runner(
+            &desk.home,
+            &RunnerEntry {
+                alias: "main".into(),
+                as_: "fox".into(),
+                dir: desk.proj.to_string_lossy().into_owned(),
+                harness: "claude".into(),
+                model: None,
+                effort: None,
+                session: None,
+            },
+        );
+        let revived = soon(desk.run(json!({ "revive": true }))).await.unwrap();
+        assert_eq!(revived["data"]["started"], json!([]));
+        assert!(!desk.runs());
+        assert_eq!(seats(), held);
+
+        assert!(shared.loops.stop("main", "fox"));
+        drop(loop_waits);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while shared.loops.is_running("main", "fox") {
+            assert!(Instant::now() < deadline, "the loop goes on");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        desk.start().await.unwrap();
+        assert!(desk.runs() && desk.held());
+        desk.close().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_loop_that_starts_while_a_launch_waits_keeps_its_seat() {
+        let desk = desk().await;
+        let shared = desk.d.shared.clone();
+        git(&desk.proj, &["init", "-q"]);
+        git(
+            &desk.proj,
+            &["commit", "-q", "--allow-empty", "-m", "first"],
+        );
+        desk.start().await.unwrap();
+        desk.stop().await.unwrap();
+        let mut launch = crate::builtin::Launch::new("main", "fox");
+        launch.dir = desk.proj.clone();
+        launch.worktree = Some(crate::builtin::Tree::default());
+        let mut launched = std::pin::pin!(crate::builtin::launch(&shared, launch));
+        assert!(
+            tokio::time::timeout(Duration::ZERO, &mut launched)
+                .await
+                .is_err()
+        );
+
+        let session = shared.session("main", "fox").unwrap();
+        let loop_waits = session.lock().await;
+        let ask = params(
+            &["agent", "loop"],
+            json!({ "channel": "main", "as": "fox" }),
+            &desk.proj,
+            desk.env.clone(),
+        );
+        crate::loops::cmd(&shared, &ask).await.unwrap();
+        let Err(refused) = soon(launched).await else {
+            panic!("a headless session started beside the loop");
+        };
+        assert_eq!(
+            refused.error,
+            "fox in main is run by a loop, and two sessions can't share one seat"
+        );
+        assert!(!desk.runs() && shared.loops.is_running("main", "fox"));
+        drop(loop_waits);
+        desk.close().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_agent_whose_folder_is_gone_loses_its_mark() {
+        let desk = desk().await;
+        desk.start().await.unwrap();
+        let gone = desk.proj.to_string_lossy().into_owned();
+        let beside = json!({ "alias": "main", "as": "owl", "runner": true, "at": 1 });
+        config::update(&desk.home, |cfg| {
+            let mut at = config::seats_at(cfg, &gone);
+            at.push(beside.as_object().unwrap().clone());
+            config::store(cfg, &gone, at);
+        })
+        .unwrap();
+        desk.d.shared.stop();
+        desk.d.wait().await;
+        std::fs::remove_dir_all(&desk.proj).unwrap();
+
+        let again = Daemon::start(&desk.home, Plugins::default()).await.unwrap();
+        let seats = config::seats_at(&config::load(&desk.home).unwrap(), &gone);
+        let of = |name: &str| seats.iter().find(|b| config::agent(b) == name).unwrap();
+        assert!(!of("fox").contains_key("runner") && !of("fox").contains_key("hold"));
+        assert!(of("owl").contains_key("runner"));
+        again.shared.stop();
+        again.wait().await;
     }
 
     #[cfg(unix)]

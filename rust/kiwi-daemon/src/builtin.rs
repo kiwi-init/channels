@@ -234,6 +234,9 @@ async fn launch_in_turn(
     spec: Launch,
 ) -> Result<(AgentHandle, AgentRow, Turn), Failure> {
     let (channel, agent) = (spec.channel.clone(), spec.agent.clone());
+    if shared.loops.is_running(&channel, &agent) {
+        return Err(crate::loops::has_a_loop(&channel, &agent));
+    }
     if shared.agent(&channel, &agent).is_some() {
         return Err(Failure {
             error: format!("{agent} is already running in {channel}"),
@@ -315,6 +318,9 @@ async fn launch_as(
         at: now_ms(),
     };
     let hosted = shared.turns.if_last(&row.channel, &row.agent, turn, || {
+        if shared.loops.is_running(&row.channel, &row.agent) {
+            return Err(crate::loops::has_a_loop(&row.channel, &row.agent));
+        }
         shared
             .store
             .put_agent(&row)
