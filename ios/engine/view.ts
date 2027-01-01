@@ -204,6 +204,8 @@ export function roomView(r: RoomInput): RoomView {
   const here = placeFromKey(r.place) || roomOfKey(state, me, r.place) ? r.place : "main";
   const lead = state.lead && !myself(state.lead) ? state.lead : null;
   const now = (m: Message): Message => asShown(m, state);
+  const knownTask = (id: number | null | undefined): number | null => (id != null && state.tasks.has(id) ? id : null);
+  const knownMessage = (seq: number | null): number | null => (seq !== null && seq > 0 && seq <= r.head ? seq : null);
   const current = r.messages.map(now);
   const stands = standsIn(current, lead, myself);
   const hidden = hiddenBy(stands);
@@ -239,7 +241,7 @@ export function roomView(r: RoomInput): RoomView {
       step: m.step ?? null,
       stepAnswer: m.step ? stepAnswerOf(m) : null,
       images: m.imgs?.length ?? 0,
-      task: place?.kind === "task" ? place.task : (m.task ?? null),
+      task: place?.kind === "task" ? place.task : knownTask(m.task),
       reactions: deleted ? [] : chipsFor(state, m.seq, me, (name) => state.members.get(name)?.display ?? name),
       membersOnly: state.rooms.get(roomOfMessage(state, m))?.dm === true,
       deleted,
@@ -377,6 +379,8 @@ export function roomView(r: RoomInput): RoomView {
     on: shownOf(state, t),
   }));
 
+  const stand = standView(standLabel(state, me, here), lead, stands, current, plain, standBoard(tasks, standScope(state, me, here)));
+
   return {
     code: r.code,
     roomId: roomIdOf(r.code),
@@ -401,12 +405,12 @@ export function roomView(r: RoomInput): RoomView {
     tasks,
     asks,
     reviews,
-    needs: r.needs ?? [],
+    needs: (r.needs ?? []).map((n) => (n.kind === "permission" ? { ...n, task: knownTask(n.task) } : n)),
     last: lastChat ? messageView(lastChat, undefined) : null,
     latest: latest ? messageView(latest, undefined) : null,
     latestIn,
     place: here,
     places,
-    stand: standView(standLabel(state, me, here), lead, stands, current, plain, standBoard(tasks, standScope(state, me, here))),
+    stand: { ...stand, report: stand.report && { ...stand.report, lines: stand.report.lines.map((l) => ({ ...l, task: knownTask(l.task), seq: knownMessage(l.seq) })) } },
   };
 }

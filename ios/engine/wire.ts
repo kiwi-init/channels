@@ -60,6 +60,7 @@ export type Ask =
   | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
   | { op: "nudge" }
+  | { op: "missed" }
   | { op: "front"; on: boolean }
   | { op: "push"; token: string; sandbox: boolean }
   | { op: "signOut"; relay: string }

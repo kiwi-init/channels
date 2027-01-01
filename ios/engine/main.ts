@@ -818,6 +818,9 @@ async function handle(ask: Ask): Promise<unknown> {
       for (const r of rooms.values()) r.nudge();
       followBookSoon();
       return null;
+    case "missed":
+      for (const r of rooms.values()) r.tellAgain();
+      return null;
     case "front":
       checkBooks(ask.on);
       return null;

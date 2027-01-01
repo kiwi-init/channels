@@ -7,6 +7,7 @@ import XCTest
 @MainActor
 final class DeletedTests: XCTestCase {
     private let place = "dm:ana~jow"
+    private var asked: [String] = []
 
     func testAConversationThatIsNotOpenForgetsTheWordsToo() throws {
         let (model, room) = try start()
@@ -73,6 +74,18 @@ final class DeletedTests: XCTestCase {
         room.changed = room.messages.prefix(2).map(change)
         model.take(.room(room))
         try await shot(window, "messages deleted and edited")
+    }
+
+    func testAViewThatDoesntDecodeIsToldToTheEngine() async throws {
+        let engine = Engine()
+        engine.standIn = { [weak self] request in
+            self?.asked.append(request["op"] as? String ?? "")
+            return Data("null".utf8)
+        }
+        engine.heard("{\"type\":\"a newer push\"}")
+        engine.heard("{\"type\":\"room\",\"room\":{\"code\":1}}")
+        for _ in 0..<50 where asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(asked, ["missed"])
     }
 
     func testWhatWasKeptGoesWhenTheEngineSaysSo() throws {

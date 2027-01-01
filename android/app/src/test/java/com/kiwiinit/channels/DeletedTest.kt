@@ -20,6 +20,7 @@ import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.Push
 import com.kiwiinit.channels.engine.QuoteView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.readPush
 import com.kiwiinit.channels.engine.wire
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Feed
@@ -36,6 +37,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -173,6 +175,17 @@ class DeletedTest {
         assertTrue(copy.exists())
         model.hears(line(model, 2).gone())
         assertFalse(copy.exists())
+    }
+
+    @Test
+    fun aRoomThatCantBeReadIsToldToTheEngine() {
+        var missed = 0
+        val read = { text: String -> readPush(text) { missed += 1 } }
+        assertTrue(read("""{"type":"room","room":{"code":"c","title":"t","me":"jow"}}""") is Push.Room)
+        for (other in listOf("""{"type":"a newer push"}""", "[]", "nonsense")) assertNull(read(other))
+        assertEquals(0, missed)
+        assertNull(read("""{"type":"room","room":{"code":"c","title":"t","me":"jow","head":2147483648}}"""))
+        assertEquals(1, missed)
     }
 
     @Test

@@ -156,8 +156,12 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let text = message.body as? String, let data = text.data(using: .utf8),
-            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let type = object["type"] as? String
+        guard let text = message.body as? String else { return dropped("a push that isn't text") }
+        heard(text)
+    }
+
+    func heard(_ text: String) {
+        guard let data = text.data(using: .utf8), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let type = object["type"] as? String
         else { return dropped("a push that isn't JSON with a type") }
         switch type {
         case "saved":
@@ -169,6 +173,7 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 onPush(.room(try decoder.decode(RoomView.self, from: blob)))
             } catch {
                 dropped("a room view that didn't decode: \(error)")
+                Task { _ = try? await ask(["op": "missed"]) }
             }
         case "gone":
             guard let code = object["code"] as? String else { return dropped("a gone push without a code") }

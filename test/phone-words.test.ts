@@ -11,7 +11,7 @@ import type { Keyring } from "../desktop/src/keyring.ts";
 import { asKeptNow, Keeping, keptNow } from "../ios/engine/keeping.ts";
 import { Room, type Held } from "../ios/engine/room.ts";
 import { standAsk } from "../ios/engine/stand.ts";
-import type { Push, RoomView } from "../ios/engine/wire.ts";
+import type { NeedView, Push, RoomView } from "../ios/engine/wire.ts";
 import { NO_CHANGES } from "../ios/engine/words.ts";
 
 const KEY = newChannelKey();
@@ -59,6 +59,7 @@ function phone(head: number, offline = false) {
   const lines: string[] = [];
   let on: (ev: unknown) => void = () => {};
   const pictures: unknown[] = [];
+  const needs: NeedView[] = [];
   const locked = new Set<number>();
   const keyring = {
     call: async (_code: string, op: string, arg: unknown): Promise<unknown> => {
@@ -89,12 +90,13 @@ function phone(head: number, offline = false) {
     person: () => null,
     log: (line) => void lines.push(line),
     devices: () => {},
-    needs: (state) => (states.push(state), []),
+    needs: (state) => (states.push(state), needs),
   });
   return {
     room,
     lines,
     pictures,
+    needs,
     start: async (kept?: unknown) => {
       await room.start(kept);
       on({ _tag: "Open" });
@@ -430,6 +432,52 @@ describe("no way round it: old words stay nowhere (#3991)", () => {
     await wait(90);
     expect(told()).toEqual([...once, [1, ""], [3, ""]]);
     p.room.stop();
+  });
+
+  test("a number that somebody made up never stands in a view", async () => {
+    const big = 2 ** 31;
+    const log = await logOf(
+      { from: "me", kind: "event", body: "added", ev: { op: "task.add", title: "Fix it" } },
+      { from: "ana", body: "about the task", task: 1 },
+      { from: "ana", body: "about nothing", task: big },
+      { from: "me", body: standAsk("#general"), to: ["bot"], dm: true },
+      { from: "bot", body: `T1 is done, see #2\nT${big} waits, see #${big}\nT${"9".repeat(400)} too, see #${"9".repeat(400)}\nsee #0`, to: ["me"], dm: true, re: [4] },
+    );
+    const p = phone(log.length);
+    const permission = (id: string, task: number): NeedView => ({
+      kind: "permission",
+      id,
+      from: "bot",
+      at: 1,
+      title: "run",
+      summary: null,
+      code: "abcde",
+      cwd: null,
+      canAllow: true,
+      allower: null,
+      expiresAt: null,
+      task,
+    });
+    p.needs.push(permission("a", 1), permission("b", big));
+    await p.start();
+    await p.hears(...log);
+    p.room.stop();
+    const all = p.view();
+    const inTask = phone(log.length);
+    await inTask.start();
+    await inTask.hears(...log);
+    inTask.room.open("task:1");
+    await wait(90);
+    inTask.room.stop();
+    expect(inTask.view().messages.map((m) => [m.seq, m.task])).toContainEqual([2, 1]);
+    expect(all.messages.map((m) => [m.seq, m.task])).toContainEqual([3, null]);
+    expect(all.needs.map((n) => n.kind === "permission" && n.task)).toEqual([1, null]);
+    expect(all.stand?.report?.lines.map((l) => [l.task, l.seq])).toEqual([
+      [1, 2],
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
   });
 
   test("an app hears of them again from an engine that started anew with the kept history", async () => {
