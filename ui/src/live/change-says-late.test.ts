@@ -17,6 +17,7 @@ import { linePosted } from "~/chat/doc/own-lines"
 import { t } from "~/i18n/i18n"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
+import { saveChannels, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { publish, type Run } from "~/live/store"
 import type { Channel } from "~/model"
 import { wrote } from "~/words"
@@ -649,4 +650,120 @@ test("Try again pressed after the chat is left takes a deleted line out at once,
   event(head + 1, { op: "msg.edit", seq: 2, body: "newer, from the other device" })
   await passes(100)
   expect(texts()).toEqual(["newer, from the other device"])
+})
+
+test("an edit whose document came while the chat was left is written as soon as the chat is back", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  isSynced = false
+  shown()
+  arrive.whole()
+  await passes(1)
+  expect(texts()).toEqual(["old words", "other words"])
+  isSynced = true
+  shown()
+  await passes(100)
+  expect(texts()).toEqual(["mine", "other words"])
+  expect(said).toEqual([])
+})
+
+test("an edit whose document can't be read while the chat is left is tried again when the chat is back, and says nothing", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  arrive.unreadable()
+  await passes(100)
+  opensAnew()
+  arrive.whole()
+  shown()
+  await passes(100)
+  expect(texts()).toEqual(["mine", "other words"])
+  expect(said).toEqual([])
+})
+
+const list = (codes: string[]): Promise<void> => saveChannels(codes.map((code) => ({ code, label: code, pk: "pk-jow", access: { roomId: "r" } }) as unknown as ChannelView))
+
+const listeners = (): number => {
+  let reads = 0
+  const run = {
+    get synced() {
+      reads++
+      return false
+    },
+  }
+  publish({ code: "c", channel: {} as unknown as Channel, run: run as unknown as Run })
+  publish(null)
+  return reads
+}
+
+const isPressed = async (): Promise<boolean> => {
+  isSynced = false
+  shown()
+  const end = correct(1, "mine")
+  await passes(100)
+  const isLate = (await end) === "late"
+  publish(null)
+  return isLate
+}
+
+const listListeners = async (): Promise<number> => {
+  let reads = 0
+  const seat = {
+    get code() {
+      reads++
+      return "other"
+    },
+  }
+  await saveChannels([seat as unknown as ChannelView])
+  await saveChannels([])
+  return reads
+}
+
+const inTheList = async (run: () => Promise<void>): Promise<void> => {
+  const windowWas = Object.getOwnPropertyDescriptor(globalThis, "window")
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi: { getSnapshot: () => ({}), saveChannels: async () => {} } } })
+  try {
+    await list(["c", "other"])
+    await run()
+  } finally {
+    await list([])
+    if (windowWas) Object.defineProperty(globalThis, "window", windowWas)
+    else Reflect.deleteProperty(globalThis, "window")
+  }
+}
+
+test.each([
+  ["waits for the chat to come back", 20_000],
+  ["still looks for its document", 1_000],
+] as const)("an edit that %s ends when its channel leaves the app's list, and nothing of it stays", async (_, before) => {
+  await inTheList(async () => {
+    actions.editMessage("c", 1, "mine")
+    await passes(500)
+    event(head, { op: "msg.edit", seq: 1, body: "mine" })
+    publish(null)
+    await passes(before)
+    await list(["c"])
+    await passes(100)
+    expect([listeners(), await isPressed()]).toEqual([1, true])
+    await list([])
+    await passes(20_000)
+    expect(said).toEqual([])
+    expect([listeners(), await listListeners()]).toEqual([0, 0])
+    arrive.whole()
+    expect(await isPressed()).toBe(false)
+  })
+})
+
+test("a deletion still looking for its line says nothing once its channel has left the app's list", async () => {
+  await inTheList(async () => {
+    host = new Y.Doc()
+    actions.deleteMessage("c", 1)
+    await passes(1_000)
+    publish(null)
+    await list([])
+    await passes(20_000)
+    expect(said).toEqual([])
+    expect(await listListeners()).toBe(0)
+  })
 })

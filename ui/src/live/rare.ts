@@ -16,6 +16,7 @@ import type { Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { NOT_NOW } from "~/chat/doc/live"
 import { isVersion } from "~/chat/doc/own-lines"
 import { stayIn } from "~/live/chat-stay"
 import { followDocChange } from "~/live/doc-late"
@@ -280,6 +281,7 @@ export async function change(code: string, seq: number, text: string | null): Pr
   }
   const start = async (refusedAfter: () => void): Promise<BlockChange> => {
     if (words() === undefined) await stay.back()
+    if (stay.isOver()) return "no-doc"
     let hasLeft = false
     const end = await changeBlock(
       (thread, th, on) => now().ch.doc(thread, th, on),
@@ -288,11 +290,12 @@ export async function change(code: string, seq: number, text: string | null): Pr
       () => {
         const wanted = words()
         hasLeft = wanted === undefined
-        return wanted
+        return hasLeft ? NOT_NOW : wanted
       },
       undefined,
       refusedAfter
     )
+    if (stay.isOver()) return "no-doc"
     return end === "late" && (hasLeft || words() === undefined) ? start(refusedAfter) : end
   }
   await followDocChange({
