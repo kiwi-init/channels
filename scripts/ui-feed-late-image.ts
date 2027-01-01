@@ -10,7 +10,7 @@ if (process.argv.includes("--help")) {
   console.log(`A picture arrives after its line is on screen, and its row grows from the placeholder to the picture.
 At the bottom, the feed is still at its end. Scrolled up with the picture's row just above the view, the row at the top of the view is still on its pixel.
 A picture that says its size takes its place from its line's first frame, and once a picture shows it never turns back into a box: not when the message takes over from the room's doc, and not after a restart.
-After a restart, the app knows the size of a picture it has read: the placeholder takes the picture's place exactly, and nothing moves when it arrives.
+After a restart, the app knows the size of a picture it has read: the placeholder takes the picture's place exactly, and nothing moves when it arrives. A box too small for the words "Loading image…" shows none.
 
   bun scripts/ui-harness.ts && bun scripts/ui-feed-late-image.ts [--webkit]`);
   process.exit(0);
@@ -41,6 +41,18 @@ const picture = (page: Page, width: number, height: number): Promise<string> =>
       return btoa(bin);
     },
     [width, height] as const,
+  );
+
+const wordsSeen = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    [...([...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(".msg-image-spot") ?? [])].map((spot) => {
+      const range = document.createRange();
+      range.selectNodeContents(spot);
+      const words = range.getBoundingClientRect();
+      const box = spot.getBoundingClientRect();
+      if (words.top >= box.bottom - 2) return "none";
+      return words.top >= box.top && words.bottom <= box.bottom && words.left >= box.left && words.right <= box.right ? "whole" : "cut off";
+    }),
   );
 
 const unsized = (width: number, height: number): Buffer => {
@@ -311,6 +323,8 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(".msg-image-spot").length === 3, undefined, { timeout: 30_000 });
   const kept3 = await rests(page, () => true, 10_000);
   const free = await boxes(page, ".msg-image-spot");
+  const words = await wordsSeen(page);
+  check(words.join() === "whole,whole,none", `while pictures load, the words stand whole in a box that holds them and stay out of a tiny one (${words.join(", ")})`);
   await arrive(page);
   await page.waitForFunction(() => [...document.querySelectorAll(".v2-main .feed .msg-images")].at(-1)?.querySelectorAll(".msg-image").length === 3, undefined, { timeout: 30_000 });
   const full3 = await rests(page, () => true, 10_000);
