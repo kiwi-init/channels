@@ -26,6 +26,7 @@ interface Case {
   prs?: [task: number, pr: number | null][];
   open?: [task: number, state: string, cancelled: boolean][];
   rooms?: [seq: number, room: string][];
+  kept?: [spec: number, text: string][];
 }
 
 interface Filtered {
@@ -51,7 +52,7 @@ function landing(s: ChannelState, m: Message): Landing {
   return { seq: m.seq, ...(ask !== undefined ? { ask } : {}), ...(goal !== undefined ? { goal } : {}) };
 }
 
-describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms }) => {
+describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms, kept }) => {
   const landed = (s: ChannelState, after = 0) =>
     lands
       .filter((l) => l.seq > after)
@@ -76,6 +77,7 @@ describe.each(cases)("$name", ({ messages, lands, firstSaved, prs, open, rooms }
 
   test("from a saved state, and from a state saved from it, at every cut", () => {
     const first = on(messages, null, firstSaved).base;
+    if (kept) expect(first.specs!.map((sp) => [sp.ask, sp.text])).toEqual(kept);
     for (const { seq } of messages.filter((m) => m.seq >= firstSaved)) {
       const { state } = on(messages, on(messages, first, seq).base);
       expect(landed(state, seq)).toEqual(lands.filter((l) => l.seq > seq));

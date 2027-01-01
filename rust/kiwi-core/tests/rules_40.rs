@@ -19,6 +19,7 @@ struct Case {
     prs: Vec<(i64, Option<i64>)>,
     open: Option<Value>,
     rooms: Vec<(i64, String)>,
+    kept: Option<Vec<(i64, String)>>,
     messages: Vec<Message>,
 }
 
@@ -37,6 +38,7 @@ fn saved() -> Saved {
         prs: serde_json::from_value(c["prs"].clone()).unwrap_or_default(),
         open: c.get("open").cloned(),
         rooms: serde_json::from_value(c["rooms"].clone()).unwrap_or_default(),
+        kept: serde_json::from_value(c["kept"].clone()).unwrap(),
         messages: serde_json::from_value(c["messages"].clone()).unwrap(),
     });
     Saved {
@@ -152,6 +154,11 @@ fn from_a_saved_state_and_from_one_saved_from_it_at_every_cut() {
     for case in &saved.cases {
         let (whole, _) = saved.on(&case.messages, None, i64::MAX);
         let (_, first) = saved.on(&case.messages, None, case.first_saved);
+        if let Some(kept) = &case.kept {
+            let specs = first.specs.iter().flatten();
+            let texts: Vec<_> = specs.map(|sp| (sp.ask, sp.text.clone())).collect();
+            assert_eq!(texts, *kept, "{}", case.name);
+        }
         for cut in case
             .messages
             .iter()

@@ -23,6 +23,7 @@ interface Case {
   prs?: [task: number, pr: number | null][];
   open?: [task: number, state: string, cancelled: boolean][];
   rooms?: [seq: number, room: string][];
+  kept?: [spec: number, text: string][];
 }
 
 const seat = (name: string, kind: "human" | "agent", more: object = {}) => ({ name, pk: `pk-${name}`, owner: false, at: T, active: true, kind, ...more });
@@ -189,7 +190,7 @@ const cases: Case[] = [
       ev(6, "lead", { op: "spec.set", ask: 5, text: "no title" }),
       ev(7, "ana", { op: "spec.result", ask: 5, verdict: "dropped" }),
       say(8, "rui"),
-      ev(9, "lead", { op: "spec.set", ask: 8, text: "# Another" }),
+      ev(9, "lead", { op: "spec.set", ask: 8, text: `# ${"a".repeat(199)}🌿 and more` }),
       ev(10, "rui", { op: "spec.result", ask: 8, verdict: "accepted" }),
       onDay(35, say(6000, "dev")),
       onDay(35, say(11_500, "dev")),
@@ -217,6 +218,11 @@ const cases: Case[] = [
       { seq: 12_010, refused: "#5 has no spec to delete" },
     ],
     open: [[4, "done", true]],
+    kept: [
+      [1, "# The export"],
+      [5, ""],
+      [8, `# ${"a".repeat(199)}`],
+    ],
   },
   {
     name: "a reply to a closed spec and to a word about it goes to its room",

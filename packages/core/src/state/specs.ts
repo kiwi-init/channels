@@ -2,6 +2,7 @@ import { isEnded } from "../finished.ts";
 import { omit } from "../omit.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
+import { cutText } from "../whole-text.ts";
 import { askOfMessage, type Lookup } from "./asks.ts";
 import { isPerson, sameAuthor } from "./people.ts";
 import { openRound } from "./tasks.ts";
@@ -166,7 +167,7 @@ export function specTitleOf(text: string): string | null {
 
 export function withTitleOnly(spec: Spec): Spec {
   const { ask, v, by, at, started, edits, editors, result, comments, room } = spec;
-  const title = specTitleOf(spec.text)?.slice(0, OLD_TITLE_MAX);
+  const title = cutText(specTitleOf(spec.text) ?? "", OLD_TITLE_MAX);
   return {
     ask,
     text: title ? `# ${title}` : "",

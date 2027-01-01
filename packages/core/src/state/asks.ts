@@ -2,6 +2,7 @@ import type { Frozen } from "./types.ts";
 import { asksPeople } from "../personality.ts";
 import { GENERAL_ROOM, ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
 import { sentHere } from "../room-rules.ts";
+import { cutText } from "../whole-text.ts";
 import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
@@ -24,9 +25,7 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string,
     id: m.seq,
     by: m.from,
     pk,
-    words: String(m.body ?? "")
-      .trim()
-      .slice(0, ASK_WORDS_MAX),
+    words: cutText(String(m.body ?? "").trim(), ASK_WORDS_MAX),
     at,
     ...(room !== undefined ? { room } : {}),
   };
@@ -79,7 +78,7 @@ export function fileTask(look: Filing, task: Task, re: number | undefined, byPer
   return task.id;
 }
 
-const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({ id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
+const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({ id: task.id, by: task.createdBy, words: cutText(task.title, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
 
 export const goneHeads = (heads: readonly AskHead[], tasks: ReadonlyMap<number, Task>, isAgent: (name: string) => boolean): Set<number> =>
   new Set(heads.filter((h) => isAgent(h.by) && (h.pk !== undefined || tasks.get(h.id)?.issue === undefined)).map((h) => h.id));
