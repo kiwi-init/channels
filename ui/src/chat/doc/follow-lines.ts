@@ -1,7 +1,7 @@
 import type * as Y from "yjs"
 import { blocksOf, type Block } from "@kiwi/core/doc/blocks.ts"
 
-import { isCorrected, lineCorrected, wordsPosted } from "~/chat/doc/own-lines"
+import { isCorrected, isPostedHere, lineCorrected } from "~/chat/doc/own-lines"
 import type { BlockChange, Message } from "~/model"
 import { wordsRaw } from "~/words"
 
@@ -96,7 +96,7 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
         if (m.deleted) next.set(m.block, { kind: "deleted", seq: m.seq })
         else if (m.edited !== undefined) {
           const change: Behind = { kind: "edited", seq: m.seq, at: m.edited, text: wordsRaw(m.text), from: Date.now() + waitMs }
-          if (wordsPosted(m.block) === undefined || isCorrected(m.block, change)) continue
+          if (!isPostedHere(m.block) || isCorrected(m.block, change)) continue
           const had = behind.get(m.block)
           next.set(m.block, had && isSame(had, change) ? had : change)
           if (!isSame(had, change)) later(waitMs + TIMER_SLACK_MS, () => {})

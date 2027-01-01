@@ -16,7 +16,7 @@ import type { Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
-import { wordsPosted } from "~/chat/doc/own-lines"
+import { isVersion } from "~/chat/doc/own-lines"
 import { followDocChange } from "~/live/doc-late"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
@@ -322,7 +322,7 @@ export async function correctLine(code: string, seq: number, edited: string | nu
       const now = openedRun(code)
       const words = now ? wanted(now) : undefined
       if (!now || typeof words !== "string" || line === null) return words
-      return line === wordsPosted(block.id) || wasEditedTo(now, seq, line) ? words : line
+      return isVersion(block.id, line) || wasEditedTo(now, seq, line) ? words : line
     }
   )
 }

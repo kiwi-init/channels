@@ -4,15 +4,17 @@ interface Edit {
 }
 
 interface OwnLine {
-  words: string
+  versions: Set<string>
   corrected: Edit | null
 }
 
 const lines = new Map<string, OwnLine>()
 
-export const linePosted = (block: string, words: string): unknown => lines.has(block) || lines.set(block, { words, corrected: null })
+export const linePosted = (block: string, words: string): unknown => lines.has(block) || lines.set(block, { versions: new Set([words]), corrected: null })
 
-export const wordsPosted = (block: string): string | undefined => lines.get(block)?.words
+export const isPostedHere = (block: string): boolean => lines.has(block)
+
+export const isVersion = (block: string, words: string): boolean => lines.get(block)?.versions.has(words) ?? false
 
 export const isCorrected = (block: string, edit: Edit): boolean => {
   const last = lines.get(block)?.corrected
@@ -21,5 +23,7 @@ export const isCorrected = (block: string, edit: Edit): boolean => {
 
 export const lineCorrected = (block: string, { at, text }: Edit): void => {
   const line = lines.get(block)
-  if (line) line.corrected = { at, text }
+  if (!line) return
+  line.corrected = { at, text }
+  line.versions.add(text)
 }

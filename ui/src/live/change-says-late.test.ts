@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test"
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { b64url } from "@kiwi/core/bytes.ts"
 import { agentBlock } from "@kiwi/core/doc/agent.ts"
-import { appendToBlock, attachToBlock, blocksOf } from "@kiwi/core/doc/blocks.ts"
+import { appendToBlock, attachToBlock, blocksOf, rewriteBlock } from "@kiwi/core/doc/blocks.ts"
 import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
@@ -12,12 +12,14 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { Awareness } from "y-protocols/awareness"
 import * as Y from "yjs"
 import type { DocEvent, WireError } from "../../../desktop/src/bridge.ts"
+import { followLines, OTHERS_FIRST_MS } from "~/chat/doc/follow-lines"
 import { linePosted } from "~/chat/doc/own-lines"
 import { t } from "~/i18n/i18n"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { publish, type Run } from "~/live/store"
 import type { Channel } from "~/model"
+import { wrote } from "~/words"
 
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } }]
 const actions = makeActions()
@@ -539,4 +541,37 @@ test.each([
   await passes(100)
   expect(await again).toBe("done")
   expect(texts()).toEqual([...then])
+})
+
+const editsThatLeave = (): { edit: (seq: number, body: string) => Promise<void>; stop: () => void } => {
+  const follower = followLines(host, "jow", correct)
+  const edit = async (seq: number, body: string): Promise<void> => {
+    events.length = 0
+    event(seq, { op: "msg.edit", seq: 1, body })
+    follower.take([{ seq: 1, from: "jow", at: 1, text: wrote(body), block: messages[0]!.block!.id, where: { kind: "room", room: "general" }, edited: seq * 1000 }])
+    await passes(OTHERS_FIRST_MS + 100)
+    await passes(100)
+  }
+  return { edit, stop: follower.stop }
+}
+
+test("a line follows a later edit when the edit it holds has left the loaded messages", async () => {
+  arrive.whole()
+  const { edit, stop } = editsThatLeave()
+  await edit(101, "second words")
+  expect(texts()).toEqual(["second words", "other words"])
+  await edit(102, "third words")
+  stop()
+  expect(texts()).toEqual(["third words", "other words"])
+})
+
+test("a line that already held an edit's words follows the next edit too, when the first has left the loaded messages", async () => {
+  arrive.whole()
+  rewriteBlock(host, messages[0]!.block!.id, "second words")
+  const { edit, stop } = editsThatLeave()
+  await edit(101, "second words")
+  expect(texts()).toEqual(["second words", "other words"])
+  await edit(102, "third words")
+  stop()
+  expect(texts()).toEqual(["third words", "other words"])
 })
