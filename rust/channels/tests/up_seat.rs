@@ -86,6 +86,7 @@ impl Work {
         Work::after(|work| Some(work.by_hand("s1")))
     }
 
+    #[cfg(target_os = "linux")]
     fn with_an_agent_gone_from_its_tmux_pane() -> Work {
         Work::after(|work| {
             let mut c = Command::new("tmux");
@@ -243,10 +244,12 @@ impl Work {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
+    #[cfg(target_os = "linux")]
     fn type_in_the_pane(&self, line: &str) {
         self.in_tmux(&["send-keys", "-t", "=old:", line, "Enter"]);
     }
 
+    #[cfg(target_os = "linux")]
     fn old_pane(&self, what: &str) -> String {
         self.in_tmux(&["display-message", "-p", "-t", "=old:", what])
     }
@@ -257,6 +260,7 @@ impl Work {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn bash() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap();
     let mut all = std::env::split_paths(&path).map(|dir| dir.join("bash"));
