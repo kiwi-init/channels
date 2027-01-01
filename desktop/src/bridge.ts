@@ -548,24 +548,16 @@ export interface KiwiBridge {
   setBadge(count: number): Promise<void>;
   haptic(kind: Haptic): Promise<void>;
   setAppearance(appearance: "system" | "light" | "dark"): Promise<void>;
-  /** The UI booted. Channels boots its UI from a signed UI channel and rolls back one that doesn't say so in time. */
-  uiReady(): Promise<void>;
   /** An uncaught error while the UI boots, or one that brought the whole UI down. */
   uiError(message: string): Promise<void>;
   pageError(message: string): Promise<void>;
-  /** A new UI from the channel, downloaded and waiting for the person to accept it (it also starts on the next launch). */
-  getUiUpdate(): Promise<UiUpdateView | null>;
-  onUiUpdate(cb: (u: UiUpdateView | null) => void): () => void;
-  /** Swap to the waiting UI now: the page reloads into it. */
-  applyUi(): Promise<void>;
   /** The kiwi://join/<code> link waiting to be opened, if any; taking it clears it. */
   getDeepLink(): Promise<string | null>;
   /** A link came in while the app runs (it waits for getDeepLink too, so it's opened once). */
   onDeepLink(cb: (url: string) => void): () => void;
   onTextStep(cb: (step: TextStep) => void): () => void;
   onCommand(cb: (command: UiCommand) => void): () => void;
-  /** What this app can run: its UI contract version and the channel calls it serves, so a newer UI hides what it can't do. */
-  capabilities(): Promise<{ contract: string; channelCalls: string[]; user?: string }>;
+  computerUser(): Promise<string | undefined>;
   setPersonalities(list: Personality[]): Promise<void>;
   contextLine(): Promise<"on" | "off" | null>;
   setContextLine(to: "on" | "off"): Promise<"on" | "off" | null>;
@@ -607,10 +599,6 @@ export type SetTypesafeKey = { ok: true; key: TypesafeKey } | { ok: false; why: 
 export interface KeysAtRest {
   sealed: boolean;
   why: string | null;
-}
-
-export interface UiUpdateView {
-  version: string;
 }
 
 export interface UpdateView {

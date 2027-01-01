@@ -125,7 +125,6 @@ export default {
   "settings.personalities.can.write.hint": "Mensagens, perguntas a agentes",
   "settings.personalities.can.ask.people": "Perguntar a pessoas",
   "settings.personalities.can.ask.people.hint": "ask-human: uma decisão ou um passo de uma pessoa",
-  "settings.personalities.can.ask.people.update": "Atualize o Channels para mudar quem pode perguntar a pessoas",
   "settings.personalities.can.tasks": "Trabalhar em tarefas",
   "settings.personalities.can.tasks.hint": "Pegar, atualizar e concluir as suas",
   "settings.personalities.can.prs": "Abrir PRs",

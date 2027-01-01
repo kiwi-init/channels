@@ -571,7 +571,6 @@ export type Scenario =
   | "removed"
   | "signed-out"
   | "no-channels"
-  | "updates"
   | "update-ready"
   | "update-available"
   | "update-downloading"
@@ -840,8 +839,6 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
   if (scenario === "numbered") channels.set("kiwi", { ...withNumbered(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario !== "no-lead" && scenario !== "no-lead-member" && scenario !== "no-rule") for (const [code, c] of channels) channels.set(code, underTheRule(c))
-  if (scenario === "updates")
-    return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-ready") return { account: { ...DEMO_ACCOUNT, update: { version: "2026.10.7", ready: true } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "link-stuck") return { account: { ...DEMO_ACCOUNT, enrollError: "this app isn't in your device list any more" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-downloading")
@@ -1657,7 +1654,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       forgetComputer: (id) => setState((s) => (s.account ? { ...s, account: { ...s.account, computers: s.account.computers.filter((c) => c.id !== id) } } : s)),
       linkGithub: () => setState((s) => (s.account ? { ...s, account: { ...s.account, github: { login: "ojowwalker77" } } } : s)),
       unlinkGithub: () => setState((s) => (s.account ? { ...s, account: { ...s.account, github: undefined } } : s)),
-      applyUi: () => setState((s) => (s.account ? { ...s, account: { ...s.account, uiUpdate: undefined } } : s)),
       dismissMoved: () => setState((s) => (s.account ? { ...s, account: { ...s.account, moved: undefined } } : s)),
       windowControl: () => {},
       checkUpdate: async () => ({ state: "current", version: "2026.10.8" }),

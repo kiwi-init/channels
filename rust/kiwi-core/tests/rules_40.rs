@@ -4,6 +4,7 @@ use kiwi_core::format::ask_line;
 use kiwi_core::prs::pr_of_task;
 use kiwi_core::public_base::public_board;
 use kiwi_core::state::asks::unpack_asks;
+use kiwi_core::state::authors::unpack_authors;
 use kiwi_core::state::fold::fold_with_base;
 use kiwi_core::state::specs::with_title_only;
 use kiwi_core::state::types::{FoldBase, Roster, SecretRoom, Spec};
@@ -442,5 +443,226 @@ fn a_state_the_rules_before_saved_keeps_the_requests_an_agent_filed_from_issues(
         assert_eq!(filed(&again), told, "saved again at {cut}");
         let (later, _) = older.on(&messages, Some(&next), i64::MAX);
         assert_eq!(filed(&later), filed(&all), "from {cut} to the end");
+    }
+}
+
+fn board(s: &ChannelState) -> Value {
+    let owned = s.lead_owned.iter();
+    let answered = owned.filter_map(|(seq, o)| Some([*seq, o.answer.as_ref()?.seq]));
+    let checks = s.checks.values();
+    let posters = s.tasks[&5].posters.clone();
+    json!({
+        "open": s.open_asks.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        "answered": answered.collect::<Vec<_>>(),
+        "checks": checks.flat_map(|c| c.answers.iter().flatten().map(|a| a.seq)).collect::<Vec<_>>(),
+        "posters": posters.unwrap_or_default(),
+    })
+}
+
+#[test]
+fn a_reply_from_inside_a_members_only_room_answers_only_what_stands_in_that_room() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let answers = &all["answers"];
+    let recorded = |when: &str, who: &str| {
+        let mut board = answers[when].clone();
+        for field in ["open", "answered"] {
+            board[field] = answers[when][field][who].clone();
+        }
+        board
+    };
+    for who in ["inside", "outside"] {
+        let messages: Vec<Message> = serde_json::from_value(answers[who].clone()).unwrap();
+        let (then, _) = saved.on(&messages, None, answers["firstSaved"].as_i64().unwrap());
+        assert_eq!(board(&then), recorded("then", who), "{who}");
+        let (whole, _) = saved.on(&messages, None, i64::MAX);
+        assert_eq!(board(&whole), recorded("now", who), "{who}");
+        for cut in messages.iter().map(|m| m.seq) {
+            let (_, base) = saved.on(&messages, None, cut);
+            for next in messages.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+                let (_, again) = saved.on(&messages, Some(&base), next);
+                let (state, _) = saved.on(&messages, Some(&again), i64::MAX);
+                let (mut was, mut now) = (board(&state), board(&whole));
+                let kept = was["answered"].take();
+                let all = now["answered"].take();
+                assert_eq!(was, now, "{who} at {cut}, {next}");
+                let all = all.as_array().unwrap();
+                assert!(kept.as_array().unwrap().iter().all(|a| all.contains(a)));
+                assert!(kept.as_array().unwrap().contains(&json!([3, 12_003])));
+                assert_eq!(state.tasks, whole.tasks, "{who} at {cut}, {next}");
+            }
+        }
+    }
+}
+
+const TOLD: [&str; 15] = [
+    "tasks",
+    "checks",
+    "specs",
+    "asks",
+    "answered",
+    "askHeads",
+    "olderAsks",
+    "threadOf",
+    "threadPeople",
+    "reactions",
+    "reactSeqs",
+    "deleted",
+    "chatBy",
+    "authors",
+    "askedBy",
+];
+
+fn told_outside(base: &FoldBase, letters: &[i64]) -> Value {
+    let board = public_board(base);
+    let all = serde_json::to_value(&board).unwrap();
+    let mut out: Map<String, Value> = TOLD
+        .iter()
+        .map(|k| ((*k).to_owned(), all.get(*k).cloned().unwrap_or_default()))
+        .collect();
+    let counts = board.places_before.iter().flatten();
+    let counts: Vec<Value> = counts
+        .map(|c| json!(c))
+        .filter(|c| c[0]["kind"] != "main")
+        .collect();
+    let places = board.place_of.iter();
+    let places: Vec<Value> = places
+        .filter(|(seq, _)| !letters.contains(seq))
+        .map(|p| json!(p))
+        .collect();
+    out.insert("counts".to_owned(), json!(counts));
+    out.insert("placeOf".to_owned(), json!(places));
+    Value::Object(out)
+}
+
+#[test]
+fn what_is_written_in_a_sealed_room_changes_nothing_outside_it() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let list =
+        |who: &str| -> Vec<Message> { serde_json::from_value(all["sealed"][who].clone()).unwrap() };
+    let (inside, outside) = (list("inside"), list("outside"));
+    let letters = inside.iter().filter(|m| m.sealed.is_some());
+    let letters: Vec<i64> = letters.map(|m| m.seq).collect();
+    let (whole, _) = saved.on(&inside, None, i64::MAX);
+    let refused: Vec<_> = whole.rejected.iter().collect();
+    assert_eq!(json!(refused), all["sealed"]["refused"]);
+    assert_eq!(whole.edits[&22].seq, 12_001);
+    assert_eq!(whole.edits[&4].seq, 12_003);
+    assert_eq!(whole.deleted.keys().collect::<Vec<_>>(), [&5]);
+    let (waiting, _) = saved.on(&inside, None, 15);
+    let open = waiting.open_asks.iter();
+    let open: Vec<_> = open.map(|m| (m.seq, m.holds.clone())).collect();
+    assert_eq!(open, [(3, Some(vec![2])), (14, Some(vec![2]))]);
+    for cut in inside.iter().map(|m| m.seq) {
+        let (_, mine) = saved.on(&inside, None, cut);
+        let (_, theirs) = saved.on(&outside, None, cut);
+        assert_eq!(
+            told_outside(&mine, &letters),
+            told_outside(&theirs, &letters),
+            "at {cut}"
+        );
+        for next in inside.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+            let (_, mine) = saved.on(&inside, Some(&mine), next);
+            let (_, theirs) = saved.on(&outside, Some(&theirs), next);
+            assert_eq!(
+                told_outside(&mine, &letters),
+                told_outside(&theirs, &letters),
+                "at {cut}, {next}"
+            );
+        }
+    }
+}
+
+#[test]
+fn members_refuse_what_was_sent_in_a_sealed_room_when_it_is_sent_again_in_the_open() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let messages: Vec<Message> = serde_json::from_value(all["copies"]["messages"].clone()).unwrap();
+    let refused: Vec<(i64, String)> =
+        serde_json::from_value(all["copies"]["refused"].clone()).unwrap();
+    let check = |base: Option<(&FoldBase, i64)>, cut: i64| {
+        let (state, kept) = saved.on(&messages, base.map(|(kept, _)| kept), cut);
+        let known = base.map_or(0, |(_, saved)| saved - 5_000);
+        let got: Vec<_> = state.rejected.iter().collect();
+        let want: Vec<_> = refused
+            .iter()
+            .filter(|(seq, _)| *seq > known && *seq <= cut)
+            .collect();
+        assert_eq!(json!(got), json!(want), "at {cut}");
+        assert!(state.deleted.is_empty(), "at {cut}");
+        for (seq, why) in &public_board(&kept).rejected {
+            let named = [4, 5, 6, 10]
+                .iter()
+                .any(|n| seq == n || why.contains(&format!("#{n},")));
+            assert!(!named, "#{seq} at {cut}: {why}");
+        }
+        kept
+    };
+    for cut in messages.iter().map(|m| m.seq) {
+        let base = check(None, cut);
+        for next in messages.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+            check(Some((&base, cut)), next);
+        }
+    }
+}
+
+fn open_entries(base: &FoldBase, letters: &[i64]) -> Value {
+    let all = serde_json::to_value(base).unwrap();
+    let open = |list: &Value| -> Vec<Value> {
+        let pairs = list.as_array().cloned().unwrap_or_default();
+        let seq = |pair: &Value| pair[0].as_i64().unwrap();
+        pairs
+            .into_iter()
+            .filter(|p| !letters.contains(&seq(p)))
+            .collect()
+    };
+    let lists = [
+        "trust", "rejected", "threadOf", "chatBy", "roomOf", "placeOf",
+    ];
+    let mut out: Map<String, Value> = lists
+        .iter()
+        .map(|k| ((*k).to_owned(), json!(open(&all[*k]))))
+        .collect();
+    out.insert("threadPeople".to_owned(), all["threadPeople"].clone());
+    for (name, packed) in [("authors", &base.authors), ("askedBy", &base.asked_by)] {
+        let by = packed.as_ref().and_then(unpack_authors).unwrap_or_default();
+        let by: Vec<Value> = by.iter().map(|pair| json!(pair)).collect();
+        out.insert(name.to_owned(), json!(open(&json!(by))));
+    }
+    Value::Object(out)
+}
+
+#[test]
+fn what_is_refused_in_the_open_stays_known_outside_next_to_what_is_refused_in_a_sealed_room() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let list =
+        |who: &str| -> Vec<Message> { serde_json::from_value(all["noisy"][who].clone()).unwrap() };
+    let (inside, outside) = (list("inside"), list("outside"));
+    let letters = inside.iter().filter(|m| m.sealed.is_some());
+    let letters: Vec<i64> = letters.map(|m| m.seq).collect();
+    let check = |mine: &FoldBase, theirs: &FoldBase, at: [i64; 2]| {
+        let own = open_entries(theirs, &letters);
+        assert_eq!(open_entries(&public_board(theirs), &letters), own, "{at:?}");
+        assert_eq!(open_entries(&public_board(mine), &letters), own, "{at:?}");
+    };
+    for cut in inside.iter().map(|m| m.seq) {
+        let (_, mine) = saved.on(&inside, None, cut);
+        let (_, theirs) = saved.on(&outside, None, cut);
+        check(&mine, &theirs, [0, cut]);
+        for next in inside.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+            let (_, mine) = saved.on(&inside, Some(&mine), next);
+            let (_, theirs) = saved.on(&outside, Some(&theirs), next);
+            check(&mine, &theirs, [cut, next]);
+        }
+    }
+    let general: Vec<i64> = serde_json::from_value(all["noisy"]["general"].clone()).unwrap();
+    for messages in [&inside, &outside] {
+        let (state, _) = saved.on(messages, None, i64::MAX);
+        for seq in &general {
+            assert_eq!(json!(state.trust[seq]), "verified", "#{seq}");
+            assert_eq!(state.room_of[seq], "general", "#{seq}");
+        }
     }
 }

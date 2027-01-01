@@ -165,7 +165,10 @@ export function isOldRow(v: unknown): v is OldRow {
   return !("block" in v) || (typeof v.block === "object" && v.block !== null && "th" in v.block && "id" in v.block && typeof v.block.th === "string" && typeof v.block.id === "string")
 }
 
-export function rowIn(v: unknown): Pending | null {
+export const waitsForUpdate = (v: unknown): v is { waits: "update" } => typeof v === "object" && v !== null && "waits" in v && v.waits === "update"
+
+export function rowIn(stored: unknown): Pending | null {
+  const v: unknown = waitsForUpdate(stored) ? { ...stored, waits: "soon" } : stored
   const row: unknown = typeof v === "object" && v !== null && "images" in v && !(Array.isArray(v.images) && v.images.every(isUpload)) ? { ...v, images: [], lostImages: true } : v
   return isOldRow(row) && row.id !== undefined ? { ...row, id: row.id } : null
 }

@@ -69,7 +69,7 @@ use crate::steps::steps_of_then;
 use crate::wire::{
     EVENT_OPS_VERSION, FOLD_RULES, GENERAL_ROOM, GITHUB_CLOSED_KEEP_MS, HANDOVER_CHECKPOINT_OPS,
     MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, WakeGot, WakeSeen,
-    editable, ignored, is_overlay, power_change, room_id_ok, truthy,
+    editable, ignored, is_overlay, overlaid, power_change, room_id_ok, truthy,
 };
 
 const CLOCK_BLIND_OPS: [&str; 24] = [
@@ -106,6 +106,10 @@ const SENT_CAP: usize = 3_000;
 const RUN_RULES: i64 = 25;
 const STEP_RULES: i64 = 27;
 const ISSUE_MARK_RULES: i64 = 40;
+const NOT_IN_ROOM: &str =
+    "a reaction, an edit or a deletion in a members-only room is for a message in that room";
+const CHECK_IN_ROOM: &str =
+    "a check is asked where everybody can see it, not in a members-only room";
 const PASSED_ASKS_KEPT: usize = 500;
 
 /// The tasks a step mark closed, kept for `closedNote` in order.
@@ -1246,7 +1250,9 @@ impl Cursor {
             .collect();
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
             if is_question(a) {
-                c.askers.insert(a.seq, a.from.clone());
+                if a.sealed.is_none() || c.base_asks.contains(&a.seq) {
+                    c.askers.insert(a.seq, a.from.clone());
+                }
                 if a.esc.unwrap_or(false) {
                     c.decisions.insert(a.seq);
                 }
@@ -1255,7 +1261,8 @@ impl Cursor {
         c.holding = c
             .base_asks_list
             .iter()
-            .filter(|a| a.holds.as_ref().is_some_and(|h| !h.is_empty()) && a.permission().is_none())
+            .filter(|a| a.holds.as_ref().is_some_and(|h| !h.is_empty()))
+            .filter(|a| a.permission().is_none() && a.sealed.is_none())
             .cloned()
             .collect();
         c.holds_of = c
@@ -1871,6 +1878,30 @@ impl Cursor {
         }
     }
 
+    fn closed_room_of<'a>(&'a self, m: &'a Message) -> Option<&'a String> {
+        let room = self.room_of.get(&m.seq).or(m.room.as_ref())?;
+        let members = self.rooms.get(room)?.members.as_ref();
+        members.map(|_| room)
+    }
+
+    fn answers_of(&self, m: &Message) -> Vec<i64> {
+        let closed = self.closed_room_of(m);
+        let re = m.re.iter().flatten().copied();
+        re.filter(|r| closed.is_none_or(|room| self.room_at(*r) == Some(room)))
+            .collect()
+    }
+
+    fn reaches_out(&self, m: &Message, seq: i64) -> bool {
+        let sealed = m.sealed.as_ref().filter(|_| seq != m.seq);
+        sealed.is_some_and(|s| self.room_that_counts(seq) != Some(&s.room))
+    }
+
+    fn room_that_counts(&self, seq: i64) -> Option<&String> {
+        let room = self.room_at(seq)?;
+        let refused = self.trust.get(&seq) == Some(&Trust::Refused);
+        (!refused || !self.secret.contains_key(room)).then_some(room)
+    }
+
     fn in_thread<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
         match (self.as_placed(m), earlier_parent(m)) {
             (Cow::Owned(_), Some(p)) if matches!(self.place_at(p), Some(Place::Task { .. })) => {
@@ -2015,6 +2046,9 @@ impl Cursor {
             .get_or_insert_with(Default::default)
             .insert(pk.clone(), m.ops.unwrap_or(0));
         empower(writer, powers);
+        if let Some(sealed) = &m.sealed {
+            self.room_of.insert(m.seq, sealed.room.clone());
+        }
         let first = self.sent.get(&m.id).copied().or_else(|| {
             if self.old.is_empty() {
                 None
@@ -2067,6 +2101,10 @@ impl Cursor {
                             "a sealed room kept to messages, reactions, edits and deletes"
                                 .to_owned(),
                         )
+                    } else if overlaid(m).is_some_and(|seq| self.reaches_out(m, seq)) {
+                        Some(NOT_IN_ROOM.to_owned())
+                    } else if m.check().is_some() {
+                        Some(CHECK_IN_ROOM.to_owned())
                     } else {
                         None
                     }
@@ -2169,7 +2207,7 @@ impl Cursor {
             let parent = earlier_parent(&placed);
             let NewRoom { said, room } = room_of_new(
                 |p| self.place_at(p),
-                |p| self.room_at(p).cloned(),
+                |p| self.room_that_counts(p).cloned(),
                 &self.rooms,
                 &self.tasks,
                 &self.specs,
@@ -2210,6 +2248,9 @@ impl Cursor {
                 self.room_unknown.insert(m.seq, ());
             }
             self.room_of.insert(m.seq, room.clone());
+            if m.sealed.is_some() && is_question(m) {
+                self.askers.insert(m.seq, m.from.clone());
+            }
             let superseded = open_check(
                 &mut self.checks,
                 CheckMessage {
@@ -2254,12 +2295,12 @@ impl Cursor {
                     );
                 }
             }
-            let re_kept: Vec<i64> =
-                m.re.iter()
-                    .flatten()
-                    .copied()
-                    .filter(|r| !self.typed_only(m, *r))
-                    .collect();
+            let answers = self.answers_of(m);
+            let re_kept: Vec<i64> = answers
+                .iter()
+                .copied()
+                .filter(|r| !self.typed_only(m, *r))
+                .collect();
             let owner = self
                 .members
                 .values()
@@ -2276,6 +2317,7 @@ impl Cursor {
             if m.choices.as_ref().is_some_and(|c| !c.is_empty())
                 && check.is_none()
                 && m.permission().is_none()
+                && m.sealed.is_none()
             {
                 self.questions.insert(
                     m.seq,
@@ -2288,7 +2330,7 @@ impl Cursor {
                     },
                 );
             }
-            for r in m.re.iter().flatten().copied() {
+            for r in answers {
                 let answered_check = self
                     .checks
                     .get(&r)
@@ -2366,7 +2408,9 @@ impl Cursor {
                     }
                 }
             }
+            let is_closed = self.closed_room_of(m).is_some();
             match &place {
+                Place::Task { .. } if is_closed => {}
                 Place::Task { task } => {
                     if let Some(t) = self.tasks.get_mut(task) {
                         let posters = t.posters.get_or_insert_with(Vec::new);
@@ -2385,7 +2429,9 @@ impl Cursor {
                 }
                 _ => {}
             }
-            if let Place::Task { task } = place {
+            if let Place::Task { task } = place
+                && !is_closed
+            {
                 touch(self.tasks.get_mut(&task), &m.from, at);
                 let counts = self.tasks.get(&task).is_some_and(|t| {
                     message_counts(self.numbered, t, m.on, &m.from, member_person)
@@ -2393,7 +2439,7 @@ impl Cursor {
                 self.tick_task(task, m.seq, at, counts.then_some(m.from.as_str()), true);
             }
             if let Some(holds) = m.holds.as_ref().filter(|h| !h.is_empty()) {
-                if is_ask(m) && m.permission().is_none() {
+                if is_ask(m) && m.permission().is_none() && m.sealed.is_none() {
                     self.holding.push(m.clone());
                     self.holds_of.insert(m.seq, holds.clone());
                     for id in holds {
@@ -2451,7 +2497,7 @@ impl Cursor {
                 member.messages += 1;
             }
         }
-        for r in m.re.iter().flatten().copied() {
+        for r in self.answers_of(m) {
             if r >= m.seq {
                 continue;
             }
@@ -2542,7 +2588,6 @@ impl Cursor {
                 Some(p) => self.ask_lookup().top_of(p),
             };
             self.thread_of.insert(m.seq, root);
-            note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
             if member_person {
                 self.ask_heads.insert(
                     m.seq,
@@ -2556,11 +2601,14 @@ impl Cursor {
                     ),
                 );
             }
-            let people = self.thread_people.entry(root).or_default();
-            people.insert(m.from.clone());
-            for t in m.to.iter().flatten() {
-                if !t.starts_with("role:") {
-                    people.insert(t.clone());
+            if !self.reaches_out(m, root) {
+                note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
+                let people = self.thread_people.entry(root).or_default();
+                people.insert(m.from.clone());
+                for t in m.to.iter().flatten() {
+                    if !t.starts_with("role:") {
+                        people.insert(t.clone());
+                    }
                 }
             }
         }

@@ -16,7 +16,7 @@ import { announce } from "~/kit/toasts"
 import { forgetAsides } from "~/live/asides-from"
 import { limitWords, notTheirs, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, holdExit, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
-import { keyOf, OLDER_NOTES, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
+import { keyOf, OLDER_NOTES, ownerOf, placeOf, rowIn, waitsForUpdate, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
 import { sameWhere } from "~/nav"
 
@@ -70,17 +70,31 @@ async function takeNotes(): Promise<void> {
   }
 }
 
+async function wordsForUpdated(values: readonly unknown[]): Promise<(row: Pending) => Pending> {
+  const same = (row: Pending): Pending => row
+  if (!values.some(waitsForUpdate)) return same
+  try {
+    const { whyWaits } = await import("~/live/dm-room")
+    return (row) => (row.where.kind === "dm" ? { ...row, failed: whyWaits("soon", row.where.with) } : row)
+  } catch {
+    // The part with the sentence didn't load: the line keeps its older one until it is tried again.
+    return same
+  }
+}
+
 async function load(): Promise<void> {
   const { shelf, notes, marks } = kept
   await exitsFinished
   await takeNotes()
   const rows = shelf ? await shelf.all().catch(() => null) : []
+  const updated = await wordsForUpdated([...notes].map(([, value]) => value).concat((rows ?? []).map(([, value]) => value)))
   if (shelf !== kept.shelf || notes !== kept.notes) return
   const all = new Map([...notes].map(([key, value]) => [key, { value, isStored: false }]))
   for (const [key, value] of rows ?? []) all.set(key, { value, isStored: true })
   const found = [...all].flatMap(([key, { value, isStored }]) => {
     const place = placeOf(key)
-    const row = rowIn(value)
+    const read = rowIn(value)
+    const row = read && waitsForUpdate(value) ? updated(read) : read
     if (!place || !row || isOver(place.owner, row.at)) return []
     if (row.over !== undefined) marks.goesOver(row.id, row.over)
     const standing = marks.of(place.owner, row)

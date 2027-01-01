@@ -1,4 +1,4 @@
-import type { KeysPort, KiwiBridge, StoreSnapshot, UiUpdateView, UpdateView } from "./bridge.ts";
+import type { KeysPort, KiwiBridge, StoreSnapshot, UpdateView } from "./bridge.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { TextStep } from "./text-size.ts";
 
@@ -16,7 +16,6 @@ export interface Pushes {
   deepLink: string;
   textStep: TextStep;
   command: UiCommand;
-  uiUpdate: UiUpdateView | null;
   maximized: boolean;
 }
 
@@ -120,16 +119,12 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     setBadge: (count) => t.call("setBadge", count),
     haptic: (kind) => t.call("haptic", kind),
     setAppearance: (appearance) => t.call("setAppearance", appearance),
-    uiReady: () => t.call("uiReady"),
     uiError: (message) => t.call("uiError", message),
     pageError: (message) => t.call("pageError", message),
-    getUiUpdate: () => t.call("getUiUpdate"),
-    onUiUpdate: (cb) => t.listen("uiUpdate", cb),
-    applyUi: () => t.call("applyUi"),
     onDeepLink: (cb) => t.listen("deepLink", cb),
     onTextStep: (cb) => t.listen("textStep", cb),
     onCommand: (cb) => t.listen("command", cb),
-    capabilities: () => t.call("capabilities"),
+    computerUser: () => t.call("computerUser"),
     setPersonalities: (list) => t.call("setPersonalities", list),
     contextLine: () => t.call("contextLine"),
     setContextLine: (to) => t.call("setContextLine", to),

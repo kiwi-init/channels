@@ -15,7 +15,6 @@ import { Failed, failedToast, failure, type Failure } from "~/kit/failed"
 import { Track } from "~/kit/glide"
 import { GlyphIcon, Icon } from "~/kit/icons"
 import { useStillHere } from "~/kit/still-here"
-import { useAppCan } from "~/live/app-can"
 import { roomProblemWords } from "~/live/room-problem"
 import { roomSelection } from "~/modals/room-selection"
 import type { Channel, Person, Room } from "~/model"
@@ -101,8 +100,6 @@ function RoomCard({
 }) {
   const { app } = useApp()
   const open = useOpenToType()
-  const canChange = useAppCan("changeRoom")
-  const canLeave = useAppCan("leaveRoom")
   const roots = roomSelection(channel, room.members ?? [])
   const saving = memberSaves.useIn(channel.code).has(room.id)
   const who = room.members
@@ -144,7 +141,7 @@ function RoomCard({
                 {t("modals.channel.settings.rename")}
               </button>
             )}
-            {sets && canChange && room.members && (
+            {sets && room.members && (
               <button type="button" className="v2-rail-act" aria-label={`${t("modals.channel.settings.room.change.members")} #${room.name}`} disabled={saving} onClick={onPick}>
                 {t("modals.channel.settings.room.change.members")}
               </button>
@@ -152,7 +149,7 @@ function RoomCard({
             <button type="button" className="v2-rail-act" onClick={() => app.actions.setMute(channel.code, room.id, !room.muted)}>
               {t(room.muted ? "modals.channel.settings.room.unmute" : "modals.channel.settings.room.mute", { room: room.name })}
             </button>
-            {canLeave && room.members && (
+            {room.members && (
               <button type="button" className="v2-rail-act" aria-label={t("modals.channel.settings.room.leave.named", { room: room.name })} disabled={saving} onClick={onLeave}>
                 {t("modals.channel.settings.room.leave")}
               </button>
@@ -296,7 +293,6 @@ function NewRoomForm({ channel, onClose }: { channel: Channel; onClose: () => vo
   const open = useOpenToType()
   const here = useStillHere()
   const { code } = channel
-  const canPick = useAppCan("makeRoom")
   const draft = newRooms.useIn(code).get(NEW_ROOM) ?? BLANK_ROOM
   const [failed, setFailed] = useState<Failure | null>(null)
   const { typed, only } = draft
@@ -305,7 +301,7 @@ function NewRoomForm({ channel, onClose }: { channel: Channel; onClose: () => vo
   const picked = people.flatMap((p) => (draft.picked.includes(p.name) ? [p.name] : []))
   const name = newRoomName(typed)
   const problem = name && !busy ? roomProblem(channel.rooms, name) : null
-  const ready = !!name && !problem && !busy && (!only || (canPick && picked.length > 0))
+  const ready = !!name && !problem && !busy && (!only || picked.length > 0)
   const set = (patch: Partial<NewRoom>) => !busy && newRooms.keep(code, NEW_ROOM, { ...draft, ...patch })
   const submit = async () => {
     if (!ready) return
@@ -354,7 +350,7 @@ function NewRoomForm({ channel, onClose }: { channel: Channel; onClose: () => vo
         <button type="button" aria-pressed={!only} onClick={() => set({ only: false })}>
           {t("shell.new.room.everyone")}
         </button>
-        <button type="button" aria-pressed={only} disabled={!canPick} title={canPick ? undefined : t("shell.new.room.update.to.pick")} onClick={() => set({ only: true })}>
+        <button type="button" aria-pressed={only} onClick={() => set({ only: true })}>
           {t("shell.new.room.members.only")}
         </button>
       </Track>

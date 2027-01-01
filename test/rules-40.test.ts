@@ -38,7 +38,32 @@ interface Filtered {
   board: FoldBase;
 }
 
-const { now, roster, cases, filtered, lists } = saved as unknown as { now: number; roster: Roster; cases: Case[]; filtered: Filtered; lists: [name: string, runs: unknown[], kept: boolean][] };
+interface Board {
+  open: { inside: number[]; outside: number[] };
+  answered: { inside: number[][]; outside: number[][] };
+  checks: number[];
+  posters: string[];
+}
+
+interface Answers {
+  firstSaved: number;
+  inside: Message[];
+  outside: Message[];
+  then: Board;
+  now: Board;
+}
+
+const { now, roster, cases, filtered, answers, sealed, noisy, copies, lists } = saved as unknown as {
+  now: number;
+  roster: Roster;
+  cases: Case[];
+  filtered: Filtered;
+  answers: Answers;
+  sealed: { inside: Message[]; outside: Message[]; refused: [number, string][] };
+  noisy: { inside: Message[]; outside: Message[]; general: number[] };
+  copies: { messages: Message[]; refused: [number, string][] };
+  lists: [name: string, runs: unknown[], kept: boolean][];
+};
 
 function on(messages: readonly Message[], from: FoldBase | null, through = Infinity): { state: ChannelState; base: FoldBase } {
   const kept: { base?: FoldBase } = {};
@@ -262,6 +287,151 @@ describe("the state outsiders get", () => {
     const seqs = (b: FoldBase) => [b.asks.map((m) => m.seq), b.askHeads!.map((h) => h.id), unpackAsks(b.olderAsks).map((h) => h.id), b.specs!.map((s) => s.ask)];
     expect(seqs(given)).toEqual(seqs(whole.base));
   });
+});
+
+describe("a reply from inside a members-only room answers only what stands in that room", () => {
+  const { inside, outside, firstSaved } = answers;
+  const view = (s: ChannelState) => ({
+    open: s.openAsks.map((m) => m.seq),
+    answered: [...s.leadOwned].flatMap(([seq, o]) => (o.answer ? [[seq, o.answer.seq]] : [])),
+    checks: [...s.checks.values()].flatMap((c) => (c.answers ?? []).map((a) => a.seq)),
+    posters: s.tasks.get(5)!.posters ?? [],
+  });
+  const of = (b: Board, who: "inside" | "outside") => ({ ...b, open: b.open[who], answered: b.answered[who] });
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const seal = (base: FoldBase): FoldBase => ({ ...base, secret: ["hutroom1", "chatroom"].map((id) => [id, { n: 1, seals: [] }]) });
+
+  test.each(["inside", "outside"] as const)("with the whole history, %s", (who) => {
+    const messages = answers[who];
+    expect(view(on(messages, null, firstSaved).state)).toEqual(of(answers.then, who));
+    expect(view(on(messages, null).state)).toEqual(of(answers.now, who));
+  });
+
+  test.each(["inside", "outside"] as const)("from a saved state, and from a state saved from it, %s", (who) => {
+    const messages = answers[who];
+    const whole = on(messages, null);
+    const now = view(whole.state);
+    for (const { seq } of messages) {
+      const { base } = on(messages, null, seq);
+      for (const { seq: next } of messages.filter((m) => m.seq >= seq)) {
+        const { state } = on(messages, on(messages, base, next).base);
+        const { answered, ...rest } = view(state);
+        expect([seq, next, { ...rest, answered: now.answered }]).toEqual([seq, next, now]);
+        expect(now.answered).toEqual(expect.arrayContaining(answered));
+        expect(answered).toContainEqual([3, 12_003]);
+        expect([...state.tasks]).toEqual([...whole.state.tasks]);
+      }
+    }
+  });
+
+  test.each([5, 7, 11, 15, 18, 20, 22, 6000, 11_500, 12_002, 12_004, 12_006])("who is outside gets the same board from a member's state saved at #%i", (cut) => {
+    const from = seal(on(inside, null, cut).base);
+    const upTo = Math.max(cut, 12_003);
+    const given = publicBase({ messages: outside.filter((m) => m.seq > cut && m.seq <= upTo), roster, now, from })!;
+    const whole = publicBoard(on(outside, null, upTo).base);
+    for (const field of ["asks", "answered", "leadAsks", "leadOwned", "checks"] as const) {
+      const seqs = (b: FoldBase) => plain(field === "asks" ? b.asks.map((m) => m.seq) : (b[field] ?? null));
+      expect([field, seqs(publicBoard(given))]).toEqual([field, seqs(whole)]);
+    }
+  });
+
+  test("its task knows nothing of it", () => {
+    const { touched, posters } = on(inside, null).state.tasks.get(5)!;
+    expect(Object.keys(touched ?? {})).toEqual(Object.keys(on(outside, null).state.tasks.get(5)!.touched ?? {}));
+    expect(posters).toEqual(["rui"]);
+  });
+});
+
+describe("what is written in a sealed room changes nothing outside it", () => {
+  const letters = new Set(sealed.inside.filter((m) => m.sealed).map((m) => m.seq));
+  const told = (base: FoldBase) => {
+    const b = publicBoard(base);
+    const { tasks, checks, specs, asks, answered, askHeads, olderAsks, threadOf, threadPeople, reactions, reactSeqs, deleted, chatBy, authors, askedBy } = b;
+    const counts = b.placesBefore!.filter(([place]) => place.kind !== "main");
+    const placeOf = b.placeOf.filter(([seq]) => !letters.has(seq));
+    return JSON.parse(JSON.stringify({ tasks, checks, specs, asks, answered, askHeads, olderAsks, threadOf, threadPeople, reactions, reactSeqs, deleted, chatBy, authors, askedBy, counts, placeOf }));
+  };
+
+  test("a reaction, an edit, a deletion or a check from inside that reaches out is refused", () => {
+    const { state } = on(sealed.inside, null);
+    expect([...state.rejected]).toEqual(sealed.refused);
+    expect(state.reactions.get(4)).toBeUndefined();
+    expect(state.edits.get(22)?.seq).toBe(12_001);
+    expect(state.edits.get(4)?.seq).toBe(12_003);
+    expect([...state.deleted.keys()]).toEqual([5]);
+    expect(state.checks.get(3)).toMatchObject({ answer: { seq: 12_004, pass: true } });
+  });
+
+  test("members still see that a question inside holds the task", () => {
+    const { state } = on(sealed.inside, null, 15);
+    expect(state.openAsks.map((m) => [m.seq, m.holds])).toEqual([
+      [3, [2]],
+      [14, [2]],
+    ]);
+  });
+
+  test("who is outside gets the same board, from the whole history and from a saved state", () => {
+    for (const { seq } of sealed.inside) {
+      const [inside, outside] = [on(sealed.inside, null, seq).base, on(sealed.outside, null, seq).base];
+      expect([seq, told(inside)]).toEqual([seq, told(outside)]);
+      for (const { seq: next } of sealed.inside.filter((m) => m.seq >= seq))
+        expect([seq, next, told(on(sealed.inside, inside, next).base)]).toEqual([seq, next, told(on(sealed.outside, outside, next).base)]);
+    }
+  });
+});
+
+describe("what is refused in the open stays known outside, next to what is refused in a sealed room", () => {
+  const letters = new Set(noisy.inside.filter((m) => m.sealed).map((m) => m.seq));
+  const open = <T>(pairs: Iterable<[number, T]>) => [...pairs].filter(([seq]) => !letters.has(seq));
+  const entries = (b: FoldBase) => {
+    const { trust, rejected, threadPeople, threadOf, chatBy, roomOf, placeOf, authors, askedBy } = b;
+    return {
+      trust: open(trust),
+      rejected: open(rejected),
+      threadPeople,
+      threadOf: open(threadOf),
+      chatBy: open(chatBy),
+      roomOf: open(roomOf),
+      placeOf: open(placeOf),
+      authors: open(unpackAuthors(authors) ?? []),
+      askedBy: open(unpackAuthors(askedBy) ?? []),
+    };
+  };
+  const check = (inside: FoldBase, outside: FoldBase, at: number[]) => {
+    expect([at, entries(publicBoard(outside))]).toEqual([at, entries(outside)]);
+    expect([at, entries(publicBoard(inside))]).toEqual([at, entries(outside)]);
+  };
+
+  test("from the whole history and from a saved state", () => {
+    for (const { seq } of noisy.inside) {
+      const [inside, outside] = [on(noisy.inside, null, seq).base, on(noisy.outside, null, seq).base];
+      check(inside, outside, [seq]);
+      for (const { seq: next } of noisy.inside.filter((m) => m.seq >= seq)) check(on(noisy.inside, inside, next).base, on(noisy.outside, outside, next).base, [seq, next]);
+    }
+  });
+
+  test("an answer to a refused letter stands in general", () => {
+    for (const list of [noisy.inside, noisy.outside]) {
+      const { state } = on(list, null);
+      expect(noisy.general.map((seq) => [seq, state.trust.get(seq), state.roomOf.get(seq)])).toEqual(noisy.general.map((seq) => [seq, "verified", "general"]));
+    }
+  });
+});
+
+test("members refuse what was sent in a sealed room when it is sent again in the open", () => {
+  const letters = [4, 5, 6, 10];
+  const check = ({ state, base }: ReturnType<typeof on>, at: number[]) => {
+    const head = at.at(-1)!;
+    expect([at, [...state.rejected]]).toEqual([at, copies.refused.filter(([seq]) => seq <= head && (at.length === 1 || seq > at[0]! - 5_000))]);
+    expect([at, [...state.deleted.keys()]]).toEqual([at, []]);
+    const named = publicBoard(base).rejected.filter(([seq, why]) => letters.includes(seq) || letters.some((n) => why.includes(`#${n},`)));
+    expect([at, named]).toEqual([at, []]);
+  };
+  for (const { seq } of copies.messages) {
+    const first = on(copies.messages, null, seq);
+    check(first, [seq]);
+    for (const { seq: next } of copies.messages.filter((m) => m.seq >= seq)) check(on(copies.messages, first.base, next), [seq, next]);
+  }
 });
 
 describe("a request in a members-only room", () => {

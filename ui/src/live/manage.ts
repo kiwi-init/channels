@@ -13,14 +13,13 @@ import { announce } from "~/kit/toasts"
 import { readSent } from "~/live/read-up-to"
 import { retireRole } from "~/live/role-seats"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
-import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
+import { attempt, event, memberOf, need, owner, personalities, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { removeComputer } from "@kiwi/app/computers.ts"
 import { loadMember } from "@kiwi/channel/store.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
 import { openedChannel, openedRun, type Run } from "~/live/store"
-import { appCan } from "~/live/app-can"
 import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
@@ -293,13 +292,8 @@ const picks = (run: Run, names: readonly string[]) =>
 
 const open = (rooms: Iterable<{ id: string; name: string; members?: unknown }>) => [...rooms].filter((r) => !r.members)
 
-const updateFirst = (err: unknown): never => {
-  if (/no such call|not a call|unknown call|makeRoom|changeRoom|leaveRoom/i.test(say(err))) throw new Plain(t("live.manage.update.for.rooms"))
-  throw err
-}
-
 export async function leaveRoom(code: string, id: string): Promise<void> {
-  await need(code).ch.leaveRoom(id).catch(updateFirst)
+  await need(code).ch.leaveRoom(id)
 }
 
 export async function addRoom(code: string, typed: string, members?: string[]): Promise<string> {
@@ -308,12 +302,10 @@ export async function addRoom(code: string, typed: string, members?: string[]): 
   if (problem) throw new Plain(roomProblemWords(problem))
   const name = cleanRoomName(typed)
   if (members?.length) {
-    const id = await run.ch
-      .makeRoom(
-        name,
-        plainly(() => picks(run, members))
-      )
-      .catch(updateFirst)
+    const id = await run.ch.makeRoom(
+      name,
+      plainly(() => picks(run, members))
+    )
     await roomFolded(() => openedRun(code), { id, name })
     return id
   }
@@ -332,7 +324,7 @@ export async function renameRoom(code: string, id: string, typed: string): Promi
   if (problem) throw new Error(roomProblemWords(problem))
   const room = { id, name: cleanRoomName(typed) }
   if (run.state.rooms.get(id)?.members) {
-    await run.ch.changeRoom(id, { name: room.name }).catch(updateFirst)
+    await run.ch.changeRoom(id, { name: room.name })
     return roomFolded(() => openedRun(code), room)
   }
   const since = await event(run, `renamed a room to #${room.name}`, { op: "room.rename", ...room })
@@ -343,7 +335,7 @@ export async function renameRoom(code: string, id: string, typed: string): Promi
 export async function setRoomMembers(code: string, id: string, members: string[]): Promise<void> {
   const run = setup(code)
   if (!run.state.rooms.get(id)?.members) throw new Error(t("live.manage.not.members.room"))
-  const sent: unknown = await run.ch.changeRoom(id, { members: picks(run, members) }).catch(updateFirst)
+  const sent: unknown = await run.ch.changeRoom(id, { members: picks(run, members) })
   await readSent(
     sent,
     () => run.ch.head(),
@@ -414,7 +406,7 @@ export const joinCommand: Actions["joinCommand"] = async (code, as) => {
   if (as.persona && !picked) throw new Error(t("live.manage.personality.missing"))
   const nick = as.nick ? { nick: as.nick } : {}
   const run = openedRun(code)
-  if (run?.isOwner && (await appCan("mintInvite"))) {
+  if (run?.isOwner) {
     const invite = await run.ch.mintInvite({ ...nick, ...(picked ? { persona: picked } : {}) })
     return inviteLine(relayUrl(), code, { ...nick, invite })
   }
