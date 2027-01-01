@@ -1193,6 +1193,7 @@ mod tests {
     }
 
     fn wrong_in(help: &str) -> Vec<String> {
+        let help = help.replace('\r', "");
         let help = help.replace("kiwi lock NAME", "kiwi lock take NAME");
         let mut wrong = Vec::new();
         for block in help.split("\n  kiwi ").skip(1) {
@@ -1262,14 +1263,17 @@ mod tests {
 
     #[test]
     fn help_names_only_commands_and_options_that_exist() {
-        let wrong = wrong_in(HELP_ALL);
-        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-        let left_out = not_named_in(HELP_ALL);
-        assert!(
-            left_out.is_empty(),
-            "help names none of these:\n{}",
-            left_out.join("\n")
-        );
+        let as_on_windows = HELP_ALL.replace('\r', "").replace('\n', "\r\n");
+        for help in [HELP_ALL, &as_on_windows] {
+            let wrong = wrong_in(help);
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+            let left_out = not_named_in(help);
+            assert!(
+                left_out.is_empty(),
+                "help names none of these:\n{}",
+                left_out.join("\n")
+            );
+        }
     }
 
     #[test]
