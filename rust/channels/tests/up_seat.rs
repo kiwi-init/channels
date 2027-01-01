@@ -504,13 +504,7 @@ fn an_agent_whose_first_answer_is_an_error_is_stopped_and_says_why() {
     let (pid, _) = work.started().pop().unwrap();
     assert!(!alive(pid));
     work.free_again();
-    let rows = work
-        .home
-        .command(&format!("channel up --reports {id} --json"))
-        .output()
-        .unwrap();
-    let rows: Value = serde_json::from_slice(&rows.stdout).unwrap();
-    assert_eq!(rows["reports"][0]["result"], "failed", "{rows}");
+    assert_eq!(work.report(id)["result"], "failed");
 }
 
 fn slow_to_open(work: &Work) -> Child {
@@ -680,13 +674,11 @@ impl Work {
     }
 
     fn report(&self, id: &str) -> Value {
-        let rows = self
-            .home
-            .command(&format!("channel up --reports {id} --json"))
-            .output()
-            .unwrap();
-        let rows: Value = serde_json::from_slice(&rows.stdout).unwrap();
-        rows["reports"][0].clone()
+        let file = self.home.kiwi().join(format!("up/report-{id}.json"));
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
     }
 }
 

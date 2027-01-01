@@ -54,7 +54,7 @@ pub enum SkipReason {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlanKind {
     Start(StartKind),
-    Launch { why: String, launch: LaunchView },
+    Launch { why: String },
     Running { why: String },
     Unsupported { why: String },
     Tool { harness: String, why: String },
@@ -113,16 +113,16 @@ pub enum Choice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Membership {
-    Member { nickname: Option<String> },
+    Member,
     Left,
     Closed,
     Unverified(String),
 }
 
-/// A channel's roster as read: members (active, display name), closed, or why it couldn't be read.
+/// A channel's roster as read: members (active or not), closed, or why it couldn't be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Roll {
-    Members(HashMap<String, (bool, Option<String>)>),
+    Members(HashMap<String, bool>),
     Closed,
     Why(String),
 }
@@ -134,18 +134,9 @@ pub fn membership_in(alias: &str, roll: Option<&Roll>, as_: &str) -> Membership 
         Some(Roll::Why(w)) => Membership::Unverified(w.clone()),
         Some(Roll::Closed) => Membership::Closed,
         Some(Roll::Members(m)) => match m.get(as_) {
-            Some((true, display)) => Membership::Member {
-                nickname: display.clone().filter(|d| !d.is_empty()),
-            },
+            Some(true) => Membership::Member,
             _ => Membership::Left,
         },
-    }
-}
-
-pub fn nickname_of(m: &Membership) -> Option<&str> {
-    match m {
-        Membership::Member { nickname } => nickname.as_deref(),
-        _ => None,
     }
 }
 
@@ -271,23 +262,22 @@ fn start_of(at: &SeatAt, b: &Record, io: &PlanIo) -> SeatPlan {
         return SeatPlan::new(at, PlanKind::Tool { harness: harness.into(), why: "MiniMax Code restore needs a saved session in this folder and a Linux tmux pane".into() });
     }
     if harness == "claude" {
-        let launch = (io.view)(b, &at.dir);
-        return match launch {
-            LaunchView::NeedsLauncher { ref vars } => {
+        return match (io.view)(b, &at.dir) {
+            LaunchView::NeedsLauncher { vars } => {
                 let why = format!(
                     "its launcher set {}, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)",
                     vars.join(", ")
                 );
-                SeatPlan::new(at, PlanKind::Launch { why, launch })
+                SeatPlan::new(at, PlanKind::Launch { why })
             }
-            LaunchView::NotReplayable { ref flags } => {
+            LaunchView::NotReplayable { flags } => {
                 let why = format!(
                     "it was started with {}, which kiwi up doesn't replay: start it yourself in its folder",
                     flags.join(", ")
                 );
-                SeatPlan::new(at, PlanKind::Launch { why, launch })
+                SeatPlan::new(at, PlanKind::Launch { why })
             }
-            LaunchView::Unrecorded { .. } | LaunchView::Ready { .. } => {
+            launch @ (LaunchView::Unrecorded { .. } | LaunchView::Ready { .. }) => {
                 SeatPlan::new(at, PlanKind::Start(StartKind::RestoreClaude { launch }))
             }
         };
@@ -449,7 +439,7 @@ pub fn dry_run_line(p: &SeatPlan) -> String {
             "skip     {at}: {why}; to bring it back: {}",
             start_line(&p.at, start)
         ),
-        PlanKind::Launch { why, .. }
+        PlanKind::Launch { why }
         | PlanKind::Unsupported { why }
         | PlanKind::Tool { why, .. }
         | PlanKind::Unknown { why }
@@ -457,37 +447,10 @@ pub fn dry_run_line(p: &SeatPlan) -> String {
     }
 }
 
-fn launch_fields(m: &mut Map<String, Value>, v: &LaunchView) {
-    match v {
-        LaunchView::Unrecorded { .. } => {
-            m.insert("launch".into(), json!("unrecorded"));
-        }
-        LaunchView::Ready { vars, checked, .. } => {
-            m.insert(
-                "launch".into(),
-                json!(if *checked { "replayable" } else { "unchecked" }),
-            );
-            if !vars.is_empty() {
-                m.insert("vars".into(), json!(vars));
-            }
-        }
-        LaunchView::NeedsLauncher { vars } => {
-            m.insert("launch".into(), json!("needs-launcher"));
-            m.insert("vars".into(), json!(vars));
-        }
-        LaunchView::NotReplayable { .. } => {
-            m.insert("launch".into(), json!("not-replayable"));
-        }
-    }
-}
-
 /// `planJson`: the row `up --dry-run --json` writes for a seat.
-pub fn plan_json(p: &SeatPlan, before: bool, nickname: Option<&str>) -> Value {
+pub fn plan_json(p: &SeatPlan, before: bool) -> Value {
     let mut m = row(&p.at.alias, &p.at.as_, &p.at.dir);
     m.insert("before".into(), json!(before));
-    if let Some(nick) = nickname.filter(|n| !n.is_empty()) {
-        m.insert("nickname".into(), json!(nick));
-    }
     let mut put = |result: &str, why: String, skip: Option<&str>| {
         m.insert("result".into(), json!(result));
         m.insert("why".into(), json!(why));
@@ -496,18 +459,8 @@ pub fn plan_json(p: &SeatPlan, before: bool, nickname: Option<&str>) -> Value {
         }
     };
     match &p.kind {
-        PlanKind::Start(k) => {
-            put("planned", start_line(&p.at, k), None);
-            if let StartKind::RestoreClaude { launch } = k {
-                launch_fields(&mut m, launch);
-            } else if let StartKind::RestoreMcode { .. } = k {
-                m.insert("launch".into(), json!("unrecorded"));
-            }
-        }
-        PlanKind::Launch { why, launch } => {
-            put("skipped", why.clone(), Some("launch"));
-            launch_fields(&mut m, launch);
-        }
+        PlanKind::Start(k) => put("planned", start_line(&p.at, k), None),
+        PlanKind::Launch { why } => put("skipped", why.clone(), Some("launch")),
         PlanKind::Running { why } => put("running", why.clone(), None),
         PlanKind::Unsupported { why } => put("skipped", why.clone(), Some("unsupported")),
         PlanKind::Tool { why, .. } => put("skipped", why.clone(), Some("tool")),
@@ -546,7 +499,7 @@ pub fn with_members(
                 return p.clone();
             }
             let (why, reason) = match member(&p.at.alias, &p.at.as_) {
-                Membership::Member { .. } => return p.clone(),
+                Membership::Member => return p.clone(),
                 Membership::Left => (
                     "it left the channel or was removed".to_string(),
                     SkipReason::Left,
@@ -622,10 +575,10 @@ mod tests {
                 &format!("skip     held in a (/w/two): {OLDER_LOOP}"),
             ]
         );
-        let row = plan_json(&plans[0], true, Some("Claudy"));
+        let row = plan_json(&plans[0], true);
         assert_eq!(
             serde_json::to_string(&row).unwrap(),
-            r#"{"channel":"a","handle":"claudy","folder":"/w/one","before":true,"nickname":"Claudy","result":"planned","why":"channels channel up --seat claudy -c a","launch":"unrecorded"}"#
+            r#"{"channel":"a","handle":"claudy","folder":"/w/one","before":true,"result":"planned","why":"channels channel up --seat claudy -c a"}"#
         );
     }
 
@@ -706,7 +659,7 @@ mod tests {
         assert!(
             matches!(&plans[1].kind, PlanKind::Idle { why, .. } if why == "idle since 1970-01-01")
         );
-        let j = plan_json(&plans[1], false, None);
+        let j = plan_json(&plans[1], false);
         assert_eq!(j["skip"], "idle");
         assert_eq!(
             j["why"],
@@ -714,19 +667,14 @@ mod tests {
         );
     }
 
-    // "kiwi up's plan carries each member's nickname ...; a seat in a channel the owner closed goes like a member who left"
+    // "a seat in a channel the owner closed goes like a member who left"
     #[test]
     fn members() {
         let mut m = HashMap::new();
-        m.insert("x".to_string(), (true, Some("Ex".to_string())));
-        m.insert("y".to_string(), (false, None));
+        m.insert("x".to_string(), true);
+        m.insert("y".to_string(), false);
         let roll = Roll::Members(m);
-        assert_eq!(
-            membership_in("a", Some(&roll), "x"),
-            Membership::Member {
-                nickname: Some("Ex".into())
-            }
-        );
+        assert_eq!(membership_in("a", Some(&roll), "x"), Membership::Member);
         assert_eq!(membership_in("a", Some(&roll), "y"), Membership::Left);
         assert_eq!(membership_in("a", Some(&roll), "q"), Membership::Left);
         assert_eq!(
@@ -757,6 +705,6 @@ mod tests {
                 reason: SkipReason::Left
             }
         );
-        assert_eq!(plan_json(&out[0], false, None)["skip"], "left");
+        assert_eq!(plan_json(&out[0], false)["skip"], "left");
     }
 }
