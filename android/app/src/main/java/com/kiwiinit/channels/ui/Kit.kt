@@ -238,7 +238,7 @@ fun RowAvatar(row: Row, size: Dp = 52.dp) {
     Box(Modifier.size(size)) {
         when (row.kind) {
             RowKind.Group, RowKind.Room -> Disc(Icons.Filled.Tag, size)
-            RowKind.Lead -> Face(row.lead ?: row.title, row.lead?.let { row.room.member(it) }, size)
+            RowKind.Lead, RowKind.Person -> Face(row.face ?: row.title, row.face?.let { row.room.member(it) }, size)
         }
         if (row.qualifier != null && size >= 44.dp) {
             ChannelAvatar(

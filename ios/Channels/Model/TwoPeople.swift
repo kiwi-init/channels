@@ -44,7 +44,19 @@
             model.rooms[room.code] = room
             model.feeds["\(room.code)|\(place)"] = Feed(messages: messages, whole: true)
             if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
+            if UserDefaults.standard.bool(forKey: "firstLine") { write(model, engine) }
             if away != nil { leave(model, engine, Spot(code: room.code, place: place)) }
+        }
+
+        private static func write(_ model: AppModel, _ engine: Engine) {
+            model.demoSends = true
+            model.unsent = mine()
+            model.unsent.wipe()
+            _ = model.unsent.claim("jow")
+            engine.standIn = { request in
+                if request["op"] as? String == "send" { MovingReview.note(request) }
+                return Data("905".utf8)
+            }
         }
 
         private static func leave(_ model: AppModel, _ engine: Engine, _ spot: Spot) {

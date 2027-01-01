@@ -108,6 +108,9 @@ class ScreensTest {
     fun twoPeople() = shoot("two-people", { twoPeople(it) }) { ConversationScreen(it, Spot(DEV, TWO_PEOPLE), back = {}) }
 
     @Test
+    fun twoPeopleList() = shoot("two-people-list", { twoPeople(it) }) { Home(it, open = {}, tasks = {}) }
+
+    @Test
     fun settings() = shoot("settings") { Home(it, open = {}, tasks = {}, first = Tab.Settings) }
 
     @Test

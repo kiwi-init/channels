@@ -109,6 +109,11 @@ export function roomsFor(state: Frozen<Seen>, me: string): Frozen<Room[]> {
 
 export const roomKeysFor = (state: Frozen<Seen>, me: string): string[] => roomsFor(state, me).map((r) => roomKey(r.id));
 
+export function personKeysFor(state: Pick<ChannelState, "members">, me: string): string[] {
+  const root = rootOf(me, state.members);
+  return [...state.members.values()].flatMap((m) => (isPerson(m) && rootOf(m.name, state.members) !== root ? [placeKey(dmPlace(root, m.name))] : []));
+}
+
 export function roomOfKey(state: Frozen<Seen>, me: string, key: string): Frozen<Room | null> {
   const id = ROOM_KEY.exec(key)?.[1];
   return id ? (roomsFor(state, me).find((r) => r.id === id) ?? null) : null;

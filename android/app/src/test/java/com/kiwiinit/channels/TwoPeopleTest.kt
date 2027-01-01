@@ -15,8 +15,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.LaterException
+import com.kiwiinit.channels.engine.MemberView
+import com.kiwiinit.channels.engine.PlaceView
+import com.kiwiinit.channels.model.RowKind
 import com.kiwiinit.channels.model.Spot
+import com.kiwiinit.channels.model.section
 import com.kiwiinit.channels.model.spotTitle
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
@@ -68,6 +73,36 @@ class TwoPeopleTest {
         assertEquals("Codex Builder", room.spotTitle("dm:gentle-jaguar~jow"))
         assertEquals("Teamlead Channels", room.spotTitle(LEAD_CHAT))
         assertEquals("channels-dev", room.spotTitle("main"))
+    }
+
+    @Test
+    fun aConversationWithAPersonStandsInTheListAndHoldsItsOwnQuestions() {
+        val model = sample(RuntimeEnvironment.getApplication())
+        twoPeople(model)
+        val row = model.section(model.rooms.getValue(DEV), many = false).single { it.kind == RowKind.Person }
+        assertEquals(Spot(DEV, TWO_PEOPLE), row.spot)
+        assertEquals("Ana", row.title)
+        assertEquals("ana", row.face)
+        assertEquals(listOf(51), row.asks.map { it.seq })
+        val general = model.section(model.rooms.getValue(DEV), many = false).single { it.kind == RowKind.Group }
+        assertEquals(emptyList<Int>(), general.asks.map { it.seq }.filter { it == 51 })
+    }
+
+    @Test
+    fun onlyAConversationWithAnotherPersonIsListed() {
+        val model = sample(RuntimeEnvironment.getApplication())
+        twoPeople(model)
+        val room = model.rooms.getValue(DEV)
+        val mine = room.members.map { if (it.name == "jow") it.copy(person = "p-jow") else it }
+        val now = room.copy(
+            members = mine.filter { it.name != "ana" } + MemberView("jow-2", "Jow's laptop", "human", person = "p-jow"),
+            places = room.places +
+                PlaceView("dm:gentle-jaguar~jow", "dm", "Codex Builder", with = listOf("gentle-jaguar", "jow"), to = Aim("agent-key", person = false)) +
+                PlaceView("dm:jow~jow-2", "dm", "Jow's laptop", with = listOf("jow", "jow-2"), to = Aim("own-key", person = true)) +
+                PlaceView("dm:jow~maya", "dm", "Maya", with = listOf("jow", "maya")),
+        )
+        val people = model.section(now, many = false).filter { it.kind == RowKind.Person }
+        assertEquals("one who left stays, an agent, an own device and somebody not known yet don't", listOf(TWO_PEOPLE), people.map { it.spot.place })
     }
 
     @Test

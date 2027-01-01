@@ -6,7 +6,7 @@ import { Room } from "../ios/engine/room.ts";
 
 const sponsor = { user: "p-jow", name: "Jow", handle: "jow" };
 const member = (name: string, over: Partial<Member> = {}): Member => ({ name, pk: `${name}-pk`, xpk: "x", owner: false, at: 0, active: true, kind: "human", ...over });
-const roster = [member("jow", { owner: true, sponsor }), member("jow-2", { sponsor }), member("lead", { kind: "agent", role: "lead" })];
+const roster = [member("jow", { owner: true, sponsor }), member("jow-2", { sponsor }), member("lead", { kind: "agent", role: "lead" }), member("ana")];
 
 interface Synced {
   local: Record<string, number>;
@@ -36,12 +36,20 @@ async function phone(note: Record<string, number> | null) {
 }
 
 describe("a phone's read marks go through its person's note (T1372)", () => {
-  test("it shares only #general and the lead chat, keyed as the desktop keys them, and takes back only those", async () => {
+  test("it shares #general and the lead chat, keyed as the desktop keys them, and takes back only those", async () => {
     const { room, synced } = await phone({ main: 40, "dm:jow~lead": 12, "task:7": 30, "room:design": 9 });
     const got = await room.marks({ main: 31, "dm:jow~lead": 12, "task:7": 5, junk: -1 }, true);
     room.stop();
     expect(synced).toEqual([{ local: { main: 31, "dm:jow~lead": 12 }, write: true, as: "jow-2-pk" }]);
     expect(got).toEqual({ main: 40, "dm:jow~lead": 12 });
+  });
+
+  test("a conversation with a person is shared too, one of two others or with your own computer is not", async () => {
+    const { room, synced } = await phone({ main: 40, "dm:ana~jow": 12, "dm:ana~lead": 30 });
+    const got = await room.marks({ main: 31, "dm:ana~jow": 8, "dm:ana~lead": 5, "dm:jow~jow-2": 3 }, true);
+    room.stop();
+    expect(synced).toEqual([{ local: { main: 31, "dm:ana~jow": 8 }, write: true, as: "jow-2-pk" }]);
+    expect(got).toEqual({ main: 40, "dm:ana~jow": 12 });
   });
 
   test("a note that carries a desktop's read floor is read without trouble: the phone takes its own places and leaves the rest (T3487)", async () => {

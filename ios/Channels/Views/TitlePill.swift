@@ -59,11 +59,11 @@ struct Overview: View {
     @Environment(\.dismiss) private var dismiss
 
     static func places(_ room: RoomView) -> [String] {
-        ["main"] + (room.sideKey.map { [$0] } ?? []) + room.places.filter { $0.kind == "room" }.map(\.key)
+        ["main"] + (room.sideKey.map { [$0] } ?? []) + room.listed.map(\.key)
     }
 
     static func symbol(_ room: RoomView, _ key: String) -> String {
-        key == "main" ? "number" : key == room.sideKey ? "person.fill" : "bubble.left.and.bubble.right"
+        key == "main" ? "number" : key.hasPrefix("dm:") ? "person.fill" : "bubble.left.and.bubble.right"
     }
 
     private var working: [MemberView] {
