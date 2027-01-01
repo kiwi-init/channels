@@ -313,20 +313,18 @@ fn a_request_whose_words_are_gone_is_saved_with_a_mark_of_its_own() {
 }
 
 #[test]
-fn a_saved_state_with_a_list_past_its_last_message_is_none() {
+fn a_saved_state_with_a_packed_list_is_kept_or_none_as_recorded() {
+    let file: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let lists: Vec<(String, Value, bool)> = serde_json::from_value(file["lists"].clone()).unwrap();
     let saved = saved();
     let (_, base) = saved.on(&saved.cases[3].messages, None, SAVED_AT);
     let wire = to_wire(&base);
     for field in ["authors", "askedBy", "olderAsks", "olderPlaces"] {
-        let read = |runs: Value| {
+        for (name, runs, kept) in &lists {
             let mut wire = wire.clone();
             wire[field] = json!({ "names": ["pk-ana general ana"], "runs": runs });
-            base_from_wire(&wire).is_some()
-        };
-        assert!(read(json!([1, SAVED_AT, 0])), "{field}");
-        assert!(!read(json!([1, SAVED_AT + 1, 0])), "{field}");
-        let far = 1_000_000_000_000_000i64;
-        assert!(!read(json!([1, far, 0, -far, 1, 0])), "{field}");
+            assert_eq!(base_from_wire(&wire).is_some(), *kept, "{field}: {name}");
+        }
     }
 }
 

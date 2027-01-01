@@ -1,9 +1,8 @@
 import { isLanding, outgrown, quietMinutes, type Trust } from "./protocol.ts";
-import { omit } from "./omit.ts";
 import { DUTY_SAID_MAX } from "./state/duty-notes.ts";
+import { headFromWire, headToWire, type WireHead } from "./state/asks.ts";
 import { wellFormedStepSpecs } from "./steps.ts";
 import type { FoldBase, Place } from "./state.ts";
-import type { AskHead } from "./state/types.ts";
 import type { GithubCheck, RunAttempt } from "./state/github.ts";
 
 export const BASE_WIRE_VERSION = 8;
@@ -36,8 +35,6 @@ interface Column<V> {
 }
 
 type WireCheck = Omit<GithubCheck, "attempts"> & { wf?: number; attempts?: RunAttempt[]; once?: { started?: number } };
-
-type WireHead = AskHead & { words: string; at: number; lost?: true };
 
 type BaseGithub = NonNullable<FoldBase["github"]>;
 
@@ -120,10 +117,6 @@ function pairs<V>(c: Column<V>): [number, V][] {
     return [last, c.v[i]!];
   });
 }
-
-const headToWire = (h: AskHead): WireHead => ({ ...h, words: h.words ?? "", at: h.at ?? 0, ...(h.words === undefined || h.at === undefined ? { lost: true } : {}) });
-
-const headFromWire = ({ lost, ...h }: WireHead): AskHead => (lost ? omit(h, "at", ...(h.words === "" ? (["words"] as const) : [])) : h);
 
 export const toWire = ({ oldSent, github, askHeads, ...b }: FoldBase): Wire => ({
   ...b,
@@ -229,8 +222,9 @@ function endsBy(packed: unknown, n: number): boolean {
   if (!Array.isArray(runs)) return true;
   let end = 0;
   return runs.every((x, i) => {
-    if (i % 3 !== 2 && typeof x === "number") end += x - (i % 3);
-    return end <= n;
+    if (i % 3 === 2 || typeof x !== "number") return true;
+    end += Math.max(0, x - (i % 3));
+    return Number.isSafeInteger(x) && end <= n;
   });
 }
 

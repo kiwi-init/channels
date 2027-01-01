@@ -588,10 +588,14 @@ fn ends_by(packed: Option<&Value>, n: i64) -> bool {
     };
     let mut end = 0i64;
     runs.iter().enumerate().all(|(i, x)| {
-        let (part, x) = (i as i64 % 3, safe_integer(Some(x)));
-        if let Some(x) = x.filter(|_| part != 2) {
-            end = end.saturating_add(x - part);
+        let part = i as i64 % 3;
+        if part == 2 || !x.is_number() {
+            return true;
         }
+        let Some(x) = safe_integer(Some(x)) else {
+            return false;
+        };
+        end = end.saturating_add((x - part).max(0));
         end <= n
     })
 }

@@ -35,7 +35,7 @@ interface Filtered {
   board: FoldBase;
 }
 
-const { now, roster, cases, filtered } = saved as unknown as { now: number; roster: Roster; cases: Case[]; filtered: Filtered };
+const { now, roster, cases, filtered, lists } = saved as unknown as { now: number; roster: Roster; cases: Case[]; filtered: Filtered; lists: [name: string, runs: unknown[], kept: boolean][] };
 
 function on(messages: readonly Message[], from: FoldBase | null, through = Infinity): { state: ChannelState; base: FoldBase } {
   const kept: { base?: FoldBase } = {};
@@ -181,13 +181,12 @@ test("a request whose words are gone is saved with a mark of its own, and read w
   expect(baseFromWire(wire)!.askHeads![0]).toEqual({ id: 1, by: "ana", pk: "pk-ana", room: "general" });
 });
 
-test.each(["authors", "askedBy", "olderAsks", "olderPlaces"] as const)("a saved state whose %s goes past its last message is none", (field) => {
+describe.each(["authors", "askedBy", "olderAsks", "olderPlaces"] as const)("a saved state whose %s is", (field) => {
   const wire = JSON.parse(JSON.stringify(toWire(on(cases[3]!.messages, null, 11_500).base)));
-  const names = ["pk-ana general ana"];
-  const packed = (runs: number[]) => baseFromWire({ ...wire, [field]: { names, runs } });
-  expect(packed([1, 11_500, 0])).not.toBeNull();
-  expect(packed([1, 11_501, 0])).toBeNull();
-  expect(packed([1, 1e15, 0, -1e15, 1, 0])).toBeNull();
+
+  test.each(lists)("%s", (_, runs, kept) => {
+    expect(baseFromWire({ ...wire, [field]: { names: ["pk-ana general ana"], runs } }) !== null).toBe(kept);
+  });
 });
 
 test("an old request without its words says where they are", () => {

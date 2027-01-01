@@ -1,4 +1,5 @@
 import type { Frozen } from "./types.ts";
+import { omit } from "../omit.ts";
 import { asksPeople } from "../personality.ts";
 import { GENERAL_ROOM, ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
 import { sentHere } from "../room-rules.ts";
@@ -33,6 +34,12 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string,
 
 export const tooOldToFileUnder = (seq: number): string =>
   `#${seq} is too old to file a task under: no person's message that a channel still knows holds it. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+
+export type WireHead = AskHead & { words: string; at: number; lost?: true };
+
+export const headToWire = (h: AskHead): WireHead => ({ ...h, words: h.words ?? "", at: h.at ?? 0, ...(h.words === undefined || h.at === undefined ? { lost: true } : {}) });
+
+export const headFromWire = ({ lost, ...h }: WireHead): AskHead => (lost ? omit(h, "at", ...(h.words === "" ? (["words"] as const) : [])) : h);
 
 export const packAsks = (heads: readonly AskHead[]): Authors => packAuthors(new Map(heads.map((h) => [h.id, `${h.pk ?? ""} ${h.room ?? ""} ${h.by}`])));
 

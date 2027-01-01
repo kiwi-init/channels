@@ -281,4 +281,32 @@ const ticked = (ask: number, seq: number) => ({ kind: "ticked" as const, ask, bo
 const base: FoldBase = { ...kept.base!, secret: [["hutroom1", { n: 1, seals: [] }]], offDuty: { left: [["lead", 9000]], notes: [ticked(9001, 9017), ticked(9006, 9018)] } };
 const filtered = { messages, base, board: publicBoard(base) };
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered })}\n`);
+const far = 2 ** 53;
+const lists: [name: string, runs: unknown[], kept: boolean][] = [
+  ["empty", [], true],
+  ["a run to the last message", [1, 11_500, 0], true],
+  ["a run past the last message", [1, 11_501, 0], false],
+  ["a gap past the last message", [11_501, 1, 0], false],
+  ["a length of 10^15", [1, 1e15, 0], false],
+  ["a length of 10^15, then a gap back", [1, 1e15, 0, -1e15, 1, 0], false],
+  ["the largest safe gap", [far - 1, 1, 0], false],
+  ["a gap of 2^53", [far, 1, 0], false],
+  ["a length of 2^53", [1, far, 0], false],
+  ["a gap of 2^53 + 2", [far + 2, 1, 0], false],
+  ["a gap of 2^62", [2 ** 62, 1, 0], false],
+  ["a gap of 1e300", [1e300, 1, 0], false],
+  ["a run inside, then a gap of 2^53", [1, 1, 0, far, 1, 0], false],
+  ["a gap of -(2^53)", [-far, 1, 0], false],
+  ["a gap of -(2^53), then a run back to the last message", [-far, far + 11_500, 0], false],
+  ["a gap of 1.5", [1.5, 1, 0], false],
+  ["a length of 1.5", [1, 1.5, 0], false],
+  ["a gap of -5", [-5, 1, 0], true],
+  ["two gaps far below zero", [1 - far, 1, 0, 1 - far, 1, 0, 1, 1, 0], true],
+  ["a gap of 0", [0, 1, 0], true],
+  ["a gap as text", ["5", 1, 0], true],
+  ["no gap", [null, 1, 0], true],
+  ["an index of 2^53", [1, 1, far], true],
+  ["two parts", [1, 1], true],
+];
+
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, lists })}\n`);
