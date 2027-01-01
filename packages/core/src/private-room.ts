@@ -116,8 +116,6 @@ export interface RoomCache {
   readonly roomNow: Map<string, RoomNow>;
   readonly roomSeals: Map<string, { seq: number; seal: RoomSeal }[]>;
   readonly sealSteps: Map<number, { proven?: boolean; opened?: RoomMeta }>;
-  readonly memberRooms?: Map<string, { members: RoomMember[]; dm?: true; self?: true }>;
-  readonly publicRooms?: Set<string>;
 }
 
 async function replay(c: RoomCache, id: string): Promise<RoomNow | undefined> {
@@ -157,8 +155,6 @@ export async function settleSeal(c: RoomCache, m: Message): Promise<Message> {
 export async function openBaseRooms(c: RoomCache, base: FoldBase): Promise<FoldBase> {
   const secret: [string, SecretRoom][] = [];
   const rooms = new Map(base.rooms.map((r) => [r.id, r]));
-  for (const r of base.rooms) if (!r.members) c.publicRooms?.add(r.id);
-  for (const r of base.rooms) if (r.members) c.memberRooms?.set(r.id, { members: r.members, ...(r.dm ? { dm: true as const } : {}), ...(r.self ? { self: true as const } : {}) });
   for (const [id, room] of base.secret ?? []) {
     const had = c.roomSeals.get(id) ?? [];
     c.roomSeals.set(id, [...room.seals.map((seal, i) => ({ seq: -(room.seals.length - i), seal })), ...had.filter((x) => x.seq > 0)]);

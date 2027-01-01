@@ -417,7 +417,10 @@ impl Session {
         self.held = self.held.max(self.saved);
         if self.base.is_none() {
             self.base = base
-                .map(|b| kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, &b))
+                .map(|b| {
+                    self.reader.rooms.learn_base(&self.reader.me, &b);
+                    kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, &b)
+                })
                 .map(one_copy);
             self.partial |= self.covers_sealed();
         }
@@ -441,7 +444,7 @@ impl Session {
 
     /// history.ts openRooms: a base's rooms learned, and its private rooms opened for us.
     fn open_rooms(&mut self, base: &FoldBase) -> FoldBase {
-        self.reader.learn_base(&base.rooms);
+        self.reader.rooms.learn_base(&self.reader.me, base);
         if self.reader.rooms.xsk.is_none() || base.secret.as_ref().is_none_or(Vec::is_empty) {
             return base.clone();
         }
