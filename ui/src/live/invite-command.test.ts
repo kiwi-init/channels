@@ -7,7 +7,6 @@ import { peekInvite } from "@kiwi/core/invite.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import * as relayModule from "@kiwi/secrets/relay.ts"
 import * as storeModule from "@kiwi/channel/store.ts"
-import * as appCanModule from "~/live/app-can"
 import { joinCommand } from "~/live/manage"
 import { openedRun, publish } from "~/live/store"
 import { startRelay } from "../../../src/relay/bun.ts"
@@ -66,25 +65,17 @@ const argsOf = (line: string): string[] => {
 
 describe("the app's add-agent command lets a fresh agent in with no click on a certified computer (#20527 box 10, T20574)", () => {
   test("the production joinCommand's own arguments, run by kiwi join, are admitted with no click by the computer's automatic approval (the app's or its daemon's, whichever comes first); the same command in a second session is refused", async () => {
-    const real = { relayUrl: relayModule.relayUrl, loadMember: storeModule.loadMember, appCan: appCanModule.appCan }
+    const real = { relayUrl: relayModule.relayUrl, loadMember: storeModule.loadMember }
     const member = { code: s.code, identity: { name: s.owner.name, pk: s.owner.pk }, access: s.access, at: 0 }
     const relaySpy = spyOn(relayModule, "relayUrl").mockReturnValue(relay)
-    const canSpy = spyOn(appCanModule, "appCan").mockImplementation(async (call) => call === "mintInvite")
     const memberSpy = spyOn(storeModule, "loadMember").mockImplementation((code) => (code === s.code ? member : null))
     publish({ code: s.code, channel: { code: s.code } as never, run: { code: s.code, me: s.owner.name, isOwner: true, ch: s.ownerCh } as never })
     const line = await joinCommand(s.code, { nick: "otter" }).finally(() => {
       publish(null)
       relaySpy.mockRestore()
       memberSpy.mockRestore()
-      canSpy.mockRestore()
     })
-    expect([openedRun(s.code), relayModule.relayUrl === real.relayUrl, storeModule.loadMember === real.loadMember, appCanModule.appCan === real.appCan, storeModule.loadMember("other-code")]).toEqual([
-      null,
-      true,
-      true,
-      true,
-      null,
-    ])
+    expect([openedRun(s.code), relayModule.relayUrl === real.relayUrl, storeModule.loadMember === real.loadMember, storeModule.loadMember("other-code")]).toEqual([null, true, true, null])
     const args = argsOf(line)
     expect(args[0]).toBe("join")
     const token = args[args.indexOf("--invite") + 1]

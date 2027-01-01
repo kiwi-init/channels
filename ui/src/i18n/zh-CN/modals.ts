@@ -149,7 +149,6 @@ export default {
   "modals.doc.versions.cancel": "取消",
   "modals.doc.versions.restore": "恢复",
   "modals.doc.versions.restoring": "正在恢复…",
-  "modals.doc.versions.update.app": "更新应用后才能恢复早期版本。",
   "modals.doc.versions.no.doc": "这个讨论串还没有文档。",
   "modals.doc.versions.loading": "正在加载…",
   "modals.doc.versions.load.failed": "无法加载版本。",

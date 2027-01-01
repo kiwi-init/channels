@@ -156,7 +156,7 @@ export function folded(messages: Message[], roster: Roster, now: number, roomsFl
     for (const m of batch) {
       i.seen.add(m.seq);
       if ((m.kind === "ask" || m.kind === "blocking") && !m.permission) {
-        i.askers.set(m.seq, m.from);
+        if (!m.sealed) i.askers.set(m.seq, m.from);
         if (m.esc) i.decisions.add(m.seq);
       }
     }

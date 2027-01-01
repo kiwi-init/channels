@@ -8,7 +8,6 @@ import { asksPeople, CAPABILITIES, MAX_AREA, MAX_AREAS, MAX_INSTRUCTIONS, MAX_NA
 import { PRESETS } from "@kiwi/core/presets.ts"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
-import { useAppSince } from "~/settings/app-since"
 import { Toggle } from "~/kit/form"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
@@ -50,8 +49,6 @@ const ROLE_LABEL: Record<Role, Key> = {
 const roleOptions = (): readonly (readonly [Role, string])[] => ROLES.map((r) => [r, t(ROLE_LABEL[r])] as const)
 
 const BLANK: Omit<Personality, "id" | "name"> = { glyph: "✳", role: "builder", capabilities: ["write", "tasks", "notes"], areas: [], instructions: "" }
-
-const ASK_PEOPLE_SINCE = "3.6.0"
 
 const SHOT = new URLSearchParams(location.search).get("shot")
 
@@ -133,7 +130,6 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
   const ref = useRef<HTMLFormElement>(null)
   const discard = useDiscard(JSON.stringify(draft) !== JSON.stringify(start) || !!area.trim(), onDone)
   const own = app.ownPersonalities
-  const keepsAsk = useAppSince(ASK_PEOPLE_SINCE)
   const set = (patch: Partial<Personality>) => setDraft((d) => ({ ...d, ...patch }))
   const toggle = (c: Capability) => {
     haptic("alignment")
@@ -192,14 +188,8 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
                 <Toggle label={t(CAPABILITY_TEXT[c][0])} on={draft.capabilities.includes(c)} onChange={() => toggle(c)} />
               </Row>
               {c === "write" && (
-                <Row label={t("settings.personalities.can.ask.people")} hint={t(keepsAsk ? "settings.personalities.can.ask.people.hint" : "settings.personalities.can.ask.people.update")}>
-                  <Toggle
-                    label={t("settings.personalities.can.ask.people")}
-                    on={asksPeople(draft)}
-                    disabled={!keepsAsk || !draft.capabilities.includes("write")}
-                    why={keepsAsk ? undefined : t("settings.personalities.can.ask.people.update")}
-                    onChange={(on) => set({ askPeople: on })}
-                  />
+                <Row label={t("settings.personalities.can.ask.people")} hint={t("settings.personalities.can.ask.people.hint")}>
+                  <Toggle label={t("settings.personalities.can.ask.people")} on={asksPeople(draft)} disabled={!draft.capabilities.includes("write")} onChange={(on) => set({ askPeople: on })} />
                 </Row>
               )}
             </Fragment>

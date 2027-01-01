@@ -124,7 +124,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     onDeepLink: (cb) => t.listen("deepLink", cb),
     onTextStep: (cb) => t.listen("textStep", cb),
     onCommand: (cb) => t.listen("command", cb),
-    capabilities: () => t.call("capabilities"),
+    computerUser: () => t.call("computerUser"),
     setPersonalities: (list) => t.call("setPersonalities", list),
     contextLine: () => t.call("contextLine"),
     setContextLine: (to) => t.call("setContextLine", to),

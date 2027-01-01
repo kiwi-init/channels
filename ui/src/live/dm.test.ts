@@ -47,7 +47,7 @@ describe("two quick first DMs to someone share one DM room (T1479)", () => {
     const make = async () => {
       await tick()
       made.push(`dm${made.length + 1}`)
-      return made.at(-1)
+      return `dm${made.length}`
     }
     const [a, b] = await Promise.all([inTurn(() => once("tia", make)), inTurn(() => once("tia", make))])
     const [c, d] = await Promise.all([once("tia", make), once("tia", make)])
@@ -55,9 +55,8 @@ describe("two quick first DMs to someone share one DM room (T1479)", () => {
     expect([a, b, c, d, other, made]).toEqual(["dm1", "dm1", "dm1", "dm1", "dm2", ["dm1", "dm2"]])
   })
 
-  test("a try that made no room, or failed, is tried again on the next message", async () => {
+  test("a try that failed is tried again on the next message", async () => {
     const once = dmsOnce()
-    expect(await once("tia", async () => undefined)).toBeUndefined()
     await expect(once("tia", async () => Promise.reject(new Error("offline")))).rejects.toThrow("offline")
     await tick()
     expect(await once("tia", async () => "ours")).toBe("ours")

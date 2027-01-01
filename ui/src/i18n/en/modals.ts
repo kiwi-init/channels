@@ -156,7 +156,6 @@ const words = {
   "modals.doc.versions.cancel": "Cancel",
   "modals.doc.versions.restore": "Restore",
   "modals.doc.versions.restoring": "Restoring…",
-  "modals.doc.versions.update.app": "Update the app to restore earlier versions.",
   "modals.doc.versions.no.doc": "This conversation has no doc yet.",
   "modals.doc.versions.loading": "Loading…",
   "modals.doc.versions.load.failed": "Couldn't load the versions.",

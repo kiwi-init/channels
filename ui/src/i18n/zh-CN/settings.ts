@@ -125,7 +125,6 @@ export default {
   "settings.personalities.can.write.hint": "消息、向智能体提问",
   "settings.personalities.can.ask.people": "询问人",
   "settings.personalities.can.ask.people.hint": "ask-human：请人做决定或执行一步",
-  "settings.personalities.can.ask.people.update": "更新 Channels 后才能更改谁可以询问人",
   "settings.personalities.can.tasks": "处理任务",
   "settings.personalities.can.tasks.hint": "认领、更新、完成自己的任务",
   "settings.personalities.can.prs": "创建 PR",

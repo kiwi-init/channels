@@ -128,7 +128,9 @@ fn go_on(c: &mut Cursor, batch: &[Message]) {
     for m in batch {
         c.seen.insert(m.seq);
         if (m.kind == "ask" || m.kind == "blocking") && m.permission().is_none() {
-            c.askers.insert(m.seq, m.from.clone());
+            if m.sealed.is_none() {
+                c.askers.insert(m.seq, m.from.clone());
+            }
             if m.esc == Some(true) {
                 c.decisions.insert(m.seq);
             }
