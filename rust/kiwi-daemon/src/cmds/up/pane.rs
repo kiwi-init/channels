@@ -1,8 +1,7 @@
-use super::host::{self, Env, PaneSpot};
+use super::host::{self, Env, PaneSpot, Process};
 use super::seat::{SEAT_TOKEN, STOP_GRACE, Session, UP_LAUNCH, below, sessions_below};
 use super::{drop_ticket, new_ticket};
 use crate::hooks::config;
-use crate::hooks::procs::{Procs, System};
 use kiwi_core::up::launch::word;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,7 +21,7 @@ pub struct PaneSession {
     home: PathBuf,
     ticket: String,
     config_dir: PathBuf,
-    found: Option<u32>,
+    found: Option<Process>,
     seen: bool,
     scanned: Option<Instant>,
     marked: Vec<u32>,
@@ -149,7 +148,8 @@ impl PaneSession {
         if self.found.is_none() && self.seen {
             self.found = sessions_below(&self.config_dir, self.spot.shell)
                 .into_iter()
-                .find(|pid| self.marked.contains(pid));
+                .find(|pid| self.marked.contains(pid))
+                .and_then(Process::of);
         }
     }
 }
@@ -172,27 +172,29 @@ impl Session for PaneSession {
 
     fn claude(&mut self) -> Option<u32> {
         self.look();
-        self.found
+        self.found.as_ref().map(|p| p.pid)
     }
 
     fn ended(&mut self) -> Option<i32> {
         self.look();
-        let gone = match self.found {
-            Some(pid) => !System.alive(pid),
+        let gone = match &self.found {
+            Some(process) => !process.runs(),
             None => self.seen && self.marked.is_empty(),
         };
         gone.then_some(0)
     }
 
     fn stop(&mut self) {
-        let mut all = marked(self.spot.shell, &self.ticket);
-        all.extend(self.found.filter(|pid| !all.contains(pid)));
-        host::signal(&all, false);
-        let late = Instant::now() + STOP_GRACE;
-        while all.iter().any(|p| System.alive(*p)) && Instant::now() < late {
-            std::thread::sleep(Duration::from_millis(100));
+        let marked = marked(self.spot.shell, &self.ticket);
+        let mut all: Vec<Process> = marked.into_iter().filter_map(Process::of).collect();
+        all.extend(self.found.clone().filter(|found| !all.contains(found)));
+        for (kill, grace) in [(false, STOP_GRACE), (true, SETTLE)] {
+            host::signal(&all, kill);
+            let late = Instant::now() + grace;
+            while all.iter().any(Process::runs) && Instant::now() < late {
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
-        host::signal(&all, true);
     }
 }
 

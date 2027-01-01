@@ -258,17 +258,48 @@ pub fn carried(env: &Env) -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn signal(pids: &[u32], kill: bool) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    pub pid: u32,
+    started: String,
+}
+
+impl Process {
+    pub fn of(pid: u32) -> Option<Process> {
+        let started = crate::hooks::procs::start_now(pid)?;
+        Some(Process { pid, started })
+    }
+
+    pub fn runs(&self) -> bool {
+        System.alive(self.pid) && Process::of(self.pid).as_ref() == Some(self)
+    }
+}
+
+pub fn signal(processes: &[Process], kill: bool) {
     #[cfg(unix)]
-    for pid in pids {
+    for process in processes.iter().filter(|p| p.runs()) {
         use rustix::process::{Pid, Signal, kill_process};
-        let raw = i32::try_from(*pid).ok().and_then(Pid::from_raw);
+        let raw = i32::try_from(process.pid).ok().and_then(Pid::from_raw);
         if let Some(pid) = raw {
             let _ = kill_process(pid, if kill { Signal::Kill } else { Signal::Term });
         }
     }
     #[cfg(not(unix))]
-    let _ = (pids, kill);
+    let _ = (processes, kill);
+}
+
+#[cfg(target_os = "linux")]
+fn at_a_prompt(tty: &str) -> bool {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    rustix::fs::open(tty, flags, Mode::empty())
+        .and_then(rustix::termios::tcgetattr)
+        .is_ok_and(|t| !t.local_modes.contains(rustix::termios::LocalModes::ICANON))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn at_a_prompt(_tty: &str) -> bool {
+    false
 }
 
 fn shown(socket: &str, pane: &str, format: &str, env: &Env) -> Option<String> {
@@ -730,7 +761,7 @@ pub fn mcode_here(session: &Value, dir: &str) -> bool {
 
 // ---- panes --------------------------------------------------------------------------------
 
-const PANE_FACTS: &str = "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_in_mode}\t#{pane_current_command}\t#{pane_current_path}\t#{session_name}:#{window_index}\t#{start_time}";
+const PANE_FACTS: &str = "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_in_mode}\t#{pane_current_command}\t#{pane_current_path}\t#{session_name}:#{window_index}\t#{start_time}\t#{pane_tty}";
 
 pub(crate) const OLDER_PANE_WHY: &str = "its pane was recorded by an older Kiwi, which can't tell it from a later pane with the same number";
 
@@ -789,6 +820,7 @@ struct PaneFacts {
     path: String,
     place: String,
     server: String,
+    tty: String,
 }
 
 fn pane_facts(out: &str) -> Option<PaneFacts> {
@@ -811,6 +843,7 @@ fn pane_facts(out: &str) -> Option<PaneFacts> {
         path: get(5).into(),
         place: get(6).into(),
         server: get(7).into(),
+        tty: get(8).into(),
     })
 }
 
@@ -933,6 +966,12 @@ pub fn pane_spot(
     if children(at.pid) > 0 {
         return Err(format!(
             "the shell in its pane {} is running something",
+            at.place
+        ));
+    }
+    if !at_a_prompt(&at.tty) {
+        return Err(format!(
+            "the shell in its pane {} isn't waiting at a prompt that Kiwi can tell from a program's question",
             at.place
         ));
     }
@@ -1090,6 +1129,24 @@ mod tests {
             vec!["PATH".to_string(), "HOME".to_string()]
         );
         assert_eq!(probe_lines("nothing"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_reaches_only_the_process_it_was_meant_for() {
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        let process = Process::of(child.id()).unwrap();
+        let earlier = Process {
+            started: "another start".into(),
+            ..process.clone()
+        };
+        assert!(process.runs() && !earlier.runs());
+        signal(std::slice::from_ref(&earlier), true);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none());
+        signal(std::slice::from_ref(&process), true);
+        child.wait().unwrap();
+        assert!(!process.runs());
     }
 
     #[test]

@@ -494,6 +494,12 @@ fn bind_reserved(home: &Path, alias: &str, as_: &str, token: &str, to: Value) ->
     .unwrap_or(false)
 }
 
+fn someone_else_has(b: &Record, key: &str) -> bool {
+    let hold = b.get("hold").and_then(Value::as_object);
+    hold.is_some_and(|h| s(h, "key") != Some(key) && !host::holder_gone(h))
+        || truthy(b, "pid") && matches!(host_live(b), Liveness::Alive)
+}
+
 fn unbind_reserved(home: &Path, alias: &str, as_: &str, token: &str, prior: &Placed) {
     let key = crate::hooks::seats::key_of(token);
     let _ = config::update(home, |cfg| {
@@ -511,6 +517,7 @@ fn unbind_reserved(home: &Path, alias: &str, as_: &str, token: &str, prior: &Pla
                     s(o, "alias") == Some(alias)
                         && s(o, "as") == Some(as_)
                         && s(o, "upKey") == Some(key.as_str())
+                        && !someone_else_has(o, &key)
                 })
             });
             if let Some(b) = ours {
@@ -547,10 +554,15 @@ fn hand_over(
                 None => vec![],
             };
             for b in seats.into_iter().filter_map(Value::as_object_mut) {
+                if s(b, "alias") != Some(alias) || s(b, "as") != Some(as_) {
+                    continue;
+                }
+                let theirs = b.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
+                    && s(b, "session") == Some(session);
                 let held = b.get("hold").and_then(Value::as_object);
                 let ours = s(b, "upKey") == Some(key.as_str())
                     || held.is_some_and(|h| s(h, "key") == Some(key.as_str()));
-                if !ours || s(b, "alias") != Some(alias) || s(b, "as") != Some(as_) {
+                if !theirs && (!ours || someone_else_has(b, &key)) {
                     continue;
                 }
                 let holds = b.get("holds").cloned();
@@ -1038,6 +1050,73 @@ fn set_launcher(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GONE: u32 = 9_999_999;
+
+    fn a_seat_that_is_free() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let seat = json!({ "alias": "main", "as": "wren", "harness": "claude", "session": "s1", "pid": GONE, "started": "x", "at": 1 });
+        let cfg = json!({ "bindings": { "/w": [seat] } });
+        std::fs::write(home.path().join("config.json"), cfg.to_string()).unwrap();
+        home
+    }
+
+    fn seat_in(home: &Path) -> Value {
+        Value::Object(config::load(home).unwrap())["bindings"]["/w"][0].clone()
+    }
+
+    #[test]
+    fn a_start_that_failed_leaves_the_next_ones_reservation_alone() {
+        for hands_over in [false, true] {
+            let home = a_seat_that_is_free();
+            let home = home.path();
+            let (held, prior) = hold_seat(home, "main", "wren", "first");
+            assert!(matches!(held, Reservation::Held));
+            let to = json!({ "harness": "claude", "session": "s1", "pid": GONE });
+            assert!(bind_reserved(home, "main", "wren", "first", to));
+            let (held, _) = hold_seat(home, "main", "wren", "next");
+            assert!(matches!(held, Reservation::Held));
+            let before = seat_in(home);
+
+            let me = std::process::id();
+            match hands_over {
+                true => assert!(!hand_over(
+                    home,
+                    ("main", "wren"),
+                    "first",
+                    &prior,
+                    (me, "s1")
+                )),
+                false => unbind_reserved(home, "main", "wren", "first", &prior),
+            }
+            abandon_reserved(home, "main", "wren", "first");
+            assert_eq!(seat_in(home), before);
+            let to = json!({ "harness": "claude", "session": "s1", "pid": me });
+            assert!(bind_reserved(home, "main", "wren", "next", to));
+        }
+    }
+
+    #[test]
+    fn a_start_that_failed_leaves_the_seat_to_who_took_it() {
+        let home = a_seat_that_is_free();
+        let home = home.path();
+        let (_, prior) = hold_seat(home, "main", "wren", "first");
+        let me = std::process::id();
+        let to = json!({ "harness": "claude", "session": "s1", "pid": me });
+        assert!(bind_reserved(home, "main", "wren", "first", to));
+        let before = seat_in(home);
+        unbind_reserved(home, "main", "wren", "first", &prior);
+        assert_eq!(seat_in(home), before);
+        assert!(hand_over(
+            home,
+            ("main", "wren"),
+            "first",
+            &prior,
+            (me, "s1")
+        ));
+        assert_eq!(seat_in(home)["pid"], me);
+        assert!(seat_in(home).get("upKey").is_none());
+    }
 
     #[test]
     fn tickets_work_once() {

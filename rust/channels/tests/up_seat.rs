@@ -22,7 +22,7 @@ if [ "$mode" = idles ]; then
   while :; do sleep 0.2; done
 fi
 id=fresh-$$
-[ "$1" = --resume ] && id=$2
+[ "$1" = --resume ] && [ "$mode" != forgets ] && id=$2
 for prompt; do :; done
 echo "$$ $id $KIWI_AS" >> "$HOME/started"
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/work"
@@ -88,7 +88,11 @@ impl Work {
 
     fn with_an_agent_gone_from_its_tmux_pane() -> Work {
         Work::after(|work| {
-            work.in_tmux(&["new-session", "-d", "-s", "old", "-n", "old"]);
+            let mut c = Command::new("tmux");
+            work.home.env(&mut c);
+            c.env("SHELL", bash());
+            c.args(["new-session", "-d", "-s", "old", "-n", "old"]);
+            assert!(c.status().unwrap().success());
             work.type_in_the_pane("claude --resume s1 -- hello");
             None
         })
@@ -252,6 +256,12 @@ impl Work {
     }
 }
 
+fn bash() -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap();
+    let mut all = std::env::split_paths(&path).map(|dir| dir.join("bash"));
+    all.find(|at| at.exists()).unwrap()
+}
+
 fn no_tmux() -> bool {
     let none = Command::new("tmux").arg("-V").output().is_err();
     if none {
@@ -309,6 +319,32 @@ fn up_never_types_into_a_pane_with_an_editor_open() {
     let mut windows = work.windows();
     windows.sort();
     assert_eq!(windows, ["old", "wren"], "{}", said(&out));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn up_never_types_into_a_shell_that_waits_for_an_answer() {
+    if no_tmux() {
+        return;
+    }
+    let work = Work::with_an_agent_gone_from_its_tmux_pane();
+    work.type_in_the_pane("echo > \"$HOME/asks\"; read answer; echo \"$answer\" > \"$HOME/typed\"");
+    until("the question", &work.home, || {
+        work.path("asks").exists().then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    let out = work.ended(work.up("channel up --since 7d"));
+    assert!(out.status.success(), "{}", said(&out));
+    let pid = until("a started agent", &work.home, || work.started().pop()).0;
+    assert_ne!(parent_of(pid), work.old_pane("#{pane_pid}"));
+    work.type_in_the_pane("mine");
+    let typed = until("the answer", &work.home, || {
+        std::fs::read_to_string(work.path("typed"))
+            .ok()
+            .filter(|t| !t.is_empty())
+    });
+    assert_eq!(typed, "mine\n");
 }
 
 #[cfg(target_os = "linux")]
@@ -554,9 +590,167 @@ fn a_session_a_person_left_open_gets_the_seat_and_nothing_starts() {
     work.ended(up);
 }
 
+fn signal(pid: u32, signal: rustix::process::Signal) {
+    let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
+    rustix::process::kill_process(pid, signal).unwrap();
+}
+
 fn interrupt(up: &Child) {
-    let pid = rustix::process::Pid::from_raw(up.id() as i32).unwrap();
-    rustix::process::kill_process(pid, rustix::process::Signal::Int).unwrap();
+    signal(up.id(), rustix::process::Signal::Int);
+}
+
+fn thinking(work: &Work, line: &str) -> (Child, u32) {
+    work.mode("thinks");
+    let up = work.up(line);
+    let pid = until("the agent", &work.home, || work.started().pop()).0;
+    until("its seat", &work.home, || {
+        (work.seat()["pid"] == json!(pid) && work.path(&format!("heard.{pid}")).exists())
+            .then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    (up, pid)
+}
+
+impl Work {
+    fn add_to_the_transcript(&self, line: Value) {
+        use std::io::Write;
+        let at = self.path(".claude/projects/work/s1.jsonl");
+        let mut file = std::fs::File::options().append(true).open(at).unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+
+    fn idle_by_hand(&self) -> Child {
+        self.mode("idles");
+        let hand = self.by_hand("s1");
+        let state = self.path(&format!(".claude/sessions/{}.json", hand.id()));
+        until("the open session", &self.home, || {
+            std::fs::read_to_string(&state)
+                .ok()
+                .filter(|t| t.contains("idle"))
+        });
+        hand
+    }
+
+    fn report(&self, id: &str) -> Value {
+        let rows = self
+            .home
+            .command(&format!("channel up --reports {id} --json"))
+            .output()
+            .unwrap();
+        let rows: Value = serde_json::from_slice(&rows.stdout).unwrap();
+        rows["reports"][0].clone()
+    }
+}
+
+#[test]
+fn the_same_session_opened_by_hand_after_the_binding_ends_the_wait_and_has_the_seat() {
+    for takes_it_itself in [false, true] {
+        let work = Work::with_an_agent_started_by_hand_that_is_gone();
+        let (up, pid) = thinking(&work, "channel up --seat wren");
+        let mut hand = work.idle_by_hand();
+        if takes_it_itself {
+            let hook = work.home.hook("prompt", hand.id());
+            assert!(work.ended(hook).status.success());
+        }
+        let out = work.ended(up);
+        assert!(out.status.success(), "{}", said(&out));
+        let why = format!("opened by hand meanwhile, in process {}", hand.id());
+        assert!(said(&out).contains(&why), "{}", said(&out));
+        assert!(!alive(pid));
+        assert!(hand.try_wait().unwrap().is_none());
+        assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
+        hand.kill().unwrap();
+        hand.wait().unwrap();
+    }
+}
+
+fn answer() -> Value {
+    json!({"type": "assistant", "message": {"model": "m", "content": "on it"}})
+}
+
+#[test]
+fn an_agent_that_answers_and_is_gone_is_not_reported_as_back() {
+    use rustix::process::Signal;
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let id = "0123456789abcdef";
+    let (up, pid) = thinking(&work, &format!("channel up --seat wren --report {id}"));
+    signal(up.id(), Signal::Stop);
+    work.add_to_the_transcript(answer());
+    signal(pid, Signal::Kill);
+    signal(up.id(), Signal::Cont);
+    let out = work.ended(up);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("answered and then exited"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(work.report(id)["result"], "failed");
+    work.free_again();
+}
+
+#[test]
+fn an_agent_whose_seat_was_taken_is_not_reported_as_back() {
+    use rustix::process::Signal;
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let (up, pid) = thinking(&work, "channel up --seat wren");
+    signal(up.id(), Signal::Stop);
+    let mut hand = work.idle_by_hand();
+    let state = work.path(&format!(".claude/sessions/{}.json", hand.id()));
+    std::fs::remove_file(state).unwrap();
+    let hook = work.home.hook("prompt", hand.id());
+    assert!(work.ended(hook).status.success());
+    assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
+    work.add_to_the_transcript(answer());
+    signal(up.id(), Signal::Cont);
+    let out = work.ended(up);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("another process took its seat"),
+        "{}",
+        said(&out)
+    );
+    assert!(!alive(pid));
+    assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
+    hand.kill().unwrap();
+    hand.wait().unwrap();
+}
+
+#[test]
+fn the_report_says_only_what_was_seen() {
+    let interrupted =
+        json!({"type": "user", "message": {"content": "[Request interrupted by user]"}});
+    for (mode, adds, why) in [
+        ("thinks", Some(interrupted), "it resumed its session"),
+        (
+            "forgets",
+            None,
+            "a fresh session took the seat and answered",
+        ),
+    ] {
+        let work = Work::with_an_agent_started_by_hand_that_is_gone();
+        let id = "0123456789abcdef";
+        let line = format!("channel up --seat wren --report {id}");
+        let (up, pid) = match adds {
+            Some(adds) => {
+                let (up, pid) = thinking(&work, &line);
+                work.add_to_the_transcript(adds);
+                (up, pid)
+            }
+            None => {
+                work.mode(mode);
+                let up = work.up(&line);
+                let pid = until("the agent", &work.home, || work.started().pop()).0;
+                (up, pid)
+            }
+        };
+        let report = until("the report", &work.home, || {
+            Some(work.report(id)).filter(|r| r["result"] == "restored")
+        });
+        assert_eq!(report["why"], why, "{report}");
+        work.end(pid);
+        work.ended(up);
+    }
 }
 
 #[test]

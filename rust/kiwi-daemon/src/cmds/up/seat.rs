@@ -1,4 +1,4 @@
-use super::host::{self, CommandKind, Env};
+use super::host::{self, CommandKind, Env, Process};
 use super::pane::{self, Typed};
 use super::{
     ANSWER_MS, BIND_MS, READY_MS, abandon_reserved, baselines, bind_reserved, channel_of, given,
@@ -39,6 +39,7 @@ pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
 const CLOCK_SLACK_MS: i64 = 5_000;
 const STOPPED: &str = "kiwi up was stopped before it answered, and the agent was stopped with it: run kiwi up again to bring it back";
 const INTERRUPTED: i32 = 130;
+const LOOKS_FOR_ANOTHER: Duration = Duration::from_secs(3);
 
 pub const SEAT_TOKEN: &str = "KIWI_SEAT_TOKEN";
 pub const UP_LAUNCH: &str = "KIWI_UP";
@@ -71,10 +72,26 @@ pub(super) trait Session {
     fn stop(&mut self);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    Answer,
+    Nothing,
+}
+
+fn back_why(resumed: bool, heard: Heard) -> &'static str {
+    match (resumed, heard) {
+        (true, Heard::Answer) => "it resumed its session and answered",
+        (true, Heard::Nothing) => "it resumed its session",
+        (false, Heard::Answer) => "a fresh session took the seat and answered",
+        (false, Heard::Nothing) => "a fresh session took the seat",
+    }
+}
+
 enum Restored {
     Back {
         session: String,
         resumed: bool,
+        heard: Heard,
         missing: Vec<String>,
         run: Box<dyn Session>,
     },
@@ -226,13 +243,11 @@ impl Run<'_> {
             Restored::Back {
                 session,
                 resumed,
+                heard,
                 missing,
                 mut run,
             } => {
-                let mut why = match resumed {
-                    true => "it resumed its session and answered".to_string(),
-                    false => "a fresh session took the seat and answered".to_string(),
-                };
+                let mut why = back_why(resumed, heard).to_string();
                 if !missing.is_empty() {
                     why = format!("{why}; not restored: {}", missing.join(", "));
                 }
@@ -526,6 +541,7 @@ impl Run<'_> {
             Ok(run) => Restored::Back {
                 session: known.id,
                 resumed: true,
+                heard: Heard::Nothing,
                 missing: vec![],
                 run: Box::new(run),
             },
@@ -674,8 +690,9 @@ impl Begun<'_> {
     fn settle(&self, mut session: Box<dyn Session>) -> Restored {
         let place = session.place();
         match self.seated(session.as_mut()) {
-            Ok((id, missing)) => Restored::Back {
-                resumed: self.resume.is_some(),
+            Ok((id, heard, missing)) => Restored::Back {
+                resumed: self.resume.as_ref() == Some(&id),
+                heard,
                 session: id,
                 missing,
                 run: session,
@@ -728,7 +745,7 @@ impl Begun<'_> {
         }
     }
 
-    fn seated(&self, session: &mut dyn Session) -> Result<(String, Vec<String>), NotSeated> {
+    fn seated(&self, session: &mut dyn Session) -> Result<(String, Heard, Vec<String>), NotSeated> {
         let run = self.run;
         let deadline = Instant::now() + Duration::from_millis(run.bind_ms);
         let (pid, id) = loop {
@@ -779,25 +796,47 @@ impl Begun<'_> {
         }
         let answered = self.answered(session, pid, &id);
         self.the_only_one(pid, &id)?;
-        if run.stopped() && answered.is_err() {
-            return Err(STOPPED.into());
-        }
-        if let Err(silent) = answered {
-            let unchecked = match &self.launch {
-                LaunchView::Ready { checked: false, .. } => {
-                    "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
-                }
-                _ => "",
+        let heard = match answered {
+            Ok(heard) => heard,
+            Err(_) if run.stopped() => return Err(STOPPED.into()),
+            Err(NotSeated::ByHand(open)) => return Err(NotSeated::ByHand(open)),
+            Err(NotSeated::Failed(silent)) => {
+                let unchecked = match &self.launch {
+                    LaunchView::Ready { checked: false, .. } => {
+                        "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
+                    }
+                    _ => "",
+                };
+                return Err(
+                    not_answering_why(&format!("{silent}{unchecked}"), &self.by_hand(&id)).into(),
+                );
+            }
+        };
+        if session.ended().is_some() {
+            let why = match heard {
+                Heard::Answer => "Claude Code answered and then exited",
+                Heard::Nothing => "Claude Code exited after its first turn was interrupted",
             };
-            return Err(
-                not_answering_why(&format!("{silent}{unchecked}"), &self.by_hand(&id)).into(),
-            );
+            return Err(why.into());
+        }
+        if !self.has_the_seat(pid, &id) {
+            return Err("another process took its seat while it was starting".into());
         }
         let missing = match (&self.launch, System.env_names(pid)) {
             (LaunchView::Ready { vars, .. }, Some(names)) => missing_names(vars, &names),
             _ => vec![],
         };
-        Ok((id, missing))
+        Ok((id, heard, missing))
+    }
+
+    fn has_the_seat(&self, pid: u32, id: &str) -> bool {
+        let cfg = config::load(self.run.home).unwrap_or_default();
+        kiwi_core::up::placed(&cfg).iter().any(|(_, b)| {
+            s(b, "alias") == Some(&self.run.alias)
+                && s(b, "as") == Some(&self.run.handle)
+                && s(b, "session") == Some(id)
+                && n(b, "pid") == Some(i64::from(pid))
+        })
     }
 
     fn cant_wake(&self, id: &str) -> Option<String> {
@@ -834,7 +873,7 @@ impl Begun<'_> {
         format!("cd {} && {}", word(&self.dir), words.join(" "))
     }
 
-    fn answered(&self, session: &mut dyn Session, pid: u32, id: &str) -> Result<(), String> {
+    fn answered(&self, session: &mut dyn Session, pid: u32, id: &str) -> Result<Heard, NotSeated> {
         let from = match self.resume.as_deref() == Some(id) {
             true => self.from,
             false => 0,
@@ -844,10 +883,16 @@ impl Begun<'_> {
         let mut begun: Option<i64> = None;
         let mut busy = false;
         let mut told = false;
+        let mut looked = Instant::now();
         loop {
+            if looked.elapsed() >= LOOKS_FOR_ANOTHER {
+                self.the_only_one(pid, id)?;
+                looked = Instant::now();
+            }
             match look() {
-                Answer::Answered | Answer::Interrupted => return Ok(()),
-                Answer::Error(line) => return Err(line),
+                Answer::Answered => return Ok(Heard::Answer),
+                Answer::Interrupted => return Ok(Heard::Nothing),
+                Answer::Error(line) => return Err(line.into()),
                 Answer::Begun => begun = begun.or_else(|| Some(now_ms())),
                 Answer::None => {}
             }
@@ -864,8 +909,9 @@ impl Begun<'_> {
                 && (busy || since.is_some_and(|since| since > at))
             {
                 return match look() {
-                    Answer::Answered | Answer::Interrupted => Ok(()),
-                    Answer::Error(line) => Err(line),
+                    Answer::Answered => Ok(Heard::Answer),
+                    Answer::Interrupted => Ok(Heard::Nothing),
+                    Answer::Error(line) => Err(line.into()),
                     _ => Err("its first turn ended without an answer".into()),
                 };
             }
@@ -926,13 +972,13 @@ impl Session for Terminal {
 
     fn stop(&mut self) {
         let root = self.child.id();
-        let mut all = vec![root];
-        all.extend(below(root));
+        let pids = std::iter::once(root).chain(below(root));
+        let all: Vec<Process> = pids.filter_map(Process::of).collect();
         host::signal(&all, false);
         let late = Instant::now() + STOP_GRACE;
         while Instant::now() < late {
             let _ = self.child.try_wait();
-            if !all.iter().any(|p| System.alive(*p)) {
+            if !all.iter().any(Process::runs) {
                 return;
             }
             std::thread::sleep(POLL);
@@ -1009,4 +1055,17 @@ pub(super) fn readers(cfg: &Map<String, Value>, alias: &str) -> Vec<String> {
         .filter(|(_, b)| s(b, "alias") == Some(alias))
         .filter_map(|(_, b)| s(&b, "as").map(str::to_string))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_says_answered_only_when_an_answer_was_seen() {
+        for resumed in [true, false] {
+            assert!(back_why(resumed, Heard::Answer).ends_with(" and answered"));
+            assert!(!back_why(resumed, Heard::Nothing).contains("answered"));
+        }
+    }
 }
