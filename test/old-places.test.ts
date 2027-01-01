@@ -63,7 +63,7 @@ describe("an answer to an old message lands where its message is (#3553)", () =>
 
   test("a base the rules-37 core saved still finds a spec by its request and by the comments it lists", () => {
     const older = baseFromWire(structuredClone(base37))!;
-    expect([older.rules, olderRules(older), older.olderPlaces, FOLD_RULES]).toEqual([37, true, undefined, 39]);
+    expect([older.rules, olderRules(older), older.olderPlaces, FOLD_RULES]).toEqual([37, true, undefined, 40]);
     const { state } = on(older);
     for (const l of answersTo(1, 50, 109, 223)) expect(landing(state, l.seq)).toEqual(l);
     expect(landing(state, 12002)).toMatchObject({ room: "general", place: "main" });

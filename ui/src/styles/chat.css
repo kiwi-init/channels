@@ -734,10 +734,18 @@ html .day.is-members {
 }
 
 .msg-image-spot.is-sized {
+  flex-wrap: wrap;
   max-width: min(360px, 100%);
   height: auto;
   padding: 0;
   overflow: hidden;
+  white-space: nowrap;
+}
+
+.msg-image-spot.is-sized::before {
+  content: "";
+  width: 0;
+  height: 100%;
 }
 
 button.msg-image-spot {

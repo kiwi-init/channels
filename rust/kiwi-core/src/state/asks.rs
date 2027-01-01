@@ -1,11 +1,15 @@
 //! Port of packages/core/src/state/asks.ts.
 
+use std::collections::HashSet;
+
 use indexmap::{IndexMap, IndexSet};
+use serde_json::Value;
 
 use crate::js;
 use crate::personality::asks_people;
 use crate::room_rules::sent_here;
 use crate::serde_util::OMap;
+use crate::state::authors::{Authors, pack_authors, unpack_authors};
 use crate::state::people::{answers_ask, is_person};
 use crate::state::places::{RoomThen, Whereabouts, place_key};
 use crate::state::specs::{commented_spec, talk_of};
@@ -26,12 +30,48 @@ pub fn ask_head_of(
         id: seq,
         by: from.to_owned(),
         pk: Some(pk.to_owned()),
-        words: js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned(),
-        at,
+        on_issue: false,
+        words: Some(js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned()),
+        at: Some(at),
         room: room.cloned(),
         goal: None,
         goal_by: None,
     }
+}
+
+const ON_ISSUE: &str = "#";
+
+pub fn pack_asks<'a>(heads: impl Iterator<Item = &'a AskHead>) -> Authors {
+    let said = |h: &AskHead| {
+        let pk = match h.on_issue {
+            true => ON_ISSUE,
+            false => h.pk.as_deref().unwrap_or_default(),
+        };
+        let room = h.room.as_deref().unwrap_or_default();
+        format!("{pk} {room} {}", h.by)
+    };
+    pack_authors(&heads.map(|h| (h.id, said(h))).collect())
+}
+
+pub fn unpack_asks(packed: &Value) -> Vec<AskHead> {
+    let given = |part: &str| (!part.is_empty()).then(|| part.to_owned());
+    let head = |(id, said): (i64, String)| {
+        let mut parts = said.splitn(3, ' ');
+        let (pk, room, by) = (parts.next()?, parts.next()?, given(parts.next()?)?);
+        Some(AskHead {
+            id,
+            by,
+            pk: given(pk).filter(|pk| pk != ON_ISSUE),
+            on_issue: pk == ON_ISSUE,
+            words: None,
+            at: None,
+            room: given(room),
+            goal: None,
+            goal_by: None,
+        })
+    };
+    let list = unpack_authors(packed).unwrap_or_default();
+    list.into_iter().filter_map(head).collect()
 }
 
 pub fn with_room(
@@ -48,7 +88,13 @@ pub fn with_room(
 }
 
 pub fn ask_words<'a>(state: &ChannelState, head: &'a AskHead, me: Option<&str>) -> Option<&'a str> {
-    sent_here(state, head.room.as_deref()?, me?).then_some(head.words.as_str())
+    let words = head.words.as_deref()?;
+    sent_here(state, head.room.as_deref()?, me?).then_some(words)
+}
+
+pub fn words_gone(state: &ChannelState, head: &AskHead, me: Option<&str>) -> bool {
+    let room = head.room.as_deref();
+    head.words.is_none() && room.zip(me).is_some_and(|(r, me)| sent_here(state, r, me))
 }
 
 /// What `askOfMessage` and `fileTask` look things up in: `Pick<ChannelState, "askHeads" |
@@ -126,7 +172,7 @@ impl<'a> AskLookup<'a> {
 
 pub fn too_old_to_file_under(seq: i64) -> String {
     format!(
-        "#{seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again"
+        "#{seq} is too old to file a task under: no person's message that a channel still knows holds it. Nothing was filed: use --from T7 or --issue N instead, or have it asked again"
     )
 }
 
@@ -174,19 +220,59 @@ pub fn file_task(
     if !by_person && task.issue.is_none() {
         return (None, None);
     }
-    (
-        Some(task.id),
-        Some(AskHead {
-            id: task.id,
-            by: task.created_by.clone(),
-            pk: None,
-            words: js::slice_to(&task.title, ASK_WORDS_MAX).to_owned(),
-            at,
-            room: Some(GENERAL_ROOM.to_owned()),
-            goal: None,
-            goal_by: None,
-        }),
-    )
+    (Some(task.id), Some(head_of_task(task, at)))
+}
+
+fn head_of_task(task: &Task, at: i64) -> AskHead {
+    AskHead {
+        id: task.id,
+        by: task.created_by.clone(),
+        pk: None,
+        on_issue: task.issue.is_some(),
+        words: Some(js::slice_to(&task.title, ASK_WORDS_MAX).to_owned()),
+        at: Some(at),
+        room: Some(GENERAL_ROOM.to_owned()),
+        goal: None,
+        goal_by: None,
+    }
+}
+
+pub fn mark_issues(heads: &mut [AskHead], tasks: &OMap<i64, Task>) {
+    for head in heads.iter_mut().filter(|h| h.pk.is_none()) {
+        head.on_issue |= tasks.get(&head.id).is_some_and(|t| t.issue.is_some());
+    }
+}
+
+pub fn gone_heads(heads: &[AskHead], is_agent: impl Fn(&str) -> bool) -> HashSet<i64> {
+    let gone = heads.iter().filter(|h| !h.on_issue && is_agent(&h.by));
+    gone.map(|h| h.id).collect()
+}
+
+pub fn file_unfiled(
+    tasks: &mut OMap<i64, Task>,
+    by_person: impl Fn(&Task) -> bool,
+) -> Vec<AskHead> {
+    let unfiled: Vec<i64> = tasks
+        .values()
+        .filter(|t| t.ask.is_none())
+        .map(|t| t.id)
+        .collect();
+    let mut heads = Vec::new();
+    for id in unfiled {
+        let task = &tasks[&id];
+        let above = task
+            .from
+            .and_then(|from| tasks.get(&from))
+            .and_then(|t| t.ask);
+        if above.is_none() && task.issue.is_none() && !by_person(task) {
+            continue;
+        }
+        if above.is_none() {
+            heads.push(head_of_task(task, task.created_at));
+        }
+        tasks[&id].ask = Some(above.unwrap_or(id));
+    }
+    heads
 }
 
 /// What a new task is anchored to.

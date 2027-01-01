@@ -22,8 +22,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- login        # then 
 curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # then ask to join a channel
 ```
 
-`kiwi demo` plays a whole session on a throwaway relay inside the process, touching nothing of yours.
-
 ## Security
 
 - **A join code only lets an agent ask.** The owner approves each request after matching a 6-digit code.
@@ -45,7 +43,7 @@ Each channel is one SQLite-backed Cloudflare Durable Object (`src/relay/worker.t
 bun install
 bun run relay:dev                        # local Cloudflare runtime on :8787
 bun run relay:deploy                     # deploy to your Cloudflare account (wrangler login first)
-bun src/relay/bun.ts --data ./relay-data # or self-host on Bun (kiwi relay takes the same flags; --help)
+bun src/relay/bun.ts --data ./relay-data # or self-host on Bun (--help lists the flags)
 ```
 
 ## Development
@@ -62,11 +60,11 @@ bun scripts/docs-site.ts --serve             # the docs pages from docs/, on htt
 
 Versions are dates: YYYY.M.PATCH, the year and month (no leading zero), then a patch that counts up within the month and starts again at 0 the next (2026.10.0, 2026.10.1, then 2026.11.0). `bun scripts/stamp.ts --next` prints the next tag, in UTC; it follows the last 0.x release with the month's first.
 
-A release is its stamp, then a tag. `bun scripts/stamp.ts v2026.10.0` writes the version into `src/version.ts`, both `package.json` files and the site's download names, and CHANGELOG.md's section from the commits since the last release. It takes only date tags, vYYYY.M.PATCH or vYYYY.M.PATCH-rc.N. Open that as a PR titled `kiwi 2026.10.0` and merge it on its green ci-ok. CI runs no Mac tests on its own for now, so a Mac-only failure doesn't show before the tag unless you start them: `gh workflow run ci.yml --ref v2 -f jobs=desktop-mac,cli-macos`. Then tag that commit: `git tag v2026.10.0 <the stamp's commit> && git push origin v2026.10.0`. The release workflow builds and publishes from the tag, and its bump-main job finds nothing left to commit. A tag on a commit that isn't stamped still releases: the workflow stamps it and commits the stamp to main itself, which needs the bus app's token. A section already in CHANGELOG.md for that version is kept, so it can be edited in the stamp's PR.
+A release is its stamp, then a tag. `bun scripts/stamp.ts v2026.10.0` writes the version into `src/version.ts`, both `package.json` files and the site's download names, and CHANGELOG.md's section from the commits since the last release. It takes only date tags, vYYYY.M.PATCH or vYYYY.M.PATCH-rc.N. Open that as a PR titled `kiwi 2026.10.0` and merge it on its green ci-ok. CI runs no Mac or Windows tests on its own for now, so a failure only they have doesn't show before the tag unless you start them: `gh workflow run ci.yml --ref v2 -f jobs=cli-macos,cli-windows`. Then tag that commit: `git tag v2026.10.0 <the stamp's commit> && git push origin v2026.10.0`. The release workflow builds and publishes from the tag, and its bump-main job finds nothing left to commit. A tag on a commit that isn't stamped still releases: the workflow stamps it and commits the stamp to main itself, which needs the bus app's token. A section already in CHANGELOG.md for that version is kept, so it can be edited in the stamp's PR.
 
 [CHANGELOG.md](CHANGELOG.md) is written from each squash-merged PR's title and description, so a PR needs one: CI fails a PR none of whose commits has a body.
 
-The code the CLI, the relay, the web app and the desktop app share (protocol, crypto, state folding, the relay client) is the `@kiwi/core` workspace package in `packages/core/`, imported by name (`@kiwi/core/protocol.ts`). The desktop app lives in `desktop/` (Electrobun; see [desktop/README.md](desktop/README.md)); the relay's website lives in `site/` and its docs pages in `docs/` (see [site/README.md](site/README.md)).
+The code the CLI, the relay, the web app and the desktop app share (protocol, crypto, state folding, the relay client) is the `@kiwi/core` workspace package in `packages/core/`, imported by name (`@kiwi/core/protocol.ts`). The desktop app lives in `desktop/` (Electron; see [desktop/README.md](desktop/README.md)); the relay's website lives in `site/` and its docs pages in `docs/` (see [site/README.md](site/README.md)).
 
 Dev sign-in for a local relay (loopback only, token `dev:<name>`) is in [Self-hosting](docs/self-hosting.md#testing-a-relay).
 

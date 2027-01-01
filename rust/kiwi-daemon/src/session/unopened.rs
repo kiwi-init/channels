@@ -42,6 +42,12 @@ impl Unopened {
         self.skipped.extend(seqs);
     }
 
+    pub(super) fn usable_from(&self, first: i64) -> i64 {
+        (first..)
+            .find(|seq| !self.skipped.contains(seq))
+            .unwrap_or(first)
+    }
+
     pub(super) fn read_to(&self, head: i64) -> i64 {
         let last = self.closed.range(..=head).next_back();
         last.copied().unwrap_or(0)
@@ -1117,7 +1123,9 @@ mod tests {
                 ch.give_key(&mut s.access);
                 ch.read(s).await;
             }
-            let ours = ch.store.written_by(&ch.access.id, old.history, Some(home));
+            let ours = ch
+                .store
+                .written_by("ROOM", &ch.access.id, old.history, Some(home));
             let base = json!({ "n": 1 });
             let keep = Change::KeepBase { base: &base };
             assert!(!ours.log_change("ROOM", keep).unwrap());
@@ -1436,7 +1444,11 @@ mod tests {
         store.log_forget(home.path(), "ROOM").unwrap();
         assert!(note().is_empty());
         let keys = super::super::people::identity_dir(home.path(), "ROOM");
-        std::fs::create_dir_all(keys).unwrap();
+        std::fs::create_dir_all(&keys).unwrap();
+        assert!(note().is_empty(), "a folder alone is no key");
+        std::fs::write(keys.join("ash.json"), r#"{"name":"ash","pk":"ash-pk"}"#).unwrap();
+        let channels = r#"{"channels":{"main":{"roomId":"ROOM"}}}"#;
+        std::fs::write(home.path().join("config.json"), channels).unwrap();
         assert_eq!(note(), new);
     }
 

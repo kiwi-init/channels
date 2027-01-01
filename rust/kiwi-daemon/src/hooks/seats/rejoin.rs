@@ -68,6 +68,7 @@ fn keyless(ctx: &Ctx, cfg: &Config, al: &str, ag: &str) -> Option<String> {
     keys.identity(room, ag)
         .is_none_or(|id| id.name != ag)
         .then(|| format!("{ag} has no key in \"{al}\" on this machine"))
+        .or_else(|| crate::session::people::left_here(cfg, ctx.home, room, ag))
 }
 
 fn launched(ctx: &Ctx, b: &Binding) -> bool {

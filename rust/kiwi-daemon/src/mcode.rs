@@ -16,8 +16,8 @@ pub struct Session {
 
 pub struct Saved {
     pub transcript: PathBuf,
-    workspace: String,
-    title: Option<String>,
+    pub workspace: String,
+    pub title: Option<String>,
     pub status: String,
     pub updated_at: i64,
 }
@@ -72,7 +72,7 @@ pub fn session_of(pid: u32) -> Option<Session> {
     found
 }
 
-fn remembered(record: &Value) -> Option<Session> {
+pub fn remembered(record: &Value) -> Option<Session> {
     let session = record.get("mcode")?;
     Some(Session {
         id: session.get("id")?.as_str()?.to_owned(),
@@ -98,7 +98,7 @@ fn resumed(record: &Value, pid: u32, env: &Env, procs: &dyn Procs) -> Option<Ses
         .then_some(session)
 }
 
-fn pane_title(session: &Session, saved: &Saved) -> String {
+pub fn pane_title(session: &Session, saved: &Saved) -> String {
     let title = saved
         .title
         .as_deref()

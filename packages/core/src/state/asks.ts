@@ -1,7 +1,10 @@
 import type { Frozen } from "./types.ts";
+import { omit } from "../omit.ts";
 import { asksPeople } from "../personality.ts";
 import { GENERAL_ROOM, ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
 import { sentHere } from "../room-rules.ts";
+import { cutText } from "../whole-text.ts";
+import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
@@ -23,16 +26,31 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string,
     id: m.seq,
     by: m.from,
     pk,
-    words: String(m.body ?? "")
-      .trim()
-      .slice(0, ASK_WORDS_MAX),
+    words: cutText(String(m.body ?? "").trim(), ASK_WORDS_MAX),
     at,
     ...(room !== undefined ? { room } : {}),
   };
 }
 
 export const tooOldToFileUnder = (seq: number): string =>
-  `#${seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+  `#${seq} is too old to file a task under: no person's message that a channel still knows holds it. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+
+export type WireHead = AskHead & { words: string; at: number; lost?: true };
+
+export const headToWire = (h: AskHead): WireHead => ({ ...h, words: h.words ?? "", at: h.at ?? 0, ...(h.words === undefined || h.at === undefined ? { lost: true } : {}) });
+
+export const headFromWire = ({ lost, ...h }: WireHead): AskHead => (lost ? omit(h, "at", ...(h.words === "" ? (["words"] as const) : [])) : h);
+
+const ON_ISSUE = "#";
+
+export const packAsks = (heads: readonly AskHead[]): Authors => packAuthors(new Map(heads.map((h) => [h.id, `${h.onIssue ? ON_ISSUE : (h.pk ?? "")} ${h.room ?? ""} ${h.by}`])));
+
+export function unpackAsks(packed: unknown): AskHead[] {
+  return (unpackAuthors(packed) ?? []).flatMap(([id, said]): AskHead[] => {
+    const [, pk, room, by] = /^(\S*) (\S*) (.+)$/.exec(said) ?? [];
+    return by === undefined ? [] : [{ id, by, ...(pk === ON_ISSUE ? { onIssue: true as const } : pk ? { pk } : {}), ...(room ? { room } : {}) }];
+  });
+}
 
 export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, string>; tasks: ReadonlyMap<number, unknown> }): AskHead {
   const room = look.roomOf.get(head.id) ?? (look.tasks.has(head.id) ? GENERAL_ROOM : head.room);
@@ -40,8 +58,11 @@ export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, stri
 }
 
 export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): string | null {
-  return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? head.words : null;
+  return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? (head.words ?? null) : null;
 }
+
+export const wordsGone = (state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): boolean =>
+  head.words === undefined && askWords(state, { ...head, words: "" }, me) !== null;
 
 export function askOfMessage(look: Lookup, seq: number): number | undefined {
   const spec = commentedSpec(look.specs, seq);
@@ -62,8 +83,32 @@ export function fileTask(look: Filing, task: Task, re: number | undefined, byPer
   const fromParent = task.from !== undefined ? look.tasks.get(task.from)?.ask : undefined;
   if (fromParent !== undefined) return fromParent;
   if (!byPerson && !task.issue) return undefined;
-  look.askHeads.set(task.id, { id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
+  look.askHeads.set(task.id, headOfTask(task, at));
   return task.id;
+}
+
+const headOfTask = (task: Frozen<Task>, at: number): AskHead => ({
+  id: task.id,
+  by: task.createdBy,
+  ...(task.issue ? { onIssue: true as const } : {}),
+  words: cutText(task.title, ASK_WORDS_MAX),
+  at,
+  room: GENERAL_ROOM,
+});
+
+export const markIssues = (heads: readonly AskHead[], tasks: ReadonlyMap<number, Task>): AskHead[] =>
+  heads.map((h) => (h.pk === undefined && tasks.get(h.id)?.issue ? { ...h, onIssue: true as const } : h));
+
+export const goneHeads = (heads: readonly AskHead[], isAgent: (name: string) => boolean): Set<number> => new Set(heads.filter((h) => !h.onIssue && isAgent(h.by)).map((h) => h.id));
+
+export function fileUnfiled(tasks: ReadonlyMap<number, Task>, byPerson: (task: Task) => boolean): AskHead[] {
+  return [...tasks.values()].flatMap((task): AskHead[] => {
+    if (task.ask !== undefined) return [];
+    const above = task.from !== undefined ? tasks.get(task.from)?.ask : undefined;
+    if (above === undefined && !task.issue && !byPerson(task)) return [];
+    task.ask = above ?? task.id;
+    return above === undefined ? [headOfTask(task, task.createdAt)] : [];
+  });
 }
 
 export function askRefusal(

@@ -4,11 +4,20 @@
 use serde_json::Value;
 use std::path::Path;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Busy,
+    Idle,
+    Shell,
+    Waiting,
+}
+
 /// What Claude Code's session file says.
 #[derive(Debug, PartialEq)]
 pub struct ClaudeSession {
     pub session_id: String,
     pub idle: bool,
+    pub status: Option<Status>,
     /// When the status last changed, in ms since the epoch.
     pub since: Option<u64>,
 }
@@ -22,9 +31,17 @@ pub fn claude_session(dir: &Path, pid: u32) -> Option<ClaudeSession> {
         .as_str()
         .filter(|s| !s.is_empty())?
         .to_owned();
+    let status = match v.get("status").and_then(Value::as_str) {
+        Some("busy") => Some(Status::Busy),
+        Some("idle") => Some(Status::Idle),
+        Some("shell") => Some(Status::Shell),
+        Some("waiting") => Some(Status::Waiting),
+        _ => None,
+    };
     Some(ClaudeSession {
         session_id,
-        idle: v.get("status").and_then(Value::as_str) == Some("idle"),
+        idle: status == Some(Status::Idle),
+        status,
         since: v.get("statusUpdatedAt").and_then(Value::as_u64),
     })
 }
@@ -47,6 +64,7 @@ mod tests {
             Some(ClaudeSession {
                 session_id: "s-9".into(),
                 idle: true,
+                status: Some(Status::Idle),
                 since: Some(1700)
             })
         );

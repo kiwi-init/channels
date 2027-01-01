@@ -101,6 +101,8 @@ const MAX_RELEASES = 30;
 
 const MAX_SHAS = 300;
 
+const BEFORE_ALL_TASKS = 0;
+
 const MAX_RUNS = 500;
 
 export const prKey = (repo: string, number: number): string => `${repo.toLowerCase()}#${number}`;
@@ -209,7 +211,7 @@ export function applyGithub(g: GithubState, items: readonly GithubNote[], seq: n
         number: i.number,
         state,
         at: i.at,
-        seq: was?.seq ?? seq,
+        seq: was?.seq ?? (g.mergedBefore?.has(key) ? BEFORE_ALL_TASKS : seq),
         ...(happened !== undefined ? { happened } : {}),
         ...(mergedAt !== undefined ? { mergedAt } : {}),
         ...(i.title ? { title: i.title } : {}),

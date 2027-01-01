@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readUpChoices } from "@kiwi/core/up-outcome.ts";
 import { loadConfig, updateConfig, type SeatRecord } from "../src/config.ts";
 import type { Liveness } from "../src/hold.ts";
 import { processStart } from "../src/pid.ts";
@@ -132,8 +131,7 @@ describe("kiwi up offers a seat that stopped this boot, and a short boot keeps t
       `offer    stopped in ch (${dir}): it stopped at 09:30, after this computer started: its session's process ended; to bring it back: kiwi up --seat stopped -c ch`,
       `running  live in ch (${dir}): its session is still running`,
     ]);
-    const app = readUpChoices(JSON.stringify({ seats: plans.map((p) => planJson(p, p.as === "ran")), tmux: true }));
-    expect(app?.seats.map((s) => [s.handle, s.result, s.before, s.stopped ?? null])).toEqual([
+    expect(plans.map((p) => planJson(p, p.as === "ran")).map((s) => [s.handle, s.result, s.before, s.stopped ?? null])).toEqual([
       ["ran", "planned", true, null],
       ["stopped", "planned", false, "it stopped at 09:30, after this computer started: its session's process ended"],
       ["live", "running", false, null],

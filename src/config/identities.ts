@@ -278,7 +278,7 @@ export const keysIn = (roomId: string): Keys => keysAt(identityDir(roomId));
 
 export const identitiesIn = (roomId: string): string[] => keysIn(roomId).names;
 
-export const seatHere = (roomId: string): boolean => existsSync(identityDir(roomId)) && readdirSync(identityDir(roomId)).some((f) => f.endsWith(".json"));
+export const seatHere = (roomId: string): boolean => identitiesIn(roomId).length > 0;
 
 export function identitiesNear(roomId: string): string[] {
   const shared = join(home(), "identities");

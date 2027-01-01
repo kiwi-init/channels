@@ -5,20 +5,24 @@
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::hooks::config;
+use crate::session::card::Refreshed;
 use crate::session::http::{Url, connects};
 use crate::session::key_files::key_after;
 use crate::session::people::{
-    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
-    owner_cant_leave, set_aside,
+    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, gone_here, identity_dir, keys_in,
+    members_in, owner_cant_leave, set_aside,
 };
 use crate::session::relay_api::noting_gone;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
-use crate::{Failure, Shared};
+use crate::{Failure, SeatSession, Shared};
+use kiwi_core::ChannelState;
+use kiwi_core::card::Given;
 use kiwi_core::membership::inline_text;
 use kiwi_core::room_rules::sent_to;
 use kiwi_core::wake::{as_option, channel_option};
+use kiwi_core::wire::Card;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -35,6 +39,9 @@ pub const COLORS: [&str; 10] = [
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
+        ["me"] => me(shared, c).await,
+        ["me", "card"] => card(shared, c).await,
+        ["me", "prompt"] => prompt(shared, c).await,
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
         ["me", "unpair"] => unpair(shared).await,
@@ -43,6 +50,85 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["leave"] | ["channel", "leave"] => Box::pin(leave(shared, c, None)).await,
         _ => return None,
     })
+}
+
+async fn own_seat(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, SeatSession), Failure> {
+    let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    Ok((alias, seat))
+}
+
+async fn state_now(shared: &Arc<Shared>, s: &mut Session) -> Result<ChannelState, Failure> {
+    s.look_again();
+    let view = s.state(&shared.store, now_ms()).await;
+    Ok(view.map_err(|r| fail(r.text()))?.state)
+}
+
+async fn me(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, seat) = own_seat(shared, c).await?;
+    let mut s = seat.lock().await;
+    let state = state_now(shared, &mut s).await?;
+    let me = s.me();
+    let member = state.members.get(me);
+    let persona = member.and_then(|m| m.persona.as_ref());
+    let color = member.and_then(|m| m.color.as_deref());
+    let card = member.and_then(|m| m.card.as_ref()).map(|c| &c.card);
+    let named = persona.map_or(String::new(), |p| format!(", {}", p.name));
+    let mut lines = vec![format!("you are {me}{named} in \"{alias}\"")];
+    lines.extend(color.map(|c| format!("colour: {c}")));
+    lines.extend(card.map(|c| format!("card: {}", shown_card(Some(c)))));
+    done(
+        lines.join("\n"),
+        json!({ "member": me, "channel": alias, "color": color, "card": card }),
+    )
+}
+
+fn shown_card(card: Option<&Card>) -> String {
+    kiwi_core::format::card_line(card, false, true)
+}
+
+async fn card(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (_, seat) = own_seat(shared, c).await?;
+    let asking = super::join::asking(c);
+    let detected = asking.detected(&c.cwd).await;
+    let tools = arg(c, "tools").unwrap_or_default().split(',');
+    let given = Given {
+        model: arg(c, "model").map(str::to_string),
+        note: arg(c, "note").map(str::to_string),
+        tools: tools.map(str::to_string).collect(),
+        fresh: None,
+    };
+    let real = crate::hooks::here::real_session(&asking.who);
+    let mut s = seat.lock().await;
+    s.look_again();
+    let refreshed = s
+        .refresh_card(&shared.store, detected.card(), &given, real)
+        .await
+        .map_err(send_fail)?;
+    let state = state_now(shared, &mut s).await?;
+    let me = state.members.get(s.me());
+    let card = me.and_then(|m| m.card.as_ref()).map(|c| &c.card);
+    let (said, sent) = match refreshed {
+        Refreshed::Sent => ("card", true),
+        Refreshed::Unchanged => ("card unchanged", false),
+        Refreshed::Kept(why) => return Err(fail(format!("your card wasn't sent: {why}"))),
+    };
+    done(
+        format!("{said}: {}", shown_card(card)),
+        json!({ "sent": sent, "card": card }),
+    )
+}
+
+async fn prompt(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, seat) = own_seat(shared, c).await?;
+    let mut s = seat.lock().await;
+    let state = state_now(shared, &mut s).await?;
+    let text = super::join::prompt(&shared.home, c, (&alias, s.me()), &state);
+    done(text.as_str(), json!({ "prompt": text }))
 }
 
 async fn remote(shared: &Arc<Shared>, c: &CmdParams) -> Out {
@@ -259,14 +345,11 @@ fn forget_here(
     let room = seat.room.as_str();
     let deleted = forget_member(&shared.home, &shared.store, alias, me, seat);
     if let Err(e) = &deleted
-        && keys_in(&shared.home, room).names.iter().any(|n| n == me)
+        && !gone_here(&shared.home, me, seat)
     {
         return Err(fail(e.clone()));
     }
-    if let Some(h) = shared.agent(alias, me).filter(|h| h.spec.harness == "none") {
-        shared.close_seat(alias, me);
-        h.tell(crate::agent::Ctl::Stop);
-    }
+    super::run::left_for_good(shared, alias, me);
     let mut kept = deleted.map_err(fail)?;
     let stays = |e: rusqlite::Error| {
         fail(format!(
@@ -277,8 +360,7 @@ fn forget_here(
     shared.store.forget_let_in(room, &seat.pk).map_err(stays)?;
     let cfg = config::load(&shared.home).map_err(fail)?;
     let whole = config::channel(&cfg, alias).is_none();
-    let left = keys_in(&shared.home, room);
-    let mut others = left.names;
+    let mut others = members_in(&cfg, &shared.home, room);
     others.retain(|n| !whole && n != me);
     if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
@@ -287,10 +369,38 @@ fn forget_here(
     Ok(Forgotten {
         whole,
         others,
-        unread: left.unread.into_iter().next(),
+        unread: keys_in(&shared.home, room).unread.into_iter().next(),
         after: key_after(&shared.home, me, seat),
         kept,
     })
+}
+
+/// An agent on its way out of its channel. Unless it left, it stays when this is dropped.
+pub(crate) struct Leaver<'a> {
+    shared: &'a Shared,
+    alias: &'a str,
+    name: &'a str,
+    left: bool,
+}
+
+impl<'a> Leaver<'a> {
+    pub(crate) fn new(shared: &'a Shared, alias: &'a str, name: &'a str) -> Self {
+        shared.plugins.harness.leaves(alias, name);
+        Self {
+            shared,
+            alias,
+            name,
+            left: false,
+        }
+    }
+}
+
+impl Drop for Leaver<'_> {
+    fn drop(&mut self) {
+        if !self.left && self.shared.agent(self.alias, self.name).is_some() {
+            self.shared.plugins.harness.stays(self.alias, self.name);
+        }
+    }
 }
 
 async fn gone_for_good(
@@ -418,20 +528,14 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             _ => Err(fail(owner_cant_leave(&flags))),
         };
     }
-    if here
-        && shared
-            .agent(&alias, &me)
-            .is_some_and(|h| h.spec.harness != "none")
-    {
-        return Err(fail(format!(
-            "the daemon runs {me}, so nothing was forgotten: end it first with `kiwi agent end {me} {}`",
-            channel_option(&alias)
-        )));
-    }
     let key = seat_key(&s);
     let keys = keys_in(&shared.home, &key.room);
     if !keys.names.contains(&me) {
         return Err(fail(format!("{me} isn't in {alias} on this computer")));
+    }
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    if let Some(left) = session::people::left_here(&cfg, &shared.home, &key.room, &me) {
+        return Err(fail(left));
     }
     let relay = Url::parse(&s.access.relay).ok_or_else(|| {
         fail(format!(
@@ -450,6 +554,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             away = stays_away(&relay, why, f) => away?,
             () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
         }
+        let _leaver = Leaver::new(shared, &alias, &me);
         let gone = forget_here(shared, &alias, &me, &key)?;
         return done(
             format!(
@@ -464,12 +569,16 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             }),
         );
     }
-    let left = s.leave(&shared.store).await.map_err(|e| fail(e.text()))?;
-    let (back, failed) = match left {
-        Leaving::Left { back, failed } => (back, failed),
-        Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
+    let mut leaver = Leaver::new(shared, &alias, &me);
+    let left = match s.leave(&shared.store).await {
+        Ok(Leaving::Left { back, failed }) => Ok((back, failed)),
+        Ok(Leaving::NotReached(u)) => Err(answers_badly(&u.origin, &u.why)),
+        Err(e) => Err(fail(e.text())),
     };
+    let (back, failed) = left?;
+    leaver.left = true;
     let gone = forget_here(shared, &alias, &me, &key)
+        .inspect_err(|_| super::run::left_for_good(shared, &alias, &me))
         .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();
     if !back.is_empty() {

@@ -95,6 +95,13 @@ fn word<'a>(m: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+pub(crate) fn named_channel<'a>(
+    args: &'a Map<String, Value>,
+    env: &'a Map<String, Value>,
+) -> Option<&'a str> {
+    word(args, &["channel", "c"]).or_else(|| word(env, &["CHANNELS_CHANNEL", "KIWI_CHANNEL"]))
+}
+
 fn env_var<'a>(env: &'a Env, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
         .find_map(|k| env.get(*k).map(String::as_str))
@@ -279,10 +286,13 @@ fn resolve_as(ctx: &Ctx, who: &Here, a: &Ask) -> Result<(String, String), String
     if seats::seat_held_away(&cfg, &alias, &name, ctx) {
         return Err(held_text(&alias, &name));
     }
-    if let Some(room) = room_of(&cfg, &alias)
-        && !crate::session::people::identities_in(home, room).contains(&name)
-    {
-        return Err(format!("{name} has no key in \"{alias}\" on this machine"));
+    if let Some(room) = room_of(&cfg, &alias) {
+        if !crate::session::people::identities_in(home, room).contains(&name) {
+            return Err(format!("{name} has no key in \"{alias}\" on this machine"));
+        }
+        if let Some(left) = crate::session::people::left_here(&cfg, home, room, &name) {
+            return Err(left);
+        }
     }
     Ok((alias, name))
 }
@@ -323,8 +333,7 @@ fn channel_alias(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask) -> Result<String,
     if linked.as_ref().is_some_and(Vec::is_empty) {
         return Err("that link is to a channel this machine hasn't joined".into());
     }
-    let explicit = word(a.args, &["channel", "c"])
-        .or_else(|| word(a.env, &["CHANNELS_CHANNEL", "KIWI_CHANNEL"]))
+    let explicit = named_channel(a.args, a.env)
         .map(str::to_string)
         .or_else(|| {
             linked
@@ -528,7 +537,7 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
             };
             let mine: Vec<String> = room
                 .as_deref()
-                .map(|r| crate::session::people::identities_in(ctx.home, r))
+                .map(|r| crate::session::people::members_in(cfg, ctx.home, r))
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|n| !skip(n))

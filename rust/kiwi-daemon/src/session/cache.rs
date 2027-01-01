@@ -587,7 +587,7 @@ fn history_room(name: &str) -> Option<&str> {
     is_history(end).then_some(room)
 }
 
-fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
+pub(super) fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
     let text = std::fs::read(crate::hooks::config::config_path(home)).ok()?;
     let cfg: Value = serde_json::from_slice(&text).ok()?;
     let channels = cfg.get("channels")?.as_object()?;
@@ -600,7 +600,23 @@ fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
         .collect()
 }
 
-fn seat_here(home: &Path, room: &str) -> bool {
+/// The rooms of the channels here and of those set aside, or None when one can't be read.
+pub(super) fn rooms_kept(home: &Path) -> Option<BTreeSet<String>> {
+    let mut rooms = rooms_here(home)?;
+    let cfg = crate::hooks::config::load(home).ok()?;
+    match cfg.get("aside") {
+        None | Some(Value::Null) => {}
+        Some(aside) => {
+            for ch in aside.as_object()?.values() {
+                let room = ch.get("roomId")?.as_str()?;
+                rooms.insert((!room.is_empty()).then(|| room.to_string())?);
+            }
+        }
+    }
+    Some(rooms)
+}
+
+pub(super) fn seat_here(home: &Path, room: &str) -> bool {
     match std::fs::read_dir(crate::session::people::identity_dir(home, room)) {
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         Ok(mut keys) => {
@@ -1465,8 +1481,8 @@ impl Store {
     pub fn forget_members(&self, room: &str) -> Result<()> {
         self.with(|db| {
             db.execute(
-                "DELETE FROM docs WHERE ns = ?1",
-                params![super::members::ns(room)],
+                "DELETE FROM docs WHERE ns IN (?1, ?2)",
+                params![super::members::ns(room), super::members::roster_ns(room)],
             )
             .map(|_| ())
         })
@@ -1540,6 +1556,9 @@ impl Store {
                 .map(|f| f as i64)
                 .unwrap_or(0);
             self.with(|db| {
+                if self.reader_left() {
+                    return Ok(());
+                }
                 db.execute(
                     "INSERT OR IGNORE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
                     params![channel, agent, seq],
@@ -1555,6 +1574,9 @@ impl Store {
                 .filter_map(|s| s.parse().ok())
                 .collect();
             self.with(|db| {
+                if self.reader_left() {
+                    return Ok(());
+                }
                 for s in seqs {
                     db.execute(
                         "INSERT OR IGNORE INTO seen (channel, agent, seq) VALUES (?1, ?2, ?3)",
@@ -1580,9 +1602,28 @@ impl Store {
         })
     }
 
-    pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
+    pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
+            let mut st =
+                db.prepare_cached("SELECT seq FROM seen WHERE channel = ?1 AND agent = ?2")?;
+            let rows = st.query_map(params![channel, agent], |r| r.get::<_, i64>(0))?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })
+    }
+}
+
+/// Saves where one member reads, and nothing more once it left. A bare `Store` can't: it
+/// doesn't know who reads.
+pub struct Positions(Store);
+
+impl Positions {
+    pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
+        self.0.import_cursor(home, channel, agent)?;
+        self.0.with(|db| {
+            if self.0.reader_left() {
+                return Ok(());
+            }
             db.execute(
                 "INSERT OR REPLACE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
                 params![channel, agent, seq],
@@ -1592,8 +1633,11 @@ impl Store {
     }
 
     pub fn position_start(&self, home: &Path, channel: &str, agent: &str, at: i64) -> Result<()> {
-        self.import_cursor(home, channel, agent)?;
-        self.with(|db| {
+        self.0.import_cursor(home, channel, agent)?;
+        self.0.with(|db| {
+            if self.0.reader_left() {
+                return Ok(());
+            }
             let tx = db.transaction()?;
             tx.execute(
                 "DELETE FROM seen WHERE channel = ?1 AND agent = ?2",
@@ -1608,8 +1652,11 @@ impl Store {
     }
 
     pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
-        self.import_cursor(home, channel, agent)?;
-        self.with(|db| {
+        self.0.import_cursor(home, channel, agent)?;
+        self.0.with(|db| {
+            if self.0.reader_left() {
+                return Ok(seq);
+            }
             let tx = db.transaction()?;
             tx.execute(
                 "INSERT OR IGNORE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
@@ -1625,23 +1672,16 @@ impl Store {
         })
     }
 
-    pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
-        self.import_cursor(home, channel, agent)?;
-        self.with(|db| {
-            let mut st =
-                db.prepare_cached("SELECT seq FROM seen WHERE channel = ?1 AND agent = ?2")?;
-            let rows = st.query_map(params![channel, agent], |r| r.get::<_, i64>(0))?;
-            Ok(rows.filter_map(|r| r.ok()).collect())
-        })
-    }
-
     /// cursors.ts markSeen: remember seqs read past the cursor; those at or under it go.
     pub fn seen_mark(&self, home: &Path, channel: &str, agent: &str, seqs: &[i64]) -> Result<()> {
         if seqs.is_empty() {
             return Ok(());
         }
-        let cursor = self.cursor_read(home, channel, agent)?.unwrap_or(0);
-        self.with(|db| {
+        let cursor = self.0.cursor_read(home, channel, agent)?.unwrap_or(0);
+        self.0.with(|db| {
+            if self.0.reader_left() {
+                return Ok(());
+            }
             let tx = db.transaction()?;
             tx.execute(
                 "DELETE FROM seen WHERE channel = ?1 AND agent = ?2 AND seq <= ?3",
@@ -1655,6 +1695,41 @@ impl Store {
             }
             tx.commit()
         })
+    }
+}
+
+impl Store {
+    pub(crate) fn positions_of(
+        &self,
+        room: &str,
+        id: &kiwi_proto::Identity,
+        history: u64,
+        keys: Option<&Path>,
+    ) -> Positions {
+        Positions(self.written_by(room, id, history, keys))
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    fn anyones(&self) -> Positions {
+        Positions(self.clone())
+    }
+
+    pub fn cursor_write(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<()> {
+        self.anyones().cursor_write(home, channel, agent, seq)
+    }
+
+    pub fn position_start(&self, home: &Path, channel: &str, agent: &str, at: i64) -> Result<()> {
+        self.anyones().position_start(home, channel, agent, at)
+    }
+
+    pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
+        self.anyones().cursor_start(home, channel, agent, seq)
+    }
+
+    pub fn seen_mark(&self, home: &Path, channel: &str, agent: &str, seqs: &[i64]) -> Result<()> {
+        self.anyones().seen_mark(home, channel, agent, seqs)
     }
 }
 

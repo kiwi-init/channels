@@ -571,6 +571,7 @@ pub(crate) mod tests {
         pub envs: Vec<Value>,
         pub members: Value,
         pub mood: Mood,
+        pub down: Option<(u16, &'static str)>,
         pub oldest: i64,
         pub without: Range,
         pub reads: Vec<Range>,
@@ -578,6 +579,9 @@ pub(crate) mod tests {
 
     impl Kept {
         fn take(&mut self, method: &str, path: &str, sent: &str) -> Option<(u16, Value)> {
+            if let Some((status, why)) = self.down {
+                return Some((status, json!({ "error": why })));
+            }
             let busy = Some((503, json!({ "error": "the disk is full" })));
             if method == "DELETE" && path.contains("/members/me") {
                 if self.refuses_leaving {
@@ -593,13 +597,13 @@ pub(crate) mod tests {
                 return busy;
             }
             let seq = self.envs.len() as i64 + 1;
+            let ts = 1 + self.envs.last().map_or(1000, |e| e["ts"].as_i64().unwrap());
             let post: Value = serde_json::from_str(sent).unwrap();
-            self.envs.push(
-                json!({"seq": seq, "ts": 1000 + seq, "iv": post["iv"], "ct": post["ct"], "e": 0}),
-            );
+            self.envs
+                .push(json!({"seq": seq, "ts": ts, "iv": post["iv"], "ct": post["ct"], "e": 0}));
             match self.posts {
                 Posts::AnswerLost => busy,
-                _ => Some((200, json!({ "seq": seq, "ts": 1000 + seq }))),
+                _ => Some((200, json!({ "seq": seq, "ts": ts }))),
             }
         }
 
@@ -732,6 +736,7 @@ pub(crate) mod tests {
                 envs,
                 members: json!(members),
                 mood: Mood::Fine,
+                down: None,
                 oldest: 1,
                 without: (0, 0),
                 reads: vec![],
@@ -765,11 +770,15 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn event(&self, seq: i64, ev: Value) -> Value {
+            self.event_at(seq, ev, 1, 1000 + seq)
+        }
+
+        pub(crate) fn event_at(&self, seq: i64, ev: Value, signed: i64, ts: i64) -> Value {
             use kiwi_proto::crypto::seal;
-            let p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ev": ev, "ts": 1});
+            let p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ev": ev, "ts": signed});
             let p = self.ash.sign(p.as_object().unwrap()).unwrap();
             let s = seal(&self.key, "ROOM", &Value::Object(p), false).unwrap();
-            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+            json!({"seq": seq, "ts": ts, "iv": s.iv, "ct": s.ct})
         }
 
         pub(crate) fn config(&self) -> Value {

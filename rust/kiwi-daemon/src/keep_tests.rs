@@ -96,6 +96,19 @@ fn an_agent_that_lives_elsewhere_is_left_out_and_none_at_all_is_said() {
 }
 
 #[test]
+fn an_agent_that_left_isnt_kept_although_its_key_is_still_here() {
+    let h = listed();
+    let (stays, gone, old) = (h.seat(ROOM, "stays"), h.seat(ROOM, "gone"), key("old"));
+    let cfg = json!({ "left": { ROOM: [gone] } });
+    std::fs::write(h.home.path().join("config.json"), cfg.to_string()).unwrap();
+    let got = h.keep(&[(&stays, &old), (&gone, &old)]).unwrap().unwrap();
+    let agents = got["keep"]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["pk"], stays.as_str());
+    assert_eq!(h.keep(&[(&gone, &old)]), Err(NOT_HERE.into()));
+}
+
+#[test]
 fn only_a_key_the_daemon_would_use_counts() {
     let h = listed();
     let old = key("old");

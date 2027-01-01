@@ -105,6 +105,7 @@ export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Re
     tasks.length ? `tasks: ${tasks.map((t) => `${taskId(t.id)} ${t.state}${t.owner ? ` (${t.owner})` : ""}`).join(", ")}` : null,
     "",
     spec.text,
+    spec.titleOnly ? "(closed long ago: only its title is still kept here)" : null,
   ];
   return lines.filter((l) => l !== null).join("\n");
 }

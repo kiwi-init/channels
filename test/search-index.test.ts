@@ -9,9 +9,10 @@ import type { Roster } from "@kiwi/core/state.ts";
 import { SearchCore } from "../desktop/src/search-core.ts";
 import { stampFor } from "../desktop/src/search-feed.ts";
 import type { FoldInputs, SearchAsk, SearchOp, SearchReply } from "../desktop/src/search-types.ts";
-import { bunSearchWorker, SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
+import { SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
 import { SearchIndex, type IndexStamp } from "../desktop/src/search-index.ts";
 import { openIndex, sealIndex } from "../desktop/src/search-store.ts";
+import { bunSearchWorker } from "./bun-workers.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "kiwi-search-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -333,7 +334,7 @@ describe("the search host (T977)", () => {
     let ended = 0;
     const host = new SearchHost(() => {
       spawned++;
-      const w = bunSearchWorker(join(import.meta.dir, "../desktop/src/search-worker.ts"));
+      const w = bunSearchWorker();
       return { ...w, terminate: () => (ended++, w.terminate()) };
     }, 50);
     await host.open("c", { file: join(dir, "real.idx"), key: key(), roomId: ROOM });

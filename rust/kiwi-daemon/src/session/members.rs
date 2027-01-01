@@ -10,10 +10,17 @@ use crate::store::{Result, Store};
 use kiwi_core::member_record::{self, RecordMember};
 use kiwi_proto::halves::Sent;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(super) fn ns(room: &str) -> String {
     format!("records:{room}")
+}
+
+const LEFT_DROPPED: &str = "left-members-dropped";
+
+pub(super) fn roster_ns(room: &str) -> String {
+    format!("roster:{room}")
 }
 
 impl Store {
@@ -27,11 +34,11 @@ impl Store {
 
     pub(crate) fn roster_keep(&self, room: &str, roster: &[RecordMember]) -> Result<()> {
         let v = serde_json::to_value(roster).unwrap_or(Value::Null);
-        self.put_doc_of(room, &format!("roster:{room}"), room, &v)
+        self.put_doc_of(room, &roster_ns(room), room, &v)
     }
 
     pub(crate) fn roster_kept(&self, room: &str) -> Result<Option<Vec<RecordMember>>> {
-        let kept = self.doc(&format!("roster:{room}"), room)?;
+        let kept = self.doc(&roster_ns(room), room)?;
         Ok(kept.and_then(|v| serde_json::from_value(v).ok()))
     }
 
@@ -39,6 +46,36 @@ impl Store {
     pub fn record_set(&self, room: &str, pk: &str, m: &RecordMember) -> Result<()> {
         let v = serde_json::to_value(m).unwrap_or(Value::Null);
         self.put_doc_of(room, &ns(room), pk, &v)
+    }
+
+    /// Once: the member lists and records of channels that left this computer before
+    /// leaving deleted them. Nothing goes unless all of config.json could be read.
+    pub(crate) fn drop_left_members(&self, home: &Path) -> Result<usize> {
+        if self.meta(LEFT_DROPPED)?.is_some() {
+            return Ok(0);
+        }
+        let Some(listed) = super::cache::rooms_kept(home) else {
+            return Ok(0);
+        };
+        let saved: BTreeSet<String> = self.with(|db| {
+            let mut st = db.prepare(
+                "SELECT DISTINCT ns FROM docs WHERE ns LIKE 'records:%' OR ns LIKE 'roster:%'",
+            )?;
+            st.query_map([], |r| r.get(0))?.collect()
+        })?;
+        let rooms: BTreeSet<&str> = saved
+            .iter()
+            .filter_map(|ns| ns.split_once(':').map(|(_, room)| room))
+            .filter(|room| {
+                !listed.contains(*room)
+                    && (!super::cache::seat_here(home, room) || super::people::all_left(home, room))
+            })
+            .collect();
+        for room in &rooms {
+            self.forget_members(room)?;
+        }
+        self.set_meta(LEFT_DROPPED, "1")?;
+        Ok(rooms.len())
     }
 
     /// What the TypeScript kiwi remembered in `records/<room>.json`, once.
@@ -172,6 +209,98 @@ mod tests {
         let signed = owner.sign(rec.as_object().unwrap()).unwrap();
         let text = Value::Object(signed).to_string();
         kiwi_proto::crypto::seal_with(key, &text, &member_record::record_ad(room)).unwrap()
+    }
+
+    fn saved_for(rooms: &[&str]) -> Store {
+        let store = Store::memory().unwrap();
+        let ash = unverified("ash-pk", "x");
+        for room in rooms {
+            store.record_set(room, "ash-pk", &ash).unwrap();
+            store.roster_keep(room, std::slice::from_ref(&ash)).unwrap();
+        }
+        store
+    }
+
+    fn still_saved(store: &Store, home: &Path, room: &str) -> bool {
+        let record = store.record_get(home, room, "ash-pk").unwrap().is_some();
+        assert_eq!(record, store.roster_kept(room).unwrap().is_some());
+        record
+    }
+
+    fn config(home: &Path, text: &str) {
+        std::fs::write(home.join("config.json"), text).unwrap();
+    }
+
+    #[test]
+    fn members_of_channels_left_before_go_once_and_nothing_else_does() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = saved_for(&["here", "aside", "left"]);
+        store.put_doc("prefs", "left", &json!({"a": 1})).unwrap();
+        store
+            .log_append("left", &[json!({"seq": 1, "body": "hi"})])
+            .unwrap();
+        config(
+            h,
+            r#"{"channels":{"a":{"roomId":"here"}},"aside":{"b":{"roomId":"aside"}}}"#,
+        );
+        assert_eq!(store.drop_left_members(h).unwrap(), 1);
+        assert!(still_saved(&store, h, "here") && still_saved(&store, h, "aside"));
+        assert!(!still_saved(&store, h, "left"));
+        assert!(store.doc("prefs", "left").unwrap().is_some());
+        assert_eq!(store.log_last("left").unwrap(), 1);
+        config(h, r#"{"channels":{}}"#);
+        assert_eq!(store.drop_left_members(h).unwrap(), 0, "only once");
+        assert!(still_saved(&store, h, "here"));
+    }
+
+    #[test]
+    fn no_members_go_while_config_cannot_be_read_whole_and_a_later_start_tries_again() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = saved_for(&["left"]);
+        assert_eq!(store.drop_left_members(h).unwrap(), 0, "no file");
+        for text in [
+            "",
+            "{",
+            "[]",
+            "{}",
+            r#"{"channels":[]}"#,
+            r#"{"channels":{"a":{"roomId":"here"},"b":{}}}"#,
+            r#"{"channels":{"a":7}}"#,
+            r#"{"channels":{"a":{"roomId":""}}}"#,
+            r#"{"channels":{},"aside":7}"#,
+            r#"{"channels":{},"aside":{"b":{"relay":"https://x"}}}"#,
+        ] {
+            config(h, text);
+            assert_eq!(store.drop_left_members(h).unwrap(), 0, "{text}");
+            assert!(still_saved(&store, h, "left"), "{text}");
+        }
+        config(h, r#"{"channels":{},"aside":null}"#);
+        assert_eq!(store.drop_left_members(h).unwrap(), 1);
+        assert!(!still_saved(&store, h, "left"));
+    }
+
+    #[test]
+    fn a_channel_that_is_being_joined_keeps_its_members() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = saved_for(&["joining"]);
+        config(h, r#"{"channels":{}}"#);
+        let ash = Identity::generate("ash");
+        super::super::key_files::save_identity(h, "joining", &ash).unwrap();
+        assert_eq!(store.drop_left_members(h).unwrap(), 0);
+        assert!(still_saved(&store, h, "joining"));
+
+        let store = saved_for(&["joining"]);
+        let left = json!({"channels": {}, "left": {"joining": [ash.pk]}});
+        config(h, &left.to_string());
+        assert_eq!(
+            store.drop_left_members(h).unwrap(),
+            1,
+            "that key's member left"
+        );
+        assert!(!still_saved(&store, h, "joining"));
     }
 
     #[tokio::test]

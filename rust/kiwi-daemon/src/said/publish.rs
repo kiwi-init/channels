@@ -215,7 +215,8 @@ pub(crate) async fn put(
             let re: Vec<i64> = answered.iter().filter_map(|m| m.copy.seq).collect();
             let mut to: Vec<String> = Vec::new();
             for m in answered {
-                let seat = view.state.members.values().find(|x| x.pk == m.by);
+                let by = (m.by != s.access.id.pk).then_some(&m.by);
+                let seat = view.state.members.values().find(|x| Some(&x.pk) == by);
                 if let Some(name) = seat.map(|x| x.name.clone()).filter(|n| !to.contains(n)) {
                     to.push(name);
                 }

@@ -3,6 +3,7 @@ import path from "node:path";
 import { Menu, nativeImage, nativeTheme, Tray, type MenuItemConstructorOptions, type NativeImage } from "electron";
 
 import { trayItems, type AppMenuItem, type MenuAction, type TrayItem } from "./app-menus.ts";
+import { childEnv } from "./child-env.ts";
 import { electronMenu } from "./menu-template.ts";
 import { tintTray, trayTitle, unreadLabel } from "./tray-unread.ts";
 import type { UpdateState } from "./updater.ts";
@@ -18,7 +19,7 @@ export function linuxTrayHost(): Promise<boolean> {
     execFile(
       "dbus-send",
       ["--session", "--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.NameHasOwner", "string:org.kde.StatusNotifierWatcher"],
-      { timeout: 2000 },
+      { timeout: 2000, env: childEnv() },
       (err, stdout) => resolve(!err && /boolean true/.test(stdout)),
     );
   });

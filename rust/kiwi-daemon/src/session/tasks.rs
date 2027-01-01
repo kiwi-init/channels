@@ -371,7 +371,7 @@ fn proof_ok(url: &str) -> bool {
 }
 
 impl Session {
-    async fn taken(
+    pub(super) async fn taken(
         &mut self,
         store: &Store,
         e: SendError,

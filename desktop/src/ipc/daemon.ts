@@ -13,11 +13,7 @@ import { leadReach, leadSend, leadTurns, leadWithdraw } from "../lead-turns.ts";
 import { sessionAsk } from "@kiwi/core/agent-session.ts";
 import { turnAsk, turnSend, type TurnAsk } from "@kiwi/core/lead-turns.ts";
 import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "@kiwi/core/agent-start.ts";
-import { launcherArgs, onlyArgs, readLauncherSet, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 
-const BRING_BACK_MS = 10 * 60_000;
-const PLAN_MS = 60_000;
-const REPORTS_MS = 15_000;
 const COMPACT_MS = 120_000;
 const START_MS = 60_000;
 const STOP_MS = 30_000;
@@ -46,12 +42,6 @@ export function daemonCalls(
   | "doctor"
   | "oldPrivate"
   | "deleteOldPrivate"
-  | "bringBack"
-  | "upPlan"
-  | "upChoices"
-  | "bringBackOnly"
-  | "upReports"
-  | "setLauncher"
   | "startAgent"
   | "stopAgent"
   | "switchAgent"
@@ -86,26 +76,6 @@ export function daemonCalls(
       const argv = oldPrivateArgs(mark);
       if (!argv) throw new Error("look at the old private messages before deleting them");
       return readOldPrivateGone((await runKiwi(argv, COMPACT_MS)).stdout);
-    },
-    bringBack: async () => readUpOutcomes((await runKiwi(["up", "--json"], BRING_BACK_MS)).stdout),
-    upPlan: async () => readUpOutcomes((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),
-    upChoices: async () => readUpChoices((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),
-    bringBackOnly: async (given) => {
-      const picks = readUpPicks(given);
-      if (!picks) throw new Error("pick at least one seat to bring back");
-      return readUpOutcomes((await runKiwi(["up", "--json", ...onlyArgs(picks)], BRING_BACK_MS)).stdout);
-    },
-    upReports: async (given) => {
-      const ids = reportIds(given);
-      if (!ids) throw new Error("ask for one report or more");
-      return readUpReports((await runKiwi(["up", "--reports", ids.join(","), "--json"], REPORTS_MS)).stdout);
-    },
-    setLauncher: async (seat, words) => {
-      const picked = readUpPicks([seat])?.[0];
-      const argv = picked && typeof words === "string" ? launcherArgs(picked, words) : null;
-      if (!argv) throw new Error("name one seat and the launcher's words");
-      const ran = await runKiwi(argv, REPORTS_MS);
-      return readLauncherSet(ran.stdout, ran.stderr);
     },
     startAgent: async (given) => {
       const argv = spawnArgs(given);

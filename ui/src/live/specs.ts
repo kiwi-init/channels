@@ -6,6 +6,7 @@ import { wrote } from "~/words"
 export function specsOf(state: ChannelState, me: string): Spec[] {
   const queue = specQueue(state).map((s) => s.ask)
   return [...state.specs.values()]
+    .filter((s) => !s.titleOnly)
     .sort((a, b) => a.ask - b.ask)
     .map((s): Spec => {
       const head = state.askHeads.get(s.ask)

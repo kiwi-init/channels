@@ -115,7 +115,7 @@ intents:
       - First run creates the person key
       - App restart unlocks the keys
     code:
-      - desktop/native/macos/kiwi-keys.c
+      - desktop/src/keys-el.ts
       - desktop/src/keys-controller.ts
       - desktop/src/keys-server.ts
       - desktop/src/store-sealed.ts
@@ -473,8 +473,8 @@ intents:
       - App closed to tray, still running
       - New message in another channel
     code:
-      - desktop/src/menus-eb.ts
-      - desktop/src/tray-later.ts
+      - desktop/src/menus-el.ts
+      - desktop/src/tray-unread.ts
     confidence: high
     reviewed:
       by: ojowwalker77
@@ -497,23 +497,6 @@ intents:
     reviewed:
       by: ojowwalker77
       at: 2026-11-03T19:30:04.538Z
-  - id: ship-ui-update
-    name: Ship UI Update
-    status: active
-    sentence: A UI change is published so installed apps load it, no new release.
-    actor: developer
-    triggers:
-      - Push to main touching ui or packages
-    code:
-      - desktop/scripts/ui-stage.ts
-      - desktop/src/ui-channel.ts
-      - desktop/src/ui-contract.ts
-      - scripts/ui-bundle.ts
-    confidence: medium
-    doubt: Is UI publishing a shipped path, or only a staging step?
-    reviewed:
-      by: ojowwalker77
-      at: 2026-11-03T19:30:12.190Z
   - id: self-host-relay
     name: Self-Host A Relay
     status: active
@@ -702,10 +685,8 @@ intents:
       - Open Channels on Mac or Linux
       - Quit from the tray menu
     code:
-      - desktop/electrobun.config.ts
-      - desktop/native/
-      - desktop/src/main-eb.ts
-      - desktop/src/window-eb.ts
+      - desktop/src/main-el.ts
+      - desktop/src/menus-el.ts
     confidence: high
     reviewed:
       by: ojowwalker77
@@ -1064,10 +1045,8 @@ intents:
     actor: developer
     triggers:
       - Run the refresh-dependencies skill
-      - Livewire release dispatch
     code:
       - .claude/skills/refresh-dependencies/
-      - .github/workflows/livewire-bump.yml
     confidence: high
     reviewed:
       by: ojowwalker77

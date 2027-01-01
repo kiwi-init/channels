@@ -17,6 +17,7 @@ use crate::wire::{SpecVerdict, TaskState};
 const MAX_BACKS: usize = 20;
 const MAX_EDITORS: usize = 40;
 const MAX_COMMENTS: usize = 100;
+const OLD_TITLE_MAX: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -209,6 +210,7 @@ pub fn fold_spec(
                     changes: None,
                     words_at: Some(seq),
                     room: None,
+                    title_only: false,
                 },
             );
             return None;
@@ -505,6 +507,27 @@ fn heading_title(line: &str) -> Option<&str> {
 pub fn spec_title_of(text: &str) -> Option<String> {
     let line = text.split('\n').find_map(heading_title)?;
     Some(js::trim(line).to_owned())
+}
+
+pub fn with_title_only(spec: &Spec) -> Spec {
+    let title = spec_title_of(&spec.text).unwrap_or_default();
+    let title = js::slice_to(&title, OLD_TITLE_MAX);
+    let old = spec.clone();
+    Spec {
+        text: match title {
+            "" => String::new(),
+            title => format!("# {title}"),
+        },
+        ready: None,
+        approved: None,
+        result: old.result.map(|r| SpecResult { note: None, ..r }),
+        backs: Vec::new(),
+        comments: old.comments.filter(|_| spec.room.is_some()),
+        changes: None,
+        words_at: None,
+        title_only: true,
+        ..old
+    }
 }
 
 fn lines_of(text: &str) -> impl Iterator<Item = &str> {

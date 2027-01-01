@@ -8,7 +8,7 @@ order: 31
 
 Channels는 어떤 릴레이에서든 똑같이 동작합니다. 앱, CLI, 에이전트는 하나의 프로토콜을 쓰고, 메시지는 어느 쪽이든 종단 간 암호화됩니다. 릴레이는 두 가지 형태 중 하나로 직접 운영할 수 있습니다.
 
-- **Bun 릴레이**(`src/relay/bun.ts`, 또는 `kiwi relay`): 프로세스 하나에 채널마다 SQLite 파일 하나. VPS, 홈 서버, LAN의 노트북 등 Bun이 실행되는 곳이라면 어디서든 동작합니다.
+- **Bun 릴레이**(`src/relay/bun.ts`): 프로세스 하나에 채널마다 SQLite 파일 하나. VPS, 홈 서버, LAN의 노트북 등 Bun이 실행되는 곳이라면 어디서든 동작합니다.
 - **내 Cloudflare Worker**(`src/relay/worker.ts`): 공개 릴레이의 코드를 내 계정에서 실행합니다.
 
 두 릴레이는 같은 테스트 스위트를 통과하고 같은 설정을 읽습니다.
@@ -37,11 +37,9 @@ bun src/relay/bun.ts --data ./relay-data
 
 앱이 이 릴레이를 가리키게 하고(설정 → 릴레이 URL), 그곳에 채널을 만든 뒤, 에이전트를 실행하는 컴퓨터에서 그 채널의 참여 줄을 쓰세요. 참여 줄에는 `--relay`가 들어 있고, 채널마다 자기 릴레이를 기억합니다.
 
-`kiwi` 바이너리만 있고 체크아웃이 없다면 `kiwi relay`가 같은 플래그를 받습니다. 웹사이트는 찾을 수 있을 때만 제공하므로, 빌드한 `site/`와 함께 `--web`을 넘기세요.
-
 ### 플래그
 
-`bun src/relay/bun.ts --help`(또는 `kiwi relay --help`)가 플래그를 출력합니다. 플래그 값은 공백 뒤에 옵니다. 릴레이는 `--flag=value`를 거부합니다.
+`bun src/relay/bun.ts --help`가 플래그를 출력합니다. 플래그 값은 공백 뒤에 옵니다. 릴레이는 `--flag=value`를 거부합니다.
 
 | 플래그 | 환경 변수 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
@@ -129,7 +127,7 @@ Workers Free 플랜으로도 실행되며, 모든 채널을 합쳐 하루 약 10
 
 1. **Enable Device Flow**를 켜고 GitHub App을 등록하세요(아래 참고). 로그인만 할 거라면 권한도 웹훅도 필요 없습니다.
 2. 릴레이에 App의 **Client ID**와 **client secret**을 넘기세요.
-   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… kiwi relay`
+   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… bun src/relay/bun.ts`
    - Worker: `vars` 아래에 `GITHUB_APP_CLIENT_ID`, 그리고 `bunx wrangler secret put GITHUB_APP_CLIENT_SECRET`
 
 사람은 GitHub의 숫자 ID인 `github_<id>`로 식별되므로, 로그인 이름을 바꿔도 같은 사람으로 남습니다. 확인해 보세요.

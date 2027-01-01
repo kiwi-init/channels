@@ -9,7 +9,7 @@
 use super::{Out, done, fail, pos};
 use crate::Shared;
 use crate::hooks::config::{self, Config};
-use crate::session::people::identities_in;
+use crate::session::people::members_in;
 
 use kiwi_core::format::ago;
 use kiwi_core::wake::{WakeVia, wake_key, wake_words};
@@ -67,7 +67,7 @@ fn wake_seats(home: &std::path::Path, cfg: &Config) -> Vec<Value> {
         };
         let owner = ch.get("owner").and_then(Value::as_str);
         let person = ch.get("person").and_then(Value::as_str);
-        for agent in identities_in(home, room) {
+        for agent in members_in(cfg, home, room) {
             if Some(agent.as_str()) == owner || Some(agent.as_str()) == person {
                 continue;
             }
@@ -106,7 +106,7 @@ fn set_seat_wake(
             })
             .map(|(alias, _)| wake_key(alias, agent))
             .collect();
-        let found = !keys.is_empty() && identities_in(home, room).iter().any(|a| a == agent);
+        let found = !keys.is_empty() && members_in(cfg, home, room).iter().any(|a| a == agent);
         if found {
             let mut off = wake_off(cfg);
             for k in keys {

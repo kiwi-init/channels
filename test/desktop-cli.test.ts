@@ -100,7 +100,7 @@ test("a kiwi.js with a macro doesn't build: the compile refuses macros, so none 
 }, 30_000);
 
 test.skipIf(process.platform === "win32")(
-  "every kiwi the app runs (the check of a new build, its version, its cleanup) gets neither the app's fd 3 nor KIWI_KEY_FD, BUN_OPTIONS, NODE_OPTIONS or LD_LIBRARY_PATH, and loads no bunfig.toml or .env from the folder it runs in (T1062)",
+  "every kiwi the app runs (the check of a new build, its version, its cleanup) gets neither the app's fd 3 nor BUN_OPTIONS, NODE_OPTIONS or LD_LIBRARY_PATH, and loads no bunfig.toml or .env from the folder it runs in (T1062)",
   async () => {
     const dir = folder();
     const bundle = join(dir, "kiwi.js");
@@ -118,7 +118,7 @@ test.skipIf(process.platform === "win32")(
       bundle,
       `import { appendFileSync, fstatSync } from "node:fs";\n` +
         `const fd3 = (() => { try { return fstatSync(3).ino; } catch { return null; } })();\n` +
-        `const env = ["KIWI_KEY_FD", "BUN_OPTIONS", "NODE_OPTIONS", "LD_LIBRARY_PATH", "KIWI_FROM_DOTENV"].filter((n) => process.env[n] !== undefined);\n` +
+        `const env = ["BUN_OPTIONS", "NODE_OPTIONS", "LD_LIBRARY_PATH", "KIWI_FROM_DOTENV"].filter((n) => process.env[n] !== undefined);\n` +
         `appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), fd3, env }) + "\\n");\n` +
         `if (process.argv.includes("--version")) console.log("kiwi 9.9.9");\n`,
     );
@@ -142,7 +142,6 @@ test.skipIf(process.platform === "win32")(
         env: {
           ...process.env,
           KIWI_INSTALL: join(dir, "bin"),
-          KIWI_KEY_FD: "3",
           BUN_OPTIONS: `--preload=${join(dir, "preload.js")}`,
           NODE_OPTIONS: `--require=${join(dir, "preload.js")}`,
           LD_LIBRARY_PATH: dir,

@@ -2227,7 +2227,9 @@ pub fn ask_line(
         "#{} {}: {}",
         head.id,
         inline_text(&head.by, 40),
-        if kept.is_none() {
+        if crate::state::asks::words_gone(state, head, me) {
+            format!("an old request: `kiwi show {}`", head.id)
+        } else if kept.is_none() {
             "(words not shown)".to_owned()
         } else if words.is_empty() {
             "(no text)".to_owned()

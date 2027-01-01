@@ -434,12 +434,19 @@ export interface LiveDocTimes {
 export type LiveDocEnd = { kind: "ran"; changed: boolean } | { kind: "refused"; isFinal: boolean } | { kind: "never"; arrival: Arrived; isFinal: boolean; doc: Y.Doc }
 
 export const NOT_YET = Symbol("not-yet")
+export const NOT_NOW = Symbol("not-now")
 
 const isTooOld = (e: WireError): boolean => e.kind === "other" && e.tag === "old-writer"
 
 const isForGood = (e: WireError): boolean => e.kind === "gone" || isTooOld(e)
 
-export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run: (doc: Y.Doc, arrival: Arrived) => boolean | typeof NOT_YET, refusedAfter: () => void = () => {}): Promise<LiveDocEnd> {
+export function withLiveDoc(
+  open: OpenDoc,
+  th: string,
+  times: LiveDocTimes,
+  run: (doc: Y.Doc, arrival: Arrived) => boolean | typeof NOT_YET | typeof NOT_NOW,
+  refusedAfter: () => void = () => {}
+): Promise<LiveDocEnd> {
   return new Promise((done) => {
     let failed = false
     let isFinal = false
@@ -473,6 +480,7 @@ export function withLiveDoc(open: OpenDoc, th: string, times: LiveDocTimes, run:
       try {
         const changed = run(live.doc, live.arrival)
         if (changed === NOT_YET) return
+        if (changed === NOT_NOW) return never()
         const isNewer = writerFloor(live.doc) > DOC_LEVEL
         finish(changed && (failed || isNewer) ? { kind: "refused", isFinal: isFinal || isNewer } : { kind: "ran", changed })
       } finally {

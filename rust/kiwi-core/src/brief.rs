@@ -270,6 +270,7 @@ pub fn peoples_facts(state: &ChannelState) -> Cow<'_, IndexMap<String, Fact>> {
             state.members.get(by).map(|m| Setter {
                 kind: m.kind.map(|k| k.as_str()),
                 owner: m.owner,
+                active: m.active,
             })
         },
         state.lead.as_deref(),

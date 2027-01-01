@@ -23,6 +23,8 @@
     <string name="chose">%1$s が選択しました</string>
     <string name="close">閉じる</string>
     <string name="from_here_two_only">ここから先の新しいメッセージは、あなたと %1$s だけに送られます</string>
+    <string name="shut_left">%1$s はもうチャンネルにいないため、ここには書き込めません。</string>
+    <string name="shut_others">これはほかの 2 人の会話なので、ここには書き込めません。</string>
     <string name="updates">更新</string>
     <string name="connecting">接続中…</string>
     <string name="connecting_lower">接続中…</string>

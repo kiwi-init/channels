@@ -152,6 +152,17 @@ pub(crate) fn forget_for_good(shared: &Shared, alias: &str, name: &str) -> (Turn
     (stop.turn, stop.forgot)
 }
 
+/// An agent that left its channel: nothing here starts it again, and the one that runs stops
+/// once the turn it is in is over.
+pub(crate) fn left_for_good(shared: &Shared, alias: &str, name: &str) {
+    forget_for_good(shared, alias, name);
+    let running = shared.agent(alias, name);
+    shared.close_seat(alias, name);
+    if let Some(h) = running {
+        h.tell(Ctl::Stop);
+    }
+}
+
 fn room_of(home: &Path, alias: &str) -> Option<String> {
     let cfg = config::load(home).ok()?;
     config::channel(&cfg, alias)?
@@ -512,11 +523,11 @@ fn not_joined_here() -> Failure {
 }
 
 fn has_identity(home: &Path, room_id: &str, name: &str) -> bool {
-    ProtoKeys {
+    let keys = ProtoKeys {
         home: home.to_path_buf(),
-    }
-    .identity(room_id, name)
-    .is_some()
+    };
+    let here = |cfg| crate::session::people::left_here(&cfg, home, room_id, name).is_none();
+    keys.identity(room_id, name).is_some() && config::load(home).is_ok_and(here)
 }
 
 pub(crate) async fn resolve_seat_off_thread(
@@ -553,6 +564,10 @@ pub(crate) fn resolve_seat(
         })?;
         let room = room_of_code(code)?;
         let alias = alias_of_room(&shared.home, &room)?.ok_or_else(not_joined_here)?;
+        let cfg = config::load(&shared.home).map_err(fail)?;
+        if let Some(left) = crate::session::people::left_here(&cfg, &shared.home, &room, name) {
+            return Err(fail(left));
+        }
         return Ok((alias, name.to_string()));
     }
     let cfg = config::load(&shared.home).map_err(fail)?;
@@ -656,6 +671,9 @@ pub(crate) fn resolve_seat(
         )));
     };
     let room_id = ch.get("roomId").and_then(Value::as_str).unwrap_or("");
+    if let Some(left) = crate::session::people::left_here(&cfg, &shared.home, room_id, &name) {
+        return Err(fail(left));
+    }
     if room_id.is_empty() || !has_identity(&shared.home, room_id, &name) {
         return Err(fail(format!(
             "{name} has no key in \"{alias}\" on this machine"
@@ -2062,6 +2080,52 @@ mod tests {
         assert_eq!(desk.restart().await.unwrap()["data"]["started"], true);
         assert!(desk.runs() && desk.held());
         desk.close().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_starts_an_agent_that_left_although_its_key_file_stays() {
+        let desk = desk().await;
+        desk.start().await.unwrap();
+        crate::builtin::end_agent(&desk.d.shared, "main", "fox")
+            .await
+            .unwrap();
+        let entry = RunnerEntry {
+            alias: "main".into(),
+            as_: "fox".into(),
+            dir: desk.proj.to_string_lossy().into_owned(),
+            harness: "claude".into(),
+            model: None,
+            effort: None,
+            session: None,
+        };
+        keep_runner(&desk.home, &entry);
+        config::update(&desk.home, |cfg| {
+            crate::session::people::note_left(cfg, ROOM, "aa", true)
+        })
+        .unwrap();
+        let before = std::fs::read_to_string(desk.home.join("config.json")).unwrap();
+
+        let code = kiwi_proto::crypto::encode_join_code(&kiwi_proto::crypto::JoinCode {
+            room_id: ROOM.into(),
+            owner_fp: "AAAAAAAAAAAAAAAA".into(),
+        })
+        .unwrap();
+        let by_code = desk.run(json!({ "harness": "claude", "code": code, "as": "fox" }));
+        let refused = "fox left this channel on this computer; join again to use it";
+        assert_eq!(by_code.await.unwrap_err().error, refused);
+        assert_eq!(desk.start().await.unwrap_err().error, refused);
+
+        let revived = desk.run(json!({ "revive": true })).await.unwrap();
+        assert_eq!(
+            revived["data"],
+            json!({ "started": [], "forgot": ["main/fox"] })
+        );
+        assert!(read_runners(&desk.home).is_empty());
+        assert!(desk.d.shared.agent("main", "fox").is_none());
+        assert!(desk.d.shared.store.agents().unwrap().is_empty());
+        let after = std::fs::read_to_string(desk.home.join("config.json")).unwrap();
+        assert_eq!(after, before);
     }
 
     #[cfg(unix)]

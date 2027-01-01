@@ -200,7 +200,8 @@ export default {
   "v2.checkpoints.unreachable": "{name}은(는) 실행 중이 아니었습니다",
   "v2.checkpoints.channel": "채널",
   "v2.sched.title": "예약",
-  "v2.sched.note": "정한 시간에 오케스트레이터가 어떤 하네스에서든 스스로 실행하는 작업입니다. 실행마다 당신의 요청처럼 전달되고, 결과는 오케스트레이터의 채팅에 올라옵니다.",
+  "v2.sched.note":
+    "정한 시간에 오케스트레이터가 어떤 하네스에서든 스스로 실행하는 작업입니다. 실행마다 당신의 요청처럼 전달되고, 결과는 오케스트레이터의 채팅에 올라옵니다. Kiwi가 시작한 오케스트레이터에만 전달되며, 터미널에서 직접 시작한 오케스트레이터에는 아직 전달되지 않습니다.",
   "v2.sched.new": "새 예약 작업",
   "v2.sched.empty": "아직 예약된 것이 없습니다",
   "v2.sched.empty.sub": "반복 작업을 오케스트레이터에게 맡기면 요청하지 않아도 해 줍니다.",
@@ -219,7 +220,7 @@ export default {
   "v2.sched.resume": "{name} 재개",
   "v2.sched.paused": "일시정지됨",
   "v2.sched.next": "다음 {at}",
-  "v2.sched.ignored": "실행되지 않음: {name}이(가) 설정했으며, 예약 작업은 사람과 오케스트레이터만 설정할 수 있습니다",
+  "v2.sched.ignored": "실행되지 않음: {name}이(가) 설정했으며, 예약 작업은 채널에 있는 사람과 오케스트레이터만 설정할 수 있습니다",
   "v2.sched.last": "마지막 실행 {run}",
   "v2.sched.edit": "편집",
   "v2.sched.name": "이름",

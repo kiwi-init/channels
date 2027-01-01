@@ -102,9 +102,20 @@ struct ConversationScreen: View {
                     if open { report() }
                 }
                 .bar(.bottom) {
-                    if !zoom.zoomed && (talks(room) || answering != nil || sendingBack != nil) {
-                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: asked, typing: $typing)
-                            .modifier(ZoomAway(zoom: zoom))
+                    if !zoom.zoomed {
+                        if talks(room) || answering != nil || sendingBack != nil {
+                            Dock(room: room, spot: spot, replyTo: $replyTo, answering: asked, typing: $typing)
+                                .modifier(ZoomAway(zoom: zoom))
+                        } else if let place = room.placeView(spot.place), let shut = place.shut {
+                            Text(shut.words(place.title))
+                                .type(.meta)
+                                .foregroundStyle(Tone.ink2)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 12)
+                                .modifier(ZoomAway(zoom: zoom))
+                        }
                     }
                 }
                 .navigationTitle(room.spotTitle(spot.place))
@@ -129,6 +140,12 @@ struct ConversationScreen: View {
                     }
                 }
                 .onChange(of: room.placeView(spot.place)?.lastSeq) { _, _ in seen() }
+                .onChange(of: room.placeView(spot.place)?.late) { _, late in
+                    if late == true { seen() }
+                }
+                .onChange(of: model.covers.count == 0) { _, clear in
+                    if clear { seen() }
+                }
             } else {
                 Centered(title: "This channel is gone", detail: spoken("Its owner closed it, or this phone was removed from it."))
             }
@@ -168,7 +185,7 @@ struct ConversationScreen: View {
     }
 
     private func talks(_ room: RoomView) -> Bool {
-        spot.general || spot.place == room.sideKey || room.listed.contains { $0.key == spot.place }
+        spot.general || spot.place == room.sideKey || room.listed.contains { $0.key == spot.place && $0.shut == nil }
     }
 
     private func answer(_ ask: AskView) {
@@ -247,7 +264,7 @@ struct ConversationScreen: View {
     }
 
     private func seen() {
-        guard visible, scene == .active, !lock.hides else { return }
+        guard visible, scene == .active, !lock.hides, model.covers.count == 0 else { return }
         model.markRead(spot)
     }
 }

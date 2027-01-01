@@ -1,7 +1,8 @@
 use crate::Shared;
-use crate::hooks::config;
+use crate::hooks::config::{self, Config};
 use crate::pairing;
 use crate::session::history::Access;
+use crate::session::people::has_left;
 use crate::session::{info, members};
 use kiwi_core::state::types::{MemberKind, Role};
 use kiwi_proto::Identity;
@@ -86,6 +87,14 @@ fn seats_in(home: &Path, code: &JoinCode) -> Vec<Access> {
     let dir = home
         .join("identities")
         .join(crate::keys::safe(&code.room_id));
+    keys_of_members(&cfg, &dir, &code.room_id)
+        .filter_map(|id| Access::from_channel(channel, id))
+        .take(SEATS_TRIED)
+        .collect()
+}
+
+/// The newest key first, without those whose member left.
+fn keys_of_members(cfg: &Config, dir: &Path, room: &str) -> impl Iterator<Item = Identity> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -97,12 +106,8 @@ fn seats_in(home: &Path, code: &JoinCode) -> Vec<Access> {
     files
         .into_iter()
         .rev()
-        .take(SEATS_TRIED)
-        .filter_map(|(_, f)| {
-            let id: Identity = serde_json::from_slice(&std::fs::read(f).ok()?).ok()?;
-            Access::from_channel(channel, id)
-        })
-        .collect()
+        .filter_map(|(_, f)| serde_json::from_slice(&std::fs::read(f).ok()?).ok())
+        .filter(move |id: &Identity| !has_left(cfg, room, &id.pk))
 }
 
 async fn leads(shared: &Shared, led: &Led) -> bool {
@@ -138,6 +143,22 @@ pub(crate) async fn still_leads(shared: &Shared, led: &Led) -> bool {
 mod tests {
     use super::*;
     use kiwi_proto::crypto::encode_join_code;
+
+    #[test]
+    fn a_key_whose_member_left_isnt_asked_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = ["ann", "bob"].map(Identity::generate);
+        for id in &ids {
+            let file = dir.path().join(format!("{}.json", id.name));
+            std::fs::write(file, json!(id).to_string()).unwrap();
+        }
+        let cfg = json!({ "left": { "room": [ids[0].pk] } });
+        let cfg = cfg.as_object().unwrap();
+        let found: Vec<String> = keys_of_members(cfg, dir.path(), "room")
+            .map(|id| id.name)
+            .collect();
+        assert_eq!(found, ["bob"]);
+    }
 
     #[test]
     fn a_leads_word_holds_for_one_ask_to_one_computer_and_nothing_else() {

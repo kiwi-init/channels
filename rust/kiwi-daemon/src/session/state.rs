@@ -339,6 +339,18 @@ impl Session {
         }
     }
 
+    /// `store`, which keeps nothing more for this member once it left.
+    fn ours(&self, store: &Store) -> Store {
+        let keys = self.keys.as_deref();
+        store.written_by(&self.access.room, &self.access.id, self.history, keys)
+    }
+
+    /// Where this member reads, kept until it leaves.
+    pub(crate) fn positions(&self, store: &Store) -> super::cache::Positions {
+        let keys = self.keys.as_deref();
+        store.positions_of(&self.access.room, &self.access.id, self.history, keys)
+    }
+
     fn room(&self) -> String {
         self.access.room.clone()
     }
@@ -393,7 +405,7 @@ impl Session {
             return Ok(());
         };
         self.history = loaded.history;
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let store = &self.ours(store);
         self.aside = loaded.aside;
         let read = |v: Vec<Value>| -> Vec<Message> {
             v.into_iter()
@@ -546,8 +558,12 @@ impl Session {
             && self.not_whole != Some(base.map_or(0, |b| b.n))
     }
 
+    fn has_nothing(&self) -> bool {
+        self.held == 0 && self.base.is_none() && self.log.as_ref().is_none_or(Vec::is_empty)
+    }
+
     async fn replay_whole(&mut self, store: &Store, now: i64) -> End {
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let store = &self.ours(store);
         let based = self.base.as_ref().map_or(0, |b| b.n);
         let (whole, head) = match self.whole_log(based, now).await {
             Ok(Some(whole)) => whole,
@@ -595,15 +611,16 @@ impl Session {
             waited = place;
         }
         self.cached(store)?;
-        let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let ours = self.ours(store);
         self.replay_private(&ours, now).await;
-        if !self.stale() {
+        if !self.stale() && !self.has_nothing() {
             return Ok(None);
         }
         let until = self.waits_until();
         let loaded_since = waited.is_some();
         let place = match waited {
             Some(place) => place,
+            None if self.has_nothing() => pool.turns.place_with_nothing(until).await,
             None => pool.turns.place(until).await,
         };
         let (turn, saved, late) = match place {
@@ -618,9 +635,9 @@ impl Session {
                 false => Ok(()),
             };
             pool.turns.one_by_one(until, load).await?;
-            if !self.stale() {
-                return Ok(None);
-            }
+        }
+        if !self.stale() {
+            return Ok(turn.filter(|_| self.has_nothing()));
         }
         if late && when_late == WhenLate::GoesOn {
             return Ok(None);
@@ -633,14 +650,38 @@ impl Session {
         Ok(turn)
     }
 
+    async fn catch_up(
+        &mut self,
+        store: &Store,
+        now: i64,
+        when_late: WhenLate,
+    ) -> Result<(Vec<Message>, Option<Turn>), Refusal> {
+        let turn = Box::pin(self.renew(store, now, when_late)).await?;
+        let goes_first = self.has_nothing();
+        let reads = Box::pin(self.read_on(store, now));
+        let first = match turn {
+            Some(first) if goes_first => first,
+            turn => return Ok((reads.await?, turn)),
+        };
+        let read = first.tells_of_moves(reads).await;
+        let kept = self.owed_changes.is_empty() && (self.saved > 0 || self.base.is_some());
+        let end = match &read {
+            Ok(_) if kept => End::Saved,
+            Err(e) if e.only_mine() => End::OnlyMine,
+            Ok(_) | Err(_) => End::Failed,
+        };
+        let turn = self.pool.turns.end(Some(first), end);
+        Ok((read?, turn))
+    }
+
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
     pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
-        let _turn = self.renew(store, now, WhenLate::Downloads).await?;
-        self.read_on(store, now).await
+        let (log, _turn) = self.catch_up(store, now, WhenLate::Downloads).await?;
+        Ok(log)
     }
 
     async fn read_on(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
-        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
+        let store = &self.ours(store);
         self.read_again(store, now).await;
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
@@ -699,14 +740,22 @@ impl Session {
                 .or(fetched.as_ref())
                 .map(|b| b.n)
                 .unwrap_or(0);
-            let hole = start.is_some_and(|f| f > floor + 1);
+            let missing = start.filter(|f| *f > floor + 1);
+            let known = self.pool.beginning();
+            let known = known.filter(|b| missing.is_some_and(|f| f <= b.usable));
+            let hole = missing.is_some() && known.is_none();
             let from = if hole { floor } else { held_to.max(floor) };
             let page = match whole {
                 Some((w, head)) if from == 0 => (w, None, head),
                 _ => {
                     let p = history::history(&mut self.access, from, now).await?;
                     self.head = Some(p.head);
-                    (self.read_page(&p), p.first, p.head)
+                    let messages = self.read_page(&p);
+                    if let (0, Some(relay)) = (from, p.first) {
+                        let usable = self.unopened.usable_from(relay);
+                        self.pool.begins(rows::Beginning { relay, usable });
+                    }
+                    (messages, p.first, p.head)
                 }
             };
             let (fresh_msgs, page_first, page_head) = page;
@@ -716,6 +765,13 @@ impl Session {
                 self.base = None;
                 self.behind.rebuilt();
                 self.owed_changes.push(Owed::Drop { first });
+            } else if let Some(begins) = known.filter(|b| b.relay > floor + 1) {
+                self.partial = true;
+                if self.base.take().is_some() {
+                    self.behind.rebuilt();
+                    let first = begins.relay;
+                    self.owed_changes.push(Owed::Drop { first });
+                }
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
                 self.owed_changes.push(Owed::Keep { base });
@@ -804,7 +860,8 @@ impl Session {
             return Ok(c);
         }
         let head = super::info::head(&self.access).await?;
-        Ok(store
+        Ok(self
+            .positions(store)
             .cursor_start(&self.home, &self.alias, &me, head)
             .unwrap_or(head))
     }
@@ -820,7 +877,9 @@ impl Session {
             .unwrap_or(0)
             < upto;
         if behind {
-            let _ = store.cursor_write(&self.home, &self.alias, &me, upto);
+            let _ = self
+                .positions(store)
+                .cursor_write(&self.home, &self.alias, &me, upto);
         }
         self.mark_read(upto).await;
     }
@@ -918,8 +977,7 @@ impl Session {
         now: i64,
         when_late: WhenLate,
     ) -> Result<View, Refusal> {
-        let mut turn = self.renew(store, now, when_late).await?;
-        let mut messages = self.read_on(store, now).await?;
+        let (mut messages, mut turn) = self.catch_up(store, now, when_late).await?;
         // state.ts: the daemon's rows are kept while its stream heard no roster, info or
         // epoch frame; once it has, the roster and the floors are read again.
         let changed = match (self.seen, self.changes_at) {
@@ -965,7 +1023,7 @@ impl Session {
         {
             self.healed = true;
             turn = None;
-            let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
+            let ours = self.ours(store);
             let wrong = |base: &Value| {
                 kiwi_core::base_wire::base_from_wire(base)
                     .is_some_and(|b| kiwi_core::agent_state::poisoned(&b, &roster))
@@ -1079,8 +1137,7 @@ impl Session {
         {
             return None;
         }
-        store
-            .written_by(&self.access.id, self.history, self.keys.as_deref())
+        self.ours(store)
             .log_change(&self.room(), Change::Trim { base: &base })
             .ok()
             .filter(|done| *done)?;
@@ -1214,9 +1271,10 @@ impl Session {
         });
         let ahead: Vec<i64> = shown.iter().map(|m| m.seq).filter(|s| *s > up_to).collect();
         let me = self.me().to_string();
-        let _ = store.cursor_write(&self.home, &self.alias, &me, up_to);
+        let ours = self.positions(store);
+        let _ = ours.cursor_write(&self.home, &self.alias, &me, up_to);
         if !ahead.is_empty() {
-            let _ = store.seen_mark(&self.home, &self.alias, &me, &ahead);
+            let _ = ours.seen_mark(&self.home, &self.alias, &me, &ahead);
         }
         if let Some(l) = last {
             self.mark_read(l).await;
@@ -1243,7 +1301,9 @@ impl Session {
 
     pub fn landed(&mut self, store: &Store, handed: &Handed) {
         let me = self.me().to_string();
-        let _ = store.seen_mark(&self.home, &self.alias, &me, &handed.seen);
+        let _ = self
+            .positions(store)
+            .seen_mark(&self.home, &self.alias, &me, &handed.seen);
         self.handed_older(store, handed.gone);
         if self.has_more() {
             self.tell_older();
@@ -1398,6 +1458,20 @@ pub(crate) mod tests {
                 }
                 let body = if req.starts_with("GET /v1/rooms/ROOM/info") {
                     json!({"blobs": true, "files": true}).to_string()
+                } else if let Some(at) = req
+                    .strip_prefix("POST /v1/rooms/ROOM/messages/after/")
+                    .and_then(|r| r.split([' ', '?']).next())
+                    .filter(|at| **at != *envs.len().to_string())
+                    .filter(|_| !cids.keys().any(|cid| req.contains(cid)))
+                {
+                    let body = json!({ "error": format!("the channel moved past {at}"), "tag": "MovedOn" });
+                    let body = body.to_string();
+                    let res = format!(
+                        "HTTP/1.1 412 Precondition Failed\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = s.write_all(res.as_bytes()).await;
+                    continue;
                 } else if req.starts_with("POST /v1/rooms/ROOM/messages") {
                     let sent: Value =
                         serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))
@@ -1506,15 +1580,23 @@ pub(crate) mod tests {
             .unwrap();
     }
 
-    fn crew(id: &kiwi_proto::Identity, key: &str, relay: String, dir: &Path) -> Vec<Session> {
-        let access = Access {
+    pub(in crate::session) fn access_to(
+        relay: String,
+        id: &kiwi_proto::Identity,
+        key: &str,
+    ) -> Access {
+        Access {
             relay,
             room: "ROOM".into(),
             owner_pk: id.pk.clone(),
             epoch: 0,
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: id.clone(),
-        };
+        }
+    }
+
+    fn crew(id: &kiwi_proto::Identity, key: &str, relay: String, dir: &Path) -> Vec<Session> {
+        let access = access_to(relay, id, key);
         let pool: Arc<Pool> = Arc::default();
         let session = |_| {
             let mut s = Session::without_key_file("ch", dir.to_path_buf(), access.clone());
@@ -1545,6 +1627,310 @@ pub(crate) mod tests {
         let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
         assert_eq!(from_start, 2);
         server.abort();
+    }
+
+    fn asked_for(asked: &Mutex<Vec<String>>, what: &str) -> usize {
+        let asked = asked.lock().unwrap();
+        asked.iter().filter(|a| a.contains(what)).count()
+    }
+
+    struct NothingSaved {
+        store: Store,
+        asked: Arc<Mutex<Vec<String>>>,
+        crew: Vec<Session>,
+        server: tokio::task::JoinHandle<()>,
+        dir: tempfile::TempDir,
+    }
+
+    fn unusable(key: &str, seq: i64) -> Value {
+        let s = kiwi_proto::crypto::seal(key, "ROOM", &json!([seq]), false).unwrap();
+        json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+    }
+
+    impl NothingSaved {
+        async fn with(messages: i64) -> NothingSaved {
+            NothingSaved::from(1, 1, messages).await
+        }
+
+        async fn from(first: i64, usable: i64, last: i64) -> NothingSaved {
+            let id = kiwi_proto::Identity::generate("wren");
+            let key = kiwi_proto::crypto::new_channel_key();
+            let envs = (first..=last).map(|s| match s < usable {
+                true => unusable(&key, s),
+                false => envelope(&id, &key, s, &format!("hi {s}")),
+            });
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let members = json!([record(&id, &key, &id)]);
+            let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
+            let dir = tempfile::tempdir().unwrap();
+            NothingSaved {
+                store: Store::open(&dir.path().join("kiwi.db")).unwrap(),
+                asked,
+                crew: crew(&id, &key, relay, dir.path()),
+                server,
+                dir,
+            }
+        }
+    }
+
+    fn seqs(look: Result<View, Refusal>) -> Vec<i64> {
+        look.unwrap().messages.iter().map(|m| m.seq).collect()
+    }
+
+    #[tokio::test]
+    async fn sessions_with_nothing_saved_download_the_channel_once_between_them() {
+        let mut here = NothingSaved::with(6).await;
+        let (store, dir) = (&here.store, here.dir.path());
+        let (late, crew) = here.crew.split_first_mut().unwrap();
+        let looks = crew.iter_mut().map(|s| s.state(store, 5_000));
+        let comes_late = async {
+            while store.log_load(dir, "ROOM").unwrap().log.is_empty() {
+                tokio::task::yield_now().await;
+            }
+            late.state(store, 5_000).await
+        };
+        let looks = futures_util::future::join_all(looks);
+        let (mut looks, comes_late) = tokio::join!(looks, comes_late);
+        looks.push(comes_late);
+        for look in looks {
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        assert_eq!(asked_for(&here.asked, "since=0&"), 1);
+        assert_eq!(asked_for(&here.asked, "/snapshot"), 1);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_channel_whose_start_is_gone_or_unusable_is_downloaded_once_between_them() {
+        for (first, usable) in [(4, 4), (1, 4), (3, 5)] {
+            let mut here = NothingSaved::from(first, usable, 9).await;
+            for _ in 0..2 {
+                let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+                for look in futures_util::future::join_all(looks).await {
+                    assert_eq!(seqs(look), (usable..=9).collect::<Vec<_>>());
+                }
+            }
+            assert_eq!(asked_for(&here.asked, "since=0&"), 1, "{first} {usable}");
+            assert!(asked_for(&here.asked, "since=9&") >= 4);
+            let partial = here.crew.iter().filter(|s| s.partial()).count();
+            assert_eq!(partial, if first > 1 { 5 } else { 0 });
+            here.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_that_covers_the_lost_start_is_still_taken_later() {
+        let mut here = NothingSaved::from(4, 4, 9).await;
+        let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            assert!(look.is_ok());
+        }
+        let owner = here.crew[0].access.id.clone();
+        let key = here.crew[0].access.key(0).unwrap().to_string();
+        let mut base = None;
+        let mut keep = |b: FoldBase| base = Some(b);
+        let roster = Roster::default();
+        fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
+        let mut base: FoldBase = base.unwrap();
+        base.n = 5;
+        let snapshot = sealed_by(&owner, &key, &base);
+        let envs = (4..=9).map(|s| envelope(&owner, &key, s, &format!("hi {s}")));
+        let members = json!([record(&owner, &key, &owner)]);
+        let asked = here.asked.clone();
+        asked.lock().unwrap().clear();
+        let (relay, server) = relay_serving(envs.collect(), members, snapshot, asked).await;
+        for s in &mut here.crew {
+            s.access.relay = relay.clone();
+            s.state(&here.store, 5_000).await.unwrap();
+            assert_eq!(s.base.as_ref().map(|b| b.n), Some(5));
+        }
+        assert_eq!(asked_for(&here.asked, "since=0&"), 0);
+        server.abort();
+        here.server.abort();
+    }
+
+    async fn refuses_after_a_page(
+        page: Value,
+        refusal: &'static str,
+    ) -> (
+        String,
+        Arc<Mutex<(usize, usize)>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}", l.local_addr().unwrap());
+        let together = Arc::new(Mutex::new((0, 0)));
+        let counts = together.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let (counts, page) = (counts.clone(), page.to_string());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let asked = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let fine = |body: &str| {
+                        let len = body.len();
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n{body}"
+                        )
+                    };
+                    let answer = if asked.contains("since=0&") {
+                        fine(&page)
+                    } else if asked.contains("since=2&") {
+                        {
+                            let mut now = counts.lock().unwrap();
+                            now.0 += 1;
+                            now.1 = now.1.max(now.0);
+                        }
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        counts.lock().unwrap().0 -= 1;
+                        refusal.to_string()
+                    } else {
+                        fine("{}")
+                    };
+                    let _ = s.write_all(answer.as_bytes()).await;
+                });
+            }
+        });
+        (relay, together, server)
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_is_for_everybody_ends_the_wait_for_all_at_once() {
+        let too_many = "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 29\r\n\
+                        connection: close\r\n\r\n{\"error\":\"too many requests\"}";
+        let closed = "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\n\
+                      connection: close\r\n\r\n{\"error\":\"no such channel\"}";
+        for refusal in [too_many, closed] {
+            let mut here = NothingSaved::with(1).await;
+            let id = here.crew[0].access.id.clone();
+            let key = here.crew[0].access.key(0).unwrap().to_string();
+            let messages = [1, 2].map(|s| envelope(&id, &key, s, "hi"));
+            let page = json!({"messages": messages, "head": 4});
+            let (relay, together, server) = refuses_after_a_page(page, refusal).await;
+            here.crew
+                .iter_mut()
+                .for_each(|s| s.access.relay = relay.clone());
+            let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+            for look in futures_util::future::join_all(looks).await {
+                let refused = look.err().unwrap();
+                assert!(refusal.contains("429") == (refused.status() == Some(429)));
+            }
+            assert_eq!(together.lock().unwrap().1, 4);
+            server.abort();
+            here.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn the_others_load_what_the_first_saved_only_once_it_has_trimmed_too() {
+        let mut here = NothingSaved::with(6).await;
+        let [first, other, ..] = &mut here.crew[..] else {
+            panic!("a crew of five");
+        };
+        let read = first.catch_up(&here.store, 5_000, WhenLate::Downloads);
+        let (log, trims) = read.await.unwrap();
+        assert_eq!(log.len(), 6);
+        assert!(trims.is_some());
+        let moment = Duration::from_millis(200);
+        let waits = tokio::time::timeout(moment, other.sync(&here.store, 5_000)).await;
+        assert!(waits.is_err() && other.log.is_none());
+        drop(trims);
+        assert_eq!(other.sync(&here.store, 5_000).await.unwrap().len(), 6);
+        assert_eq!(asked_for(&here.asked, "since=0&"), 1);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_goes_first_with_nothing_saved_and_is_stopped_or_removed_holds_nobody_back() {
+        let refusal = "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
+                       content-length: 42\r\nconnection: close\r\n\r\n\
+                       {\"error\":\"not a member\",\"tag\":\"NotMember\"}";
+        for answer in [None, Some((0, refusal))] {
+            let mut here = NothingSaved::with(6).await;
+            let (elsewhere, _, answering) = stand_in(answer).await;
+            let (first, others) = here.crew.split_first_mut().unwrap();
+            first.access.relay = elsewhere;
+            let began = tokio::time::Instant::now();
+            let stopped = Duration::from_millis(300);
+            let first = tokio::time::timeout(stopped, first.state(&here.store, 5_000));
+            let looks = others.iter_mut().map(|s| s.state(&here.store, 5_000));
+            let (first, looks) = tokio::join!(first, futures_util::future::join_all(looks));
+            assert!(first.map_or(answer.is_none(), |look| look.is_err()));
+            for look in looks {
+                assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+            }
+            assert!(began.elapsed() < WAITS);
+            assert_eq!(asked_for(&here.asked, "since=0&"), 1);
+            here.server.abort();
+            answering.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn when_the_first_cannot_save_the_others_read_the_channel_without_a_queue() {
+        let mut here = NothingSaved::with(6).await;
+        let no_key = tempfile::tempdir().unwrap();
+        here.crew[0].keys = Some(no_key.path().to_owned());
+        let began = tokio::time::Instant::now();
+        let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        assert!(began.elapsed() < WAITS);
+        assert_eq!((here.crew[0].saved, here.crew[4].saved), (0, 6));
+        assert_eq!(asked_for(&here.asked, "since=0&"), 5);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_waited_in_vain_with_nothing_saved_reads_the_whole_channel() {
+        let mut here = NothingSaved::with(6).await;
+        let pool = here.crew[0].pool.clone();
+        let now = tokio::time::Instant::now();
+        let Place::First { turn, .. } = pool.turns.place_with_nothing(now).await else {
+            panic!("somebody else is first");
+        };
+        let [reads, writes, ..] = &mut here.crew[..] else {
+            panic!("a crew of five");
+        };
+        let store = &here.store;
+        let (read, written) = tokio::join!(
+            reads.state_to_read(store, 5_000),
+            writes.state(store, 5_000)
+        );
+        let took = now.elapsed();
+        assert!(took >= WAITS && took < WAITS * 2, "{took:?}");
+        for look in [read, written] {
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        assert_eq!(asked_for(&here.asked, "since=0&"), 2);
+        assert_eq!(
+            store.log_load(here.dir.path(), "ROOM").unwrap().log.len(),
+            6
+        );
+        drop(turn);
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn sessions_with_nothing_saved_do_not_queue_for_a_relay_that_is_gone() {
+        let mut here = NothingSaved::with(1).await;
+        let (gone, asked, answering) = stand_in(Some((0, ""))).await;
+        here.crew
+            .iter_mut()
+            .for_each(|s| s.access.relay = gone.clone());
+        assert!(here.crew[0].state(&here.store, 5_000).await.is_err());
+        let alone = asked_for(&asked, "since=0&");
+        let began = tokio::time::Instant::now();
+        let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
+        for look in futures_util::future::join_all(looks).await {
+            assert!(look.is_err());
+        }
+        assert!(began.elapsed() < WAITS);
+        assert_eq!(asked_for(&asked, "since=0&"), alone * 6);
+        here.server.abort();
+        answering.abort();
     }
 
     #[tokio::test]
@@ -2219,6 +2605,33 @@ pub(crate) mod tests {
         dir: tempfile::TempDir,
     }
 
+    fn sealed_by(owner: &kiwi_proto::Identity, key: &str, base: &FoldBase) -> Value {
+        use kiwi_core::snapshot::{bound_to, snapshot_plain, statement};
+        let hash = |b: &[u8]| {
+            let hex = kiwi_proto::crypto::blob_id(b);
+            let raw: Vec<u8> = (0..32)
+                .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+                .collect();
+            kiwi_proto::b64url(&raw)
+        };
+        let plain = snapshot_plain("ROOM", base).to_string().into_bytes();
+        let blocks: Vec<&[u8]> = plain.chunks(60_000).collect();
+        let mut packed = Vec::new();
+        for (i, block) in blocks.iter().enumerate() {
+            let len = block.len() as u16;
+            packed.push(u8::from(i + 1 == blocks.len()));
+            packed.extend(len.to_le_bytes());
+            packed.extend((!len).to_le_bytes());
+            packed.extend(*block);
+        }
+        let (n, hashed) = (base.n, hash(&plain));
+        let s = kiwi_proto::crypto::seal_bytes(key, &packed, &bound_to("ROOM", n, 0)).unwrap();
+        let over = hash(format!("{}.{}", s.iv, s.ct).as_bytes());
+        let said = statement("ROOM", n, 0, &hashed, &over);
+        let signed = owner.sign(said.as_object().unwrap()).unwrap();
+        json!({"n": n, "e": 0, "iv": s.iv, "ct": s.ct, "hash": hashed, "sig": signed["sig"]})
+    }
+
     impl PrivateRoom {
         fn store(&self, name: &str) -> Store {
             Store::open(&self.dir.path().join(name)).unwrap()
@@ -2268,31 +2681,7 @@ pub(crate) mod tests {
         }
 
         fn sealed(&self, base: &FoldBase) -> Value {
-            use kiwi_core::snapshot::{bound_to, snapshot_plain, statement};
-            let hash = |b: &[u8]| {
-                let hex = kiwi_proto::crypto::blob_id(b);
-                let raw: Vec<u8> = (0..32)
-                    .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
-                    .collect();
-                kiwi_proto::b64url(&raw)
-            };
-            let plain = snapshot_plain("ROOM", base).to_string().into_bytes();
-            let blocks: Vec<&[u8]> = plain.chunks(60_000).collect();
-            let mut packed = Vec::new();
-            for (i, block) in blocks.iter().enumerate() {
-                let len = block.len() as u16;
-                packed.push(u8::from(i + 1 == blocks.len()));
-                packed.extend(len.to_le_bytes());
-                packed.extend((!len).to_le_bytes());
-                packed.extend(*block);
-            }
-            let (n, hashed) = (base.n, hash(&plain));
-            let s = kiwi_proto::crypto::seal_bytes(&self.key, &packed, &bound_to("ROOM", n, 0))
-                .unwrap();
-            let over = hash(format!("{}.{}", s.iv, s.ct).as_bytes());
-            let said = statement("ROOM", n, 0, &hashed, &over);
-            let signed = self.owner.sign(said.as_object().unwrap()).unwrap();
-            json!({"n": n, "e": 0, "iv": s.iv, "ct": s.ct, "hash": hashed, "sig": signed["sig"]})
+            sealed_by(&self.owner, &self.key, base)
         }
 
         async fn legacy(&self, store: &Store, trimmed: Option<i64>) {
@@ -2790,11 +3179,11 @@ pub(crate) mod tests {
             let mut s = r.session(id);
             let view = s.state(&store, 50_000).await.unwrap();
             assert_eq!(view.state.tasks.get(&4).unwrap().title, "Water the plants");
-            assert!(view.state.specs.contains_key(&2));
+            assert!(!view.state.specs.contains_key(&2));
             let told = json!([view.messages, view.state]).to_string();
             assert!(!told.contains(LETTER) && !told.contains(PRIVATE_ASK));
-            assert_eq!(view.state.ask_heads.get(&2).unwrap().words, "#2");
-            assert_eq!(view.state.open_asks[0].body, "#3");
+            assert!(!view.state.ask_heads.contains_key(&2));
+            assert!(view.state.open_asks.is_empty());
             assert_eq!(told.contains(ROOM_NAME), id.name == "wren");
             assert_eq!(s.missing_private().is_some(), id.name == "wren");
         }

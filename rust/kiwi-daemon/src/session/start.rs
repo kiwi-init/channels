@@ -27,7 +27,8 @@ impl Session {
             None
         };
         let saved = at.map_or(Ok(()), |at| {
-            store.position_start(&self.home, &self.alias, &me, at)
+            self.positions(store)
+                .position_start(&self.home, &self.alias, &me, at)
         });
         let noted = saved.and_then(|()| store.forget_let_in(&self.access.room, &self.access.id.pk));
         if let Err(e) = noted {

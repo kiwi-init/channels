@@ -29,7 +29,11 @@ enum Line {
     Open,
     Cut,
     NoAnswers,
+    NoSingleReads,
+    RefusesAClaim,
 }
+
+const REFUSED_CLAIM: &str = "a-claim-the-relay-refuses";
 
 async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
     let host = relay.strip_prefix("http://").unwrap().to_string();
@@ -45,9 +49,22 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
                 if how == Line::Cut {
                     return;
                 }
-                let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
                 let mut first = vec![0u8; 65_536];
                 let n = near.read(&mut first).await.unwrap_or(0);
+                let asks = String::from_utf8_lossy(&first[..n]).into_owned();
+                if how == Line::NoSingleReads && asks.contains("limit=1&") {
+                    return;
+                }
+                if how == Line::RefusesAClaim && asks.contains(REFUSED_CLAIM) {
+                    let body = r#"{"error":"off","tag":"OffClock"}"#;
+                    let n = body.len();
+                    let said = format!(
+                        "HTTP/1.1 412 Precondition Failed\r\ncontent-length: {n}\r\nconnection: close\r\n\r\n{body}"
+                    );
+                    let _ = near.write_all(said.as_bytes()).await;
+                    return;
+                }
+                let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
                 far.write_all(&first[..n]).await.unwrap();
                 if how == Line::NoAnswers && first.starts_with(b"POST") {
                     let mut answer = Vec::new();
@@ -120,6 +137,7 @@ done
 struct World {
     owner: Identity,
     ann: Identity,
+    ant: Identity,
     lead: Identity,
     key: String,
     url: String,
@@ -136,14 +154,20 @@ impl World {
     }
 
     async fn start_with(harness: &str) -> World {
-        let [owner, ann, lead] = ["jo", "ann", "bee"].map(Identity::generate);
+        let [owner, ann, lead, ant] = ["jo", "ann", "bee", "ant"].map(Identity::generate);
         let key = kiwi_proto::crypto::new_channel_key();
         let members = json!([
             record(&owner, &key, &owner),
             person_record(&owner, &key, &ann),
-            record(&owner, &key, &lead)
+            record(&owner, &key, &lead),
+            record(&owner, &key, &ant)
         ]);
         let (url, _) = relay_with(vec![], members).await;
+        World::on([owner, ann, lead, ant], key, url, harness).await
+    }
+
+    async fn on(who: [Identity; 4], key: String, url: String, harness: &str) -> World {
+        let [owner, ann, lead, ant] = who;
         let (wire, line) = wire_to(&url).await;
         let home = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
@@ -179,6 +203,7 @@ impl World {
         let w = World {
             owner,
             ann,
+            ant,
             lead,
             key,
             url,
@@ -232,6 +257,11 @@ impl World {
     }
 
     async fn log(&self) -> Vec<Message> {
+        let all = self.all().await;
+        all.into_iter().filter(|m| m.kind == "msg").collect()
+    }
+
+    async fn all(&self) -> Vec<Message> {
         let access = crate::session::history::Access {
             relay: self.url.clone(),
             room: "ROOM".into(),
@@ -243,8 +273,7 @@ impl World {
         let store = crate::store::Store::memory().unwrap();
         let away = tempfile::tempdir().unwrap();
         let mut s = crate::session::state::Session::new("ch", away.path().into(), access);
-        let log = s.sync(&store, 5_000).await.unwrap();
-        log.into_iter().filter(|m| m.kind == "msg").collect()
+        s.sync(&store, 5_000).await.unwrap()
     }
 
     fn message(&self, by: &Identity, id: &str, body: &str) -> Value {
@@ -1030,4 +1059,596 @@ async fn an_app_removed_on_another_branch_of_the_list_speaks_no_more() {
     let m = w.message(&w.owner, "qqqqqqqqqqqqqqqq", "still me?");
     let p = w.asked(&w.owner, "submit", Some(&this_mac), &m);
     assert_eq!(w.run("turn-submit", &p).await, Err("not_here"));
+}
+
+const HOUR: i64 = 3_600_000;
+
+fn due(name: &str) -> String {
+    format!("Scheduled task \\\"{name}\\\"")
+}
+
+fn daily_in(hours: i64) -> (String, String) {
+    let at = jiff::Timestamp::from_millisecond(crate::store::now_ms() + hours * HOUR).unwrap();
+    let at = at.to_zoned(jiff::tz::TimeZone::UTC);
+    let run = at.strftime("%Y-%m-%dT%H:%M").to_string();
+    (at.strftime("daily %H:%M tz=UTC").to_string(), run)
+}
+
+impl World {
+    async fn second(&self) -> World {
+        let who = [&self.owner, &self.ann, &self.lead, &self.ant].map(Clone::clone);
+        World::on(who, self.key.clone(), self.url.clone(), "claude").await
+    }
+
+    async fn sets(&self, by: &Identity, n: i64, key: &str, value: Option<&str>) {
+        let ev = match value {
+            Some(value) => json!({ "op": "fact.set", "key": key, "value": value }),
+            None => json!({ "op": "fact.del", "key": key }),
+        };
+        let id = format!("a-change-of-facts-{n}");
+        self.over_relay(
+            by,
+            json!({ "kind": "event", "body": "", "ev": ev, "id": id }),
+        )
+        .await;
+    }
+
+    async fn ann_leaves(&self) {
+        let gone = json!({ "op": "member.gone", "member": "ann", "pk": self.ann.pk });
+        let ev = json!({ "kind": "event", "body": "", "ev": gone, "id": "ann-is-gone-now" });
+        self.over_relay(&self.owner, ev).await;
+    }
+
+    fn plans(&self, name: &str, run: &str, claim: &str, words: &str) -> Said {
+        let new = book::Scheduled {
+            room: "ROOM",
+            by: &self.owner.pk,
+            channel: "ch",
+            agent: "bee",
+            id: &format!("schedule:{name}@{run}"),
+            claim,
+            words,
+        };
+        self.shared().store.scheduled_keep(&new).unwrap()
+    }
+
+    async fn runs_noted(&self) -> Vec<(String, String)> {
+        let all = self.all().await;
+        let sets = all.iter().filter_map(|m| {
+            let ev = serde_json::to_value(m.ev.as_ref()?).ok()?;
+            let ran = ev["key"].as_str()?.starts_with("schedule-ran.");
+            ran.then(|| {
+                (
+                    m.from.clone(),
+                    ev["value"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+        });
+        sets.collect()
+    }
+
+    fn times_due(&self, name: &str) -> usize {
+        self.times_told(&due(name))
+    }
+
+    fn planned(&self) -> usize {
+        self.shared().store.scheduled("ch", "bee").unwrap().len()
+    }
+
+    async fn looks(&self) {
+        let shared = self.shared();
+        scheduled::run_due(shared, shared.wall_ms()).await;
+    }
+
+    async fn until_told(&self, words: &str) {
+        for _ in 0..600 {
+            if self.times_told(words) > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never told {words}: {}", self.told());
+    }
+
+    async fn until_answered(&self) {
+        for _ in 0..600 {
+            let log = self.log().await;
+            if log
+                .iter()
+                .any(|m| m.from == "bee" && m.body == "the closing text")
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no answer in the channel");
+    }
+}
+
+#[tokio::test]
+async fn words_planned_for_an_orchestrator_dont_go_to_it_once_another_one_plans_them() {
+    let w = World::start().await;
+    let store = &w.shared().store;
+    let plan = |agent| {
+        let new = book::Scheduled {
+            room: "room",
+            by: &w.owner.pk,
+            channel: "ch",
+            agent,
+            id: "schedule:hens@1",
+            claim: agent,
+            words: "feed them",
+        };
+        store.scheduled_keep(&new).unwrap()
+    };
+    let first = plan("bee");
+    assert_eq!(plan("bee").n, first.n);
+    assert_eq!(plan("ant").agent, "ant");
+    assert!(store.scheduled("ch", "bee").unwrap().is_empty());
+    assert_eq!(store.scheduled("ch", "ant").unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_scheduled_task_runs_once_when_its_time_comes() {
+    let w = World::start().await;
+    let (when, run) = daily_in(2);
+    let value = format!("{when} | count the sheep");
+    w.sets(&w.ann, 1, "schedule.sheep", Some(&value)).await;
+    w.shared().move_clock(0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((w.times_due("sheep"), w.runs_noted().await.len()), (0, 0));
+
+    w.shared().move_clock(2 * HOUR);
+    w.until_told(&due("sheep")).await;
+    w.until_answered().await;
+    for _ in 0..3 {
+        w.shared().move_clock(60_000);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert_eq!(w.times_due("sheep"), 1);
+    assert_eq!(w.runs_noted().await, [("bee".to_owned(), run)]);
+    let log = w.log().await;
+    assert!(log.iter().all(|m| m.from == "bee"), "{log:#?}");
+    assert_eq!(log.len(), 1);
+    let store = &w.shared().store;
+    assert!(store.said_read("ROOM", &w.ann.pk).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_task_the_orchestrator_set_itself_runs_too() {
+    let w = World::start().await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the bees");
+    w.sets(&w.lead, 1, "schedule.bees", Some(&value)).await;
+    w.shared().move_clock(HOUR);
+    w.until_told(&due("bees")).await;
+    w.until_answered().await;
+    assert_eq!(w.times_due("bees"), 1);
+    assert_eq!(w.runs_noted().await, [("bee".to_owned(), run)]);
+}
+
+#[tokio::test]
+async fn an_idle_channel_is_not_looked_at_until_the_next_time_comes() {
+    let w = World::start().await;
+    let (when, _) = daily_in(2);
+    let value = format!("{when} | count the cows");
+    w.sets(&w.owner, 1, "schedule.cows", Some(&value)).await;
+    let shared = w.shared();
+    let now = crate::store::now_ms();
+    scheduled::run_due(shared, now).await;
+    let seat = shared.session("ch", "bee").unwrap();
+    let busy = seat.lock().await;
+    let idle = scheduled::run_due(shared, now + HOUR);
+    tokio::time::timeout(Duration::from_secs(5), idle)
+        .await
+        .expect("an idle channel took the session");
+    let looked = scheduled::run_due(shared, now + 2 * HOUR);
+    let waits = tokio::time::timeout(Duration::from_millis(500), looked).await;
+    assert!(waits.is_err(), "it looks when the time comes");
+    drop(busy);
+    scheduled::run_due(shared, now + 2 * HOUR).await;
+    w.until_told(&due("cows")).await;
+}
+
+#[tokio::test]
+async fn two_computers_with_the_orchestrators_seat_run_a_task_once_between_them() {
+    let w = World::start().await;
+    let other = w.second().await;
+    let (when, run) = daily_in(1);
+    for n in 0..3 {
+        let value = format!("{when} | count herd {n}");
+        w.sets(&w.owner, n, &format!("schedule.herd-{n}"), Some(&value))
+            .await;
+    }
+    w.shared().move_clock(HOUR);
+    other.shared().move_clock(HOUR);
+    for n in 0..3 {
+        let words = due(&format!("herd-{n}"));
+        for _ in 0..600 {
+            if w.times_told(&words) + other.times_told(&words) > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    tokio::join!(w.looks(), other.looks());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    for n in 0..3 {
+        let words = due(&format!("herd-{n}"));
+        assert_eq!(w.times_told(&words) + other.times_told(&words), 1, "{n}");
+    }
+    assert_eq!(w.runs_noted().await, vec![("bee".to_owned(), run); 3]);
+    assert_eq!((w.planned(), other.planned()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_daemon_that_stopped_before_or_after_the_claim_goes_on_from_there() {
+    for claimed in [false, true] {
+        let w = World::start().await;
+        let (when, run) = daily_in(1);
+        let value = format!("{when} | count the goats");
+        w.sets(&w.owner, 1, "schedule.goats", Some(&value)).await;
+        let store = &w.shared().store;
+        let id = format!("schedule:goats@{run}");
+        let claim = "the-claim-of-this-run";
+        store
+            .scheduled_keep(&book::Scheduled {
+                room: "ROOM",
+                by: &w.owner.pk,
+                channel: "ch",
+                agent: "bee",
+                id: &id,
+                claim,
+                words: "these were kept",
+            })
+            .unwrap();
+        w.shared().said.ring();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!((w.times_told("these were kept"), w.planned()), (0, 1));
+        if claimed {
+            let ev = json!({ "op": "fact.set", "key": "schedule-ran.goats", "value": run });
+            let sent = json!({ "kind": "event", "body": "", "ev": ev, "id": claim });
+            w.over_relay(&w.lead, sent).await;
+        }
+        w.shared().move_clock(HOUR);
+        w.until_told("these were kept").await;
+        w.until_answered().await;
+        w.looks().await;
+        let told = (w.times_told("these were kept"), w.times_due("goats"));
+        assert_eq!((told, w.planned()), ((1, 0), 0), "{claimed}");
+        assert_eq!(w.runs_noted().await.len(), 1, "{claimed}");
+    }
+}
+
+#[tokio::test]
+async fn words_whose_claim_is_no_longer_held_here_stay_until_the_relay_says_whose_it_is() {
+    for ours in [true, false] {
+        let w = World::start().await;
+        let (when, run) = daily_in(1);
+        let value = format!("{when} | count the goats");
+        w.sets(&w.owner, 1, "schedule.goats", Some(&value)).await;
+        let claim = "the-claim-of-this-run";
+        let id = match ours {
+            true => claim,
+            false => "the-claim-of-another-computer",
+        };
+        let ev = json!({ "op": "fact.set", "key": "schedule-ran.goats", "value": run });
+        let sent = json!({ "kind": "event", "body": "", "ev": ev, "id": id });
+        w.over_relay(&w.lead, sent).await;
+        for n in 0..850 {
+            let id = format!("one-more-message-{n}");
+            let said = json!({ "kind": "msg", "body": "hello", "id": id });
+            w.over_relay(&w.ant, said).await;
+        }
+        let shared = w.shared();
+        let read = shared.store.cursor_write(&shared.home, "ch", "bee", 850);
+        read.unwrap();
+        let seat = shared.session("ch", "bee").unwrap();
+        for _ in 0..3 {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.state(&w.shared().store, 5_000).await.unwrap();
+        }
+        let view = seat.lock().await.state(&w.shared().store, 5_000).await;
+        let view = view.unwrap();
+        assert!(view.messages.iter().all(|m| m.id != id), "still held");
+        assert_eq!(view.state.facts.0["schedule-ran.goats"].value, run);
+
+        w.line(Line::NoSingleReads);
+        w.plans("goats", &run, claim, "these were kept");
+        w.shared().move_clock(HOUR);
+        w.looks().await;
+        assert_eq!((w.times_told("these were kept"), w.planned()), (0, 1));
+        w.line(Line::Open);
+        w.looks().await;
+        if ours {
+            w.until_told("these were kept").await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let told = w.times_told("these were kept") + w.times_due("goats");
+        assert_eq!((told, w.planned()), (usize::from(ours), 0), "{ours}");
+        assert_eq!(w.runs_noted().await.len(), 1, "{ours}");
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_fails_or_was_given_before_doesnt_hold_up_the_next_one() {
+    for fails in [true, false] {
+        let w = World::start().await;
+        let (when, run) = daily_in(1);
+        let first = format!("{when} | count the first");
+        w.sets(&w.owner, 1, "schedule.first", Some(&first)).await;
+        let second = format!("{} | count the second", daily_in(2).0);
+        w.sets(&w.owner, 2, "schedule.second", Some(&second)).await;
+        let kept = w.plans("first", &run, REFUSED_CLAIM, "the first was kept");
+        match fails {
+            true => w.line(Line::RefusesAClaim),
+            false => {
+                let store = &w.shared().store;
+                store.said_set(kept.n, "planned", "answered", None).unwrap();
+            }
+        }
+        w.shared().move_clock(2 * HOUR);
+        w.until_told(&due("second")).await;
+        w.looks().await;
+        let told = (w.times_told("the first was kept"), w.times_due("second"));
+        assert_eq!(told, (0, 1));
+        let looks = w.shared().schedule_looks.lock().unwrap().clone();
+        let why = looks.values().find_map(|l| l.failed.clone());
+        assert_eq!(why.is_some(), fails, "{why:?}");
+        if fails {
+            let why = why.unwrap();
+            assert!(
+                why.contains("first waits") && why.contains("clock"),
+                "{why}"
+            );
+            w.line(Line::Open);
+            w.looks().await;
+            w.until_told("the first was kept").await;
+        }
+        assert_eq!(w.times_due("second"), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_task_isnt_given_when_who_set_it_leaves_before_its_turn() {
+    let w = World::start().await;
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "are you there"))
+        .await
+        .unwrap();
+    w.until("aaaaaaaaaaaaaaaa", published).await;
+    w.mark("slow", true);
+    w.submit(&w.message(&w.owner, "bbbbbbbbbbbbbbbb", "look at this"))
+        .await
+        .unwrap();
+    w.until_told("look at this").await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the hens");
+    w.sets(&w.ann, 1, "schedule.hens", Some(&value)).await;
+    w.shared().move_clock(HOUR);
+    let id = format!("schedule:hens@{run}");
+    let state = || {
+        let found = w.shared().store.said_find("ROOM", &w.ann.pk, &id).unwrap();
+        found.map(|s| s.state).unwrap_or_default()
+    };
+    for _ in 0..400 {
+        if state() == "waiting" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(state(), "waiting");
+    w.ann_leaves().await;
+    w.mark("slow", false);
+    for _ in 0..400 {
+        if state() != "waiting" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!((state().as_str(), w.times_due("hens")), ("failed", 0));
+}
+
+#[tokio::test]
+async fn words_kept_for_a_run_that_another_computer_claimed_are_dropped() {
+    let w = World::start().await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the geese");
+    w.sets(&w.owner, 1, "schedule.geese", Some(&value)).await;
+    let store = &w.shared().store;
+    store
+        .scheduled_keep(&book::Scheduled {
+            room: "ROOM",
+            by: &w.owner.pk,
+            channel: "ch",
+            agent: "bee",
+            id: &format!("schedule:geese@{run}"),
+            claim: "never-sent-from-here",
+            words: "these were kept",
+        })
+        .unwrap();
+    w.sets(&w.lead, 2, "schedule-ran.geese", Some(&run)).await;
+    w.shared().move_clock(HOUR);
+    for _ in 0..200 {
+        if w.planned() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let told = w.times_told("these were kept") + w.times_due("geese");
+    assert_eq!((told, w.planned()), (0, 0));
+    assert_eq!(w.runs_noted().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run() {
+    for case in [
+        "paused",
+        "deleted",
+        "too late",
+        "set by an agent",
+        "set by someone who left",
+        "other lead",
+        "planned before another lead",
+    ] {
+        let w = World::start().await;
+        let (when, run) = daily_in(1);
+        let value = format!("{when} | count the ducks");
+        let by = match case {
+            "set by an agent" => &w.ant,
+            "set by someone who left" => &w.ann,
+            _ => &w.owner,
+        };
+        w.sets(by, 1, "schedule.ducks", Some(&value)).await;
+        match case {
+            "paused" => {
+                let off = format!("{when} off | count the ducks");
+                w.sets(&w.owner, 2, "schedule.ducks", Some(&off)).await;
+            }
+            "deleted" => w.sets(&w.owner, 2, "schedule.ducks", None).await,
+            "set by someone who left" => w.ann_leaves().await,
+            "other lead" | "planned before another lead" => {
+                if case != "other lead" {
+                    let new = book::Scheduled {
+                        room: "ROOM",
+                        by: &w.owner.pk,
+                        channel: "ch",
+                        agent: "bee",
+                        id: &format!("schedule:ducks@{run}"),
+                        claim: "never-sent-from-here",
+                        words: &due("ducks"),
+                    };
+                    w.shared().store.scheduled_keep(&new).unwrap();
+                }
+                let role = json!({ "op": "role.set", "member": "ant", "role": "lead" });
+                let ev =
+                    json!({ "kind": "event", "body": "", "ev": role, "id": "another-lead-now" });
+                w.over_relay(&w.owner, ev).await;
+            }
+            _ => {}
+        }
+        w.shared()
+            .move_clock(if case == "too late" { 8 * HOUR } else { HOUR });
+        w.looks().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!((w.times_due("ducks"), w.planned()), (0, 0), "{case}");
+        assert!(w.runs_noted().await.is_empty(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_task_whose_turn_failed_or_that_comes_while_it_works_is_still_done() {
+    let w = World::start().await;
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "are you there"))
+        .await
+        .unwrap();
+    w.until("aaaaaaaaaaaaaaaa", published).await;
+    w.mark("slow", true);
+    w.submit(&w.message(&w.owner, "bbbbbbbbbbbbbbbb", "look at this"))
+        .await
+        .unwrap();
+    w.until_told("look at this").await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the hens");
+    w.sets(&w.owner, 1, "schedule.hens", Some(&value)).await;
+    w.shared().move_clock(HOUR);
+    let store = &w.shared().store;
+    let open = || {
+        let all = store
+            .said_in("ch", "bee", &["waiting", "given", "lost"])
+            .unwrap();
+        all.iter().filter(|m| m.copy.state == "own").count()
+    };
+    for _ in 0..400 {
+        if open() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!((open(), w.runs_noted().await.len()), (1, 1));
+    let shown = json!(store.said_read("ROOM", &w.owner.pk).unwrap()).to_string();
+    assert!(shown.contains("bbbbbbbbbbbbbbbb"), "{shown}");
+    assert!(!shown.contains("schedule:hens@"), "{shown}");
+    w.mark("bad", true);
+    w.mark("slow", false);
+    w.until("bbbbbbbbbbbbbbbb", published).await;
+    for _ in 0..400 {
+        if open() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!((open(), w.times_due("hens")), (0, 1), "{}", w.told());
+    let id = format!("schedule:hens@{run}");
+    let hens = store.said_find("ROOM", &w.owner.pk, &id).unwrap().unwrap();
+    assert_eq!(hens.state, "answered");
+    assert_eq!(w.runs_noted().await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_in_its_own_turn_ends_it_and_gets_no_other() {
+    let w = World::start().await;
+    let harness = w.shared().plugins.harness.clone();
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "are you there"))
+        .await
+        .unwrap();
+    w.until("aaaaaaaaaaaaaaaa", published).await;
+    w.mark("slow", true);
+    w.submit(&w.message(&w.owner, "bbbbbbbbbbbbbbbb", "leave now"))
+        .await
+        .unwrap();
+    for _ in 0..400 {
+        if w.times_told("leave now") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let seat = w.shared().agent("ch", "bee").unwrap();
+    let leaver = crate::cmds::people::Leaver::new(w.shared(), "ch", "bee");
+    w.over_relay(
+        &w.owner,
+        w.message(&w.owner, "cccccccccccccccc", "one more"),
+    )
+    .await;
+    crate::cmds::run::left_for_good(w.shared(), "ch", "bee");
+    drop(leaver);
+    let mut done = seat.done.clone();
+    done.wait_for(|over| *over).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(harness.is_live("ch", "bee"), "it is still in its turn");
+    assert!(harness.mid_turn("ch", "bee"));
+    assert_eq!(w.shared().folders_in_use(), [w.work.path()]);
+
+    w.mark("slow", false);
+    for _ in 0..400 {
+        if !harness.is_live("ch", "bee") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!harness.is_live("ch", "bee"), "its turn is over");
+    assert_eq!(w.times_told("leave now"), 1);
+    assert_eq!(w.times_told("one more"), 0, "{}", w.told());
+    assert!(w.shared().agent("ch", "bee").is_none());
+    assert!(w.shared().folders_in_use().is_empty());
+}
+
+#[tokio::test]
+async fn a_message_that_comes_during_a_leave_that_fails_is_told_once_it_failed() {
+    let w = World::start().await;
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "are you there"))
+        .await
+        .unwrap();
+    w.until("aaaaaaaaaaaaaaaa", published).await;
+    let leaver = crate::cmds::people::Leaver::new(w.shared(), "ch", "bee");
+    w.submit(&w.message(&w.owner, "bbbbbbbbbbbbbbbb", "in the meantime"))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(w.times_told("in the meantime"), 0, "{}", w.told());
+
+    drop(leaver);
+    w.until("bbbbbbbbbbbbbbbb", published).await;
+    assert_eq!(w.times_told("in the meantime"), 1, "{}", w.told());
 }

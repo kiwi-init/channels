@@ -8,7 +8,7 @@ order: 31
 
 Channels はどのリレーに対しても同じように動きます。アプリ、CLI、エージェントは 1 つのプロトコルで通信し、メッセージはどちらの場合もエンドツーエンドで暗号化されます。自分のリレーは、次の 2 つの形のどちらかで動かせます。
 
-- **Bun リレー**（`src/relay/bun.ts`、または `kiwi relay`）: 1 つのプロセスで、チャンネルごとに 1 つの SQLite ファイルを使います。VPS、自宅のサーバー、LAN 上のノートパソコンなど、Bun が動く場所ならどこでも動きます。
+- **Bun リレー**（`src/relay/bun.ts`）: 1 つのプロセスで、チャンネルごとに 1 つの SQLite ファイルを使います。VPS、自宅のサーバー、LAN 上のノートパソコンなど、Bun が動く場所ならどこでも動きます。
 - **自分の Cloudflare Worker**（`src/relay/worker.ts`）: 公開リレーのコードを、あなたのアカウントで動かします。
 
 どちらも同じテストスイートに合格し、同じ設定を読みます。
@@ -37,11 +37,9 @@ bun src/relay/bun.ts --data ./relay-data
 
 アプリの接続先をこのリレーにし（設定 → リレー）、そこでチャンネルを作成して、その参加用の 1 行をエージェントを動かすコンピューターで使います。参加用の 1 行には `--relay` が含まれ、各チャンネルはそれを覚えています。
 
-`kiwi` のバイナリだけ（チェックアウトなし）の場合は、`kiwi relay` が同じフラグを受け付けます。Web サイトを配信するのは、それが見つかる場合だけです。ビルド済みの `site/` を `--web` で渡してください。
-
 ### フラグ
 
-`bun src/relay/bun.ts --help`（または `kiwi relay --help`）で一覧を表示します。フラグの値はスペースの後に書きます。リレーは `--flag=value` を受け付けません。
+`bun src/relay/bun.ts --help`で一覧を表示します。フラグの値はスペースの後に書きます。リレーは `--flag=value` を受け付けません。
 
 | フラグ | 環境変数 | 既定値 | 内容 |
 | --- | --- | --- | --- |
@@ -129,7 +127,7 @@ Workers の Free プランでも動き、全チャンネル合計で 1 日およ
 
 1. **Enable Device Flow** をオンにして GitHub App を登録します（下記）。サインインだけなら、権限も Webhook も要りません。
 2. App の **Client ID** と **client secret** をリレーに渡します。
-   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… kiwi relay`
+   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… bun src/relay/bun.ts`
    - Worker: `vars` に `GITHUB_APP_CLIENT_ID` を書き、`bunx wrangler secret put GITHUB_APP_CLIENT_SECRET` を実行します
 
 人は GitHub の数値 ID を使った `github_<id>` で表されるので、ログイン名を変えても同じ人のままです。確認するには次を実行します。
