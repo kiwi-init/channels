@@ -470,14 +470,6 @@ export interface KiwiBridge {
   /** The linked account's GitHub avatar, fetched by main (no page loads from GitHub), or null when nothing is linked. */
   githubPicture(): Promise<MemberPicture | null>;
   onGithubCode(cb: (c: { code: string; url: string }) => void): () => void;
-  pairBegin(): Promise<never>;
-  pairPoll(): Promise<never>;
-  pairAnswer(accept: boolean): Promise<never>;
-  pairCancel(): Promise<never>;
-  linkBegin(): Promise<never>;
-  linkPoll(): Promise<never>;
-  linkAnswer(accept: boolean): Promise<never>;
-  linkCancel(): Promise<never>;
   forgetPhone(at: number): Promise<void>;
   enrollPoll(): Promise<EnrollAskView | null>;
   enrollAnswer(id: string): Promise<void>;
@@ -543,7 +535,6 @@ export interface KiwiBridge {
   chooseFolder(start: string): Promise<string | null>;
   takeDroppedFiles(): Promise<DroppedFile[]>;
   takePastedImage(): Promise<PastedImage | null>;
-  compressImage(data: string, limit: number): Promise<PastedImage>;
   setBadge(count: number): Promise<void>;
   haptic(kind: Haptic): Promise<void>;
   pageDrawn(): Promise<void>;
