@@ -33,8 +33,7 @@ bun run typecheck:eb                                  # fetches the devkit into 
   (bundled into the main process) isn't the pinned one; `eb-post-build.ts` checks every
   Electrobun file that ships against its pin, and lets nothing unpinned into
   `Contents/MacOS` on a Mac or `bin/` on Linux, so a swapped core fails the build.
-  `eb-pins-check.ts linux-arm64` checks that core's files on every Linux CI run, since only
-  the release's `desktop-linux-eb-arm64` job builds there. A new Electrobun means new pins (`eb-bump.ts --version X`), reviewed like code.
+  `eb-pins-check.ts linux-arm64` checks that core's files. A new Electrobun means new pins (`eb-bump.ts --version X`), reviewed like code.
 - `electrobun.config.ts` — Electrobun 2.0.4, pinned exact, `mainProcess: "bun"`. A build
   is `com.kiwiinit.channels.dev` unless `CHANNELS_EB_RELEASE=1` (the release) or
   `CHANNELS_EB_IDENTIFIER` (a test's own id) says otherwise, so a local run never shares
@@ -63,27 +62,8 @@ bun run typecheck:eb                                  # fetches the devkit into 
   minimum size and background on the main thread. The shell opens no window if any of
   these patches can't apply.
 
-- Release, Mac (`.github/workflows/release-build.yml`, job `desktop-mac-eb`): the plain
-  `Channels.app` from the build's payload, signed with the Developer ID (Bun alone gets the
-  JIT entitlements), notarized and stapled, as `Channels-<version>-mac-arm64.zip` (ditto,
-  `Channels.app` at its root, the name the Electron app's updater asks for) and `.dmg`, the app at
-  most 120 MB and each archive at most 60 MB (`scripts/eb-release.ts`). `scripts/eb-update-rehearsal.ts` installs the last
-  Electron arm64 release and runs its updater's own steps on the new zip, then opens the
-  swapped app. `scripts/eb-driver-check.ts --release` fails if the zip or the dmg carries
-  test-only code, or if `CHANNELS_EB_TEST` is set. Every tag ships it; there is no Intel
-  Mac build. Never launch a release-id
-  build on a Mac with Channels installed: macOS keeps its preferences and WebKit data under
-  the real home whatever `HOME` says.
-
-- Release, Linux (jobs `desktop-linux-eb` on ubuntu-24.04 and `desktop-linux-eb-arm64` on
-  ubuntu-24.04-arm, the oldest glibc each runs on): `Channels-<version>-linux-x86_64.AppImage`
-  and `Channels-<version>-linux-aarch64.AppImage` (`scripts/package-linux.ts`), each checked by
-  `eb-driver-check.ts --release` and `scripts/linux-packages-check.sh`, probed extracted
-  (`scripts/package-probe.ts`) and started under Xvfb. An arm64 install updates from the
-  aarch64 file (`swapAsset` in `src/update-asset.ts`). Linux support is Arch only: there is
-  no .deb, and CI checks the AppImage on a stock Arch container (`scripts/distro-check`).
-  There is no pacman package either: it would lose the AppImage's self-update and gain
-  nothing, since the app already uses Arch's own WebKitGTK.
+- Never launch a release-id build on a Mac with Channels installed: macOS keeps its
+  preferences and WebKit data under the real home whatever `HOME` says.
 
 ## Electron shell (moving over, spec #17)
 

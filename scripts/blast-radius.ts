@@ -64,7 +64,7 @@ const DECLARATIONS = new Set([
 ]);
 
 export const SENSITIVE: readonly [RegExp, string][] = [
-  [/^\.github\/workflows\/(release|release-build|release-key|ui-publish|update-check)\.yml$/, "releases"],
+  [/^\.github\/workflows\/(release|release-build|release-key|update-check)\.yml$/, "releases"],
   [/^scripts\/(stamp\.ts|brew-bump\.ts|install\.sh)$/, "releases"],
   [/^\.github\//, "CI"],
   [/^(package\.json|bun\.lock|(ui|desktop|packages\/[^/]+)\/package\.json)$/, "dependencies"],

@@ -1064,10 +1064,8 @@ intents:
     actor: developer
     triggers:
       - Run the refresh-dependencies skill
-      - Livewire release dispatch
     code:
       - .claude/skills/refresh-dependencies/
-      - .github/workflows/livewire-bump.yml
     confidence: high
     reviewed:
       by: ojowwalker77
