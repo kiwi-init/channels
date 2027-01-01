@@ -111,7 +111,7 @@ export async function seal(key: string, roomId: string, payload: object, opts: {
 
 export const MAX_DEPTH = 127;
 
-const MAYBE_TOO_LARGE = /\d[eE]\+?\d{3}|\d{200}/;
+const MAYBE_TOO_LARGE = /\d[eE]\+?\d{3}|(?:^|\D)\d{200}/;
 
 function numberEnd(text: string, from: number): number {
   let end = from;
