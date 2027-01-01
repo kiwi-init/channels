@@ -779,7 +779,6 @@ export interface Account {
   computers: Computer[]
   version: string
   update?: { version: string; ready: boolean; state?: "downloading" | "ready" | "available"; progress?: number; blocked?: true; stuck?: true }
-  uiUpdate?: { version: string }
   moved?: { from?: string; to: string }
   key?: string
   personPk?: string
@@ -992,7 +991,6 @@ export interface Actions {
   checkUpdate(): Promise<UpdateCheck | null>
   setRelay(url: string): Promise<void>
   windowControl(action: "minimize" | "maximize" | "close"): void
-  applyUi(): void
   dismissMoved(): void
   signOut(): void
   setNewMembers(code: string, can: "read" | "write"): void

@@ -28,7 +28,6 @@ function useCards(): Card[] {
       act: t("shell.updates.ok"),
       onAct: () => actions.dismissMoved(),
     })
-  if (account?.uiUpdate) cards.push({ key: "look", text: t("shell.updates.look.ready"), act: t("shell.updates.switch"), onAct: () => actions.applyUi() })
   const update = account?.update
   if (update) {
     const state = update.state ?? (update.ready ? "ready" : "downloading")

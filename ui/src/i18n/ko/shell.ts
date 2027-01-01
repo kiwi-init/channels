@@ -37,8 +37,6 @@ export default {
   "shell.updates.moved.old.copy": "이전 사본은 삭제해도 됩니다:",
   "shell.updates.moved.delete.copy": "다운로드한 사본은 삭제해도 됩니다.",
   "shell.updates.ok": "확인",
-  "shell.updates.look.ready": "새 디자인이 준비되었습니다",
-  "shell.updates.switch": "바꾸기",
   "shell.updates.ready": "Channels {version} 준비 완료",
   "shell.updates.restart": "다시 시작",
   "shell.updates.restarting": "다시 시작하는 중…",

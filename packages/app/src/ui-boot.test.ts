@@ -15,7 +15,7 @@ const hear =
     return answer();
   };
 
-const kiwi: Record<string, unknown> = { getSnapshot: () => null, uiReady: hear("uiReady"), uiError: hear("uiError"), pageError: hear("pageError") };
+const kiwi: Record<string, unknown> = { getSnapshot: () => null, uiError: hear("uiError"), pageError: hear("pageError") };
 const page = Object.assign(new EventTarget(), { kiwi });
 
 Object.defineProperty(globalThis, "window", { value: page, configurable: true, writable: true });
@@ -45,7 +45,7 @@ describe("the page reports its errors", () => {
     thrown(failure("early"));
     uiBooted();
     thrown(failure("late"));
-    expect(sent).toEqual(["uiError TypeError: early\n    at go (index.js:1:2)", "uiReady ", "pageError TypeError: late\n    at go (index.js:1:2)"]);
+    expect(sent).toEqual(["uiError TypeError: early\n    at go (index.js:1:2)", "pageError TypeError: late\n    at go (index.js:1:2)"]);
   });
 
   test("an unhandled rejection is reported and stays unhandled for the browser", () => {

@@ -93,7 +93,6 @@ export default {
   "live.actions.github.not.signed.in": "Not signed in with GitHub",
   "live.actions.github.not.unlinked": "GitHub not unlinked",
   "live.actions.update.failed": "Couldn't update",
-  "live.actions.new.look.failed": "Couldn't switch to the new look",
   "live.actions.note.away.failed": "Couldn't put the note away",
   "live.actions.sign.out.failed": "Couldn't sign out",
   "live.actions.device.answer.failed": "Couldn't answer the device",

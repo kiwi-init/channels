@@ -99,9 +99,9 @@ describe("the UI contract history built from deltas (#2401)", () => {
     const dropped = buildSurfaces(
       UI_FIRST_CONTRACT,
       UI_FIRST_SURFACES,
-      changed("1.1.0", ({ add, remove }) => ({ add: add.slice(1), remove })),
+      changed("1.2.0", ({ add, remove }) => ({ add: add.slice(1), remove })),
     );
-    expect(differing(dropped)[0]).toBe("1.1.0");
+    expect(differing(dropped)[0]).toBe("1.2.0");
     const extra = buildSurfaces(
       UI_FIRST_CONTRACT,
       UI_FIRST_SURFACES,

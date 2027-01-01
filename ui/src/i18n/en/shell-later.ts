@@ -9,8 +9,6 @@ const words = {
   "shell.updates.moved.old.copy": "The old copy can be deleted:",
   "shell.updates.moved.delete.copy": "You can delete the copy you downloaded.",
   "shell.updates.ok": "OK",
-  "shell.updates.look.ready": "A new look is ready",
-  "shell.updates.switch": "Switch",
   "shell.updates.ready": "Channels {version} is ready",
   "shell.updates.restart": "Restart",
   "shell.updates.restarting": "Restarting…",

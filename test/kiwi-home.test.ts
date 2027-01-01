@@ -43,7 +43,7 @@ const looseHomes = (text: string): string[] => [
 test("every launch in a script gives Kiwi a home under both names, or takes both away", () => {
   const root = join(import.meta.dir, "..");
   const scripts = ["scripts", "desktop/scripts"].flatMap((dir) => [...new Bun.Glob("**/*.ts").scanSync(join(root, dir))].map((name) => `${dir}/${name.replaceAll("\\", "/")}`));
-  const own = scripts.filter((name) => name !== NAMES_ITS_OWN && !/^desktop\/scripts\/(eb|eb-[^/]+|[^/]+-eb)\.ts$/.test(name));
+  const own = scripts.filter((name) => name !== NAMES_ITS_OWN && !/^desktop\/scripts\/eb-[^/]+\.ts$/.test(name));
   expect(own.length).toBeGreaterThan(80);
   expect(own.flatMap((name) => looseHomes(readFileSync(join(root, name), "utf8")).map((loose) => `${name}: ${loose}`))).toEqual([]);
   const inherits = (name: string, text: string) => RUNS_CLI.test(text) && !text.includes("ownHome(") && !RUNS_NO_CLI.includes(name);

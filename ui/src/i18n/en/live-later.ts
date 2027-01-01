@@ -92,7 +92,6 @@ const words = {
   "live.account.relay.desktop": "only the desktop app can change its relay",
   "live.account.relay.not.url": "that isn't a relay address: use https, or http on localhost",
   "live.account.updates.desktop": "updates come with the Channels desktop app",
-  "live.account.new.look.desktop": "the new look comes with the Channels desktop app",
   "live.account.sign.in.desktop": "only the desktop app keeps a sign-in",
   "live.account.signed.out": "Signed out of the relay. Your key and channels stay on this computer",
   "live.join.not.invite": "That isn't an invite. Codes start with mc2-",

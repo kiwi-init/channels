@@ -16,11 +16,7 @@ function report(call: "uiError" | "pageError", error: unknown, before = "", afte
 }
 
 export function uiBooted(): void {
-  if (booted) return;
   booted = true;
-  void bridge()
-    ?.uiReady()
-    .catch(() => {});
 }
 
 export const uiFailed = (error: unknown): void => report("uiError", error);
