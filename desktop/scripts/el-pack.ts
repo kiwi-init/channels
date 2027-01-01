@@ -83,9 +83,8 @@ function copyPackage(name: string, near: string = path.join(desktop, "package.js
   return path.join(from, "package.json");
 }
 
-const KEYRING_NATIVE: Record<Target, Record<Arch, string>> = {
+const KEYRING_NATIVE: Record<Exclude<Target, "linux">, Record<Arch, string>> = {
   mac: { arm64: "@napi-rs/keyring-darwin-arm64", x64: "@napi-rs/keyring-darwin-x64" },
-  linux: { arm64: "@napi-rs/keyring-linux-arm64-gnu", x64: "@napi-rs/keyring-linux-x64-gnu" },
   win: { arm64: "@napi-rs/keyring-win32-arm64-msvc", x64: "@napi-rs/keyring-win32-x64-msvc" },
 };
 
@@ -95,17 +94,17 @@ async function stageApp(): Promise<void> {
   const ui = path.join(root, "ui", "dist");
   if (!fs.existsSync(path.join(ui, "index.html"))) throw new Error(`el-pack: ${ui} isn't built; run bun run ui:build in the repo root`);
   fs.cpSync(ui, path.join(appDir, "ui"), { recursive: true, filter: (src) => path.basename(src) !== "_headers" });
-  const keyring = copyPackage("@napi-rs/keyring");
-  try {
-    copyPackage(KEYRING_NATIVE[target][arch], keyring);
-  } catch {
-    throw new Error(`el-pack: ${KEYRING_NATIVE[target][arch]} isn't installed; pack on a ${target} ${arch} machine`);
+  if (target !== "linux") {
+    const keyring = copyPackage("@napi-rs/keyring");
+    try {
+      copyPackage(KEYRING_NATIVE[target][arch], keyring);
+    } catch {
+      throw new Error(`el-pack: ${KEYRING_NATIVE[target][arch]} isn't installed; pack on a ${target} ${arch} machine`);
+    }
   }
+  const dependencies = target === "linux" ? {} : { "@napi-rs/keyring": pkg.dependencies["@napi-rs/keyring"] };
   const manifest = JSON.parse(fs.readFileSync(path.join(appDir, "package.json"), "utf8")) as Record<string, unknown>;
-  fs.writeFileSync(
-    path.join(appDir, "package.json"),
-    `${JSON.stringify({ ...manifest, description: "Channels", author: pkg.author, homepage: pkg.homepage, dependencies: { "@napi-rs/keyring": pkg.dependencies["@napi-rs/keyring"] } }, null, 2)}\n`,
-  );
+  fs.writeFileSync(path.join(appDir, "package.json"), `${JSON.stringify({ ...manifest, description: "Channels", author: pkg.author, homepage: pkg.homepage, dependencies }, null, 2)}\n`);
 }
 
 const RUST_TARGET: Record<Target, Record<Arch, string>> = {
@@ -198,7 +197,7 @@ function config(): Configuration {
     electronVersion: pkg.devDependencies.electron,
     directories: { app: appDir, output: out, buildResources: path.join(desktop, "build") },
     compression: "maximum",
-    npmRebuild: false,
+    ...(target === "linux" ? { npmRebuild: true, beforeBuild: () => Promise.resolve(false) } : { npmRebuild: false }),
     nodeGypRebuild: false,
     asar: true,
     asarUnpack: ["**/*.node", "search.mjs"],
@@ -269,8 +268,19 @@ function winArchive(): string[] {
   return [zip];
 }
 
+const packerNeeds = createRequire(createRequire(createRequire(path.join(desktop, "package.json")).resolve("electron-builder")).resolve("app-builder-lib/package.json"));
+
+function checkModules(app: string): string[] {
+  const { listPackage } = packerNeeds("@electron/asar") as { listPackage: (archive: string, options: { isPack: boolean }) => string[] };
+  const archive = path.join(target === "mac" ? path.join(app, "Contents", "Resources") : path.join(app, "resources"), "app.asar");
+  const named = (files: string[]): string[] => [...new Set(files.flatMap((f) => /^node_modules\/((?:@[^/]+\/)?[^/@][^/]*)\//.exec(f.replaceAll("\\", "/").replace(/^\//, ""))?.[1] ?? []))].sort();
+  const meant = named((fs.readdirSync(appDir, { recursive: true }) as string[]).map(String));
+  const packed = named(listPackage(archive, { isPack: false }));
+  return packed.join() === meant.join() ? [] : [`the app holds the modules ${packed.join(", ") || "(none)"}, and was given ${meant.join(", ") || "(none)"}`];
+}
+
 async function checkFuses(app: string): Promise<string[]> {
-  const fusesLib = createRequire(createRequire(createRequire(path.join(desktop, "package.json")).resolve("electron-builder")).resolve("app-builder-lib/package.json"))("@electron/fuses") as {
+  const fusesLib = packerNeeds("@electron/fuses") as {
     getCurrentFuseWire: (file: string) => Promise<Record<string, unknown>>;
     FuseV1Options: Record<string, number>;
   };
@@ -296,7 +306,7 @@ const platform = target === "mac" ? Platform.MAC : target === "win" ? Platform.W
 await build({ targets: platform.createTarget(), config: config(), publish: "never" });
 const app = unpackedApp();
 const archives = target === "mac" ? macArchives(app) : target === "win" ? winArchive() : [path.join(out, appImageName(version, arch))];
-const problems = await checkFuses(app);
+const problems = [...(await checkFuses(app)), ...checkModules(app)];
 if (target === "linux") {
   const squashfs = spawnSync(process.execPath, [path.join(import.meta.dir, "appimage-squashfs.ts"), out], { stdio: "inherit" });
   if (squashfs.status !== 0) problems.push("the AppImage's runtime or squashfs would keep it from opening, or from opening fast (desktop/scripts/appimage-squashfs.ts)");

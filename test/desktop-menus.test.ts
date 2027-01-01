@@ -24,15 +24,13 @@ describe("the tray and the app menu (T438)", () => {
     expect(labels(sub(appMenu("darwin"), "Edit"))).toEqual(["undo", "redo", "-", "cut", "copy", "paste", "pasteAndMatchStyle", "delete", "selectAll", "-", "Find…"]);
   });
 
-  test("every in-app shortcut has a menu item with its key: Settings ⌘, New Channel ⌘N, Split Right ⌘D, Split Down ⇧⌘D, Close ⌘W, Find ⌘F, Toggle Sidebar ⌘\\, Jump to ⌘K, Back ⌘[, Forward ⌘], Channel 1 to 9 on ⌘1 to ⌘9 (T1851)", () => {
+  test("every in-app shortcut has a menu item with its key: Settings ⌘, New Channel ⌘N, Close ⌘W, Find ⌘F, Toggle Sidebar ⌘\\, Jump to ⌘K, Back ⌘[, Forward ⌘], Channel 1 to 9 on ⌘1 to ⌘9 (T1851)", () => {
     const keyed = appMenu("darwin")
       .flatMap((m) => ("submenu" in m ? m.submenu : []))
       .flatMap((i) => ("action" in i && i.action.startsWith("ui-") ? [[i.label, i.action, i.accelerator ?? ""]] : []));
     expect(keyed).toEqual([
       ["Settings…", "ui-settings", ","],
       ["New Channel…", "ui-new-channel", "n"],
-      ["Split Right", "ui-split-right", "d"],
-      ["Split Down", "ui-split-down", "Cmd+Shift+d"],
       ["Close", "ui-close-pane", "w"],
       ["Find…", "ui-find", "f"],
       ["Toggle Sidebar", "ui-sidebar", "\\"],

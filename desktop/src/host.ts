@@ -1,5 +1,3 @@
-import type { Shrunk } from "@kiwi/core/node/shrink-image.ts";
-
 import type { DroppedFile, Haptic, PastedImage } from "./bridge.ts";
 import type { Push, Pushes } from "./calls.ts";
 import type { ExternalUrl } from "./guard.ts";
@@ -24,7 +22,6 @@ export interface Host {
   copyText(text: string): Promise<void>;
   droppedFiles(): Promise<DroppedFile[]>;
   pastedImage(): Promise<PastedImage | null>;
-  shrinkImage(input: Uint8Array, limit: number): Promise<Shrunk>;
   badge(count: number): void;
   haptic(kind: Haptic): void;
   pageDrawn(): void;

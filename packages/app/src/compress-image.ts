@@ -1,8 +1,5 @@
 import { FLOORS, fitImage, type LossyMime } from "@kiwi/core/fit-image.ts";
 
-import type { KiwiBridge } from "../../../desktop/src/bridge.ts";
-import { bridge } from "@kiwi/secrets/secrets.ts";
-
 interface Compressed {
   mime: string;
   data: string;
@@ -66,14 +63,7 @@ async function fitCanvas(width: number, height: number, limit: number, draw: Dra
   return { mime, data: await readBase64(blob) };
 }
 
-async function viaApp(b: KiwiBridge, file: Blob, limit: number): Promise<Compressed | null> {
-  const got = await b.compressImage(await readBase64(file), limit).catch(() => null);
-  return got ? { mime: got.type, data: got.data } : null;
-}
-
-export async function compressImage(file: Blob, limit: number, b: KiwiBridge | null = bridge()): Promise<Compressed | null> {
-  const app = b ? await viaApp(b, file, limit) : null;
-  if (app) return app;
+export async function compressImage(file: Blob, limit: number): Promise<Compressed | null> {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return null;
   try {
