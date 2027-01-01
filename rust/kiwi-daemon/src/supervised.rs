@@ -375,12 +375,30 @@ impl Turns {
 const BRIEF_WAIT: Duration = Duration::from_secs(3);
 const BRIEF_WAIT_MAX: Duration = Duration::from_secs(60);
 
-/// How long to rest before looking again: the last look still fits in the time there is.
-fn until_last_look(most: Duration, waited: Duration) -> Duration {
-    let left = most.saturating_sub(waited);
-    match left > BRIEF_WAIT {
-        true => left - BRIEF_WAIT,
-        false => left,
+/// When to look again at a channel that can't be read: after longer and longer rests, with the
+/// last look, and what it takes, inside the time there is.
+struct Looks {
+    most: Duration,
+    pause: Duration,
+}
+
+impl Looks {
+    fn may_take(&self, waited: Duration) -> Duration {
+        match waited.is_zero() {
+            true => BRIEF_WAIT,
+            false => BRIEF_WAIT.min(self.most.saturating_sub(waited)),
+        }
+    }
+
+    fn rest(&mut self, waited: Duration) -> Option<Duration> {
+        let left = self.most.checked_sub(waited).filter(|l| !l.is_zero())?;
+        let until_last = match left > BRIEF_WAIT {
+            true => left - BRIEF_WAIT,
+            false => left,
+        };
+        let pause = self.pause;
+        self.pause *= 2;
+        Some(pause.min(until_last))
     }
 }
 
@@ -501,18 +519,26 @@ impl Turns {
             Needs::Instructions => Duration::from_millis(self.first_ms * 2).min(BRIEF_WAIT_MAX),
         };
         let since = Instant::now();
-        let mut pause = crate::runner_live::first_pause(self.first_ms);
+        let pause = crate::runner_live::first_pause(self.first_ms);
+        let mut looks = Looks { most, pause };
+        let mut waited = Duration::ZERO;
         let mut said = false;
-        let mut may_take = BRIEF_WAIT;
         let now = loop {
             let look = self.runners.instructions(channel, agent);
-            let now = tokio::time::timeout(may_take, look).await.ok().flatten();
+            let now = tokio::time::timeout(looks.may_take(waited), look)
+                .await
+                .ok()
+                .flatten();
             if !is_here() {
                 return false;
             }
-            if now.is_some() || since.elapsed() >= most {
+            let rest = match now {
+                Some(_) => None,
+                None => looks.rest(since.elapsed()),
+            };
+            let Some(rest) = rest else {
                 break now;
-            }
+            };
             if !std::mem::replace(&mut said, true) {
                 let line = format!(
                     "the channel can't be read, so what {agent} is told waits for its instructions, {} s at most",
@@ -520,9 +546,8 @@ impl Turns {
                 );
                 append_agent_log(&self.home, agent, &line);
             }
-            tokio::time::sleep(pause.min(until_last_look(most, since.elapsed()))).await;
-            pause *= 2;
-            may_take = BRIEF_WAIT.min(most.saturating_sub(since.elapsed()));
+            tokio::time::sleep(rest).await;
+            waited = since.elapsed();
         };
         let saved = || {
             let text = ask?.brief.clone().filter(|text| !text.is_empty())?;
@@ -1374,6 +1399,29 @@ mod tests {
         let _blocked = crate::paths::block(&kiwi);
         put_shim(&kiwi, "new");
         assert!(starts_as(&kiwi, "old"));
+    }
+
+    #[test]
+    fn looking_for_instructions_ends_within_its_limit_however_long_a_look_takes() {
+        let s = Duration::from_secs_f64;
+        for takes in [0.0, 1.5, 3.0, 99.0].map(s) {
+            let (most, pause) = (s(60.0), s(5.0));
+            let mut looks = Looks { most, pause };
+            let (mut at, mut last) = (Duration::ZERO, Duration::ZERO);
+            loop {
+                let may = looks.may_take(at);
+                if may >= BRIEF_WAIT {
+                    last = at;
+                }
+                at += takes.min(may);
+                let Some(rest) = looks.rest(at) else {
+                    break;
+                };
+                at += rest;
+            }
+            assert_eq!(at, most, "{takes:?}");
+            assert!(last >= s(54.0), "{takes:?}: the last full look at {last:?}");
+        }
     }
 
     #[test]

@@ -2504,29 +2504,6 @@ async fn an_agent_started_again_gets_nothing_that_waited_for_the_one_before() {
 }
 
 #[tokio::test]
-async fn a_message_waits_no_longer_for_its_instructions_than_it_says() {
-    let mut s = Scene::in_steps(4_000).await;
-    s.read_all().await;
-    s.line(Line::Cut);
-    s.mark("free");
-    s.wake_for("stand up").await;
-    for _ in 0..600 {
-        if s.agent_log().contains("8 s at most") {
-            break;
-        }
-        pause(10).await;
-    }
-    let since = Instant::now();
-    s.until_asked(1).await;
-    let waited = since.elapsed();
-    assert!(s.agent_log().contains("8 s at most"), "{}", s.agent_log());
-    assert!(s.answered().len() <= 1 && s.asks()[0].contains("as they were saved"));
-    assert!(waited > Duration::from_secs(4), "{waited:?}");
-    assert!(waited < Duration::from_secs(9), "{waited:?}");
-    s.stop();
-}
-
-#[tokio::test]
 async fn a_session_opened_in_place_of_a_told_one_gets_the_saved_instructions() {
     let mut s = Scene::in_steps(60_000).await;
     s.read_all().await;
