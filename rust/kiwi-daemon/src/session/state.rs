@@ -4,7 +4,7 @@
 //! rooms and guard floors, and folds them with kiwi-core.
 
 use super::behind::{Behind, Handed, Older, Range};
-use super::cache::Change;
+use super::cache::{Change, contradicts};
 use super::folds::{Inputs, Shared};
 use super::history::{self, Access};
 use super::http;
@@ -100,6 +100,7 @@ pub struct Session {
     replayed: bool,
     outgrown: bool,
     loaded_at: u64,
+    contradicted: bool,
     not_whole: Option<i64>,
     /// Fetched once per look: a sync after that trusts the log unless it is owed more.
     fetched: bool,
@@ -188,11 +189,6 @@ impl Unread {
     }
 }
 
-struct Past {
-    rows: Vec<Row>,
-    letters: std::collections::BTreeMap<i64, Message>,
-}
-
 impl Session {
     pub fn new(alias: &str, home: PathBuf, access: Access) -> Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());
@@ -213,6 +209,7 @@ impl Session {
             replayed: false,
             outgrown: false,
             loaded_at: 0,
+            contradicted: false,
             not_whole: None,
             fetched: false,
             rooms_floor: None,
@@ -286,6 +283,7 @@ impl Session {
         self.outgrown = false;
         self.not_whole = None;
         self.replayed = false;
+        self.contradicted = false;
         self.healed = false;
         self.fetched = false;
         self.floors_old = true;
@@ -542,37 +540,53 @@ impl Session {
         !self.replayed && self.wants_whole()
     }
 
+    fn holds(&self) -> Vec<Value> {
+        let log = rows::messages(self.log.as_deref().unwrap_or_default());
+        self.shared_form(&log, self.base.as_ref().map_or(0, |b| b.n))
+    }
+
+    fn keeps_its_own(&mut self) {
+        if !std::mem::replace(&mut self.contradicted, true) {
+            crate::log(
+                "an agent keeps the history it holds: another copy has \
+                 something different under the same number",
+            );
+        }
+    }
+
     fn load_again(&mut self, store: &Store) -> Result<(), Refusal> {
+        let saves = self.pool.turns.saves();
+        let holds = self.holds();
+        if !holds.is_empty()
+            && let Ok(disk) = store.log_load(&self.home, &self.room())
+            && contradicts(&holds, &disk.log, 0)
+        {
+            self.loaded_at = saves;
+            self.keeps_its_own();
+            return Ok(());
+        }
         match self.let_go(store) {
             true => self.cached(store),
             false => Ok(()),
         }
     }
 
-    fn held_past(&self, knew: &Reader, whole: &[Message], head: i64) -> Option<Past> {
-        let same = |m: &Message, sent: &Message| m.id == sent.id && m.pk == sent.pk;
-        let sent = |seq: i64| {
-            let at = whole.binary_search_by_key(&seq, |m| m.seq).ok()?;
-            whole.get(at)
-        };
-        let log = self.log.as_deref().unwrap_or_default();
-        let (old, rows) = log.split_at(log.partition_point(|m| m.seq <= head));
-        let again = |seq: &i64| self.reader.letters.get(seq);
-        let mut kept = knew.letters.clone();
-        let letters = kept.split_off(&(head + 1));
-        let past: std::collections::BTreeSet<i64> = rows
-            .iter()
-            .map(|m| m.seq)
-            .chain(letters.keys().copied())
-            .collect();
-        let fits = old.iter().all(|m| sent(m.seq).is_some_and(|w| same(m, w)))
-            && kept
-                .iter()
-                .all(|(seq, m)| again(seq).is_some_and(|w| same(m, w)))
-            && (head + 1..=self.held).all(|seq| past.contains(&seq))
-            && self.base.as_ref().is_none_or(|b| b.n <= head);
-        let rows = rows.to_vec();
-        fits.then_some(Past { rows, letters })
+    fn reads_on_top(&mut self, knew: &Reader, head: i64, held: i64) -> Option<Vec<Message>> {
+        let log = self.log.clone().unwrap_or_default();
+        let mut on_top = Vec::new();
+        for seq in head + 1..=held {
+            let at = log.binary_search_by_key(&seq, |m| m.seq).ok();
+            let row = at.and_then(|at| log.get(at)).map(|m| Message::clone(m));
+            let m = match knew.letters.get(&seq) {
+                Some(letter) => match self.reader.unseal(letter.clone()) {
+                    None if row.is_some() => return None,
+                    read => read,
+                },
+                None => Some(row?),
+            };
+            on_top.extend(m.map(|m| self.reader.settle(&m)));
+        }
+        Some(on_top)
     }
 
     fn has_nothing(&self) -> bool {
@@ -591,20 +605,28 @@ impl Session {
         let Some(page) = page else {
             return End::OnlyMine;
         };
+        let holds = self.holds();
         let fresh = self.reader.fresh();
         let knew = std::mem::replace(&mut self.reader, fresh);
-        let (messages, head) = (self.read_page(&page), page.head);
-        let past = self.held_past(&knew, &messages, head);
+        let (mut messages, head) = (self.read_page(&page), page.head);
         let room = self.room();
         let before = std::mem::replace(&mut self.held, 0);
         self.took(&messages, head);
         let rows = self.shared_form(&messages, 0);
+        let differs = contradicts(&holds, &rows, head);
+        let on_top = match differs || based > head {
+            true => None,
+            false => self.reads_on_top(&knew, head, before),
+        };
         let change = Change::Replay { head, rows: &rows };
         let saves = || store.log_change(&room, change).unwrap_or(false);
-        let Some(past) = past.filter(|_| saves()) else {
+        let Some(on_top) = on_top.filter(|_| saves()) else {
             self.held = before;
             self.reader = knew;
             self.aside = self.aside && store.log_aside(&room).unwrap_or(true);
+            if differs {
+                self.keeps_its_own();
+            }
             return End::OnlyMine;
         };
         self.saved = self.held;
@@ -615,10 +637,8 @@ impl Session {
         self.behind.rebuilt();
         self.outgrown = false;
         self.aside = false;
-        self.reader.letters.extend(past.letters);
-        let mut log = self.pool.rows(messages);
-        log.extend(past.rows);
-        self.log = Some(log);
+        messages.extend(on_top);
+        self.log = Some(self.pool.rows(messages));
         End::Saved
     }
 
@@ -3726,8 +3746,16 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_only_this_session_holds_outlives_a_whole_history_that_is_older() {
-        for other in [false, true] {
+    async fn a_message_only_this_session_holds_outlives_every_other_history() {
+        for (theirs, saved) in [
+            (0, false),
+            (0, true),
+            (1, false),
+            (1, true),
+            (2, false),
+            (2, true),
+        ] {
+            let case = format!("{theirs} {saved}");
             let mut r = private_room(0, 100).await;
             let store = part_missing(&mut r, "kiwi.db", true).await;
             let mut s = r.session(&r.inside);
@@ -3736,23 +3764,80 @@ pub(crate) mod tests {
             let sent = envelope(&r.inside, &r.key, next, "only here");
             let opened = history::open_envelope(&s.access, &sent).ok();
             s.sent(&store, next, opened);
-            if other {
-                let theirs = envelope(&r.owner, &r.key, next, "under the same number");
-                r.envs.push(theirs);
-            }
+            let by = [None, Some(&r.owner), Some(&r.inside)][theirs];
+            let another = by.map(|id| envelope(id, &r.key, next, "under the same number"));
+            r.envs.extend(another);
             serve_counting(&mut r, 1).await;
             s.access.relay = r.url.clone();
-            let look = s.state(&store, 50_000).await.unwrap();
-            let last = look.messages.last().unwrap();
-            assert_eq!((last.seq, last.body.as_str()), (next, "only here"));
-            assert_eq!(s.missing_private().is_some(), other);
-            if !other {
-                reads_it(&look);
+            if saved {
+                let mut other = r.session(&r.inside);
+                other.pool = s.pool.clone();
+                reads_it(&other.state(&store, 50_000).await.unwrap());
+            }
+            for _ in 0..2 {
+                let look = s.state(&store, 50_000).await.unwrap();
+                let last = look.messages.last().unwrap();
+                let last = (last.seq, last.body.as_str());
+                assert_eq!(last, (next, "only here"), "{case}");
+                assert_eq!(s.missing_private().is_some(), theirs > 0, "{case}");
+                if theirs == 0 {
+                    reads_it(&look);
+                }
+                s.look_again();
+            }
+            if theirs == 0 {
                 let again = r.look(&r.inside, &store).await;
-                assert_eq!(again.messages.last().unwrap().body, "only here");
+                assert_eq!(again.messages.last().unwrap().body, "only here", "{case}");
             }
             r.server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_private_room_only_this_session_holds_stays_known_after_a_replay() {
+        use kiwi_proto::crypto::{new_channel_key, room_box_info, seal, seal_to};
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let mut s = r.session(&r.inside);
+        s.cached(&store).unwrap();
+        let next = s.held + 1;
+        let room_key = new_channel_key();
+        let signed = |seq: i64, rest: Value| {
+            let mut p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ts": 1});
+            let rest = rest.as_object().unwrap().clone();
+            p.as_object_mut().unwrap().extend(rest);
+            Value::Object(r.owner.sign(p.as_object().unwrap()).unwrap())
+        };
+        let sent = |seq: i64, ev: Value| {
+            let s = seal(&r.key, "ROOM", &signed(seq, json!({"ev": ev})), false).unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        };
+        let keys = [&r.owner, &r.inside].map(|m| {
+            let to = m.xpk.as_deref().unwrap();
+            seal_to(to, &room_key, &room_box_info("ROOM", "r2", 1)).unwrap()
+        });
+        let who = [&r.owner, &r.inside].map(|m| json!({"name": m.name, "pk": m.pk}));
+        let meta = json!({"name": "garden", "members": who});
+        let meta = seal(&room_key, "ROOM/room/r2/1", &meta, false).unwrap();
+        let meta = json!({"iv": meta.iv, "ct": meta.ct});
+        let made = json!({"op": "room.seal", "id": "r2", "n": 1, "keys": keys, "meta": meta});
+        let inner = json!({"id": "inner", "room": "r2", "kind": "ask", "to": ["wren"], "body": "roses or beans?"});
+        let inner = seal(&room_key, "ROOM/room/r2/1", &signed(next + 1, inner), false).unwrap();
+        let asks = json!({"op": "room.msg", "room": "r2", "n": 1, "iv": inner.iv, "ct": inner.ct});
+        let (made, asks) = (sent(next, made), sent(next + 1, asks));
+        let opened = history::open_envelope(&s.access, &made).ok();
+        s.sent(&store, next, opened);
+        serve_counting(&mut r, 1).await;
+        s.access.relay = r.url.clone();
+        reads_it(&s.state(&store, 50_000).await.unwrap());
+        r.envs.extend([made, asks]);
+        serve_counting(&mut r, 1).await;
+        s.access.relay = r.url.clone();
+        s.look_again();
+        let look = s.state(&store, 50_000).await.unwrap();
+        assert_eq!(look.messages.last().unwrap().body, "roses or beans?");
+        assert!(json!(look.state.rooms).to_string().contains("garden"));
+        r.server.abort();
     }
 
     #[tokio::test]

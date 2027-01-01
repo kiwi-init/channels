@@ -123,6 +123,27 @@ fn same_message(saved: &Value, row: &Value) -> bool {
         }
 }
 
+fn same_words(held: &Value, row: &Value) -> bool {
+    const ADDED_HERE: [&str; 7] = ["rts", "rocc", "opened", "proven", "newer", "sigOk", "lean"];
+    let (Some(held), Some(row)) = (held.as_object(), row.as_object()) else {
+        return false;
+    };
+    held.iter()
+        .filter(|(name, _)| !ADDED_HERE.contains(&name.as_str()))
+        .all(|(name, is)| row.get(name).is_none_or(|other| other == is))
+}
+
+pub(super) fn contradicts(held: &[Value], rows: &[Value], whole_to: i64) -> bool {
+    let rows = Replay::new(whole_to, rows).rows;
+    held.iter().any(|m| {
+        let seq = seq_of(m).unwrap_or(0);
+        match rows.get(&seq) {
+            Some(row) => !same_words(m, row),
+            None => seq <= whole_to,
+        }
+    })
+}
+
 struct Replay<'a> {
     head: i64,
     rows: BTreeMap<i64, &'a Value>,
