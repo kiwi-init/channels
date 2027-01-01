@@ -63,6 +63,9 @@ final class DeletedTests: XCTestCase {
     func testTheConversationShowsADeletedAndAnEditedMessage() async throws {
         let (model, sample) = try start()
         var room = sample
+        room.asks = []
+        room.reviews = []
+        room.needs = []
         room.messages = [line(901, "The release is on Tuesday."), line(902, "My private number is in the notes."), line(903, "Did you see it?", quoting: 902)]
         model.take(.room(room))
         let window = try show(model, room.code)
