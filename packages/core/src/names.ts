@@ -1,4 +1,5 @@
 import type { Member, Runs } from "./membership.ts";
+import { cutText } from "./whole-text.ts";
 
 /** "claude-code · claude-fable-5-1": what runs an agent, in one line. */
 export function runsLine(r: Runs | undefined): string {
@@ -39,7 +40,7 @@ export function inlineText(s: unknown, max = 120): string {
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return flat.length > max ? `${cutText(flat, max - 1)}…` : flat;
 }
 
 /**

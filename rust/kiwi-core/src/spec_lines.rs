@@ -270,6 +270,10 @@ pub fn format_spec(
     lines.push((!tasks.is_empty()).then(|| format!("tasks: {}", task_states(&tasks))));
     lines.push(Some(String::new()));
     lines.push(Some(spec.text.clone()));
+    lines.push(
+        spec.title_only
+            .then(|| "(closed long ago: only its title is still kept here)".to_owned()),
+    );
     lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
 }
 

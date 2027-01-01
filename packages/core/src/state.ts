@@ -10,6 +10,7 @@ export {
   askedOfPeopleByOthers,
   askGroups,
   askWords,
+  wordsGone,
   askRefusal,
   asksOnSameWork,
   openAsksOnWork,

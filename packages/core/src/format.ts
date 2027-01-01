@@ -20,6 +20,7 @@ import {
   handedTo,
   heldBy,
   askWords,
+  wordsGone,
   holdsWork,
   askedOfPeopleByOthers,
   humanOf,
@@ -651,7 +652,7 @@ export function askLine(state: Pick<ChannelState, "rooms" | "members">, head: Fr
   if (!head) return "unfiled (no person's message holds these)";
   const kept = askWords(state, head, me);
   const words = inlineText(kept ?? "", head.goal ? 60 : 120);
-  const said = `#${head.id} ${inlineText(head.by, 40)}: ${kept === null ? "(words not shown)" : words ? `“${words}”` : "(no text)"}`;
+  const said = `#${head.id} ${inlineText(head.by, 40)}: ${wordsGone(state, head, me) ? `an old request: \`kiwi show ${head.id}\`` : kept === null ? "(words not shown)" : words ? `“${words}”` : "(no text)"}`;
   return head.goal ? `${inlineText(head.goal, 80)} (from ${said})` : said;
 }
 

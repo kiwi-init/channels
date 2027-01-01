@@ -71,6 +71,13 @@ export function taskOfPr(pr: Pick<GithubPr, "branch" | "seq" | "mergedAt">, stat
   return t && openedAfter(pr, t) ? t.id : null;
 }
 
+const NUMBERS = /\d+(?=$|[-_/.])/g;
+
+export function tasksNamedBy<T extends Filed>(pr: Pick<GithubPr, "branch" | "seq">, tasks: { get(id: number): T | undefined }): T[] {
+  const endings = [...(pr.branch ?? "").matchAll(NUMBERS)].flatMap(({ 0: digits, index }) => [...digits].map((_, at) => (index + at > 0 ? Number(digits.slice(at)) : 0)));
+  return [...new Set(endings)].flatMap((id) => tasks.get(id) ?? []).filter((t) => pr.seq > t.id);
+}
+
 export function prOfTask(github: Frozen<GithubState>, prefix: string | null, t: Frozen<Pick<Task, "id" | "createdAt" | "proof">>): Frozen<GithubPr> | undefined {
   let best: Frozen<GithubPr> | undefined;
   for (const p of github.prs.values()) if (branchLinks(p, prefix, t) && betterPr(p, best)) best = p;
