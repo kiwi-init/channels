@@ -193,8 +193,7 @@ export class ChannelSending {
       if (named && !known(named)) return yield* new Rejected(`this app doesn't know a room ${named} yet, so it won't send there: fetch the channel and try again`);
       const signed = yield* Effect.promise(() => sign(this.ch.identity, payload));
       const cid = opts.cid ?? b64url(crypto.getRandomValues(new Uint8Array(16)));
-      const inside = named ? (this.ch.memberRooms.get(named)?.members ?? this.ch.roomNow.get(named)?.meta?.members) : undefined;
-      const wake = opts.ev ? [] : (opts.wake ?? []).filter((w) => !inside || inside.some((m) => m.name === w)).slice(0, MAX_WAKE);
+      const wake = opts.ev ? [] : (opts.wake ?? []).slice(0, MAX_WAKE);
       const sealNow = Effect.gen({ self: this }, function* () {
         if (!this.ch.access.keys[String(this.ch.access.epoch)]) yield* this.ch.fx.refreshKeys();
         const e = this.ch.access.epoch;

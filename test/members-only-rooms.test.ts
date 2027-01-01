@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { newRoomId } from "@kiwi/core/crypto.ts";
 import { formatRooms } from "@kiwi/core/format.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
+import { wakeList } from "@kiwi/core/phone-wake.ts";
 import type { ImageAttachment, Message } from "@kiwi/core/protocol.ts";
 import { sentHere } from "@kiwi/core/room-rules.ts";
 import { fold, rosterOf, type ChannelState } from "@kiwi/core/state.ts";
@@ -40,6 +41,7 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+const real = globalThis.fetch;
 const pick = (who: { id: Identity }) => ({ name: who.id.name, pk: who.id.pk, xpk: who.id.xpk! });
 const seen = async (ch: Channel): Promise<{ state: ChannelState; messages: Message[] }> => {
   const { messages } = await ch.history(0);
@@ -76,6 +78,25 @@ describe("a members-only room is sent to its members only (T703)", () => {
     expect(sentHere(outside.state, id, "ana")).toBe(true);
     expect(formatRooms(outside.state, "bo")).not.toContain("launch-plan");
     expect(formatRooms(inside.state, "ana")).toMatch(new RegExp(`#launch-plan \\(id [0-9a-z]+\\) · members only: ${s.owner.name}, ana · `));
+  });
+
+  test("a question in it reaches the relay with the keys of the members to wake", async () => {
+    const id = await s.ownerCh.makeRoom("night-watch", [pick(tia), pick(ana)]);
+    const { state } = await seen(ana.ch);
+    const ask = { room: id, kind: "ask", esc: true, to: ["tia", "tib"] } as const;
+    const posted: unknown[] = [];
+    const sends = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async (url: string | URL | Request, init?: RequestInit) => {
+          if (init?.method === "POST" && String(url).includes("/messages")) posted.push(JSON.parse(String(init.body)).wake);
+          return real(url, init);
+        },
+        { preconnect: real.preconnect },
+      ),
+    );
+    await ana.ch.send("who is awake?", { ...ask, to: [...ask.to], wake: wakeList(state, "ana", { ...ask, step: {} }) });
+    sends.mockRestore();
+    expect(posted).toEqual([[tia.id.pk]]);
   });
 
   test("a post from outside it is refused", async () => {

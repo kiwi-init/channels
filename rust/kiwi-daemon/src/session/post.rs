@@ -12,7 +12,7 @@ use super::where_is::{Whereabouts, open_to};
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
-use kiwi_core::room_rules::{is_person, person_of, root_of};
+use kiwi_core::room_rules::{is_person, person_of, root_of, sent_to};
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::people::answers_decisions;
@@ -100,7 +100,8 @@ pub fn room_id(state: &ChannelState, name_or_id: Option<&str>) -> Result<String,
 }
 
 /// phone-wake.ts wakeList: the people an escalation wakes on their phones (their seats'
-/// keys), never the sender's own person, at most [`MAX_WAKE`].
+/// keys) when they are sent what its room holds, never the sender's own person, at most
+/// [`MAX_WAKE`].
 pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String> {
     if !s.esc || s.kind.as_deref() == Some("event") || s.ev.is_some() {
         return Vec::new();
@@ -114,6 +115,7 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
             }
         }
     }
+    let room = s.room.as_deref().and_then(|r| state.rooms.get(r));
     let seats: Vec<&Member> = members.values().collect();
     let mut people: Vec<String> = Vec::new();
     for name in &named {
@@ -132,7 +134,11 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
         .iter()
         .copied()
         .filter(|x| {
-            x.active && is_person(*x) && x.name != me && people.contains(&person_of(*x, &seats))
+            x.active
+                && is_person(*x)
+                && x.name != me
+                && people.contains(&person_of(*x, &seats))
+                && (room.is_none() || sent_to(room, &x.name, members))
         })
         .map(|x| x.pk.clone())
         .take(MAX_WAKE)
@@ -227,23 +233,9 @@ impl Session {
             || c.room_now.get(id).is_some_and(|r| r.meta.is_some())
     }
 
-    /// The members of private room `id` as this seat holds them, if it is one.
-    fn inside(&self, id: &str) -> Option<Vec<String>> {
-        let c = &self.reader.rooms;
-        c.member_rooms
-            .get(id)
-            .map(|r| r.members.iter().map(|m| m.name.clone()).collect())
-            .or_else(|| {
-                c.room_now
-                    .get(id)
-                    .and_then(|r| r.meta.as_ref())
-                    .map(|m| m.members.iter().map(|m| m.name.clone()).collect())
-            })
-    }
-
     /// client send.ts send, from the options to the post: kiwi-core's refusals and
-    /// payload, a room this seat doesn't know refused (after one fresh look), the wake list
-    /// kept to a private room's members, then signed, sealed and posted.
+    /// payload, a room this seat doesn't know refused (after one fresh look), then signed,
+    /// sealed and posted.
     pub async fn post_payload(
         &mut self,
         store: &Store,
@@ -269,7 +261,6 @@ impl Session {
                 )));
             }
         }
-        let inside = named.and_then(|r| self.inside(r));
         let wake: Vec<String> = if opts.ev.is_some() {
             Vec::new()
         } else {
@@ -277,7 +268,6 @@ impl Session {
                 .clone()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|w| inside.as_ref().is_none_or(|i| i.contains(w)))
                 .take(MAX_WAKE)
                 .collect()
         };
@@ -1011,5 +1001,34 @@ mod tests {
         let esc = SendOptions { esc: true, ..plain };
         assert_eq!(wake_list(&s, "ash", &esc), vec!["pjo".to_string()]);
         assert!(wake_list(&s, "jo", &esc).is_empty());
+    }
+
+    #[test]
+    fn a_members_only_room_wakes_only_the_people_in_it() {
+        let mut s = state_with(&[
+            member("jo", "pjo", true, true),
+            member("ash", "pash", false, false),
+        ]);
+        let seat = |n: &str| json!({ "name": n, "pk": format!("p{n}") });
+        for (id, members) in [
+            ("with-jo", json!([seat("jo"), seat("ash")])),
+            ("without-jo", json!([seat("ash")])),
+        ] {
+            let room =
+                json!({ "id": id, "name": id, "createdBy": "ash", "at": 1, "members": members });
+            s.rooms
+                .insert(id.into(), serde_json::from_value(room).unwrap());
+        }
+        let esc = |room: &str| SendOptions {
+            to: Some(vec!["jo".into()]),
+            room: Some(room.into()),
+            esc: true,
+            ..SendOptions::default()
+        };
+        assert_eq!(
+            wake_list(&s, "ash", &esc("with-jo")),
+            vec!["pjo".to_string()]
+        );
+        assert!(wake_list(&s, "ash", &esc("without-jo")).is_empty());
     }
 }
