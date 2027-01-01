@@ -117,6 +117,12 @@ describe("main's handlers reach the shell only through the host", () => {
     expect(did).toEqual(["badge 3", "badge 0"]);
   });
 
+  test("the page tells the window when its first screen is there", async () => {
+    did.length = 0;
+    await bridge.pageDrawn();
+    expect(did).toEqual(["pageDrawn"]);
+  });
+
   test("the page's haptic taps the trackpad through the host; anything but alignment, levelChange or generic is refused", async () => {
     did.length = 0;
     await bridge.haptic("alignment");

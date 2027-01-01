@@ -118,6 +118,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     compressImage: (data, limit) => t.call("compressImage", data, limit),
     setBadge: (count) => t.call("setBadge", count),
     haptic: (kind) => t.call("haptic", kind),
+    pageDrawn: () => t.call("pageDrawn"),
     setAppearance: (appearance) => t.call("setAppearance", appearance),
     uiError: (message) => t.call("uiError", message),
     pageError: (message) => t.call("pageError", message),
