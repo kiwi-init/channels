@@ -9,7 +9,7 @@ const flag = (name: string): string | undefined => {
 };
 
 if (process.argv.includes("--help")) {
-  console.log(`Presses the real Undo buttons of the v2 look on the demo (no relay): a change of access can't be undone into another
+  console.log(`Presses the app's real Undo buttons on the demo (no relay): a change of access can't be undone into another
 channel, the palette takes back only an answer picked in the palette, an answer you typed comes back to the text box, a
 sheet that closes keeps the Undo of what it still holds, and a channel made after its sheet closed doesn't open by itself.
 
@@ -42,7 +42,7 @@ const open = async (shot: string): Promise<Page> => {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(5000);
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
   return page;
 };

@@ -287,6 +287,22 @@ impl Said {
 /// Starts the loop for a seat: takes the hold now (so a refusal is the caller's), then runs the
 /// loop in the background. The hold is given back when the loop ends, however it ends.
 pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
+    if shared
+        .agent(&seat.alias, &seat.me)
+        .is_some_and(|h| h.spec.harness != "none" && h.spec.headless)
+    {
+        return Err(Failure {
+            error: format!(
+                "{} in {} is a headless agent: it starts by itself when something is new for it",
+                seat.me, seat.alias
+            ),
+            fix: Some(format!(
+                "kiwi agent end {} --channel {}",
+                seat.me, seat.alias
+            )),
+            exit: None,
+        });
+    }
     let key = (seat.alias.clone(), seat.me.clone());
     let stop = Arc::new(Stop::default());
     {
@@ -344,6 +360,14 @@ pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failur
         sh.loops.running.lock().unwrap().remove(&key);
     });
     Ok(Begun { stop, log, lines })
+}
+
+pub(crate) fn has_a_loop(alias: &str, me: &str) -> Failure {
+    Failure {
+        error: format!("{me} in {alias} is run by a loop, and two sessions can't share one seat"),
+        fix: Some(format!("kiwi loop --stop -c {alias} --as {me}")),
+        exit: None,
+    }
 }
 
 struct Reserved<'a> {

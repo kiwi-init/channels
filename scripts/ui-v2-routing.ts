@@ -61,7 +61,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
   const open = async () => {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings-routing&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings-routing`);
     await page.getByRole("group", { name: "Your agents" }).waitFor({ timeout: 15000 });
   };
 

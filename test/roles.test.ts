@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { areasOfRoles, balanced, prefFor, ranked, readAreas, roleForAreas, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
+import { areasOfRoles, prefFor, ranked, readAreas, roleForAreas, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
 import { roleBrief, rolesLine } from "../src/headless/brief.ts";
 
 describe("role preferences", () => {
@@ -66,12 +66,12 @@ describe("a role holds several models, each with a priority", () => {
   test("the lowest priority goes first, and models that share it share the load", () => {
     const models = roleModels(readRolePref("claude opus | codex gpt-6 | claude sonnet p=2")!);
     const load = (busy: Record<string, number>) => (m: { model?: string }) => busy[m.model ?? ""] ?? 0;
-    expect(balanced(models, () => true, load({}))?.model).toBe("opus");
-    expect(balanced(models, () => true, load({ opus: 2, "gpt-6": 1 }))?.model).toBe("gpt-6");
-    expect(balanced(models, () => true, load({ opus: 1, "gpt-6": 1 }))?.model).toBe("opus");
-    expect(balanced(models, (m) => m.harness !== "claude", load({ "gpt-6": 9 }))?.model).toBe("gpt-6");
-    expect(balanced(models, (m) => m.harness === "claude", load({ opus: 9 }))?.model).toBe("opus");
-    expect(balanced(models, () => false, load({}))).toBeNull();
+    expect(ranked(models, () => true, load({}))[0]?.model).toBe("opus");
+    expect(ranked(models, () => true, load({ opus: 2, "gpt-6": 1 }))[0]?.model).toBe("gpt-6");
+    expect(ranked(models, () => true, load({ opus: 1, "gpt-6": 1 }))[0]?.model).toBe("opus");
+    expect(ranked(models, (m) => m.harness !== "claude", load({ "gpt-6": 9 }))[0]?.model).toBe("gpt-6");
+    expect(ranked(models, (m) => m.harness === "claude", load({ opus: 9 }))[0]?.model).toBe("opus");
+    expect(ranked(models, () => false, load({}))).toEqual([]);
   });
 });
 
@@ -103,8 +103,8 @@ describe("a model can cap how many of it run at once", () => {
   test("a model at its cap is skipped, so the work overflows to the next priority", () => {
     const models = roleModels(readRolePref("claude opus max=2 | codex gpt-6 p=2")!);
     const load = (busy: Record<string, number>) => (m: { model?: string }) => busy[m.model ?? ""] ?? 0;
-    expect(balanced(models, () => true, load({ opus: 1 }))?.model).toBe("opus");
-    expect(balanced(models, () => true, load({ opus: 2 }))?.model).toBe("gpt-6");
+    expect(ranked(models, () => true, load({ opus: 1 }))[0]?.model).toBe("opus");
+    expect(ranked(models, () => true, load({ opus: 2 }))[0]?.model).toBe("gpt-6");
     expect(ranked(models, () => true, load({})).map((m) => m.model)).toEqual(["opus", "gpt-6"]);
     expect(ranked(roleModels(readRolePref("claude opus max=1")!), () => true, load({ opus: 1 }))).toEqual([]);
   });

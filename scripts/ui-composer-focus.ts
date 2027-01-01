@@ -39,7 +39,7 @@ const row = (page: Page, name: string) => page.locator(".v2-rail-row.is-plain, .
 const tile = (page: Page, name: string) => page.locator(".v2-side-item > .v2-side-row", { hasText: name });
 const inReplies = (page: Page) => page.evaluate(() => document.activeElement instanceof HTMLTextAreaElement && !!document.activeElement.closest(".panel"));
 const replies = async (page: Page, open: (page: Page) => Promise<void>) => {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles`);
   await page.locator(".v2-main .msg-thread").first().waitFor();
   await open(page);
   await page.locator(".panel .composer textarea").waitFor();
@@ -50,7 +50,7 @@ const settle = (page: Page) => page.evaluate(() => new Promise((done) => request
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await row(page, "cobalt").waitFor();
 
   await row(page, "cobalt").click();
@@ -122,7 +122,7 @@ try {
 
   const byPalette = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(byPalette, (e) => fails.push(`page threw: ${e}`));
-  await byPalette.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await byPalette.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await row(byPalette, "cobalt").waitFor();
   const search = byPalette
     .locator(".v2-side")
@@ -154,7 +154,7 @@ try {
 
   const offline = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(offline, (e) => fails.push(`page threw: ${e}`));
-  await offline.goto(`http://127.0.0.1:${server.port}/?shot=lead-off&v2=1`);
+  await offline.goto(`http://127.0.0.1:${server.port}/?shot=lead-off`);
   await row(offline, "maya").waitFor();
   await row(offline, "maya").click();
   await settle(offline);
@@ -170,7 +170,7 @@ try {
 
   const live = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(live, (e) => fails.push(`page threw: ${e}`));
-  await live.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await live.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await row(live, "atlas").waitFor();
   await row(live, "atlas").click();
   await settle(live);
@@ -200,7 +200,7 @@ try {
 
   const reader = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(reader, (e) => fails.push(`page threw: ${e}`));
-  await reader.goto(`http://127.0.0.1:${server.port}/?shot=task-quote-read-only&v2=1`);
+  await reader.goto(`http://127.0.0.1:${server.port}/?shot=task-quote-read-only`);
   await reader.locator(".v2-rail .panel").waitFor();
   await reader.keyboard.press("Escape");
   await row(reader, "cobalt").waitFor();
@@ -224,7 +224,7 @@ try {
   const slow = async (what: string, between: (page: Page) => Promise<void>, focused: boolean, check?: (page: Page) => Promise<void>) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=slow-open&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=slow-open`);
     await tile(page, "interlinked").waitFor();
     await settle(page);
     await tile(page, "interlinked").click();
@@ -279,7 +279,7 @@ try {
   const touch = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
   const tap = await touch.newPage();
   await pageErrors(tap, (e) => fails.push(`page threw: ${e}`));
-  await tap.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await tap.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await row(tap, "cobalt").waitFor();
   expect(await tap.evaluate(() => matchMedia("(pointer: coarse)").matches), "the touch page reports a coarse pointer");
   await row(tap, "cobalt").tap();

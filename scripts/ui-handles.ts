@@ -101,7 +101,7 @@ async function check(browser: Browser, shot: string, screen: Screen, sabotage?: 
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&handles=1&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&handles=1`);
     const ready = await page
       .waitForSelector(screen.ready, { state: "visible", timeout: timeoutMs })
       .then(() => true)

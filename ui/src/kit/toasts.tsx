@@ -7,11 +7,13 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
 import type { Tone } from "~/kit/tone"
 
-export interface ToastAction {
-  label: string
-  run: () => void
-  lasts?: { key: string; until: (over: () => void) => () => void }
+interface Lasts {
+  key: string
+  until: (over: () => void) => () => void
+  closed?: () => void
 }
+
+export type ToastAction = { label: string; run: () => void; lasts?: Lasts } | { label?: undefined; run?: undefined; lasts: Lasts }
 
 export type Toast = { id: number; text: string; tone: Tone; action?: ToastAction }
 
@@ -118,30 +120,38 @@ export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id:
         toast.tone === "error" ? (
           <div key={toast.id} className="toast is-error" role="alert">
             <span>{toast.text}</span>
-            {toast.action && (
+            {toast.action?.label && (
               <button
                 type="button"
                 className="toast-action"
                 onClick={() => {
-                  toast.action?.run()
+                  toast.action?.run?.()
                   onDismiss(toast.id)
                 }}
               >
                 {toast.action.label}
               </button>
             )}
-            <button type="button" className="toast-close" aria-label={t("kit.toasts.dismiss")} onClick={() => onDismiss(toast.id)}>
+            <button
+              type="button"
+              className="toast-close"
+              aria-label={t("kit.toasts.dismiss")}
+              onClick={() => {
+                toast.action?.lasts?.closed?.()
+                onDismiss(toast.id)
+              }}
+            >
               <Icon name="close" size={14} />
             </button>
           </div>
-        ) : toast.action ? (
+        ) : toast.action?.label ? (
           <div key={toast.id} className="toast has-action">
             <span>{toast.text}</span>
             <button
               type="button"
               className="toast-action"
               onClick={() => {
-                toast.action?.run()
+                toast.action?.run?.()
                 onDismiss(toast.id)
               }}
             >

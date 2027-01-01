@@ -218,7 +218,7 @@ const CASES: { step: string; kind: "keydown" | "pointerdown" | "blur" | "resize"
 ];
 
 async function drive(page: Page, spec: Spec): Promise<Popover> {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${spec.shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${spec.shot}`);
   await page.locator(spec.toggle).first().waitFor({ state: "attached", timeout: 15_000 });
   await page.waitForTimeout(500);
   await page.evaluate(() => (window as unknown as { __dismiss: { htmlProbe: () => void } }).__dismiss.htmlProbe());

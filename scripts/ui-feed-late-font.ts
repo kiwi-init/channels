@@ -57,7 +57,7 @@ try {
       await held;
       await route.continue();
     });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
     await page.waitForSelector(".v2-main .feed-list > [data-seq]", { timeout: 15_000 });
     await page.evaluate((name) => document.documentElement.setAttribute("data-font", name), FONT);
     const opened = await rests(page, (p) => p.pill === "");
@@ -88,11 +88,11 @@ try {
     await page.close();
   }
   const fonts = async (page: Page): Promise<void> => {
-    await page.route("**/?shot=long-feed&v2=1", async (route) => {
+    await page.route("**/?shot=long-feed", async (route) => {
       const response = await route.fetch();
       await route.fulfill({ response, body: (await response.text()).replace("</head>", `<style>${FACES}</style></head>`) });
     });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
     await page.waitForSelector(".v2-main .feed-list > [data-seq]", { timeout: 15_000 });
     await page.evaluate(() => Promise.all(["Wide", "Wider"].flatMap((name) => ["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "${name}"`)))));
     await rests(page, () => true, 10_000);

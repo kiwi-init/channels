@@ -392,7 +392,7 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pageErrors(page, (e) => fails.push(`page threw in ${theme}: ${e}`));
     await page.addInitScript(watchPaints);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1&theme=${theme}`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&theme=${theme}`);
     await page.locator(".v2-main article.msg.is-mine .msg-thread").waitFor();
     const early = await see(page);
     const fonts = await page.evaluate(() => document.fonts.status);

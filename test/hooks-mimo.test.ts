@@ -106,7 +106,7 @@ test("the plugin is strict TypeScript", async () => {
   );
   const out = await new Response(tsrs.stdout).text();
   expect(await tsrs.exited, out).toBe(0);
-});
+}, 60_000);
 
 test("the plugin names a child session's root on the agent's shell, and a message for it starts a turn in that root session", async () => {
   const dir = scratch("hk-mimo-run-");

@@ -35,7 +35,7 @@ const expect = (ok: boolean, what: string) => {
 async function flatChat() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   const feed = page.locator(".feed").first();
   const row = (seq: number) => feed.locator(`[data-seq="${seq}"]`);
   await row(FAR_REPLY).waitFor();
@@ -74,7 +74,7 @@ async function ownReplies() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(8000);
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=room-threads&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=room-threads`);
   const main = page.locator(".v2-main");
   const panel = page.locator(".v2-rail-panel .panel");
   const title = page.locator("h1");
@@ -146,7 +146,7 @@ async function asksForChanges() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(8000);
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=spec-draft&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=spec-draft`);
   const bar = page.locator(".v2-main .compose-reply-text");
   const ask = () => page.getByRole("button", { name: "Ask for changes", exact: true }).click();
   await ask();
@@ -166,7 +166,7 @@ async function asksForChanges() {
 async function roomThreads() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=room-threads&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=room-threads`);
   const feed = page.locator(".feed").first();
   const row = (seq: number) => feed.locator(`[data-seq="${seq}"]`);
   const root = row(ROOT);

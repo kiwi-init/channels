@@ -78,5 +78,4 @@ function Page() {
 
 const root = document.getElementById("root")
 if (!root) throw new Error("missing root")
-document.documentElement.dataset.ui = "v2"
 createRoot(root).render(<Page />)

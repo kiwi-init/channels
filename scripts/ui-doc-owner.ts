@@ -146,7 +146,7 @@ try {
   bot = (...args) => kiwi(["-c", "owner", "--as", "bot", ...args]);
   const code = await inviteCode(jow.page);
   const harry = await person("harry", BASE);
-  await harry.page.goto(`${BASE}?v2=1#${code}`);
+  await harry.page.goto(`${BASE}#${code}`);
   await harry.page.getByRole("button", { name: "Ask to join" }).click({ timeout: 20000 });
   await approve(jow.page, await ownName(harry.page));
   await chatOpen(harry.page);

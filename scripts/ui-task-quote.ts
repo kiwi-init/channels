@@ -117,7 +117,7 @@ async function atRest(page: Page): Promise<void> {
 }
 
 async function open(page: Page, shot: string): Promise<void> {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
   await page.waitForSelector(`${DETAIL} .md, ${DETAIL} .md-plain`, { timeout: 60_000 });
   await atRest(page);
   await page.mouse.move(1230, 400);

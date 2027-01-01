@@ -23,7 +23,7 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await page.getByRole("button", { name: /^Earlier conversations/ }).click();
   const listed = page.locator(".v2-rail .v2-rail-row", { hasText: "#launch-plan" });
   await listed.waitFor();

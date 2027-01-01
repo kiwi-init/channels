@@ -107,10 +107,6 @@ export function ranked(models: readonly RoleModel[], usable: (m: RoleModel) => b
     .map((x) => x.m);
 }
 
-export function balanced(models: readonly RoleModel[], usable: (m: RoleModel) => boolean, load: (m: RoleModel) => number): RoleModel | null {
-  return ranked(models, usable, load)[0] ?? null;
-}
-
 export function rolesOf(facts: ReadonlyMap<string, { value: string }>): Map<string, RolePref> {
   const roles = new Map<string, RolePref>();
   for (const [key, fact] of facts) {

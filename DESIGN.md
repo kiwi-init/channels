@@ -4,72 +4,52 @@ Source of truth for how Channels looks: the `ui/` renderer, in the desktop
 app (WebKit on Mac and Linux) and in a browser. Components take colours,
 sizes and type from the tokens here. Never hard-code hex in a component.
 
-Canonical sources: `ui/src/styles/tokens.css` (`:root`), `ui/src/theme/`
-(`channels.ts`, `derive.ts`, `mode.ts`),
+Canonical sources: `ui/src/styles/tokens.css` (`:root`), `ui/src/theme/mode.ts`,
 `ui/src/styles/base.css` (the shared classes), `ui/src/kit/` (`bits.tsx`,
 `icons.tsx`, `toasts.tsx`, `boundary.tsx`), `ui/src/chat/composer.tsx`,
 `packages/app/src/accessibility.ts`.
 
 ## 1. Identity in one line
 
-Quiet and fast. A near-black canvas, Channels Dark (Channels Light in light), ink
-for what matters and greys for the rest, the system font for what people read and
-Paper Mono for the machine's words (times, ids, counts, code). The frame is
-glass where the desktop allows it; nothing else is. No gradients for show.
-Colour means a state, never decoration.
+Quiet and fast. One plain ground, white by day and near-black by night, warm
+ink for what matters and greys for the rest, the system font for what people
+read and Paper Mono for the machine's words (times, ids, counts, code). No
+gradients for show. Colour means a state, never decoration.
 
 ## 2. Theme architecture
 
-- CSS custom properties are the contract. `tokens.css` writes them on `:root`
-  in dark, and again for light under `:root[data-theme="light"]` and
+- CSS custom properties are the contract. `tokens.css` writes them once, on
+  `:root`. A colour that differs between light and dark is one
+  `light-dark(<light>, <dark>)` pair, so only `color-scheme` knows which mode
+  is on. It is dark, and light under `:root[data-theme="light"]` and
   `prefers-color-scheme: light` (unless `data-theme="dark"`).
-- The colour tokens are the names in `TokenName` (`ui/src/theme/derive.ts`):
-  `bg, bg-2, bg-3, ink, ink-2, ink-3, line, line-2, line-3, wash, wash-2,
-  scrim, link, on-ink, accent, accent-wash, live, doing, review, decide,
-  decide-wash, alert, alert-wash` and the ten `c-*` colours. The rest of
-  `:root` (fonts, type steps, radii, sizes, motion, `shadow-pop`) is
-  the same in dark and light, except `float` and `shadow-float`, which each
-  side sets (§5).
-- Two surfaces, the page and the frame (§5), are made of those tokens and
-  no new colour. The page is `bg` and the frame is `bg-3`, in dark and light:
-  a lighter frame around a dark page, a grey frame around a white one.
-  `tokens.css` names them `--page` and `--frame` and rebinds `--bg`,
-  `--bg-2`, `--bg-3`, `plate` and `float` on the frame's parts (`.top`,
-  `.rail`, `.side`, `.set-nav`), so a rule that says `bg` means
-  the surface it sits on. The frame's own two steps, for its fields, cards
-  and chips, are derived: `bg-3` with 6% and 12% of `ink` in dark, `bg-2`
-  and `bg-3` with 6% of `ink` in light.
+- The palette (`ground`, `ink`, `muted`, `faint`, `hairline`, `live-grey`,
+  `hover-grey`, `safe`, `unsafe`, `clay`) is in section 16. The names the
+  shared classes use (`bg`, `bg-2`, `bg-3`, `ink-2`, `ink-3`, `line*`, `wash*`,
+  `accent`, `live`, `doing`, `review`, `decide`, `alert`) point at it.
 - Settings → Appearance picks system, light or dark. `system` leaves
-  `data-theme` unset so the media query decides. There are no colour themes:
-  `tokens.css` paints Channels Dark and Channels Light with no script.
-- The iPhone app offers more themes. Its build reads them from
-  `ui/src/theme/` (`channels.ts`, `rex-themes.ts`).
+  `data-theme` unset so the media query decides. There are no colour themes.
+- The iPhone app has its own colours and offers more themes. Its build reads
+  them from `ui/src/theme/` (`channels.ts`, `rex-themes.ts`).
 
 ## 3. Color tokens
 
-The colours (`tokens.css`, `channels.ts`):
+What each shared name is (`tokens.css`; the palette's values are in section 16):
 
-| Token | Dark (Channels Dark) | Light |
-|---|---|---|
-| `bg` (the page: canvas, panels) | `#111113` | `#ffffff` |
-| `bg-2` (raised: dialogs, cards) | `#18181b` | `#f7f7f8` |
-| `bg-3` (fills: buttons, fields, tiles, tracks; the frame) | `#212125` | `#efeff1` |
-| `ink` | `#ececef` | `#18181b` |
-| `ink-2` (secondary text, idle controls) | `#a3a3ab` | `#56565e` |
-| `ink-3` (quiet floor: hints, placeholders, meta) | `#808089` | `#6c6c74` |
-| `line` / `line-2` / `line-3` (hairlines, light to strong) | white 6 / 9 / 13% | black 6 / 9 / 13% |
-| `wash` / `wash-2` (hover, pressed, chosen) | white 4.5 / 8% | black 3.5 / 6% |
-| `scrim` (under a dialog) | black 55% | black 22% |
-| `on-ink` (text on an `ink` fill) | `#111113` | `#ffffff` |
-| `accent`, `link` | `#8ab4ff` | `#1a56db` |
-| `accent-wash` | accent 14% | accent 8% |
-| `live` (online, done, passed) | `#32d074` | `#1f9a55` |
-| `doing` (working, running) | `#5b9bff` | `#2f6fe4` |
-| `review` (in review) | `#b48cff` | `#7a4fd6` |
-| `decide` (needs you) and `decide-wash` | `#f5b041`, 12% | `#a35a00`, 10% |
-| `alert` (failed, error, danger) and `alert-wash` | `#ff6259`, 12% | `#d1342a`, 8% |
+| Token | Points at |
+|---|---|
+| `bg` (the page), `bg-2`, `plate`, `float` | `ground` |
+| `bg-3` (fills: buttons, fields, tiles, tracks) | `live-grey` |
+| `ink-2`, `ink-3` (secondary text, hints, meta) | `ink` at 62% in light, 66% in dark |
+| `line`, `line-2` / `line-3` (hairlines) | `hairline` / `faint` |
+| `wash` / `wash-2` (hover / pressed, chosen) | `ink` at about 4% / 7% |
+| `scrim` (under a dialog) | a warm 24% in light, near-black 60% in dark |
+| `on-ink` (text on an `ink` fill) | `ground` |
+| `accent`, `link`, `doing`, `review` | `ink` |
+| `live` (online, done, passed) | `safe` |
+| `decide` (needs you), `alert` (failed, error, danger) | `unsafe`; their washes are 12% of it |
 
-- `selection` is ink at 28%. `white` is for a knob or a glyph on a coloured
+- `selection` is ink at 18%. `white` is for a knob or a glyph on a coloured
   fill.
 - `img-edge` rings every picture (faces, channel icons, message images,
   GIFs, attachments) with a 1px outline set 1px in: pure black at 10% in
@@ -285,13 +265,10 @@ The colours (`tokens.css`, `channels.ts`):
   agents and channel tiles are rounded squares.
 - Nested corners are concentric: the outer radius is the inner radius plus
   the padding between them (an `r-tag` letter 8px inside an `r-card` option).
-- Two shadows. `--shadow-pop` (`0 0 0 1px line-2`, then a soft black drop)
-  for what floats over the page: dialogs, menus, the palette, the stash
-  list, Jump to latest. `--shadow-float` for the chrome's controls and the
-  composer, which sit on the app like a Mac toolbar's buttons: a `float`
-  fill (`bg-3` in dark, `bg` in light), a 1px `line-2` ring and a short
-  drop; dark adds a `line` highlight along the top edge. No coloured
-  shadows.
+- One card shadow, `--shadow-card`: an ink-8% edge in light and none in dark,
+  with a soft 7% drop. `--shadow-float` (the composer and what sits on the
+  page) is that shadow; `--shadow-pop` (dialogs, menus, the palette, the stash
+  list, Jump to latest) adds a deep drop in dark. No coloured shadows.
 - Surfaces are told apart by a step of fill (`bg` → `bg-2` → `bg-3`, counted
   from the surface they sit on, §2) and by hairlines (`line`), not by
   shadows. Cards on the page are `bg` with a `line` border.
@@ -673,7 +650,7 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 ## 11. Accessibility (mandatory)
 
 - Focus: `:focus-visible` draws a 2px `ink` outline, 2px out.
-- Selection: `--selection` (ink at 28%). Scrollbars: thin, `line-3` thumb on
+- Selection: `--selection` (ink at 18%). Scrollbars: thin, `line-3` thumb on
   transparent.
 - Text size (Settings: Small, Default, Large, Larger, Largest) sets `--text-scale`,
   which scales the root font size. Type, text boxes, icons and the columns
@@ -805,45 +782,42 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
 3. Check it in dark and light, at Large text and with reduced motion.
 4. Add it to `ui/src/demo/shots.ts` and look at it:
    `bun scripts/shoot-app.ts --dist ui/dist --only <name> --theme dark,light`,
-   and with `--browser webkit` (the engine of the desktop app). Add `--v2` to
-   shoot it in the v2 look (`?v2=1`).
+   and with `--browser webkit` (the engine of the desktop app).
 5. Click through it in WebKit too: a click that works in Chromium can do
    nothing in WebKit (section 10).
 6. Every member it names reads as a nickname, never a handle (section 13).
 
 ## 16. v2: the #371 system
 
-v2 (`ui/src/v2/`) has one look, set by
-`:root[data-ui="v2"]` at the end of `tokens.css`. It comes from Search
-(github.com/driceroland/Search), with the Claude Code desktop app as the
-reference. Where it disagrees with an older section here, this one wins for v2.
-For example, the page's card keeps an 8% ink edge, because that edge is what
-separates the page from the frame.
+The app's shell (`ui/src/v2/`) and the palette in `tokens.css`. They come from
+Search (github.com/driceroland/Search), with the Claude Code desktop app as the
+reference. Where this section disagrees with an older one here, this one wins.
 
-**Colour.** Every colour is a light/dark pair of white levels, written with
+**Colour.** Every colour is a light/dark pair, written with
 `light-dark()`, so only `color-scheme` (Settings › Appearance: Light, Dark or
 System) knows which mode is on. A change of appearance lands on the next frame,
 never mid-animation.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--ground` | 1.0 | 0.11 | the page (the card), popovers, menus, sheets |
-| `--ink` | 0.09 | 0.93 | text, icons, the primary button |
-| `--muted` | 0.55 | 0.58 | quiet text: meta, times, labels |
-| `--faint` | 0.83 | 0.32 | the faintest marks: a resting grip, disabled, link underlines |
-| `--hairline` | 0.91 | 0.20 | the few lines left (table rows) |
-| `--live-grey` | 0.937 | 0.175 | the live item, solid |
-| `--hover-grey` | 0.965 | 0.15 | under the pointer, solid |
-| `--frame` | 0.955 | 0.075 | the window around the card: the strip, the column |
+| `--ground` | `rgb(255 255 255)` | `rgb(19 19 19)` | the page, the frame around it (`--frame`), popovers, menus, sheets |
+| `--ink` | `rgb(20 20 19)` | `rgb(250 249 245)` | text, icons, the primary button |
+| `--muted` | `rgb(115 114 108)` | `rgb(194 192 182)` | quiet text: meta, times, labels |
+| `--faint` | `rgb(176 174 165)` | `rgb(107 106 101)` | the faintest marks: a resting grip, disabled, link underlines |
+| `--hairline` | `rgb(232 230 220)` | `rgb(50 50 48)` | the few lines left (table rows) |
+| `--live-grey` | `rgb(237 235 227)` | `rgb(40 40 39)` | the live item, solid |
+| `--hover-grey` | `rgb(243 241 234)` | `rgb(31 31 30)` | under the pointer, solid |
+| `--safe` | `rgb(92 110 60)` | `rgb(150 172 115)` | online, done, passed |
+| `--unsafe` | `rgb(174 86 48)` | `rgb(217 119 87)` | needs you, errors |
+| `--clay` | `rgb(193 95 60)` | `rgb(217 119 87)` | the Send button |
 
-- **Greys on another ground** are black (light) or white (dark) at an alpha that
-  lands on the same grey over the plain ground: `--g-*` on the ground and
-  `--gf-*` on the frame (wash, hover, tile, pin, muted, faint). `.v2-bar` and
-  `.v2-rail` point `--wash`, `--wash-2`, `--ink-2` and `--ink-3` at the frame's.
-- **The only colours that aren't grey:** `--safe` (green-700 / green-400) and
-  `--unsafe` (amber-700 / amber-400). Unsafe is "needs you" (`--decide`) and
-  errors. Links are ink with a faint underline. The old blue, violet and
-  accent tokens point at ink.
+- **Greys on another ground** are the ink at an alpha that lands on the same
+  grey over the plain ground: `--g-*` on the ground and `--gf-*` on the frame
+  (wash, hover, tile, muted). `.v2-bar` and `.v2-rail` point `--wash`,
+  `--wash-2`, `--ink-2` and `--ink-3` at the frame's.
+- **The only colours that aren't grey** are `--safe`, `--unsafe` and `--clay`,
+  and the member colours. Unsafe is "needs you" (`--decide`) and errors. Links
+  are ink with a faint underline.
 
 **Increase contrast** (`prefers-contrast: more`): the live item gets an ink-8%
 fill and a 1.5px ink edge at 85% (`--live-edge`). With it off, nothing changes.
