@@ -124,7 +124,7 @@ describe("kiwi up offers a seat that stopped this boot, and a short boot keeps t
     expect(plans[1]?.kind === "idle" ? plans[1].why : "").toBe(NO_SAMPLE);
   });
 
-  test("kiwi up --dry-run and the app's list say the same: offered, startable, and not counted as running before the restart", () => {
+  test("kiwi up --dry-run says the same in words and in JSON: offered, startable, and not counted as running before the restart", () => {
     place(deadClaude("ran"), deadClaude("stopped"), liveClaude("live"));
     const plans = planUp(loadConfig(), testLive, runningAtShutdown([seat("ran")], [{ ...seat("stopped"), at: new Date(2026, 11, 2, 9, 30).getTime(), why: "its session's process ended" }]));
     expect(plans.map(dryRunLine)).toEqual([

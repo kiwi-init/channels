@@ -746,7 +746,7 @@ test("kiwi up --only refuses a bad selector, an unknown seat and --seat on the c
   expect(JSON.stringify(loadConfig())).toBe(before);
 }, 30_000);
 
-test("the desktop side reads the picker's plan with tmux, and passes only well-formed picks to kiwi up --only", () => {
+test("the desktop side reads kiwi up's plan with tmux, and passes only well-formed picks to kiwi up --only", () => {
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
   const seats = [planJson(plan, true)];
   expect(readUpChoices(JSON.stringify({ seats, tmux: false }))).toEqual({
@@ -776,7 +776,7 @@ test("the desktop side reads the picker's plan with tmux, and passes only well-f
   ]);
 });
 
-test("the picker's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
+test("kiwi up's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
   const roll = new Map([
     ["dev", { active: true, display: "coder-one" }],
     ["ops", { active: true }],
@@ -824,7 +824,7 @@ test("--only still reads a picked channel's roster through every local seat in i
   expect(names(readersFor(every, picked(every, ["ops/c"])))).toEqual(["ops/c"]);
 });
 
-test("the picker's plan decodes strictly: a malformed row or a missing tmux is no plan, an empty plan is a plan, and kiwi up --json outcomes stay lenient", () => {
+test("kiwi up's plan decodes strictly: a malformed row or a missing tmux is no plan, an empty plan is a plan, and kiwi up --json outcomes stay lenient", () => {
   const good = { channel: "work", handle: "a", folder: "/w", result: "planned" as const, why: "kiwi up --seat a -c work" };
   expect(readUpChoices(JSON.stringify({ tmux: true, seats: [{ channel: "work", handle: "a", result: "planned" }] }))).toBeNull();
   expect(readUpChoices(JSON.stringify({ tmux: true, seats: [good, { handle: "broken" }] }))).toBeNull();

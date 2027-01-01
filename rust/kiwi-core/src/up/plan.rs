@@ -714,7 +714,7 @@ mod tests {
         );
     }
 
-    // "the picker's plan carries each member's nickname ...; a seat in a channel the owner closed goes like a member who left"
+    // "kiwi up's plan carries each member's nickname ...; a seat in a channel the owner closed goes like a member who left"
     #[test]
     fn members() {
         let mut m = HashMap::new();
