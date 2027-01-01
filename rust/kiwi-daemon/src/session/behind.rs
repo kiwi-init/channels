@@ -1057,19 +1057,22 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_saved_message_nobody_can_read_back_keeps_a_session_awake() {
         let ch = Channel::chatter(700, &[]).await;
-        let wren = ch.seat(&ch.wren);
-        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        let saves = ch.seat(&ch.wren);
+        saves.lock().await.state(&ch.store, 5_000).await.unwrap();
         assert!(ch.moves_on(850).await < 600);
         let table = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        table(r#"UPDATE log SET msg = replace(msg, 'said', '\ud83d said') WHERE seq = 600"#);
         table("CREATE TABLE was AS SELECT msg FROM log WHERE seq = 600");
+        assert!(!ch.rests(&saves).await, "it holds other words");
+        ch.read_to(599);
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
         for damaged in ["'{}'", "'{'", "(SELECT msg FROM log WHERE seq = 601)"] {
             table(&format!("UPDATE log SET msg = {damaged} WHERE seq = 600"));
             assert!(!ch.rests(&wren).await, "{damaged}");
         }
         assert!(seqs(&ch.look(&wren, &Delivery::default()).await).contains(&600));
-        table(
-            r#"UPDATE log SET msg = (SELECT replace(msg, 'said', '\ud83d said') FROM was) WHERE seq = 600"#,
-        );
+        table("UPDATE log SET msg = (SELECT msg FROM was) WHERE seq = 600");
         assert!(ch.rests_in_the_end(&wren).await);
         let u = ch.look(&wren, &Delivery::default()).await;
         let half = u.messages.iter().find(|m| m.seq == 600);
