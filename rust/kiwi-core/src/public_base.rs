@@ -6,8 +6,8 @@ use crate::room_rules::Shut;
 use crate::serde_util::OMap;
 use crate::state::asks::{pack_asks, unpack_asks};
 use crate::state::authors::{pack_authors, unpack_authors};
-use crate::state::places::{MAIN, RoomThen, pack_places, unpack_places};
-use crate::state::types::{DutyNote, FoldBase};
+use crate::state::places::{MAIN, RoomThen, Whereabouts, pack_places, place_key, unpack_places};
+use crate::state::types::{DutyNote, FoldBase, Place};
 use crate::wire::Message;
 
 pub fn covers_sealed(base: &FoldBase) -> bool {
@@ -57,6 +57,14 @@ fn closed_numbers(base: &FoldBase) -> HashSet<i64> {
         let then = places.get(seq).map(|at| &at.room);
         !rooms.contains_key(seq) && then.is_none_or(|room| matches!(room, RoomThen::None))
     }));
+    let placed: HashSet<i64> = (rooms.keys().chain(places.keys()).copied())
+        .chain(base.place_of.iter().map(|(seq, _)| *seq))
+        .chain(base.tasks.iter().map(|t| t.task.id))
+        .collect();
+    let asked = base.asked_by.as_ref().and_then(unpack_authors);
+    let asked = asked.iter().flatten().map(|(seq, _)| *seq);
+    let named = base.thread_people.iter().map(|(seq, _)| *seq).chain(asked);
+    closed.extend(named.filter(|seq| !placed.contains(seq)));
     closed
 }
 
@@ -67,6 +75,41 @@ fn told_by(packed: &Option<Value>, closed: &HashSet<i64>) -> Option<Value> {
         .filter(|(seq, _)| !closed.contains(seq))
         .collect();
     serde_json::to_value(pack_authors(&told)).ok()
+}
+
+fn counted_outside(
+    before: &[(Place, i64, i64)],
+    places: &OMap<i64, Whereabouts>,
+    closed: &HashSet<i64>,
+) -> Vec<(Place, i64, i64)> {
+    let mut counts: OMap<String, (Place, i64, i64)> = before
+        .iter()
+        .map(|c| (place_key(&c.0), c.clone()))
+        .collect();
+    let mut main = counts
+        .get(&place_key(&MAIN))
+        .cloned()
+        .unwrap_or((MAIN, 0, 0));
+    let mut last_shown: HashMap<String, i64> = HashMap::new();
+    for (seq, at) in places.iter().filter(|(seq, _)| !closed.contains(seq)) {
+        let last = last_shown.entry(place_key(&at.place)).or_default();
+        *last = (*last).max(*seq);
+    }
+    let hidden = places.iter().filter(|(seq, _)| closed.contains(seq));
+    for (seq, at) in hidden.filter(|(_, at)| at.place != MAIN) {
+        let key = place_key(&at.place);
+        let Some((_, count, last)) = counts.get_mut(&key) else {
+            continue;
+        };
+        *count -= 1;
+        if last == seq {
+            *last = last_shown.get(&key).copied().unwrap_or(0);
+        }
+        main.1 += 1;
+        main.2 = main.2.max(*seq);
+    }
+    counts.insert(place_key(&MAIN), main);
+    counts.values().filter(|c| c.1 > 0).cloned().collect()
 }
 
 fn names_one(why: &str, closed: &HashSet<i64>) -> bool {
@@ -91,11 +134,18 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
     out.answered.retain(|(seq, _)| told(seq));
     out.chat_by.retain(|(seq, _)| told(seq));
     out.authors = told_by(&base.authors, &closed);
-    out.asked_by = told_by(&base.asked_by, &closed);
+    out.asked_by = told_by(&base.asked_by, &closed)
+        .filter(|packed| unpack_authors(packed).is_some_and(|by| !by.is_empty()));
     out.room_of.retain(|(seq, _)| told(seq));
     out.thread_of.retain(|(seq, _)| told(seq));
-    out.thread_people.retain(|(seq, _)| told(seq));
+    let open_roots: HashSet<i64> = out.thread_of.iter().map(|(_, root)| *root).collect();
+    let inside = base.thread_of.iter().filter(|(seq, _)| !told(seq));
+    let inside_roots: HashSet<i64> = inside.map(|(_, root)| *root).collect();
+    out.thread_people.retain(|(root, _)| {
+        told(root) && (open_roots.contains(root) || !inside_roots.contains(root))
+    });
     out.reactions.retain(|(seq, _)| told(seq));
+    out.react_seqs.retain(told);
     for (_, place) in out.place_of.iter_mut().filter(|(seq, _)| !told(seq)) {
         *place = MAIN;
     }
@@ -119,6 +169,9 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
         .as_ref()
         .map(unpack_places)
         .unwrap_or_default();
+    if let Some(before) = &base.places_before {
+        out.places_before = Some(counted_outside(before, &places, &closed));
+    }
     places.retain(|seq, _| told(seq));
     out.older_places = match places.is_empty() {
         true => None,

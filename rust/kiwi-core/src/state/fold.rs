@@ -69,7 +69,7 @@ use crate::steps::steps_of_then;
 use crate::wire::{
     EVENT_OPS_VERSION, FOLD_RULES, GENERAL_ROOM, GITHUB_CLOSED_KEEP_MS, HANDOVER_CHECKPOINT_OPS,
     MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, WakeGot, WakeSeen,
-    editable, ignored, is_overlay, power_change, room_id_ok, truthy,
+    editable, ignored, is_overlay, overlaid, power_change, room_id_ok, truthy,
 };
 
 const CLOCK_BLIND_OPS: [&str; 24] = [
@@ -106,6 +106,10 @@ const SENT_CAP: usize = 3_000;
 const RUN_RULES: i64 = 25;
 const STEP_RULES: i64 = 27;
 const ISSUE_MARK_RULES: i64 = 40;
+const NOT_IN_ROOM: &str =
+    "a reaction, an edit or a deletion in a members-only room is for a message in that room";
+const CHECK_IN_ROOM: &str =
+    "a check is asked where everybody can see it, not in a members-only room";
 const PASSED_ASKS_KEPT: usize = 500;
 
 /// The tasks a step mark closed, kept for `closedNote` in order.
@@ -1255,7 +1259,8 @@ impl Cursor {
         c.holding = c
             .base_asks_list
             .iter()
-            .filter(|a| a.holds.as_ref().is_some_and(|h| !h.is_empty()) && a.permission().is_none())
+            .filter(|a| a.holds.as_ref().is_some_and(|h| !h.is_empty()))
+            .filter(|a| a.permission().is_none() && a.sealed.is_none())
             .cloned()
             .collect();
         c.holds_of = c
@@ -1884,6 +1889,11 @@ impl Cursor {
             .collect()
     }
 
+    fn reaches_out(&self, m: &Message, seq: i64) -> bool {
+        let sealed = m.sealed.as_ref().filter(|_| seq != m.seq);
+        sealed.is_some_and(|s| self.room_at(seq) != Some(&s.room))
+    }
+
     fn in_thread<'a>(&self, m: &'a Message) -> Cow<'a, Message> {
         match (self.as_placed(m), earlier_parent(m)) {
             (Cow::Owned(_), Some(p)) if matches!(self.place_at(p), Some(Place::Task { .. })) => {
@@ -2028,11 +2038,15 @@ impl Cursor {
             .get_or_insert_with(Default::default)
             .insert(pk.clone(), m.ops.unwrap_or(0));
         empower(writer, powers);
-        let first = self.sent.get(&m.id).copied().or_else(|| {
+        let sent_id = match &m.sealed {
+            Some(sealed) => format!("{}/{}", sealed.room, m.id),
+            None => m.id.clone(),
+        };
+        let first = self.sent.get(&sent_id).copied().or_else(|| {
             if self.old.is_empty() {
                 None
             } else {
-                self.old.get(&id_hash(&m.id)).copied()
+                self.old.get(&id_hash(&sent_id)).copied()
             }
         });
         if let Some(first) = first {
@@ -2055,9 +2069,9 @@ impl Cursor {
             );
             return Ok(());
         }
-        self.sent.insert(m.id.clone(), m.seq);
-        self.sent_at.insert(m.id.clone(), m.ts);
-        self.queue.insert(m.id.clone(), pk.clone());
+        self.sent.insert(sent_id.clone(), m.seq);
+        self.sent_at.insert(sent_id.clone(), m.ts);
+        self.queue.insert(sent_id, pk.clone());
         self.hw = self.hw.max(m.ts.min(m.rts.unwrap_or(m.ts)));
         if self.queue.len() > SENT_CAP {
             let (id, qpk) = self.queue.shift_remove_index(0).unwrap();
@@ -2068,6 +2082,7 @@ impl Cursor {
             self.sent_at.remove(&id);
         }
         if let Some(sealed) = &m.sealed {
+            self.room_of.insert(m.seq, sealed.room.clone());
             let room = self.secret.get(&sealed.room);
             let why = match room.and_then(|r| r.meta.as_ref().map(|meta| (r, meta))) {
                 Some((r, meta))
@@ -2080,6 +2095,10 @@ impl Cursor {
                             "a sealed room kept to messages, reactions, edits and deletes"
                                 .to_owned(),
                         )
+                    } else if overlaid(m).is_some_and(|seq| self.reaches_out(m, seq)) {
+                        Some(NOT_IN_ROOM.to_owned())
+                    } else if m.check().is_some() {
+                        Some(CHECK_IN_ROOM.to_owned())
                     } else {
                         None
                     }
@@ -2289,6 +2308,7 @@ impl Cursor {
             if m.choices.as_ref().is_some_and(|c| !c.is_empty())
                 && check.is_none()
                 && m.permission().is_none()
+                && m.sealed.is_none()
             {
                 self.questions.insert(
                     m.seq,
@@ -2410,7 +2430,7 @@ impl Cursor {
                 self.tick_task(task, m.seq, at, counts.then_some(m.from.as_str()), true);
             }
             if let Some(holds) = m.holds.as_ref().filter(|h| !h.is_empty()) {
-                if is_ask(m) && m.permission().is_none() {
+                if is_ask(m) && m.permission().is_none() && m.sealed.is_none() {
                     self.holding.push(m.clone());
                     self.holds_of.insert(m.seq, holds.clone());
                     for id in holds {
@@ -2559,7 +2579,6 @@ impl Cursor {
                 Some(p) => self.ask_lookup().top_of(p),
             };
             self.thread_of.insert(m.seq, root);
-            note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
             if member_person {
                 self.ask_heads.insert(
                     m.seq,
@@ -2573,11 +2592,14 @@ impl Cursor {
                     ),
                 );
             }
-            let people = self.thread_people.entry(root).or_default();
-            people.insert(m.from.clone());
-            for t in m.to.iter().flatten() {
-                if !t.starts_with("role:") {
-                    people.insert(t.clone());
+            if !self.reaches_out(m, root) {
+                note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
+                let people = self.thread_people.entry(root).or_default();
+                people.insert(m.from.clone());
+                for t in m.to.iter().flatten() {
+                    if !t.starts_with("role:") {
+                        people.insert(t.clone());
+                    }
                 }
             }
         }

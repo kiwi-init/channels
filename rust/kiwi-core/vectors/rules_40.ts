@@ -400,6 +400,60 @@ const answers = {
   },
 };
 
+const shut = { room: "hutroom1", sealed: { room: "hutroom1", n: 1 } };
+const check = (more: object = {}) => ({ ...esc, to: ["jow"], choices: ["ship", "wait"], holds: [2], check: { phase: "pre-ship", decider: "jow", artifact: { kind: "run", id: "123" }, ...more } });
+const hutSeal = { op: "room.seal", id: "hutroom1", n: 1, keys: ["x"], meta: { iv: "a", ct: "b" } };
+const sealedIn: Raw[] = [
+  ev(1, "jow", hutSeal, { opened: { name: "hut", members: seats("jow", "ana", "lead") }, proven: true }),
+  ev(2, "jow", task("a task")),
+  say(3, "lead", check()),
+  say(4, "jow"),
+  say(5, "ana", shut),
+  ev(6, "jow", { op: "react", seq: 5, emoji: "x" }, shut),
+  ev(7, "ana", { op: "react", seq: 4, emoji: "x" }, shut),
+  ev(8, "jow", { op: "msg.edit", seq: 4, body: "changed" }, shut),
+  ev(9, "jow", { op: "msg.delete", seq: 4 }, shut),
+  ev(10, "ana", { op: "msg.edit", seq: 5, body: "changed" }, shut),
+  say(11, "lead", { ...check({ replaces: 3 }), ...shut }),
+  say(12, "lead", { ...check(), ...shut }),
+  ev(13, "lead", { op: "spec.set", ask: 2, text: "# One" }),
+  say(14, "lead", { ...shut, kind: "ask", to: ["jow"], choices: ["yes", "no"], holds: [2] }),
+  ev(15, "jow", { op: "task.add", title: "after an answer", steps: [{ words: "wait", by: "jow", detector: { kind: "answered", ask: 14 } }] }),
+  say(16, "jow", { ...shut, re: [14], body: "yes" }),
+  say(17, "jow", { ...shut, re: [2], to: ["rui"] }),
+  say(18, "ana", { ...shut, task: 2 }),
+  say(19, "rui", shut),
+  { ...say(20, "ana", shut), id: "twice" },
+  { ...say(21, "ana"), id: "twice" },
+  say(22, "ana", shut),
+  ev(23, "ana", { op: "msg.delete", seq: 5 }, shut),
+  say(6000, "dev"),
+  say(11_500, "dev"),
+  ev(12_001, "ana", { op: "msg.edit", seq: 22, body: "changed" }, shut),
+  ev(12_002, "jow", { op: "msg.edit", seq: 4, body: "changed" }, shut),
+  ev(12_003, "jow", { op: "msg.edit", seq: 4, body: "changed" }),
+  say(12_004, "jow", { re: [3], body: "ship" }),
+];
+const unopened = (m: Raw): Raw => {
+  const { opened: _opened, proven: _proven, ...rest } = m;
+  return m["sealed"] === undefined ? (rest as Raw) : { ...ev(m.seq, m.from, { op: "room.msg", room: "hutroom1", n: 1, iv: "a", ct: "b" }), id: `outer${m.seq}` };
+};
+const overlay = "a reaction, an edit or a deletion in a members-only room is for a message in that room";
+const noCheck = "a check is asked where everybody can see it, not in a members-only room";
+const sealed = {
+  inside: sealedIn,
+  outside: sealedIn.map(unopened),
+  refused: [
+    [7, overlay],
+    [8, overlay],
+    [9, overlay],
+    [11, noCheck],
+    [12, noCheck],
+    [19, "rui wasn't in that members-only room, or wrote with a key it no longer uses"],
+    [12_002, overlay],
+  ],
+};
+
 const far = 2 ** 53;
 const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["empty", [], true],
@@ -428,4 +482,4 @@ const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["two parts", [1, 1], true],
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, lists })}\n`);
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, lists })}\n`);

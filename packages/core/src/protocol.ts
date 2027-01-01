@@ -397,6 +397,9 @@ export function isOverlay(m: Pick<Message, "kind" | "ev">): boolean {
   return m.kind === "event" && !!m.ev && OVERLAY_OPS.has(m.ev.op);
 }
 
+export const overlaid = (m: Pick<Message, "kind" | "ev">): number | undefined =>
+  m.kind === "event" && (m.ev?.op === "react" || m.ev?.op === "msg.edit" || m.ev?.op === "msg.delete") ? m.ev.seq : undefined;
+
 export function editable(m: Pick<Message, "kind" | "esc" | "choices" | "step" | "stepReply" | "permission" | "perm" | "settled" | "handoff" | "ev">): boolean {
   return (m.kind === "msg" || m.kind === "done") && !m.ev && !m.esc && !m.choices && !m.step && !m.stepReply && !m.permission && !m.perm && !m.settled && !m.handoff;
 }

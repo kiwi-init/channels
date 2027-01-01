@@ -493,3 +493,82 @@ fn a_reply_from_inside_a_members_only_room_answers_only_what_stands_in_that_room
         }
     }
 }
+
+const TOLD: [&str; 15] = [
+    "tasks",
+    "checks",
+    "specs",
+    "asks",
+    "answered",
+    "askHeads",
+    "olderAsks",
+    "threadOf",
+    "threadPeople",
+    "reactions",
+    "reactSeqs",
+    "deleted",
+    "chatBy",
+    "authors",
+    "askedBy",
+];
+
+fn told_outside(base: &FoldBase, letters: &[i64]) -> Value {
+    let board = public_board(base);
+    let all = serde_json::to_value(&board).unwrap();
+    let mut out: Map<String, Value> = TOLD
+        .iter()
+        .map(|k| ((*k).to_owned(), all.get(*k).cloned().unwrap_or_default()))
+        .collect();
+    let counts = board.places_before.iter().flatten();
+    let counts: Vec<Value> = counts
+        .map(|c| json!(c))
+        .filter(|c| c[0]["kind"] != "main")
+        .collect();
+    let places = board.place_of.iter();
+    let places: Vec<Value> = places
+        .filter(|(seq, _)| !letters.contains(seq))
+        .map(|p| json!(p))
+        .collect();
+    out.insert("counts".to_owned(), json!(counts));
+    out.insert("placeOf".to_owned(), json!(places));
+    Value::Object(out)
+}
+
+#[test]
+fn what_is_written_in_a_sealed_room_changes_nothing_outside_it() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let list =
+        |who: &str| -> Vec<Message> { serde_json::from_value(all["sealed"][who].clone()).unwrap() };
+    let (inside, outside) = (list("inside"), list("outside"));
+    let letters = inside.iter().filter(|m| m.sealed.is_some());
+    let letters: Vec<i64> = letters.map(|m| m.seq).collect();
+    let (whole, _) = saved.on(&inside, None, i64::MAX);
+    let refused: Vec<_> = whole.rejected.iter().collect();
+    assert_eq!(json!(refused), all["sealed"]["refused"]);
+    assert_eq!(whole.edits[&22].seq, 12_001);
+    assert_eq!(whole.edits[&4].seq, 12_003);
+    assert_eq!(whole.deleted.keys().collect::<Vec<_>>(), [&5]);
+    let (waiting, _) = saved.on(&inside, None, 15);
+    let open = waiting.open_asks.iter();
+    let open: Vec<_> = open.map(|m| (m.seq, m.holds.clone())).collect();
+    assert_eq!(open, [(3, Some(vec![2])), (14, Some(vec![2]))]);
+    for cut in inside.iter().map(|m| m.seq) {
+        let (_, mine) = saved.on(&inside, None, cut);
+        let (_, theirs) = saved.on(&outside, None, cut);
+        assert_eq!(
+            told_outside(&mine, &letters),
+            told_outside(&theirs, &letters),
+            "at {cut}"
+        );
+        for next in inside.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+            let (_, mine) = saved.on(&inside, Some(&mine), next);
+            let (_, theirs) = saved.on(&outside, Some(&theirs), next);
+            assert_eq!(
+                told_outside(&mine, &letters),
+                told_outside(&theirs, &letters),
+                "at {cut}, {next}"
+            );
+        }
+    }
+}

@@ -798,6 +798,13 @@ pub fn older_rules(rules: Option<i64>) -> bool {
     rules.unwrap_or(0) < FOLD_RULES
 }
 
+pub fn overlaid(m: &Message) -> Option<i64> {
+    m.ev.as_ref()?
+        .get("seq")?
+        .as_i64()
+        .filter(|_| is_overlay(m))
+}
+
 /// `isOverlay(m)`: a reaction, an edit or a delete.
 pub fn is_overlay(m: &Message) -> bool {
     m.kind == "event"

@@ -53,12 +53,13 @@ interface Answers {
   now: Board;
 }
 
-const { now, roster, cases, filtered, answers, lists } = saved as unknown as {
+const { now, roster, cases, filtered, answers, sealed, lists } = saved as unknown as {
   now: number;
   roster: Roster;
   cases: Case[];
   filtered: Filtered;
   answers: Answers;
+  sealed: { inside: Message[]; outside: Message[]; refused: [number, string][] };
   lists: [name: string, runs: unknown[], kept: boolean][];
 };
 
@@ -336,6 +337,44 @@ describe("a reply from inside a members-only room answers only what stands in th
     const { touched, posters } = on(inside, null).state.tasks.get(5)!;
     expect(Object.keys(touched ?? {})).toEqual(Object.keys(on(outside, null).state.tasks.get(5)!.touched ?? {}));
     expect(posters).toEqual(["rui"]);
+  });
+});
+
+describe("what is written in a sealed room changes nothing outside it", () => {
+  const letters = new Set(sealed.inside.filter((m) => m.sealed).map((m) => m.seq));
+  const told = (base: FoldBase) => {
+    const b = publicBoard(base);
+    const { tasks, checks, specs, asks, answered, askHeads, olderAsks, threadOf, threadPeople, reactions, reactSeqs, deleted, chatBy, authors, askedBy } = b;
+    const counts = b.placesBefore!.filter(([place]) => place.kind !== "main");
+    const placeOf = b.placeOf.filter(([seq]) => !letters.has(seq));
+    return JSON.parse(JSON.stringify({ tasks, checks, specs, asks, answered, askHeads, olderAsks, threadOf, threadPeople, reactions, reactSeqs, deleted, chatBy, authors, askedBy, counts, placeOf }));
+  };
+
+  test("a reaction, an edit, a deletion or a check from inside that reaches out is refused", () => {
+    const { state } = on(sealed.inside, null);
+    expect([...state.rejected]).toEqual(sealed.refused);
+    expect(state.reactions.get(4)).toBeUndefined();
+    expect(state.edits.get(22)?.seq).toBe(12_001);
+    expect(state.edits.get(4)?.seq).toBe(12_003);
+    expect([...state.deleted.keys()]).toEqual([5]);
+    expect(state.checks.get(3)).toMatchObject({ answer: { seq: 12_004, pass: true } });
+  });
+
+  test("members still see that a question inside holds the task", () => {
+    const { state } = on(sealed.inside, null, 15);
+    expect(state.openAsks.map((m) => [m.seq, m.holds])).toEqual([
+      [3, [2]],
+      [14, [2]],
+    ]);
+  });
+
+  test("who is outside gets the same board, from the whole history and from a saved state", () => {
+    for (const { seq } of sealed.inside) {
+      const [inside, outside] = [on(sealed.inside, null, seq).base, on(sealed.outside, null, seq).base];
+      expect([seq, told(inside)]).toEqual([seq, told(outside)]);
+      for (const { seq: next } of sealed.inside.filter((m) => m.seq >= seq))
+        expect([seq, next, told(on(sealed.inside, inside, next).base)]).toEqual([seq, next, told(on(sealed.outside, outside, next).base)]);
+    }
   });
 });
 

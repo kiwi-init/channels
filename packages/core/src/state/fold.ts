@@ -7,6 +7,7 @@ import {
   HANDOVER_CHECKPOINT_OPS,
   ignored,
   isOverlay,
+  overlaid,
   MAX_GOAL_NAME,
   MAX_ROOMS,
   POWERS,
@@ -110,6 +111,8 @@ const SENT_CAP = 3_000;
 const RUN_RULES = 25;
 const STEP_RULES = 27;
 const ISSUE_MARK_RULES = 40;
+const NOT_IN_ROOM = "a reaction, an edit or a deletion in a members-only room is for a message in that room";
+const CHECK_IN_ROOM = "a check is asked where everybody can see it, not in a members-only room";
 const GATELESS_RULES = 28;
 const WAIT_KIND_RULES = 34;
 const closedLongAgo = (at: number, hw: number) => hw - at > GITHUB_CLOSED_KEEP_MS;
@@ -487,7 +490,7 @@ export function cursor(
   ]);
   const decisions = new Set([...(from?.asks ?? []), ...messages].flatMap((a): number[] => ((a.kind === "ask" || a.kind === "blocking") && a.esc && !a.permission ? [a.seq] : [])));
   const settledBy = new Map<number, Set<string>>();
-  const holding: Message[] = (from?.asks ?? []).filter((a) => !!a.holds?.length && !a.permission);
+  const holding: Message[] = (from?.asks ?? []).filter((a) => !!a.holds?.length && !a.permission && !a.sealed);
   const holdsOf = new Map(holding.map((a): [number, number[]] => [a.seq, a.holds ?? []]));
   const timed = new Set<number>();
   const permReplies = new Map<number, Message[]>();
@@ -510,6 +513,7 @@ export function cursor(
     const closed = closedRoomOf(m);
     return closed === undefined ? (m.re ?? []) : (m.re ?? []).filter((r) => roomAt(r) === closed);
   };
+  const reachesOut = (m: Message, seq: number): boolean => m.sealed !== undefined && seq !== m.seq && roomAt(seq) !== m.sealed.room;
   const inThread = (m: Message): Message => {
     const placed = asPlaced(m);
     const parent = placed === m ? undefined : earlierParent(m);
@@ -772,7 +776,8 @@ export function cursor(
       }
       (member.ops ??= {})[m.pk!] = m.ops ?? 0;
       empower(member, m.pk!);
-      const first = sent.get(m.id) ?? (old.size ? old.get(idHash(m.id)) : undefined);
+      const sentId = m.sealed ? `${m.sealed.room}/${m.id}` : m.id;
+      const first = sent.get(sentId) ?? (old.size ? old.get(idHash(sentId)) : undefined);
       if (first !== undefined && first !== m.seq) {
         trust.set(m.seq, "refused");
         rejected.set(m.seq, `a copy of #${first}, sent again`);
@@ -788,9 +793,9 @@ export function cursor(
         rejected.set(m.seq, "signed too long before the latest messages");
         return;
       }
-      sent.set(m.id, m.seq);
-      sentAt.set(m.id, m.ts);
-      queue.set(m.id, m.pk!);
+      sent.set(sentId, m.seq);
+      sentAt.set(sentId, m.ts);
+      queue.set(sentId, m.pk!);
       hw = Math.max(hw, Math.min(m.ts, m.rts ?? m.ts));
       if (queue.size > SENT_CAP) {
         const [id, pk] = queue.entries().next().value!;
@@ -800,7 +805,9 @@ export function cursor(
         sentAt.delete(id);
       }
       if (m.sealed) {
+        roomOf.set(m.seq, m.sealed.room);
         const room = secret.get(m.sealed.room);
+        const target = overlaid(m);
         const why =
           !room?.meta || room.n !== m.sealed.n || !inRoom(room.meta, m.from, m.pk)
             ? `${m.from} wasn't in that members-only room, or wrote with a key it no longer uses`
@@ -808,7 +815,11 @@ export function cursor(
               ? "a person's own room carries no messages"
               : m.kind === "event" && !isOverlay(m)
                 ? "a sealed room kept to messages, reactions, edits and deletes"
-                : null;
+                : target !== undefined && reachesOut(m, target)
+                  ? NOT_IN_ROOM
+                  : m.check
+                    ? CHECK_IN_ROOM
+                    : null;
         if (why) {
           trust.set(m.seq, "refused");
           rejected.set(m.seq, why);
@@ -895,7 +906,7 @@ export function cursor(
         const changed = replaced === undefined ? `pre-ship check #${m.seq} added after the approval` : `pre-ship check #${replaced} replaced by #${m.seq} after the approval`;
         for (const t of reopened) backToReview(t, { seq: m.seq, by: m.from, ts: at, ...(m.rts !== undefined ? { rts: m.rts } : {}) }, changed);
         answerChecks(checks, { ...m, re: answersOf(m).filter((r) => !typedOnly(m, r)) }, [...members.values()].find((x) => x.owner)?.name);
-        if (m.choices?.length && !m.check && !m.permission)
+        if (m.choices?.length && !m.check && !m.permission && !m.sealed)
           questions.set(m.seq, { seq: m.seq, from: m.from, ...(m.esc ? { esc: true as const } : {}), ...(m.to?.length ? { to: m.to } : {}), choices: m.choices });
         for (const r of answersOf(m)) {
           const answeredCheck = checks.get(r);
@@ -923,7 +934,7 @@ export function cursor(
         if (posted && !posted.posters?.includes(m.from)) posted.posters = [...(posted.posters ?? []), m.from];
         touch(about, m.from, at);
         if (about) tickTask(about, m.seq, at, messageCounts(ctx.numbered, about, m.on, { name: m.from, person: isPerson(member) }) ? m.from : undefined);
-        if (m.holds?.length && (m.kind === "ask" || m.kind === "blocking") && !m.permission) {
+        if (m.holds?.length && (m.kind === "ask" || m.kind === "blocking") && !m.permission && !m.sealed) {
           holding.push(m);
           holdsOf.set(m.seq, m.holds);
           for (const id of m.holds) tickTask(tasks.get(id), m.seq, at);
@@ -990,12 +1001,14 @@ export function cursor(
         const parent = earlierParent(inThread(m));
         const root = parent === undefined ? m.seq : topOf(parent);
         threadOf.set(m.seq, root);
-        noteSpecComment(specs, parent, root, m);
         if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, stepKey, at, roomOf.get(m.seq)));
-        let people = threadPeople.get(root);
-        if (!people) threadPeople.set(root, (people = new Set()));
-        people.add(m.from);
-        for (const t of m.to ?? []) if (!t.startsWith("role:")) people.add(t);
+        if (!reachesOut(m, root)) {
+          noteSpecComment(specs, parent, root, m);
+          let people = threadPeople.get(root);
+          if (!people) threadPeople.set(root, (people = new Set()));
+          people.add(m.from);
+          for (const t of m.to ?? []) if (!t.startsWith("role:")) people.add(t);
+        }
       }
 
       if (m.kind === "event" && m.newer !== undefined) {
