@@ -28,7 +28,7 @@ import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
-import { isRoomKey, leadChatKey, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
+import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
 import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
@@ -551,7 +551,7 @@ export class Room {
     const state = this.state;
     if (!state) return {};
     const side = leadChatKey(state, this.me);
-    const keys = ["main", ...(side ? [side] : []), ...roomKeysFor(state, this.me)];
+    const keys = ["main", ...(side ? [side] : []), ...roomKeysFor(state, this.me), ...personKeysFor(state, this.me).filter((k) => k !== side)];
     const mine = Object.fromEntries(
       keys.flatMap((k) => {
         const v = local[k];
