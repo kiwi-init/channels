@@ -11,12 +11,12 @@ export function nameFrom(user: string | undefined): string {
 
 async function computerName(): Promise<string> {
   const b = bridge()
-  if (!b || typeof b.capabilities !== "function") return nameFrom(undefined)
+  if (!b) return nameFrom(undefined)
   try {
     const late = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ASK_MS))
-    return nameFrom(await Promise.race([b.capabilities().then((c) => c.user), late]))
+    return nameFrom(await Promise.race([b.computerUser(), late]))
   } catch {
-    // An app from before the computer's name was offered: a handle stands in.
+    // The app couldn't say the computer's name: a handle stands in.
     return nameFrom(undefined)
   }
 }

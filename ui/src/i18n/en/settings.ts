@@ -126,7 +126,6 @@ const words = {
   "settings.personalities.can.write.hint": "Messages, questions for agents",
   "settings.personalities.can.ask.people": "Ask people",
   "settings.personalities.can.ask.people.hint": "ask-human: a decision or a step from a person",
-  "settings.personalities.can.ask.people.update": "Update Channels to change who may ask people",
   "settings.personalities.can.tasks": "Work tasks",
   "settings.personalities.can.tasks.hint": "Claim, update, finish its own",
   "settings.personalities.can.prs": "Open PRs",

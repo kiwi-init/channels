@@ -20,19 +20,14 @@ export function dmDocOf(state: Pick<ChannelState, "rooms" | "members">, seat: st
   return a && b && !more.length ? docThread(dmPlace(a.name, b.name)) : undefined
 }
 
-export function dmsOnce(): (other: string, make: () => Promise<string | undefined>) => Promise<string | undefined> {
-  const making = new Map<string, Promise<string | undefined>>()
+export function dmsOnce(): (other: string, make: () => Promise<string>) => Promise<string> {
+  const making = new Map<string, Promise<string>>()
   return (other, make) => {
     const had = making.get(other)
     if (had) return had
     const next = make()
     making.set(other, next)
-    void next.then(
-      (room) => {
-        if (room === undefined) making.delete(other)
-      },
-      () => making.delete(other)
-    )
+    void next.catch(() => making.delete(other))
     return next
   }
 }

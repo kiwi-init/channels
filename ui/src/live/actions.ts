@@ -24,7 +24,6 @@ import { announce } from "~/kit/toasts"
 import { decide } from "~/live/decide"
 import { loadPicture } from "~/live/pictures"
 import { cancelStarts, noteStart } from "~/live/lead-start"
-import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { setPrefs } from "~/live/prefs"
 import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
@@ -215,17 +214,13 @@ export function makeActions(): Actions {
     docVersions: async (code, th) => (await rare()).versionsOf(link(code), th),
     restoreDocVersion: async (code, ...a) => (await rare()).restoreOf(link(code), ...a),
     putDocImage: async (code, upload) => {
-      if (!(await appCan("putImage"))) throw new Error(t("live.actions.update.for.media"))
       const stored = await link(code).putImage(upload)
       if (!stored.ref) throw new Error(t("live.actions.not.stored", { name: upload.name }))
       return { name: stored.name, mime: stored.mime, ref: stored.ref, ...pictureSizeOf(stored) }
     },
-    putDocFile: async (code, upload) => {
-      if (!(await appCan("putFileData"))) throw new Error(t("live.actions.update.for.media"))
-      return link(code).putFileData(upload.name, upload.mime, upload.data)
-    },
+    putDocFile: async (code, upload) => link(code).putFileData(upload.name, upload.mime, upload.data),
     docImage: (code, img) => link(code).image(img),
-    docFile: async (code, f) => ((await appCan("fileData")) ? link(code).fileData(f) : null),
+    docFile: async (code, f) => link(code).fileData(f),
     followThread: (code, root, on) => {
       const run = need(code)
       const reader = readerIn(run)

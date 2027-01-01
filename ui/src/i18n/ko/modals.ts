@@ -151,7 +151,6 @@ export default {
   "modals.doc.versions.cancel": "취소",
   "modals.doc.versions.restore": "복원",
   "modals.doc.versions.restoring": "복원 중…",
-  "modals.doc.versions.update.app": "이전 버전을 복원하려면 앱을 업데이트하세요.",
   "modals.doc.versions.no.doc": "이 대화에는 아직 문서가 없습니다.",
   "modals.doc.versions.loading": "불러오는 중…",
   "modals.doc.versions.load.failed": "버전을 불러오지 못했습니다.",

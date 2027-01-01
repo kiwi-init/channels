@@ -7,7 +7,6 @@ import { cx } from "~/kit/bits"
 import { Modal } from "~/kit/modal"
 import { announce } from "~/kit/toasts"
 import { ago, clock, day } from "~/kit/time"
-import { useAppCan } from "~/live/app-can"
 import type { Channel, DocVersion } from "~/model"
 import { useActions } from "~/nav"
 import { Group, Row } from "~/settings/controls"
@@ -18,13 +17,12 @@ const size = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : `${Math.m
 
 export function DocVersions({ channel, thread, name, onClose }: { channel: Channel; thread: string; name: string; onClose: () => void }) {
   const actions = useActions()
-  const can = useAppCan("docVersions")
   const th = channel.docs?.[thread] ?? null
   const [listed, setListed] = useState<Listed | null>(null)
   const [picked, setPicked] = useState<DocVersion | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    if (!th || !can) return
+    if (!th) return
     let live = true
     actions
       .docVersions(channel.code, th)
@@ -33,7 +31,7 @@ export function DocVersions({ channel, thread, name, onClose }: { channel: Chann
     return () => {
       live = false
     }
-  }, [actions, channel.code, th, can])
+  }, [actions, channel.code, th])
   const mine = listed?.th === th ? listed : null
   const restore = async (v: DocVersion): Promise<void> => {
     if (!th) return
@@ -55,9 +53,7 @@ export function DocVersions({ channel, thread, name, onClose }: { channel: Chann
       </button>
     </>
   ) : undefined
-  const body = !can ? (
-    <p className="set-group-hint">{t("modals.doc.versions.update.app")}</p>
-  ) : !th ? (
+  const body = !th ? (
     <p className="set-group-hint">{t("modals.doc.versions.no.doc")}</p>
   ) : !mine ? (
     <p className="set-group-hint">{t("modals.doc.versions.loading")}</p>

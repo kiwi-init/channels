@@ -53,7 +53,6 @@ export default {
   "shell.new.room.name": "ルーム名",
   "shell.new.room.who": "参加者",
   "shell.new.room.everyone": "全員",
-  "shell.new.room.update.to.pick": "メンバー限定ルームを作るには Channels をアップデートしてください",
   "shell.new.room.members.only": "メンバー限定",
   "shell.new.room.members.hint": "ここでの発言はメンバーにだけ届きます。チャンネルの誰でも開くことはできます。",
   "shell.new.room.people": "人",

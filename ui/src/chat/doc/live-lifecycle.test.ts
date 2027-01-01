@@ -4,7 +4,6 @@ import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
-import * as appCanModule from "~/live/app-can"
 import { changeBlock } from "~/chat/doc/change-block"
 import { LiveDoc } from "~/chat/doc/live"
 import { restoreOf } from "~/chat/doc/restore-version"
@@ -105,8 +104,7 @@ beforeEach(() => {
         offs++
         off()
       }
-    }),
-    spyOn(appCanModule, "appCan").mockResolvedValue(true)
+    })
   )
   for (const name of ["removeBlock", "restoreThread"] as const)
     spies.push(

@@ -53,7 +53,6 @@ export default {
   "shell.new.room.name": "방 이름",
   "shell.new.room.who": "참여자",
   "shell.new.room.everyone": "모두",
-  "shell.new.room.update.to.pick": "멤버 전용 방을 만들려면 Channels를 업데이트하세요",
   "shell.new.room.members.only": "멤버 전용",
   "shell.new.room.members.hint": "여기서 한 말은 멤버에게만 전달됩니다. 채널의 누구나 방을 열 수는 있습니다.",
   "shell.new.room.people": "사람",

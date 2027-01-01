@@ -176,7 +176,7 @@ for (const how of ["the open channel", "a channel you just left"] as const)
     const waits: [string, Start, string][] = [
       ["while the channel still loads", { state: empty, roster: [], settled: false }, "the room for direct messages with ana isn't there yet"],
       ["when their room can't be made", { makeDm: () => Promise.reject(new Rejected("no")) }, "the room for direct messages with ana isn't there yet"],
-      ["when making their room isn't something the app can do", { makeDm: () => Promise.reject(new Error("no such call: makeDm")) }, "your app has to be updated before it can write to ana"],
+      ["when the app refuses to make their room", { makeDm: () => Promise.reject(new Error("no such call: makeDm")) }, "the room for direct messages with ana isn't there yet"],
       [
         "when their app is too old for a room",
         { roster: [jow, { ...ana, xpk: undefined } as unknown as Roster[number], bot] },
@@ -374,8 +374,8 @@ describe("the line says why it waits", () => {
 
   test("Retry is there only where it can help", () => {
     const here = [{ name: "ana", kind: "human" }]
-    expect(DM_WAITS.filter((waits) => html(waits, [], "live", here).includes("Retry"))).toEqual(["soon", "old", "update"])
-    expect(DM_WAITS.filter((waits) => html(waits, here).includes("Retry"))).toEqual(["soon", "left", "old", "update"])
+    expect(DM_WAITS.filter((waits) => html(waits, [], "live", here).includes("Retry"))).toEqual(["soon", "old"])
+    expect(DM_WAITS.filter((waits) => html(waits, here).includes("Retry"))).toEqual(["soon", "left", "old"])
   })
 
   test("without a connection a room that isn't there yet is not the reason", () => expect(html("soon", [], "reconnecting")).toContain("no connection"))
@@ -395,6 +395,12 @@ test("a restart keeps the room of a line that waits, and who it is for", () => {
   expect(rowIn({ ...row, dmRoom: 7 })).toBeNull()
   expect(rowIn({ ...row, aim: { pk: "pk-ana" } })).toBeNull()
   expect(rowIn({ ...row, waits: "later" })).toBeNull()
+})
+
+test("a line that waited for an update in 2026.12.14-rc.3 is kept, and can be sent again", () => {
+  const row = line({ aim: { pk: "pk-ana", person: true }, waits: "soon" })
+  expect(rowIn({ ...row, waits: "update" })).toEqual(row)
+  expect(rowIn({ ...row, waits: "update", images: null })).toEqual({ ...row, images: [], lostImages: true })
 })
 
 describe("an answer in a room for two stays in that room", () => {
