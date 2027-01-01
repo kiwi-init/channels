@@ -33,7 +33,6 @@ import { readOldPage } from "./old-page-el.ts";
 import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./old-page.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
-import { hearPageErrors } from "./page-errors.ts";
 import { endAfterFailure, quitOnce } from "./quit-once.ts";
 import { brokenStore, keysView, mutate, openStore, snapshot, store, unreadableStore } from "./store.ts";
 import { dropCopy, unusedCopy } from "./unpacked.ts";
@@ -78,7 +77,6 @@ protocol.registerSchemesAsPrivileged([
 const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
-hearPageErrors();
 app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 if (mac) app.commandLine.appendSwitch("enable-features", MAC_VISIBILITY_FEATURES.join(","));
 

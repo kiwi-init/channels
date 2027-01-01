@@ -214,7 +214,7 @@ export const SHOTS: Record<string, Shot> = {
   "agent-yours-trusted": { scenario: "full", channel: "studio", nav: { modal: { kind: "person", name: "pip" } } },
   "agent-yours": { scenario: "member", channel: "studio", nav: { modal: { kind: "person", name: "pip" } } },
   "agent-theirs": { scenario: "member", channel: "studio", nav: { modal: { kind: "person", name: "quill" } } },
-  updates: { scenario: "updates", channel: "kiwi" },
+  updates: { scenario: "update-ready", channel: "kiwi" },
   "first-run": { scenario: "signed-out", channel: null },
   "github-sign-in": { scenario: "github-sign-in", channel: null },
   "github-code": { scenario: "github-code", channel: null },

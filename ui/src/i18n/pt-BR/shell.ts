@@ -37,8 +37,6 @@ export default {
   "shell.updates.moved.old.copy": "A cópia antiga pode ser apagada:",
   "shell.updates.moved.delete.copy": "Você pode apagar a cópia que baixou.",
   "shell.updates.ok": "OK",
-  "shell.updates.look.ready": "Um novo visual está pronto",
-  "shell.updates.switch": "Trocar",
   "shell.updates.ready": "O Channels {version} está pronto",
   "shell.updates.restart": "Reiniciar",
   "shell.updates.restarting": "Reiniciando…",
