@@ -35,7 +35,7 @@ import { announce } from "~/kit/toasts"
 import type { Channel, Message, QuestionAsk, Where } from "~/model"
 import { nickname } from "~/names"
 import { wordsRaw } from "~/words"
-import { useAct, useGo, useActions, useAppAccount } from "~/nav"
+import { useAct, useGo, useActions } from "~/nav"
 import { personGo } from "~/person-go"
 import { viewImage } from "~/chat/image-view"
 import { Wait } from "~/kit/wait"
@@ -422,7 +422,6 @@ function ThreadDoc({ channel, thread, shared, arrival, media = null }: { channel
   const me = channel.you
   const you = channel.people.find((p) => p.you)
   const actions = useActions()
-  const account = useAppAccount()
   const tooOld = useSyncExternalStore(
     (on) => onWriterFloor(shared.doc, on),
     () => writerFloor(shared.doc) > DOC_LEVEL
@@ -523,16 +522,7 @@ function ThreadDoc({ channel, thread, shared, arrival, media = null }: { channel
 
   return (
     <div className="thread-doc is-read-only">
-      {tooOld && (
-        <p className="doc-old">
-          {t("chat.doc.editor.too.old")}
-          {account?.uiUpdate && (
-            <button type="button" onClick={() => actions.applyUi()}>
-              {t("chat.doc.editor.switch")}
-            </button>
-          )}
-        </p>
-      )}
+      {tooOld && <p className="doc-old">{t("chat.doc.editor.too.old")}</p>}
       <div ref={mount} />
       {list.map(([el, key, attrs]) => createPortal(<Head channel={channel} attrs={attrs} replyTo={attrs.re !== null ? bySeq.get(attrs.re) : undefined} onUnreply={dropReply} />, el, String(key)))}
       {footList.flatMap(([el, key, attrs]) => {

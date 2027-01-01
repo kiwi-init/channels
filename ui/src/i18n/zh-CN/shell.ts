@@ -37,8 +37,6 @@ export default {
   "shell.updates.moved.old.copy": "旧副本可以删除：",
   "shell.updates.moved.delete.copy": "你可以删除下载的副本。",
   "shell.updates.ok": "好",
-  "shell.updates.look.ready": "新外观已就绪",
-  "shell.updates.switch": "切换",
   "shell.updates.ready": "Channels {version} 已就绪",
   "shell.updates.restart": "重启",
   "shell.updates.restarting": "正在重启…",

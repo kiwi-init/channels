@@ -9,6 +9,8 @@ import { chooseThread, MAIN, placeKey, type ChannelState, type Place } from "@ki
 import type { Reader } from "@kiwi/channel/reader.ts";
 import { dropWrite, writeLater } from "@kiwi/channel/write-behind.ts";
 
+import { READ_FLOOR } from "./read-floor.ts";
+
 export { MAIN, dmPlace, placeFromKey, placeKey, type Place } from "@kiwi/core/state.ts";
 
 /**
@@ -100,7 +102,7 @@ export function noteSent(reader: Reader, marks: Readonly<Record<string, number>>
   }
 }
 
-export const READ_FLOOR = "floor";
+export { READ_FLOOR };
 export const asideKey = (agent: string): string => `aside:${agent}`;
 const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
 export const asideOfKey = (key: string): string | undefined => (ofAsides(key) ? key.slice(asideKey("").length) : undefined);

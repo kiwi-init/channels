@@ -1,4 +1,4 @@
-export const UI_CONTRACT = "4.0.0";
+export const UI_CONTRACT = "5.0.0";
 
 /**
  * Channel calls added after contract 1.10.0, by the contract that brought them. An older app lacks
@@ -230,6 +230,7 @@ export const UI_SURFACE_DELTAS: readonly (readonly [string, SurfaceDelta])[] = [
       ],
     },
   ],
+  ["5.0.0", { add: [], remove: ["kiwi.applyUi", "kiwi.getUiUpdate", "kiwi.onUiUpdate", "kiwi.uiReady", "push:uiUpdate"] }],
 ];
 
 export function buildSurfaces(firstVersion: string, firstSurfaces: readonly string[], deltas: readonly (readonly [string, SurfaceDelta])[]): Record<string, readonly string[]> {
