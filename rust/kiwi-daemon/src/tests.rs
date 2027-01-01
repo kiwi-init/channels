@@ -316,7 +316,10 @@ async fn socket_verbs_agents_briefs_leases() {
             r.path(),
         )
         .await;
-    assert_eq!(taken["error"], "wren holds src/x.rs");
+    assert_eq!(
+        taken["error"],
+        "wren holds src/x.rs (only on this computer, which is in no channel)"
+    );
 
     // Ending removes the worktree and keeps the branch.
     let ended = c
@@ -922,6 +925,54 @@ async fn relay_on(at: std::net::SocketAddr, replies: Reply) -> FakeRelay {
 }
 
 const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 62\r\nconnection: close\r\n\r\n{\"ok\":true,\"seq\":2,\"ts\":2,\"messages\":[],\"head\":1,\"members\":[]}";
+
+#[tokio::test]
+async fn a_lock_in_no_channel_says_so() {
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::start(home.path(), Plugins::default())
+        .await
+        .unwrap();
+    let asked = |verb: &[&str], args: Value, env: Value| {
+        let path: Vec<&str> = [&["lock"], verb].concat();
+        let c = json!({ "path": path, "args": args, "cwd": home.path(), "env": env, "json": true });
+        let c: kiwi_ipc::CmdParams = serde_json::from_value(c).unwrap();
+        let shared = d.shared.clone();
+        async move { crate::builtin::cmd(&shared, &c).await.unwrap() }
+    };
+    let build = || json!({ "_": ["build"], "as": "wren" });
+    let here = "(only on this computer, which is in no channel)";
+
+    let taken = asked(&["take"], build(), json!({})).await.unwrap();
+    assert_eq!(taken["text"], format!("wren holds build {here}"));
+    assert_eq!(taken["data"]["local"], true);
+    let listed = asked(&[], json!({}), json!({})).await.unwrap();
+    assert_eq!(listed["text"], format!("build  wren  {here}"));
+    assert_eq!(listed["data"][0]["local"], true);
+
+    for verb in [&["take"][..], &["release"], &[]] {
+        let mut args = build();
+        args["channel"] = json!("main");
+        let by_flag = asked(verb, args, json!({})).await.unwrap_err();
+        let by_env = asked(verb, build(), json!({ "KIWI_CHANNEL": "main" })).await;
+        for e in [by_flag, by_env.unwrap_err()] {
+            assert!(e.error.contains("unknown channel \"main\""), "{}", e.error);
+            assert!(e.error.contains(&*home.path().to_string_lossy()));
+        }
+    }
+
+    let released = asked(&["release"], build(), json!({})).await.unwrap();
+    assert_eq!(released["data"], json!({ "released": true, "local": true }));
+    let none = asked(&["release"], build(), json!({})).await.unwrap_err();
+    assert_eq!(none.error, format!("wren didn't hold build {here}"));
+    let empty = asked(&[], json!({}), json!({})).await.unwrap();
+    assert_eq!(empty["text"], format!("no leases {here}"));
+
+    std::fs::write(home.path().join("config.json"), "{ broken").unwrap();
+    for verb in [&["take"][..], &["release"], &[]] {
+        let e = asked(verb, build(), json!({})).await.unwrap_err();
+        assert!(e.error.contains("config.json"), "{}", e.error);
+    }
+}
 
 async fn in_channels(h: &Path, channels: &[(&str, &str, &[&str])]) -> Daemon {
     let mut all = serde_json::Map::new();
