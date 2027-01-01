@@ -46,7 +46,7 @@ data class MemberView(
 }
 
 @Serializable
-data class QuoteView(val seq: Int, val from: String, val words: String)
+data class QuoteView(val seq: Int, val from: String, val words: String, val deleted: Boolean = false)
 
 @Serializable
 data class Chosen(val choice: String, val by: String)
@@ -103,6 +103,8 @@ data class MessageView(
     val stepAnswer: StepAnswer? = null,
     val membersOnly: Boolean = false,
     val line: String? = null,
+    val deleted: Boolean = false,
+    val edited: Boolean = false,
 ) {
     val myReaction: String? get() = reactions.firstOrNull { it.mine }?.emoji
     val millis: Long get() = at.toLong()
@@ -278,7 +280,10 @@ data class RoomView(
     val latestIn: String = "main",
     val place: String = "main",
     val places: List<PlaceView> = emptyList(),
+    val changed: List<MessageView> = emptyList(),
 ) {
+    fun now(message: MessageView): MessageView = changed.firstOrNull { it.seq == message.seq } ?: message
+
     fun placeView(key: String): PlaceView? = places.firstOrNull { it.key == key }
 
     fun other(place: PlaceView): String? = if (place.kind == "dm" && place.withMe) place.with.firstOrNull { it != (root ?: me) } else null

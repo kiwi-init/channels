@@ -55,7 +55,7 @@ final class LiveAgents {
 
     static func line(_ room: RoomView) -> String? {
         guard let lead = room.lead else { return nil }
-        let said = room.messages.last { $0.from == lead && !$0.event } ?? room.latest.flatMap { $0.from == lead && !$0.event ? $0 : nil }
+        let said = room.messages.last { $0.from == lead && !$0.event && !$0.isDeleted } ?? room.latest.flatMap { $0.from == lead && !$0.event && !$0.isDeleted ? $0 : nil }
         let first = said?.plain.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
         return first.map { String($0.prefix(90)) }
     }

@@ -140,7 +140,7 @@ struct ChannelRows: View {
 
     static func words(_ m: MessageView) -> String {
         if m.body.isEmpty && m.images > 0 { return spoken("\(m.images) Photos") }
-        return m.plain.replacingOccurrences(of: "\n", with: " ")
+        return m.text.replacingOccurrences(of: "\n", with: " ")
     }
 }
 

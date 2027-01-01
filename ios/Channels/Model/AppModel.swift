@@ -307,6 +307,9 @@ final class AppModel {
                 }
             }
             let wentLive = room.connection == .live && rooms[room.code]?.connection != .live
+            if let changed = room.changed, !changed.isEmpty, changed != rooms[room.code]?.changed {
+                for (id, feed) in feeds where id.hasPrefix("\(room.code)|") { feeds[id] = feed.with(changed) }
+            }
             feeds["\(room.code)|\(room.place)"] = Feed(messages: room.messages, whole: room.whole)
             defer { settle(room.code) }
             let grew = (room.messages.last?.seq ?? 0) > (rooms[room.code]?.messages.last?.seq ?? Int.max)

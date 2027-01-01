@@ -67,6 +67,19 @@ struct Pending: Identifiable, Equatable {
 struct Feed {
     let messages: [MessageView]
     let whole: Bool
+
+    func with(_ changed: [MessageView]) -> Feed {
+        guard !changed.isEmpty else { return self }
+        let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        return Feed(
+            messages: messages.map { m in
+                var next = now[m.seq] ?? m
+                next.quote = m.quote.map { quote in
+                    now[quote.seq].map { QuoteView(seq: quote.seq, from: quote.from, words: $0.plain, deleted: $0.deleted) } ?? quote
+                }
+                return next
+            }, whole: whole)
+    }
 }
 
 struct Row: Identifiable {
@@ -117,7 +130,7 @@ struct Row: Identifiable {
         guard let last else { return kind == .lead ? spoken("Message \(title) directly") : spoken("No messages yet") }
         let body =
             last.body.isEmpty && last.images > 0
-            ? (last.images == 1 ? spoken("Photo") : spoken("\(last.images) Photos")) : last.plain.replacingOccurrences(of: "\n", with: " ")
+            ? (last.images == 1 ? spoken("Photo") : spoken("\(last.images) Photos")) : last.text.replacingOccurrences(of: "\n", with: " ")
         if kind == .lead { return last.mine ? spoken("You: \(body)") : body }
         return "\(last.mine ? spoken("You") : room.display(last.from))\(origin): \(body)"
     }
@@ -159,7 +172,7 @@ extension RoomView {
     func showing(_ key: String, _ feed: Feed?) -> RoomView {
         RoomView(
             code: code, title: title, icon: icon, me: me, isOwner: isOwner, connection: connection, gone: gone, error: error, head: head,
-            whole: feed?.whole ?? false, hold: hold, charter: charter, lead: lead, members: members, messages: feed?.messages ?? [], side: side,
+            whole: feed?.whole ?? false, hold: hold, charter: charter, lead: lead, members: members, messages: feed?.messages ?? [], changed: changed, side: side,
             sideKey: sideKey, tasks: tasks, asks: asks, reviews: reviews, needs: needs, last: last, latest: latest, latestIn: latestIn, place: key, places: places)
     }
 
@@ -185,6 +198,10 @@ extension RoomView {
 }
 
 extension RoomView {
+    func now(_ message: MessageView) -> MessageView {
+        changed?.first { $0.seq == message.seq } ?? message
+    }
+
     func stillLoading(_ key: String) -> Bool {
         dmWith(key) != nil && placeView(key)?.to == nil
     }

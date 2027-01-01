@@ -69,6 +69,8 @@
     <string name="mark_read">Marcar como lida</string>
     <string name="mark_unread">Marcar como não lida</string>
     <string name="message">Mensagem</string>
+    <string name="message_deleted">Mensagem excluída</string>
+    <string name="message_edited">editada</string>
     <string name="message_who">Mensagem para %1$s</string>
     <string name="message_your_lead">Mensagem para seu líder</string>
     <string name="minutes_short">%1$d min</string>

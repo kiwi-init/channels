@@ -136,7 +136,17 @@ data class Pending(
     val given: Draft get() = Draft(body, attached)
 }
 
-data class Feed(val messages: List<MessageView>, val whole: Boolean)
+data class Feed(val messages: List<MessageView>, val whole: Boolean) {
+    fun with(changed: List<MessageView>): Feed {
+        val now = changed.associateBy { it.seq }
+        return copy(
+            messages = messages.map { m ->
+                val quote = m.quote?.let { q -> now[q.seq]?.let { q.copy(words = it.plain, deleted = it.deleted) } ?: q }
+                (now[m.seq] ?: m).copy(quote = quote)
+            },
+        )
+    }
+}
 
 class AppModel(private val app: Application, private val unsent: Unsent = Unsent.onPhone(app), private val calls: (suspend (JsonObject) -> JsonElement)? = null) {
     private val scope = MainScope()
@@ -330,7 +340,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     private suspend fun ask(request: JsonObject): JsonElement = calls?.invoke(request) ?: (engine ?: throw EngineException(words(R.string.still_starting))).ask(request)
 
-    private fun take(push: Push) {
+    fun take(push: Push) {
         when (push) {
             is Push.Saved -> {
                 store(push.saved.toString().toByteArray())
@@ -343,6 +353,10 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                     val known = before.asks.map { it.seq }.toSet()
                     val reviewed = before.reviews.map { it.task }.toSet()
                     if (room.asks.any { it.seq !in known } || room.reviews.any { it.task !in reviewed }) buzz.tryEmit(Buzz.Warn)
+                }
+                if (room.changed.isNotEmpty() && room.changed != before?.changed) {
+                    for (id in feeds.keys.filter { it.startsWith("${room.code}|") }) feeds[id] = feeds.getValue(id).with(room.changed)
+                    if (room.changed.any { it.deleted }) File(app.cacheDir, "shared").deleteRecursively()
                 }
                 feeds["${room.code}|${room.place}"] = Feed(room.messages, room.whole)
                 rooms[room.code] = room

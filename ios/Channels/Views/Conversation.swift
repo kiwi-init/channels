@@ -420,7 +420,9 @@ struct BubbleRow: View {
                 if let quote = message.quote {
                     QuoteBubble(quote: quote, room: room) { jump(quote.seq) }
                 }
-                if let step = message.step {
+                if message.isDeleted {
+                    DeletedBubble()
+                } else if let step = message.step {
                     StepCard(message: message, step: step, room: room, tail: last) { reply(message) }
                 } else if message.choices.isEmpty {
                     Bubble(message: message, room: room, tail: last, reply: { reply(message) })
@@ -447,6 +449,7 @@ struct BubbleRow: View {
         }
         .gesture(
             Leftward { dx in
+                guard !message.isDeleted else { return }
                 pull = min(84, max(0, -dx) * 0.6)
                 let now = pull >= Self.replyAt
                 if now != armed {
@@ -454,7 +457,7 @@ struct BubbleRow: View {
                     if now { Haptic.tap() }
                 }
             } ended: {
-                if armed { reply(message) }
+                if armed && !message.isDeleted { reply(message) }
                 armed = false
                 withAnimation(.spring(duration: 0.3, bounce: 0.2)) { pull = 0 }
             }
@@ -490,6 +493,17 @@ struct Leftward: UIGestureRecognizerRepresentable {
             let v = pan.velocity(in: pan.view)
             return v.x < 0 && -v.x > abs(v.y) * 1.3
         }
+    }
+}
+
+struct DeletedBubble: View {
+    var body: some View {
+        Text("Message deleted")
+            .type(.meta)
+            .foregroundStyle(Tone.ink3)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .outlined(19)
     }
 }
 
@@ -558,6 +572,9 @@ struct Bubble: View {
                         .covering()
                         .presentationCompactAdaptation(.popover)
                     }
+            }
+            if message.edited == true {
+                Text("edited").type(.stamp).foregroundStyle(Tone.ink3).padding(.horizontal, 12)
             }
         }
         .overlay(alignment: message.mine ? .topLeading : .topTrailing) {
@@ -635,7 +652,7 @@ struct QuoteBubble: View {
         Button(action: tap) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(room.display(quote.from)).type(.stamp, .semibold).foregroundStyle(Tone.ink3)
-                Text(quote.words).type(.meta).foregroundStyle(Tone.ink3).lineLimit(2).multilineTextAlignment(.leading)
+                Text(quote.text).type(.meta).foregroundStyle(Tone.ink3).lineLimit(2).multilineTextAlignment(.leading)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -643,7 +660,7 @@ struct QuoteBubble: View {
             .frame(maxWidth: 260, alignment: .leading)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("In reply to \(room.display(quote.from)): \(quote.words)")
+        .accessibilityLabel("In reply to \(room.display(quote.from)): \(quote.text)")
     }
 }
 

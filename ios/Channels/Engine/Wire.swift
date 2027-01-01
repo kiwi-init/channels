@@ -39,6 +39,9 @@ struct QuoteView: Codable, Sendable, Hashable {
     let seq: Int
     let from: String
     let words: String
+    var deleted: Bool? = nil
+
+    var text: String { deleted == true ? spoken("Message deleted") : words }
 }
 
 struct Chosen: Codable, Sendable, Hashable {
@@ -79,7 +82,7 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
     let body: String
     let event: Bool
     let mine: Bool
-    let quote: QuoteView?
+    var quote: QuoteView?
     let choices: [String]
     let chosen: Chosen?
     let waiting: Bool
@@ -92,8 +95,12 @@ struct MessageView: Codable, Sendable, Hashable, Identifiable {
     var stepAnswer: StepAnswer? = nil
     var membersOnly: Bool? = nil
     var line: String? = nil
+    var deleted: Bool? = nil
+    var edited: Bool? = nil
 
     var id: Int { seq }
+    var isDeleted: Bool { deleted == true }
+    var text: String { isDeleted ? spoken("Message deleted") : plain }
     var myReaction: String? { reactions.first { $0.mine }?.emoji }
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
@@ -382,6 +389,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let lead: String?
     var members: [MemberView]
     var messages: [MessageView]
+    var changed: [MessageView]? = nil
     let side: [MessageView]?
     var sideKey: String?
     let tasks: [TaskView]
