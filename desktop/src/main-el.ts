@@ -212,7 +212,7 @@ function fromUnreadablePage(url: string): boolean {
 }
 
 function shownPage(index: string): string {
-  if (waitsForKeyring) return keyringPage(index, process.platform, "waiting", false);
+  if (waitsForKeyring) return keyringPage(index, process.platform);
   const broken = unreadableStore();
   if (!broken) return index;
   const ways = waysBack(opened);

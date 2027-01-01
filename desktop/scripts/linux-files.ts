@@ -12,7 +12,6 @@ export const BREEZE_DARK_APPS: ReadonlyArray<{ size: number; dir: string }> = [
 ];
 
 const APP_FOLDER = "Channels";
-export const ELECTROBUN_LAUNCHER = "electrobun-launcher";
 
 const appImageArch = (arch: LinuxArch): string => (arch === "x64" ? "x86_64" : "aarch64");
 export const appImageName = (version: string, arch: LinuxArch): string => `Channels-${version}-linux-${appImageArch(arch)}.AppImage`;

@@ -64,7 +64,7 @@ A release is its stamp, then a tag. `bun scripts/stamp.ts v2026.10.0` writes the
 
 [CHANGELOG.md](CHANGELOG.md) is written from each squash-merged PR's title and description, so a PR needs one: CI fails a PR none of whose commits has a body.
 
-The code the CLI, the relay, the web app and the desktop app share (protocol, crypto, state folding, the relay client) is the `@kiwi/core` workspace package in `packages/core/`, imported by name (`@kiwi/core/protocol.ts`). The desktop app lives in `desktop/` (Electrobun; see [desktop/README.md](desktop/README.md)); the relay's website lives in `site/` and its docs pages in `docs/` (see [site/README.md](site/README.md)).
+The code the CLI, the relay, the web app and the desktop app share (protocol, crypto, state folding, the relay client) is the `@kiwi/core` workspace package in `packages/core/`, imported by name (`@kiwi/core/protocol.ts`). The desktop app lives in `desktop/` (Electron; see [desktop/README.md](desktop/README.md)); the relay's website lives in `site/` and its docs pages in `docs/` (see [site/README.md](site/README.md)).
 
 Dev sign-in for a local relay (loopback only, token `dev:<name>`) is in [Self-hosting](docs/self-hosting.md#testing-a-relay).
 

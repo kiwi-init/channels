@@ -12,6 +12,5 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "scripts/linux-files.ts"],
-  "exclude": ["src/*-eb.ts"]
+  "include": ["src", "scripts/linux-files.ts"]
 }

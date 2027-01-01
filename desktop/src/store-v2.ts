@@ -66,7 +66,7 @@ export interface Ways {
   take: (way: Way) => Promise<string | null>;
 }
 
-export type Refusal = "keychain" | "locked" | "keyless" | "deleted" | "legacy" | "legacy-keyless" | "legacy-plain" | "save" | "copy" | "launcher";
+export type Refusal = "keychain" | "locked" | "keyless" | "deleted" | "legacy" | "legacy-keyless" | "legacy-plain" | "save" | "copy";
 
 export interface StoreOptions {
   dir: string;

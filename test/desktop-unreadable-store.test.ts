@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pageWithCsp } from "../desktop/src/eb-page.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { ASK_AGAIN_URL } from "../desktop/src/keyring-wait.ts";
 import { openStore, unreadableStore } from "../desktop/src/store.ts";
@@ -43,10 +42,6 @@ test("the page takes the app's stylesheet and none of its scripts, so first-run 
   expect(page).not.toContain("<script");
   expect(page).not.toContain("modulepreload");
   expect(page).not.toContain(`id="root"`);
-});
-
-test("the page takes the CSP first in <head>, as the app's page does", () => {
-  expect(pageWithCsp(unreadablePage(INDEX, CANT), "https://channels.kiwiinit.com")).toMatch(/^<!doctype html>\n<html lang="en">\n<head><meta http-equiv="Content-Security-Policy"/);
 });
 
 test("an unreadable store names its reason, its own advice and its file; a readable one names nothing", () => {

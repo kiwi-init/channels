@@ -44,7 +44,7 @@ describe("Electron's menu", () => {
 });
 
 describe("Linux and Windows shortcuts", () => {
-  test("map the keys the Electrobun shell caught to the same actions", () => {
+  test("map the window's keys to the menu's actions", () => {
     expect([key("="), key("+", { shift: true }), key("-"), key("0"), key("r"), key("R"), key("q"), key("w"), key(","), key("n"), key("1"), key("9")].map(keyShortcut)).toEqual([
       "text-bigger",
       "text-bigger",

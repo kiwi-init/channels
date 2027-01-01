@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 
-import type { Db, Sql, SqlValue, Stmt } from "./sqlite.ts";
+import type { Db, Sql, SqlValue, Stmt } from "../../desktop/src/sqlite.ts";
 
 function wrap(db: Database): Db {
   return {
