@@ -95,7 +95,6 @@ const half = (n: number): number => Math.round(n * 2) / 2
 
 const GRID = 8
 const onGrid = (n: number): boolean => Math.abs(n / GRID - Math.round(n / GRID)) * GRID <= 0.25
-const FLOWS = /feed|msg|page|index|needs|decide|spec|panel-body/
 const SIZED = /bar-title|panel-title|feed|msg|\.v2-main$/
 
 function measure(): Plan {
@@ -121,16 +120,10 @@ function measure(): Plan {
   })
   const inside = (edge: number, end: number): boolean => edge > 0.5 && edge < end - 0.5
   const at = (box: DOMRect, selector: string): string => {
-    const flows = FLOWS.test(selector)
     const right = width - box.right
     const bottom = height - box.bottom
     const centred = Math.abs(box.left - right) <= 1
-    const off = [
-      centred || onGrid(box.left) || onGrid(right) ? "" : "x",
-      flows || onGrid(box.top) || onGrid(bottom) ? "" : "y",
-      SIZED.test(selector) || onGrid(box.width) || (onGrid(box.left) && onGrid(right)) ? "" : "w",
-      flows || SIZED.test(selector) || box.height <= 4 || onGrid(box.height) || (onGrid(box.top) && onGrid(bottom)) ? "" : "h",
-    ].filter(Boolean)
+    const off = [centred || onGrid(box.left) || onGrid(right) ? "" : "x", SIZED.test(selector) || onGrid(box.width) || (onGrid(box.left) && onGrid(right)) ? "" : "w"].filter(Boolean)
     return `x ${half(box.left)} y ${half(box.top)} w ${half(box.width)} h ${half(box.height)} right ${half(right)} bottom ${half(bottom)} ${off.length ? `off grid ${off.join(" ")}` : "on grid"}`
   }
   const notes = [`bp: window w ${width} h ${height} centre ${width / 2}`]

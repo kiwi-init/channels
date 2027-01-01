@@ -160,6 +160,10 @@ The names the shared classes use point at it:
   `--ctl` (32 at Small: buttons, fields, Send, attach), `--ctl-sm` (24: small
   buttons), `--row`, `--slot`, `--tile`, `--av` / `--av-sm` / `--av-lg` (32 / 24
   / 56) and `--row-text`.
+- The 8px grid holds for columns, gutters and spacing. The height of a row or a
+  chip follows its words, so it may lie between two lines.
+- A row's highlight starts 8px further out than its words, so the words stay on
+  the column's edge.
 - Spacing: padding, margin and gap sit on one scale: 0, 1, 2, 4, 6, 8, 10, 12,
   16, 20, 24, 32, 40, 48, 64. `test/ui-design-scale.test.ts` fails on anything
   else.
