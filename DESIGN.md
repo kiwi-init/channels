@@ -81,7 +81,8 @@ The names the shared classes use point at it:
 
 ## 4. Typography
 
-- Three roles and no others.
+- Three roles and no others. Older spots that differ are leftovers; new things
+  follow this, and the same goes for the sizes and weights below.
   - `--sans` / `--ui`: everything people read and press, and the times, ids and
     counts too. It is the system font (`-apple-system, BlinkMacSystemFont, "SF
     Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif`)
@@ -91,12 +92,13 @@ The names the shared classes use point at it:
   - `--display`: the system's serif, at 400, for titles: a page's or a sheet's
     title, the group heads on the Board, channel names on Home, the empty
     state's title.
-  - `--code`: the system's monospaced font, for `code`, `pre` and `kbd` only.
+  - `--code`: the system's monospaced font, for code, keys and paths, also in a
+    field (`.input.is-code`).
 - `.v2` points `--mono` at `--ui` and sets tabular numerals, so a class that
   asks for `--mono` reads in the text font inside the shell. Paper Mono
   (`/fonts/PaperMono.woff2`) shows only on what stands outside `.v2`: the
-  sign-in screens and the dialogs `shell/root.tsx` puts beside the shell.
-  Don't add a new use.
+  sign-in screens, and the dialogs and the blueprint that `shell/root.tsx` puts
+  beside the shell. Don't add a new use.
 - Seven steps and no sizes between them, in `rem`: `--t-stamp` 11px (times,
   counts), `--t-meta` 12px (meta lines, section heads), `--t-ui` 13px (rows,
   names, buttons, menus), `--t-body` 15px (messages, task titles; message text
@@ -111,7 +113,8 @@ The names the shared classes use point at it:
   `scripts/css-units.ts` (`repo / static`) refuses px type, a px height on a
   rule that sets a font size, and a px container breakpoint.
 - Weights: 400 for text and titles, 500 for buttons, section heads and what's
-  chosen, 600 for a message's author, a panel's title and a count badge.
+  chosen, 600 for a message's author, a panel's title, a count badge and the
+  chosen segment of a `Seg`.
   Hierarchy comes from size, ink level and space.
 - Body text is antialiased with `optimizeLegibility`. Headings balance their
   lines (`text-wrap-style: balance`); paragraphs, list items and `dd` wrap
@@ -124,8 +127,9 @@ The names the shared classes use point at it:
   has a card or a tint of its own.
 - **The strip** on top is 52px (`--strip`) and drags the window. The sidebar
   carries its own piece of it, with Back, Forward and the sidebar button at its
-  end. On a Mac the traffic lights sit in it, from 19 to 79, so the first item
-  starts at 100 (`--lights`).
+  end. On a Mac the traffic lights sit at its start, from 19 to 79; with the
+  sidebar closed they sit in the work's strip, whose first item then starts at
+  100 (`--lights`).
 - **The sidebar** (`--side-w`, 15rem) opens and closes with its button or the
   key. Its state is kept.
 - **The panel** on the right is 232px, 200 at least (more with larger text, so
@@ -133,7 +137,8 @@ The names the shared classes use point at it:
   request, an issue or a message thread open it is 360 at least. You resize it
   on the **grip**, a 4px pill in the middle of the edge, 40 long and muted under
   the pointer and invisible at rest; the whole edge takes the pointer. Arrow
-  keys move it 8px, a double click brings back 232, and the size is kept.
+  keys move it 8px, a double click brings back 232 (or the least width, when
+  larger text makes that wider), and the size is kept.
 - Dragged 40px under its narrowest, the panel **snaps to icons**
   (`v2/column.ts`, `v2/rail-icons.tsx`): 48px, one `--ctl` button per place,
   agent and person, no headings. Dragging out, a double click or Arrow Left
@@ -187,10 +192,11 @@ window sizes. `ui/src/styles/v2-tokens.test.ts` and
 
 **The blueprint.** ⌥⌘B (Ctrl+Alt+B) lays a ruler over the app
 (`kit/blueprint.tsx`, loaded only when asked for): an 8px grid, a line on every
-measured edge, each column's width, and under the pointer an element's size and
-position. It takes no clicks, so the app works under it. Everything it draws is
-also in the accessibility tree, one labelled element per fact, each starting
-`bp:`, so a tool that reads the tree gets the numbers along with the picture.
+column's edge and down the centre, the width of each column of 28px or more, and
+under the pointer an element's size and position. It takes no clicks, so the app
+works under it. The accessibility tree has the same facts, one labelled element
+each, starting `bp:`, and also the rows' edges and the narrower columns, which
+aren't drawn.
 ⌥-click copies an element's id, its classes, place and box; ⌥⇧-click steps up to
 its container. It also names what looks wrong: a control under another, a target
 under 24px, text cut short, anything outside the window, an edge 1 or 2px off its
@@ -211,8 +217,8 @@ not a gate.
   critical, `data-power="low"`) a 0.16s ease-out replaces `--glide` and
   `--settle`.
 - Motion moves `transform`, `translate`, `scale`, `opacity` and `clip-path`.
-  Nothing animates a height, a position or a grid. The pill of `useGlide` also
-  changes its own size.
+  Nothing new animates a height, a position or a grid. Small controls may change
+  their own size: the pill of `useGlide`, the panel's grip, a toggle's knob.
 - A pressed button gives to 0.97 (`--press`). Rows take hover at once; nothing
   grows on hover. Hover looks apply only with a mouse (`hoverWithAMouse` in
   `ui/vite.config.ts`); a hover that reveals a control still answers a tap.
@@ -248,7 +254,8 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 - Icon buttons in the strip (`.v2-bar-btn`): `--ctl` square, `r-row`, no fill at
   rest, `wash` on hover, `wash-2` while what they open is open.
 - Fields (`.input`, `.textarea`, `Field` with label and hint): `bg-3` fill,
-  `--ctl` high, `t-ui`; `.is-code` for codes and paths.
+  `--ctl` high (a `.textarea` 80px at least), `t-ui`; `.is-code` for codes and
+  paths.
 - `Seg` (`.seg`): a `bg-3` track, the chosen segment on `wash-2` in `ink` and
   600. A list of choices too long for one is `Pick` (`v2/pick.tsx`), never a
   native select.
@@ -283,8 +290,9 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   may carry one action before it; copying goes through `copyText`, which says
   Copied or why not), `.codebox` (a `bg-3` box of code with Copy), `Boundary`
   (every view renders inside one).
-- Icons: `Icon` in `ui/src/kit/icons.tsx`, line icons drawn in `currentColor`. A
-  new icon is a path added there; no icon font and no icon package.
+- Icons: `Icon` in `ui/src/kit/icons.tsx`, the light set of Phosphor
+  (`@phosphor-icons/core`) in `currentColor`. A new icon is an import from that set,
+  added to `GLYPHS` there; no icon font and no second set.
 
 ## 8. Semantic colors
 
@@ -348,8 +356,9 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   what it waits for and how old it is.
 - **Specs.** A spec is a page: the title in the serif, its state, the person's words
   as they wrote them, "It's done when" with its boxes and a bar, what is left out,
-  then the one thing to decide with its button. Under it the work and the full text
-  as two tabs. While a spec is open the panel lists the others.
+  then the one thing to decide with its button. Under it two buttons open the work,
+  when there is any, and the full text, one at a time. The panel lists all specs, the
+  open one marked.
 - **GitHub.** Pull requests, Issues and Done as plain lists: the state's mark, number
   and title, and at the end the checks as one word or the task's id. A row opens its
   panel.
@@ -385,14 +394,16 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
 
 ## 11. Accessibility (mandatory)
 
-- Focus: `:focus-visible` draws a 2px `ink` outline, 2px out.
+- Focus: `:focus-visible` draws a 2px `ink` outline, 2px out; inside a list that
+  would cut it off, 2px in. The panel's grip shows itself instead. New things follow
+  this.
 - Selection: `--selection` (ink at 18%). Scrollbars: thin, a `faint` thumb on
   transparent.
 - Text size (Settings: Small, Default, Large, Larger, Largest) sets `--text-scale`,
   which scales the root font size (sections 4 and 5).
 - Reduced motion: the OS setting and Settings' own both cut motion (section 6).
 - Increase contrast (`prefers-contrast: more`): the live item gets an ink-8% fill and
-  a 1.5px ink edge at 85% (`--live-edge`), and the greys get darker. A new live state
+  a 1.5px ink edge at 85% (`--live-edge`), and the greys move closer to `ink`. A new live state
   uses `background: var(--wash-2); box-shadow: var(--live-edge);`.
 - Windows high contrast (`forced-colors`) drops fills and shadows: a state shown only
   by one of them needs an outline in the `forced-colors` block of `v2.css`.
@@ -513,8 +524,9 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
 ## 15. New-surface checklist
 
 1. Use the tokens from `tokens.css` and the shared classes from `base.css`.
-2. Build from `ui/src/kit/` (`Modal`, `Field`, `Seg`, `Toggle`, `Avatar`,
-   `Dot`, `Icon`) and `ui/src/v2/` (`Pick`, `Spin`) before writing a new control.
+2. Build from `ui/src/kit/` (`Modal`, `Field`, `Toggle`, `Avatar`, `Dot`,
+   `Icon`), `ui/src/v2/` (`Pick`, `Spin`) and `Seg` in `ui/src/settings/controls.tsx`
+   before writing a new control.
 3. Check it in dark and light, at Large text, with reduced motion and with
    Increase contrast (`contrast: "more"` in Playwright).
 4. Add it to `ui/src/demo/shots.ts` and look at it:
