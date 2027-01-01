@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use crate::checks::safe_integer;
 use crate::js;
 use crate::state::duty_notes::DUTY_SAID_MAX;
+use crate::state::older_edits::edits_end_by;
 use crate::state::types::FoldBase;
 use crate::steps::well_formed_step_specs;
 use crate::wire::{EVENT_OPS_VERSION, truthy};
@@ -612,6 +613,7 @@ pub fn well_formed_wire(x: &Value, n: i64) -> bool {
         && ["authors", "askedBy", "olderAsks", "olderPlaces"]
             .iter()
             .all(|k| ends_by(get(k), n))
+        && edits_end_by(get("olderEdits"), n)
         && get("lead").is_some_and(|l| l.is_null() || l.is_string())
         && get("charter").is_some_and(|c| c.is_null() || is_object(c))
         && absent_or("repos", &Value::is_array)

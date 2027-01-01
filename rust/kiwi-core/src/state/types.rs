@@ -1308,6 +1308,7 @@ pub struct ChannelState {
     pub compact_proposal: Option<Compact>,
     pub reactions: OMap<i64, OMap<String, Reaction>>,
     pub edits: OMap<i64, Edit>,
+    pub older_edits: OMap<i64, i64>,
     pub chat_by: OMap<i64, String>,
     pub deleted: OMap<i64, i64>,
     pub head: i64,
@@ -1806,6 +1807,8 @@ pub struct FoldBase {
     pub room_unknown: Option<Vec<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_places: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_edits: Option<Value>,
     pub place_of: Vec<(i64, Place)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folded: Option<i64>,

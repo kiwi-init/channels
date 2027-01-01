@@ -59,6 +59,7 @@ function blank(): ChannelStateDraft {
     landingSteps: null,
     reactions: new Map(),
     edits: new Map(),
+    olderEdits: new Map(),
     chatBy: new Map(),
     deleted: new Map(),
     roleSets: new Map(),

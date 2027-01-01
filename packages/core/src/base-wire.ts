@@ -1,6 +1,7 @@
 import { isLanding, outgrown, quietMinutes, type Trust } from "./protocol.ts";
 import { DUTY_SAID_MAX } from "./state/duty-notes.ts";
 import { headFromWire, headToWire, type WireHead } from "./state/asks.ts";
+import { editsEndBy } from "./state/older-edits.ts";
 import { wellFormedStepSpecs } from "./steps.ts";
 import type { FoldBase, Place } from "./state.ts";
 import type { GithubCheck, RunAttempt } from "./state/github.ts";
@@ -235,6 +236,7 @@ export function wellFormedWire(x: unknown, n: number): x is Wire {
     b.n === n &&
     LISTS.every((k) => Array.isArray(b[k])) &&
     [b.authors, b.askedBy, b.olderAsks, b.olderPlaces].every((packed) => endsBy(packed, n)) &&
+    editsEndBy(b.olderEdits, n) &&
     (b.lead === null || typeof b.lead === "string") &&
     (b.charter === null || typeof b.charter === "object") &&
     (b.repos === undefined || Array.isArray(b.repos)) &&

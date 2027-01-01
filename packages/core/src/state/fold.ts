@@ -101,6 +101,7 @@ import type {
 import { inRoom } from "../room-rules.ts";
 import { keptOffDuty, newlyTicked, saidIn, saidNow } from "./duty-notes.ts";
 import { packAuthors, unpackAuthors } from "./authors.ts";
+import { olderEditsIn, packEdits } from "./older-edits.ts";
 import { same } from "./same.ts";
 
 const STALE_MS = 24 * 3_600_000;
@@ -455,6 +456,8 @@ export function cursor(
   const reactSeqs = new Set<number>(from?.reactSeqs);
   const chatBy = shown<number, string>(unpackAuthors(from?.authors) ?? from?.chatBy);
   const edits = shown<number, Edit>(from?.edits);
+  const editsThen = olderEditsIn(from);
+  const olderEdits = shown<number, number>(editsThen);
   const deleted = shown<number, number>(from?.deleted);
   let skipped = from?.skipped === true;
   const trust = shown<number, Trust>(from?.trust);
@@ -1051,6 +1054,7 @@ export function cursor(
         else if (!sameAuthor(members.get(author), member)) reject(`only who wrote #${ev.seq} edits or deletes it`);
         else if (deleted.has(ev.seq)) reject(`#${ev.seq} is already deleted`);
         else {
+          olderEdits.delete(ev.seq);
           if (ev.op === "msg.edit") edits.set(ev.seq, { body: ev.body, at, seq: m.seq });
           else {
             deleted.set(ev.seq, at);
@@ -1296,6 +1300,7 @@ export function cursor(
         chatBy: recent(chatBy),
         authors: packAuthors(chatBy),
         edits: recent(edits),
+        ...(editsThen ? { olderEdits: packEdits(new Map([...olderEdits, ...[...edits].flatMap(([seq, edit]): [number, number][] => (seq > cut ? [] : [[seq, edit.seq]]))])) } : {}),
         deleted: [...deleted],
         trust: recent(trust),
         rejected: recent(rejected),
@@ -1392,6 +1397,7 @@ export function cursor(
       landingSteps: ctx.landingSteps,
       reactions,
       edits,
+      olderEdits,
       chatBy,
       deleted,
       head,
@@ -1488,6 +1494,7 @@ export function cursor(
       placeOf,
       reactions,
       edits,
+      olderEdits,
       chatBy,
       deleted,
       prs: ctx.github.prs,

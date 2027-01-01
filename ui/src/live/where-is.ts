@@ -5,6 +5,7 @@ import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { omit } from "@kiwi/core/omit.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { findRoom, placeKey, wireRoom } from "@kiwi/core/state.ts"
+import { editsAmong } from "@kiwi/core/state/older-edits.ts"
 import { filedIn } from "@kiwi/core/state/places.ts"
 import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { partnerIn, shutOut, straysTo, threadRoute, whereabouts, type Unsent, type Whereabouts } from "@kiwi/core/state/where-is.ts"
@@ -95,8 +96,12 @@ export async function answering(run: Reader, room: string, seq: number, text: st
   if (at.agrees && at.place.kind === "main" && at.room === room) return [text, sending]
   const alone = omit(sending, "re", "side")
   if (at.room === undefined || !openToAll(run.state, at.room) || run.state.deleted.has(seq)) return [text, alone]
-  const answered = run.messages.find((m) => m.seq === seq) ?? (await opened(run, seq))
-  return [quotedAbove(preview(run.state.edits.get(seq)?.body ?? answered?.body ?? ""), text), alone]
+  const row = async (n: number): Promise<Wire | undefined> => run.messages.find((m) => m.seq === n) ?? (await opened(run, n))
+  const answered = await row(seq)
+  const later = run.state.olderEdits.get(seq)
+  const edit = later === undefined ? undefined : await row(later)
+  const words = later === undefined ? (run.state.edits.get(seq)?.body ?? answered?.body) : editsAmong(run.state, edit ? [edit] : []).get(seq)?.body
+  return [quotedAbove(preview(words ?? ""), text), alone]
 }
 
 export async function staysIn(run: Reader, seq: number, where: Where, sending: Sending = {}): Promise<void> {

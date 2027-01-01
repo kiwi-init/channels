@@ -393,6 +393,7 @@ export interface ChannelStateDraft {
   compactProposal: Compact | null;
   reactions: Map<number, Map<string, Reaction>>;
   edits: Map<number, Edit>;
+  olderEdits: Map<number, number>;
   chatBy: Map<number, string>;
   deleted: Map<number, number>;
   head: number;
@@ -585,6 +586,7 @@ export interface FoldBase {
   roomOf: [number, string][];
   roomUnknown?: number[];
   olderPlaces?: Authors;
+  olderEdits?: number[];
   placeOf: [number, Place][];
   folded?: number;
   rules?: number;
