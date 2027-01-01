@@ -4,7 +4,7 @@
 
 use super::{Out, arg, done, fail, fail_exit, pos};
 use crate::session::lease::tagged;
-use crate::session::send::Post;
+use crate::session::send::{Post, SendError};
 use crate::session::state::{Session, View};
 use crate::session::tasks::{TaskAddOpts, TaskChange, branch_areas};
 use crate::store::now_ms;
@@ -334,7 +334,7 @@ async fn memory_clear(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let seat = seat(shared, c).await?;
     let mut s = seat.lock().await;
-    let key = change_note(shared, &mut s, &topic, |had| match had {
+    let key = change_note(shared, &mut s, &topic, "", |had| match had {
         Some(had) => Ok((
             json!({ "op": "fact.del", "key": had.key }),
             format!("unset {}", had.key),
@@ -358,6 +358,7 @@ async fn change_note<T>(
     shared: &Arc<Shared>,
     s: &mut Session,
     topic: &str,
+    if_unsure: &str,
     change: impl Fn(Option<MemoryNote>) -> Result<(Value, String, T), Failure>,
 ) -> Result<T, Failure> {
     for _ in 0..=NOTE_RACES {
@@ -372,9 +373,15 @@ async fn change_note<T>(
         match s.event(&shared.store, ev, &body, &[], None, &post).await {
             Ok(seq) => {
                 let confirmed = s.confirm(&shared.store, seq).await;
-                return confirmed.map(|_| told).map_err(|e| fail(e.text()));
+                return confirmed.map(|_| told).map_err(|e| match &e {
+                    SendError::Refused(_) => fail(format!("{}{if_unsure}", e.text())),
+                    SendError::Rejected(why) => fail(why),
+                });
             }
             Err(e) if tagged(&e, "MovedOn") => {}
+            Err(SendError::Refused(r)) if r.stops_everybody() => {
+                return Err(fail(format!("{}{if_unsure}", r.text())));
+            }
             Err(e) => return Err(fail(e.text())),
         }
     }
@@ -405,7 +412,10 @@ async fn append_to(
     let ttl = ttl_of(c)?;
     let key = format!("memory.{topic}");
     let mut s = seat.lock().await;
-    let (chars, had) = change_note(shared, &mut s, topic, |had| {
+    let if_unsure = format!(
+        "; the text may be in the note already: read kiwi memory {topic} before you add it again"
+    );
+    let (chars, had) = change_note(shared, &mut s, topic, &if_unsure, |had| {
         let value = match &had {
             Some(h) => format!("{}\n{line}", h.text.trim_end_matches('\n')),
             None => line.to_string(),
@@ -420,10 +430,9 @@ async fn append_to(
     .await?;
     let verb = if had.is_some() { "added to" } else { "saved" };
     if let Some(old) = had.filter(|h| h.key != key) {
-        let seq = s.del_fact(&shared.store, &old.key).await;
-        let seq = seq.map_err(|e| fail(e.text()))?;
-        let gone = s.confirm(&shared.store, seq).await;
-        gone.map_err(|e| fail(e.text()))?;
+        let unsure = |e: SendError| fail(format!("{}{if_unsure}", e.text()));
+        let seq = s.del_fact(&shared.store, &old.key).await.map_err(unsure)?;
+        s.confirm(&shared.store, seq).await.map_err(unsure)?;
     }
     said_saved(verb, topic, chars, ttl, c)
 }

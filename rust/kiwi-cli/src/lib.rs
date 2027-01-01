@@ -824,9 +824,10 @@ fn join_dashed_values(argv: Vec<String>) -> Vec<String> {
     if !argv[..ends].iter().any(|a| is_dashed_text(a)) {
         return argv;
     }
-    let tree = tree::Cli::command();
-    let mut at = &tree;
-    let words = &argv[aliases::command_index(&argv).unwrap_or(ends)..];
+    let top = tree::lean();
+    let mut words = argv[aliases::command_index(&argv).unwrap_or(ends)..].iter();
+    let typed = words.next().and_then(|noun| tree::typed(noun));
+    let mut at = typed.as_ref().unwrap_or(&top);
     for word in words {
         match at.find_subcommand(word) {
             Some(sub) => at = sub,
@@ -834,7 +835,7 @@ fn join_dashed_values(argv: Vec<String>) -> Vec<String> {
         }
     }
     let takes_a_value = |option: &str| {
-        let mut known = at.get_arguments().chain(tree.get_arguments());
+        let mut known = at.get_arguments().chain(top.get_arguments());
         known.any(|a| a.get_long() == Some(option) && a.get_action().takes_values())
     };
     let mut joined: Vec<String> = Vec::with_capacity(argv.len());

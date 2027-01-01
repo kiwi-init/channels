@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ const ROOM: &str = "0123456789abcdef0123456789abcdef";
 
 struct Seat {
     dir: tempfile::TempDir,
+    lose: Arc<AtomicUsize>,
 }
 
 fn sealed(key: &str, who: &Identity, seq: usize, fields: Value) -> Value {
@@ -62,20 +64,30 @@ fn request(s: &mut TcpStream) -> Option<(String, String)> {
     }
 }
 
-fn relay(first: Vec<Value>, meanwhile: Vec<Value>, members: Value) -> String {
+fn relay(
+    first: Vec<Value>,
+    meanwhile: Vec<Value>,
+    members: Value,
+    lose: Arc<AtomicUsize>,
+) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let log = Arc::new(Mutex::new((first, meanwhile)));
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
-            let (log, members) = (log.clone(), members.clone());
-            std::thread::spawn(move || serve(s, &log, &members));
+            let (log, members, lose) = (log.clone(), members.clone(), lose.clone());
+            std::thread::spawn(move || serve(s, &log, &members, &lose));
         }
     });
     url
 }
 
-fn serve(mut s: TcpStream, log: &Mutex<(Vec<Value>, Vec<Value>)>, members: &Value) {
+fn serve(
+    mut s: TcpStream,
+    log: &Mutex<(Vec<Value>, Vec<Value>)>,
+    members: &Value,
+    lose: &AtomicUsize,
+) {
     let Some((head, body)) = request(&mut s) else {
         return;
     };
@@ -91,10 +103,14 @@ fn serve(mut s: TcpStream, log: &Mutex<(Vec<Value>, Vec<Value>)>, members: &Valu
             log.push(said);
         }
     }
+    let cid = serde_json::from_str::<Value>(&body).map_or(Value::Null, |b| b["cid"].clone());
+    let prior = log.iter().find(|m| !cid.is_null() && m["cid"] == cid);
     let (status, answer) = if head.contains("Upgrade") || head.contains("upgrade") {
         ("404 Not Found", json!({ "error": "no sockets here" }))
     } else if head.starts_with(&format!("GET /v1/rooms/{ROOM}/info")) {
         ("200 OK", json!({ "blobs": true, "files": true }))
+    } else if let Some(prior) = prior {
+        ("200 OK", json!({ "seq": prior["seq"], "ts": prior["ts"] }))
     } else if after.is_some_and(|head| head != log.len()) {
         (
             "412 Precondition Failed",
@@ -103,7 +119,7 @@ fn serve(mut s: TcpStream, log: &Mutex<(Vec<Value>, Vec<Value>)>, members: &Valu
     } else if head.starts_with(&format!("POST /v1/rooms/{ROOM}/messages")) {
         let sent: Value = serde_json::from_str(&body).unwrap();
         let seq = log.len() + 1;
-        log.push(json!({ "seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"] }));
+        log.push(json!({ "seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"], "cid": cid }));
         ("200 OK", json!({ "seq": seq, "ts": 2000 + seq }))
     } else {
         let since: u64 = head
@@ -120,6 +136,10 @@ fn serve(mut s: TcpStream, log: &Mutex<(Vec<Value>, Vec<Value>)>, members: &Valu
             json!({ "messages": newer, "head": log.len(), "members": members }),
         )
     };
+    if after.is_some() && lose.load(Relaxed) > 0 {
+        lose.fetch_sub(1, Relaxed);
+        return;
+    }
     let text = answer.to_string();
     let _ = write!(
         s,
@@ -148,8 +168,9 @@ impl Seat {
         let members = json!([member(&key, &owner, &owner), member(&key, &owner, &wren)]);
         let meanwhile = meanwhile.iter().zip(900..);
         let meanwhile = meanwhile.map(|(said, id)| sealed(&key, &owner, id, said.clone()));
-        let url = relay(log, meanwhile.collect(), members);
-        let seat = Seat { dir };
+        let lose = Arc::new(AtomicUsize::new(0));
+        let url = relay(log, meanwhile.collect(), members, lose.clone());
+        let seat = Seat { dir, lose };
         std::fs::create_dir_all(seat.work()).unwrap();
         let ids = seat.home().join("identities").join(ROOM);
         std::fs::create_dir_all(&ids).unwrap();
@@ -454,6 +475,29 @@ fn a_note_that_somebody_forgot_meanwhile_stays_forgotten() {
 }
 
 #[test]
+fn a_line_whose_answer_is_lost_is_added_once_or_said_to_be_unsure() {
+    let seat = Seat::new(plain, 1);
+    seat.ok(&["memory", "release", "one"]);
+    seat.lose.store(1, Relaxed);
+    seat.ok(&["memory", "release", "--append", "two"]);
+    assert_eq!(seat.lose.load(Relaxed), 0);
+    assert_eq!(seat.ok(&["memory", "release"]), "one\ntwo");
+
+    seat.lose.store(3, Relaxed);
+    let why = seat.refused(&["memory", "release", "--append", "three"]);
+    assert!(
+        why.contains("read kiwi memory release before you add it again"),
+        "{why}"
+    );
+    assert_eq!(seat.lose.load(Relaxed), 0);
+    assert_eq!(seat.ok(&["memory", "release"]), "one\ntwo\nthree");
+
+    seat.lose.store(3, Relaxed);
+    let why = seat.refused(&["memory", "release", "--clear"]);
+    assert!(!why.contains("add it again"), "{why}");
+}
+
+#[test]
 fn a_setting_is_never_saved_as_a_note() {
     let seat = Seat::new(plain, 1);
     for asked in [
@@ -506,6 +550,45 @@ fn a_summary_and_a_card_come_in_words_too() {
     assert!(why.contains("sets an agent's colour"), "{why}");
 }
 
+#[cfg(unix)]
+#[test]
+fn the_command_line_fits_the_stack_that_windows_gives() {
+    let seat = Seat::new(plain, 1);
+    seat.ok(&["status"]);
+    let small = |args: &[&str]| {
+        let plain = seat.command(args);
+        let mut c = Command::new("sh");
+        c.args(["-c", "ulimit -s 1024 && exec \"$0\" \"$@\""])
+            .arg(plain.get_program())
+            .args(plain.get_args())
+            .current_dir(seat.work())
+            .stdin(Stdio::null());
+        for (name, value) in plain.get_envs() {
+            match value {
+                Some(value) => c.env(name, value),
+                None => c.env_remove(name),
+            };
+        }
+        c.output().unwrap()
+    };
+    for args in [
+        &["memory", "release", "--append", "- a line"][..],
+        &["card", "--note", "- has a printer"],
+        &["reply", "1", "- a list"],
+    ] {
+        let o = small(args);
+        assert!(o.status.success(), "{args:?}: {}", said(&o));
+    }
+    for args in [&["answering", "1", "--loud"][..], &["nonsense"]] {
+        let o = small(args);
+        assert!(
+            o.status.code().is_some_and(|c| c > 0),
+            "{args:?}: {}",
+            said(&o)
+        );
+    }
+}
+
 #[test]
 fn a_card_that_is_not_sent_says_why() {
     let seat = Seat::new(|_| event(json!({ "op": "hold.set", "on": true })), 1);
@@ -514,6 +597,17 @@ fn a_card_that_is_not_sent_says_why() {
         why.contains("your card wasn't sent: the channel is on hold"),
         "{why}"
     );
+
+    let hold = event(json!({ "op": "hold.set", "on": true }));
+    let seat = Seat::where_others_write(plain, 1, &[hold]);
+    seat.ok(&["card", "--note", "has a printer"]);
+    let why = seat.refused(&["memory", "release", "--append", "one"]);
+    assert!(why.contains("hold"), "{why}");
+    for asked in [&["card"][..], &["card", "--note", "has a printer"]] {
+        let card = seat.ok(asked);
+        assert!(card.starts_with("card unchanged: "), "{card}");
+    }
+    seat.refused(&["card", "--note", "has a lathe"]);
 }
 
 #[test]

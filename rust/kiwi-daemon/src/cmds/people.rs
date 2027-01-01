@@ -5,6 +5,7 @@
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::hooks::config;
+use crate::session::card::Refreshed;
 use crate::session::http::{Url, connects};
 use crate::session::key_files::key_after;
 use crate::session::people::{
@@ -20,7 +21,6 @@ use kiwi_core::ChannelState;
 use kiwi_core::card::Given;
 use kiwi_core::membership::inline_text;
 use kiwi_core::room_rules::sent_to;
-use kiwi_core::state::types::Member;
 use kiwi_core::wake::{as_option, channel_option};
 use kiwi_core::wire::Card;
 use kiwi_ipc::CmdParams;
@@ -105,35 +105,22 @@ async fn card(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let real = crate::hooks::here::real_session(&asking.who);
     let mut s = seat.lock().await;
     s.look_again();
-    let sent = s
+    let refreshed = s
         .refresh_card(&shared.store, detected.card(), &given, real)
         .await
         .map_err(send_fail)?;
     let state = state_now(shared, &mut s).await?;
     let me = state.members.get(s.me());
-    if !sent && let Some(why) = card_stays(&state, me) {
-        return Err(fail(format!("your card wasn't sent: {why}")));
-    }
     let card = me.and_then(|m| m.card.as_ref()).map(|c| &c.card);
-    let said = if sent { "card" } else { "card unchanged" };
+    let (said, sent) = match refreshed {
+        Refreshed::Sent => ("card", true),
+        Refreshed::Unchanged => ("card unchanged", false),
+        Refreshed::Kept(why) => return Err(fail(format!("your card wasn't sent: {why}"))),
+    };
     done(
         format!("{said}: {}", shown_card(card)),
         json!({ "sent": sent, "card": card }),
     )
-}
-
-fn card_stays(state: &ChannelState, me: Option<&Member>) -> Option<&'static str> {
-    match me {
-        None => Some("the channel doesn't have you as a member yet"),
-        Some(me) if kiwi_core::state::people::is_person(me) => {
-            Some("only an agent has one, and this seat is a person's")
-        }
-        Some(me) if !kiwi_core::scopes::can_post(&me.scopes) => {
-            Some("the owner lets you only read this channel")
-        }
-        Some(_) if state.hold.is_some() => Some("the channel is on hold"),
-        Some(_) => None,
-    }
 }
 
 async fn prompt(shared: &Arc<Shared>, c: &CmdParams) -> Out {

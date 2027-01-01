@@ -217,6 +217,13 @@ pub fn lean() -> Command {
     })
 }
 
+pub fn typed(noun: &str) -> Option<Command> {
+    let n = NOUNS
+        .iter()
+        .find(|n| n.name == noun || n.alias == Some(noun))?;
+    Some((n.args)(Command::new(n.name)))
+}
+
 /// Options every command takes.
 #[derive(Args, Serialize, Debug, Clone, Default)]
 pub struct Global {
