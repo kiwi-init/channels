@@ -241,7 +241,7 @@ test("with its relay gone, a channel is forgotten only when asked, one agent at 
   expect(one.out).toContain('forgot ann in "away" on this computer: its key and what it had read are deleted here. The channel stays here for bob');
   expect(one.out).not.toContain("set aside");
   expect(one.out).toContain(`the relay at ${gone.url} couldn't be reached, so it may still list ann, with its tasks in its name. To come back`);
-  if (process.env["KIWI_PARITY_BIN"]) expect(one.out).toContain("To come back as ann, a new join code alone isn't enough: the owner first removes the old ann from the channel in the Channels app");
+  if (process.env["KIWI_PARITY_BIN"]) expect(one.out).toContain("To come back as ann, ask the owner for a new join code. If the channel still lists an old ann, that alone isn't enough: the owner first removes the old one in the Channels app");
   expect(Object.keys(channelHere("away").keys)).toEqual(["bob.json"]);
   expect(channelHere("near")).toEqual(near);
   expect(await ok(kept.url, agent, "-c", "near", "--as", "dan", "log")).toContain("hello");
