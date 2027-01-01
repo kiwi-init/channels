@@ -74,4 +74,22 @@ mod tests {
         answers();
         assert!(kept(), "back in the channel");
     }
+
+    #[test]
+    fn an_answer_for_a_channel_that_is_not_listed_is_not_kept_although_a_key_is_there() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let keys = super::super::people::identity_dir(h, "ROOM");
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::write(keys.join("ash.json"), r#"{"name":"ash","pk":"ash-pk"}"#).unwrap();
+        for (channels, kept) in [
+            (json!({}), false),
+            (json!({ "main": { "roomId": "ROOM" } }), true),
+        ] {
+            let cfg = json!({ "channels": channels }).to_string();
+            std::fs::write(h.join("config.json"), cfg).unwrap();
+            set_in(h, "ROOM", "info", "1", &json!({}));
+            assert_eq!(dir(h, "ROOM").join("info.json").exists(), kept);
+        }
+    }
 }
