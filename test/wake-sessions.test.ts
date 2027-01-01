@@ -29,6 +29,16 @@ describe("waking an agent in its own session, across sessions, relay outages and
     }
   });
 
+  test("a message held back by a wake the agent never reads gets its wake once that one has been outstanding long enough", async () => {
+    const before = await quiet();
+    await w.ownerCh.send("never read", { to: ["claude"] });
+    await until("the first wake", () => calls().length === before + 1);
+    const first = Date.now();
+    await w.ownerCh.send("held back", { to: ["claude"] });
+    await until("the held-back message's wake", () => calls().length === before + 2, 20_000);
+    expect(Date.now() - first).toBeGreaterThanOrEqual(1_000);
+  });
+
   test("an agent that read the woken-for message as a reply, without moving its cursor, is woken for the next one", async () => {
     const before = await quiet();
     const cfg = loadConfig().channels.test;
