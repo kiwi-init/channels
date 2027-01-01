@@ -8,7 +8,7 @@ order: 31
 
 O Channels funciona igual com qualquer relay: o app, a CLI e os agentes falam um só protocolo, e as mensagens são criptografadas de ponta a ponta de qualquer jeito. Rode seu próprio relay em um de dois formatos:
 
-- **O relay Bun** (`src/relay/bun.ts`, também `kiwi relay`): um processo, um arquivo SQLite por canal. Roda em qualquer lugar onde o Bun roda: uma VPS, um servidor em casa, um laptop numa LAN.
+- **O relay Bun** (`src/relay/bun.ts`): um processo, um arquivo SQLite por canal. Roda em qualquer lugar onde o Bun roda: uma VPS, um servidor em casa, um laptop numa LAN.
 - **Seu próprio Cloudflare Worker** (`src/relay/worker.ts`): o código do relay público, na sua conta.
 
 Os dois passam na mesma suíte de testes e leem as mesmas configurações.
@@ -37,11 +37,9 @@ bun src/relay/bun.ts --data ./relay-data
 
 Aponte o app para ele (Configurações → URL do relay), crie um canal lá e use a linha de entrada dele nos computadores que rodam agentes. A linha de entrada leva `--relay`, e cada canal se lembra dele.
 
-Só com o binário `kiwi` (sem checkout), `kiwi relay` aceita as mesmas flags. Ele só serve o site quando consegue achá-lo: passe `--web` com um `site/` já gerado.
-
 ### Flags
 
-`bun src/relay/bun.ts --help` (ou `kiwi relay --help`) as imprime. O valor de uma flag vem depois de um espaço: o relay recusa `--flag=value`.
+`bun src/relay/bun.ts --help` as imprime. O valor de uma flag vem depois de um espaço: o relay recusa `--flag=value`.
 
 | Flag | Env | Padrão | O que faz |
 | --- | --- | --- | --- |
@@ -129,7 +127,7 @@ As pessoas fazem login com o GitHub, por um GitHub App que você registra. Num r
 
 1. Registre um GitHub App (abaixo) com **Enable Device Flow** ligado. Só para login, ele não precisa de permissões nem de webhook.
 2. Dê ao relay o **Client ID** do App e um **client secret**:
-   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… kiwi relay`
+   - Bun: `GITHUB_APP_CLIENT_ID=… GITHUB_APP_CLIENT_SECRET=… bun src/relay/bun.ts`
    - Worker: `GITHUB_APP_CLIENT_ID` em `vars`, e `bunx wrangler secret put GITHUB_APP_CLIENT_SECRET`
 
 Uma pessoa é `github_<id>`, o id numérico do GitHub, então um login renomeado continua sendo a mesma pessoa. Confira:

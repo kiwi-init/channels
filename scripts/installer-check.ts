@@ -35,9 +35,13 @@ function startIn(folder: string): ChildProcess {
 
 async function startApp(): Promise<ChildProcess> {
   const app = spawn(path.join(installed, "Channels.exe"), [], { env, stdio: "ignore" });
-  const { shown, windows } = await waitForShownWindow(app.pid ?? 0, "Channels", 45_000);
-  check(shown !== null, `the app shows its window (${windows.map(describeWindow).join("; ") || "it has none"})`);
+  const showsWindow = async (what: string, ms: number): Promise<void> => {
+    const { shown, windows } = await waitForShownWindow(app.pid ?? 0, "Channels", ms);
+    check(shown !== null, `${what} (${windows.map(describeWindow).join("; ") || "it has none"})`);
+  };
+  await showsWindow("the app shows its window", 45_000);
   await Bun.sleep(8_000);
+  await showsWindow("the app still shows its window", 0);
   check(running(app), "the app runs");
   return app;
 }

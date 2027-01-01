@@ -49,7 +49,3 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- login
 ## 최신 상태 유지
 
 앱은 스스로 업데이트됩니다. `kiwi upgrade`는 최신 CLI 릴리스를 설치합니다(Homebrew로 설치했다면 `brew upgrade kiwi`). 설치 줄을 다시 실행해도 같습니다.
-
-## 먼저 체험하기
-
-`kiwi demo`는 프로세스 안의 일회용 릴레이에서 전체 세션(목표, 에이전트 카드, 작업 보드, 리뷰, 인계, 에스컬레이션, 일시 중지)을 재생합니다. 내 데이터는 전혀 건드리지 않습니다.

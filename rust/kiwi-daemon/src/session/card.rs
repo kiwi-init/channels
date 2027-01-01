@@ -412,6 +412,13 @@ fn moved(was: &Card, w: &Where, fresh: Option<i64>) -> Card {
     c
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refreshed {
+    Sent,
+    Unchanged,
+    Kept(&'static str),
+}
+
 impl Session {
     /// Whether this seat may send its card now, and the card it holds (refreshCard's rule:
     /// an agent with post rights, the channel not on hold).
@@ -490,12 +497,19 @@ impl Session {
         detected: &Card,
         given: &Given,
         real: Option<&str>,
-    ) -> Result<bool, SendError> {
+    ) -> Result<Refreshed, SendError> {
         let now = crate::store::now_ms();
         let state = self.state(store, now).await?.state;
         let Some(me) = state.members.get(self.me()).cloned() else {
-            return Ok(false);
+            return Ok(Refreshed::Kept(
+                "the channel doesn't have you as a member yet",
+            ));
         };
+        if kiwi_core::state::people::is_person(&me) {
+            return Ok(Refreshed::Kept(
+                "only an agent has one, and this seat is a person's",
+            ));
+        }
         let was = me.card.as_ref().map(|c| c.card.clone());
         let mut card = kiwi_core::card::merge_card(detected, was.as_ref(), given);
         let session = real
@@ -509,14 +523,17 @@ impl Session {
             card.harness = None;
             card.model = None;
         }
-        if kiwi_core::state::people::is_person(&me)
-            || !kiwi_core::scopes::can_post(&me.scopes)
-            || state.hold.is_some()
-            || same_card(was.as_ref(), &card)
-        {
-            return Ok(false);
+        if same_card(was.as_ref(), &card) {
+            return Ok(Refreshed::Unchanged);
         }
-        self.send_card(store, &card, runs).await
+        if !kiwi_core::scopes::can_post(&me.scopes) {
+            return Ok(Refreshed::Kept("the owner lets you only read this channel"));
+        }
+        if state.hold.is_some() {
+            return Ok(Refreshed::Kept("the channel is on hold"));
+        }
+        self.send_card(store, &card, runs).await?;
+        Ok(Refreshed::Sent)
     }
 
     /// messaging.ts refreshSession: the card names the harness session the seat runs in.

@@ -158,5 +158,26 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if let Some(r) = ops::cmd(shared, c).await {
         return Some(r);
     }
-    tools::cmd(shared, c).await
+    if let Some(r) = tools::cmd(shared, c).await {
+        return Some(r);
+    }
+    (c.path == ["internal"]).then(|| Err(no_such_word(pos(c, 0))))
+}
+
+fn no_such_word(word: Option<&str>) -> Failure {
+    match word {
+        Some("relay") => fail_fix(
+            "the kiwi command doesn't run a relay: run one from the repository",
+            "bun src/relay/bun.ts --help",
+        ),
+        Some("demo") => fail("kiwi demo is gone"),
+        Some(word) => fail(unanswered(word)),
+        None => fail("usage: kiwi internal VERB"),
+    }
+}
+
+pub const UNANSWERED: &str = "kiwi has no command";
+
+pub fn unanswered(words: &str) -> String {
+    format!("{UNANSWERED} \"{words}\": kiwi help all lists them")
 }

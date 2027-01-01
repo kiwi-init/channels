@@ -5,9 +5,12 @@
 //!
 //! Here: `up [--dry-run] [--json] [--since 7d] [--only C[/H]]...`, `up --reports IDS --json`,
 //! `up --set-launcher 'COMMAND' --seat H`, `up --redeem TICKET`. `up --seat H` runs a
-//! foreground harness with the person's terminal, so it runs in the CLI, not here.
+//! foreground harness with the person's terminal, so the CLI runs it in its own process
+//! (`seat::run`) and asks the daemon only whether the agent is still a member.
 
 pub mod host;
+mod pane;
+pub mod seat;
 
 use super::{Out, arg, fail, pos};
 use crate::Shared;
@@ -142,7 +145,7 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let bind_ms = seconds(c, "bind-timeout", BIND_MS)?;
     let answer_ms = seconds(c, "answer-wait", ANSWER_MS)?;
-    if given(c, "seat").is_some() {
+    if let Some(handle) = given(c, "seat") {
         if flag(c, "dry-run") {
             return Err(fail(format!(
                 "--dry-run plans every seat; drop --seat. {USAGE}"
@@ -153,11 +156,30 @@ async fn up(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 "--only picks among every seat; drop --seat. {USAGE}"
             )));
         }
+        if flag(c, MEMBER) {
+            return member(shared, channel_of(c).as_deref().unwrap_or(""), handle).await;
+        }
         return Err(fail(
-            "up --seat runs its seat in your terminal: run it with the channels command, not through the daemon",
+            "up --seat starts an agent in your terminal, and this kiwi command is too old for that: update it",
         ));
     }
     every_seat(shared, c, bind_ms, answer_ms).await
+}
+
+pub const MEMBER: &str = "member";
+
+async fn member(shared: &Arc<Shared>, alias: &str, handle: &str) -> Out {
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    let mut readers = seat::readers(&cfg, alias);
+    readers.sort_by_key(|h| h != handle);
+    let roll = read_members(shared, alias, &readers).await;
+    let (is, why) = match membership_in(alias, Some(&roll), handle) {
+        Membership::Member { .. } => ("member", None),
+        Membership::Left => ("left", None),
+        Membership::Closed => ("closed", None),
+        Membership::Unverified(why) => ("unverified", Some(why)),
+    };
+    reply(String::new(), json!({ "is": is, "why": why }), 0)
 }
 
 fn channel_of(c: &CmdParams) -> Option<String> {
@@ -265,6 +287,10 @@ pub fn new_ticket(home: &Path, token: &str) -> String {
     let ticket = hex(16);
     let _ = crate::paths::write_private(&ticket_path(home, &ticket), token.as_bytes());
     ticket
+}
+
+fn drop_ticket(home: &Path, ticket: &str) {
+    let _ = std::fs::remove_file(ticket_path(home, ticket));
 }
 
 /// `redeemTicket`: the token behind a ticket, once, within two minutes.
@@ -383,18 +409,44 @@ fn for_each_seat_mut(
 
 /// `reserveSeat`: hold a seat for the loop `up` is about to start, unless it runs already.
 pub fn reserve_seat(home: &Path, alias: &str, as_: &str, token: &str) -> Reservation {
+    hold_seat(home, (alias, as_), token, &|_, _| false).0
+}
+
+type Placed = Vec<(String, Record)>;
+
+fn hold_seat(
+    home: &Path,
+    (alias, as_): (&str, &str),
+    token: &str,
+    has_answered: &dyn Fn(&str, &Value) -> bool,
+) -> (Reservation, Placed) {
     use crate::hooks::procs::{Procs, System};
     let key = crate::hooks::seats::key_of(token);
     let pid = std::process::id();
     let Some(started) = System.start(pid) else {
-        return Reservation::Unknown("kiwi up couldn't read its own process's start time, so no later run could tell whether it still runs".into());
+        return (Reservation::Unknown("kiwi up couldn't read its own process's start time, so no later run could tell whether it still runs".into()), vec![]);
     };
     let now = now_ms();
-    config::update(home, |cfg| {
-        let prior = records_of(cfg, alias, as_);
+    let mut seats: Placed = Vec::new();
+    let held = config::update(home, |cfg| {
+        seats = seats_of(cfg, alias, as_);
+        let prior: Vec<&Record> = seats.iter().map(|(_, b)| b).collect();
         if prior.is_empty() {
             return Reservation::NoSeat;
         }
+        if prior.iter().any(|r| another_up_has(r)) {
+            return Reservation::Starting;
+        }
+        let killed = |r: &Record| before_a_killed_start(r, has_answered).is_some();
+        if prior.iter().any(|r| killed(r)) {
+            for_each_seat_mut(cfg, alias, as_, |b| {
+                if let Some(before) = before_a_killed_start(b, has_answered) {
+                    *b = before;
+                }
+            });
+            seats = seats_of(cfg, alias, as_);
+        }
+        let prior: Vec<&Record> = seats.iter().map(|(_, b)| b).collect();
         let held = prior.iter().find_map(|r| r.get("hold").and_then(Value::as_object).filter(|h| !host::holder_gone(h)));
         if let Some(h) = held {
             return if truthy(h, "holder") { Reservation::Starting } else { Reservation::Unknown(kiwi_core::up::plan::OLDER_LOOP.into()) };
@@ -409,18 +461,253 @@ pub fn reserve_seat(home: &Path, alias: &str, as_: &str, token: &str) -> Reserva
         let hold = json!({ "key": key, "at": now, "holder": { "pid": pid, "started": started }, "up": true });
         for_each_seat_mut(cfg, alias, as_, |b| {
             let holds = kiwi_core::up::n(b, "holds").unwrap_or(0) + 1;
+            b.remove(UP_BY);
             b.insert("hold".into(), hold.clone());
             b.insert("holds".into(), json!(holds));
         });
         Reservation::Held
     })
-    .unwrap_or_else(Reservation::Unknown)
+    .unwrap_or_else(Reservation::Unknown);
+    (held, seats)
 }
 
-/// `abandonReserved`: drop this run's reservation, if it still holds the seat.
+pub(crate) const UP_BY: &str = "upBy";
+
+fn another_up_has(b: &Record) -> bool {
+    let up = b.get(UP_BY).and_then(Value::as_object);
+    up.is_some_and(|up| !host::holder_gone(up))
+}
+
+fn seats_of(cfg: &Map<String, Value>, alias: &str, as_: &str) -> Placed {
+    placed(cfg)
+        .into_iter()
+        .filter(|(_, b)| s(b, "alias") == Some(alias) && s(b, "as") == Some(as_))
+        .collect()
+}
+
+fn before_a_killed_start(
+    b: &Record,
+    has_answered: &dyn Fn(&str, &Value) -> bool,
+) -> Option<Record> {
+    let up = b.get(UP_BY).and_then(Value::as_object)?;
+    let still_its = s(up, "key").is_some()
+        && s(up, "key") == s(b, "upKey")
+        && up.get("bound") == Some(&json!([b.get("pid"), b.get("started")]));
+    let read_to = up.get("readTo").unwrap_or(&Value::Null);
+    let answered = s(b, "session").is_some_and(|id| has_answered(id, read_to));
+    if !still_its || may_still_run(b) || answered {
+        return None;
+    }
+    let mut before = up.get("before")?.as_object()?.clone();
+    before.extend(b.get("holds").map(|n| ("holds".to_string(), n.clone())));
+    Some(before)
+}
+
+fn forget_up(b: &mut Record, key: &str) {
+    let ours = b.get(UP_BY).and_then(|up| up.get("key"));
+    if ours.and_then(Value::as_str) == Some(key) {
+        b.remove(UP_BY);
+    }
+}
+
+const HELD_BY_A_SESSION: &[&str] = &[
+    UP_BY,
+    "hold",
+    "session",
+    "pid",
+    "harnessSession",
+    "mcode",
+    "loop",
+    "started",
+    "upKey",
+];
+
+fn bind_reserved(
+    home: &Path,
+    (alias, as_): (&str, &str),
+    (token, read_to): (&str, &Value),
+    to: Value,
+) -> bool {
+    use crate::hooks::procs::{Procs, System};
+    let key = crate::hooks::seats::key_of(token);
+    let pid = to.get("pid").and_then(Value::as_u64);
+    let started = pid
+        .and_then(|p| u32::try_from(p).ok())
+        .and_then(|p| System.start(p));
+    let now = now_ms();
+    config::update(home, |cfg| {
+        let mut bound = false;
+        for_each_seat_mut(cfg, alias, as_, |b| {
+            let hold = b.get("hold").and_then(Value::as_object);
+            let Some(hold) = hold.filter(|h| s(h, "key") == Some(key.as_str())) else {
+                return;
+            };
+            let holder = hold.get("holder").cloned();
+            let mut before = b.clone();
+            before.remove("hold");
+            let bound_to = json!([pid, started]);
+            let up = json!({ "key": key, "holder": holder, "before": before, "readTo": read_to, "bound": bound_to });
+            b.retain(|k, _| !HELD_BY_A_SESSION.contains(&k.as_str()));
+            b.extend(to.as_object().cloned().unwrap_or_default());
+            b.extend(started.iter().map(|at| ("started".into(), json!(at))));
+            b.insert("upKey".into(), json!(key));
+            b.insert(UP_BY.into(), up);
+            b.insert("at".into(), json!(now));
+            b.insert("seen".into(), json!(now));
+            bound = true;
+        });
+        bound
+    })
+    .unwrap_or(false)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Settled {
+    Back,
+    Gone,
+    Unsure,
+    Taken,
+    Left,
+}
+
+fn settle_reserved(
+    home: &Path,
+    (alias, as_): (&str, &str),
+    token: &str,
+    (pid, session): (u32, &str),
+    life: &mut dyn FnMut() -> host::Life,
+) -> Result<Settled, String> {
+    let key = crate::hooks::seats::key_of(token);
+    config::update(home, |cfg| {
+        let seats = records_of(cfg, alias, as_);
+        let has = seats.iter().any(|b| {
+            s(b, "session") == Some(session)
+                && b.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
+        });
+        match life() {
+            host::Life::Gone => Settled::Gone,
+            host::Life::Unknown => Settled::Unsure,
+            host::Life::Runs if seats.is_empty() => Settled::Left,
+            host::Life::Runs if !has => Settled::Taken,
+            host::Life::Runs => {
+                for_each_seat_mut(cfg, alias, as_, |b| forget_up(b, &key));
+                Settled::Back
+            }
+        }
+    })
+}
+
+fn may_still_run(b: &Record) -> bool {
+    let pid = b.get("pid").and_then(Value::as_u64);
+    let Some(pid) = pid.and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 0) else {
+        return false;
+    };
+    let life = match s(b, "started").filter(|at| !at.is_empty()) {
+        Some(at) => host::Process {
+            pid,
+            started: at.into(),
+        }
+        .life(),
+        None => host::life_of(pid),
+    };
+    life != host::Life::Gone
+}
+
+fn unbind_reserved(home: &Path, alias: &str, as_: &str, token: &str, prior: &Placed) {
+    let key = crate::hooks::seats::key_of(token);
+    let _ = config::update(home, |cfg| {
+        let Some(bindings) = cfg.get_mut("bindings").and_then(Value::as_object_mut) else {
+            return;
+        };
+        for (dir, record) in prior {
+            let seats: Vec<&mut Value> = match bindings.get_mut(dir) {
+                Some(Value::Array(a)) => a.iter_mut().collect(),
+                Some(one) => vec![one],
+                None => vec![],
+            };
+            let ours = seats.into_iter().find(|b| {
+                b.as_object().is_some_and(|o| {
+                    s(o, "alias") == Some(alias)
+                        && s(o, "as") == Some(as_)
+                        && s(o, "upKey") == Some(key.as_str())
+                        && !may_still_run(o)
+                })
+            });
+            if let Some(b) = ours {
+                let mut record = record.clone();
+                record.remove("hold");
+                record.remove(UP_BY);
+                *b = Value::Object(record);
+            }
+        }
+    });
+}
+
+fn hand_over(
+    home: &Path,
+    (alias, as_): (&str, &str),
+    token: &str,
+    prior: &Placed,
+    (process, session): (&host::Process, &str),
+) -> bool {
+    let key = crate::hooks::seats::key_of(token);
+    let (pid, started) = (process.pid, &process.started);
+    let now = now_ms();
+    config::update(home, |cfg| {
+        if process.life() != host::Life::Runs {
+            return false;
+        }
+        let Some(bindings) = cfg.get_mut("bindings").and_then(Value::as_object_mut) else {
+            return false;
+        };
+        let mut given = false;
+        for (dir, record) in prior {
+            let seats: Vec<&mut Value> = match bindings.get_mut(dir) {
+                Some(Value::Array(a)) => a.iter_mut().collect(),
+                Some(one) => vec![one],
+                None => vec![],
+            };
+            for b in seats.into_iter().filter_map(Value::as_object_mut) {
+                if s(b, "alias") != Some(alias) || s(b, "as") != Some(as_) {
+                    continue;
+                }
+                let theirs = b.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
+                    && s(b, "session") == Some(session);
+                let held = b.get("hold").and_then(Value::as_object);
+                let ours = s(b, "upKey") == Some(key.as_str())
+                    || held.is_some_and(|h| s(h, "key") == Some(key.as_str()));
+                if !theirs && (!ours || may_still_run(b)) {
+                    continue;
+                }
+                let holds = b.get("holds").cloned();
+                let mut next = record.clone();
+                next.retain(|k, _| {
+                    !HELD_BY_A_SESSION.contains(&k.as_str())
+                        && !["model", "tmux"].contains(&k.as_str())
+                });
+                next.extend(holds.map(|n| ("holds".to_string(), n)));
+                next.extend([
+                    ("harness".to_string(), json!("claude")),
+                    ("session".to_string(), json!(session)),
+                    ("pid".to_string(), json!(pid)),
+                    ("started".to_string(), json!(started)),
+                    ("at".to_string(), json!(now)),
+                    ("seen".to_string(), json!(now)),
+                ]);
+                *b = next;
+                given = true;
+            }
+        }
+        given
+    })
+    .unwrap_or(false)
+}
+
+/// `abandonReserved`: drop this run's reservation and its mark on the seat.
 pub fn abandon_reserved(home: &Path, alias: &str, as_: &str, token: &str) {
     let key = crate::hooks::seats::key_of(token);
     let _ = config::update(home, |cfg| {
+        for_each_seat_mut(cfg, alias, as_, |b| forget_up(b, &key));
         let seats = records_of(cfg, alias, as_);
         let other = seats.iter().any(|b| {
             b.get("hold")
@@ -445,6 +732,7 @@ pub fn abandon_reserved(home: &Path, alias: &str, as_: &str, token: &str) {
 struct Deps {
     home: PathBuf,
     tmux: Option<String>,
+    carried: Vec<(String, String)>,
 }
 
 impl UpDeps for Deps {
@@ -482,15 +770,16 @@ impl UpDeps for Deps {
         let cfg = self.load();
         let at = host::seat_pane(&cfg, &p.at.alias, &p.at.as_);
         let dir = at.as_ref().map_or(p.at.dir.as_str(), |(_, d)| d.as_str());
-        host::pane_for(
+        host::pane_spot(
             at.as_ref().map(|(t, _)| t),
             dir,
             self.tmux.as_deref().unwrap_or("tmux"),
         )
         .ok()
+        .map(|spot| spot.place)
     }
     fn detach(&self, argv: &[String]) -> Option<String> {
-        host::detach(argv)
+        host::detach(argv, &self.carried)
     }
 }
 
@@ -573,10 +862,15 @@ fn local_clock(at: i64) -> String {
 }
 
 /// The login shell's variables in each folder a recorded Claude launch ran in (`baselinesFor`).
-fn baselines(cfg: &Map<String, Value>, env: &Env) -> HashMap<String, Option<HashSet<String>>> {
+fn baselines(
+    cfg: &Map<String, Value>,
+    env: &Env,
+    wanted: &dyn Fn(&Record) -> bool,
+) -> HashMap<String, Option<HashSet<String>>> {
     let mut dirs: Vec<String> = Vec::new();
     for (dir, b) in placed(cfg) {
-        if s(&b, "harness") == Some("claude") && b.contains_key("launch") && !dirs.contains(&dir) {
+        let recorded = s(&b, "harness") == Some("claude") && b.contains_key("launch");
+        if recorded && wanted(&b) && !dirs.contains(&dir) {
             dirs.push(dir);
         }
     }
@@ -639,7 +933,7 @@ async fn every_seat(shared: &Arc<Shared>, c: &CmdParams, bind_ms: u64, answer_ms
         tokio::task::spawn_blocking(
             move || -> Result<(Vec<SeatPlan>, Vec<SeatPlan>), crate::Failure> {
                 let cfg = config::load(&home).map_err(fail)?;
-                let base = baselines(&cfg, &env);
+                let base = baselines(&cfg, &env, &|_| true);
                 let view =
                     |b: &Record, dir: &str| launch_view(b, base.get(dir).and_then(Option::as_ref));
                 let io = plain_io(&view);
@@ -709,13 +1003,18 @@ async fn every_seat(shared: &Arc<Shared>, c: &CmdParams, bind_ms: u64, answer_ms
     }
     let json_out = c.json;
     let inside = var(&env, "TMUX").is_some();
+    let carried = host::carried(&env);
     let prog = vec![
         std::env::current_exe()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "channels".into()),
     ];
     tokio::task::spawn_blocking(move || {
-        let launcher = tmux.clone().map(|bin| host::TmuxLauncher { bin, inside });
+        let launcher = tmux.clone().map(|bin| host::TmuxLauncher {
+            bin,
+            inside,
+            carried: carried.clone(),
+        });
         let mut lines: Vec<String> = Vec::new();
         if launcher.is_none()
             && !json_out
@@ -726,6 +1025,7 @@ async fn every_seat(shared: &Arc<Shared>, c: &CmdParams, bind_ms: u64, answer_ms
         let deps = Deps {
             home: home.clone(),
             tmux,
+            carried,
         };
         let wait = (bind_ms + READY_MS + answer_ms + SETTLE_MS) as i64;
         let outcomes = up_all(
@@ -865,6 +1165,214 @@ fn set_launcher(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) const GONE: u32 = 9_999_999;
+
+    pub(super) fn a_seat_that_is_free() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let seat = json!({ "alias": "main", "as": "wren", "harness": "claude", "session": "s1", "pid": GONE, "started": "x", "at": 1 });
+        let cfg = json!({ "bindings": { "/w": [seat] } });
+        std::fs::write(home.path().join("config.json"), cfg.to_string()).unwrap();
+        home
+    }
+
+    pub(super) fn hold(home: &Path, token: &str) -> (Reservation, Placed) {
+        hold_seat(home, ("main", "wren"), token, &|_, _| false)
+    }
+
+    pub(super) fn forget_the_seat(home: &Path) {
+        let _ = config::update(home, |cfg| cfg.insert("bindings".into(), json!({})));
+    }
+
+    pub(super) fn seat_in(home: &Path) -> Value {
+        Value::Object(config::load(home).unwrap())["bindings"]["/w"][0].clone()
+    }
+
+    #[test]
+    fn two_starts_that_fail_one_in_the_other_lose_no_session() {
+        let home = a_seat_that_is_free();
+        let home = home.path();
+        let before = seat_in(home);
+        let bind = |token: &str, session: &str| {
+            let to = json!({ "harness": "claude", "session": session, "pid": GONE });
+            assert!(bind_reserved(
+                home,
+                ("main", "wren"),
+                (token, &json!(7)),
+                to
+            ));
+        };
+        let is_back = || {
+            let mut seat = seat_in(home);
+            seat.as_object_mut().unwrap().remove("holds");
+            assert_eq!(seat, before);
+        };
+        let (held, first) = hold(home, "first");
+        assert!(matches!(held, Reservation::Held));
+        bind("first", "s2");
+        let bound = seat_in(home);
+        let (held, _) = hold(home, "next");
+        assert!(matches!(held, Reservation::Starting));
+        abandon_reserved(home, "main", "wren", "next");
+        assert_eq!(seat_in(home), bound);
+        unbind_reserved(home, "main", "wren", "first", &first);
+        is_back();
+
+        let (held, next) = hold(home, "next");
+        assert!(matches!(held, Reservation::Held));
+        bind("next", "s3");
+        unbind_reserved(home, "main", "wren", "next", &next);
+        is_back();
+    }
+
+    fn kill_the_owner(home: &Path) {
+        let _ = config::update(home, |cfg| {
+            for_each_seat_mut(cfg, "main", "wren", |b| {
+                b[UP_BY]["holder"]["pid"] = json!(GONE);
+            });
+        });
+    }
+
+    #[test]
+    fn a_start_that_was_killed_gives_the_earlier_session_back() {
+        for (answers, taken, back) in [
+            (false, None, "s1"),
+            (true, None, "s2"),
+            (false, Some(("upKey", Value::Null)), "s2"),
+            (false, Some(("pid", json!(GONE - 1))), "s2"),
+            (false, Some(("started", json!("later"))), "s2"),
+        ] {
+            let home = a_seat_that_is_free();
+            let home = home.path();
+            hold(home, "first");
+            let to = json!({ "harness": "claude", "session": "s2", "pid": GONE });
+            assert!(bind_reserved(
+                home,
+                ("main", "wren"),
+                ("first", &json!(7)),
+                to
+            ));
+            kill_the_owner(home);
+            if let Some((field, now)) = taken {
+                let _ = config::update(home, |cfg| {
+                    for_each_seat_mut(cfg, "main", "wren", |b| {
+                        b.insert(field.into(), now.clone());
+                    });
+                });
+            }
+            let has_answered =
+                |id: &str, read_to: &Value| answers && id == "s2" && *read_to == json!(7);
+            let (held, prior) = hold_seat(home, ("main", "wren"), "next", &has_answered);
+            assert!(matches!(held, Reservation::Held));
+            assert_eq!(s(&prior[0].1, "session"), Some(back));
+            unbind_reserved(home, "main", "wren", "next", &prior);
+            abandon_reserved(home, "main", "wren", "next");
+            let seat = seat_in(home);
+            assert_eq!(seat["session"], back, "{seat}");
+            assert!(seat.get(UP_BY).is_none() && seat.get("hold").is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_that_ended_a_moment_ago_does_not_keep_the_seat() {
+        let home = a_seat_that_is_free();
+        let home = home.path();
+        let (_, prior) = hold(home, "first");
+        let mut agent = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let to = json!({ "harness": "claude", "session": "s2", "pid": agent.id() });
+        assert!(bind_reserved(
+            home,
+            ("main", "wren"),
+            ("first", &json!(7)),
+            to
+        ));
+        assert!(may_still_run(seat_in(home).as_object().unwrap()));
+        agent.kill().unwrap();
+        while host::life_of(agent.id()) != host::Life::Gone {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        unbind_reserved(home, "main", "wren", "first", &prior);
+        assert_eq!(seat_in(home)["session"], "s1", "{}", seat_in(home));
+        agent.wait().unwrap();
+    }
+
+    #[test]
+    fn a_start_that_is_settled_or_was_killed_holds_nobody_back() {
+        for killed in [false, true] {
+            let home = a_seat_that_is_free();
+            let home = home.path();
+            hold(home, "first");
+            let to = json!({ "harness": "claude", "session": "s2", "pid": GONE });
+            assert!(bind_reserved(
+                home,
+                ("main", "wren"),
+                ("first", &json!(7)),
+                to
+            ));
+            let settle = |session, life| {
+                let seat = ("main", "wren");
+                settle_reserved(home, seat, "first", (GONE, session), &mut || life)
+            };
+            match killed {
+                true => kill_the_owner(home),
+                false => {
+                    use host::Life::{Gone, Runs, Unknown};
+                    assert_eq!(settle("another", Runs), Ok(Settled::Taken));
+                    assert_eq!(settle("s2", Gone), Ok(Settled::Gone));
+                    assert_eq!(settle("s2", Unknown), Ok(Settled::Unsure));
+                    assert!(another_up_has(seat_in(home).as_object().unwrap()));
+                    assert_eq!(settle("s2", Runs), Ok(Settled::Back));
+                    assert!(seat_in(home).get(UP_BY).is_none());
+                    let kept = config::load(home).unwrap();
+                    forget_the_seat(home);
+                    assert_eq!(settle("s2", Runs), Ok(Settled::Left));
+                    assert_eq!(settle("s2", Gone), Ok(Settled::Gone));
+                    let _ = config::update(home, |cfg| *cfg = kept);
+                }
+            }
+            let (held, _) = hold(home, "next");
+            assert!(matches!(held, Reservation::Held));
+        }
+    }
+
+    #[test]
+    fn a_start_that_failed_leaves_the_seat_to_who_took_it() {
+        let home = a_seat_that_is_free();
+        let home = home.path();
+        let (_, prior) = hold(home, "first");
+        let me = std::process::id();
+        let to = json!({ "harness": "claude", "session": "s1", "pid": me });
+        assert!(bind_reserved(
+            home,
+            ("main", "wren"),
+            ("first", &json!(7)),
+            to
+        ));
+        let before = seat_in(home);
+        unbind_reserved(home, "main", "wren", "first", &prior);
+        assert_eq!(seat_in(home), before);
+        let hand = host::Process::of(me).unwrap();
+        let earlier = host::Process {
+            started: "another start".into(),
+            ..hand.clone()
+        };
+        #[cfg(unix)]
+        let third = host::Process::of(std::os::unix::process::parent_id()).unwrap();
+        let give = |to| hand_over(home, ("main", "wren"), "first", &prior, (to, "s1"));
+        assert!(!give(&earlier));
+        assert_eq!(seat_in(home), before);
+        #[cfg(unix)]
+        assert!(!give(&third));
+        assert_eq!(seat_in(home), before);
+        assert!(give(&hand));
+        assert_eq!(seat_in(home)["pid"], me);
+        assert!(seat_in(home).get("upKey").is_none());
+        assert!(seat_in(home).get(UP_BY).is_none());
+    }
 
     #[test]
     fn tickets_work_once() {

@@ -110,12 +110,16 @@ impl Refusal {
         }
     }
 
-    pub(super) fn stops_everybody(&self) -> bool {
+    pub(crate) fn stops_everybody(&self) -> bool {
         match self {
             Refusal::Unreachable(_) => true,
             Refusal::Relay(e) => e.status >= 500,
             Refusal::Gone(_) => false,
         }
+    }
+
+    pub(super) fn passes(&self) -> bool {
+        self.stops_everybody() || self.expired() || matches!(self.status(), Some(408 | 429))
     }
 
     pub(super) fn only_mine(&self) -> bool {
@@ -455,6 +459,33 @@ mod tests {
             }
         });
         (at, seen)
+    }
+
+    #[test]
+    fn only_a_busy_or_absent_channel_passes() {
+        let says = |status, message: &str| {
+            gone(Refusal::Relay(RelayError {
+                status,
+                message: message.into(),
+                tag: tag_for_status(status).into(),
+                tagged: false,
+                retry_after: None,
+            }))
+        };
+        let away = Refusal::Unreachable(Unreachable {
+            origin: "http://x".into(),
+            why: "refused".into(),
+            broken: false,
+        });
+        assert!(away.passes() && says(401, EXPIRED_SIGNATURE).passes());
+        assert!([408, 429, 500, 503].iter().all(|n| says(*n, "x").passes()));
+        assert!(
+            ![400, 401, 403, 404, 426]
+                .iter()
+                .any(|n| says(*n, "x").passes())
+        );
+        assert!(!says(403, "not a member").passes());
+        assert!(!says(404, "no such channel").passes());
     }
 
     #[tokio::test]

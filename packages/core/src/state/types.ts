@@ -238,8 +238,9 @@ export interface AskHead {
   id: number;
   by: string;
   pk?: string;
-  words: string;
-  at: number;
+  onIssue?: true;
+  words?: string;
+  at?: number;
   room?: string;
   goal?: string;
   goalBy?: string;
@@ -268,6 +269,7 @@ export interface Spec {
   changes?: number[];
   wordsAt?: number;
   room?: string;
+  titleOnly?: true;
 }
 
 export interface Edit {
@@ -564,6 +566,8 @@ export interface FoldBase {
   powers?: [string, Partial<Record<Power, boolean>>][];
   asks: Message[];
   askHeads?: AskHead[];
+  olderAsks?: Authors;
+  askedBy?: Authors;
   specs?: Spec[];
   specsOnly?: number | null;
   duty?: Duty | null;

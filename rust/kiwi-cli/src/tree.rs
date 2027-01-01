@@ -41,7 +41,7 @@ pub struct Dash {
     pub watch: bool,
 
     /// What changed since then: 24h, 30m or #N
-    #[arg(long, value_name = "WHEN")]
+    #[arg(long, value_name = "WHEN", num_args = 0..=1, default_missing_value = "24h")]
     pub since: Option<String>,
 
     /// Add each member's key and machine
@@ -215,6 +215,13 @@ pub fn lean() -> Command {
         }
         top.subcommand(c)
     })
+}
+
+pub fn typed(noun: &str) -> Option<Command> {
+    let n = NOUNS
+        .iter()
+        .find(|n| n.name == noun || n.alias == Some(noun))?;
+    Some((n.args)(Command::new(n.name)))
 }
 
 /// Options every command takes.
@@ -878,6 +885,18 @@ pub enum SpecCmd {
 pub struct Memory {
     /// One note by its key (leave out for all of them)
     pub key: Option<String>,
+    /// The note's text from a file
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+    /// Add this to the note
+    #[arg(long, value_name = "TEXT")]
+    pub append: Option<String>,
+    /// Keep it this long (30m, 7d)
+    #[arg(long, value_name = "DURATION")]
+    pub ttl: Option<String>,
+    /// Forget the note
+    #[arg(long)]
+    pub clear: bool,
     #[command(subcommand)]
     #[serde(flatten)]
     pub cmd: Option<MemoryCmd>,
@@ -893,13 +912,18 @@ pub enum MemoryCmd {
         value: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
+        /// Add this to the note
+        #[arg(long, value_name = "TEXT")]
+        append: Option<String>,
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
     },
     /// Remove a note
     Clear { key: Option<String> },
-    /// The compacted history; with --file, propose folding history behind it
+    /// The compacted history; with a summary, propose folding history behind it
     Compact {
+        /// The summary, as several words if need be (joined with spaces)
+        words: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
     },
@@ -1315,19 +1339,25 @@ pub struct Me {
 #[serde(tag = "sub", rename_all = "kebab-case")]
 pub enum MeCmd {
     /// Your colour
-    Color { color: String },
-    /// Your card
+    Color {
+        color: Option<String>,
+        /// The colour, after your own name
+        pick: Option<String>,
+    },
+    /// Send your card again, with what you add
     Card {
-        #[arg(long, value_name = "PATH")]
-        file: Option<String>,
+        #[arg(long, value_name = "ID")]
+        model: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+        /// What this computer has that kiwi can't see: a,b
+        #[arg(long, value_name = "LIST")]
+        tools: Option<String>,
     },
     /// Say hello to the channel
     Hello,
     /// Your prompt
-    Prompt {
-        #[arg(long, value_name = "PATH")]
-        file: Option<String>,
-    },
+    Prompt,
     /// Add this computer to your devices
     Login {
         #[arg(long)]
@@ -1433,7 +1463,6 @@ pub struct HookArgs {
 pub struct Internal {
     /// context-line, aborted, answering, waiting, wake, now, try, demo, relay, tui, web…
     pub verb: String,
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub rest: Vec<String>,
 }
 

@@ -17,12 +17,13 @@ use crate::js;
 use crate::membership::{inline_text, inline_value};
 use crate::permission::permission_answer_in;
 use crate::personality::carried_persona;
-use crate::prs::{pr_links, task_of_pr};
+use crate::prs::{pr_links, tasks_named_by};
 use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
-    AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over, with_room,
+    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, gone_heads, mark_issues,
+    pack_asks, read_handed_over, unpack_asks, with_room,
 };
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -57,6 +58,7 @@ use crate::state::repos::repos_of;
 use crate::state::rooms::{named_by_number, room_name, spec_room, spec_room_id};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
+    with_title_only,
 };
 use crate::state::tasks::{
     FromWho, ReviewMark, back_to_review, check_change_refusal, close_cancelled,
@@ -103,6 +105,7 @@ const KEEP_SEQS: i64 = 5_000;
 const SENT_CAP: usize = 3_000;
 const RUN_RULES: i64 = 25;
 const STEP_RULES: i64 = 27;
+const ISSUE_MARK_RULES: i64 = 40;
 const PASSED_ASKS_KEPT: usize = 500;
 
 /// The tasks a step mark closed, kept for `closedNote` in order.
@@ -1235,6 +1238,12 @@ impl Cursor {
                 })
                 .collect();
         }
+        let asked_by = from.as_ref().and_then(|f| f.asked_by.as_ref());
+        c.askers = asked_by
+            .and_then(unpack_authors)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
             if is_question(a) {
                 c.askers.insert(a.seq, a.from.clone());
@@ -1269,14 +1278,26 @@ impl Cursor {
                 .map(unpack_places)
                 .unwrap_or_default();
             c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
-            c.ask_heads = f
-                .ask_heads
-                .iter()
-                .flatten()
-                .map(|h| {
-                    let mut h = h.clone();
+            let mut heads = f.older_asks.as_ref().map(unpack_asks).unwrap_or_default();
+            heads.extend(f.ask_heads.iter().flatten().cloned());
+            if base_rules.is_some_and(|r| r < ISSUE_MARK_RULES) {
+                mark_issues(&mut heads, &c.tasks);
+            }
+            let members = &c.members;
+            let gone_asks = gone_heads(&heads, |by| members.get(by).is_some_and(|m| !is_person(m)));
+            heads.retain(|h| !gone_asks.contains(&h.id));
+            for task in c.tasks.values_mut() {
+                task.ask = task.ask.filter(|ask| !gone_asks.contains(ask));
+            }
+            heads.extend(file_unfiled(&mut c.tasks, |t| {
+                members.get(&t.created_by).is_some_and(is_person)
+            }));
+            heads.sort_by_key(|h| h.id);
+            c.ask_heads = heads
+                .into_iter()
+                .map(|mut h| {
                     if c.deleted.contains_key(&h.id) {
-                        h.words = DELETED.to_owned();
+                        h.words = Some(DELETED.to_owned());
                     }
                     (h.id, with_room(h, &c.room_of, &c.tasks))
                 })
@@ -1285,6 +1306,7 @@ impl Cursor {
                 .specs
                 .iter()
                 .flatten()
+                .filter(|s| !gone_asks.contains(&s.ask))
                 .map(|s| (s.ask, s.clone()))
                 .collect();
             if stepless {
@@ -2633,7 +2655,7 @@ impl Cursor {
                         self.deleted.insert(t, at);
                         self.edits.delete(&t);
                         if let Some(mut head) = self.ask_heads.get(&t).cloned() {
-                            head.words = DELETED.to_owned();
+                            head.words = Some(DELETED.to_owned());
                             self.ask_heads.insert(t, head);
                         }
                         without_deleted(&mut self.duty_notes, &self.deleted);
@@ -3417,16 +3439,11 @@ impl Cursor {
             .flat_map(|p| pr_links(&p.url))
             .map(|l| pr_key(&l.repo, l.number))
             .collect();
-        let of_live_task = |p: &GithubPr| {
-            task_of_pr(p, self.branch_prefix.as_deref(), &self.tasks)
-                .and_then(|id| self.tasks.get(&id))
-                .is_some_and(|t| !carded(t))
-        };
         let keeps_pr = |key: &str, p: &GithubPr| {
             p.state != PrState::Merged
                 || !closed_long_ago(p.at, hw)
                 || task_prs.contains(key)
-                || of_live_task(p)
+                || tasks_named_by(p, &self.tasks).iter().any(|t| !carded(t))
         };
         let kept_threads: Vec<(i64, i64)> = self
             .thread_of
@@ -3438,15 +3455,18 @@ impl Cursor {
         let kept_specs: Vec<Spec> = self
             .specs
             .values()
-            .filter(|sp| {
-                sp.result
-                    .as_ref()
-                    .is_none_or(|r| !closed_long_ago(r.at, hw))
+            .map(|sp| match &sp.result {
+                Some(r) if closed_long_ago(r.at, hw) => with_title_only(sp),
+                _ => sp.clone(),
             })
-            .cloned()
             .collect();
         let mut filed_under: HashSet<Option<i64>> = self.tasks.values().map(|t| t.ask).collect();
-        filed_under.extend(kept_specs.iter().map(|s| Some(s.ask)));
+        filed_under.extend(
+            kept_specs
+                .iter()
+                .filter(|s| !s.title_only)
+                .map(|s| Some(s.ask)),
+        );
         for holds in self.holds_of.values() {
             filed_under.extend(holds.iter().map(|h| Some(*h)));
         }
@@ -3477,6 +3497,22 @@ impl Cursor {
             };
             older.insert(*seq, at);
         }
+        let keeps_head =
+            |h: &AskHead| h.id > cut || h.goal.is_some() || filed_under.contains(&Some(h.id));
+        let older_asks = Some(pack_asks(
+            self.ask_heads.values().filter(|h| !keeps_head(h)),
+        ))
+        .filter(|packed| !packed.runs.is_empty())
+        .and_then(|packed| serde_json::to_value(packed).ok());
+        let closed_questions = self
+            .askers
+            .iter()
+            .filter(|(seq, _)| !open_seqs.contains(seq))
+            .map(|(seq, by)| (*seq, by.clone()))
+            .collect();
+        let asked_by = Some(pack_authors(&closed_questions))
+            .filter(|packed| !packed.runs.is_empty())
+            .and_then(|packed| serde_json::to_value(packed).ok());
         let older_places = Some(older)
             .filter(|o| !o.is_empty())
             .and_then(|o| serde_json::to_value(pack_places(&o)).ok());
@@ -3694,10 +3730,12 @@ impl Cursor {
             ask_heads: Some(
                 self.ask_heads
                     .values()
-                    .filter(|h| h.id > cut || filed_under.contains(&Some(h.id)))
+                    .filter(|h| keeps_head(h))
                     .cloned()
                     .collect(),
             ),
+            older_asks,
+            asked_by,
             specs: Some(kept_specs),
             specs_only: Some(self.specs_only),
             duty: Some(self.duty.clone()),

@@ -318,6 +318,31 @@ fn write_pairs(pairs: Vec<(i64, Value)>) -> Value {
     )
 }
 
+fn head_to_wire(head: &mut Value) {
+    let Some(h) = head.as_object_mut() else {
+        return;
+    };
+    if h.contains_key("words") && h.contains_key("at") {
+        return;
+    }
+    h.entry("words").or_insert_with(|| Value::from(""));
+    h.entry("at").or_insert_with(|| Value::from(0));
+    h.insert("lost".into(), Value::Bool(true));
+}
+
+fn head_from_wire(head: &mut Value) {
+    let Some(h) = head.as_object_mut() else {
+        return;
+    };
+    if !truthy(h.shift_remove("lost").as_ref()) {
+        return;
+    }
+    h.shift_remove("at");
+    if h.get("words").and_then(Value::as_str) == Some("") {
+        h.shift_remove("words");
+    }
+}
+
 /// `toWire`: the base as it is stored.
 pub fn to_wire(base: &FoldBase) -> Value {
     let Ok(Value::Object(mut b)) = serde_json::to_value(base) else {
@@ -328,6 +353,9 @@ pub fn to_wire(base: &FoldBase) -> Value {
     if let Some(g) = github {
         let wire = github_checks(&g, |repo, c| Some(check_to_wire(repo, c.as_object()?)));
         b.insert("github".into(), wire.unwrap_or(g));
+    }
+    if let Some(Value::Array(heads)) = b.get_mut("askHeads") {
+        heads.iter_mut().for_each(head_to_wire);
     }
     let col = |b: &Map<String, Value>, k: &str| column(&read_pairs(b.get(k)).unwrap_or_default());
     let trust = col(&b, "trust");
@@ -359,6 +387,9 @@ pub fn from_wire_json(wire: &Value) -> Option<Value> {
     let github = w.shift_remove("github");
     if let Some(g) = github.filter(|g| truthy(Some(g))) {
         w.insert("github".into(), github_checks(&g, check_from_wire)?);
+    }
+    if let Some(Value::Array(heads)) = w.get_mut("askHeads") {
+        heads.iter_mut().for_each(head_from_wire);
     }
     let trust = pairs(w.get("trust"))?;
     let thread_of = pairs(w.get("threadOf"))?
@@ -551,6 +582,24 @@ fn quiet_ms_ok(ms: &Value) -> bool {
         && m <= kiwi_proto::message::MAX_QUIET_MINUTES as f64
 }
 
+fn ends_by(packed: Option<&Value>, n: i64) -> bool {
+    let Some(runs) = packed.and_then(|p| p.get("runs")).and_then(Value::as_array) else {
+        return true;
+    };
+    let mut end = 0i64;
+    runs.iter().enumerate().all(|(i, x)| {
+        let part = i as i64 % 3;
+        if part == 2 || !x.is_number() {
+            return true;
+        }
+        let Some(x) = safe_integer(Some(x)) else {
+            return false;
+        };
+        end = end.saturating_add((x - part).max(0));
+        end <= n
+    })
+}
+
 /// `wellFormedWire`: a stored base for log position `n`, in the shape this build reads.
 pub fn well_formed_wire(x: &Value, n: i64) -> bool {
     let Some(b) = x.as_object() else { return false };
@@ -560,6 +609,9 @@ pub fn well_formed_wire(x: &Value, n: i64) -> bool {
         |k: &str, ok: &dyn Fn(&Value) -> bool| get(k).is_none_or(|v| v.is_null() || ok(v));
     get("n").and_then(Value::as_f64) == Some(n as f64)
         && LISTS.iter().all(|k| get(k).is_some_and(Value::is_array))
+        && ["authors", "askedBy", "olderAsks", "olderPlaces"]
+            .iter()
+            .all(|k| ends_by(get(k), n))
         && get("lead").is_some_and(|l| l.is_null() || l.is_string())
         && get("charter").is_some_and(|c| c.is_null() || is_object(c))
         && absent_or("repos", &Value::is_array)

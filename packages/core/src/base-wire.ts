@@ -1,5 +1,6 @@
 import { isLanding, outgrown, quietMinutes, type Trust } from "./protocol.ts";
 import { DUTY_SAID_MAX } from "./state/duty-notes.ts";
+import { headFromWire, headToWire, type WireHead } from "./state/asks.ts";
 import { wellFormedStepSpecs } from "./steps.ts";
 import type { FoldBase, Place } from "./state.ts";
 import type { GithubCheck, RunAttempt } from "./state/github.ts";
@@ -37,12 +38,13 @@ type WireCheck = Omit<GithubCheck, "attempts"> & { wf?: number; attempts?: RunAt
 
 type BaseGithub = NonNullable<FoldBase["github"]>;
 
-type Wire = Omit<FoldBase, "trust" | "threadOf" | "roomOf" | "placeOf" | "oldSent" | "github"> & {
+type Wire = Omit<FoldBase, "trust" | "threadOf" | "roomOf" | "placeOf" | "oldSent" | "github" | "askHeads"> & {
   trust: Column<Trust>;
   threadOf: Column<number>;
   roomOf: Column<string>;
   placeOf: Column<Place>;
   oldSent?: Column<number>;
+  askHeads?: WireHead[];
   github?: Omit<BaseGithub, "checks"> & { checks: [string, WireCheck[]][] };
 };
 
@@ -116,9 +118,10 @@ function pairs<V>(c: Column<V>): [number, V][] {
   });
 }
 
-export const toWire = ({ oldSent, github, ...b }: FoldBase): Wire => ({
+export const toWire = ({ oldSent, github, askHeads, ...b }: FoldBase): Wire => ({
   ...b,
   ...(github ? { github: githubToWire(github) } : {}),
+  ...(askHeads ? { askHeads: askHeads.map(headToWire) } : {}),
   trust: column(b.trust),
   threadOf: column(b.threadOf.map(([seq, root]): [number, number] => [seq, seq - root])),
   roomOf: column(b.roomOf),
@@ -126,10 +129,11 @@ export const toWire = ({ oldSent, github, ...b }: FoldBase): Wire => ({
   ...(oldSent ? { oldSent: column(oldSent) } : {}),
 });
 
-export function fromWire({ oldSent, github, ...w }: Wire): FoldBase {
+export function fromWire({ oldSent, github, askHeads, ...w }: Wire): FoldBase {
   return {
     ...w,
     ...(github ? { github: githubFromWire(github) } : {}),
+    ...(askHeads ? { askHeads: askHeads.map(headFromWire) } : {}),
     trust: pairs(w.trust),
     threadOf: pairs(w.threadOf).map(([seq, back]): [number, number] => [seq, seq - back]),
     roomOf: pairs(w.roomOf),
@@ -213,12 +217,24 @@ const wellFormedLeadOwned = (o: Record<string, unknown>): boolean =>
       seqOk((o.answer as Record<string, unknown>).seq) &&
       nameOk((o.answer as Record<string, unknown>).to)));
 
+function endsBy(packed: unknown, n: number): boolean {
+  const runs = packed && typeof packed === "object" && "runs" in packed ? packed.runs : undefined;
+  if (!Array.isArray(runs)) return true;
+  let end = 0;
+  return runs.every((x, i) => {
+    if (i % 3 === 2 || typeof x !== "number") return true;
+    end += Math.max(0, x - (i % 3));
+    return Number.isSafeInteger(x) && end <= n;
+  });
+}
+
 export function wellFormedWire(x: unknown, n: number): x is Wire {
   if (!x || typeof x !== "object") return false;
   const b = x as Record<string, unknown>;
   return (
     b.n === n &&
     LISTS.every((k) => Array.isArray(b[k])) &&
+    [b.authors, b.askedBy, b.olderAsks, b.olderPlaces].every((packed) => endsBy(packed, n)) &&
     (b.lead === null || typeof b.lead === "string") &&
     (b.charter === null || typeof b.charter === "object") &&
     (b.repos === undefined || Array.isArray(b.repos)) &&

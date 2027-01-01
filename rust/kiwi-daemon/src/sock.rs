@@ -983,11 +983,7 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
             h.cmd(c)
                 .map(|r| serde_json::to_value(r).unwrap_or_default()),
         ),
-        None => fail(
-            id,
-            format!("\"kiwi {}\" isn't in the Rust daemon yet", c.path.join(" ")),
-            None,
-        ),
+        None => fail(id, crate::cmds::unanswered(&c.path.join(" ")), None),
     }
 }
 
