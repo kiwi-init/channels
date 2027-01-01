@@ -2,7 +2,7 @@ use super::host::{self, CommandKind, Env};
 use super::pane::{self, Typed};
 use super::{
     ANSWER_MS, BIND_MS, READY_MS, abandon_reserved, baselines, bind_reserved, channel_of, given,
-    hex, hold_seat, plain_io, seat_channel, seconds, unbind_reserved, write_report_file,
+    hand_over, hex, hold_seat, plain_io, seat_channel, seconds, unbind_reserved, write_report_file,
 };
 use crate::hooks::config;
 use crate::hooks::procs::{Procs, System, Tree, descends_from};
@@ -25,15 +25,20 @@ use kiwi_harness::claude_transcript::{Answer, answer, transcript_at, transcript_
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const POLL: Duration = Duration::from_millis(100);
 const LATE_POLL: Duration = Duration::from_secs(1);
 const SCAN: Duration = Duration::from_millis(500);
 pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
+
+const CLOCK_SLACK_MS: i64 = 5_000;
+const STOPPED: &str = "kiwi up was stopped before it answered, and the agent was stopped with it: run kiwi up again to bring it back";
+const INTERRUPTED: i32 = 130;
 
 pub const SEAT_TOKEN: &str = "KIWI_SEAT_TOKEN";
 pub const UP_LAUNCH: &str = "KIWI_UP";
@@ -82,7 +87,7 @@ enum Restored {
 
 enum NotSeated {
     Failed(String),
-    ByHand(u32),
+    ByHand(OpenSession),
 }
 
 impl From<String> for NotSeated {
@@ -251,6 +256,15 @@ impl Run<'_> {
                     if let Some(code) = run.ended() {
                         return Ok(code);
                     }
+                    if self.stopped() {
+                        run.stop();
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "kiwi up: stopped, and {} with it: run kiwi up again to bring it back in session {session}",
+                            self.who()
+                        );
+                        return Ok(INTERRUPTED);
+                    }
                     std::thread::sleep(POLL);
                 }
             }
@@ -382,7 +396,6 @@ impl Run<'_> {
         let argv: Vec<String> = by_hand.iter().chain(&tail[1..]).cloned().collect();
         let begun = Begun {
             run: self,
-            since: SystemTime::now(),
             from: resume
                 .as_deref()
                 .map_or(0, |id| transcript_size(&config_dir, id)),
@@ -395,6 +408,13 @@ impl Run<'_> {
             by_hand,
             launch,
         };
+        if let Some(open) = s(last, "session").and_then(|id| begun.opened_elsewhere(None, id)) {
+            let has = begun.yields_to(&open);
+            return Restored::Running(format!(
+                "its session is already open in process {}, started by hand, and {has}",
+                open.pid
+            ));
+        }
         let session: Result<Box<dyn Session>, String> = match self.typed {
             true => pane::start(
                 self.home,
@@ -639,7 +659,6 @@ fn launch_seen(home: &Path, token: &str, alias: &str, handle: &str) -> Option<St
 
 struct Begun<'a> {
     run: &'a Run<'a>,
-    since: SystemTime,
     token: String,
     prior: Vec<(String, Record)>,
     dir: String,
@@ -663,25 +682,50 @@ impl Begun<'_> {
             },
             Err(why) => {
                 session.stop();
-                let (alias, handle) = (&self.run.alias, &self.run.handle);
-                unbind_reserved(self.run.home, alias, handle, &self.token, &self.prior);
-                self.run.abandon(&self.token);
                 match why {
-                    NotSeated::Failed(why) => Restored::Failed { why, place },
-                    NotSeated::ByHand(pid) => Restored::Running(format!(
-                        "its session was opened by hand meanwhile, in process {pid}, and that one keeps it"
-                    )),
+                    NotSeated::Failed(why) => {
+                        self.give_back();
+                        Restored::Failed { why, place }
+                    }
+                    NotSeated::ByHand(open) => {
+                        let has = self.yields_to(&open);
+                        Restored::Running(format!(
+                            "its session was opened by hand meanwhile, in process {}, and {has}",
+                            open.pid
+                        ))
+                    }
                 }
             }
         }
     }
 
-    fn the_only_one(&self, pid: u32, id: &str) -> Result<(), NotSeated> {
-        let twice = open_sessions(&self.config_dir)
+    fn give_back(&self) {
+        let (alias, handle) = (&self.run.alias, &self.run.handle);
+        unbind_reserved(self.run.home, alias, handle, &self.token, &self.prior);
+        self.run.abandon(&self.token);
+    }
+
+    fn yields_to(&self, open: &OpenSession) -> &'static str {
+        let seat = (self.run.alias.as_str(), self.run.handle.as_str());
+        let to = (open.pid, open.session.as_str());
+        if open.known && hand_over(self.run.home, seat, &self.token, &self.prior, to) {
+            return "that one has the seat now and listens from its next prompt on";
+        }
+        self.give_back();
+        "that one gets the seat with its next message"
+    }
+
+    fn opened_elsewhere(&self, own: Option<u32>, id: &str) -> Option<OpenSession> {
+        open_sessions(&self.config_dir)
             .into_iter()
-            .filter(|open| open.pid != pid && open.session == id)
-            .find(|open| open.written >= self.since);
-        twice.map_or(Ok(()), |open| Err(NotSeated::ByHand(open.pid)))
+            .find(|open| Some(open.pid) != own && open.session == id)
+    }
+
+    fn the_only_one(&self, pid: u32, id: &str) -> Result<(), NotSeated> {
+        match self.opened_elsewhere(Some(pid), id) {
+            Some(open) => Err(NotSeated::ByHand(open)),
+            None => Ok(()),
+        }
     }
 
     fn seated(&self, session: &mut dyn Session) -> Result<(String, Vec<String>), NotSeated> {
@@ -698,7 +742,7 @@ impl Begun<'_> {
                 return Err("Claude Code exited before it started a session".into());
             }
             if run.stopped() {
-                return Err("stopped before the session took the seat".into());
+                return Err(STOPPED.into());
             }
             if Instant::now() >= deadline {
                 return Err(format!(
@@ -719,7 +763,10 @@ impl Begun<'_> {
             if session.ended().is_some() {
                 return Err("Claude Code exited before its hooks took the seat".into());
             }
-            if run.stopped() || Instant::now() >= ready {
+            if run.stopped() {
+                return Err(STOPPED.into());
+            }
+            if Instant::now() >= ready {
                 return Err(
                     "the new session's hooks never reported taking the seat (kiwi hooks status)"
                         .into(),
@@ -732,6 +779,9 @@ impl Begun<'_> {
         }
         let answered = self.answered(session, pid, &id);
         self.the_only_one(pid, &id)?;
+        if run.stopped() && answered.is_err() {
+            return Err(STOPPED.into());
+        }
         if let Err(silent) = answered {
             let unchecked = match &self.launch {
                 LaunchView::Ready { checked: false, .. } => {
@@ -822,6 +872,9 @@ impl Begun<'_> {
             if session.ended().is_some() {
                 return Err("Claude Code exited before it answered".into());
             }
+            if self.run.stopped() {
+                return Err(STOPPED.into());
+            }
             if !told && Instant::now() >= wait_by {
                 told = true;
                 self.run
@@ -901,7 +954,7 @@ pub(super) fn below(root: u32) -> Vec<u32> {
 struct OpenSession {
     pid: u32,
     session: String,
-    written: SystemTime,
+    known: bool,
 }
 
 fn open_sessions(config_dir: &Path) -> Vec<OpenSession> {
@@ -913,13 +966,21 @@ fn open_sessions(config_dir: &Path) -> Vec<OpenSession> {
         .filter_map(|f| {
             let name = f.file_name().into_string().ok()?;
             let pid = name.strip_suffix(".json")?.parse::<u32>().ok()?;
-            let alive = System.alive(pid);
+            if !System.alive(pid) {
+                return None;
+            }
+            let session = claude_session(config_dir, pid)?.session_id;
+            let written = f.metadata().ok()?.modified().ok()?;
+            let written = written.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+            let began = host::began(pid);
+            let claude = System.info(pid).is_some_and(|p| p.name == "claude");
+            if !claude && began.is_some_and(|at| at > written + CLOCK_SLACK_MS) {
+                return None;
+            }
             Some(OpenSession {
                 pid,
-                session: claude_session(config_dir, pid)
-                    .filter(|_| alive)?
-                    .session_id,
-                written: f.metadata().ok()?.modified().ok()?,
+                session,
+                known: began.is_some(),
             })
         })
         .collect()

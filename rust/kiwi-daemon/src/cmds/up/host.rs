@@ -83,6 +83,20 @@ fn win_created(_pid: u32) -> Option<i64> {
     None
 }
 
+const TICKS_A_SECOND: i64 = 100;
+
+pub fn began(pid: u32) -> Option<i64> {
+    match platform() {
+        "linux" => {
+            let start = System.start(pid)?;
+            let ticks: i64 = start.rsplit(':').next()?.parse().ok()?;
+            Some(boot_time()? + ticks * 1000 / TICKS_A_SECOND)
+        }
+        "win32" => win_created(pid),
+        _ => Some(crate::store::now_ms() - crate::hooks::procs::runs_for(pid)? * 1000),
+    }
+}
+
 /// This boot, told apart from any other (`bootId`).
 /// Windows has none: its boot time is counted back from now, so it moves a few ms between calls.
 pub fn boot_id() -> Option<String> {

@@ -4,6 +4,7 @@ mod room;
 
 use room::{Home, said};
 use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
@@ -15,6 +16,11 @@ const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in --version) echo "2.9.9 (Claude Code)"; exit 0 ;; agents) echo "[]"; exit 0 ;; esac
 mode=$(cat "$HOME/mode")
 [ "$mode" = dies ] && exit 3
+if [ "$mode" = idles ]; then
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"sessionId":"%s","status":"idle"}' "$2" > "$HOME/.claude/sessions/$$.json"
+  while :; do sleep 0.2; done
+fi
 id=fresh-$$
 [ "$1" = --resume ] && id=$2
 for prompt; do :; done
@@ -30,11 +36,24 @@ log="$HOME/.claude/projects/work/$id.jsonl"
 printf '{"type":"user","message":{"content":"%s"}}\n' "$prompt" >> "$log"
 "$CHANNELS_BIN" listen --now > "$HOME/heard.$$" 2>&1
 case $mode in
+  thinks) while :; do sleep 0.2; done ;;
   fails) printf '{"type":"assistant","isApiErrorMessage":true,"message":{"content":"no credit left"}}\n' >> "$log" ;;
   *) printf '{"type":"assistant","message":{"model":"m","content":"on it"}}\n' >> "$log" ;;
 esac
 printf '{"sessionId":"%s","status":"idle","statusUpdatedAt":1}' "$id" > "$state"
 while :; do sleep 0.2; done
+"#;
+
+#[cfg(target_os = "linux")]
+const TMUX_WITH_AN_EDITOR_AFTER_CTRL_C: &str = r#"#!/bin/sh
+REAL "$@"
+code=$?
+case "$*" in *C-c)
+  REAL "$1" "$2" "$3" send-keys -t "$6" 'cat > "$HOME/typed"' Enter
+  while [ "$(REAL "$1" "$2" "$3" display-message -p -t "$6" '#{pane_current_command}')" != cat ]; do sleep 0.05; done
+  touch "$HOME/edited" ;;
+esac
+exit $code
 "#;
 
 struct Work {
@@ -257,7 +276,7 @@ fn up_types_into_the_agents_old_pane_when_its_shell_is_idle() {
     let pid = work.the_agent_is_back_and_heard("the build is green");
     assert_eq!(work.windows(), ["old"], "{}", said(&out));
     assert_eq!(parent_of(pid), work.old_pane("#{pane_pid}"));
-    let shown = work.in_tmux(&["capture-pane", "-p", "-t", "=old:"]);
+    let shown = work.in_tmux(&["capture-pane", "-p", "-J", "-t", "=old:"]);
     assert!(shown.contains("KIWI_UP_TICKET="), "{shown}");
     assert!(shown.contains("channel up --redeem"), "{shown}");
 }
@@ -286,6 +305,43 @@ fn up_never_types_into_a_pane_with_an_editor_open() {
     let mut windows = work.windows();
     windows.sort();
     assert_eq!(windows, ["old", "wren"], "{}", said(&out));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_editor_opened_while_up_types_gets_nothing() {
+    if no_tmux() {
+        return;
+    }
+    let work = Work::with_an_agent_gone_from_its_tmux_pane();
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("tmux"))
+        .find(|at| at.exists())
+        .unwrap();
+    let wrapper = TMUX_WITH_AN_EDITOR_AFTER_CTRL_C.replace("REAL", real.to_str().unwrap());
+    let tmux = work.home.bin().join("tmux");
+    std::fs::write(&tmux, wrapper).unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let out = work.ended(work.up("channel up --since 7d"));
+    std::fs::remove_file(&tmux).unwrap();
+    assert!(work.path("edited").exists(), "{}", said(&out));
+    assert!(
+        said(&out).contains("so its command was not typed"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(work.old_pane("#{pane_current_command}"), "cat");
+    work.in_tmux(&["send-keys", "-t", "=old:", "Enter"]);
+    let typed = until("the editor's first line", &work.home, || {
+        std::fs::read_to_string(work.path("typed"))
+            .ok()
+            .filter(|t| !t.is_empty())
+    });
+    assert_eq!(typed, "\n");
+    assert!(work.started().is_empty());
+    work.free_again();
 }
 
 #[test]
@@ -416,17 +472,116 @@ fn the_same_session_opened_by_hand_while_up_waits_keeps_the_seat() {
     std::fs::remove_file(work.path("wait-then")).unwrap();
     let out = work.ended(up);
     assert!(out.status.success(), "{}", said(&out));
-    let why = format!("opened by hand meanwhile, in process {}", hand.id());
+    let why = format!(
+        "opened by hand meanwhile, in process {}, and that one has the seat now",
+        hand.id()
+    );
     assert!(said(&out).contains(&why), "{}", said(&out));
     assert!(!alive(work.opened().unwrap()));
     assert!(hand.try_wait().unwrap().is_none());
     work.free_again();
+    assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
+    assert!(work.seat()["started"].is_string(), "{}", work.seat());
 
+    let again = work.ended(work.up("channel up --seat wren"));
+    assert!(said(&again).contains("nothing started"), "{}", said(&again));
+    assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
     let hook = work.home.hook("prompt", hand.id());
     assert!(work.ended(hook).status.success());
     assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
     hand.kill().unwrap();
     hand.wait().unwrap();
+}
+
+#[test]
+fn a_session_a_person_left_open_gets_the_seat_and_nothing_starts() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    work.mode("idles");
+    let mut hand = work.by_hand("s1");
+    let state = work.path(&format!(".claude/sessions/{}.json", hand.id()));
+    until("the open session", &work.home, || {
+        std::fs::read_to_string(&state)
+            .ok()
+            .filter(|t| t.contains("idle"))
+    });
+    work.mode("answers");
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&state).unwrap();
+    file.set_modified(long_ago).unwrap();
+
+    let out = work.ended(work.up("channel up --seat wren"));
+    assert!(out.status.success(), "{}", said(&out));
+    let why = format!("already open in process {}", hand.id());
+    assert!(said(&out).contains(&why), "{}", said(&out));
+    assert!(said(&out).contains("nothing started"), "{}", said(&out));
+    assert!(work.started().is_empty(), "{:?}", work.started());
+    assert!(hand.try_wait().unwrap().is_none());
+    assert_eq!(work.seat()["pid"], hand.id(), "{}", work.seat());
+    work.free_again();
+    hand.kill().unwrap();
+    hand.wait().unwrap();
+
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    let stale = work.path(&format!(".claude/sessions/{}.json", other.id()));
+    std::fs::write(&stale, r#"{"sessionId":"s1","status":"idle"}"#).unwrap();
+    let file = std::fs::File::options().write(true).open(&stale).unwrap();
+    file.set_modified(long_ago).unwrap();
+    let up = work.up("channel up --seat wren");
+    let pid = until("the agent", &work.home, || work.started().pop()).0;
+    until("its seat", &work.home, || {
+        (work.seat()["pid"] == json!(pid)).then_some(())
+    });
+    other.kill().unwrap();
+    other.wait().unwrap();
+    work.end(pid);
+    work.ended(up);
+}
+
+fn interrupt(up: &Child) {
+    let pid = rustix::process::Pid::from_raw(up.id() as i32).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::Int).unwrap();
+}
+
+#[test]
+fn ctrl_c_before_the_first_answer_ends_up_and_its_agent() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    work.mode("thinks");
+    let up = work.up("channel up --seat wren");
+    let pid = until("the agent", &work.home, || work.started().pop()).0;
+    until("its session", &work.home, || {
+        let heard = work.path(&format!("heard.{pid}"));
+        heard.exists().then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    interrupt(&up);
+    let out = work.ended(up);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("the agent was stopped with it"),
+        "{}",
+        said(&out)
+    );
+    assert!(!alive(pid));
+    work.free_again();
+}
+
+#[test]
+fn ctrl_c_after_the_first_answer_ends_up_and_its_agent() {
+    let work = Work::with_an_agent_started_by_hand_that_is_gone();
+    let mut up = work.up("channel up --seat wren");
+    let mut line = String::new();
+    let mut shown = BufReader::new(up.stderr.take().unwrap());
+    while !line.contains("is back, resuming session s1") {
+        assert_ne!(shown.read_line(&mut line).unwrap(), 0, "{line}");
+    }
+    let pid = work.started().pop().unwrap().0;
+    interrupt(&up);
+    let out = work.ended(up);
+    shown.read_to_string(&mut line).unwrap();
+    assert_eq!(out.status.code(), Some(130), "{line}");
+    assert!(line.contains("stopped, and wren in main with it"), "{line}");
+    assert!(!alive(pid));
+    assert!(work.seat().get("hold").is_none(), "{}", work.seat());
 }
 
 #[test]

@@ -51,7 +51,17 @@ pub fn start(
         &exe.to_string_lossy(),
         &carried,
     );
-    if let Err(why) = type_in(&spot, &tmux, &line) {
+    let send = |args: &[&str]| {
+        let mut argv: Vec<String> = [&tmux, "-u", "-S", &spot.socket].map(str::to_string).into();
+        argv.extend(args.iter().map(|a| a.to_string()));
+        host::run(&argv, 5_000).ok
+    };
+    let idle = || match host::pane_spot(at.as_ref().map(|(rec, _)| rec), typed.dir, &tmux) {
+        Ok(now) if now == spot => Ok(()),
+        Ok(_) => Err(format!("its pane {} changed", spot.place)),
+        Err(why) => Err(why),
+    };
+    if let Err(why) = type_in(&send, &idle, (&spot.pane, &spot.place), &line) {
         drop_ticket(home, &ticket);
         return Err(why);
     }
@@ -95,26 +105,31 @@ fn typed_line(
     line.join(" ")
 }
 
-fn type_in(spot: &PaneSpot, tmux: &str, line: &str) -> Result<(), String> {
-    let send = |args: &[&str]| {
-        let mut argv: Vec<String> = [tmux, "-u", "-S", &spot.socket].map(str::to_string).into();
-        argv.extend(args.iter().map(|a| a.to_string()));
-        host::run(&argv, 5_000).ok
-    };
-    let pane = spot.pane.as_str();
-    let place = &spot.place;
+fn type_in(
+    send: &dyn Fn(&[&str]) -> bool,
+    idle: &dyn Fn() -> Result<(), String>,
+    (pane, place): (&str, &str),
+    line: &str,
+) -> Result<(), String> {
+    let busy =
+        |why: String| format!("{why} meanwhile, so its command was not typed: run kiwi up again");
+    idle().map_err(busy)?;
     if !send(&["send-keys", "-t", pane, "C-c"]) {
         return Err(format!("tmux couldn't reach its pane {place}"));
     }
     std::thread::sleep(SETTLE);
+    idle().map_err(busy)?;
     if !send(&["send-keys", "-t", pane, "C-e", "C-u"]) {
         return Err(format!("tmux couldn't clear the line in its pane {place}"));
     }
     let buffer = format!("kiwi-up-{}", std::process::id());
-    let pasted = send(&["set-buffer", "-b", &buffer, "--", line])
-        && send(&["paste-buffer", "-p", "-d", "-b", &buffer, "-t", pane]);
+    let ready = send(&["set-buffer", "-b", &buffer, "--", line]);
+    let still = idle().map_err(busy);
+    let pasted =
+        ready && still.is_ok() && send(&["paste-buffer", "-p", "-d", "-b", &buffer, "-t", pane]);
     if !pasted {
         send(&["delete-buffer", "-b", &buffer]);
+        still?;
         return Err(format!("tmux couldn't type into its pane {place}"));
     }
     match send(&["send-keys", "-t", pane, "Enter"]) {
@@ -190,6 +205,49 @@ impl Drop for PaneSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed_while_idle_for(looks: usize) -> (Result<(), String>, Vec<String>) {
+        let sent = std::cell::RefCell::new(vec![]);
+        let left = std::cell::Cell::new(looks);
+        let send = |args: &[&str]| {
+            sent.borrow_mut().push(match args[0] {
+                "send-keys" => args[3..].join(" "),
+                other => other.to_string(),
+            });
+            true
+        };
+        let idle = || match left.get() {
+            0 => Err("the shell in its pane %1 is running something".to_string()),
+            n => {
+                left.set(n - 1);
+                Ok(())
+            }
+        };
+        let typed = type_in(&send, &idle, ("%1", "main:1"), "claude");
+        (typed, sent.into_inner())
+    }
+
+    #[test]
+    fn a_pane_that_stops_being_idle_gets_nothing_more() {
+        let clear = ["C-c", "C-e C-u", "set-buffer"];
+        for (looks, keys) in [(0, &clear[..0]), (1, &clear[..1]), (2, &clear[..3])] {
+            let (typed, sent) = typed_while_idle_for(looks);
+            let why = typed.unwrap_err();
+            assert!(
+                why.contains("running something meanwhile, so its command was not typed"),
+                "{why}"
+            );
+            let sent: Vec<&str> = sent.iter().map(String::as_str).collect();
+            let sent = sent.strip_suffix(&["delete-buffer"]).unwrap_or(&sent);
+            assert_eq!(sent, keys, "after {looks} looks");
+        }
+        let (typed, sent) = typed_while_idle_for(3);
+        assert_eq!(typed, Ok(()));
+        assert_eq!(
+            sent,
+            ["C-c", "C-e C-u", "set-buffer", "paste-buffer", "Enter"]
+        );
+    }
 
     #[test]
     fn the_typed_line_carries_the_ticket_and_never_the_token() {

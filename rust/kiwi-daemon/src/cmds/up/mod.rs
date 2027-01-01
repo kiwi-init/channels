@@ -522,6 +522,61 @@ fn unbind_reserved(home: &Path, alias: &str, as_: &str, token: &str, prior: &Pla
     });
 }
 
+fn hand_over(
+    home: &Path,
+    (alias, as_): (&str, &str),
+    token: &str,
+    prior: &Placed,
+    (pid, session): (u32, &str),
+) -> bool {
+    use crate::hooks::procs::{Procs, System};
+    let key = crate::hooks::seats::key_of(token);
+    let Some(started) = System.start(pid) else {
+        return false;
+    };
+    let now = now_ms();
+    config::update(home, |cfg| {
+        let Some(bindings) = cfg.get_mut("bindings").and_then(Value::as_object_mut) else {
+            return false;
+        };
+        let mut given = false;
+        for (dir, record) in prior {
+            let seats: Vec<&mut Value> = match bindings.get_mut(dir) {
+                Some(Value::Array(a)) => a.iter_mut().collect(),
+                Some(one) => vec![one],
+                None => vec![],
+            };
+            for b in seats.into_iter().filter_map(Value::as_object_mut) {
+                let held = b.get("hold").and_then(Value::as_object);
+                let ours = s(b, "upKey") == Some(key.as_str())
+                    || held.is_some_and(|h| s(h, "key") == Some(key.as_str()));
+                if !ours || s(b, "alias") != Some(alias) || s(b, "as") != Some(as_) {
+                    continue;
+                }
+                let holds = b.get("holds").cloned();
+                let mut next = record.clone();
+                next.retain(|k, _| {
+                    !HELD_BY_A_SESSION.contains(&k.as_str())
+                        && !["model", "tmux"].contains(&k.as_str())
+                });
+                next.extend(holds.map(|n| ("holds".to_string(), n)));
+                next.extend([
+                    ("harness".to_string(), json!("claude")),
+                    ("session".to_string(), json!(session)),
+                    ("pid".to_string(), json!(pid)),
+                    ("started".to_string(), json!(started)),
+                    ("at".to_string(), json!(now)),
+                    ("seen".to_string(), json!(now)),
+                ]);
+                *b = next;
+                given = true;
+            }
+        }
+        given
+    })
+    .unwrap_or(false)
+}
+
 /// `abandonReserved`: drop this run's reservation, if it still holds the seat.
 pub fn abandon_reserved(home: &Path, alias: &str, as_: &str, token: &str) {
     let key = crate::hooks::seats::key_of(token);
