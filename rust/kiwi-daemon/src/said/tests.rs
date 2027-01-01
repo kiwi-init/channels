@@ -29,7 +29,11 @@ enum Line {
     Open,
     Cut,
     NoAnswers,
+    NoSingleReads,
+    RefusesAClaim,
 }
+
+const REFUSED_CLAIM: &str = "a-claim-the-relay-refuses";
 
 async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
     let host = relay.strip_prefix("http://").unwrap().to_string();
@@ -45,9 +49,22 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
                 if how == Line::Cut {
                     return;
                 }
-                let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
                 let mut first = vec![0u8; 65_536];
                 let n = near.read(&mut first).await.unwrap_or(0);
+                let asks = String::from_utf8_lossy(&first[..n]).into_owned();
+                if how == Line::NoSingleReads && asks.contains("limit=1 ") {
+                    return;
+                }
+                if how == Line::RefusesAClaim && asks.contains(REFUSED_CLAIM) {
+                    let body = r#"{"error":"off","tag":"OffClock"}"#;
+                    let n = body.len();
+                    let said = format!(
+                        "HTTP/1.1 412 Precondition Failed\r\ncontent-length: {n}\r\nconnection: close\r\n\r\n{body}"
+                    );
+                    let _ = near.write_all(said.as_bytes()).await;
+                    return;
+                }
+                let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
                 far.write_all(&first[..n]).await.unwrap();
                 if how == Line::NoAnswers && first.starts_with(b"POST") {
                     let mut answer = Vec::new();
@@ -1074,6 +1091,25 @@ impl World {
         .await;
     }
 
+    async fn ann_leaves(&self) {
+        let gone = json!({ "op": "member.gone", "member": "ann", "pk": self.ann.pk });
+        let ev = json!({ "kind": "event", "body": "", "ev": gone, "id": "ann-is-gone-now" });
+        self.over_relay(&self.owner, ev).await;
+    }
+
+    fn plans(&self, name: &str, run: &str, claim: &str, words: &str) -> Said {
+        let new = book::Scheduled {
+            room: "ROOM",
+            by: &self.owner.pk,
+            channel: "ch",
+            agent: "bee",
+            id: &format!("schedule:{name}@{run}"),
+            claim,
+            words,
+        };
+        self.shared().store.scheduled_keep(&new).unwrap()
+    }
+
     async fn runs_noted(&self) -> Vec<(String, String)> {
         let all = self.all().await;
         let sets = all.iter().filter_map(|m| {
@@ -1283,6 +1319,128 @@ async fn a_daemon_that_stopped_before_or_after_the_claim_goes_on_from_there() {
 }
 
 #[tokio::test]
+async fn words_whose_claim_is_no_longer_held_here_stay_until_the_relay_says_whose_it_is() {
+    for ours in [true, false] {
+        let w = World::start().await;
+        let (when, run) = daily_in(1);
+        let value = format!("{when} | count the goats");
+        w.sets(&w.owner, 1, "schedule.goats", Some(&value)).await;
+        let claim = "the-claim-of-this-run";
+        w.plans("goats", &run, claim, "these were kept");
+        let id = match ours {
+            true => claim,
+            false => "the-claim-of-another-computer",
+        };
+        let ev = json!({ "op": "fact.set", "key": "schedule-ran.goats", "value": run });
+        let sent = json!({ "kind": "event", "body": "", "ev": ev, "id": id });
+        w.over_relay(&w.lead, sent).await;
+        for n in 0..850 {
+            let id = format!("one-more-message-{n}");
+            let said = json!({ "kind": "msg", "body": "hello", "id": id });
+            w.over_relay(&w.ant, said).await;
+        }
+        let seat = w.shared().session("ch", "bee").unwrap();
+        for _ in 0..3 {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.state(&w.shared().store, 5_000).await.unwrap();
+        }
+        let view = seat.lock().await.state(&w.shared().store, 5_000).await;
+        let view = view.unwrap();
+        assert!(view.messages.iter().all(|m| m.id != id), "still held");
+        assert_eq!(view.state.facts.0["schedule-ran.goats"].value, run);
+
+        w.line(Line::NoSingleReads);
+        w.shared().move_clock(HOUR);
+        w.looks().await;
+        assert_eq!((w.times_told("these were kept"), w.planned()), (0, 1));
+        w.line(Line::Open);
+        w.looks().await;
+        if ours {
+            w.until_told("these were kept").await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let told = w.times_told("these were kept") + w.times_due("goats");
+        assert_eq!((told, w.planned()), (usize::from(ours), 0), "{ours}");
+        assert_eq!(w.runs_noted().await.len(), 1, "{ours}");
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_fails_or_was_given_before_doesnt_hold_up_the_next_one() {
+    for fails in [true, false] {
+        let w = World::start().await;
+        let (when, run) = daily_in(1);
+        let first = format!("{when} | count the first");
+        w.sets(&w.owner, 1, "schedule.first", Some(&first)).await;
+        let second = format!("{} | count the second", daily_in(2).0);
+        w.sets(&w.owner, 2, "schedule.second", Some(&second)).await;
+        let kept = w.plans("first", &run, REFUSED_CLAIM, "the first was kept");
+        match fails {
+            true => w.line(Line::RefusesAClaim),
+            false => {
+                let store = &w.shared().store;
+                store.said_set(kept.n, "planned", "answered", None).unwrap();
+            }
+        }
+        w.shared().move_clock(2 * HOUR);
+        w.until_told(&due("second")).await;
+        w.looks().await;
+        let told = (w.times_told("the first was kept"), w.times_due("second"));
+        assert_eq!(told, (0, 1));
+        let looks = w.shared().schedule_looks.lock().unwrap().clone();
+        let why = looks.values().find_map(|l| l.failed.clone());
+        assert_eq!(why.is_some(), fails, "{why:?}");
+        if fails {
+            let why = why.unwrap();
+            assert!(
+                why.contains("first waits") && why.contains("clock"),
+                "{why}"
+            );
+            w.line(Line::Open);
+            w.looks().await;
+            w.until_told("the first was kept").await;
+        }
+        assert_eq!(w.times_due("second"), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_task_isnt_given_when_who_set_it_leaves_before_its_turn() {
+    let w = World::start().await;
+    w.mark("slow", true);
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "look at this"))
+        .await
+        .unwrap();
+    w.until_told("look at this").await;
+    let (when, run) = daily_in(1);
+    let value = format!("{when} | count the hens");
+    w.sets(&w.ann, 1, "schedule.hens", Some(&value)).await;
+    w.shared().move_clock(HOUR);
+    let id = format!("schedule:hens@{run}");
+    let state = || {
+        let found = w.shared().store.said_find("ROOM", &w.ann.pk, &id).unwrap();
+        found.map(|s| s.state).unwrap_or_default()
+    };
+    for _ in 0..400 {
+        if state() == "waiting" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(state(), "waiting");
+    w.ann_leaves().await;
+    w.mark("slow", false);
+    for _ in 0..400 {
+        if state() != "waiting" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!((state().as_str(), w.times_due("hens")), ("failed", 0));
+}
+
+#[tokio::test]
 async fn words_kept_for_a_run_that_another_computer_claimed_are_dropped() {
     let w = World::start().await;
     let (when, run) = daily_in(1);
@@ -1321,6 +1479,7 @@ async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run(
         "deleted",
         "too late",
         "set by an agent",
+        "set by someone who left",
         "other lead",
         "planned before another lead",
     ] {
@@ -1329,6 +1488,7 @@ async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run(
         let value = format!("{when} | count the ducks");
         let by = match case {
             "set by an agent" => &w.ant,
+            "set by someone who left" => &w.ann,
             _ => &w.owner,
         };
         w.sets(by, 1, "schedule.ducks", Some(&value)).await;
@@ -1338,6 +1498,7 @@ async fn a_task_that_is_paused_deleted_too_late_or_set_by_an_agent_does_not_run(
                 w.sets(&w.owner, 2, "schedule.ducks", Some(&off)).await;
             }
             "deleted" => w.sets(&w.owner, 2, "schedule.ducks", None).await,
+            "set by someone who left" => w.ann_leaves().await,
             "other lead" | "planned before another lead" => {
                 if case != "other lead" {
                     let new = book::Scheduled {

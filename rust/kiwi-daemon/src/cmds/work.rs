@@ -2233,7 +2233,7 @@ async fn schedule_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }));
     block.push(SCHEDULE_REACH.to_owned());
     if !ignored.is_empty() {
-        block.push("set by someone other than a person or the orchestrator, so never run (only people and the orchestrator set scheduled tasks; kiwi schedule NAME --clear removes one):".to_owned());
+        block.push("set by someone who isn't a person in this channel or the orchestrator, so never run (kiwi schedule NAME --clear removes one):".to_owned());
         block.extend(ignored.iter().map(|x| {
             let by = facts
                 .get(&format!("{SCHEDULE_FACT}{}", x.name))

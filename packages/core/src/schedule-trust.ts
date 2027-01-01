@@ -1,8 +1,9 @@
 import { SCHEDULE_FACT } from "./schedules.ts";
 
-type Setter = { kind?: string; owner?: boolean };
+type Setter = { kind?: string; owner?: boolean; active: boolean };
 
-export const setsSchedules = (by: string | undefined, setter: Setter | undefined, lead: string | null): boolean => !!by && (by === lead || (!!setter && (setter.kind === "human" || !!setter.owner)));
+export const setsSchedules = (by: string | undefined, setter: Setter | undefined, lead: string | null): boolean =>
+  !!by && (by === lead || (!!setter?.active && (setter.kind === "human" || !!setter.owner)));
 
 function withTrustedSchedules<F extends { by?: string }>(facts: ReadonlyMap<string, F>, trusted: (by: string | undefined) => boolean): ReadonlyMap<string, F> {
   if (![...facts].some(([key, f]) => key.startsWith(SCHEDULE_FACT) && !trusted(f.by))) return facts;

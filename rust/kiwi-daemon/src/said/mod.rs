@@ -373,13 +373,13 @@ pub(crate) async fn rights(shared: &Arc<Shared>, channel: &str, agent: &str) -> 
 
 impl Rights {
     pub(crate) fn allow(&self, s: &Said) -> Result<(), String> {
-        if s.copy.state == "own" {
-            return Ok(());
-        }
         let known = self
             .0
             .as_ref()
             .ok_or("this computer can't read the channel's members now")?;
+        if s.copy.state == "own" {
+            return scheduled::still_sets(&known.state, &s.by);
+        }
         if known.state.lead.as_deref() != Some(s.agent.as_str()) {
             return Err(format!("{} no longer leads this channel", s.agent));
         }

@@ -40,7 +40,7 @@ const list = Effect.gen(function* () {
       ),
       ...(ignored.length
         ? [
-            `set by someone other than a person or the orchestrator, so never run (only people and the orchestrator set scheduled tasks; kiwi schedule NAME --clear removes one):`,
+            `set by someone who isn't a person in this channel or the orchestrator, so never run (kiwi schedule NAME --clear removes one):`,
             ...ignored.map((x) => `  ${x.name} (by ${facts.get(`${SCHEDULE_FACT}${x.name}`)?.by ?? "?"})`),
           ]
         : []),

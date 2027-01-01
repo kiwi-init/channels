@@ -14,11 +14,13 @@ use kiwi_core::brief::peoples_facts;
 use kiwi_core::schedules::{
     DueSchedule, RAN_FACT, due_schedules, next_run, scheduled_text, schedules_of,
 };
+use kiwi_core::state::people::is_person;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 const LOOKS: usize = 5;
+const OFF_CLOCK: &str = "this computer's clock and the relay's differ by more than 10 s, so the relay takes no claim: set the clock (kiwi doctor shows the difference)";
 
 /// What a channel was like at the last look. Until it moves or the next time comes there is
 /// nothing to do, and the orchestrator's session may rest.
@@ -27,7 +29,7 @@ pub(crate) struct Look {
     heard: Option<Probe>,
     here: Vec<String>,
     next: i64,
-    failed: Option<String>,
+    pub(super) failed: Option<String>,
 }
 
 /// Runs what is due at `now` in every channel whose orchestrator Kiwi runs here.
@@ -55,7 +57,8 @@ pub(crate) async fn run_due(shared: &Arc<Shared>, now: i64) {
             continue;
         }
         let (next, failed) = match run_in(shared, &hosted, now).await {
-            Ok(next) => (next, None),
+            Ok((next, failed)) if failed.is_empty() => (next, None),
+            Ok((_, failed)) => (now, Some(failed.join("; "))),
             Err(why) => (now, Some(why)),
         };
         if let Some(why) = &failed
@@ -63,7 +66,7 @@ pub(crate) async fn run_due(shared: &Arc<Shared>, now: i64) {
         {
             let channel = &hosted[0].spec.channel;
             crate::log(format!(
-                "{channel}: couldn't look for scheduled tasks: {why}"
+                "{channel}: scheduled tasks couldn't all run, trying again: {why}"
             ));
         }
         let look = Look {
@@ -76,14 +79,19 @@ pub(crate) async fn run_due(shared: &Arc<Shared>, now: i64) {
     }
 }
 
-/// Returns when the next one is due.
-async fn run_in(shared: &Arc<Shared>, hosted: &[AgentHandle], now: i64) -> Result<i64, String> {
+/// Returns when the next one is due, and what couldn't be done now.
+async fn run_in(
+    shared: &Arc<Shared>,
+    hosted: &[AgentHandle],
+    now: i64,
+) -> Result<(i64, Vec<String>), String> {
     let Some(any) = hosted.first() else {
-        return Ok(i64::MAX);
+        return Ok((i64::MAX, Vec::new()));
     };
     let Some((lead, next)) = lead_of(shared, any, now).await? else {
-        return Ok(i64::MAX);
+        return Ok((i64::MAX, Vec::new()));
     };
+    let mut done = Done::default();
     for h in hosted {
         let (channel, agent) = (h.spec.channel.as_str(), h.spec.agent.as_str());
         let kept = shared
@@ -96,12 +104,22 @@ async fn run_in(shared: &Arc<Shared>, hosted: &[AgentHandle], now: i64) -> Resul
         let Some(seat) = shared.session(channel, agent) else {
             continue;
         };
-        if run_as(shared, &mut *seat.lock().await, h, now).await? {
+        done.ready = false;
+        let ran = run_as(shared, &mut *seat.lock().await, h, now, &mut done).await;
+        done.failed.extend(ran.err());
+        if done.ready {
             h.tell(Ctl::Said);
             shared.said.ring();
         }
     }
-    Ok(next)
+    Ok((next, done.failed))
+}
+
+/// Whether words became ready for the orchestrator, and why others didn't.
+#[derive(Default)]
+struct Done {
+    ready: bool,
+    failed: Vec<String>,
 }
 
 async fn lead_of(
@@ -128,45 +146,93 @@ async fn look(shared: &Shared, s: &mut Session) -> Result<View, String> {
         .map_err(|e| e.text())
 }
 
-fn due_now(state: &ChannelState, agent: &str, now: i64) -> Option<DueSchedule> {
-    (state.lead.as_deref() == Some(agent))
-        .then(|| due_schedules(&peoples_facts(state), now).into_iter().next())
-        .flatten()
+fn due_now(state: &ChannelState, agent: &str, now: i64) -> Vec<DueSchedule> {
+    match state.lead.as_deref() == Some(agent) {
+        true => due_schedules(&peoples_facts(state), now),
+        false => Vec::new(),
+    }
 }
 
 fn run_id(due: &DueSchedule) -> String {
     format!("schedule:{}@{}", due.schedule.name, due.run.id)
 }
 
+fn run_of(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix("schedule:")?.split_once('@')
+}
+
 fn claim_of(s: &Said) -> &str {
     s.payload["claim"].as_str().unwrap_or_default()
 }
 
-/// Whether words became ready for the orchestrator.
+/// Whose claim a run has, for words kept here.
+enum Claim {
+    Ours,
+    Theirs,
+    Nobodys,
+}
+
+async fn claim_on(s: &mut Session, view: &View, kept: &Said) -> Result<Claim, String> {
+    let claim = claim_of(kept);
+    if claimed(s, view, claim) {
+        return Ok(Claim::Ours);
+    }
+    let noted = run_of(&kept.id).and_then(|(name, run)| {
+        let note = view.state.facts.0.get(&format!("{RAN_FACT}{name}"))?;
+        (note.value == run).then_some((name, note.seq))
+    });
+    let Some((name, seq)) = noted else {
+        return Ok(Claim::Nobodys);
+    };
+    let unread = |why: String| format!("{name} waits: who claimed its run can't be read: {why}");
+    let said = s.message(seq, &view.messages, &view.state).await;
+    let m = said
+        .map_err(|e| unread(e.text()))?
+        .ok_or_else(|| unread(format!("message #{seq} is missing")))?;
+    let mine = m.sig_ok && m.pk.as_deref() == Some(s.access.id.pk.as_str());
+    Ok(match mine && m.id == claim {
+        true => Claim::Ours,
+        false => Claim::Theirs,
+    })
+}
+
+/// Goes through every run that is due. One that fails or was given before is passed over.
 async fn run_as(
     shared: &Arc<Shared>,
     s: &mut Session,
     h: &AgentHandle,
     now: i64,
-) -> Result<bool, String> {
+    done: &mut Done,
+) -> Result<(), String> {
     let store = &shared.store;
     let (channel, agent) = (h.spec.channel.as_str(), h.spec.agent.as_str());
     let unsaved = |e: rusqlite::Error| e.to_string();
-    let mut ready = false;
+    let mut passed: HashSet<String> = HashSet::new();
     let mut moved = 0;
     loop {
         let view = look(shared, s).await?;
         let due = due_now(&view.state, agent, now);
         for kept in store.scheduled(channel, agent).map_err(unsaved)? {
-            if claimed(s, &view, claim_of(&kept)) {
-                store.scheduled_counts(kept.n).map_err(unsaved)?;
-                ready = true;
-            } else if due.as_ref().map(run_id).as_deref() != Some(kept.id.as_str()) {
-                store.scheduled_drop(kept.n).map_err(unsaved)?;
+            if passed.contains(&kept.id) {
+                continue;
+            }
+            match claim_on(s, &view, &kept).await {
+                Ok(Claim::Ours) => {
+                    store.scheduled_counts(kept.n).map_err(unsaved)?;
+                    done.ready = true;
+                }
+                Ok(Claim::Nobodys) if due.iter().any(|d| run_id(d) == kept.id) => {}
+                Ok(Claim::Theirs | Claim::Nobodys) => {
+                    store.scheduled_drop(kept.n).map_err(unsaved)?;
+                }
+                Err(why) => {
+                    done.failed.push(why);
+                    passed.insert(kept.id);
+                }
             }
         }
-        let Some(due) = due else {
-            return Ok(ready);
+        let Some(due) = due.into_iter().find(|d| !passed.contains(&run_id(d))) else {
+            return Ok(());
         };
         let by = setter_of(&view.state, &due);
         let id = run_id(&due);
@@ -183,16 +249,27 @@ async fn run_as(
             })
             .map_err(unsaved)?;
         if kept.state != "planned" {
-            return Ok(ready);
+            passed.insert(id);
+            continue;
         }
         let claim = claim_of(&kept).to_owned();
         match send_claim(shared, s, &due, &claim, view.state.head).await {
             Ok(()) => {
                 store.scheduled_counts(kept.n).map_err(unsaved)?;
-                (ready, moved) = (true, 0);
+                (done.ready, moved) = (true, 0);
+                passed.insert(id);
             }
             Err(e) if tagged(&e, "MovedOn") && moved < LOOKS => moved += 1,
-            Err(e) => return Err(format!("{} waits: {}", due.schedule.name, e.text())),
+            Err(e) => {
+                let why = match tagged(&e, "OffClock") {
+                    true => OFF_CLOCK.to_owned(),
+                    false => e.text(),
+                };
+                done.failed
+                    .push(format!("{} waits: {why}", due.schedule.name));
+                passed.insert(id);
+                moved = 0;
+            }
         }
     }
 }
@@ -206,6 +283,19 @@ fn setter_of(state: &ChannelState, due: &DueSchedule) -> String {
     let by = state.facts.0.get(&key).map(|f| f.by.as_str());
     let seat = by.and_then(|by| state.members.get(by));
     seat.map(|m| m.pk.clone()).unwrap_or_default()
+}
+
+/// Whether the words of a claimed run may still go to the orchestrator. A person who set the
+/// task must still be in the channel. What an orchestrator set is done also after it led.
+pub(crate) fn still_sets(state: &ChannelState, by: &str) -> Result<(), String> {
+    match state.members.values().find(|m| m.pk == by) {
+        Some(m) if m.active || !is_person(m) => Ok(()),
+        Some(m) => Err(format!(
+            "{} set this task and isn't in the channel any more",
+            m.name
+        )),
+        None => Err("whoever set this task isn't in the channel any more".into()),
+    }
 }
 
 fn claimed(s: &Session, view: &View, claim: &str) -> bool {

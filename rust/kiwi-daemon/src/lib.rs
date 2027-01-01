@@ -281,7 +281,7 @@ impl Shared {
             .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn move_clock(&self, by_ms: i64) {
         use std::sync::atomic::Ordering::SeqCst;
         self.ahead_ms.fetch_add(by_ms, SeqCst);
