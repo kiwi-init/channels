@@ -16,7 +16,15 @@ export interface ImagesFx {
   putImage(img: InlineImage): Effect.Effect<ImageAttachment, MemberRefusal | Rejected, Relay>;
 }
 
-const sized = <T extends ImageAttachment>(img: T): T => (img.data === undefined ? img : { ...img, ...measureImage(img.data) });
+function sized(img: ImageAttachment): ImageAttachment {
+  const size = img.data === undefined ? null : measureImage(img.data);
+  return size ? { ...img, ...size } : img;
+}
+
+function allSized(given: ImageAttachment[]): ImageAttachment[] {
+  const imgs = given.map(sized);
+  return imgs.some((img, i) => img !== given[i]) ? imgs : given;
+}
 
 const NO_BLOBS = "this channel's relay doesn't hold images yet: it needs an update";
 
@@ -65,7 +73,7 @@ export class ChannelImages {
 
   stored(given: ImageAttachment[]): Effect.Effect<ImageAttachment[], never, Relay> {
     return Effect.gen({ self: this }, function* () {
-      const imgs = given.map(sized);
+      const imgs = allSized(given);
       if (!imgs.some((i) => i.data !== undefined)) return imgs;
       const info = yield* Effect.option(this.ch.fx.info());
       if (info._tag === "None" || info.value.blobs !== true) return imgs;
