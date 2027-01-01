@@ -467,7 +467,7 @@ function swapIn(next: Staged, relaunch: boolean): boolean {
 function movedFrom(from: string, to: string): void {
   try {
     fs.writeFileSync(movedMarker(), JSON.stringify({ from, to }));
-    const entry = keepLinuxEntry(to, host().app.identifier(), process.env, homeDir());
+    const entry = keepLinuxEntry(to, host().app.identifier(), host().app.path("resources"), process.env, homeDir());
     if (entry.kind === "skipped") console.log(`Channels: no desktop entry written: ${entry.why}`);
   } catch (e) {
     // The update is in place either way; only the notice or the menu entry is lost, and main.log says which.

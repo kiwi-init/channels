@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { VERSION } from "../../src/version.ts";
 import { RELEASE_ID } from "./bundle-ids.ts";
+import { BREEZE_DARK_APPS, darkIcon } from "./linux-files.ts";
 
 export function versionProblems(text: string, version: string): string[] {
   const parsed: unknown = JSON.parse(text);
@@ -16,6 +17,11 @@ export function versionProblems(text: string, version: string): string[] {
   return problems;
 }
 
+export const missingDarkIcons = (resources: string): string[] =>
+  BREEZE_DARK_APPS.map(({ dir }) => darkIcon(dir))
+    .filter((file) => !fs.existsSync(path.join(resources, file)))
+    .map((file) => `${file} is missing: Breeze Dark's taskbar would show the light icon`);
+
 if (import.meta.main) {
   const resources = process.argv[2];
   if (!resources) {
@@ -25,6 +31,7 @@ if (import.meta.main) {
   const problems = versionProblems(fs.readFileSync(path.join(resources, "version.json"), "utf8"), VERSION);
   // The app carries the Rust CLI (channels.zst) or the TypeScript kiwi (kiwi.zst); KIWI_CLI=rust demands the first.
   const win = process.platform === "win32" ? ".exe" : "";
+  if (process.platform === "linux") problems.push(...missingDarkIcons(resources));
   const exe = fs.existsSync(path.join(resources, `channels${win}.zst`)) ? `channels${win}` : `kiwi${win}`;
   if (process.env["KIWI_CLI"] === "rust" && !exe.startsWith("channels")) problems.push("KIWI_CLI=rust, but the app carries the TypeScript kiwi.zst, not channels.zst");
   const dir = fs.mkdtempSync(path.join(tmpdir(), "kiwi-el-check-"));
