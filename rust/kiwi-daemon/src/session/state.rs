@@ -1837,7 +1837,7 @@ pub(crate) mod tests {
                 0,
                 "{first} {usable}"
             );
-            let oldest = asked_for(&here.asked, "since=0&limit=1 ");
+            let oldest = asked_for(&here.asked, "since=0&limit=1&");
             assert!((1..=5).contains(&oldest), "{first} {usable}: {oldest}");
             let partial = restarted.iter().filter(|s| s.partial()).count();
             assert_eq!(partial, if first > 1 { 5 } else { 0 });
@@ -1862,7 +1862,7 @@ pub(crate) mod tests {
         };
         assert_eq!(look(&old).await, (6..=9).collect::<Vec<_>>());
         assert_eq!(look(&relay).await, (3..=9).collect::<Vec<_>>());
-        assert_eq!(asked_for(&asked, "since=2&limit=3 "), 1);
+        assert_eq!(asked_for(&asked, "since=2&limit=3&"), 1);
         assert_eq!(asked_for(&asked, "since=0&pages"), 0);
         asked.lock().unwrap().clear();
         assert_eq!(look(&relay).await, (3..=9).collect::<Vec<_>>());
@@ -2016,14 +2016,16 @@ pub(crate) mod tests {
         here.crew
             .iter_mut()
             .for_each(|s| s.access.relay = gone.clone());
+        let began = tokio::time::Instant::now();
         assert!(here.crew[0].state(&here.store, 5_000).await.is_err());
+        let one_took = began.elapsed();
         let alone = asked_for(&asked, "since=0&");
         let began = tokio::time::Instant::now();
         let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
         for look in futures_util::future::join_all(looks).await {
             assert!(look.is_err());
         }
-        assert!(began.elapsed() < WAITS);
+        assert!(began.elapsed() < one_took * 4);
         assert_eq!(asked_for(&asked, "since=0&"), alone * 6);
         here.server.abort();
         answering.abort();
@@ -2094,11 +2096,12 @@ pub(crate) mod tests {
         assert_eq!(began.elapsed(), WAITS);
         drop(another);
         let began = tokio::time::Instant::now();
-        let trims = crew[1].trim(&store, &log, &nobody, 0, 5_000);
-        let _ = tokio::join!(trims, async {
-            tokio::task::yield_now().await;
-            assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
-        });
+        let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
+        let waits =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
+        assert!(waits.await, "it doesn't trim");
+        assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
+        let _ = trims.await;
         assert_eq!(began.elapsed(), Duration::ZERO);
     }
 
