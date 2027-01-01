@@ -2038,15 +2038,14 @@ impl Cursor {
             .get_or_insert_with(Default::default)
             .insert(pk.clone(), m.ops.unwrap_or(0));
         empower(writer, powers);
-        let sent_id = match &m.sealed {
-            Some(sealed) => format!("{}/{}", sealed.room, m.id),
-            None => m.id.clone(),
-        };
-        let first = self.sent.get(&sent_id).copied().or_else(|| {
+        if let Some(sealed) = &m.sealed {
+            self.room_of.insert(m.seq, sealed.room.clone());
+        }
+        let first = self.sent.get(&m.id).copied().or_else(|| {
             if self.old.is_empty() {
                 None
             } else {
-                self.old.get(&id_hash(&sent_id)).copied()
+                self.old.get(&id_hash(&m.id)).copied()
             }
         });
         if let Some(first) = first {
@@ -2069,9 +2068,9 @@ impl Cursor {
             );
             return Ok(());
         }
-        self.sent.insert(sent_id.clone(), m.seq);
-        self.sent_at.insert(sent_id.clone(), m.ts);
-        self.queue.insert(sent_id, pk.clone());
+        self.sent.insert(m.id.clone(), m.seq);
+        self.sent_at.insert(m.id.clone(), m.ts);
+        self.queue.insert(m.id.clone(), pk.clone());
         self.hw = self.hw.max(m.ts.min(m.rts.unwrap_or(m.ts)));
         if self.queue.len() > SENT_CAP {
             let (id, qpk) = self.queue.shift_remove_index(0).unwrap();
@@ -2082,7 +2081,6 @@ impl Cursor {
             self.sent_at.remove(&id);
         }
         if let Some(sealed) = &m.sealed {
-            self.room_of.insert(m.seq, sealed.room.clone());
             let room = self.secret.get(&sealed.room);
             let why = match room.and_then(|r| r.meta.as_ref().map(|meta| (r, meta))) {
                 Some((r, meta))

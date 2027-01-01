@@ -71,7 +71,8 @@ export function publicBoard(base: FoldBase): FoldBase {
   for (const [seq] of [...base.threadPeople, ...(unpackAuthors(base.askedBy) ?? [])]) if (!placed.has(seq)) closed.add(seq);
   const told = <T>(pairs: [number, T][]): [number, T][] => pairs.filter(([seq]) => !closed.has(seq));
   const toldBy = (packed: Authors | undefined): Authors => packAuthors(new Map(told(unpackAuthors(packed) ?? [])));
-  const namesNone = (why: string): boolean => [...why.matchAll(/#(\d+)/g)].every(([, seq]) => !closed.has(Number(seq)));
+  const copied = (why: string): boolean => sealed.size > 0 && why.startsWith("a copy of #");
+  const namesNone = (why: string): boolean => [...why.matchAll(/#(\d+)/g)].every(([, seq]) => !closed.has(Number(seq)) && (!copied(why) || placed.has(Number(seq))));
   const askHeads = base.askHeads?.filter((h) => !closed.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
   const olderAsks = unpackAsks(base.olderAsks).filter((h) => !closed.has(h.id) && h.room !== undefined && !sealed.has(h.room));
   const toldPlaces = new Map([...places].filter(([seq]) => !closed.has(seq)));

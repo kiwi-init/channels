@@ -53,13 +53,14 @@ interface Answers {
   now: Board;
 }
 
-const { now, roster, cases, filtered, answers, sealed, lists } = saved as unknown as {
+const { now, roster, cases, filtered, answers, sealed, copies, lists } = saved as unknown as {
   now: number;
   roster: Roster;
   cases: Case[];
   filtered: Filtered;
   answers: Answers;
   sealed: { inside: Message[]; outside: Message[]; refused: [number, string][] };
+  copies: { messages: Message[]; refused: [number, string][] };
   lists: [name: string, runs: unknown[], kept: boolean][];
 };
 
@@ -376,6 +377,22 @@ describe("what is written in a sealed room changes nothing outside it", () => {
         expect([seq, next, told(on(sealed.inside, inside, next).base)]).toEqual([seq, next, told(on(sealed.outside, outside, next).base)]);
     }
   });
+});
+
+test("members refuse what was sent in a sealed room when it is sent again in the open", () => {
+  const letters = [4, 5, 6, 10];
+  const check = ({ state, base }: ReturnType<typeof on>, at: number[]) => {
+    const head = at.at(-1)!;
+    expect([at, [...state.rejected]]).toEqual([at, copies.refused.filter(([seq]) => seq <= head && (at.length === 1 || seq > at[0]! - 5_000))]);
+    expect([at, [...state.deleted.keys()]]).toEqual([at, []]);
+    const named = publicBoard(base).rejected.filter(([seq, why]) => letters.includes(seq) || letters.some((n) => why.includes(`#${n},`)));
+    expect([at, named]).toEqual([at, []]);
+  };
+  for (const { seq } of copies.messages) {
+    const first = on(copies.messages, null, seq);
+    check(first, [seq]);
+    for (const { seq: next } of copies.messages.filter((m) => m.seq >= seq)) check(on(copies.messages, first.base, next), [seq, next]);
+  }
 });
 
 describe("a request in a members-only room", () => {

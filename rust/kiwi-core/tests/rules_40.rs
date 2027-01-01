@@ -572,3 +572,36 @@ fn what_is_written_in_a_sealed_room_changes_nothing_outside_it() {
         }
     }
 }
+
+#[test]
+fn members_refuse_what_was_sent_in_a_sealed_room_when_it_is_sent_again_in_the_open() {
+    let all: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let saved = saved();
+    let messages: Vec<Message> = serde_json::from_value(all["copies"]["messages"].clone()).unwrap();
+    let refused: Vec<(i64, String)> =
+        serde_json::from_value(all["copies"]["refused"].clone()).unwrap();
+    let check = |base: Option<(&FoldBase, i64)>, cut: i64| {
+        let (state, kept) = saved.on(&messages, base.map(|(kept, _)| kept), cut);
+        let known = base.map_or(0, |(_, saved)| saved - 5_000);
+        let got: Vec<_> = state.rejected.iter().collect();
+        let want: Vec<_> = refused
+            .iter()
+            .filter(|(seq, _)| *seq > known && *seq <= cut)
+            .collect();
+        assert_eq!(json!(got), json!(want), "at {cut}");
+        assert!(state.deleted.is_empty(), "at {cut}");
+        for (seq, why) in &public_board(&kept).rejected {
+            let named = [4, 5, 6, 10]
+                .iter()
+                .any(|n| seq == n || why.contains(&format!("#{n},")));
+            assert!(!named, "#{seq} at {cut}: {why}");
+        }
+        kept
+    };
+    for cut in messages.iter().map(|m| m.seq) {
+        let base = check(None, cut);
+        for next in messages.iter().map(|m| m.seq).filter(|seq| *seq >= cut) {
+            check(Some((&base, cut)), next);
+        }
+    }
+}

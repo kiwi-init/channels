@@ -35,6 +35,15 @@ fn numbered(m: &Message) -> Message {
     out
 }
 
+fn placed_numbers(base: &FoldBase, places: &OMap<i64, Whereabouts>) -> HashSet<i64> {
+    let rooms = base.room_of.iter().map(|(seq, _)| *seq);
+    rooms
+        .chain(places.keys().copied())
+        .chain(base.place_of.iter().map(|(seq, _)| *seq))
+        .chain(base.tasks.iter().map(|t| t.task.id))
+        .collect()
+}
+
 fn closed_numbers(base: &FoldBase) -> HashSet<i64> {
     let sealed: HashSet<&String> = base.secret.iter().flatten().map(|(id, _)| id).collect();
     let rooms: HashMap<i64, &String> = base.room_of.iter().map(|(seq, r)| (*seq, r)).collect();
@@ -57,10 +66,7 @@ fn closed_numbers(base: &FoldBase) -> HashSet<i64> {
         let then = places.get(seq).map(|at| &at.room);
         !rooms.contains_key(seq) && then.is_none_or(|room| matches!(room, RoomThen::None))
     }));
-    let placed: HashSet<i64> = (rooms.keys().chain(places.keys()).copied())
-        .chain(base.place_of.iter().map(|(seq, _)| *seq))
-        .chain(base.tasks.iter().map(|t| t.task.id))
-        .collect();
+    let placed = placed_numbers(base, &places);
     let asked = base.asked_by.as_ref().and_then(unpack_authors);
     let asked = asked.iter().flatten().map(|(seq, _)| *seq);
     let named = base.thread_people.iter().map(|(seq, _)| *seq).chain(asked);
@@ -112,11 +118,11 @@ fn counted_outside(
     counts.values().filter(|c| c.1 > 0).cloned().collect()
 }
 
-fn names_one(why: &str, closed: &HashSet<i64>) -> bool {
+fn names_one(why: &str, shut: impl Fn(i64) -> bool) -> bool {
     why.split('#').skip(1).any(|rest| {
         let end = rest.find(|c: char| !c.is_ascii_digit());
         let digits = &rest[..end.unwrap_or(rest.len())];
-        digits.parse().is_ok_and(|seq: i64| closed.contains(&seq))
+        digits.parse().is_ok_and(&shut)
     })
 }
 
@@ -169,6 +175,12 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
         .as_ref()
         .map(unpack_places)
         .unwrap_or_default();
+    let placed = placed_numbers(base, &places);
+    out.rejected.retain(|(seq, why)| {
+        let copied = covers_sealed(base) && why.starts_with("a copy of #");
+        let shut = |n: i64| closed.contains(&n) || (copied && !placed.contains(&n));
+        told(seq) && !names_one(why, shut)
+    });
     if let Some(before) = &base.places_before {
         out.places_before = Some(counted_outside(before, &places, &closed));
     }
@@ -180,8 +192,6 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
     out.edits = Vec::new();
     out.deleted.retain(|(seq, _)| told(seq));
     out.trust.retain(|(seq, _)| told(seq));
-    out.rejected
-        .retain(|(seq, why)| told(seq) && !names_one(why, &closed));
     out.passed_asks = None;
     out.step_questions = None;
     for check in out.checks.iter_mut().flatten() {

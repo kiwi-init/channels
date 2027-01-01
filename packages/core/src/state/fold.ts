@@ -776,8 +776,8 @@ export function cursor(
       }
       (member.ops ??= {})[m.pk!] = m.ops ?? 0;
       empower(member, m.pk!);
-      const sentId = m.sealed ? `${m.sealed.room}/${m.id}` : m.id;
-      const first = sent.get(sentId) ?? (old.size ? old.get(idHash(sentId)) : undefined);
+      if (m.sealed) roomOf.set(m.seq, m.sealed.room);
+      const first = sent.get(m.id) ?? (old.size ? old.get(idHash(m.id)) : undefined);
       if (first !== undefined && first !== m.seq) {
         trust.set(m.seq, "refused");
         rejected.set(m.seq, `a copy of #${first}, sent again`);
@@ -793,9 +793,9 @@ export function cursor(
         rejected.set(m.seq, "signed too long before the latest messages");
         return;
       }
-      sent.set(sentId, m.seq);
-      sentAt.set(sentId, m.ts);
-      queue.set(sentId, m.pk!);
+      sent.set(m.id, m.seq);
+      sentAt.set(m.id, m.ts);
+      queue.set(m.id, m.pk!);
       hw = Math.max(hw, Math.min(m.ts, m.rts ?? m.ts));
       if (queue.size > SENT_CAP) {
         const [id, pk] = queue.entries().next().value!;
@@ -805,7 +805,6 @@ export function cursor(
         sentAt.delete(id);
       }
       if (m.sealed) {
-        roomOf.set(m.seq, m.sealed.room);
         const room = secret.get(m.sealed.room);
         const target = overlaid(m);
         const why =

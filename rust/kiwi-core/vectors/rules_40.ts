@@ -423,8 +423,8 @@ const sealedIn: Raw[] = [
   say(17, "jow", { ...shut, re: [2], to: ["rui"] }),
   say(18, "ana", { ...shut, task: 2 }),
   say(19, "rui", shut),
-  { ...say(20, "ana", shut), id: "twice" },
-  { ...say(21, "ana"), id: "twice" },
+  say(20, "ana", shut),
+  say(21, "ana"),
   say(22, "ana", shut),
   ev(23, "ana", { op: "msg.delete", seq: 5 }, shut),
   say(6000, "dev"),
@@ -451,6 +451,35 @@ const sealed = {
     [12, noCheck],
     [19, "rui wasn't in that members-only room, or wrote with a key it no longer uses"],
     [12_002, overlay],
+  ],
+};
+
+const again = (m: Raw, seq: number): Raw => {
+  const { sealed: _sealed, ...rest } = m;
+  return { ...rest, seq, rts: T + seq * 1000 };
+};
+const letters: Raw[] = [
+  say(4, "ana", shut),
+  ev(5, "ana", { op: "msg.edit", seq: 4, body: "changed" }, shut),
+  ev(6, "jow", { op: "msg.delete", seq: 3 }, { sealed: shut.sealed }),
+];
+const copies = {
+  messages: [
+    ev(1, "jow", hutSeal, { opened: { name: "hut", members: seats("jow", "ana", "lead") }, proven: true }),
+    ev(2, "jow", task("a task")),
+    say(3, "jow"),
+    ...letters,
+    ...letters.map((m) => again(m, m.seq + 3)),
+    { ...say(10, "jow", shut), id: "m3" },
+    say(6000, "dev"),
+    say(11_500, "dev"),
+    ...letters.map((m) => again(m, m.seq + 12_000)),
+  ],
+  refused: [
+    [6, overlay],
+    ...[7, 8, 9].map((seq) => [seq, `a copy of #${seq - 3}, sent again`]),
+    [10, "a copy of #3, sent again"],
+    ...[12_004, 12_005, 12_006].map((seq) => [seq, `a copy of #${seq - 12_000}, sent again`]),
   ],
 };
 
@@ -482,4 +511,4 @@ const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["two parts", [1, 1], true],
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, lists })}\n`);
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, copies, lists })}\n`);
