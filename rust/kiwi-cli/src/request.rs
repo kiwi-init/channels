@@ -104,8 +104,7 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
     let field = match p.as_slice() {
         ["send"] | ["reply"] => "text",
         ["memory", "set"] => "value",
-        ["memory"] if args.get("key").is_some_and(|v| !v.is_null()) => "value",
-        ["note"]
+        ["memory"] | ["note"]
             if args.get("key").is_some_and(|v| !v.is_null())
                 && !args.get("clear").is_some_and(|v| v == &Value::Bool(true)) =>
         {
@@ -128,7 +127,7 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
         args.get(k)
             .is_some_and(|v| !v.is_null() && !is_dash(path, v))
     };
-    !given(field) && !given("file")
+    !given(field) && !given("file") && !given("append")
 }
 
 #[cfg(test)]
@@ -382,6 +381,21 @@ mod tests {
             r.args["_"],
             serde_json::json!(["context-line", "on", "--x"])
         );
+    }
+
+    #[test]
+    fn a_note_that_has_its_text_or_goes_leaves_stdin_alone() {
+        let asks = |line: &str| {
+            let cli = Cli::try_parse_from(line.split_whitespace()).unwrap();
+            let params = params_of(&cli, &Cli::command(), None, || Some("piped".into()));
+            params.args.contains_key("stdin")
+        };
+        assert!(asks("kiwi memory release"));
+        assert!(asks("kiwi memory set release"));
+        assert!(!asks("kiwi memory release --append more"));
+        assert!(!asks("kiwi memory set release --append more"));
+        assert!(!asks("kiwi memory release --file note.md"));
+        assert!(!asks("kiwi memory release --clear"));
     }
 
     #[test]

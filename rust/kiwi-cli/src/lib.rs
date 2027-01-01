@@ -154,8 +154,12 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     // nothing after it is a flag, it goes after `--` so the parser reads it as text (TS's
     // parser took any word with a space in it as text).
     if !argv.iter().any(|a| a == "--")
-        && let Some(i) = argv.iter().position(|a| {
-            a.starts_with('-') && a.contains(char::is_whitespace) && !a.starts_with("--")
+        && let Some(i) = (0..argv.len()).find(|&i| {
+            let a = &argv[i];
+            a.starts_with('-')
+                && a.contains(char::is_whitespace)
+                && !a.starts_with("--")
+                && (i == 0 || argv[i - 1] != "--append")
         })
         && !argv[i + 1..].iter().any(|a| a.starts_with('-'))
     {
@@ -970,28 +974,43 @@ mod tests {
         }
     }
 
-    fn words_after_kiwi(said: &str) -> Vec<String> {
-        said.split(' ')
-            .skip(1)
-            .take_while(|w| {
-                w.starts_with(|c: char| c.is_ascii_lowercase())
-                    && w.chars().all(|c| c.is_ascii_lowercase() || c == '-')
-            })
-            .map(String::from)
-            .collect()
+    fn spellings(said: &str) -> Vec<Vec<String>> {
+        let is_word = |w: &str| {
+            w.starts_with(|c: char| c.is_ascii_lowercase())
+                && w.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+        };
+        let said = said.strip_prefix("kiwi ").unwrap_or(said);
+        let words = said
+            .split_whitespace()
+            .map(|w| w.split('|').collect::<Vec<_>>())
+            .take_while(|either| either.iter().all(|w| is_word(w)));
+        let mut all = vec![vec![]];
+        for either in words {
+            all = all
+                .iter()
+                .flat_map(|before: &Vec<String>| {
+                    either
+                        .iter()
+                        .map(|w| [before.as_slice(), &[w.to_string()]].concat())
+                })
+                .collect();
+        }
+        all.retain(|words| !words.is_empty());
+        all
     }
 
-    fn command_named(words: &[String]) -> Option<clap::Command> {
+    fn command_named(words: &[String]) -> (Option<clap::Command>, bool) {
         let words = aliases::rewrite(words).map_or(words.to_vec(), |(new, _)| new);
         let mut at = tree::Cli::command();
-        for (i, word) in words.iter().enumerate() {
+        for (i, word) in words.iter().filter(|w| !w.starts_with('-')).enumerate() {
             match at.find_subcommand(word) {
                 Some(sub) => at = sub.clone(),
-                None if i == 0 => return None,
-                None => break,
+                None if i == 0 => return (None, false),
+                None if at.get_positionals().next().is_some() => break,
+                None => return (Some(at), false),
             }
         }
-        Some(at)
+        (Some(at), true)
     }
 
     fn takes(at: &clap::Command, flag: &str) -> bool {
@@ -1003,33 +1022,122 @@ mod tests {
             })
     }
 
-    #[test]
-    fn help_names_only_commands_and_options_that_exist() {
-        let blocks = HELP_ALL.split("\n  kiwi ").skip(1);
+    fn flags(said: &str) -> impl Iterator<Item = &str> {
+        said.split("--").skip(1).filter_map(|flag| {
+            let end = flag.find(|c: char| !c.is_ascii_lowercase() && c != '-');
+            let flag = &flag[..end.unwrap_or(flag.len())];
+            (!flag.is_empty()).then_some(flag)
+        })
+    }
+
+    fn wrong_in(help: &str) -> Vec<String> {
+        const WORDS_START: usize = 20;
+        let help = help.replace("kiwi lock NAME", "kiwi lock take NAME");
         let mut wrong = Vec::new();
-        for block in blocks {
+        for block in help.split("\n  kiwi ").skip(1) {
             let text = format!("kiwi {}", block.split("\n\n").next().unwrap_or(block));
-            let starts = text.match_indices("kiwi ").map(|(at, _)| &text[at..]);
-            let mut named = Vec::new();
-            for said in starts {
-                let words = words_after_kiwi(said);
-                let first = said.lines().next().unwrap_or(said);
-                match command_named(&words) {
-                    Some(command) => named.push(command),
-                    None if words.is_empty() => {}
-                    None => wrong.push(format!("no command: {first}")),
+            let mut head: Vec<clap::Command> = Vec::new();
+            let mut above: Vec<clap::Command> = Vec::new();
+            let mut named: Vec<clap::Command> = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                let usage = line.trim_start();
+                if line.len() - usage.len() >= WORDS_START {
+                    continue;
+                }
+                let usage = usage.split("  ").next().unwrap_or(usage);
+                let mut on_line = Vec::new();
+                for said in usage.split(" · ") {
+                    let mut here = Vec::new();
+                    for words in spellings(said) {
+                        match command_named(&words) {
+                            (Some(command), true) => here.push(command),
+                            _ => wrong.push(format!("no command {}: {said}", words.join(" "))),
+                        }
+                    }
+                    let unnamed = here.is_empty();
+                    for flag in flags(said) {
+                        let known = here.iter().any(|at| takes(at, flag))
+                            || (unnamed && head.iter().chain(&above).any(|at| takes(at, flag)));
+                        if !known {
+                            wrong.push(format!("no option --{flag}: {said}"));
+                        }
+                    }
+                    if i == 0 {
+                        head.extend(here.iter().cloned());
+                    }
+                    on_line.extend(here);
+                }
+                if !on_line.is_empty() {
+                    named.extend(on_line.iter().cloned());
+                    above = on_line;
                 }
             }
-            for flag in text.split("--").skip(1) {
-                let end = flag.find(|c: char| !c.is_ascii_lowercase() && c != '-');
-                let flag = &flag[..end.unwrap_or(flag.len())];
-                if !flag.is_empty() && !named.iter().any(|at| takes(at, flag)) {
+            for (at, _) in text
+                .match_indices("kiwi ")
+                .chain(text.match_indices("task "))
+            {
+                for words in spellings(&text[at..]) {
+                    named.extend(command_named(&words).0);
+                }
+            }
+            let words = text
+                .lines()
+                .filter(|l| l.len() - l.trim_start().len() >= WORDS_START);
+            for flag in words.flat_map(flags) {
+                if !named.iter().any(|at| takes(at, flag)) {
                     let first = text.lines().next().unwrap_or_default();
-                    wrong.push(format!("no option --{flag}: {first}"));
+                    wrong.push(format!("no option --{flag} in the words of: {first}"));
                 }
             }
         }
+        wrong
+    }
+
+    #[test]
+    fn help_names_only_commands_and_options_that_exist() {
+        let wrong = wrong_in(HELP_ALL);
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_line_of_help_about_nothing_is_noticed() {
+        for (line, why) in [
+            ("kiwi edit N \"text\"", "no command edit"),
+            ("kiwi task start|juggle T7", "no command task juggle"),
+            ("kiwi reply N · kiwi sing N", "no command sing"),
+            ("kiwi reply N --loud", "no option --loud"),
+            ("kiwi reply N\n     --loud", "no option --loud"),
+            (
+                "kiwi reply N\n                         with --loud",
+                "no option --loud",
+            ),
+        ] {
+            let wrong = wrong_in(&format!("Agents\n  {line}"));
+            assert!(
+                wrong.len() == 1 && wrong[0].starts_with(why),
+                "{line}: {wrong:?}"
+            );
+        }
+        assert!(wrong_in("Agents\n  kiwi task start|done T7 [--json]").is_empty());
+    }
+
+    #[test]
+    fn a_note_is_added_to_and_forgotten_the_way_help_says() {
+        let of = |args: &[&str]| {
+            let args = std::iter::once(NAME).chain(args.iter().copied());
+            request::of(&tree::Cli::try_parse_from(args).unwrap())
+        };
+        for path in [&["memory"][..], &["memory", "set"]] {
+            let added = of(&[path, &["release", "--append", "- a line", "--ttl", "7d"]].concat());
+            assert_eq!(added.path, path);
+            assert_eq!(added.args["_"], serde_json::json!(["release"]));
+            assert_eq!(added.args["append"], "- a line");
+            assert_eq!(added.args["ttl"], "7d");
+        }
+        let gone = of(&["memory", "release", "--clear"]);
+        assert_eq!(gone.path, ["memory"]);
+        assert_eq!(gone.args["clear"], true);
+        assert_eq!(of(&["--since"]).args["since"], "24h");
     }
 
     #[test]

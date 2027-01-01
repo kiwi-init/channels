@@ -366,6 +366,34 @@ fn the_commands_an_agent_is_told_about_work() {
 }
 
 #[test]
+fn a_note_grows_and_goes_as_help_says() {
+    let seat = Seat::new(plain, 1);
+    seat.ok(&["memory", "release", "first line"]);
+    seat.ok(&["memory", "release", "--append", "- second line"]);
+    let note = seat.ok(&["memory", "release"]);
+    assert!(
+        note.contains("first line") && note.contains("- second line"),
+        "{note}"
+    );
+    seat.ok(&["memory", "release", "--clear"]);
+    let note = seat.output(&["memory", "release"]);
+    assert!(!said(&note).contains("first line"), "{}", said(&note));
+}
+
+#[test]
+fn since_says_what_changed_and_not_who_is_here() {
+    let seat = Seat::new(plain, 3);
+    let board = seat.ok(&["status"]);
+    for asked in [&["since"][..], &["since", "#1"], &["--since", "24h"]] {
+        let changed = seat.ok(asked);
+        assert!(changed.starts_with("since "), "{asked:?}: {changed}");
+        assert_ne!(changed, board, "{asked:?}");
+    }
+    let refused = seat.refused(&["since", "nonsense"]);
+    assert!(refused.contains("bad duration"), "{refused}");
+}
+
+#[test]
 fn a_long_answer_is_said_to_the_others() {
     let seat = Seat::new(plain, 3);
     let said = seat.ok(&["answering", "#2"]);

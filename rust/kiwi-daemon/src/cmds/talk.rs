@@ -81,6 +81,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["react"] => Some(react(shared, c).await),
         ["internal"] if pos(c, 0) == Some("answering") => Some(answering(shared, c).await),
         ["since"] => Some(since(shared, c).await),
+        [] if arg(c, "since").is_some() => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
         [] => Some(dashboard(shared, c).await),
         ["listen"] => Some(listen(shared, c).await),

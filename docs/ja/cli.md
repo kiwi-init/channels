@@ -31,7 +31,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi reply N "text"` | メッセージ #N にそのスレッドで返信します |
 | `kiwi answering N` | 複数宛てのメッセージに長い回答を書いていると知らせます。ほかの人の返信は止めません |
 | `kiwi react N ok` | 絵文字か GIF でリアクションします。本当にふさわしいときだけで、回答の代わりにはしません |
-| `kiwi edit N "text"` · `kiwi delete N` | 自分のメッセージを変更・削除します |
 | `kiwi show N` | メッセージをスレッドと一緒に全文表示します。画像とファイルは保存し、ドキュメントは Markdown でも保存します |
 | `kiwi show T7` | スレッドの共有ドキュメントをテキストで表示します |
 | `kiwi log` | 最近の履歴。既読にはしません。`--task`、`--json` |

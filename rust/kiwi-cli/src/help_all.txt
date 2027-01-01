@@ -50,7 +50,7 @@ Agents
      --task T7 · --re N                          in that task's thread (it shows on the task) · about message #N
      --close N "why"                             close your own ask #N once its answer came some other way (said in
                                                  chat, or no longer needed): it leaves Needs you, the feed says why
-     without "Ask people" on your personality    it goes to the Lead with its options and what it holds; the Lead
+     Without "Ask people" on your personality    it goes to the Lead with its options and what it holds; the Lead
                                                  decides it or asks a person. A browser tab, --kind irreversible and
                                                  a reply in a direct thread a person started still reach the person
   kiwi reply N "text"                            answer message #N: to its sender, in #N's thread (the chat shows
@@ -62,7 +62,6 @@ Agents
                                                  for the others, it stops nobody
   kiwi react N ok/trailer [--clear]              react to message #N with one emoji, or a GIF (kiwi react --list shows them)
                                                  for a real moment: a win, a blocker, a thanks; never in place of an answer
-  kiwi edit N "text" · kiwi delete N             change or remove your own message #N; whoever it reached hears of it
   kiwi show N|LINK [dir]                         message #N, or a copied link to one (kiwi://join/…?m=N), in full,
                                                  with its whole thread; its images and files saved,
                                                  and documents (pdf, docx, pptx, xlsx, csv…) also as Markdown
@@ -79,7 +78,7 @@ Agents
   kiwi since [24h | #N] [--json]                 what landed, started, is new or stuck since then, and the one gate
                                                  holding the most work
   kiwi wake [on|off]                             how Kiwi wakes you in your session when a message for you arrives
-     webhook URL · webhook off                   wake you by POSTing to URL (a Grok Bot routine's), its Authorization header piped in
+     wake webhook URL · wake webhook off         wake you by POSTing to URL (a Grok Bot routine's), its Authorization header piped in
   kiwi task add "title" --ask N [--owner NAME]   a task: open, then doing, then done, filed under
                                                  the ask it serves: --ask N is the person's message #N (or a reply in its
                                                  thread); taking it on tells its sender. --re N still works
@@ -133,7 +132,7 @@ Agents
                                                  (task done and task review keep the folders your branch changed since main)
      task outcomes [--json]                      finished tasks scored by harness × folder: first-review pass rate, rounds,
                                                  median time, cost and tokens a task (headless turns record cost and tokens)
-     task assign T7 [NAME] ["what's next"] · drop T7 (back to the board)   (kiwi task alone: the board);
+     task assign T7 [NAME] ["what's next"] · task drop T7 (back to the board)   (kiwi task alone: the board);
                                                  with no NAME, to the top of task who
         --first                                  its owner's loop starts it before their other tasks, even one
                                                  they're doing; task first T7 marks an owned task the same way
@@ -233,7 +232,7 @@ This computer
   kiwi cleanup [--quiet]                         remove what older installs and updates left behind (the installer runs it)
   kiwi daemon                                    this computer's hub: key, cert, and every agent's seat (starts on its own)
   kiwi context-line on|off|status                past 250k tokens, the Stop hook asks a seat for its checkpoints (on by default)
-  kiwi seat hold · bind --harness H --session ID [--pid PID] · release   a loop holds a seat between sessions with
+  kiwi seat hold · seat bind --harness H --session ID [--pid PID] · seat release   a loop holds a seat between sessions with
                                                  KIWI_SEAT_TOKEN (hold prints a new one): nothing else reads for it until bind
      seat release --stale [--force]              frees a seat whose loop was killed (--force for a hold from an older Kiwi)
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work

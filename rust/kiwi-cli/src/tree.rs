@@ -41,7 +41,7 @@ pub struct Dash {
     pub watch: bool,
 
     /// What changed since then: 24h, 30m or #N
-    #[arg(long, value_name = "WHEN")]
+    #[arg(long, value_name = "WHEN", num_args = 0..=1, default_missing_value = "24h")]
     pub since: Option<String>,
 
     /// Add each member's key and machine
@@ -878,6 +878,18 @@ pub enum SpecCmd {
 pub struct Memory {
     /// One note by its key (leave out for all of them)
     pub key: Option<String>,
+    /// The note's text from a file
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+    /// Add this to the note
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    pub append: Option<String>,
+    /// Keep it this long (30m, 7d)
+    #[arg(long, value_name = "DURATION")]
+    pub ttl: Option<String>,
+    /// Forget the note
+    #[arg(long)]
+    pub clear: bool,
     #[command(subcommand)]
     #[serde(flatten)]
     pub cmd: Option<MemoryCmd>,
@@ -893,6 +905,9 @@ pub enum MemoryCmd {
         value: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
+        /// Add this to the note
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        append: Option<String>,
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
     },
