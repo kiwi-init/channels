@@ -50,7 +50,7 @@ export const clearWindow = (): void => void clearShell?.kiwi_window_clear();
 
 const frostShell = mac
   ? dlopen(shellPath, {
-      kiwi_window_frost: { args: [FFIType.ptr, FFIType.function], returns: FFIType.bool },
+      kiwi_window_frost: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.bool },
       kiwi_frost_allowed: { args: [], returns: FFIType.bool },
       kiwi_frost_force_for_test: { args: [FFIType.i32], returns: FFIType.void },
       kiwi_frost_opaque_for_test: { args: [FFIType.i32], returns: FFIType.void },
