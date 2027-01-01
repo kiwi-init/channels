@@ -20,7 +20,9 @@ class WorkerGone extends Error {}
 
 export interface SearchPlace {
   file(name: string): string;
+  remove(file: string): Promise<void>;
   spawn(): SearchWorker;
+  trouble(text: string): void;
 }
 
 export async function indexKey(sk: string, roomId: string): Promise<string> {
@@ -32,20 +34,23 @@ export async function indexKey(sk: string, roomId: string): Promise<string> {
 
 const IDLE_MS = 60_000;
 const SAVE_MS = 30_000;
+export const MAX_ENDS = 3;
 
 type Args<K extends SearchOp> = SearchCalls[K]["args"];
 
 export class SearchHost {
   private worker: SearchWorker | null = null;
   private nextId = 1;
-  private readonly pending = new Map<number, { done: (v: SearchCalls[SearchOp]["value"]) => void; fail: (e: Error) => void }>();
+  private readonly pending = new Map<number, { code: string; op: SearchOp; done: (v: SearchCalls[SearchOp]["value"]) => void; fail: (e: Error) => void }>();
   private readonly files = new Map<string, IndexFile>();
   private readonly loaded = new Map<string, Promise<number>>();
   private readonly idle = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly saves = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly ends = new Map<string, number>();
 
   constructor(
     private readonly spawn: () => SearchWorker,
+    private readonly trouble: (text: string) => void,
     private readonly idleMs = IDLE_MS,
     private readonly saveMs = SAVE_MS,
   ) {}
@@ -92,9 +97,10 @@ export class SearchHost {
   }
 
   async forget(code: string): Promise<void> {
-    if (this.files.has(code)) await this.call(code, "forget", {}).catch(() => null);
+    if (this.worker) await this.send(code, "forget", {}).catch(() => null);
     this.files.delete(code);
     this.loaded.delete(code);
+    this.ends.delete(code);
     this.stopIdle(code);
     this.stopSave(code);
     this.retire();
@@ -115,6 +121,7 @@ export class SearchHost {
   }
 
   private ready(code: string): Promise<number> {
+    if ((this.ends.get(code) ?? 0) >= MAX_ENDS) return Promise.reject(new Error("this channel's search index stopped the search worker too often, so it stays off until Channels starts again"));
     let p = this.loaded.get(code);
     if (!p) {
       const at = this.files.get(code);
@@ -140,7 +147,7 @@ export class SearchHost {
     const w = this.alive();
     const id = this.nextId++;
     return new Promise<SearchCalls[K]["value"]>((done, fail) => {
-      this.pending.set(id, { done: done as (v: SearchCalls[SearchOp]["value"]) => void, fail });
+      this.pending.set(id, { code, op, done: done as (v: SearchCalls[SearchOp]["value"]) => void, fail });
       w.postMessage({ id, op, code, ...args } as SearchAsk);
     });
   }
@@ -156,10 +163,20 @@ export class SearchHost {
       else p.fail(new Error(r.error));
     });
     w.onExit((why) => {
-      if (this.worker === w) this.gone(why);
+      if (this.worker !== w) return;
+      this.noteEnd(why);
+      this.gone(why);
     });
     this.worker = w;
     return w;
+  }
+
+  private noteEnd(why: string): void {
+    const at = this.pending.values().next().value;
+    if (!at) return this.trouble(`the search worker ended while it had nothing to do: ${why}`);
+    const ends = (this.ends.get(at.code) ?? 0) + 1;
+    this.ends.set(at.code, ends);
+    this.trouble(`the search worker ended during "${at.op}", ${ends} of ${MAX_ENDS} times for this channel: ${why}`);
   }
 
   private gone(why: string): void {

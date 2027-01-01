@@ -1,6 +1,6 @@
 import { covers, feed, NOTHING_FED, type Fed } from "./search-feed.ts";
 import { SearchIndex } from "./search-index.ts";
-import { readIndexFile, removeIndexFile, writeIndexFile } from "./search-store.ts";
+import { readIndexFile, writeIndexFile } from "./search-store.ts";
 import type { SearchAsk, SearchCalls, SearchOp } from "./search-types.ts";
 
 interface Open {
@@ -52,12 +52,9 @@ export class SearchCore {
         if (o) await this.save(o);
         return null;
       }
-      case "forget": {
-        const o = this.open.get(ask.code);
+      case "forget":
         this.close(ask.code);
-        if (o) await removeIndexFile(o.file);
         return null;
-      }
       case "unload":
         await this.unload(ask.code);
         return null;

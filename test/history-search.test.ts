@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
+import { removeIndexFile } from "../desktop/src/search-files.ts";
 import { acceptSeat, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { foldRoster } from "@kiwi/channel/fold-roster.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -25,8 +26,9 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+let seats: ChannelIdentityView[] = [];
+
 function keyring(): Keyring {
-  let seats: ChannelIdentityView[] = [];
   const host: KeyHost = {
     relay: () => server.url.origin,
     seats: () => seats,
@@ -43,12 +45,12 @@ function keyring(): Keyring {
     person: () => null,
     mine: () => null,
     budget: memoryBudget(),
-    search: () => ({ file: (name) => join(searchDir, name), spawn: () => bunSearchWorker() }),
+    search: () => ({ file: (name) => join(searchDir, name), remove: removeIndexFile, spawn: () => bunSearchWorker(), trouble: () => {} }),
   };
   return new Keyring(host);
 }
 
-test("main indexes sealed archive rows in a worker, searches them by room, seals the index on quit, and leaving deletes it (T977)", async () => {
+test("main indexes sealed archive rows in a worker, searches them by room, seals the index on quit, and leaving deletes it, also when nobody opened the channel since the app started (T977)", async () => {
   const k = keyring();
   const { code } = await k.create("archive", null, null);
   if (!code) throw new Error("no join code");
@@ -75,6 +77,10 @@ test("main indexes sealed archive rows in a worker, searches them by room, seals
   expect(readFileSync(join(searchDir, files[0]!)).includes(Buffer.from("REPORT-SENTINEL"))).toBe(false);
   expect((await k.searchHistory(code, { query: "report", rooms: ["general"], limit: 50, head }))?.hits.length).toBe(3);
 
-  await k.forget(code);
-  expect(existsSync(join(searchDir, files[0]!))).toBe(false);
+  await k.flushSearch();
+  const cut = join(searchDir, `${files[0]!}.${process.pid}.tmp`);
+  writeFileSync(cut, "half a save");
+  writeFileSync(join(searchDir, "another-channel.idx"), "stays");
+  await keyring().forget(code);
+  expect(readdirSync(searchDir)).toEqual(["another-channel.idx"]);
 });

@@ -154,6 +154,8 @@ function watched(ev: Live): FollowEvent | null {
   }
 }
 
+const indexName = (roomId: string, pk: string): string => `${roomId}-${pk.replace(/[^A-Za-z0-9_-]/g, "")}.idx`;
+
 export class Keyring implements ChannelOps {
   private readonly open = new Map<string, Channel>();
   private readonly making = new Set<string>();
@@ -392,7 +394,14 @@ export class Keyring implements ChannelOps {
 
   async forget(code: string): Promise<void> {
     for (const check of this.joinChecks) if (check.code === code) check.cancelled = true;
-    await this.searcher()?.host.forget(code);
+    const s = this.searcher();
+    if (s) {
+      await s.host.forget(code);
+      for (const c of this.host.seats()) {
+        const roomId = c.code === code ? channelAccess(c)?.roomId : undefined;
+        if (roomId) await s.place.remove(s.place.file(indexName(roomId, c.pk)));
+      }
+    }
     this.letGo(code);
     await this.host.forget(code);
   }
@@ -467,7 +476,15 @@ export class Keyring implements ChannelOps {
   private searcher(): { host: SearchHost; place: SearchPlace } | null {
     if (this.searching === undefined) {
       const place = this.host.search?.() ?? null;
-      this.searching = place ? { host: new SearchHost(() => place.spawn()), place } : null;
+      this.searching = place
+        ? {
+            host: new SearchHost(
+              () => place.spawn(),
+              (text) => place.trouble(text),
+            ),
+            place,
+          }
+        : null;
     }
     return this.searching;
   }
@@ -481,7 +498,7 @@ export class Keyring implements ChannelOps {
     const seat = this.seat(code, true);
     const access = channelAccess(seat);
     if (!s || !access) return null;
-    await s.host.open(code, { file: s.place.file(`${access.roomId}-${seat.pk.replace(/[^A-Za-z0-9_-]/g, "")}.idx`), key: await indexKey(seat.sk, access.roomId), roomId: access.roomId });
+    await s.host.open(code, { file: s.place.file(indexName(access.roomId, seat.pk)), key: await indexKey(seat.sk, access.roomId), roomId: access.roomId });
     return { host: s.host, access };
   }
 

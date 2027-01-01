@@ -9,6 +9,7 @@ import type { Signed, SigningBudget } from "@kiwi/core/sas.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
 import { writePrivate } from "./guard.ts";
 import { Keyring } from "./keyring.ts";
+import { removeIndexFile } from "./search-files.ts";
 import { searchWorker } from "./search-spawn.ts";
 import { serveKeys, type HostToKeys, type KeysToHost } from "./keys-server.ts";
 import { keysParent, type PagePort } from "./keys-shim.ts";
@@ -23,7 +24,8 @@ interface Memory {
 }
 
 const parent = keysParent();
-process.on("unhandledRejection", (why) => parent.postMessage({ type: "trouble", id: 0, text: troubleText(why) }));
+const trouble = (why: unknown): void => parent.postMessage({ type: "trouble", id: 0, text: troubleText(why) });
+process.on("unhandledRejection", trouble);
 let relay = "";
 let dir = "";
 let seats: ChannelIdentityView[] = [];
@@ -121,7 +123,7 @@ const keyring = new Keyring({
   docStore: (seat) => (dir ? fileDocStore(docsDir(seat.roomId, seat.pk), seat) : null),
   search: () => {
     const worker = searchWorker();
-    return dir && worker ? { file: (name) => path.join(dir, "search", name), spawn: worker.spawn } : null;
+    return dir && worker ? { file: (name) => path.join(dir, "search", name), remove: removeIndexFile, spawn: worker.spawn, trouble } : null;
   },
 });
 
