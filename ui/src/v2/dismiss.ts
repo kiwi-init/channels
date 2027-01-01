@@ -55,7 +55,7 @@ export function inFront(): Front | null {
   const top = topLayer()
   const first = asks.at(-1)
   if (first && first.over === top) return { what: first, close: first.ask }
-  return top && (top.modal || !dialogOpen()) ? { what: top.shows() ?? top, close: top.close } : null
+  return top && (top.modal || !dialogOpen()) ? { what: top, shows: top.shows(), close: top.close } : null
 }
 
 function escapeTop(e: KeyboardEvent) {

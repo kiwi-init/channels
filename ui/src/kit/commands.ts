@@ -22,6 +22,7 @@ export function onCommand(l: Listener): () => void {
 
 export interface Front {
   readonly what: unknown
+  readonly shows?: string | undefined
   close(): void
 }
 
@@ -43,7 +44,8 @@ export async function closeAsked(request: number, taken: (request: number) => Pr
     // The app closes the window itself when nobody takes its request.
     return false
   })
-  if (mine && front?.().what === asked.what) asked.close()
+  const now = mine ? front?.() : undefined
+  if (now && now.what === asked.what && now.shows === asked.shows) asked.close()
 }
 
 export const channelOf = (command: UiCommand): number | null => {

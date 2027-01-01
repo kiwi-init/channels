@@ -356,14 +356,21 @@ describe("v2 layer Escape and inFront stack", () => {
 })
 
 describe("Close asks the app first, and the panel can show something else by then", () => {
-  const during = async (meanwhile: Parameters<typeof navigate>[1] | null) => {
+  const during = async (...meanwhile: Parameters<typeof navigate>[1][]) => {
     makeDom()
     let nav = navigate(startNav("c"), { to: "task", task: 12 })
     const shut = () => void (nav = navigate(nav, { to: "panel", panel: null }))
-    track(pushLayer(shut, false, () => JSON.stringify([nav.channel, nav.panel])))
+    const column = () => pushLayer(shut, false, () => JSON.stringify([nav.channel, nav.panel]))
+    let drop = column()
+    track(() => drop())
     track(onCloseFront(() => inFront() ?? { what: "window", close: () => {} }))
     await closeAsked(1, async () => {
-      if (meanwhile) nav = navigate(nav, meanwhile)
+      for (const go of meanwhile) {
+        const had = nav.panel
+        nav = navigate(nav, go)
+        if (had && !nav.panel) drop()
+        else if (!had && nav.panel) drop = column()
+      }
       return true
     })
     return nav.panel
@@ -371,7 +378,11 @@ describe("Close asks the app first, and the panel can show something else by the
 
   test("another task in the same column stays, the task that was there closes", async () => {
     expect(await during({ to: "task", task: 14 })).toEqual({ kind: "task", task: 14 })
-    expect(await during(null)).toBeNull()
+    expect(await during()).toBeNull()
+  })
+
+  test("the same task, closed and opened again meanwhile, stays", async () => {
+    expect(await during({ to: "task", task: 12 }, { to: "task", task: 12 })).toEqual({ kind: "task", task: 12 })
   })
 
   test("the column says what it shows", () => {
