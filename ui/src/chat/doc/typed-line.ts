@@ -2,11 +2,10 @@ import type { Node } from "prosemirror-model"
 import { TextSelection, type EditorState, type Transaction } from "prosemirror-state"
 
 import { isEmpty } from "~/chat/doc/blocks"
-import { thisWindow } from "~/chat/doc/made"
 import { attrsOf, newBlockId, schema, type BlockAttrs, type BlockKind } from "~/chat/doc/schema"
 
 export function makeBlock(kind: BlockKind, author: string, at: number, text = ""): Node {
-  const attrs: BlockAttrs = { id: newBlockId(), kind, author, at, by: thisWindow, re: null, quote: null }
+  const attrs: BlockAttrs = { id: newBlockId(), kind, author, at, by: "", re: null, quote: null }
   return schema.nodes.block.create(attrs, schema.nodes.paragraph.create(null, text ? schema.text(text) : null))
 }
 
