@@ -54,6 +54,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - if: ${{ !contains(fromJSON('["", "scale", "all"]'), inputs.jobs) }}
+        env:
+          JOBS: ${{ inputs.jobs }}
+        run: echo "no job named $JOBS; the jobs are scale, doc, upgrade, replies and all"; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/browser
