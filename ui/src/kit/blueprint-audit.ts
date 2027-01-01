@@ -1,5 +1,5 @@
 export interface Issue {
-  kind: "covered" | "small" | "cut" | "outside" | "near" | "height" | "stray" | "sideways"
+  kind: "covered" | "small" | "cut" | "outside" | "near" | "stray" | "sideways"
   text: string
   left: number
   top: number
@@ -9,15 +9,13 @@ export interface Issue {
 
 const ACTS = "button, a[href], input, textarea, select, [role='button']"
 const TEXTS = "h1, h2, h3, button, a, span, p, li, dt, dd, time, label"
-const GRID = 8
 const MIN_TARGET = 24
 const CUT_SHOWN = 48
 const NEAR = 2
 const MOST = 40
-const TALLEST = 44
 const STRAY = 12
 const COMMON = 3
-const STRIPS = ".seg, .rail"
+const STRIPS = ".seg"
 const PROSE = ".md, .msg-text, pre, table, .doc, .bp"
 
 const half = (n: number): number => Math.round(n * 2) / 2
@@ -57,17 +55,15 @@ function filled(el: Element): boolean {
   return style.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(style.borderTopWidth) > 0 || style.boxShadow !== "none"
 }
 
-function plain(el: Element): boolean {
+function contentLeft(el: Element, box: DOMRect): number {
   const style = getComputedStyle(el)
-  const bare = style.backgroundColor === "rgba(0, 0, 0, 0)" && parseFloat(style.borderTopWidth) === 0
-  return bare && (el.tagName === "INPUT" || parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) === 0)
+  return half(box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft))
 }
 
 const at = (kind: Issue["kind"], text: string, box: DOMRect): Issue => ({ kind, text, left: half(box.left), top: half(box.top), width: half(box.width), height: half(box.height) })
 
 export function audit(width: number, height: number, columns: readonly number[]): Issue[] {
   const issues: Issue[] = []
-  const heights = new Map<string, { n: number; box: DOMRect }>()
   const lefts: { x: number; box: DOMRect; name: string }[] = []
   for (const el of document.querySelectorAll<HTMLElement>(ACTS)) {
     const box = seen(el, width, height)
@@ -79,21 +75,12 @@ export function audit(width: number, height: number, columns: readonly number[])
     const stranger = top && top !== el && !el.contains(top) && !top.contains(el) ? top : null
     const pane = scroller(el)
     const over = stranger && !(pane && !pane.contains(stranger)) ? (stranger.closest(ACTS) ?? (pane ? null : stranger)) : null
-    const modal = over?.closest("dialog, [role='dialog'], [aria-modal='true'], .palette, .rail-menu, .v2-scrim")
+    const modal = over?.closest("dialog, [role='dialog'], [aria-modal='true'], .rail-menu, .v2-scrim")
     if (over && over !== el && !over.contains(el) && !el.contains(over) && (!modal || modal.contains(el))) issues.push(at("covered", `${name} is under ${nameOf(over)}`, box))
     if (box.left < -0.5 || box.right > width + 0.5) issues.push(at("outside", `${name} runs outside the window`, box))
     const inline = getComputedStyle(el).display === "inline"
     if (!inline && box.width < MIN_TARGET - 0.5 && box.height < MIN_TARGET - 0.5) issues.push(at("small", `${name} is ${half(box.width)}×${half(box.height)}, under ${MIN_TARGET}px`, box))
-    if (!inline && el.tagName !== "TEXTAREA" && box.height <= TALLEST && !plain(el) && Math.abs(box.height / GRID - Math.round(box.height / GRID)) * GRID > 0.25) {
-      const key = `${el.classList[0] ?? el.tagName.toLowerCase()} ${half(box.height)}`
-      const had = heights.get(key)
-      heights.set(key, { n: (had?.n ?? 0) + 1, box: had?.box ?? box })
-    }
     lefts.push({ x: half(box.left), box, name })
-  }
-  for (const [key, { n, box }] of heights) {
-    const [cls, h] = key.split(" ")
-    issues.push(at("height", `.${cls} is ${h}px high, off the ${GRID}px grid${n > 1 ? ` (${n} of them)` : ""}`, box))
   }
   for (const el of document.querySelectorAll<HTMLElement>(TEXTS)) {
     if (el.scrollWidth <= el.clientWidth + 1 || el.clientWidth >= CUT_SHOWN || !el.clientWidth) continue
@@ -131,21 +118,21 @@ export function audit(width: number, height: number, columns: readonly number[])
     const box = seen(el, width, height)
     if (box) issues.push(at("sideways", `${nameOf(el).split(' "')[0]} scrolls sideways by ${el.scrollWidth - el.clientWidth}px`, box))
   }
-  const starts: { x: number; box: DOMRect; name: string }[] = []
+  const starts: { x: number; content: number; box: DOMRect; name: string }[] = []
   for (const el of document.querySelectorAll<HTMLElement>(TEXTS)) {
     const first = el.firstChild
     if (first?.nodeType !== Node.TEXT_NODE || !first.textContent?.trim() || el.closest(PROSE) || el.closest(STRIPS) || el.previousElementSibling) continue
     if (!seen(el, width, height)) continue
-    const held = el.closest(`${ACTS}, .av, .chip, .count`)
+    const held = el.closest(`${ACTS}, .av, .chip`)
     if (held && filled(held)) {
       const box = held.getBoundingClientRect()
-      if (!starts.some((s) => s.box.left === box.left && s.box.top === box.top)) starts.push({ x: half(box.left), box, name: nameOf(held) })
+      if (!starts.some((s) => s.box.left === box.left && s.box.top === box.top)) starts.push({ x: half(box.left), content: contentLeft(held, box), box, name: nameOf(held) })
       continue
     }
     const range = document.createRange()
     range.selectNodeContents(first)
     const box = range.getBoundingClientRect()
-    if (box.width > 0) starts.push({ x: half(box.left), box, name: nameOf(el) })
+    if (box.width > 0) starts.push({ x: half(box.left), content: half(box.left), box, name: nameOf(el) })
   }
   for (let i = 1; i < edges.length; i++) {
     const from = edges[i - 1] ?? 0
@@ -154,7 +141,7 @@ export function audit(width: number, height: number, columns: readonly number[])
     const counts = new Map<number, number>()
     for (const s of here) counts.set(s.x, (counts.get(s.x) ?? 0) + 1)
     for (const s of here) {
-      if ((counts.get(s.x) ?? 0) > 1) continue
+      if ((counts.get(s.x) ?? 0) > 1 || (s.content !== s.x && (counts.get(s.content) ?? 0) >= COMMON)) continue
       const near = [...counts].filter(([x, n]) => n >= COMMON && Math.abs(x - s.x) > 0.5 && Math.abs(x - s.x) <= STRAY).sort((a, b) => Math.abs(a[0] - s.x) - Math.abs(b[0] - s.x))[0]
       if (near) issues.push(at("stray", `${s.name} starts alone at x ${s.x}, ${half(Math.abs(near[0] - s.x))}px from ${near[1]} others at x ${near[0]}`, s.box))
     }

@@ -33,20 +33,18 @@ interface Plan {
 }
 
 const COLUMNS: readonly (readonly [string, "left" | "right" | "both"])[] = [
-  [".side", "right"],
-  [".set-nav", "right"],
-  [".main .composer", "both"],
-  [".board-list", "both"],
-  [".calm", "both"],
-  [".set-body", "both"],
-  ["aside.panel", "left"],
-  [".track", "left"],
+  [".v2-side", "right"],
+  [".v2-rail", "left"],
+  [".v2-main .composer", "both"],
+  [".v2-specs-top", "both"],
+  [".v2-page .page-text", "both"],
+  [".v2-sheet-detail", "left"],
 ]
 const ROWS: readonly (readonly [string, "top" | "bottom" | "both"])[] = [
-  [".top", "bottom"],
-  [".main .composer", "both"],
+  [".v2-bar", "bottom"],
+  [".v2-main .composer", "both"],
 ]
-const CENTRED = [".top-here", ".chan:not(.is-bare):not(.has-panel) .main .composer", ".calm"]
+const CENTRED = [".v2-sheet"]
 const MIN_SPAN = 28
 const NEAR = 4
 const RULER = 2
@@ -54,46 +52,39 @@ const PICK_MS = 1400
 const QUIET_MS = 600
 const GROUP_CAP = 40
 const PARTS: readonly string[] = [
-  ".rail",
-  ".rail-gear",
-  ".top",
-  ".top-drawer",
-  ".top-here",
-  ".side-chan",
-  ".top-tools .icon-btn:last-child",
-  ".side",
-  ".side-row.is-on",
-  ".main",
+  ".v2-side",
+  ".v2-side-strip",
+  ".v2-side-row.is-current",
+  ".v2-bar",
+  ".v2-bar-title",
+  ".v2-bar-tools",
+  ".v2-main",
   ".feed-list",
-  ".main .composer",
-  ".main .send",
-  ".track",
-  ".track-head",
-  ".track-bar",
-  ".track-next",
-  "aside.panel",
-  "aside.panel .panel-head",
-  "aside.panel .panel-title",
-  "aside.panel .panel-body",
-  ".board-list",
-  ".now",
-  ".lanes",
-  ".needs-list",
-  ".calm",
-  ".set-nav",
-  ".set-body",
+  ".v2-main .composer",
+  ".v2-main .send",
+  ".v2-decide",
+  ".v2-specs-page",
+  ".v2-page .page-text",
+  ".v2-rail",
+  ".v2-rail-row.is-current",
+  ".v2-rail .panel-head",
+  ".v2-rail .panel-title",
+  ".v2-rail .panel-body",
+  ".v2-needs-drawer",
+  ".v2-index",
+  ".v2-sheet",
+  ".v2-sheet-side",
+  ".v2-sheet-detail",
 ]
 const GROUPS: readonly (readonly [string, "x" | "y"])[] = [
-  [".rail .tile", "x"],
-  [".side section", "y"],
-  [".side .heading", "y"],
-  [".side .side-row", "y"],
-  [".track .side-row", "y"],
+  [".v2-side-item", "y"],
+  [".v2-rail-section", "y"],
+  [".v2-rail-section .v2-agent-row", "y"],
   [".feed-list > .msg", "y"],
-  [".lane", "x"],
-  [".needs-card", "y"],
+  [".v2-spec-line", "y"],
+  [".v2-sheet-row", "y"],
 ]
-const TEXT_EDGES: readonly string[] = [".side .heading h3", ".side .side-label, .side .side-name", ".track .side-label", ".msg:not(.is-mine) .msg-text", ".msg .msg-name"]
+const TEXT_EDGES: readonly string[] = [".v2-side-name", ".v2-rail-head h2", ".v2-rail-name", ".msg:not(.is-mine) .msg-text", ".msg .msg-name"]
 
 const boxOf = (selector: string): DOMRect | null => {
   const box = document.querySelector(selector)?.getBoundingClientRect()
@@ -104,8 +95,7 @@ const half = (n: number): number => Math.round(n * 2) / 2
 
 const GRID = 8
 const onGrid = (n: number): boolean => Math.abs(n / GRID - Math.round(n / GRID)) * GRID <= 0.25
-const FLOWS = /feed|msg|calm|set-body|board|lanes|needs|track-next|panel-body/
-const SIZED = /top-here|side-chan|panel-title|feed|msg|\.main$/
+const SIZED = /bar-title|panel-title|feed|msg|\.v2-main$/
 
 function measure(): Plan {
   const width = window.innerWidth
@@ -130,16 +120,10 @@ function measure(): Plan {
   })
   const inside = (edge: number, end: number): boolean => edge > 0.5 && edge < end - 0.5
   const at = (box: DOMRect, selector: string): string => {
-    const flows = FLOWS.test(selector)
     const right = width - box.right
     const bottom = height - box.bottom
     const centred = Math.abs(box.left - right) <= 1
-    const off = [
-      centred || onGrid(box.left) || onGrid(right) ? "" : "x",
-      flows || onGrid(box.top) || onGrid(bottom) ? "" : "y",
-      SIZED.test(selector) || onGrid(box.width) || (onGrid(box.left) && onGrid(right)) ? "" : "w",
-      flows || SIZED.test(selector) || box.height <= 4 || onGrid(box.height) || (onGrid(box.top) && onGrid(bottom)) ? "" : "h",
-    ].filter(Boolean)
+    const off = [centred || onGrid(box.left) || onGrid(right) ? "" : "x", SIZED.test(selector) || onGrid(box.width) || (onGrid(box.left) && onGrid(right)) ? "" : "w"].filter(Boolean)
     return `x ${half(box.left)} y ${half(box.top)} w ${half(box.width)} h ${half(box.height)} right ${half(right)} bottom ${half(bottom)} ${off.length ? `off grid ${off.join(" ")}` : "on grid"}`
   }
   const notes = [`bp: window w ${width} h ${height} centre ${width / 2}`]
