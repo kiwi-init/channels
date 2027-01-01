@@ -22,10 +22,12 @@ use kiwi_core::up::ready::{NO_ANSWER_YET, Report, ReportResult};
 use kiwi_core::up::{Record, has_channel, n, s};
 use kiwi_core::wake::{WakeHarness, WakePath, WakeRecord, wake_path};
 use kiwi_harness::claude_session::{Status, claude_session};
-use kiwi_harness::claude_transcript::{Answer, answer, transcript_at, transcript_sizes};
+use kiwi_harness::claude_transcript::{
+    Answer, Sizes, answer, sizes_of, transcript_at, transcript_sizes,
+};
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -344,9 +346,10 @@ impl Run<'_> {
 
     fn reserve(&self, token: &str) -> Result<Vec<(String, Record)>, Restored> {
         let config_dir = claude_dir(&self.vars);
-        let has_answered = |id: &str, read_to: u64| {
+        let has_answered = |id: &str, read_to: &Value| {
+            let before: Sizes = serde_json::from_value(read_to.clone()).unwrap_or_default();
             [RESUMED_PROMPT, FRESH_PROMPT].iter().any(|prompt| {
-                let said = answer(&config_dir, id, read_to, prompt);
+                let said = answer(&config_dir, id, &before, prompt);
                 matches!(said, Answer::Answered)
             })
         };
@@ -604,7 +607,12 @@ impl Run<'_> {
             };
             if exact && System.start(pid).is_some() {
                 let bound = json!({ "harness": "mcode", "session": format!("mcode-pid-{pid}"), "pid": pid, "mcode": session, "tmux": tmux });
-                if bind_reserved(self.home, (&self.alias, &self.handle), (token, 0), bound) {
+                if bind_reserved(
+                    self.home,
+                    (&self.alias, &self.handle),
+                    (token, &Value::Null),
+                    bound,
+                ) {
                     return Ok(run);
                 }
                 let why = "its reservation was gone before MiniMax Code could take the seat";
@@ -705,7 +713,7 @@ struct Begun<'a> {
     dir: String,
     config_dir: PathBuf,
     resume: Option<String>,
-    sizes: HashMap<String, u64>,
+    sizes: Sizes,
     prompt: &'static str,
     by_hand: Vec<String>,
     launch: LaunchView,
@@ -748,10 +756,6 @@ impl Begun<'_> {
                 }
             }
         }
-    }
-
-    fn read_to(&self, id: &str) -> u64 {
-        self.sizes.get(id).copied().unwrap_or(0)
     }
 
     fn give_back(&self) {
@@ -829,7 +833,7 @@ impl Begun<'_> {
         if !bind_reserved(
             run.home,
             (&run.alias, &run.handle),
-            (&self.token, self.read_to(&id)),
+            (&self.token, &json!(sizes_of(&self.sizes, &id))),
             bound,
         ) {
             return Err("its reservation was gone before the session could take the seat".into());
@@ -926,8 +930,7 @@ impl Begun<'_> {
     }
 
     fn answered(&self, session: &mut dyn Session, pid: u32, id: &str) -> Result<Heard, NotSeated> {
-        let from = self.read_to(id);
-        let look = || answer(&self.config_dir, id, from, self.prompt);
+        let look = || answer(&self.config_dir, id, &self.sizes, self.prompt);
         let wait_by = Instant::now() + Duration::from_millis(self.run.answer_ms);
         let mut begun: Option<i64> = None;
         let mut busy = false;
@@ -1208,7 +1211,7 @@ mod tests {
                 dir: "/w".into(),
                 config_dir,
                 resume: None,
-                sizes: HashMap::new(),
+                sizes: Sizes::new(),
                 prompt: FRESH_PROMPT,
                 by_hand: vec![],
                 launch: LaunchView::Unrecorded { launcher: None },

@@ -140,29 +140,36 @@ pub fn transcript_at(config_dir: &Path, session_id: &str) -> Option<u128> {
     latest(config_dir, session_id).map(|(_, _, m)| m)
 }
 
-pub fn transcript_sizes(config_dir: &Path) -> HashMap<String, u64> {
-    let mut sizes: HashMap<String, u64> = HashMap::new();
+pub type Sizes = HashMap<String, u64>;
+
+pub fn transcript_sizes(config_dir: &Path) -> Sizes {
     let projects = fs::read_dir(config_dir.join("projects"));
     let folders = projects.into_iter().flatten().flatten();
     let files = folders.filter_map(|folder| fs::read_dir(folder.path()).ok());
-    for file in files.flatten().flatten() {
-        let name = file.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".jsonl") else {
-            continue;
-        };
-        let size = file.metadata().map_or(0, |meta| meta.len());
-        let known = sizes.entry(id.to_string()).or_default();
-        *known = size.max(*known);
-    }
-    sizes
+    let sizes = files.flatten().flatten().filter_map(|file| {
+        let path = file.path().to_str()?.to_string();
+        path.ends_with(".jsonl")
+            .then_some((path, file.metadata().ok()?.len()))
+    });
+    sizes.collect()
+}
+
+pub fn sizes_of(sizes: &Sizes, session_id: &str) -> Sizes {
+    let name = format!("{session_id}.jsonl");
+    let its = sizes
+        .iter()
+        .filter(|(path, _)| Path::new(path).file_name().is_some_and(|f| *f == *name));
+    its.map(|(path, size)| (path.clone(), *size)).collect()
 }
 
 /// claudeAnswer: what the transcript says of a prompt, reading only what was appended
-/// after `from` bytes.
-pub fn answer(config_dir: &Path, session_id: &str, from: u64, prompt: &str) -> Answer {
+/// since `before`.
+pub fn answer(config_dir: &Path, session_id: &str, before: &Sizes, prompt: &str) -> Answer {
     let Some((file, size, _)) = latest(config_dir, session_id) else {
         return Answer::None;
     };
+    let known = file.to_str().and_then(|path| before.get(path));
+    let from = known.copied().unwrap_or(0);
     if size <= from {
         return Answer::None;
     }
@@ -176,6 +183,28 @@ pub fn answer(config_dir: &Path, session_id: &str, from: u64, prompt: &str) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_counts_from_where_its_own_file_ended() {
+        let home = std::env::temp_dir().join(format!("kiwi-transcripts-{}", std::process::id()));
+        let file = |project: &str| home.join("projects").join(project).join("s.jsonl");
+        let write = |project: &str, text: &str| {
+            fs::create_dir_all(file(project).parent().unwrap()).unwrap();
+            fs::write(file(project), text).unwrap();
+        };
+        let turn = format!("{}\n{}\n", user(PROMPT), assistant("claude", "done"));
+        write("older", &turn.repeat(100));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        write("newer", &turn);
+        let before = transcript_sizes(&home);
+        assert_eq!(sizes_of(&before, "s"), before);
+        assert!(sizes_of(&before, "another").is_empty());
+        assert_eq!(answer(&home, "s", &before, PROMPT), Answer::None);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        write("newer", &turn.repeat(2));
+        assert_eq!(answer(&home, "s", &before, PROMPT), Answer::Answered);
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     const PROMPT: &str = "You're ana in the channel";
 

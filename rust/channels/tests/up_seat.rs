@@ -621,6 +621,16 @@ impl Work {
         self.add_to_the_transcript_of("s1", line);
     }
 
+    fn has_an_older_session(&self) {
+        let copy = self.path(".claude/projects/copy");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("old.jsonl"), "{}\n".repeat(10_000)).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let prompt = json!({"type": "user", "message": {"content": RESUMED}});
+        self.add_to_the_transcript_of("old", prompt);
+        self.add_to_the_transcript_of("old", answer());
+    }
+
     fn add_to_the_transcript_of(&self, id: &str, line: Value) {
         use std::io::Write;
         let at = self.path(&format!(".claude/projects/work/{id}.jsonl"));
@@ -711,19 +721,16 @@ fn an_agent_that_answers_and_is_gone_is_not_reported_as_back() {
 #[test]
 fn after_a_start_that_was_killed_the_session_that_has_something_to_say_comes_back() {
     use rustix::process::Signal;
-    for (mode, adds, keeps) in [
-        ("forgets-thinks", None, false),
-        ("forgets-thinks", Some(interrupted()), false),
-        ("forgets-thinks", Some(answer()), true),
-        ("mixes-thinks", None, false),
-        ("mixes-thinks", Some(answer()), true),
+    for (mode, adds, by_hand, keeps) in [
+        ("forgets-thinks", None, false, false),
+        ("forgets-thinks", Some(interrupted()), false, false),
+        ("forgets-thinks", Some(interrupted()), true, true),
+        ("forgets-thinks", Some(answer()), false, true),
+        ("mixes-thinks", None, false, false),
+        ("mixes-thinks", Some(answer()), false, true),
     ] {
         let work = Work::with_an_agent_started_by_hand_that_is_gone();
-        work.add_to_the_transcript_of(
-            "old",
-            json!({"type": "user", "message": {"content": RESUMED}}),
-        );
-        work.add_to_the_transcript_of("old", answer());
+        work.has_an_older_session();
         let (mut up, pid) = thinking_as(mode, &work, "channel up --seat wren");
         let fresh = match mode {
             "mixes-thinks" => "old".to_string(),
@@ -744,6 +751,23 @@ fn after_a_start_that_was_killed_the_session_that_has_something_to_say_comes_bac
         });
 
         work.mode("answers");
+        if by_hand {
+            let mut hand = work.by_hand(&fresh);
+            until("the seat", &work.home, || {
+                (work.seat()["pid"] == json!(hand.id())).then_some(())
+            });
+            until("its words", &work.home, || {
+                work.transcript(&fresh).contains("on it").then_some(())
+            });
+            hand.kill().unwrap();
+            hand.wait().unwrap();
+            let seat = work.seat();
+            assert!(
+                seat["upBy"].is_object() && seat["upKey"].is_string(),
+                "{seat}"
+            );
+            std::fs::remove_file(work.path("started")).unwrap();
+        }
         let up = work.up("channel up --seat wren");
         let (again, session) = until("the next agent", &work.home, || {
             work.started().pop().filter(|(next, _)| *next != pid)
@@ -858,8 +882,10 @@ fn the_report_says_only_what_was_seen() {
             None,
             "a fresh session took the seat and answered",
         ),
+        ("mixes", None, "a fresh session took the seat and answered"),
     ] {
         let work = Work::with_an_agent_started_by_hand_that_is_gone();
+        work.has_an_older_session();
         let id = "0123456789abcdef";
         let line = format!("channel up --seat wren --report {id}");
         let (up, pid) = match adds {
