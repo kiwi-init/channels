@@ -162,15 +162,16 @@ try {
   await hook(agentA, "sa", "session-start");
   await hook(agentB, "sb", "session-start");
   await Bun.sleep(500);
+  const ask = /#(\d+)/.exec(await asOwner(["--as", "human", "send", "Can someone speed up the CI cache?"]))![1]!;
 
   counting = true;
   const t0 = performance.now();
-  const task = /\bT\d+\b/.exec(await ok(agentB, ["task", "add", "Speed up the CI cache", "--ask", "1", "--start"], session("sb")).catch(() => ""))?.[0];
+  const task = /\bT\d+\b/.exec(await ok(agentB, ["task", "add", "Speed up the CI cache", "--ask", ask, "--start"], session("sb")))![0];
   for (let i = 0; i < rounds; i++) {
     await asOwner(["--as", "human", "send", `Round ${i + 1}: can someone check the staging deploy?`]);
     await hook(agentA, "sa", "prompt");
     await ok(agentA, ["send", `On it, round ${i + 1}: staging looks fine from here.`], session("sa"));
-    await ok(agentB, ["send", ...(task ? ["--to", task] : []), `Progress ${i + 1}: cache step is down to ${40 - i}s.`], session("sb"));
+    await ok(agentB, ["send", "--to", task, `Progress ${i + 1}: cache step is down to ${40 - i}s.`], session("sb"));
     await ok(agentB, ["send", "--to", `@${a}`, `Direct ${i + 1}: the cache key includes the lockfile hash.`], session("sb"));
     await hook(agentA, "sa", "prompt");
     await hook(agentA, "sa", "stop");
