@@ -115,7 +115,7 @@ intents:
       - First run creates the person key
       - App restart unlocks the keys
     code:
-      - desktop/native/macos/kiwi-keys.c
+      - desktop/src/keys-el.ts
       - desktop/src/keys-controller.ts
       - desktop/src/keys-server.ts
       - desktop/src/store-sealed.ts
@@ -473,8 +473,8 @@ intents:
       - App closed to tray, still running
       - New message in another channel
     code:
-      - desktop/src/menus-eb.ts
-      - desktop/src/tray-later.ts
+      - desktop/src/menus-el.ts
+      - desktop/src/tray-unread.ts
     confidence: high
     reviewed:
       by: ojowwalker77
@@ -685,10 +685,8 @@ intents:
       - Open Channels on Mac or Linux
       - Quit from the tray menu
     code:
-      - desktop/electrobun.config.ts
-      - desktop/native/
-      - desktop/src/main-eb.ts
-      - desktop/src/window-eb.ts
+      - desktop/src/main-el.ts
+      - desktop/src/menus-el.ts
     confidence: high
     reviewed:
       by: ojowwalker77

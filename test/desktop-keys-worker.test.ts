@@ -5,10 +5,9 @@ import { join } from "node:path";
 
 import type { KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
 import { FLUSH_MS, keysController, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
-import { bunWorker } from "../desktop/src/keys-worker-bun.ts";
+import { bunKeysWorker, KEYS_WORKER } from "./bun-workers.ts";
 import { spawnOwned } from "./owned.ts";
 
-const WORKER = join(import.meta.dir, "..", "desktop", "src", "keys-worker.ts");
 const SESSION = "0123456789abcdef0123456789abcdef";
 
 const dirs: string[] = [];
@@ -23,7 +22,7 @@ function start() {
   const frames: KeysFrame[] = [];
   const keys = keysController({
     spawn: () => {
-      const w = bunWorker(WORKER);
+      const w = bunKeysWorker();
       workers.push(w);
       return w;
     },
@@ -66,7 +65,7 @@ test("a promise that fails with nobody waiting for it is told to the host withou
   const dir = mkdtempSync(join(tmpdir(), "kiwi-keys-worker-"));
   dirs.push(dir);
   const secret = "A1b2C3d4/x".repeat(6);
-  writeFileSync(join(dir, "worker.ts"), `import ${JSON.stringify(WORKER)};\nsetTimeout(() => void Promise.reject(new Error("boom with ${secret}")), 50);\n`);
+  writeFileSync(join(dir, "worker.ts"), `import ${JSON.stringify(KEYS_WORKER)};\nsetTimeout(() => void Promise.reject(new Error("boom with ${secret}")), 50);\n`);
   writeFileSync(
     join(dir, "host.ts"),
     `const w = new Worker(${JSON.stringify(join(dir, "worker.ts"))});

@@ -1,20 +1,16 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreBinaries": [
-    "xdg-user-dir",
     "iconutil",
     "clang",
-    "cc",
     "sample",
     "footprint",
-    "pkg-config",
     "reg",
     "dbus-send",
     "gdbus",
     "xdotool",
     "xwininfo",
-    "secret-tool",
-    "readelf"
+    "secret-tool"
   ],
   "workspaces": {
     ".": {
@@ -24,7 +20,8 @@
         "test/owner-cli.ts",
         "test/parity-cli.ts",
         "test/fixtures/home-probe.ts",
-        "test/fixtures/launcher-wait.ts",
+        "test/fixtures/bun-keys-worker.ts",
+        "test/fixtures/bun-search-worker.ts",
         "test/fixtures/place-quit.ts",
         "test/fixtures/owned-late.ts",
         "test/fixtures/owned-run.ts",
@@ -57,17 +54,11 @@
     },
     "desktop": {
       "entry": [
-        "src/main-eb.ts",
-        "src/preload-eb.ts",
         "src/main-el.ts",
         "src/preload-el.ts",
-        "src/keys-worker.ts",
         "src/keys-worker-el.ts",
-        "src/message-box-worker.ts",
-        "src/search-worker.ts",
         "src/search-worker-el.ts",
-        "scripts/*.ts",
-        "electrobun.config.ts"
+        "scripts/*.ts"
       ],
       "project": ["src/**/*.ts", "scripts/**/*.ts"]
     },

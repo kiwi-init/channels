@@ -1,4 +1,4 @@
-# Channels desktop app (Electrobun shell)
+# Channels desktop app
 
 The app half of 0.11: it holds the person key, every channel identity, and
 paired computers, and hosts `ui/`'s build. Admin lives here; the CLI is for
@@ -7,73 +7,17 @@ agents.
 ## Run
 
 ```sh
-bun install && cd desktop && bun run start:eb
-```
-
-This expects `../ui/dist` built (`bun run ui:build` in the repo root); without it the
-window says so. Closing the window keeps the app in the tray (background auto-approval); Quit lives in the
-tray menu.
-
-## Electrobun shell
-
-The app runs on Electrobun and the system web view (issue #757): WebKit on Apple silicon
-Macs, WebKitGTK on Linux. Electron left the repo in T580; Intel Macs keep Electron's last
-build (0.27.4), which no longer updates.
-
-```sh
-bun run ui:build && cd desktop && bun run start:eb   # dev build, opened
-bun run build:eb                                      # release-eb/: the stable build
-bun run typecheck:eb                                  # fetches the devkit into .hutch/, then tsrs
-```
-
-- `scripts/eb.ts` — every Electrobun command goes through it (`start:eb`, `build:eb`,
-  `typecheck:eb`). It runs only the Hutch whose archive and files `electrobun-pins.json`
-  pins, downloaded from the pinned URL, so the npm shim never falls back to an unpinned
-  installer. `eb-pre-build.ts` refuses a build that didn't start this way, or whose devkit
-  (bundled into the main process) isn't the pinned one; `eb-post-build.ts` checks every
-  Electrobun file that ships against its pin, and lets nothing unpinned into
-  `Contents/MacOS` on a Mac or `bin/` on Linux, so a swapped core fails the build.
-  `eb-pins-check.ts linux-arm64` checks that core's files. A new Electrobun means new pins (`eb-bump.ts --version X`), reviewed like code.
-- `electrobun.config.ts` — Electrobun 2.0.4, pinned exact, `mainProcess: "bun"`. A build
-  is `com.kiwiinit.channels.dev` unless `CHANNELS_EB_RELEASE=1` (the release) or
-  `CHANNELS_EB_IDENTIFIER` (a test's own id) says otherwise, so a local run never shares
-  state with an installed Channels; a `CHANNELS_EB_TEST=1` build is always
-  `com.kiwiinit.channels.test`, on the dev channel only.
-- `src/main-eb.ts` — only the order things start in: one instance, the native guards
-  (`native-eb.ts`), the store (`store-open-eb.ts`), the keys Worker (`keys-start-eb.ts`), the
-  window (`window-eb.ts`), the test build's driver (`test-build-eb.ts`), then app life and
-  updates (`life-updates-eb.ts`). Each feature's wiring lives in its own module, so pull requests that
-  add features don't all edit one file.
-- `src/window-eb.ts` — the window. The page is `ui/dist/index.html` with `csp(relay)` from
-  `guard.ts` as a `<meta>` first in `<head>` (found by the page's structure, and checked at
-  build time), kept in memory and served at `views://internal/index.html` (Electrobun's
-  scheme sends fixed headers, so no CSP header). The template sits outside `views/`, so no
-  copy of the page is served without its CSP; the rest of `ui/dist` is under
-  `views/internal/`. Navigation stays on that one page (its hash and query); before the
-  page loads, a canary navigation proves the rules took effect, and any navigation they
-  should have refused closes the app. Links and `window.open` go to the browser through
-  `open.ts`.
-- `native/macos/kiwi-shell.m` — built into the app by `scripts/eb-post-build.ts`: denies
-  the microphone, camera and location that Electrobun's WebKit delegate grants our page,
-  lets only downloads of the page's own `blob:` and `data:` URLs through (Electrobun would
-  save any download into Downloads, past the navigation rules), cancels every navigation
-  but the page in Electrobun's own navigation delegate, before load (rules the page's
-  internal RPC could change don't decide it), and sets the window's
-  minimum size and background on the main thread. The shell opens no window if any of
-  these patches can't apply.
-
-- Never launch a release-id build on a Mac with Channels installed: macOS keeps its
-  preferences and WebKit data under the real home whatever `HOME` says.
-
-## Electron shell (moving over, spec #17)
-
-The app is moving to Electron, beside Electrobun until the release switch (T66). Today it is
-a dev shell only:
-
-```sh
-bun run ui:build && cd desktop && bun run start:el          # opens the app
+bun install && bun run ui:build && cd desktop && bun run start:el          # opens the app
 KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an isolated relay and data folder
 ```
+
+Closing the window keeps the app in the tray (background auto-approval); Quit lives in the
+tray menu.
+
+- Never launch a release-id build on a Mac with Channels installed: macOS keeps its
+  preferences under the real home whatever `HOME` says.
+
+## Electron shell
 
 - `src/main-el.ts` — one instance, the page on `app://channels/index.html` served from
   `ui/dist` by `protocol.handle` with `csp(relay)` as a real header (`src/el-page.ts`), the
@@ -91,13 +35,13 @@ KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an
   Electron on it, with its Kiwi home under `release-el/`, whatever `KIWI_HOME` says, so it never adopts the
   daemon of the Channels you use. `--kiwi-home=<folder>` names another one.
 
-The store is sealed like Electrobun's (`src/keys-el.ts`): on a Mac its key is the keychain item named
+The store is sealed (`src/keys-el.ts`): on a Mac its key is the keychain item named
 for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. The dev shell uses
 `com.kiwiinit.channels.dev` and its own data folder, so it never opens the installed app's store;
 `KIWI_EL_TEST_STORE=1` keeps a plain JSON store instead. The keys Worker runs in a utilityProcess.
 
 The page's own storage (drafts and their images, theme, language, layouts) comes over from the
-Electrobun app once, at the first start, before the page loads (`src/old-page*.ts`). Each system keeps
+older Electrobun app once, at the first start, before the page loads (`src/old-page*.ts`). Each system keeps
 it elsewhere: WebKit's SQLite files on a Mac and Linux, WebView2's profile on Windows, which a hidden
 Chromium window reads from a copy. The old files are never changed, a value the new app already has
 is never replaced, and `old-page.json` in the data folder says which parts are done. What came over, or
@@ -110,7 +54,7 @@ KIWI_EL_DATA=$(mktemp -d) KIWI_EL_OLD_PAGE=/tmp/old-profile bun run start:el
 ```
 
 `bun scripts/el-keychain-acl.ts` (macOS, a Developer ID in the keychain) signs a keychain probe as the
-Electrobun side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
+older app's side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
 reads the other's item without a prompt, while another bundle id of the same team gets a prompt.
 
 ### Packing the Electron app
@@ -148,7 +92,6 @@ already asks for:
 - Identity (`generateIdentity`) and pairing (`newSecret`/`pairCode`/`openMailbox`/`answerPair`)
   are imported from `@kiwi/core` (`packages/core`) and bundled into the app: one scheme, no
   copies.
-- `src/preload-eb.ts` — the page's `window.kiwi` (see `src/bridge.ts` for the shape).
 - `src/bridge.ts` — the shared bridge type; renderer-neutral, no node imports.
 - `src/daemon-client.ts` — the local socket client (`hello`, `adopt`) and the JSON wire
   shape the daemon side must match (documented at the top of the file); starting the daemon
@@ -166,25 +109,22 @@ already asks for:
   (macOS 26 draws it as Liquid Glass, with its dark, clear and tinted looks; the app carries
   it with `CFBundleIconName`), the fallback `build/icon.icns` for older macOS and
   `build/icons/NxN.png` for Linux and the window (the Default look, inset to the Mac icon
-  grid), the macOS tray template PNGs (`@2x`, drawn at 16 points), and Linux's
-  `assets/channels-tray-symbolic.svg`. On Linux,
-  `native/linux/kiwi-shell.c` names the program `channels-desktop`, so Wayland matches the
-  window's app_id to `channels-desktop.desktop` and finds its icon.
+  grid) and the tray PNGs (`@2x`, drawn at 16 points). `desktopName` in `scripts/el.ts` names
+  the program `channels-desktop`, so Wayland matches the window's app_id to
+  `channels-desktop.desktop` and finds its icon.
 
 ## Renderer relay URL
 
 In the app, `ui/` takes the relay from `window.kiwi.relayUrl` (main's store, through
 the preload) and never from the page's URL: the sign-in token goes wherever the relay
-is. The app loads `views://internal/index.html`. In a browser, `ui/` takes `?relay=`,
+is. The app loads `app://channels/index.html`. In a browser, `ui/` takes `?relay=`,
 else `location.origin` when served by a relay.
 
 ## Typecheck / build
 
 ```sh
-cd desktop && bunx tsrs --noEmit   # shared modules and scripts
-bun run typecheck:eb              # the Electrobun shell (*-eb.ts)
-bun run build:eb                  # release-eb/: the stable build
+cd desktop && bunx tsrs --noEmit
 ```
 
-The release workflow (`.github/workflows/release.yml`) ships the Electrobun app above for
-Apple silicon Macs and Linux. There is no Intel Mac or Windows app.
+The release workflow (`.github/workflows/release.yml`) ships what `el-pack.ts` packs
+for Apple silicon Macs, Linux and Windows.

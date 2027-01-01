@@ -71,7 +71,6 @@ describe("isTest", () => {
       "ui/src/chat/feed.test.tsx",
       "packages/app/src/store.test.ts",
       "root.test.ts",
-      "desktop/eb-tests/bridge-rpc.test.ts",
       "ios/ChannelsUITests/GestureTests.swift",
       "android/app/src/test/java/com/kiwiinit/channels/DockTest.kt",
       "android/app/src/androidTest/java/A.kt",

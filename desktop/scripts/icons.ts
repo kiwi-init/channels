@@ -47,7 +47,6 @@ mkdirSync(join(BUILD, "icons"), { recursive: true });
 for (const n of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) writeFileSync(join(BUILD, "icons", `${n}x${n}.png`), await app(n));
 mkdirSync(join(BUILD, "icons-dark"), { recursive: true });
 for (const n of BREEZE_DARK_SIZES) writeFileSync(join(BUILD, "icons-dark", `${n}x${n}.png`), await app(n));
-copyFileSync(join(BUILD, "tray.svg"), join(DESKTOP, "assets", "channels-tray-symbolic.svg"));
 writeFileSync(join(DESKTOP, "assets", "trayTemplate@2x.png"), await mark(32, "tray.svg"));
 writeFileSync(join(DESKTOP, "assets", "trayUnreadTemplate@2x.png"), await mark(32, "tray-unread.svg"));
 
