@@ -6,7 +6,11 @@ useHost(fakeHost({ packaged: false, version: "0.19.0" }).host);
 
 type Checked = { state: "current"; version: string } | { state: "failed" } | { state: "downloading" | "ready" | "available"; version: string; url: string };
 const updater = "../desktop/src/updater.ts";
-const { checkForUpdate } = (await import(updater)) as { checkForUpdate: () => Promise<Checked> };
+const { checkForUpdate, startUpdates, updateState } = (await import(updater)) as {
+  checkForUpdate: () => Promise<Checked>;
+  startUpdates: (heard: (s: Checked | null) => void) => void;
+  updateState: () => Checked | null;
+};
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -100,7 +104,15 @@ test("an app that asked for release candidates reads github.com's releases feed,
   try {
     expect(await checkForUpdate()).toEqual({ version: "0.20.0-rc.2", state: "available", url: page("v0.20.0-rc.2") });
     expect(seen).toEqual(["https://github.com/kiwi-init/channels/releases.atom", sums("v0.21.0-rc.1"), sums("v0.20.0-rc.2")]);
+    const heard: (Checked | null)[] = [];
+    startUpdates((u) => heard.push(u));
+    store.track = "stable";
+    answer(302, page("v0.19.0"));
+    expect(await checkForUpdate()).toEqual({ state: "current", version: "0.19.0" });
+    expect(heard).toEqual([null]);
+    expect(updateState()).toBeNull();
   } finally {
+    startUpdates(() => {});
     store.track = undefined;
   }
 });

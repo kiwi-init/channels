@@ -518,7 +518,7 @@ export interface KiwiBridge {
   windowMaximized(): Promise<boolean>;
   onMaximized(cb: (maximized: boolean) => void): () => void;
   getUpdate(): Promise<UpdateView | null>;
-  onUpdate(cb: (u: UpdateView) => void): () => void;
+  onUpdate(cb: (u: UpdateView | null) => void): () => void;
   /** Restart into the downloaded update. */
   installUpdate(): Promise<boolean>;
   checkUpdate(): Promise<UpdateCheckView>;

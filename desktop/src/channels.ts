@@ -26,6 +26,7 @@ interface Memory {
 const parent = keysParent();
 const trouble = (why: unknown): void => parent.postMessage({ type: "trouble", id: 0, text: troubleText(why) });
 process.on("unhandledRejection", trouble);
+process.on("uncaughtExceptionMonitor", trouble);
 let relay = "";
 let dir = "";
 let seats: ChannelIdentityView[] = [];
