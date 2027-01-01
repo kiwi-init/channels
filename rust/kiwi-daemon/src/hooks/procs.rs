@@ -135,6 +135,21 @@ fn start_by(pid: u32, ps: fn(u32, &str) -> Option<String>) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+fn seconds_of(etime: &str) -> Option<i64> {
+    let (days, clock) = match etime.trim().split_once('-') {
+        Some((days, clock)) => (days.parse::<i64>().ok()?, clock),
+        None => (0, etime.trim()),
+    };
+    clock
+        .split(':')
+        .try_fold(0, |sum, part| Some(sum * 60 + part.parse::<i64>().ok()?))
+        .map(|secs| days * 86_400 + secs)
+}
+
+pub fn runs_for(pid: u32) -> Option<i64> {
+    seconds_of(&ps(pid, "etime=")?)
+}
+
 pub fn start_now(pid: u32) -> Option<String> {
     start_by(pid, ps_now)
 }
@@ -489,6 +504,14 @@ pub mod fake {
 mod tests {
     use super::fake::FakeProcs;
     use super::*;
+
+    #[test]
+    fn how_long_a_process_runs_is_read_from_ps() {
+        assert_eq!(seconds_of("   00:07"), Some(7));
+        assert_eq!(seconds_of("02:10:07"), Some(7_807));
+        assert_eq!(seconds_of("3-02:10:07"), Some(267_007));
+        assert_eq!(seconds_of("?"), None);
+    }
 
     #[cfg(unix)]
     #[test]

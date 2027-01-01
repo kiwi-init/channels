@@ -83,6 +83,20 @@ fn win_created(_pid: u32) -> Option<i64> {
     None
 }
 
+const TICKS_A_SECOND: i64 = 100;
+
+pub fn began(pid: u32) -> Option<i64> {
+    match platform() {
+        "linux" => {
+            let start = System.start(pid)?;
+            let ticks: i64 = start.rsplit(':').next()?.parse().ok()?;
+            Some(boot_time()? + ticks * 1000 / TICKS_A_SECOND)
+        }
+        "win32" => win_created(pid),
+        _ => Some(crate::store::now_ms() - crate::hooks::procs::runs_for(pid)? * 1000),
+    }
+}
+
 /// This boot, told apart from any other (`bootId`).
 /// Windows has none: its boot time is counted back from now, so it moves a few ms between calls.
 pub fn boot_id() -> Option<String> {
@@ -235,6 +249,160 @@ pub fn run(argv: &[String], ms: u64) -> Ran {
     }
 }
 
+const CARRIED: &[&str] = &["CHANNELS_HOME", "KIWI_HOME", "CLAUDE_CONFIG_DIR"];
+
+pub fn carried(env: &Env) -> Vec<(String, String)> {
+    CARRIED
+        .iter()
+        .filter_map(|k| Some((k.to_string(), var(env, k)?.to_string())))
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    Runs,
+    Gone,
+    Unknown,
+}
+
+pub fn life_of(pid: u32) -> Life {
+    use crate::lock::Alive;
+    match System.state(pid) {
+        Alive::Runs if crate::hooks::procs::ended(pid) => Life::Gone,
+        Alive::Runs => Life::Runs,
+        Alive::Gone => Life::Gone,
+        Alive::Unknown => Life::Unknown,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static UNREADABLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn start_of(pid: u32) -> Option<String> {
+    #[cfg(test)]
+    if UNREADABLE.get() == pid {
+        return None;
+    }
+    crate::hooks::procs::start_now(pid)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    pub pid: u32,
+    pub started: String,
+}
+
+impl Process {
+    pub fn of(pid: u32) -> Option<Process> {
+        let started = start_of(pid)?;
+        Some(Process { pid, started })
+    }
+
+    pub fn life(&self) -> Life {
+        match (life_of(self.pid), start_of(self.pid)) {
+            (Life::Runs, Some(started)) if started != self.started => Life::Gone,
+            (Life::Runs, None) if life_of(self.pid) != Life::Gone => Life::Unknown,
+            (Life::Runs, None) => Life::Gone,
+            (life, _) => life,
+        }
+    }
+}
+
+pub fn send(pid: u32, kill: bool) {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, kill_process};
+        let raw = i32::try_from(pid).ok().and_then(Pid::from_raw);
+        if let Some(pid) = raw {
+            let _ = kill_process(pid, if kill { Signal::Kill } else { Signal::Term });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (pid, kill);
+}
+
+pub struct Group {
+    known: Vec<Process>,
+    unread: Vec<u32>,
+}
+
+impl Group {
+    pub fn of(pids: Vec<u32>) -> Group {
+        let mut group = Group {
+            known: vec![],
+            unread: vec![],
+        };
+        for pid in pids {
+            match Process::of(pid) {
+                Some(process) => group.known.push(process),
+                None => group.unread.push(pid),
+            }
+        }
+        group
+    }
+
+    pub fn add(&mut self, process: &Process) {
+        if !self.known.contains(process) {
+            self.known.push(process.clone());
+        }
+    }
+
+    pub fn signal(&self, kill: bool) {
+        for process in self.known.iter().filter(|p| p.life() == Life::Runs) {
+            send(process.pid, kill);
+        }
+    }
+
+    pub fn gone(&self) -> bool {
+        self.known.iter().all(|p| p.life() == Life::Gone)
+            && self.unread.iter().all(|pid| life_of(*pid) == Life::Gone)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn at_a_prompt(tty: &str) -> bool {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    rustix::fs::open(tty, flags, Mode::empty())
+        .and_then(rustix::termios::tcgetattr)
+        .is_ok_and(|t| !t.local_modes.contains(rustix::termios::LocalModes::ICANON))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn at_a_prompt(_tty: &str) -> bool {
+    false
+}
+
+fn shown(socket: &str, pane: &str, format: &str, env: &Env) -> Option<String> {
+    let tmux = tmux_bin(env)?.to_string_lossy().into_owned();
+    let argv = [
+        tmux.as_str(),
+        "-u",
+        "-S",
+        socket,
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        format,
+    ];
+    let said = run(&argv.map(str::to_string), 5_000);
+    Some(said.stdout.trim().to_string()).filter(|t| said.ok && !t.is_empty())
+}
+
+pub fn own_place(env: &Env) -> Option<String> {
+    let socket = var(env, "TMUX")?.split(',').next()?;
+    let pane = var(env, "TMUX_PANE")?;
+    shown(socket, pane, "#{session_name}:#{window_index}", env)
+}
+
+pub fn pane_title(tmux: &Value, env: &Env) -> Option<String> {
+    let part = |k: &str| tmux.get(k).and_then(Value::as_str);
+    shown(part("socket")?, part("pane")?, "#{pane_title}", env)
+}
+
 const TMUX_SESSION: &str = "kiwi";
 
 /// `tmuxLauncher`: one tmux window per seat, in the current session inside tmux, else in a
@@ -242,6 +410,7 @@ const TMUX_SESSION: &str = "kiwi";
 pub struct TmuxLauncher {
     pub bin: String,
     pub inside: bool,
+    pub carried: Vec<(String, String)>,
 }
 
 impl Launcher for TmuxLauncher {
@@ -285,7 +454,7 @@ impl Launcher for TmuxLauncher {
             s("-n"),
             at.as_.clone(),
         ]);
-        for (k, v) in env {
+        for (k, v) in self.carried.iter().chain(env) {
             cmd.extend([s("-e"), format!("{k}={v}")]);
         }
         cmd.extend(argv.iter().cloned());
@@ -324,13 +493,14 @@ impl Launcher for TmuxLauncher {
 }
 
 /// Start a process on its own, detached from the daemon (`detach`). The error, if it couldn't.
-pub fn detach(argv: &[String]) -> Option<String> {
+pub fn detach(argv: &[String], env: &[(String, String)]) -> Option<String> {
     let Some((cmd, rest)) = argv.split_first() else {
         return Some("nothing to start".into());
     };
     let mut c = Command::new(cmd);
     c.quiet();
     c.args(rest)
+        .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -664,7 +834,7 @@ pub fn mcode_here(session: &Value, dir: &str) -> bool {
 
 // ---- panes --------------------------------------------------------------------------------
 
-const PANE_FACTS: &str = "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_in_mode}\t#{pane_current_command}\t#{pane_current_path}\t#{session_name}:#{window_index}\t#{start_time}";
+const PANE_FACTS: &str = "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_in_mode}\t#{pane_current_command}\t#{pane_current_path}\t#{session_name}:#{window_index}\t#{start_time}\t#{pane_tty}";
 
 pub(crate) const OLDER_PANE_WHY: &str = "its pane was recorded by an older Kiwi, which can't tell it from a later pane with the same number";
 
@@ -723,6 +893,7 @@ struct PaneFacts {
     path: String,
     place: String,
     server: String,
+    tty: String,
 }
 
 fn pane_facts(out: &str) -> Option<PaneFacts> {
@@ -745,6 +916,7 @@ fn pane_facts(out: &str) -> Option<PaneFacts> {
         path: get(5).into(),
         place: get(6).into(),
         server: get(7).into(),
+        tty: get(8).into(),
     })
 }
 
@@ -788,8 +960,28 @@ fn children(pid: u32) -> usize {
     seen.len() - 1
 }
 
-/// `paneFor` with the host probe: the place of the seat's pane, when it can be typed into.
-pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Result<String, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneSpot {
+    pub socket: String,
+    pub pane: String,
+    pub shell: u32,
+    pub cwd: String,
+    pub place: String,
+    pub tty: String,
+}
+
+impl PaneSpot {
+    pub fn is_back_at_its_prompt(&self) -> bool {
+        at_a_prompt(&self.tty) && children(self.shell) == 0
+    }
+}
+
+/// `paneFor` with the host probe: the seat's pane, when it can be typed into.
+pub fn pane_spot(
+    rec: Option<&Map<String, Value>>,
+    dir: &str,
+    tmux: &str,
+) -> Result<PaneSpot, String> {
     let Some(rec) = rec else {
         return Err("no tmux pane is recorded for it".into());
     };
@@ -857,6 +1049,12 @@ pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Resu
             at.place
         ));
     }
+    if !at_a_prompt(&at.tty) {
+        return Err(format!(
+            "the shell in its pane {} isn't waiting at a prompt that Kiwi can tell from a program's question",
+            at.place
+        ));
+    }
     let Some(names) = System.env_names(at.pid) else {
         return Err(format!(
             "the environment of the shell in its pane {} can't be read",
@@ -869,8 +1067,14 @@ pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Resu
             at.place
         ));
     }
-    let _ = at.id;
-    Ok(at.place)
+    Ok(PaneSpot {
+        socket: socket.into(),
+        pane: at.id,
+        shell: at.pid,
+        cwd: at.path,
+        place: at.place,
+        tty: at.tty,
+    })
 }
 
 // ---- what a launcher names ------------------------------------------------------------------
@@ -1006,6 +1210,30 @@ mod tests {
             vec!["PATH".to_string(), "HOME".to_string()]
         );
         assert_eq!(probe_lines("nothing"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_reaches_only_the_process_it_was_meant_for() {
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        let process = Process::of(child.id()).unwrap();
+        let earlier = Process {
+            started: "another start".into(),
+            ..process.clone()
+        };
+        let only = |process: &Process| {
+            let mut group = Group::of(vec![]);
+            group.add(process);
+            group
+        };
+        assert_eq!(process.life(), Life::Runs);
+        assert!(only(&earlier).gone() && !only(&process).gone());
+        only(&earlier).signal(true);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none());
+        only(&process).signal(true);
+        child.wait().unwrap();
+        assert!(only(&process).gone());
     }
 
     #[test]
