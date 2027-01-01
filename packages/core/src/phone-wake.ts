@@ -1,3 +1,4 @@
+import { GENERAL_ROOM } from "./protocol.ts";
 import { MAX_WAKE } from "./push.ts";
 import { isPerson, personOf, sentTo } from "./room-rules.ts";
 import { answersDecisions } from "./state/people.ts";
@@ -19,7 +20,8 @@ export function wakeList(state: Pick<ChannelState, "members" | "rooms">, me: str
   const { members } = state;
   const named = new Set<string>(s.to ?? []);
   if (!s.handoff && !s.permission && !s.step) for (const m of members.values()) if (answersDecisions(members, m.name)) named.add(m.name);
-  const room = s.room === undefined ? undefined : state.rooms.get(s.room);
+  const open = (s.room ?? GENERAL_ROOM) === GENERAL_ROOM;
+  const room = state.rooms.get(s.room ?? GENERAL_ROOM);
   const seats = [...members.values()];
   const mine = members.get(me);
   const people = new Set<string>();
@@ -29,7 +31,7 @@ export function wakeList(state: Pick<ChannelState, "members" | "rooms">, me: str
   }
   if (mine) people.delete(personOf(mine, seats));
   return seats
-    .filter((x) => x.active && isPerson(x) && x.name !== me && people.has(personOf(x, seats)) && (!room || sentTo(room, x.name, members)))
+    .filter((x) => x.active && isPerson(x) && x.name !== me && people.has(personOf(x, seats)) && (open || sentTo(room, x.name, members)))
     .map((x) => x.pk)
     .slice(0, MAX_WAKE);
 }

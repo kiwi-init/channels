@@ -115,7 +115,8 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
             }
         }
     }
-    let room = s.room.as_deref().and_then(|r| state.rooms.get(r));
+    let named_room = s.room.as_deref().unwrap_or(GENERAL_ROOM);
+    let room = state.rooms.get(named_room);
     let seats: Vec<&Member> = members.values().collect();
     let mut people: Vec<String> = Vec::new();
     for name in &named {
@@ -138,7 +139,7 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
                 && is_person(*x)
                 && x.name != me
                 && people.contains(&person_of(*x, &seats))
-                && (room.is_none() || sent_to(room, &x.name, members))
+                && (named_room == GENERAL_ROOM || sent_to(room, &x.name, members))
         })
         .map(|x| x.pk.clone())
         .take(MAX_WAKE)
@@ -1030,5 +1031,10 @@ mod tests {
             vec!["pjo".to_string()]
         );
         assert!(wake_list(&s, "ash", &esc("without-jo")).is_empty());
+        assert!(wake_list(&s, "ash", &esc("not-known-yet")).is_empty());
+        assert_eq!(
+            wake_list(&s, "ash", &esc(GENERAL_ROOM)),
+            vec!["pjo".to_string()]
+        );
     }
 }

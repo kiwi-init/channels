@@ -75,6 +75,10 @@ describe("whose phones a message wakes", () => {
     expect(wakeList(state, "win", { ...ask, room: "general" })).toHaveLength(5);
   });
 
+  test("a room the channel's state doesn't know yet wakes nobody", () => {
+    expect(wakeList(state, "win", { kind: "ask", esc: true, to: ["jow"], room: "not-known-yet" })).toEqual([]);
+  });
+
   test("someone who left isn't woken, and the list stops at MAX_WAKE", () => {
     expect(wakeList(channel([seat("gone", { active: false })]), "atlas", { kind: "ask", esc: true, to: ["gone"], step: {} })).toEqual([]);
     const crowd = Array.from({ length: MAX_WAKE + 5 }, (_, i) => seat(`p${i}`));
