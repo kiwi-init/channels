@@ -6,8 +6,10 @@ import type { DmFrom } from "~/live/over-relay"
 import { DmNotYet } from "~/live/refused"
 import type { DmAim, DmWaits } from "~/model"
 
+export const whyWaits = (waits: DmWaits, name: string): string => t(`live.channel.dm.${waits}`, { name })
+
 export async function roomMadeFor(from: DmFrom, name: string, row: Pick<Pending, "aim" | "dmRoom">): Promise<{ room: string | null; aim: DmAim }> {
-  const not = (waits: DmWaits) => new DmNotYet(waits, t(`live.channel.dm.${waits}`, { name }))
+  const not = (waits: DmWaits) => new DmNotYet(waits, whyWaits(waits, name))
   if (!from.settled) throw not("soon")
   const plan = dmPlan(from, name, row)
   if (plan.kind === "hold") throw not(plan.why)

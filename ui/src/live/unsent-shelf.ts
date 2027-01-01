@@ -165,7 +165,7 @@ export function isOldRow(v: unknown): v is OldRow {
   return !("block" in v) || (typeof v.block === "object" && v.block !== null && "th" in v.block && "id" in v.block && typeof v.block.th === "string" && typeof v.block.id === "string")
 }
 
-const waitsForUpdate = (v: unknown): v is { waits: "update" } => typeof v === "object" && v !== null && "waits" in v && v.waits === "update"
+export const waitsForUpdate = (v: unknown): v is { waits: "update" } => typeof v === "object" && v !== null && "waits" in v && v.waits === "update"
 
 export function rowIn(stored: unknown): Pending | null {
   const v: unknown = waitsForUpdate(stored) ? { ...stored, waits: "soon" } : stored

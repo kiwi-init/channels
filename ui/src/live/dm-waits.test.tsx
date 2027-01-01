@@ -22,7 +22,7 @@ import * as leadTurns from "~/live/lead-turns"
 import type { Pending } from "~/live/map"
 import { openedRun } from "~/live/store"
 import { changeUnsent, restoreUnsent, unsentIn } from "~/live/unsent"
-import { ownerOf, rowIn, type RecordShelf } from "~/live/unsent-shelf"
+import { keyOf, ownerOf, rowIn, type RecordShelf } from "~/live/unsent-shelf"
 import { DM_WAITS, type Channel, type DmWaits, type Message, type SendExtras, type Where } from "~/model"
 import { ActContext, type Act } from "~/nav"
 import { wrote } from "~/words"
@@ -397,10 +397,29 @@ test("a restart keeps the room of a line that waits, and who it is for", () => {
   expect(rowIn({ ...row, waits: "later" })).toBeNull()
 })
 
-test("a line that waited for an update in 2026.12.14-rc.3 is kept, and can be sent again", () => {
+test("a line that waited for an update in 2026.12.14-rc.3 is read as one that waits for its room", () => {
   const row = line({ aim: { pk: "pk-ana", person: true }, waits: "soon" })
   expect(rowIn({ ...row, waits: "update" })).toEqual(row)
   expect(rowIn({ ...row, waits: "update", images: null })).toEqual({ ...row, images: [], lostImages: true })
+})
+
+test("a line that waited for an update in 2026.12.14-rc.3 says what it waits for now, and Retry sends it into the room that is made", async () => {
+  const was = line({ aim: { pk: "pk-ana", person: true }, at: Date.now() - 2 * 3_600_000, failed: "your app has to be updated before it can write to ana", waits: "soon" })
+  const rows = new Map<string, unknown>([[keyOf(me, "send-1"), { ...was, id: "send-1", waits: "update" }]])
+  const shelf: RecordShelf = {
+    all: async () => [...rows],
+    put: async (owner, row) => void rows.set(keyOf(owner, row.id), row),
+    drop: async (owner, id) => void rows.delete(keyOf(owner, id)),
+    tidy: async () => {},
+    clear: async () => {},
+  }
+  await restoreUnsent(shelf)
+  await open("the open channel", { makeDm: async () => "d2" })
+  expect(unsentIn(me)).toMatchObject([{ id: "send-1", waits: "soon", failed: "the room for direct messages with ana isn't there yet" }])
+  expect(sent).toEqual([])
+  expect(await retry()).toBe(9)
+  expect(ways()).toEqual([["d2", undefined, undefined]])
+  expect(rows.size).toBe(0)
 })
 
 describe("an answer in a room for two stays in that room", () => {
