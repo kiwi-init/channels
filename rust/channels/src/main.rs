@@ -4,6 +4,9 @@
 //! Owner: the cli thread (dispatch) and the release thread (packaging).
 
 use kiwi_cli::client::Error;
+use kiwi_daemon::cmds::up::MEMBER;
+use kiwi_daemon::cmds::up::seat::Member;
+use kiwi_ipc::CmdParams;
 use std::io::IsTerminal;
 
 #[cfg(target_env = "musl")]
@@ -23,7 +26,31 @@ const ALONE: kiwi_cli::Alone = kiwi_cli::Alone {
     },
     wants_daemon: |home, p| kiwi_daemon::hooks::wants_daemon(home, p, std::process::id()),
     session_up: |p| kiwi_daemon::hooks::session_up(p, std::process::id()),
+    seat: |home, c, ask, stop| {
+        let member = |alias: &str, handle: &str| member(c, ask, alias, handle);
+        kiwi_daemon::cmds::up::seat::run(home, c, &member, stop)
+    },
 };
+
+fn member(c: &CmdParams, ask: kiwi_cli::Ask, alias: &str, handle: &str) -> Member {
+    let mut asked = c.clone();
+    asked.args = serde_json::Map::from_iter([
+        ("seat".to_string(), handle.into()),
+        ("channel".to_string(), alias.into()),
+        (MEMBER.to_string(), true.into()),
+    ]);
+    let said = match ask(&asked) {
+        Ok(said) => said,
+        Err(e) => return Member::Unverified(e.line()),
+    };
+    let part = |k: &str| said.get("data")?.get(k)?.as_str();
+    match part("is") {
+        Some("member") => Member::Member,
+        Some("left") => Member::Left,
+        Some("closed") => Member::Closed,
+        _ => Member::Unverified(part("why").unwrap_or("the daemon didn't say").into()),
+    }
+}
 
 fn main() {
     let argv0 = std::env::args().next().unwrap_or_default();

@@ -241,15 +241,17 @@ test("unread paged back across relay pages cut short by their byte limit are all
   expect(after).not.toContain(direct);
 });
 
-test("a task goes under an old ask that has one, and an old ask the channel let go of is refused with the reason", async () => {
+test("a task goes under an old ask, also one nobody used so far, and an old message of an agent is refused with the reason", async () => {
   const session = await AgentSession.open("test", cfg, "claude");
   const { state } = await runAgent(session.state());
   expect(baseOf(session)).toBeGreaterThan(5_000 + early.charter);
   for (const seq of [early.task, early.root]) expect(state.placeOf.has(seq)).toBe(false);
   const refused = (re: number) => runAgent(Effect.flip(session.taskAdd("nothing", { re })));
   for (const seq of [early.charter, 999_999]) expect(await refused(seq)).toMatchObject({ message: expect.stringContaining(`#${seq} can't be shown here`) });
-  expect(await refused(early.root)).toMatchObject({ message: expect.stringContaining(`#${early.root} is too old to file a task under`) });
-  const task = await runAgent(session.taskAdd("more of the early task", { re: early.task }));
+  const agents = early.charter + 1;
+  expect(await refused(agents)).toMatchObject({ message: expect.stringContaining(`#${agents} is too old to file a task under`) });
+  const tasks = [await runAgent(session.taskAdd("more of the early task", { re: early.task })), await runAgent(session.taskAdd("about the early question", { re: early.root }))];
   const later = await AgentSession.open("test", cfg, "claude");
-  expect((await runAgent(later.state())).state.tasks.get(task)?.ask).toBe(early.task);
+  const filed = (await runAgent(later.state())).state.tasks;
+  expect(tasks.map((id) => filed.get(id)?.ask)).toEqual([early.task, early.root]);
 });

@@ -23,5 +23,4 @@ const nodeSecrets = (platform: NodeJS.Platform = process.platform): Secrets => (
 export const nodeKeys = (platform: NodeJS.Platform = process.platform): KeyDeps => ({
   secrets: nodeSecrets(platform),
   libsecret: (application) => appSecretTool().libsecret(application),
-  unsetenv: (name) => void Reflect.deleteProperty(process.env, name),
 });

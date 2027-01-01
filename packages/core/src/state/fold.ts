@@ -29,12 +29,12 @@ import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
 import { lookupIn, MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
 import { rootOf, SHUT, shutTo } from "../room-rules.ts";
-import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./asks.ts";
+import { askHeadOf, askOfMessage, fileTask, fileUnfiled, goneHeads, markIssues, packAsks, readHandedOver, unpackAsks, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
-import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
+import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate, withTitleOnly } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
 import { linkSafe, mergedBeforeFrom, mergedBeforeOf, prKey, releasesFrom, repoKey, runKey, type GithubPr } from "./github.ts";
-import { prLinks, taskOfPr } from "../prs.ts";
+import { prLinks, tasksNamedBy } from "../prs.ts";
 import { reposOf } from "./repos.ts";
 import { namedByNumber, roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
@@ -109,6 +109,7 @@ const LOST: Whereabouts = { place: MAIN, room: null };
 const SENT_CAP = 3_000;
 const RUN_RULES = 25;
 const STEP_RULES = 27;
+const ISSUE_MARK_RULES = 40;
 const GATELESS_RULES = 28;
 const WAIT_KIND_RULES = 34;
 const closedLongAgo = (at: number, hw: number) => hw - at > GITHUB_CLOSED_KEEP_MS;
@@ -480,7 +481,10 @@ export function cursor(
   const answered = new Map<number, Set<string>>(from?.answered.map(([seq, by]) => [seq, new Set(from.leadKeys ? by : by.filter((name) => counts(seq, name)))]));
   const closedAsks = new Set<number>();
   const baseAsks = new Set(from?.asks.map((a) => a.seq));
-  const askers = new Map([...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])));
+  const askers = new Map([
+    ...(unpackAuthors(from?.askedBy) ?? []),
+    ...[...(from?.asks ?? []), ...messages].flatMap((a): [number, string][] => ((a.kind === "ask" || a.kind === "blocking") && !a.permission ? [[a.seq, a.from]] : [])),
+  ]);
   const decisions = new Set([...(from?.asks ?? []), ...messages].flatMap((a): number[] => ((a.kind === "ask" || a.kind === "blocking") && a.esc && !a.permission ? [a.seq] : [])));
   const settledBy = new Map<number, Set<string>>();
   const holding: Message[] = (from?.asks ?? []).filter((a) => !!a.holds?.length && !a.permission);
@@ -506,8 +510,23 @@ export function cursor(
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
-  const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]));
-  const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
+  const asPerson = (name: string): boolean | undefined => {
+    const member = members.get(name);
+    return member && isPerson(member);
+  };
+  const savedHeads = [...unpackAsks(from?.olderAsks), ...(from?.askHeads ?? [])];
+  const heads = baseRules < ISSUE_MARK_RULES ? markIssues(savedHeads, tasks) : savedHeads;
+  const goneAsks = goneHeads(heads, (by) => asPerson(by) === false);
+  for (const t of tasks.values()) if (t.ask !== undefined && goneAsks.has(t.ask)) delete t.ask;
+  const unfiled = fileUnfiled(tasks, (t) => asPerson(t.createdBy) === true);
+  const askHeads = shown<number, AskHead>(
+    heads
+      .filter((h) => !goneAsks.has(h.id))
+      .concat(unfiled)
+      .sort((a, b) => a.id - b.id)
+      .map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]),
+  );
+  const specs = shown<number, Spec>(from?.specs?.filter((sp) => !goneAsks.has(sp.ask)).map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
   const checks = shown<number, CheckState>(from?.checks?.map((c) => [c.seq, checkFrom(c)]));
   const questions = new Map<number, StepQuestion>(from?.stepQuestions?.map((q) => [q.seq, q]));
@@ -1159,12 +1178,8 @@ export function cursor(
     const carded = (t: Task) => (t.state === "done" || t.cancelled) && closedLongAgo(t.updatedAt, hw);
     const taskIssues = new Set([...tasks.values()].flatMap((t) => (t.issue && !carded(t) ? [prKey(t.issue.repo, t.issue.number)] : [])));
     const taskPrs = new Set([...tasks.values()].flatMap((t) => (carded(t) ? [] : (t.proof ?? []).flatMap((p) => prLinks(p.url).map((l) => prKey(l.repo, l.number))))));
-    const ofLiveTask = (p: Pick<GithubPr, "branch" | "seq" | "mergedAt">): boolean => {
-      const id = taskOfPr(p, { branchPrefix: ctx.branchPrefix, tasks });
-      const t = id === null ? undefined : tasks.get(id);
-      return !!t && !carded(t);
-    };
-    const keepsPr = (key: string, p: Pick<GithubPr, "state" | "at" | "branch" | "seq" | "mergedAt">): boolean => p.state !== "merged" || !closedLongAgo(p.at, hw) || taskPrs.has(key) || ofLiveTask(p);
+    const keepsPr = (key: string, p: Pick<GithubPr, "state" | "at" | "branch" | "seq">): boolean =>
+      p.state !== "merged" || !closedLongAgo(p.at, hw) || taskPrs.has(key) || tasksNamedBy(p, tasks).some((t) => !carded(t));
     const mergedBefore = mergedBeforeOf(ctx.github, keepsPr);
     const olderPlaces = (): Pick<FoldBase, "olderPlaces"> => {
       const at = new Map(older());
@@ -1177,15 +1192,18 @@ export function cursor(
     const recent = <T>(pairs: Iterable<[number, T]>) => [...pairs].filter(([seq]) => seq > cut);
     const keptThreads = recent(threadOf);
     const keptRoots = new Set(keptThreads.map(([, root]) => root));
-    const keptSpecs = [...specs.values()].filter((sp) => !sp.result || !closedLongAgo(sp.result.at, hw));
+    const keptSpecs = [...specs.values()].map((sp) => (sp.result && closedLongAgo(sp.result.at, hw) ? withTitleOnly(sp) : sp));
     const filedUnder = new Set(
       [...tasks.values()]
         .map((t) => t.ask)
         .concat(
-          keptSpecs.map((sp) => sp.ask),
+          keptSpecs.filter((sp) => !sp.titleOnly).map((sp) => sp.ask),
           ...holdsOf.values(),
         ),
     );
+    const closedQuestions = new Map([...askers].filter(([seq]) => !openSeqs.has(seq)));
+    const keepsHead = (h: AskHead): boolean => h.id > cut || h.goal !== undefined || filedUnder.has(h.id);
+    const droppedHeads = [...askHeads.values()].filter((h) => !keepsHead(h));
     keep?.(
       structuredClone({
         n: head,
@@ -1255,7 +1273,9 @@ export function cursor(
         hw,
         placesBefore: [...summarize(new Map([...placeOf].filter(([seq]) => seq <= cut)), tasks, trust, placesBefore).values()].map((p): [Place, number, number] => [p.place, p.count, p.last]),
         asks: openAsks.map((m) => (m.imgs?.length ? { ...m, imgs: m.imgs.map((i) => omit(i, "data")) } : m)),
-        askHeads: [...askHeads.values()].filter((h) => h.id > cut || filedUnder.has(h.id)),
+        askHeads: [...askHeads.values()].filter(keepsHead),
+        ...(droppedHeads.length ? { olderAsks: packAsks(droppedHeads) } : {}),
+        ...(closedQuestions.size ? { askedBy: packAuthors(closedQuestions) } : {}),
         specs: keptSpecs,
         specsOnly,
         duty,

@@ -18,7 +18,7 @@ use kiwi_core::wire::TaskState;
 use serde_json::json;
 
 const MAX_LEASE_SECONDS: f64 = kiwi_proto::message::MAX_LEASE_SECONDS as f64;
-const AFTER_SKEW_MS: i64 = kiwi_proto::wire::AFTER_SKEW_MS as i64;
+pub(crate) const AFTER_SKEW_MS: i64 = kiwi_proto::wire::AFTER_SKEW_MS as i64;
 const RENEW_RACES: usize = 5;
 
 /// Which task a new lease waits on (`--task`): a named one, or the one this seat is doing.
@@ -26,6 +26,13 @@ const RENEW_RACES: usize = 5;
 pub enum Blocks {
     Task(i64),
     Own,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Left {
+    Out,
+    Mine(Lease),
+    Stays { holder: String },
 }
 
 fn rejected(s: String) -> SendError {
@@ -70,7 +77,7 @@ fn off_clock() -> SendError {
     ))
 }
 
-fn tagged(e: &SendError, tag: &str) -> bool {
+pub(crate) fn tagged(e: &SendError, tag: &str) -> bool {
     matches!(e, SendError::Refused(Refusal::Relay(r)) if r.tag == tag)
 }
 
@@ -233,11 +240,50 @@ impl Session {
         } else {
             None
         };
-        let body = match &next {
+        let state = self.free_lease(store, name, next.as_deref()).await?;
+        Ok((state, next))
+    }
+
+    pub(crate) async fn leave_line(
+        &mut self,
+        store: &Store,
+        name: &str,
+        until: i64,
+    ) -> Result<Option<Left>, SendError> {
+        let me = self.me().to_string();
+        self.look_again();
+        let state = self.now_state(store).await?;
+        let Some(lease) = state.leases.get(name) else {
+            return Ok(Some(Left::Out));
+        };
+        let now = now_ms();
+        let soon = now < until && lease.until <= until && next_in(lease, now) == Some(me.as_str());
+        let left = match &lease.holder {
+            Some(h) if *h == me => Left::Mine(lease.clone()),
+            _ if place_in(lease, &me) == 0 => Left::Out,
+            Some(_) if soon => return Ok(None),
+            Some(h) if state.members.get(&me).is_some_and(is_person) => {
+                Left::Stays { holder: h.clone() }
+            }
+            _ => {
+                self.free_lease(store, name, None).await?;
+                Left::Out
+            }
+        };
+        Ok(Some(left))
+    }
+
+    async fn free_lease(
+        &mut self,
+        store: &Store,
+        name: &str,
+        next: Option<&str>,
+    ) -> Result<ChannelState, SendError> {
+        let body = match next {
             Some(n) => format!("{name} is yours now, {n}"),
             None => format!("let go of {name}"),
         };
-        let to: Vec<String> = next.iter().cloned().collect();
+        let to: Vec<String> = next.map(str::to_string).into_iter().collect();
         let seq = self
             .event(
                 store,
@@ -248,7 +294,7 @@ impl Session {
                 &Post::default(),
             )
             .await?;
-        Ok((self.confirm(store, seq).await?, next))
+        self.confirm(store, seq).await
     }
 }
 
@@ -280,6 +326,35 @@ fn lock_task(state: &ChannelState, me: &str, b: Blocks) -> Result<Option<i64>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn leaving_the_line_ends_no_hold() {
+        use crate::session::behind::tests::{Channel, Posts};
+        let ch = Channel::new(1, |_| ("ash", "hello".into())).await;
+        {
+            let mut kept = ch.kept.lock().unwrap();
+            kept.posts = Posts::Kept;
+            kept.envs[0]["ts"] = json!(now_ms());
+        }
+        let (ash, wren) = (ch.seat(&ch.ash), ch.seat(&ch.wren));
+        let (mut ash, mut wren) = (ash.lock().await, wren.lock().await);
+        wren.lease(&ch.store, "build", 600.0, None, None)
+            .await
+            .unwrap();
+        let held = wren.leave_line(&ch.store, "build", 0).await.unwrap();
+        assert!(matches!(held, Some(Left::Mine(l)) if l.holder.as_deref() == Some("wren")));
+        let out = ash.leave_line(&ch.store, "build", 0).await.unwrap();
+        assert_eq!(out, Some(Left::Out));
+        assert_eq!(ch.kept.lock().unwrap().envs.len(), 2);
+        ash.lease(&ch.store, "build", 600.0, None, None)
+            .await
+            .unwrap();
+        let holder = "wren".to_string();
+        let stays = ash.leave_line(&ch.store, "build", 0).await.unwrap();
+        assert_eq!(stays, Some(Left::Stays { holder }));
+        let state = ash.now_state(&ch.store).await.unwrap();
+        assert_eq!(state.leases["build"].holder.as_deref(), Some("wren"));
+    }
 
     #[test]
     fn lock_task_needs_an_open_task() {

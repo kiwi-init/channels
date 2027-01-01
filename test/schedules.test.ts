@@ -75,7 +75,7 @@ describe("the orchestrator gets a scheduled task once when it's due", () => {
   });
 
   test("the lead's nudge carries it with a key the runner marks as run; other agents never get it", () => {
-    const state = { lead: "atlas", facts: facts(), tasks: new Map(), specs: new Map(), members: new Map([["jow", { kind: "human" }]]) } as never;
+    const state = { lead: "atlas", facts: facts(), tasks: new Map(), specs: new Map(), members: new Map([["jow", { kind: "human", active: true }]]) } as never;
     const n = nudge({ state, forMe: 0 }, "atlas", null, "kiwi", at("2026-12-14T12:05:00Z"));
     expect(n.key).toBe("sched:triage@2026-12-14T09:00");
     expect(n.text).toContain("Triage new GitHub issues");

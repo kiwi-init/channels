@@ -22,12 +22,13 @@ const POLL: Duration = Duration::from_secs(1);
 pub(crate) enum Lost {
     Unsure(String),
     Never(String),
+    Taken(String),
 }
 
 impl Lost {
     pub(crate) fn text(self) -> String {
         match self {
-            Lost::Unsure(why) | Lost::Never(why) => why,
+            Lost::Unsure(why) | Lost::Never(why) | Lost::Taken(why) => why,
         }
     }
 }

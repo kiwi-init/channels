@@ -323,9 +323,36 @@ final class AnswerTests: XCTestCase {
         try await refuse(model, 902, "Tuesday")
         model.openPicker(spot(model), nil, nil)
         XCTAssertNil(model.comingBack(spot(model)), "not while the picker is open")
-        model.chosen([])
-        XCTAssertTrue(model.picks.isEmpty)
+        model.closedPicker()
+        XCTAssertNil(model.comingBack(spot(model)), "the pictures may still come")
+        try await until("the picker counts as cancelled") { model.picks.isEmpty }
         XCTAssertEqual(model.comingBack(spot(model))?.body, "Tuesday")
+    }
+
+    func testPicturesThatComeAfterThePickerHasClosedStay() async throws {
+        let model = try start()
+        let gate = Gate()
+        model.openPicker(spot(model), nil, nil)
+        model.closedPicker()
+        try await Task.sleep(for: .milliseconds(100))
+        model.chosen([picture(gate)])
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(model.picks.map(\.state), [.loading])
+        gate.open()
+        try await until("the picture is in the draft") { model.draft(spot(model).code, place).attached.count == 1 }
+    }
+
+    func testAPickerOpenedAgainAtOnceIsNotEndedByTheOneBefore() async throws {
+        let model = try start()
+        let gate = Gate()
+        gate.open()
+        model.openPicker(spot(model), nil, nil)
+        model.closedPicker()
+        model.openPicker(spot(model), nil, nil)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(model.picks.map(\.state), [.open])
+        model.chosen([picture(gate)])
+        try await until("the picture is in the draft") { model.draft(spot(model).code, place).attached.count == 1 }
     }
 
     func testAViewComesAgainAsOftenAsACoverSentItAway() async throws {

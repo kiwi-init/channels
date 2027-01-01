@@ -1,3 +1,4 @@
+import { cutText } from "../whole-text.ts";
 import {
   GENERAL_ROOM,
   MAX_CHARTER,
@@ -385,7 +386,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         reject(trustOnly("sets the channel's goal"));
         break;
       }
-      const text = ev.text?.trim().slice(0, MAX_CHARTER);
+      const text = cutText(ev.text?.trim() ?? "", MAX_CHARTER);
       c.charter = text ? { text, by: m.from, at } : null;
       break;
     }
@@ -457,7 +458,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         reject("only the owner puts the channel on hold");
         break;
       }
-      c.hold = ev.on ? { ...(ev.note?.trim() ? { note: ev.note.trim().slice(0, 500) } : {}), by: m.from, at } : null;
+      c.hold = ev.on ? { ...(ev.note?.trim() ? { note: cutText(ev.note.trim(), 500) } : {}), by: m.from, at } : null;
       break;
     }
 
@@ -682,7 +683,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const then = ev.steps ? undefined : (ev.then ?? (c.landingSteps ? undefined : (c.landing ?? undefined)));
       const added: Task = {
         id: m.seq,
-        title: String(ev.title).slice(0, TASK_TITLE_MAX_LENGTH),
+        title: cutText(String(ev.title), TASK_TITLE_MAX_LENGTH),
         detail: ev.detail,
         state: "todo",
         owner: ev.owner || undefined,
@@ -1018,7 +1019,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (ev.owner) worked(task, ev.owner);
       if (state && !settled(state) && (m.from === task.owner || state === "review")) worked(task, m.from);
       if (state) task.state = state;
-      if (ev.title) task.title = ev.title.slice(0, TASK_TITLE_MAX_LENGTH);
+      if (ev.title) task.title = cutText(ev.title, TASK_TITLE_MAX_LENGTH);
       if (ev.detail !== undefined) task.detail = ev.detail.trim() || undefined;
       if (note)
         task.notes.push({

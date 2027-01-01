@@ -16,8 +16,6 @@ import { computerUser } from "../computer-user.ts";
 import { keysAtRest } from "../store.ts";
 import { UI_CONTRACT } from "../ui-contract.ts";
 import { checkForUpdate, dismissMovedApp, movedApp, updateState } from "../updater.ts";
-import { tintsOf } from "../wallpaper-tints.ts";
-import { BACKDROP_HEIGHT, BACKDROP_WIDTH, backdropOf } from "../wallpaper-backdrop.ts";
 
 export function miscCalls(
   host: Host,
@@ -37,13 +35,10 @@ export function miscCalls(
   | "setBadge"
   | "haptic"
   | "setAppearance"
-  | "wallpaperTints"
-  | "wallpaperBackdrop"
   | "windowControl"
   | "windowMaximized"
   | "saveFile"
   | "chooseFolder"
-  | "getAccentColor"
   | "capabilities"
 > {
   return {
@@ -91,10 +86,6 @@ export function miscCalls(
       if (appearance !== "system" && appearance !== "light" && appearance !== "dark") throw new Error("an appearance is system, light or dark");
       host.appearance(appearance);
     },
-    wallpaperTints: async (dark: boolean) => {
-      const pixels = await host.wallpaper(dark === true);
-      return pixels ? tintsOf(pixels) : [];
-    },
     saveFile: (name: string, text: string) => {
       if (typeof text !== "string" || Buffer.byteLength(text) > MAX_SAVE_BYTES) throw new Error("that file is too big to save");
       return host.saveDownload(savedName(String(name)), text);
@@ -110,11 +101,6 @@ export function miscCalls(
       host.windowControl(action);
     },
     windowMaximized: () => host.windowMaximized(),
-    wallpaperBackdrop: async (dark: boolean) => {
-      const pixels = await host.wallpaperImage(dark === true, BACKDROP_WIDTH, BACKDROP_HEIGHT);
-      return pixels ? backdropOf(pixels, BACKDROP_WIDTH, BACKDROP_HEIGHT) : null;
-    },
-    getAccentColor: () => host.accentColor(),
     capabilities: () => {
       const user = computerUser();
       return { contract: UI_CONTRACT, channelCalls: [...CHANNEL_CALLS], ...(user ? { user } : {}) };

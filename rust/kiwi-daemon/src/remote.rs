@@ -463,6 +463,7 @@ fn prune(shared: &Shared, now: i64) {
 enum Outcome {
     Joining,
     Joined,
+    Taken,
     Failed(String),
 }
 
@@ -480,6 +481,10 @@ impl Told {
         self.0.send_replace(Outcome::Joined);
     }
 
+    pub(crate) fn taken(&self) {
+        self.0.send_replace(Outcome::Taken);
+    }
+
     pub(crate) fn failed(&self, why: &str) {
         self.0.send_replace(Outcome::Failed(why.into()));
     }
@@ -493,7 +498,7 @@ async fn failed_soon(mut seen: Outcomes) -> Option<String> {
     match tokio::time::timeout(JOINED_SOON, settled).await {
         Ok(Ok(outcome)) => match &*outcome {
             Outcome::Failed(why) => Some(why.clone()),
-            Outcome::Joined | Outcome::Joining => None,
+            Outcome::Joined | Outcome::Joining | Outcome::Taken => None,
         },
         Ok(Err(_)) => Some("it stopped before it joined".into()),
         Err(_) => None,
@@ -605,7 +610,9 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
     let launched = launch(shared, &go, &folder, gate).await;
     drop(held);
     let started = match launched {
-        Ok(seen) => failed_soon(seen).await.map_or(Ok(()), Err),
+        Ok(seen) => failed_soon(seen)
+            .await
+            .map_or(Ok(()), |e| Err(("failed", e))),
         Err(e) => {
             not_started(shared, &go.room, &go.handle);
             Err(e)
@@ -620,9 +627,9 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
             note(&shared.home, &["started", &go.handle, &folder, &device]);
             json!({ "ok": true, "handle": go.handle })
         }
-        Err(e) => {
+        Err((why, e)) => {
             crate::log(format!("a start asked by another computer failed: {e}"));
-            json!({ "ok": false, "why": "failed", "left": e })
+            json!({ "ok": false, "why": why, "left": e })
         }
     };
     let mut done = began;
@@ -698,10 +705,13 @@ async fn launch(
     go: &Start,
     folder: &str,
     gate: Gate,
-) -> Result<Outcomes, String> {
-    let relay = pairing::read_only(&shared.home)?
-        .and_then(|m| m.get("relay")?.as_str().map(str::to_string))
-        .ok_or("this computer has no relay")?;
+) -> Result<Outcomes, (No, String)> {
+    let relay = pairing::read_only(&shared.home)
+        .and_then(|m| {
+            m.and_then(|m| m.get("relay")?.as_str().map(str::to_string))
+                .ok_or_else(|| "this computer has no relay".into())
+        })
+        .map_err(|e| ("failed", e))?;
     let mut args = Map::new();
     for (k, v) in [
         ("code", Some(go.code.as_str())),
@@ -727,10 +737,11 @@ async fn launch(
         ..CmdParams::default()
     };
     let seen = gate.told.0.subscribe();
-    spawn::from_other_computer(shared, &c, gate)
-        .await
-        .map(|_| seen)
-        .map_err(|e| e.error)
+    match spawn::from_other_computer(shared, &c, gate).await {
+        Ok(_) => Ok(seen),
+        Err(e) if *seen.borrow() == Outcome::Taken => Err(("taken", e.error)),
+        Err(e) => Err(("failed", e.error)),
+    }
 }
 
 fn grant(shared: &Shared, folder: &str, room: &str, now: i64) {

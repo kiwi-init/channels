@@ -5,7 +5,7 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts"
 import { feed, type Fed } from "../../../desktop/src/search-feed.ts"
 import { SearchIndex } from "../../../desktop/src/search-index.ts"
-import { bunSql } from "../../../desktop/src/sqlite-bun.ts"
+import { bunSql } from "../../../test/fixtures/bun-sqlite.ts"
 import { chooseSql } from "../../../desktop/src/sqlite.ts"
 import { messagesOf } from "~/live/map"
 

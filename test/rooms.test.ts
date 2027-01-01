@@ -174,6 +174,20 @@ describe("over a relay", () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  test("the settings' texts are cut before a character of two units, as the fold cuts them", async () => {
+    const human = await generateIdentity("human");
+    const { access } = await Channel.create(server.url.origin, human, { name: "human" });
+    const ch = new Channel(access, server.url.origin, human);
+    const long = (n: number) => `${"a".repeat(n)}🌿 and more`;
+    await ch.setCharter({ text: long(1999), since: 3 });
+    await ch.setHold({ on: true, note: long(499), since: 4 });
+    await ch.setRooms({ list: [{ id: "design01", name: long(39) }], since: 5 });
+    const guard = await ch.guard();
+    expect(guard?.charter?.text).toBe("a".repeat(1999));
+    expect(guard?.hold?.note).toBe("a".repeat(499));
+    expect((await ch.rooms())?.list[0]?.name).toBe("a".repeat(39));
+  });
+
   test("the room list and the charter share the signed settings; setting one keeps the other", async () => {
     const human = await generateIdentity("human");
     const { access } = await Channel.create(server.url.origin, human, { name: "human" });

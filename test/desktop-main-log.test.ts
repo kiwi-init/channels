@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { errorText } from "../desktop/src/main-log.ts";
+import { useHost } from "../desktop/src/host.ts";
+import { errorText, logMainLine } from "../desktop/src/main-log.ts";
+import { fakeHost } from "./fake-host.ts";
 
 const shaped = (message: string, stack: string | undefined, name = "Error"): Error => {
   const e = new Error(message);
@@ -11,7 +16,7 @@ const shaped = (message: string, stack: string | undefined, name = "Error"): Err
 
 describe("main.log error lines", () => {
   test("a stack with its own first line (Bun, V8) is written as it is", () => {
-    const stack = "Error: the window's page stopped (its web content process ended)\n    at gone (keep-alive-eb.ts:22:9)";
+    const stack = "Error: the window's page stopped (its web content process ended)\n    at gone (page-crash.ts:22:9)";
     expect(errorText(shaped("the window's page stopped (its web content process ended)", stack))).toBe(stack);
   });
 
@@ -31,4 +36,11 @@ describe("main.log error lines", () => {
   test("anything else is its string", () => {
     expect(errorText("plain")).toBe("plain");
   });
+});
+
+test("a line goes to main.log with its time, on one line", () => {
+  const logs = mkdtempSync(join(tmpdir(), "kiwi-main-log-"));
+  useHost(fakeHost({ paths: { logs } }).host);
+  logMainLine("the keyring hasn't answered,\n so the window waits", new Date("2026-11-10T03:00:00.000Z"));
+  expect(readFileSync(join(logs, "main.log"), "utf8")).toBe("2026-11-10T03:00:00.000Z the keyring hasn't answered, so the window waits\n");
 });

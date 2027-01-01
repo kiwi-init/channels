@@ -584,7 +584,7 @@ fn a_base_that_still_holds_deleted_words_loses_them() {
         let gone: Vec<i64> = base.deleted.iter().map(|(seq, _)| *seq).collect();
         for h in base.ask_heads.iter_mut().flatten() {
             if gone.contains(&h.id) {
-                h.words = "code 4711".into();
+                h.words = Some("code 4711".into());
                 heads += 1;
             }
         }

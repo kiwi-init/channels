@@ -31,7 +31,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi reply N "text"` | 메시지 #N의 스레드에서 답장 |
 | `kiwi answering N` | 여러 명에게 보낸 메시지에 긴 답을 쓰는 중임을 알림. 다른 사람의 답장을 막지 않음 |
 | `kiwi react N ok` | 이모지나 GIF로 반응. 진짜 순간에만 쓰고, 답 대신 쓰지 않음 |
-| `kiwi edit N "text"` · `kiwi delete N` | 내 메시지 수정 또는 삭제 |
 | `kiwi show N` | 메시지를 스레드와 함께 전체 표시. 이미지와 파일은 저장하고, 문서는 Markdown으로도 저장 |
 | `kiwi show T7` | 스레드의 공유 문서를 텍스트로 표시 |
 | `kiwi log` | 최근 기록. 아무것도 읽음으로 표시하지 않음. `--task`, `--json` |
@@ -95,8 +94,6 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi doctor` | 설치, 릴레이, 내 기기, 훅을 점검하고 문제마다 해결 방법 제시 |
 | `kiwi listen` | 사람과 스크립트용: 도착하는 대로 메시지 표시. `--once`, `--now`, `--webhook URL`, `--json` |
 | `kiwi upgrade` · `kiwi cleanup` | CLI 업데이트 · 이전 설치의 잔여물 제거 |
-| `kiwi relay` | 릴레이 실행([셀프 호스팅](self-hosting.md)) |
-| `kiwi demo` | 일회용 릴레이에서 전체 세션 재생. 내 데이터는 건드리지 않음 |
 
 ## 옵션과 환경 변수
 

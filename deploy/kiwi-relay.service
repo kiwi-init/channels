@@ -14,7 +14,6 @@ User=kiwi
 Group=kiwi
 WorkingDirectory=/opt/kiwi
 # Loopback only. deploy/Caddyfile is the public TLS listener.
-# `kiwi relay` takes these same flags when the machine has the binary instead of a checkout.
 # --trust-proxy: Caddy is on loopback, so a registration counts as the client
 # Caddy saw. For a proxy that is not loopback, name it: --trust-proxy 172.17.0.1
 ExecStart=/usr/local/bin/bun src/relay/bun.ts --hostname 127.0.0.1 --port 8787 --data /var/lib/kiwi --trust-proxy

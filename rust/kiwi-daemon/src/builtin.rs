@@ -2,13 +2,14 @@
 //! Anything else goes to the registered [`crate::Commands`] (kiwi-core's handlers).
 
 use crate::agent::{self, AgentHandle, AgentSpec, SeatSpec};
+use crate::hooks::config::{Config, alias, seats_at};
 use crate::seat_turns::Turn;
 use crate::store::{AgentRow, now_ms};
 use crate::worktree;
 use crate::{Failure, Shared};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 type Out = Result<Value, Failure>;
@@ -40,15 +41,36 @@ fn done(text: String, data: Value) -> Out {
     Ok(json!({ "text": text, "data": data }))
 }
 
-fn in_channels(shared: &Shared) -> bool {
-    crate::hooks::config::load(&shared.home)
-        .ok()
-        .and_then(|c| {
-            c.get("channels")
-                .and_then(Value::as_object)
-                .map(|m| !m.is_empty())
-        })
-        .unwrap_or(false)
+fn bound_channel(config: &Config, cwd: &Path) -> Option<String> {
+    cwd.ancestors()
+        .flat_map(|dir| seats_at(config, &dir.to_string_lossy()))
+        .map(|seat| alias(&seat).to_string())
+        .next()
+}
+
+async fn lock(shared: &Arc<Shared>, c: &CmdParams, verb: &str) -> Out {
+    let config = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let channels = config.get("channels").and_then(Value::as_object);
+    if channels.is_some_and(|m| !m.is_empty()) {
+        return match verb {
+            "release" => crate::cmds::leases::unlock(shared, c).await,
+            _ => crate::cmds::leases::lock(shared, c).await,
+        };
+    }
+    let named = crate::session::resolve::named_channel(&c.args, &c.env)
+        .map(str::to_string)
+        .or_else(|| bound_channel(&config, &c.cwd));
+    if let Some(named) = named {
+        return Err(fail(format!(
+            "unknown channel \"{named}\": {} is in no channel (is KIWI_HOME the right folder?)",
+            shared.home.display()
+        )));
+    }
+    match verb {
+        "release" => lock_release(shared, c),
+        "take" => lock_take(shared, c),
+        _ => locks(shared),
+    }
 }
 
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
@@ -61,15 +83,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "fork"] => crate::cmds::spawn::fork(shared, c).await,
         ["agent", "end"] => end(shared, c).await,
         ["schedule"] => crate::cmds::work::schedule(shared, c).await,
-        // A computer in a channel takes the channel's leases (kiwi lock); one in none keeps
-        // the daemon's own local locks.
-        ["lock"] | ["lock", "take"] if in_channels(shared) => {
-            crate::cmds::leases::lock(shared, c).await
-        }
-        ["lock", "release"] if in_channels(shared) => crate::cmds::leases::unlock(shared, c).await,
-        ["lock"] => locks(shared),
-        ["lock", "take"] => lock_take(shared, c),
-        ["lock", "release"] => lock_release(shared, c),
+        ["lock"] => lock(shared, c, "list").await,
+        ["lock", verb @ ("take" | "release")] => lock(shared, c, verb).await,
         ["daemon"] => Ok(status(shared)),
         ["daemon", "stop"] => {
             shared.stop();
@@ -575,20 +590,28 @@ async fn end_hosted(
     }
 }
 
+const HERE_ONLY: &str = "(only on this computer, which is in no channel)";
+
+fn here_only(row: &impl serde::Serialize) -> Value {
+    let mut data = json!(row);
+    data["local"] = json!(true);
+    data
+}
+
 fn locks(shared: &Shared) -> Out {
     let rows = shared
         .store
         .locks(now_ms())
         .map_err(|e| fail(e.to_string()))?;
     let text = if rows.is_empty() {
-        "no leases".into()
+        format!("no leases {HERE_ONLY}")
     } else {
         rows.iter()
-            .map(|l| format!("{}  {}", l.name, l.holder))
+            .map(|l| format!("{}  {}  {HERE_ONLY}", l.name, l.holder))
             .collect::<Vec<_>>()
             .join("\n")
     };
-    done(text, json!(rows))
+    done(text, rows.iter().map(here_only).collect())
 }
 
 /// `kiwi lock take <name> --as HOLDER [--for SECONDS]` (default 15 minutes).
@@ -614,12 +637,15 @@ fn lock_take(shared: &Shared, c: &CmdParams) -> Out {
     shared.clock.notify_one();
     if row.holder != holder {
         return Err(Failure {
-            error: format!("{} holds {name}", row.holder),
+            error: format!("{} holds {name} {HERE_ONLY}", row.holder),
             fix: Some(format!("kiwi send @{} \"can I have {name}?\"", row.holder)),
             exit: None,
         });
     }
-    done(format!("{holder} holds {name}"), json!(row))
+    done(
+        format!("{holder} holds {name} {HERE_ONLY}"),
+        here_only(&row),
+    )
 }
 
 fn lock_release(shared: &Shared, c: &CmdParams) -> Out {
@@ -632,13 +658,12 @@ fn lock_release(shared: &Shared, c: &CmdParams) -> Out {
         .store
         .release_lock(name, holder)
         .map_err(|e| fail(e.to_string()))?;
+    if !released {
+        return Err(fail(format!("{holder} didn't hold {name} {HERE_ONLY}")));
+    }
     done(
-        if released {
-            format!("released {name}")
-        } else {
-            format!("{holder} didn't hold {name}")
-        },
-        json!({ "released": released }),
+        format!("released {name} {HERE_ONLY}"),
+        json!({ "released": true, "local": true }),
     )
 }
 

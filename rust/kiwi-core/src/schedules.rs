@@ -422,11 +422,12 @@ pub fn scheduled_text(s: &Schedule, run: &Run, mc: &str) -> String {
 pub struct Setter<'a> {
     pub kind: Option<&'a str>,
     pub owner: bool,
+    pub active: bool,
 }
 
 pub fn sets_schedules(by: Option<&str>, setter: Option<&Setter>, lead: Option<&str>) -> bool {
     let Some(by) = by else { return false };
-    Some(by) == lead || setter.is_some_and(|s| s.kind == Some("human") || s.owner)
+    Some(by) == lead || setter.is_some_and(|s| s.active && (s.kind == Some("human") || s.owner))
 }
 
 /// The facts with every schedule a person or the lead didn't set left out.
@@ -711,17 +712,20 @@ mod tests {
 
     fn setter(by: &str) -> Option<Setter<'static>> {
         match by {
-            "jow" => Some(Setter {
+            "jow" | "gone" => Some(Setter {
                 kind: Some("human"),
                 owner: false,
+                active: by == "jow",
             }),
             "owner-seat" => Some(Setter {
                 kind: Some("agent"),
                 owner: true,
+                active: true,
             }),
             "atlas" | "ivy" => Some(Setter {
                 kind: Some("agent"),
                 owner: false,
+                active: true,
             }),
             _ => None,
         }
@@ -735,6 +739,7 @@ mod tests {
             ("owner-seat", true),
             ("atlas", true),
             ("ivy", false),
+            ("gone", false),
             ("stranger", false),
         ] {
             assert_eq!(

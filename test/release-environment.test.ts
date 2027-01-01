@@ -20,12 +20,7 @@ test("every job that reads a signing or deploy secret runs in the release enviro
       reading.push(`${file}:${id}`);
       expect({ file, id, environment: job.environment }).toEqual({ file, id, environment: /(release-build|rust-release)\.yml$/.test(file) ? REHEARSAL : "release" });
     }
-  expect(reading).toEqual([
-    ".github/workflows/release.yml:deploy-relay",
-    ".github/workflows/release-build.yml:desktop-mac-eb",
-    ".github/workflows/release-build.yml:desktop-el",
-    ".github/workflows/rust-release.yml:kiwi",
-  ]);
+  expect(reading).toEqual([".github/workflows/release.yml:deploy-relay", ".github/workflows/release-build.yml:desktop-el", ".github/workflows/rust-release.yml:kiwi"]);
 });
 
 test("no caller hands a signing secret to the build by name: a rehearsal started by hand gets none", async () => {

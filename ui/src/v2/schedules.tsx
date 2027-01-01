@@ -20,7 +20,7 @@ import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
-import { memberOf, type Channel } from "~/model"
+import type { Channel } from "~/model"
 import { setsSchedules } from "@kiwi/core/schedule-trust.ts"
 import { useApp } from "~/nav"
 import { composing } from "~/chat/send-keys"
@@ -70,7 +70,8 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
   const all = useMemo(() => schedulesOf(facts), [facts])
   const setBy = (name: string): { by: string; runs: boolean } => {
     const by = facts.get(`${SCHEDULE_FACT}${name}`)?.by ?? ""
-    return { by, runs: setsSchedules(by, memberOf(channel, by), channel.lead ?? null) }
+    const seat = channel.people.find((p) => p.name === by)
+    return { by, runs: setsSchedules(by, seat && { kind: seat.kind, owner: seat.owner, active: true }, channel.lead ?? null) }
   }
   const { code } = channel
   const can = channel.youOwn || !!channel.youTrusted

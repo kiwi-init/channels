@@ -151,20 +151,7 @@ pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
     if let Some(left) = crate::session::people::left_here(&cfg, home, &room, &name) {
         return Err(fail(left));
     }
-    let env = env_of(c);
-    let system = procs::System;
-    let tree = Tree {
-        procs: &system,
-        pid: caller_pid(&env),
-    };
-    let host = here::hostname();
-    let who = declared_here(arg(c, "harness"), &env, &tree, &host);
-    let w = Who {
-        env,
-        who,
-        tree,
-        host,
-    };
+    let w = asking(c);
     let cwd = c.cwd.clone();
     let x = ctx(home, &w, &cwd);
     let dir = cwd.to_string_lossy().into_owned();
@@ -958,11 +945,34 @@ async fn resume(
 
 // ---- the join ------------------------------------------------------------------------------
 
-struct Who<'a> {
+pub(super) struct Who<'a> {
     env: Env,
-    who: Here,
+    pub(super) who: Here,
     tree: Tree<'a>,
     host: String,
+}
+
+pub(super) fn asking(c: &CmdParams) -> Who<'static> {
+    let env = env_of(c);
+    let tree = Tree {
+        procs: &procs::System,
+        pid: caller_pid(&env),
+    };
+    let host = here::hostname();
+    let who = declared_here(arg(c, "harness"), &env, &tree, &host);
+    Who {
+        env,
+        who,
+        tree,
+        host,
+    }
+}
+
+impl Who<'_> {
+    pub(super) async fn detected(&self, cwd: &Path) -> Detected {
+        let harness = detect_harness(&self.env, &self.who, &self.host);
+        Detected::here(self.env.clone(), Some(cwd.to_path_buf()), harness).await
+    }
 }
 
 fn ctx<'a>(home: &'a Path, w: &'a Who<'a>, cwd: &'a Path) -> Ctx<'a> {
@@ -981,20 +991,7 @@ fn flag(c: &CmdParams, k: &str) -> bool {
 }
 
 async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, Stop> {
-    let env = env_of(c);
-    let system = procs::System;
-    let tree = Tree {
-        procs: &system,
-        pid: caller_pid(&env),
-    };
-    let host = here::hostname();
-    let who = declared_here(arg(c, "harness"), &env, &tree, &host);
-    let w = Who {
-        env,
-        who,
-        tree,
-        host,
-    };
+    let w = asking(c);
     let Some(code) = pos(c, 0).map(str::trim) else {
         return read_waiting(shared, f, c, &w.who).await;
     };
@@ -1479,8 +1476,7 @@ async fn join_code(
         note_made(&id);
     }
     let unpinned = model == "default";
-    let harness = detect_harness(&w.env, who, &w.host);
-    let detected = Detected::here(w.env.clone(), Some(cwd.to_path_buf()), harness).await;
+    let detected = w.detected(cwd).await;
     let started = canonical_harness(
         arg(c, "harness")
             .map(|h| h.trim().to_lowercase())
@@ -1909,32 +1905,16 @@ async fn join_code(
         }
     }
     let cfg = config::load(home).unwrap_or_default();
-    let x = ctx(home, w, cwd);
-    let mc = mc_for(&x, &alias, &name, who);
     let waking = crate::hooks::reach::wake_on(&cfg, &alias, &name);
     let hooked = crate::hooks::reach::wake_hooked(&cfg, &alias, &name);
     let facts = crate::hooks::reach::reach_facts(&w.env, who, hooked);
-    let listen = reach_text::how_messages_reach_you(
-        &mc,
-        waking,
-        crate::hooks::reach::harness_of(who),
-        &facts,
-    );
-    let brief = kiwi_core::agent_brief::brief_text(&kiwi_core::agent_brief::Brief {
-        alias: alias.clone(),
-        agent: name.clone(),
-        mc: mc.clone(),
-        listen,
-        human: kiwi_core::state::people::human_of(&state.members, &name),
-        hold: kiwi_core::format::hold_line(&state, now),
-        charter: kiwi_core::format::charter_lines(&state),
-        lead: kiwi_core::format::lead_line(&state, &name),
-        scopes: Some(scopes),
-        persona: member.as_ref().and_then(|m| m.persona.clone()),
-        context_line: crate::hooks::reach::context_line_on(&cfg),
-        member_rooms: None,
-    });
-    f.line(&brief);
+    f.line(&brief_of(
+        &ctx(home, w, cwd),
+        who,
+        (&alias, &name),
+        &state,
+        scopes,
+    ));
     if let Some(sess) = &who.session {
         crate::hooks::marks::Marks {
             home,
@@ -2108,6 +2088,55 @@ fn ignored_on_resume(c: &CmdParams, seat: Option<&kiwi_core::state::types::Membe
 }
 
 /// hooks/self.ts mcFor: plain `kiwi` when this folder's seat says who it is.
+pub(super) fn prompt(
+    home: &Path,
+    c: &CmdParams,
+    (alias, name): (&str, &str),
+    state: &kiwi_core::ChannelState,
+) -> String {
+    let w = asking(c);
+    let scopes = state.members.get(name).map(|m| m.scopes.clone());
+    brief_of(
+        &ctx(home, &w, &c.cwd),
+        &w.who,
+        (alias, name),
+        state,
+        scopes.unwrap_or_default(),
+    )
+}
+
+fn brief_of(
+    x: &Ctx,
+    who: &Here,
+    (alias, name): (&str, &str),
+    state: &kiwi_core::ChannelState,
+    scopes: Vec<kiwi_core::state::types::Scope>,
+) -> String {
+    use crate::hooks::reach;
+    let cfg = config::load(x.home).unwrap_or_default();
+    let mc = mc_for(x, alias, name, who);
+    let listen = reach_text::how_messages_reach_you(
+        &mc,
+        reach::wake_on(&cfg, alias, name),
+        reach::harness_of(who),
+        &reach::reach_facts(x.env, who, reach::wake_hooked(&cfg, alias, name)),
+    );
+    kiwi_core::agent_brief::brief_text(&kiwi_core::agent_brief::Brief {
+        alias: alias.into(),
+        agent: name.into(),
+        mc,
+        listen,
+        human: kiwi_core::state::people::human_of(&state.members, name),
+        hold: kiwi_core::format::hold_line(state, x.now),
+        charter: kiwi_core::format::charter_lines(state),
+        lead: kiwi_core::format::lead_line(state, name),
+        scopes: Some(scopes),
+        persona: state.members.get(name).and_then(|m| m.persona.clone()),
+        context_line: reach::context_line_on(&cfg),
+        member_rooms: None,
+    })
+}
+
 fn mc_for(x: &Ctx, alias: &str, agent: &str, who: &Here) -> String {
     let bin = crate::hooks::mc_bin(x.env, x.home);
     let dir = x.cwd.to_string_lossy().into_owned();

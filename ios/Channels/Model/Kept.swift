@@ -12,25 +12,30 @@ enum Kept {
         }
     }
 
-    private static func file(_ code: String) -> URL? {
-        let name = SHA256.hash(data: Data(code.utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder?.appendingPathComponent("\(name).json")
+    enum Part: String, CaseIterable {
+        case history = "json"
+        case late = "late.json"
     }
 
-    static func save(_ code: String, _ sealed: Data) {
-        guard let folder, let file = file(code) else { return }
+    private static func file(_ code: String, _ part: Part) -> URL? {
+        let name = SHA256.hash(data: Data(code.utf8)).map { String(format: "%02x", $0) }.joined()
+        return folder?.appendingPathComponent("\(name).\(part.rawValue)")
+    }
+
+    static func save(_ code: String, _ part: Part, _ data: Data) {
+        guard let folder, let file = file(code, part) else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try sealed.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
             Trouble.note("kept: couldn't save", error)
         }
     }
 
-    static func load(_ codes: [String]) -> [String: Any] {
+    static func load(_ codes: [String], _ part: Part) -> [String: Any] {
         var kept: [String: Any] = [:]
         for code in codes {
-            guard let file = file(code), FileManager.default.fileExists(atPath: file.path) else { continue }
+            guard let file = file(code, part), FileManager.default.fileExists(atPath: file.path) else { continue }
             do {
                 kept[code] = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
             } catch {
@@ -41,8 +46,9 @@ enum Kept {
     }
 
     static func drop(_ code: String) {
-        guard let file = file(code) else { return }
-        remove(file)
+        for part in Part.allCases {
+            if let file = file(code, part) { remove(file) }
+        }
     }
 
     static func wipe() {

@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { omit } from "../omit.ts";
+import { cutText } from "../whole-text.ts";
 import { sign } from "../identity.ts";
 import { MAX_CHARTER, MAX_ROOM_NAME, ROOM_ID_RE } from "../protocol.ts";
 import { MissingKey, Rejected } from "../refusals.ts";
@@ -49,7 +50,7 @@ export class ChannelSettings {
       const r = (yield* this.settings(info))?.rooms as Partial<RoomsSetting> | undefined;
       if (!r || !Array.isArray(r.list) || !Number.isInteger(r.since)) return null;
       const list = r.list.filter((x): x is RoomEntry => !!x && typeof x === "object" && ROOM_ID_RE.test((x as RoomEntry).id) && typeof (x as RoomEntry).name === "string");
-      const rooms: RoomsSetting = { list: list.map((x) => ({ id: x.id, name: x.name.slice(0, MAX_ROOM_NAME) })), since: r.since! };
+      const rooms: RoomsSetting = { list: list.map((x) => ({ id: x.id, name: cutText(x.name, MAX_ROOM_NAME) })), since: r.since! };
       return rooms;
     }),
 
@@ -63,10 +64,8 @@ export class ChannelSettings {
       const c = o.charter as { text?: unknown; since?: unknown } | undefined;
       const h = o.hold as { on?: unknown; note?: unknown; since?: unknown } | undefined;
       const charter =
-        c && (c.text === null || typeof c.text === "string") && Number.isInteger(c.since)
-          ? { text: c.text === null ? null : (c.text as string).slice(0, MAX_CHARTER), since: c.since as number }
-          : null;
-      const hold = h && typeof h.on === "boolean" && Number.isInteger(h.since) ? { on: h.on, ...(typeof h.note === "string" ? { note: h.note.slice(0, 500) } : {}), since: h.since as number } : null;
+        c && (c.text === null || typeof c.text === "string") && Number.isInteger(c.since) ? { text: c.text === null ? null : cutText(c.text as string, MAX_CHARTER), since: c.since as number } : null;
+      const hold = h && typeof h.on === "boolean" && Number.isInteger(h.since) ? { on: h.on, ...(typeof h.note === "string" ? { note: cutText(h.note, 500) } : {}), since: h.since as number } : null;
       const r = o.repos as { list?: unknown; since?: unknown } | undefined;
       const repos = r && Array.isArray(r.list) && Number.isInteger(r.since) ? { list: reposOf(r.list), since: r.since as number } : null;
       const floor: GuardFloor | null = charter || hold || repos ? { charter, hold, ...(repos ? { repos } : {}) } : null;

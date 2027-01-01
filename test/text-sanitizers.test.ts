@@ -49,6 +49,8 @@ const corpus: unknown[] = [
   codepoints.map((code) => String.fromCodePoint(code)).join(""),
 ];
 
+const withoutHalf = (cut: string): string => cut.replace(/[\ud800-\udbff]…$/, "…");
+
 describe(`sanitizer output matches original callers at ${base.SANITIZER_BASE}`, () => {
   for (const [index, input] of corpus.entries()) {
     test(`card input ${index}`, () => {
@@ -64,8 +66,9 @@ describe(`sanitizer output matches original callers at ${base.SANITIZER_BASE}`, 
       expect(JSON.stringify(cleanActivity(input))).toBe(JSON.stringify(base.cleanActivity(input)));
     });
     test(`inline text input ${index}`, () => {
-      expect(inlineText(input)).toBe(base.inlineText(input));
-      for (const max of [-1, 0, 1, 2, 40, 60, 120, 500]) expect(inlineText(input, max)).toBe(base.inlineText(input, max));
+      expect(inlineText(input)).toBe(withoutHalf(base.inlineText(input)));
+      for (const max of [-1, 0]) expect(inlineText(input, max)).toBe(base.inlineText(input, max));
+      for (const max of [1, 2, 40, 60, 120, 500]) expect(inlineText(input, max)).toBe(withoutHalf(base.inlineText(input, max)));
     });
   }
 

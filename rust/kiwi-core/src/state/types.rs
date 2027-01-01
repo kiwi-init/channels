@@ -871,8 +871,12 @@ pub struct AskHead {
     pub by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pk: Option<String>,
-    pub words: String,
-    pub at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_issue: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -956,6 +960,8 @@ pub struct Spec {
     pub words_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false", rename = "titleOnly")]
+    pub title_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1751,6 +1757,10 @@ pub struct FoldBase {
     pub asks: Vec<Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_heads: Option<Vec<AskHead>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_asks: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specs: Option<Vec<Spec>>,
     #[serde(

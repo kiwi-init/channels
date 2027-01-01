@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_DIR, LEDGER_ENV, ledgerLine, OWNER_ENV, ownerFor, RUN_ENV, running, stopOwned } from "../scripts/ci-owned.ts";
 import { HARNESS_SESSION, harnessHomesIn } from "../scripts/harness-env.ts";
-import { bunSql } from "../desktop/src/sqlite-bun.ts";
+import { bunSql } from "./fixtures/bun-sqlite.ts";
 import { chooseSql } from "../desktop/src/sqlite.ts";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 import { notePerson } from "./kiwi-home.ts";

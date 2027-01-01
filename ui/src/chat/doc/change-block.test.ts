@@ -8,7 +8,8 @@ import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
-import { changeBlock, type BlockChange } from "~/chat/doc/change-block"
+import { changeBlock } from "~/chat/doc/change-block"
+import type { BlockChange } from "~/model"
 
 const QUICK = { wait: 1_000, linger: 0 }
 

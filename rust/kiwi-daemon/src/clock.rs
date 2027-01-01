@@ -12,6 +12,8 @@ const BEAT: Duration = Duration::from_secs(5);
 const SWEEP: Duration = Duration::from_secs(600);
 /// How often joined channels are checked for new agent keys.
 const SEATS: Duration = Duration::from_secs(30);
+/// How often the channels are looked at for a scheduled task that is due.
+const SCHEDULES: Duration = Duration::from_secs(30);
 /// How often the seats that run are noted in running.json, for `up` after a restart.
 const RUNNING: Duration = Duration::from_secs(60);
 
@@ -21,6 +23,8 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
     let mut sweep_at = Instant::now() + SWEEP;
     let mut seats_at = Instant::now() + SEATS;
     let mut running_at = Instant::now();
+    let mut schedules_at = Instant::now() + SCHEDULES;
+    let mut scheduling: Option<tokio::task::JoinHandle<()>> = None;
     let mut prune_at = Instant::now() + SWEEP;
     let mut pruning: Option<tokio::task::JoinHandle<()>> = None;
     let mut told: Vec<(std::path::PathBuf, String)> = Vec::new();
@@ -31,6 +35,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
             .min(sweep_at)
             .min(seats_at)
             .min(running_at)
+            .min(schedules_at)
             .min(prune_at);
         if let Some(ms) = lease {
             at = at
@@ -63,6 +68,15 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
             crate::cmds::run::retry_uncleared(&shared);
             let resting = shared.clone();
             tokio::task::spawn_blocking(move || resting.rest_sessions());
+        }
+        if t >= schedules_at || shared.schedules_are_asked() {
+            schedules_at = t + SCHEDULES;
+            if scheduling.as_ref().is_none_or(|s| s.is_finished()) {
+                let shared = shared.clone();
+                scheduling = Some(tokio::spawn(async move {
+                    crate::said::scheduled::run_due(&shared, shared.wall_ms()).await;
+                }));
+            }
         }
         if t >= running_at {
             running_at = t + RUNNING;

@@ -7,14 +7,6 @@
     "specPageMs": { "what": "A spec's page @4x", "at": ["@4x", "switchMedianMs", "Spec"], "per": "@4x", "budget": 50, "gate": 50 },
     "specWorkMs": { "what": "The tasks of a spec @4x", "at": ["@4x", "switchMedianMs", "Work"], "per": "@4x", "budget": 100, "gate": 100 },
     "conversationMs": { "what": "The orchestrator's chat @4x", "at": ["@4x", "switchMedianMs", "Conversation"], "per": "@4x", "budget": 100, "gate": 330 },
-    "electrobunFirstScreenMs": { "what": "Desktop app on Electrobun: launch to the first screen", "at": ["firstScreenMs"], "budget": 400, "gate": 1000, "source": "desktop-eb" },
-    "electrobunColdStartMs": {
-      "what": "Desktop app on Electrobun: launch to the first cached message of the channel it reopens",
-      "at": ["firstMessageMs"],
-      "budget": 500,
-      "gate": 1300,
-      "source": "desktop-eb"
-    },
     "typingP95Ms": { "what": "Typing while agents post, p95 key event", "at": ["typing", "p95Ms"], "per": "@1x", "budget": 32, "gate": 32 },
     "feelReloadMs": { "what": "Reload to the conversation's first message, 150 ms RTT, in page", "at": ["reload", "firstScreenInPageMs"], "source": "feel", "budget": 300, "gate": 440 },
     "feelSendMs": { "what": "Enter to your message in the chat, 150 ms RTT", "at": ["send", "shownMs"], "source": "feel", "budget": 50, "gate": 100 },

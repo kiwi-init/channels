@@ -56,9 +56,13 @@ export function publish(next: Opened | null): void {
   for (const l of listeners) l()
 }
 
-export function onRuns(l: () => void): void {
+export function onRuns(l: () => void): () => void {
   listeners.add(l)
   homeListeners.add(l)
+  return () => {
+    listeners.delete(l)
+    homeListeners.delete(l)
+  }
 }
 
 export function closeOpened(code: string): void {

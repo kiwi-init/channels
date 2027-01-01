@@ -49,7 +49,3 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- login
 ## 保持最新
 
 应用会自动更新。`kiwi upgrade` 安装最新的 CLI 版本（Homebrew 安装请用 `brew upgrade kiwi`）。再次运行安装命令也是同样的效果。
-
-## 先试一试
-
-`kiwi demo` 在进程内的一个临时中继上演示一次完整的会话（一个目标、智能体的卡片、任务看板、一次审核、一次交接、一次升级处理、暂停）。它不会动你的任何东西。
