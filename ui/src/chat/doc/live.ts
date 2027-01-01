@@ -11,10 +11,8 @@ import type { DocBlockRef } from "@kiwi/core/protocol.ts"
 import type { DocEvent, WireError } from "../../../../desktop/src/bridge.ts"
 import { filesOf, withoutPictures } from "~/chat/doc/files-of"
 import { forgetChannelFeeds } from "~/chat/doc/finished"
-import { forgetChannelGiveBack, giveBackBlock, onForgetChannelDocs } from "~/chat/doc/give-back"
-import { forgetChannelMade, madeFor, madeHere, thisWindow, type MadeLines } from "~/chat/doc/made"
-import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
-import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
+import { forgetChannelGiveBack, onForgetChannelDocs, onTakeOut } from "~/chat/doc/give-back"
+import { startUpload, uploading } from "~/chat/doc/uploads"
 import { withExcerpt } from "~/chat/quote"
 import { t } from "~/i18n/i18n"
 import type { BlockFiles, Held, Lent, Upload } from "~/model"
@@ -22,7 +20,6 @@ import type { BlockFiles, Held, Lent, Upload } from "~/model"
 export interface Shared {
   doc: Y.Doc
   awareness: Awareness
-  made: MadeLines
 }
 
 export type OpenDoc = (th: string | null, on: (e: DocEvent) => void) => PipeIn
@@ -34,10 +31,16 @@ interface More {
   box?: Lent
 }
 
+interface Said {
+  id: string
+  text: string
+  re?: number
+  quote?: string
+}
+
 export interface Poster {
   me: string
   post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles, more?: More) => Promise<boolean>
-  posted?: (block: string) => boolean
   waits?: (text: string, block: string, reply?: { re: number; quote?: string }, media?: BlockFiles, more?: More & { uploads?: readonly Upload[] }) => Held | undefined
 }
 
@@ -63,7 +66,6 @@ const ARRIVED: readonly Arrived[] = ["coming", "unreadable", "whole"]
 export class LiveDoc implements Shared {
   readonly doc = new Y.Doc()
   readonly awareness = new Awareness(this.doc)
-  readonly made: MadeLines
   private pipe: PipeIn | null = null
   private current: object | null = null
   private opened: string | null = null
@@ -79,8 +81,8 @@ export class LiveDoc implements Shared {
   private readonly moved = new Map<string, string>()
   private moveTo: { from: string; to: string } | null = null
   private readonly waiting = new Set<() => void>()
-  private readonly unposted: { b: Finished; failed: () => void; more: More }[] = []
-  private readonly posting: Posting | null
+  private readonly unposted: { b: Said; failed: () => void; more: More }[] = []
+  private readonly takeOutOff: (() => void) | null
   private readonly floorOff: () => void
 
   constructor(
@@ -89,27 +91,12 @@ export class LiveDoc implements Shared {
     private readonly onFail: (why: string) => void,
     private poster?: Poster,
     private readonly find?: FindDoc,
-    private readonly channel?: string
+    channel?: string
   ) {
-    this.made = channel ? madeFor(channel) : madeHere
     this.ready = !th
     this.doc.on("update", this.onUpdate)
     this.awareness.on("change", this.onAware)
-    this.posting = poster
-      ? postFinished(
-          this.doc,
-          {
-            me: poster.me,
-            local: (origin) => origin !== PIPE,
-            posted: (block) => this.poster?.posted?.(block) ?? false,
-            owned: (b) => b.by === thisWindow || this.made.has(b.id),
-            worked: this.made,
-            hold: afterUploads,
-            channel,
-          },
-          (b) => this.post(b)
-        )
-      : null
+    this.takeOutOff = poster ? onTakeOut((id) => void removeBlock(this.doc, id), channel) : null
     this.floorOff = onWriterFloor(this.doc, this.holdFloor)
     if (th) this.connectKnown(th)
     else this.holdFloor()
@@ -148,7 +135,7 @@ export class LiveDoc implements Shared {
   destroy(): void {
     this.dead = true
     this.clearRetry()
-    this.posting?.stop()
+    this.takeOutOff?.()
     this.pipe?.close()
     this.pipe = null
     this.floorOff()
@@ -324,7 +311,7 @@ export class LiveDoc implements Shared {
     return true
   }
 
-  private post(b: Finished, failed: () => void = () => giveBackBlock(b.id, this.channel), more: More = {}): void {
+  private post(b: Said, failed: () => void, more: More): void {
     if (!this.poster || this.dead) return
     if (this.gaveUp) return failed()
     const media = filesOf(this.doc, b.id)
@@ -432,7 +419,6 @@ export function forgetChannelDocs(code: string): void {
     k.live.destroy()
   }
   forgetChannelFeeds(code)
-  forgetChannelMade(code)
   forgetChannelGiveBack(code)
 }
 

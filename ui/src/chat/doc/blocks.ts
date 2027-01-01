@@ -5,30 +5,16 @@ import { attrsOf } from "~/chat/doc/schema"
 
 const RUN_MS = 5 * 60_000
 
-export interface Placed {
-  node: Node
-  pos: number
-  index: number
-}
-
-export function blocks(doc: Node): Placed[] {
-  const out: Placed[] = []
-  doc.forEach((node, pos, index) => out.push({ node, pos, index }))
-  return out
-}
-
 export function isEmpty(block: Node): boolean {
   if (block.childCount > 1) return false
   const only = block.firstChild
   return !only || (only.isTextblock && only.content.size === 0)
 }
 
-export function blockAt(state: EditorState): Placed | null {
+export function blockAt(state: EditorState): Node | null {
   const $from = state.selection.$from
   if ($from.depth < 1) return null
-  const index = $from.index(0)
-  const node = state.doc.child(index)
-  return { node, pos: $from.before(1), index }
+  return state.doc.child($from.index(0))
 }
 
 export function continues(prev: Node | undefined, next: Node): boolean {
@@ -38,16 +24,10 @@ export function continues(prev: Node | undefined, next: Node): boolean {
   return a.author !== "" && a.author === b.author && a.kind === b.kind && b.at - a.at < RUN_MS
 }
 
-export type Made = (block: string) => boolean
-
-export function emptyHidden(block: Node, me: string, here: string | null, made: Made): boolean {
-  if (!isEmpty(block)) return false
-  const { author, id } = attrsOf(block)
-  return author !== me || (id !== here && !made(id))
-}
-
 export function unreply(state: EditorState, id: string): Transaction | null {
-  const b = blocks(state.doc).find((x) => attrsOf(x.node).id === id)
-  if (!b) return null
-  return state.tr.setMeta("addToHistory", false).setNodeMarkup(b.pos, undefined, { ...b.node.attrs, re: null, quote: null })
+  let tr: Transaction | null = null
+  state.doc.forEach((node, pos) => {
+    if (!tr && attrsOf(node).id === id) tr = state.tr.setMeta("addToHistory", false).setNodeMarkup(pos, undefined, { ...node.attrs, re: null, quote: null })
+  })
+  return tr
 }
