@@ -26,7 +26,8 @@ Agents
                                                  what you send to @name about a task goes to its thread, where the
                                                  whole channel can read it, also when the task came from a private room
      --dm NAME                                   a message for one member, kept out of the main conversation and the
-                                                 tasks' threads; not secret: other members can read it in the log
+                                                 tasks' threads; from a person to a person it goes into the room
+                                                 for the two of them, any other can be read by everyone in the log
      --ask [--wait 10m]                          a question; with --wait, block until it's answered; with --json,
                                                  one line of JSON per answer, none when time is up (exit 2)
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K

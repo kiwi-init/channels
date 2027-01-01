@@ -4,12 +4,14 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::behind::{STILL_FETCHING, gone_note};
+use crate::session::dm_room::other_in;
 use crate::session::doc_write::{LineEnd, doc_place_of, goes_to_general};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
 use crate::session::where_is::wired;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::dm_plan::{between_people, strays_from_direct};
 use kiwi_core::format::{Snapshot, format_status, is_quiet, status_json};
 use kiwi_core::query::{
     Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
@@ -20,7 +22,7 @@ use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::places::{
-    Answered, Outgoing, ThreadAsk, choose_thread, not_direct, open_direct, replied_at, went_to,
+    Answered, Outgoing, ThreadAsk, choose_thread, open_direct, replied_at, went_to,
 };
 use kiwi_core::state::rooms::unless_outside;
 use kiwi_core::state::types::Place;
@@ -855,6 +857,11 @@ fn answer_lines(
     Ok(lines.join("\n"))
 }
 
+fn in_their_room(name: Option<&str>) -> String {
+    let name = name.unwrap_or("them");
+    format!(" to {name}, in the room for the two of you")
+}
+
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("human").and_then(Value::as_bool) == Some(true) {
         return ask_human(shared, c).await;
@@ -927,7 +934,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     s.look_again();
     // Where a message with no place named goes (places.ts chooseThread): a task's thread while
     // the agent is doing one, the Lead's brief, or the main conversation with --main.
-    let (thread, parent, went) = {
+    let (mut thread, parent, mut went) = {
         let view = s
             .state(&shared.store, now_ms())
             .await
@@ -963,7 +970,12 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         )
         .map_err(fail)?;
         let first_re = opts.re.as_ref().and_then(|r| r.first().copied());
-        if let Some(name) = &opts.direct {
+        let first_to_person = opts.re.is_none()
+            && thread.dm
+            && dm_name
+                .as_deref()
+                .is_some_and(|name| between_people(&view.state, &me, name));
+        if let Some(name) = opts.direct.as_ref().filter(|_| !first_to_person) {
             let out = Outgoing {
                 to: thread.to.as_deref(),
                 re: opts.re.as_deref().unwrap_or(&[]),
@@ -971,7 +983,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 task: thread.task,
                 dm: thread.dm,
             };
-            if let Some(why) = not_direct(&view.state, &look, &me, name, &out) {
+            if let Some(why) = strays_from_direct(&view.state, &look, &me, name, &out) {
                 return Err(fail(why));
             }
         }
@@ -1010,12 +1022,31 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 )));
             }
         }
+        let inside = parent
+            .as_ref()
+            .and_then(|at| at.room.as_deref())
+            .and_then(|room| other_in(&view.state, &me, room));
         let went = match first_re {
+            Some(_) if inside.is_some() => in_their_room(inside.as_deref()),
             Some(re) => replied_at(&view.state, &look, &me, re),
             None => went_to(&thread),
         };
         (thread, parent, went)
     };
+    let asks = opts.kind.as_deref().is_some_and(|k| k != "msg");
+    let direct = dm_name.filter(|_| thread.dm && opts.re.is_none());
+    if let Some(name) = direct
+        && let Some(room) = Box::pin(s.room_for_two(&shared.store, &name))
+            .await
+            .map_err(|e| fail(e.text()))?
+    {
+        went = in_their_room(Some(&name));
+        thread.dm = false;
+        thread.to = asks.then(|| vec![name.clone()]);
+        opts.to = None;
+        opts.room = Some(room);
+        opts.direct = Some(name);
+    }
     if opts.task.is_none() {
         opts.task = thread.task;
     }
@@ -1087,6 +1118,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     .map_err(|e| fail(e.text()))?;
     (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
+    if opts.direct.is_some() {
+        s.look_again();
+    }
     let (seq, line) = match doc {
         Some(place) => {
             let sent = s

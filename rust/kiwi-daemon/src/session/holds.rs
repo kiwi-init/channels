@@ -576,7 +576,7 @@ pub(super) fn reread(who: &str, what: &str, task: i64, printed: bool) -> SendErr
     ))
 }
 
-async fn agent_calls() -> bool {
+pub(super) async fn agent_calls() -> bool {
     let Some(Caller::Command { env, .. }) = caller() else {
         return false;
     };
