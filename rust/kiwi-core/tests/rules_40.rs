@@ -1,5 +1,6 @@
 use kiwi_core::ChannelState;
 use kiwi_core::base_wire::{base_from_wire, to_wire};
+use kiwi_core::prs::pr_of_task;
 use kiwi_core::public_base::public_board;
 use kiwi_core::state::asks::unpack_asks;
 use kiwi_core::state::fold::fold_with_base;
@@ -12,6 +13,8 @@ const SAVED_AT: i64 = 11_500;
 struct Case {
     name: String,
     lands: Vec<Value>,
+    first_saved: i64,
+    prs: Vec<(i64, Option<i64>)>,
     messages: Vec<Message>,
 }
 
@@ -26,6 +29,8 @@ fn saved() -> Saved {
     let cases = saved["cases"].as_array().unwrap().iter().map(|c| Case {
         name: c["name"].as_str().unwrap().to_owned(),
         lands: c["lands"].as_array().unwrap().clone(),
+        first_saved: c["firstSaved"].as_i64().unwrap(),
+        prs: serde_json::from_value(c["prs"].clone()).unwrap_or_default(),
         messages: serde_json::from_value(c["messages"].clone()).unwrap(),
     });
     Saved {
@@ -93,12 +98,21 @@ fn landed(s: &ChannelState, case: &Case, after: i64) -> Vec<Value> {
         .collect()
 }
 
+fn picked(s: &ChannelState, case: &Case) -> Vec<(i64, Option<i64>)> {
+    let pick = |id: &i64| {
+        let pr = pr_of_task(&s.github, s.branch_prefix.as_deref(), &s.tasks[id]);
+        (*id, pr.map(|p| p.number))
+    };
+    case.prs.iter().map(|(id, _)| pick(id)).collect()
+}
+
 #[test]
 fn with_the_whole_history_as_recorded() {
     let saved = saved();
     for case in &saved.cases {
         let (state, _) = saved.on(&case.messages, None, i64::MAX);
         assert_eq!(landed(&state, case, 0), case.lands, "{}", case.name);
+        assert_eq!(picked(&state, case), case.prs, "{}", case.name);
     }
 }
 
@@ -107,12 +121,12 @@ fn from_a_saved_state_and_from_one_saved_from_it_at_every_cut() {
     let saved = saved();
     for case in &saved.cases {
         let (whole, _) = saved.on(&case.messages, None, i64::MAX);
-        let (_, first) = saved.on(&case.messages, None, SAVED_AT);
+        let (_, first) = saved.on(&case.messages, None, case.first_saved);
         for cut in case
             .messages
             .iter()
             .map(|m| m.seq)
-            .filter(|s| *s >= SAVED_AT)
+            .filter(|s| *s >= case.first_saved)
         {
             let (_, second) = saved.on(&case.messages, Some(&first), cut);
             let (state, _) = saved.on(&case.messages, Some(&second), i64::MAX);
@@ -126,6 +140,7 @@ fn from_a_saved_state_and_from_one_saved_from_it_at_every_cut() {
             assert_eq!(json!(state.specs), json!(whole.specs), "{}", case.name);
             let known = |s: &ChannelState| s.ask_heads.keys().copied().collect::<Vec<_>>();
             assert_eq!(known(&state), known(&whole), "{}", case.name);
+            assert_eq!(picked(&state, case), case.prs, "{} at {cut}", case.name);
         }
     }
 }

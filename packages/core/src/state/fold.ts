@@ -34,7 +34,7 @@ import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
 import { linkSafe, mergedBeforeFrom, mergedBeforeOf, prKey, releasesFrom, repoKey, runKey, type GithubPr } from "./github.ts";
-import { prLinks, taskOfPr } from "../prs.ts";
+import { prLinks, tasksNamedBy } from "../prs.ts";
 import { reposOf } from "./repos.ts";
 import { namedByNumber, roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
@@ -1161,12 +1161,8 @@ export function cursor(
     const carded = (t: Task) => (t.state === "done" || t.cancelled) && closedLongAgo(t.updatedAt, hw);
     const taskIssues = new Set([...tasks.values()].flatMap((t) => (t.issue && !carded(t) ? [prKey(t.issue.repo, t.issue.number)] : [])));
     const taskPrs = new Set([...tasks.values()].flatMap((t) => (carded(t) ? [] : (t.proof ?? []).flatMap((p) => prLinks(p.url).map((l) => prKey(l.repo, l.number))))));
-    const ofLiveTask = (p: Pick<GithubPr, "branch" | "seq" | "mergedAt">): boolean => {
-      const id = taskOfPr(p, { branchPrefix: ctx.branchPrefix, tasks });
-      const t = id === null ? undefined : tasks.get(id);
-      return !!t && !carded(t);
-    };
-    const keepsPr = (key: string, p: Pick<GithubPr, "state" | "at" | "branch" | "seq" | "mergedAt">): boolean => p.state !== "merged" || !closedLongAgo(p.at, hw) || taskPrs.has(key) || ofLiveTask(p);
+    const keepsPr = (key: string, p: Pick<GithubPr, "state" | "at" | "branch" | "seq">): boolean =>
+      p.state !== "merged" || !closedLongAgo(p.at, hw) || taskPrs.has(key) || tasksNamedBy(p, tasks).some((t) => !carded(t));
     const mergedBefore = mergedBeforeOf(ctx.github, keepsPr);
     const olderPlaces = (): Pick<FoldBase, "olderPlaces"> => {
       const at = new Map(older());

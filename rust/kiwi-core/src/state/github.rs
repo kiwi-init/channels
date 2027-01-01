@@ -260,6 +260,8 @@ fn note_issue_state(i: &GithubNote) -> Option<IssueState> {
     }
 }
 
+const BEFORE_ALL_TASKS: i64 = 0;
+
 fn apply_pr(g: &mut GithubState, i: &GithubNote, number: i64, seq: i64) {
     let key = pr_key(&i.repo, number);
     let was = g.prs.get(&key);
@@ -292,7 +294,10 @@ fn apply_pr(g: &mut GithubState, i: &GithubNote, number: i64, seq: i64) {
             at: i.at,
             happened: None,
             merged_at: None,
-            seq,
+            seq: match g.merged_before.contains(&key) {
+                true => BEFORE_ALL_TASKS,
+                false => seq,
+            },
         },
     };
     pr.repo = i.repo.clone();

@@ -219,6 +219,22 @@ pub fn branch_links(pr: &GithubPr, prefix: Option<&str>, id: i64, created_at: i6
     task_of_branch(pr.branch.as_deref(), prefix) == Some(id) && opened_after(pr, id, created_at)
 }
 
+pub fn tasks_named_by<'a>(pr: &GithubPr, tasks: &'a OMap<i64, Task>) -> Vec<&'a Task> {
+    let branch = pr.branch.as_deref().unwrap_or_default();
+    let b = branch.as_bytes();
+    let number_ends = |end: usize| end == b.len() || matches!(b[end], b'-' | b'_' | b'/' | b'.');
+    let id_at = |at: usize| {
+        let digits = b[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let whole = digits > 0 && number_ends(at + digits);
+        whole.then(|| branch[at..at + digits].parse::<i64>().ok())?
+    };
+    (1..b.len())
+        .filter_map(id_at)
+        .filter_map(|id| tasks.get(&id))
+        .filter(|t| pr.seq > t.id)
+        .collect()
+}
+
 /// Reads `branchPrefix` and `tasks`.
 pub fn task_of_pr(
     pr: &GithubPr,

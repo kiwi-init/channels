@@ -17,7 +17,7 @@ use crate::js;
 use crate::membership::{inline_text, inline_value};
 use crate::permission::permission_answer_in;
 use crate::personality::carried_persona;
-use crate::prs::{pr_links, task_of_pr};
+use crate::prs::{pr_links, tasks_named_by};
 use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
@@ -3418,16 +3418,11 @@ impl Cursor {
             .flat_map(|p| pr_links(&p.url))
             .map(|l| pr_key(&l.repo, l.number))
             .collect();
-        let of_live_task = |p: &GithubPr| {
-            task_of_pr(p, self.branch_prefix.as_deref(), &self.tasks)
-                .and_then(|id| self.tasks.get(&id))
-                .is_some_and(|t| !carded(t))
-        };
         let keeps_pr = |key: &str, p: &GithubPr| {
             p.state != PrState::Merged
                 || !closed_long_ago(p.at, hw)
                 || task_prs.contains(key)
-                || of_live_task(p)
+                || tasks_named_by(p, &self.tasks).iter().any(|t| !carded(t))
         };
         let kept_threads: Vec<(i64, i64)> = self
             .thread_of

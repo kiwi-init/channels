@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { baseFromWire, toWire } from "@kiwi/core/base-wire.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { olderRules, type Message } from "@kiwi/core/protocol.ts";
+import { prOfTask } from "@kiwi/core/prs.ts";
 import { publicBase } from "@kiwi/core/public-base.ts";
 import { askWords, fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { unpackAsks } from "@kiwi/core/state/asks.ts";
@@ -14,7 +15,15 @@ interface Landing {
   goal?: string;
 }
 
-const { now, roster, cases } = saved as unknown as { now: number; roster: Roster; cases: { name: string; messages: Message[]; lands: Landing[] }[] };
+interface Case {
+  name: string;
+  firstSaved: number;
+  messages: Message[];
+  lands: Landing[];
+  prs?: [task: number, pr: number | null][];
+}
+
+const { now, roster, cases } = saved as unknown as { now: number; roster: Roster; cases: Case[] };
 
 function on(messages: readonly Message[], from: FoldBase | null, through = Infinity): { state: ChannelState; base: FoldBase } {
   const kept: { base?: FoldBase } = {};
@@ -31,7 +40,7 @@ function landing(s: ChannelState, m: Message): Landing {
   return { seq: m.seq, ...(ask !== undefined ? { ask } : {}), ...(goal !== undefined ? { goal } : {}) };
 }
 
-describe.each(cases)("$name", ({ messages, lands }) => {
+describe.each(cases)("$name", ({ messages, lands, firstSaved, prs }) => {
   const landed = (s: ChannelState, after = 0) =>
     lands
       .filter((l) => l.seq > after)
@@ -42,30 +51,33 @@ describe.each(cases)("$name", ({ messages, lands }) => {
         ),
       );
   const whole = on(messages, null).state;
+  const picked = (s: ChannelState) => (prs ?? []).map(([id]) => [id, prOfTask(s.github, s.branchPrefix, s.tasks.get(id)!)?.number ?? null]);
   const who = (s: ChannelState) => [...s.askHeads.values()].map(({ id, by, pk, room, goal }) => ({ id, by, pk, room, goal })).sort((a, b) => a.id - b.id);
 
   test("with the whole history, as recorded", () => {
     expect(landed(whole)).toEqual(lands);
+    expect(picked(whole)).toEqual(prs ?? []);
   });
 
   test("from a saved state, and from a state saved from it, at every cut", () => {
-    const first = on(messages, null, 11_500).base;
-    for (const { seq } of messages.filter((m) => m.seq >= 11_500)) {
+    const first = on(messages, null, firstSaved).base;
+    for (const { seq } of messages.filter((m) => m.seq >= firstSaved)) {
       const { state } = on(messages, on(messages, first, seq).base);
       expect(landed(state, seq)).toEqual(lands.filter((l) => l.seq > seq));
       expect([...state.specs]).toEqual([...whole.specs]);
       expect(who(state)).toEqual(who(whole));
+      expect(picked(state)).toEqual(picked(whole));
     }
   });
+});
 
-  test("the saved state has no words of a request nobody used", () => {
-    const { base } = on(messages, null, 11_500);
-    const dropped = unpackAsks(base.olderAsks);
-    expect(dropped.length).toBeGreaterThan(0);
-    for (const { id } of dropped) expect(JSON.stringify([base.askHeads, base.olderAsks])).not.toContain(`words ${id}"`);
-    const { state } = on(messages, base);
-    expect(askWords(state, state.askHeads.get(dropped[0]!.id)!, "jow")).toBeNull();
-  });
+test.each(cases.filter((c) => !c.prs))("the saved state has no words of a request nobody used: $name", ({ messages }) => {
+  const { base } = on(messages, null, 11_500);
+  const dropped = unpackAsks(base.olderAsks);
+  expect(dropped.length).toBeGreaterThan(0);
+  for (const { id } of dropped) expect(JSON.stringify([base.askHeads, base.olderAsks])).not.toContain(`words ${id}"`);
+  const { state } = on(messages, base);
+  expect(askWords(state, state.askHeads.get(dropped[0]!.id)!, "jow")).toBeNull();
 });
 
 describe("a request in a members-only room", () => {
@@ -134,6 +146,31 @@ describe("a request in a members-only room", () => {
     const { state } = on(inside, on(inside, null, 11_500).base);
     expect(mine(state)).toEqual(mine(on(inside, null).state));
     expect(state.askHeads.get(2)).toEqual({ id: 2, by: "ana", pk: "pk-ana", room: "hutroom1", goal: "a goal", goalBy: "jow" });
+  });
+});
+
+describe("a task closed long ago and opened again (#3684)", () => {
+  const day = 86_400_000;
+  const T = now - 100 * day;
+  const at = (seq: number, days: number, from: string, more: Partial<Message>): Message => {
+    const ts = T + days * day + seq * 1000;
+    return { v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, ops: 37, kind: "event", body: "", ts, rts: ts, ...more };
+  };
+  const messages = [
+    at(1, 0, "jow", { ev: { op: "branch.prefix.set", prefix: "T" } }),
+    at(2, 0, "jow", { ev: { op: "task.add", title: "export", owner: "dev" } }),
+    at(3, 0, "jow", { ev: { op: "github", items: [{ event: "pull_request", repo: "o/r", number: 7, branch: "T2-export", state: "closed", merged: true, at: T }] } }),
+    at(4, 0, "jow", { ev: { op: "task.update", task: 2, state: "done", close: "done by hand" } }),
+    at(5, 40, "dev", { kind: "msg", body: "much later" }),
+    at(6, 40, "jow", { ev: { op: "task.update", task: 2, state: "doing" } }),
+    at(7, 41, "dev", { kind: "msg", body: "and on" }),
+  ];
+  const shows = (s: ChannelState) => [s.tasks.get(2)?.state, prOfTask(s.github, s.branchPrefix, s.tasks.get(2)!)?.number];
+
+  test("shows its pull request with the whole history and none from a state saved while it was closed", () => {
+    expect(shows(on(messages, null).state)).toEqual(["doing", 7]);
+    expect(shows(on(messages, on(messages, null, 5).base).state)).toEqual(["doing", undefined]);
+    expect(shows(on(messages, on(messages, null, 4).base).state)).toEqual(["doing", 7]);
   });
 });
 

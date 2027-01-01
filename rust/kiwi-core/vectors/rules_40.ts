@@ -14,8 +14,10 @@ interface Landing {
 
 interface Case {
   name: string;
+  firstSaved: number;
   messages: Raw[];
   lands: Landing[];
+  prs?: [task: number, pr: number | null][];
 }
 
 const seat = (name: string, kind: "human" | "agent", more: object = {}) => ({ name, pk: `pk-${name}`, owner: false, at: T, active: true, kind, ...more });
@@ -31,6 +33,10 @@ const roster = [
 const raw = (seq: number, from: string, more: object): Raw => ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, ts: T + seq * 1000, rts: T + seq * 1000, ops: 37, ...more });
 const say = (seq: number, from: string, more: object = {}) => raw(seq, from, { kind: "msg", body: `words ${seq}`, ...more });
 const ev = (seq: number, from: string, e: object, more: object = {}) => raw(seq, from, { kind: "event", body: "", ev: e, ...more });
+const onDay = (day: number, m: Raw): Raw => ({ ...m, ts: T + day * 86_400_000 + m.seq * 1000, rts: T + day * 86_400_000 + m.seq * 1000 });
+const merged = (number: number, more: object = {}) => ({ op: "github", items: [{ event: "pull_request", repo: "o/r", number, state: "closed", merged: true, at: T, ...more }] });
+const prefix = (to: string | null) => ({ op: "branch.prefix.set", prefix: to });
+const task = (title: string) => ({ op: "task.add", title });
 const early = (list: Raw[]): Raw[] => [...list, say(6000, "dev"), say(11_500, "dev")];
 
 const nobody = (seq: number) => `#${seq} isn't a person's message that a spec is written for`;
@@ -39,6 +45,7 @@ const judges = "only the person who asked, the owner or a person who answers dec
 const cases: Case[] = [
   {
     name: "a spec for an old request nobody used",
+    firstSaved: 11_500,
     messages: [
       ...early([say(1, "ana"), say(2, "dev"), say(3, "rui", { kind: "ask", choices: ["a", "b"] }), say(4, "ana-phone")]),
       ev(12_001, "lead", { op: "spec.set", ask: 1, text: "- [ ] one" }),
@@ -54,6 +61,7 @@ const cases: Case[] = [
   },
   {
     name: "a task under an old request nobody used, also through a reply",
+    firstSaved: 11_500,
     messages: [
       ...early([say(1, "ana"), say(2, "dev", { re: [1] }), say(3, "dev"), say(4, "ana"), say(5, "ana", { re: [4] })]),
       ev(12_001, "lead", { op: "task.add", title: "under the request" }, { re: [1] }),
@@ -66,6 +74,7 @@ const cases: Case[] = [
   },
   {
     name: "a goal named for an old request nobody used, and one named early",
+    firstSaved: 11_500,
     messages: [
       ...early([say(1, "ana"), say(2, "rui"), ev(3, "lead", { op: "ask.name", ask: 2, name: "early" }), say(4, "ana"), ev(5, "lead", { op: "msg.delete", seq: 4 }), say(6, "ana"), ev(7, "ana", { op: "msg.delete", seq: 6 })]),
       ev(12_001, "ana", { op: "ask.name", ask: 1, name: "later" }),
@@ -80,6 +89,70 @@ const cases: Case[] = [
       { seq: 12_004, ask: 6, goal: "of a deleted one" },
     ],
   },
+  {
+    name: "the branch prefix changes twice after a pull request was merged",
+    firstSaved: 8,
+    messages: [
+      ev(1, "jow", prefix("T")),
+      ev(2, "lead", task("its branch fits the second prefix")),
+      ev(3, "lead", task("its branch fits the third prefix")),
+      ev(4, "lead", task("its branch fits none")),
+      ev(5, "jow", merged(7, { branch: "ana/kiwi-2-export" })),
+      ev(6, "jow", merged(8, { branch: "job9-3" })),
+      ev(7, "jow", merged(9, { branch: "v4x" })),
+      onDay(40, say(8, "dev")),
+      onDay(40, ev(9, "jow", prefix("kiwi-"))),
+      onDay(41, say(10, "dev")),
+      onDay(80, say(11, "dev")),
+      onDay(80, ev(12, "jow", prefix("job9-"))),
+      onDay(81, say(13, "dev")),
+      onDay(81, ev(14, "jow", prefix("KIWI-"))),
+    ],
+    lands: [{ seq: 9 }, { seq: 12 }, { seq: 14 }],
+    prs: [
+      [2, 7],
+      [3, null],
+      [4, null],
+    ],
+  },
+  {
+    name: "the third prefix fits a pull request merged long ago",
+    firstSaved: 5,
+    messages: [
+      ev(1, "jow", prefix("T")),
+      ev(2, "lead", task("its branch fits the third prefix")),
+      ev(3, "jow", merged(8, { branch: "job9-02" })),
+      onDay(40, say(4, "dev")),
+      onDay(40, say(5, "dev")),
+      onDay(40, ev(6, "jow", prefix("kiwi-"))),
+      onDay(80, say(7, "dev")),
+      onDay(80, ev(8, "jow", prefix("job9-"))),
+    ],
+    lands: [{ seq: 6 }, { seq: 8 }],
+    prs: [[2, 8]],
+  },
+  {
+    name: "a merge reported again, long after",
+    firstSaved: 7,
+    messages: [
+      ev(1, "jow", prefix("T")),
+      ev(2, "jow", merged(7, { branch: "T4-before-the-task" })),
+      ev(3, "jow", merged(8, { branch: "T5-before-the-task" })),
+      ev(4, "lead", task("its number was in a branch already")),
+      ev(5, "lead", task("this one too")),
+      ev(6, "jow", merged(9, { branch: "T5-merged-before-the-task", happened: T - 1000 })),
+      onDay(40, say(7, "dev")),
+      onDay(40, ev(8, "jow", merged(7, { branch: "T4-before-the-task", at: T + 40 * 86_400_000 }))),
+      onDay(40, ev(9, "jow", merged(9, { branch: "T5-merged-before-the-task", at: T + 40 * 86_400_000 }))),
+      onDay(80, say(10, "dev")),
+      onDay(80, ev(11, "jow", merged(7, { branch: "T4-before-the-task", happened: T + 80 * 86_400_000, at: T + 80 * 86_400_000 }))),
+    ],
+    lands: [{ seq: 8 }, { seq: 9 }, { seq: 11 }],
+    prs: [
+      [4, null],
+      [5, null],
+    ],
+  },
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now: T + 20_000_000, roster, cases })}\n`);
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now: T + 100 * 86_400_000, roster, cases })}\n`);
