@@ -440,6 +440,8 @@ export interface Local {
   unheard?: string
 }
 
+export type BlockChange = "done" | "no-doc" | "late" | "stuck"
+
 export interface Message {
   seq: number
   local?: Local
@@ -897,6 +899,7 @@ export interface Actions {
   react(code: string, seq: number, emoji: string): void
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void
+  correctLine?(code: string, seq: number, edited: string | null): Promise<BlockChange>
   answerPermission(code: string, id: string, allow: boolean): void
   answerQuestion(code: string, id: string, text: string): Promise<boolean>
   overrule(code: string, id: string, text: string): void

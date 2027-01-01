@@ -1,5 +1,5 @@
 import "~/i18n/en/live-later"
-import type { BlockChange } from "~/chat/doc/change-block"
+import type { BlockChange } from "~/model"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 
@@ -7,7 +7,7 @@ export interface DocChange {
   chat: string
   id: string
   isGone: () => boolean
-  start: () => Promise<BlockChange>
+  start: (refusedAfter: () => void) => Promise<BlockChange>
   over: () => void
 }
 
@@ -17,14 +17,28 @@ interface Late {
 }
 
 const newest = new Map<string, symbol>()
+const last = new Map<string, symbol>()
 const late = new Map<string, Map<string, Late>>()
 const showing = new Map<string, () => void>()
+
+function refused(change: DocChange): void {
+  const { chat, id } = change
+  const open = late.get(chat) ?? new Map<string, Late>()
+  if (newest.has(id) || open.has(id)) return
+  open.set(id, { change, helps: false })
+  late.set(chat, open)
+  show(chat)
+}
 
 async function settle(change: DocChange): Promise<boolean> {
   const { chat, id } = change
   const turn = Symbol(id)
   newest.set(id, turn)
-  const end = await change.start()
+  last.set(id, turn)
+  let isGone = false
+  const end = await change.start(() => {
+    if (last.get(id) === turn) refused({ ...change, isGone: () => isGone, over: () => {} })
+  })
   if (newest.get(id) !== turn) {
     change.over()
     return false
@@ -36,7 +50,10 @@ async function settle(change: DocChange): Promise<boolean> {
   was?.change.over()
   const isOpen = end === "late" || end === "stuck"
   if (isOpen) open.set(id, { change, helps: end === "late" })
-  else change.over()
+  else {
+    isGone = change.isGone()
+    change.over()
+  }
   if (open.size) late.set(chat, open)
   else late.delete(chat)
   return was !== undefined || isOpen

@@ -11,9 +11,12 @@ import { GENERAL_ROOM, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
 import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
 import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
+import { Rejected } from "@kiwi/core/refusals.ts"
+import type { Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { wordsPosted } from "~/chat/doc/own-lines"
 import { followDocChange } from "~/live/doc-late"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
@@ -29,7 +32,7 @@ import { event, memberOf, need, owner } from "~/live/run"
 import { waits } from "~/live/answering"
 import { landedIn, openedRun, whenLanded, whenLandedOrClosed, type Run } from "~/live/store"
 import { whereIs } from "~/live/where-is"
-import type { Seen, SpecRead, SpecSent, UpdateCheck } from "~/model"
+import type { BlockChange, Seen, SpecRead, SpecSent, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
 import { reasonKey, reasonTaken } from "~/tasks/drafts"
 import { boxesIn, carryBoxes, evenLines, placeMark, sameWords, type BoxMark } from "~/specs/boxes"
@@ -271,15 +274,57 @@ export async function change(code: string, seq: number, text: string | null): Pr
     chat: `${code}\n${block.th}`,
     id: key,
     isGone: () => wordsNow(now().state, key, seq) === null,
-    start: () =>
+    start: (refusedAfter) =>
       changeBlock(
         (thread, th, on) => now().ch.doc(thread, th, on),
         now().state.docs,
         block,
-        () => (keepsLine(now(), original, room) ? wordsNow(now().state, key, seq) : null)
+        () => (keepsLine(now(), original, room) ? wordsNow(now().state, key, seq) : null),
+        undefined,
+        refusedAfter
       ),
     over,
   })
+}
+
+async function knownPlace(run: Run, seq: number): Promise<Whereabouts | null> {
+  try {
+    return await whereIs(run, seq)
+  } catch (e) {
+    // A message whose place can't be told keeps its line; only a channel that couldn't be read is worth another look.
+    if (e instanceof Rejected) return null
+    throw e
+  }
+}
+
+const wasEditedTo = (run: Run, seq: number, words: string): boolean =>
+  run.messages.some(({ seq: at, ev }) => ev?.op === "msg.edit" && ev.seq === seq && ev.body === words && !run.state.rejected.has(at))
+
+export async function correctLine(code: string, seq: number, edited: string | null): Promise<BlockChange> {
+  const run = need(code)
+  const m = run.messages.find((x) => x.seq === seq)
+  if (!m?.block) return "no-doc"
+  const { block } = m
+  const at = edited === null ? null : await knownPlace(run, seq)
+  const isMoving = (now: Run): boolean => pressed.has(`${code}\n${seq}`) || now.state.edits.get(seq)?.body !== edited
+  const wanted = (now: Run): string | null | undefined => {
+    if (now.state.deleted.has(seq)) return null
+    return edited !== null && at?.agrees && !isMoving(now) && keepsLine(now, m, at.room) ? edited : undefined
+  }
+  const opened = openedRun(code)
+  if (!opened) return "late"
+  if (wanted(opened) === undefined) return edited !== null && isMoving(opened) ? "late" : "no-doc"
+  return changeBlock(
+    (thread, th, on) => opened.ch.doc(thread, th, on),
+    opened.state.docs,
+    block,
+    (line) => {
+      const now = openedRun(code)
+      const words = now ? wanted(now) : undefined
+      if (!now || typeof words !== "string" || line === null) return words
+      return line === wordsPosted(block.id) || wasEditedTo(now, seq, line) ? words : line
+    }
+  )
 }
 
 export async function answerStep(code: string, id: string, reply: StepReply): Promise<number> {
