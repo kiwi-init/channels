@@ -37,19 +37,7 @@ export const FLOWS: string[] = [
   "old-room-history",
 ];
 
-export const MAC: string[] = [
-  "owned-scope",
-  "desktop-app-life",
-  "desktop-eb-bundle",
-  "desktop-update-blocked",
-  "desktop-update-failures",
-  "desktop-update-mac-home",
-  "desktop-update-stall",
-  "install",
-  "wake-tmux",
-  "loop-flows",
-  "vt",
-];
+export const MAC: string[] = ["owned-scope", "desktop-update-blocked", "desktop-update-failures", "desktop-update-mac-home", "desktop-update-stall", "install", "wake-tmux", "loop-flows", "vt"];
 
 export const PHONE: string[] = [
   "android-release-key",

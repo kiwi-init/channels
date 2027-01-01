@@ -1,5 +1,4 @@
-import { execFile, spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFile } from "node:child_process";
 
 import { childEnv } from "./child-env.ts";
 
@@ -44,17 +43,4 @@ export function keyringRunning(): Promise<boolean> {
       (err, stdout) => resolve(err ? false : ownedReply(stdout)),
     );
   });
-}
-
-const CANCELLED = /org\.freedesktop\.Secret\.Prompt\.Completed \(true,/;
-
-export const isCancel = (line: string): boolean => CANCELLED.test(line);
-
-export function watchCancels(onCancel: () => void): () => void {
-  const monitor = spawn("gdbus", ["monitor", "--session", "--dest", SECRETS], { stdio: ["ignore", "pipe", "ignore"], env: childEnv() });
-  monitor.on("error", () => {});
-  createInterface({ input: monitor.stdout }).on("line", (line) => {
-    if (isCancel(line)) onCancel();
-  });
-  return () => monitor.kill();
 }

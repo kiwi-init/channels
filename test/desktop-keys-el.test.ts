@@ -15,20 +15,19 @@ function deps(start: Record<string, string> = {}): { deps: KeyDeps; items: Map<s
         delete: async (i) => items.delete(at(i)),
       },
       libsecret: () => null,
-      unsetenv: () => {},
     },
   };
 }
 
-describe("Electron's store key", () => {
-  test("lives where Electrobun keeps it: the bundle id on a Mac, Channels elsewhere once packaged, and the dev id while not", () => {
+describe("the store key", () => {
+  test("lives where the older app kept it: the bundle id on a Mac, Channels elsewhere once packaged, and the dev id while not", () => {
     expect(keyService("com.kiwiinit.channels", true, "darwin")).toBe("com.kiwiinit.channels");
     expect(keyService("com.kiwiinit.channels", true, "linux")).toBe("Channels");
     expect(keyService("com.kiwiinit.channels", true, "win32")).toBe("Channels");
     expect(keyService("com.kiwiinit.channels.dev", false, "linux")).toBe("com.kiwiinit.channels.dev");
   });
 
-  test("on a Mac it reads the launcher's item and its ready mark, and the old app's key as Safe Storage", async () => {
+  test("on a Mac it reads the older app's item and its ready mark, and the old app's key as Safe Storage", async () => {
     const d = deps({ "com.kiwiinit.channels/store-key": "a2V5", "kiwi-desktop Safe Storage/kiwi-desktop Key": "old" });
     const k = elKeySources("com.kiwiinit.channels", "darwin", d.deps);
     expect(await k.key.get()).toBe("a2V5");
@@ -38,7 +37,7 @@ describe("Electron's store key", () => {
     expect(await k.legacy("Kiwi")).toEqual([]);
   });
 
-  test("on Linux and Windows it goes through the same key sources as Electrobun, under the service given", async () => {
+  test("on Linux and Windows it reads the same items as the older app, under the service given", async () => {
     const d = deps({ "Channels/store-key": "bGludXg=" });
     expect(await elKeySources("Channels", "linux", d.deps).key.get()).toBe("bGludXg=");
     expect(await elKeySources("Channels", "win32", d.deps).key.get()).toBe("bGludXg=");

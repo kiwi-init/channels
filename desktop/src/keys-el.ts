@@ -1,16 +1,22 @@
-import { keySourcesWith, type KeySources } from "./launcher-key.ts";
+import { kwalletKeys, legacyPassword, libsecretKeys } from "./legacy-keys.ts";
 import type { LegacyPassword } from "./legacy-store.ts";
+import { keyringRunning, storeKeyHeld } from "./secret-service.ts";
 import type { KeyDeps } from "./secrets.ts";
 import { nodeKeys } from "./secrets-node.ts";
+import type { KeySources } from "./store-sealed.ts";
 import { keychainKey } from "./store-v2.ts";
 
 export const keyService = (identifier: string, packaged: boolean, platform: NodeJS.Platform = process.platform): string => (platform === "darwin" || !packaged ? identifier : "Channels");
 
 export function elKeySources(service: string, platform: NodeJS.Platform = process.platform, deps: KeyDeps = nodeKeys(platform)): KeySources {
-  if (platform !== "darwin") return keySourcesWith(deps, platform, process.env, service);
-  const legacy: LegacyPassword = async (name) => {
-    const key = await deps.secrets.get({ service: `${name} Safe Storage`, name: `${name} Key` });
-    return key === null ? [] : [key];
-  };
-  return { key: keychainKey(service, "store-key", deps.secrets), legacy, done: () => {} };
+  const key = keychainKey(service, "store-key", deps.secrets);
+  if (platform === "darwin") {
+    const legacy: LegacyPassword = async (name) => {
+      const password = await deps.secrets.get({ service: `${name} Safe Storage`, name: `${name} Key` });
+      return password === null ? [] : [password];
+    };
+    return { key, legacy };
+  }
+  const legacy = legacyPassword(platform, kwalletKeys, (name) => libsecretKeys(name, deps.libsecret));
+  return { key: platform === "win32" ? key : { ...key, locked: storeKeyHeld, running: keyringRunning }, legacy };
 }

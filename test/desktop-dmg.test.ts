@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { makeDmg } from "../desktop/scripts/eb-dmg.ts";
+import { makeDmg } from "../desktop/scripts/dmg.ts";
 
 const BUSY = { code: 1, stdout: "", stderr: "hdiutil: create failed - Resource busy\n" };
 
@@ -21,7 +21,7 @@ function fake(codes: (number | "silent")[]) {
   return { run, calls, pauses, pause: (ms: number) => void pauses.push(ms) };
 }
 
-const dir = () => mkdtempSync(join(tmpdir(), "eb-dmg-"));
+const dir = () => mkdtempSync(join(tmpdir(), "kiwi-dmg-"));
 
 test("a dmg that hdiutil makes on the first try is made once, with no pause", () => {
   const d = dir();

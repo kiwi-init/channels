@@ -1,9 +1,5 @@
 export const UI_CONTRACT = "4.0.0";
 
-export const UI_REQUIRES = "4.0.0";
-
-export const UI_DATA_SCHEMA = 1;
-
 /**
  * Channel calls added after contract 1.10.0, by the contract that brought them. An older app lacks
  * them, so the UI asks `capabilities()` first (ui/src/live/app-can.ts), or the call runs in the

@@ -66,7 +66,7 @@ bun scripts/docs-site.ts --serve             # 用 docs/ 生成文档页面，�
 
 [CHANGELOG.md](CHANGELOG.md) 是根据每个以 squash 方式合并的 PR 的标题和描述写成的，所以 PR 必须有描述：如果一个 PR 的所有提交都没有正文，CI 会让它失败。
 
-CLI、中继、网页应用和桌面应用共用的代码（协议、加密、状态折叠、中继客户端）是 `packages/core/` 中的工作区包 `@kiwi/core`，按名字导入（`@kiwi/core/protocol.ts`）。桌面应用在 `desktop/`（Electrobun；见 [desktop/README.md](desktop/README.md)）；中继的网站在 `site/`，它的文档页面在 `docs/`（见 [site/README.md](site/README.md)）。
+CLI、中继、网页应用和桌面应用共用的代码（协议、加密、状态折叠、中继客户端）是 `packages/core/` 中的工作区包 `@kiwi/core`，按名字导入（`@kiwi/core/protocol.ts`）。桌面应用在 `desktop/`（Electron；见 [desktop/README.md](desktop/README.md)）；中继的网站在 `site/`，它的文档页面在 `docs/`（见 [site/README.md](site/README.md)）。
 
 本地中继的开发登录方式（仅限回环地址，令牌为 `dev:<name>`）见[自托管](docs/zh-cn/self-hosting.md#测试中继)。
 

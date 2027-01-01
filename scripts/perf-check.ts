@@ -11,7 +11,7 @@ interface Limit {
   budget: number;
   gate: number | null;
   nightly?: boolean;
-  source?: "feel" | "desktop-eb";
+  source?: "feel";
 }
 
 type Range = [number, number];
@@ -88,7 +88,7 @@ export function perfCheck(runs: readonly string[], nightly = false): { code: 0 |
   const short: string[] = [];
   const partial: string[] = [];
   for (const [name, l] of Object.entries(limits)) {
-    if ((l.nightly && !nightly) || l.source === "desktop-eb") continue;
+    if (l.nightly && !nightly) continue;
     if (l.source === "feel") {
       if (!feels.length) continue;
       const seen = feels.map((r) => pick(r, l.at)).filter((v): v is number => v !== null);

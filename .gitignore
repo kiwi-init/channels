@@ -23,16 +23,8 @@ __pycache__/
 ios/**/xcuserdata/
 .ios-dev/
 
-# Electrobun shell (desktop/: bun run build:eb): its build, artifacts and the devkit Hutch projects
-desktop/release-eb/
+# The desktop app's builds (desktop/scripts/el.ts and el-pack.ts)
 desktop/release-el/
-desktop/.hutch/
-
-# Electrobun dev runs leave this behind
-desktop/.cottontail-tmp/
-
-# scripts/ui-dev-channel.ts: the local signing key
-desktop/.ui-dev/
 
 # scripts/ui-doc-fuzz.ts: its trace, written where it runs
 doc-fuzz-*.txt
