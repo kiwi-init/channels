@@ -9,7 +9,6 @@ use std::io::Read;
 use kiwi_core::agent_state::{poisoned, strangers};
 use kiwi_core::private_room::{RoomCache, kept_seals, open_base_rooms, open_letter, settle_seal};
 use kiwi_core::room_rules::RoomLetter;
-use kiwi_core::serde_util::{OMap, OSet};
 use kiwi_core::state::types::{FoldBase, MemberRecord, Roster, roster_of};
 use kiwi_core::wire::{
     Message, decoded_whole, event_check, file_attachment, is_event, raster_attachment, receive,
@@ -271,13 +270,8 @@ fn session_rules_match_typescript() {
     c.done("session");
 }
 
-fn cache(channel: &str, xsk: &Value, lists: bool) -> RoomCache {
-    let mut c = RoomCache::new(channel, xsk.as_str());
-    if lists {
-        c.member_rooms = Some(OMap::new());
-        c.public_rooms = Some(OSet::default());
-    }
-    c
+fn cache(channel: &str, xsk: &Value) -> RoomCache {
+    RoomCache::new(channel, xsk.as_str())
 }
 
 fn snapshot(c: &RoomCache) -> Value {
@@ -285,6 +279,8 @@ fn snapshot(c: &RoomCache) -> Value {
     let o = v.as_object_mut().unwrap();
     o.remove("roomId");
     o.remove("xsk");
+    o.remove("memberRooms");
+    o.remove("publicRooms");
     v
 }
 
@@ -315,7 +311,7 @@ fn private_rooms_match_typescript() {
         };
         for run in r["runs"].as_array().unwrap() {
             let who = run["who"].as_str().unwrap();
-            let mut cache = cache(channel, &run["xsk"], run["lists"].as_bool().unwrap());
+            let mut cache = cache(channel, &run["xsk"]);
             for (k, (m, want)) in order.iter().zip(run["out"].as_array().unwrap()).enumerate() {
                 let got = serde_json::to_value(settle_seal(&mut cache, &message(m))).unwrap();
                 if got.get("proven") == Some(&json!(true)) {
@@ -374,7 +370,7 @@ fn private_rooms_match_typescript() {
         }
         for b in r["bases"].as_array().unwrap() {
             let what = format!("{scenario} base {} for {}", b["label"], b["who"]);
-            let mut cache = cache(channel, &b["xsk"], b["lists"].as_bool().unwrap());
+            let mut cache = cache(channel, &b["xsk"]);
             for m in b["live"].as_array().unwrap() {
                 settle_seal(&mut cache, &message(m));
             }
@@ -399,4 +395,29 @@ fn private_rooms_match_typescript() {
         c.eq(&format!("keptSeals {}", k["ns"]), &json!(got), &k["kept"]);
     }
     c.done("private rooms");
+}
+
+#[test]
+fn member_lists_match_typescript() {
+    let v = vectors();
+    let mut c = Check::new();
+    for l in v["lists"].as_array().unwrap() {
+        let mut rooms = RoomCache::new("ROOM", None);
+        for (k, step) in l["steps"].as_array().unwrap().iter().enumerate() {
+            if let Some(base) = step.get("base") {
+                let mut whole = v["rooms"][0]["bases"][0]["base"].clone();
+                whole["n"] = base["n"].clone();
+                whole["rooms"] = base["rooms"].clone();
+                rooms.learn_base("own", &serde_json::from_value(whole).unwrap());
+            } else {
+                rooms.learn_room("own", &message(&step["message"]));
+            }
+            let got =
+                json!({ "memberRooms": rooms.member_rooms, "publicRooms": rooms.public_rooms });
+            let want =
+                json!({ "memberRooms": step["memberRooms"], "publicRooms": step["publicRooms"] });
+            c.eq(&format!("{} #{k}", l["label"]), &got, &want);
+        }
+    }
+    c.done("member lists");
 }

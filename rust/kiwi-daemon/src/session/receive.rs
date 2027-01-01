@@ -24,12 +24,9 @@ pub struct Reader {
 impl Reader {
     /// A reader for `room_id` as `me`, opening private rooms with `xsk` when held.
     pub fn new(room_id: &str, me: &str, xsk: Option<&str>) -> Reader {
-        let mut rooms = RoomCache::new(room_id, xsk);
-        rooms.member_rooms = Some(Default::default());
-        rooms.public_rooms = Some(Default::default());
         Reader {
             me: me.to_string(),
-            rooms,
+            rooms: RoomCache::new(room_id, xsk),
             malformed: BTreeSet::new(),
             hidden: BTreeSet::new(),
             letters: BTreeMap::new(),
@@ -61,7 +58,7 @@ impl Reader {
 
     /// settle: a message as the room cache sees it, learning rooms and seals.
     pub fn settle(&mut self, m: &Message) -> Message {
-        self.learn_room(m);
+        self.rooms.learn_room(&self.me, m);
         if m.op() != Some("room.seal") || !self.opens_rooms() {
             return m.clone();
         }
@@ -121,27 +118,6 @@ impl Reader {
             n: letter.n,
         });
         Some(opened)
-    }
-
-    /// core.ts learnRoom, via kiwi-core.
-    fn learn_room(&mut self, m: &Message) {
-        let c = &mut self.rooms;
-        private_room::learn_room(
-            c.public_rooms.get_or_insert_default(),
-            c.member_rooms.get_or_insert_default(),
-            &self.me,
-            m,
-        );
-    }
-
-    /// core.ts learnBase: the rooms a kept base lists.
-    pub fn learn_base(&mut self, rooms: &[kiwi_core::state::types::Room]) {
-        let c = &mut self.rooms;
-        private_room::learn_base(
-            c.public_rooms.get_or_insert_default(),
-            c.member_rooms.get_or_insert_default(),
-            rooms,
-        );
     }
 }
 
@@ -210,7 +186,7 @@ mod tests {
             let pub_room = m(1, json!({"op": "room.create", "id": "r1", "name": "ops"}))
                 .expect("a room.create reads");
             r.settle(&pub_room);
-            assert!(r.rooms.public_rooms.as_ref().unwrap().contains("r1"));
+            assert!(r.rooms.public_rooms.contains("r1"));
         }
     }
 }
