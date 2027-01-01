@@ -125,16 +125,3 @@ test("a code the app sent just before the cancel doesn't stay", async () => {
   await linking
   expect(githubCode.get()).toBeNull()
 })
-
-test("an older app can't cancel: the code goes from the page, and a sign-in approved later shows", async () => {
-  delete kiwi["githubCancel"]
-  const linking = linkGithub()
-  onCode(code("ABCD-1234"))
-  await dropGithubCode()
-  expect(calls).toEqual(["link"])
-  expect(githubCode.get()).toBeNull()
-  linked = signedIn("octocat")
-  links[0]!.ok(linked)
-  await linking
-  expect(github.get()).toEqual({ login: "octocat" })
-})

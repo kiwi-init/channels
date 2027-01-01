@@ -227,10 +227,7 @@ export interface LeadLine {
 
 const NO_TURNS: readonly LeadTurn[] = []
 
-function leadBridge(): LeadBridge | null {
-  const b = bridge()
-  return b && typeof b.leadSend === "function" && typeof b.leadTurns === "function" ? b : null
-}
+const leadBridge = (): LeadBridge | null => bridge()
 
 export function useLeadLine(room: string, agent: string | undefined, agentPk: string | undefined, on?: string): LeadLine {
   const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() ? { room, agent, agentPk, ...(on ? { on } : {}) } : null), [room, agent, agentPk, on])

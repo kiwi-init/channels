@@ -146,7 +146,6 @@ export default {
   "v2.switch.failed": "O agente não trocou de harness.",
   "v2.stop.failed": "O agente não parou",
   "v2.start.desktop.only": "Iniciar agentes precisa do app Channels neste computador.",
-  "v2.start.needs.update": "Atualize o app Channels para iniciar agentes daqui.",
   "v2.new.none.yet": "Este canal ainda não tem orquestrador. O dono inicia um.",
   "v2.new.start.title": "Iniciar o orquestrador deste canal",
   "v2.new.start.failed": "O orquestrador não iniciou: {why}",

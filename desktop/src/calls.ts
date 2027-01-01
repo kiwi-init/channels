@@ -40,7 +40,6 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     saveChannels: (list) => t.call("saveChannels", list),
     migrateChannels: (entries) => t.call("migrateChannels", entries),
     channels: t.channels,
-    saveComputers: (computers) => t.call("saveComputers", computers),
     forgetComputer: (machinePk) => t.call("forgetComputer", machinePk),
     setPending: (pending) => t.call("setPending", pending),
     signIn: () => t.call("signIn"),

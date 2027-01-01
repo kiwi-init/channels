@@ -25,6 +25,7 @@ const page = Object.assign(new EventTarget(), {
   HTMLIFrameElement: class {},
   kiwi: {
     getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+    githubCancel: async () => {},
     onStore: () => {},
     onGithubCode: () => () => {},
     githubStatus: () => {

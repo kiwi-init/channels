@@ -11,7 +11,7 @@ export function useUpdate(): UpdateView | null {
   const [u, setU] = useState<UpdateView | null>(null);
   useEffect(() => {
     const b = bridge();
-    if (!b?.getUpdate) return;
+    if (!b) return;
     void b.getUpdate().then((x) => x && setU(x));
     return b.onUpdate(setU);
   }, []);

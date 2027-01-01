@@ -772,12 +772,11 @@ describe("the GitHub chores", () => {
     close();
   });
 
-  test("the owner's handle carries GitHub's status and each chore's failure; an older app's missing call isn't one", async () => {
+  test("the owner's handle carries GitHub's status and each chore's failure", async () => {
     const answers = {
       ...withRepo,
       githubStatus: () => ({ app: true, repos: [{ repo: "acme/app", last: null, installed: false, events: [], install: "https://github.com/apps/kiwi-channels/installations/new" }] }),
       syncGithubRules: () => Promise.reject(new Error("GitHub refused the repo (502)")),
-      syncGithub: () => Promise.reject(new Error("no such call")),
     };
     const r = relay(0, { owner: true, answers });
     const { store, close } = await opened(r);

@@ -80,7 +80,7 @@ describe("the page reports its errors", () => {
     expect(() => pageFailed(Object.create(null))).not.toThrow();
     const { pageError } = page.kiwi;
     delete page.kiwi.pageError;
-    expect(() => pageFailed(failure("an older app"))).not.toThrow();
+    expect(() => pageFailed(failure("no such call"))).not.toThrow();
     page.kiwi.pageError = pageError;
     await new Promise((done) => setTimeout(done, 5));
     process.off("unhandledRejection", note);

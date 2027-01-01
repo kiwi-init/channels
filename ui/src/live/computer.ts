@@ -92,10 +92,7 @@ export async function setHooks(harness: HookHarness, on: boolean): Promise<void>
 
 export const checkComputer = (): Promise<Finding[] | null> => need().doctor()
 
-export async function oldPrivate(): Promise<OldPrivate | null> {
-  const b = bridge()
-  return b && typeof b.oldPrivate === "function" ? b.oldPrivate() : null
-}
+export const oldPrivate = async (): Promise<OldPrivate | null> => bridge()?.oldPrivate() ?? null
 
 export const deleteOldPrivate = (mark: string): Promise<OldPrivateGone> => need().deleteOldPrivate(mark)
 

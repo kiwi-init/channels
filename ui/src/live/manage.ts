@@ -365,7 +365,6 @@ export async function answerJoin(code: string, id: string, yes: boolean, choice?
 export const exportHistory: Actions["exportHistory"] = async (code, kind) => {
   const run = plainly(() => need(code))
   const b = bridge()
-  if (b && !("saveFile" in b)) throw new Plain(t("live.manage.save.needs.update"))
   const [{ checkedState, exportNote, logExport, logFileName, transcript }, history] = await Promise.all([import("@kiwi/app/log-export.ts"), run.ch.history(0)])
   const log = logExport(history)
   const state = await checkedState(history, run.foldFrom, () => run.ch.snapshot().catch(() => null), run.state)
@@ -392,7 +391,7 @@ export const forgetComputer: Actions["forgetComputer"] = (id) =>
   attempt(t("live.manage.forget.failed"), async () => {
     if (id.startsWith("phone:")) {
       const b = bridge()
-      if (!b?.forgetPhone) throw new Error(t("live.manage.forget.phone.needs.update"))
+      if (!b) throw new Error(t("live.computer.desktop.only"))
       await b.forgetPhone(Number(id.slice("phone:".length)))
       return announce(t("live.manage.forgot.phone"))
     }
