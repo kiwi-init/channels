@@ -29,7 +29,7 @@ const settle = (page: Page) => page.waitForTimeout(500);
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   await page.locator("article.msg").first().waitFor();
   await page.waitForTimeout(1200);
   const room = await place(page);
@@ -59,7 +59,7 @@ try {
   }
   expect(opened !== "" && opened === named, `a click on a mention of someone else opens the direct conversation with them (${named}: from ${room} to ${opened || "nowhere"})`);
   expect(!(await profile(page)), "and no profile opens on the way");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=dm&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=dm`);
   await page.locator("article.msg").first().waitFor();
   await page.waitForTimeout(1200);
   const dm = await place(page);

@@ -961,6 +961,7 @@ struct Picture: View {
                         .frame(maxWidth: 240, maxHeight: 320)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("picture")
             } else {
                 ZStack {
                     Tone.wash

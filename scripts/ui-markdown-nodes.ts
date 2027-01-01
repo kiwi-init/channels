@@ -50,7 +50,7 @@ try {
     const copied: string[] = [];
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text), readText: async () => copied.at(-1) ?? "" } });
   });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=markdown-nodes&v2=1&theme=${theme}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=markdown-nodes&theme=${theme}`);
   const message = (seq: number) => page.locator(`.feed [data-seq="${seq}"]`);
   const primary = message(801).locator(".md");
   await primary.getByRole("button", { name: "Show spoiler", exact: true }).waitFor();

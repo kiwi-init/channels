@@ -266,6 +266,8 @@ button.gh-check:hover .gh-check-word {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin: -6px -2px;
+  padding: 6px 2px;
 }
 
 .gh-card-links > a:hover {

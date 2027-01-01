@@ -476,7 +476,7 @@ async function sendOverMenu(): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   try {
     const page = await context.newPage();
-    await page.goto(`${BASE}?shot=channel&v2=1`);
+    await page.goto(`${BASE}?shot=channel`);
     const area = composer(page);
     await area.waitFor({ timeout: 30000 });
     await area.click();

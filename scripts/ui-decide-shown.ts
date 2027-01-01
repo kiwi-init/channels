@@ -38,15 +38,15 @@ interface Screen {
 }
 
 const button = (root: Locator, name: string) => root.getByRole("button", { name, exact: true });
-const PANEL: Screen = { name: "panel", query: "shot=task-numbered&v2=1", root: (page) => page.locator(".panel") };
+const PANEL: Screen = { name: "panel", query: "shot=task-numbered", root: (page) => page.locator(".panel") };
 const NEEDS: Screen = {
   name: "Needs you",
-  query: "shot=needs-numbered&v2=1",
+  query: "shot=needs-numbered",
   root: (page) => page.locator(".needs-card, .needs-item, article").filter({ hasText: "Redraw the channel icons" }).first(),
 };
 const PALETTE: Screen = {
   name: "palette",
-  query: "shot=needs-numbered&v2=1",
+  query: "shot=needs-numbered",
   root: (page) => page.getByRole("dialog", { name: "Search" }),
   ready: (page) => page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k"),
 };

@@ -8,8 +8,7 @@ import { failedToast } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import type { Finding, Harness, ThisComputer } from "~/model"
-import { useApp, useGo } from "~/nav"
-import { backRow } from "~/settings/back-row"
+import { useApp } from "~/nav"
 import { OldPrivateConfirm, oldPrivateRow, useOldPrivate } from "~/settings/old-private"
 import { Personalities } from "~/settings/personalities"
 import { acts, esc, field, fine, join, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
@@ -95,7 +94,6 @@ function checkRow(check: Check, a: Acts, run: () => void): string {
 
 export function AgentsPage() {
   const { app } = useApp()
-  const go = useGo()
   const held = useSettingsHeld()
   const heldById = new Map<string, Held>(held.map((h) => [h.id, h]))
   const [check, setCheck] = useState<Check>("idle")
@@ -172,13 +170,6 @@ export function AgentsPage() {
     )
   }
 
-  const bring = () =>
-    computer?.pick
-      ? go({ to: "dialog", dialog: "bring-back" })
-      : void actions.bringAgentsBack().catch(() => {
-          // the shared run state already says kiwi up didn't answer
-        })
-
   const a = acts()
   const kiwi = kiwiState(computer)
   const md = join([
@@ -206,7 +197,6 @@ export function AgentsPage() {
     computer
       ? [
           checkRow(check, a, run),
-          backRow(computer.run, a, bring),
           oldPrivateRow(old, a),
           computer.contextLine === null
             ? ""

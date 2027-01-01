@@ -22,7 +22,7 @@ data class Spot(val code: String, val place: String = "main") {
     }
 }
 
-enum class RowKind { Group, Lead, Room }
+enum class RowKind { Group, Lead, Room, Person }
 
 enum class Filter(@StringRes val title: Int) {
     All(R.string.all),
@@ -48,13 +48,18 @@ data class Row(
     val lastAt: Double get() = last?.at ?: 0.0
     val needs: Int get() = asks.size + reviews.size + others.size
     val need: String? get() = (asks.firstOrNull()?.plain ?: reviews.firstOrNull()?.let { "${taskLabel(it.task)} ${it.title}" } ?: others.firstOrNull()?.let { it.title ?: it.name })?.oneLine()
-    val lead: String? get() = if (kind == RowKind.Lead) room.lead else null
+    val face: String?
+        get() = when (kind) {
+            RowKind.Lead -> room.lead
+            RowKind.Person -> place?.let(room::other)
+            RowKind.Group, RowKind.Room -> null
+        }
 
     val working: Boolean
         get() = when (kind) {
             RowKind.Group -> room.working > 0
-            RowKind.Lead -> lead?.let { room.member(it) }?.working ?: false
-            RowKind.Room -> false
+            RowKind.Lead -> face?.let { room.member(it) }?.working ?: false
+            RowKind.Room, RowKind.Person -> false
         }
 
     val fullTitle: String get() = qualifier?.let { "$title · $it" } ?: title
@@ -69,7 +74,7 @@ data class Row(
         } else {
             newest.plain.oneLine()
         }
-        if (kind == RowKind.Lead) return if (newest.mine) w(R.string.you_line, body) else body
+        if (face != null) return if (newest.mine) w(R.string.you_line, body) else body
         return w(R.string.from_line, if (newest.mine) w(R.string.you) else room.display(newest.from), body)
     }
 }
@@ -100,12 +105,21 @@ fun RoomView.other(than: Spot): Spot? = if (than.general) leadSpot else Spot(cod
 
 fun isRoomKey(key: String): Boolean = key.startsWith("room:")
 
-fun RoomView.asksIn(key: String): List<AskView> =
-    if (key == sideKey || isRoomKey(key)) asks.filter { it.place == key } else asks.filter { it.place != sideKey && it.place?.let(::isRoomKey) != true }
+fun RoomView.withPerson(place: PlaceView): Boolean {
+    if (place.key == sideKey || place.to?.person != true) return false
+    val name = other(place) ?: return false
+    val them = member(name) ?: return true
+    return name != me && (them.person == null || them.person != member(me)?.person)
+}
+
+val RoomView.listed: List<PlaceView> get() = places.filter { it.kind == "room" } + places.filter(::withPerson)
+
+fun RoomView.asksIn(key: String): List<AskView> {
+    val own = listOfNotNull(sideKey) + listed.map { it.key }
+    return if (key in own) asks.filter { it.place == key } else asks.filter { it.place !in own }
+}
 
 fun RoomView.elsewhere(): List<AskView> = asks.filter { it.place != "main" && it.place != sideKey && it.place?.let(::isRoomKey) != true }
-
-val RoomView.roomPlaces: List<PlaceView> get() = places.filter { it.kind == "room" }
 
 fun othersOf(members: List<MemberView>, me: String): List<MemberView> {
     val mine = members.firstOrNull { it.name == me }?.person
@@ -175,14 +189,14 @@ fun AppModel.section(room: RoomView, many: Boolean): List<Row> {
         draft = drafts[general.id],
         others = room.needs,
     )
-    for (place in room.roomPlaces) {
+    for (place in room.listed) {
         val at = Spot(room.code, place.key)
         out += Row(
             spot = at,
-            kind = RowKind.Room,
+            kind = if (place.kind == "room") RowKind.Room else RowKind.Person,
             room = room,
             place = place,
-            title = "# ${place.title}",
+            title = room.spotTitle(place.key),
             qualifier = if (many) room.title else null,
             unread = fresh(room, place.key),
             asks = room.asksIn(place.key),

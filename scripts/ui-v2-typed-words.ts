@@ -45,7 +45,7 @@ async function open(browser: Browser, shot: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(5000);
   await pageErrors(page, (e) => fails.push(`${shot} threw: ${e}`));
-  await page.goto(`${url ?? `http://127.0.0.1:${server.port}`}/?shot=${shot}&v2=1`);
+  await page.goto(`${url ?? `http://127.0.0.1:${server.port}`}/?shot=${shot}`);
   await page.locator(".v2-scrim").waitFor({ timeout: 15000 });
   return page;
 }

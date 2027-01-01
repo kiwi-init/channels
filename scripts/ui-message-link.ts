@@ -70,7 +70,7 @@ async function run() {
   });
   const page = await context.newPage();
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
   await page.locator("article.msg").first().waitFor();
   await settle(page);
 

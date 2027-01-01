@@ -28,7 +28,6 @@ export const PARTS = {
       "ui-modal.ts --dist ui/dist",
       "ui-v2-find-key.ts --dist ui/dist",
       "ui-v2-routing.ts --dist ui/dist",
-      "ui-back-picker.ts --dist ui/dist --browser chromium",
       "ui-dismiss.ts --dist ui/dist --browser chromium",
       "ui-sheet-parse.ts --dist ui/dist --browser chromium",
       "ui-room-members.ts --chromium",
@@ -38,7 +37,7 @@ export const PARTS = {
       "ui-v2-memory-focus.ts --dist ui/dist",
       "ui-v2-typed-words.ts --dist ui/dist",
       "ui-v2-escape.ts --dist ui/dist",
-      "ui-axe.ts --v2 --dist ui/dist --skip label-content-name-mismatch,region",
+      "ui-axe.ts --dist ui/dist --skip label-content-name-mismatch,region",
     ],
   },
   "ui-b": {

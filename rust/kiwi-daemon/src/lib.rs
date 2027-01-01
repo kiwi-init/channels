@@ -865,6 +865,7 @@ impl Daemon {
                     row.agent, row.channel, row.dir
                 ));
                 let _ = shared.store.drop_agent(&row.channel, &row.agent);
+                cmds::run::unmark_gone(home, &row).await;
             }
         }
         let seats = shared.sync_seats();

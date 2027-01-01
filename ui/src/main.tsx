@@ -28,7 +28,6 @@ import { ops } from "@kiwi/channel/channel-ops.ts"
 import { hasBridge } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { applyStoredAppearance, stepTextSize } from "@kiwi/app/theme.ts"
-import { initAccessibility } from "@kiwi/app/accessibility.ts"
 import { rememberChannel } from "@kiwi/app/last-channel.ts"
 import { uiBooted, watchRejections, watchUiBoot } from "@kiwi/app/ui-boot.ts"
 import { nudgeOnWake } from "@kiwi/app/wake.ts"
@@ -73,12 +72,11 @@ function LiveApp() {
   )
 }
 
-if (hasBridge()) void import("~/kit/desktop").then((m) => m.bootDesktop())
+if (hasBridge()) void import("~/kit/native-menu").then((m) => m.quietNativeMenu())
 
 if (!demo) {
   dropOldKeys()
   applyStoredAppearance()
-  initAccessibility()
   bridge()?.onTextStep(stepTextSize)
   const menus = bridge()
   if (menus && typeof menus.onCommand === "function") menus.onCommand((c) => runCommand(c))

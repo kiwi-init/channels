@@ -163,7 +163,18 @@ fn hold(b: &Record) -> Option<&Map<String, Value>> {
     b.get("hold").and_then(Value::as_object)
 }
 
+pub const HEADLESS: &str =
+    "it's a headless agent: it comes back by itself when something is new for it";
+
 fn plan_one(at: &SeatAt, b: &Record, io: &PlanIo) -> SeatPlan {
+    if truthy(b, "runner") {
+        return SeatPlan::new(
+            at,
+            PlanKind::Running {
+                why: HEADLESS.into(),
+            },
+        );
+    }
     if let Some(h) = hold(b) {
         if !truthy(h, "holder") {
             return SeatPlan::new(
@@ -618,6 +629,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_headless_agent_is_never_started() {
+        let held = json!({"key": "k", "at": 1, "holder": {"pid": 9, "started": "x"}});
+        let c = cfg(json!({
+            "channels": {"a": {}},
+            "bindings": {"/w": [
+                {"alias": "a", "as": "kept", "harness": "claude", "runner": true, "hold": held},
+                {"alias": "a", "as": "looper", "harness": "claude", "hold": held}
+            ]}
+        }));
+        let live = |_: &Record| Liveness::Dead;
+        let plans = plan_up(&c, &io_with(&live), &|_, _| Choice::Start);
+        let lines: Vec<String> = plans.iter().map(dry_run_line).collect();
+        assert_eq!(
+            lines,
+            vec![
+                format!("running  kept in a (/w): {HEADLESS}"),
+                "start    looper in a (/w): cd /w && channels agent loop --harness claude -c a --as looper"
+                    .to_string(),
+            ]
+        );
+    }
+
     // "only seats running at shutdown start; with no sample (first run after the upgrade) nothing starts and each seat gets its line"
     #[test]
     fn chooses_by_shutdown_sample() {
@@ -680,7 +714,7 @@ mod tests {
         );
     }
 
-    // "the picker's plan carries each member's nickname ...; a seat in a channel the owner closed goes like a member who left"
+    // "kiwi up's plan carries each member's nickname ...; a seat in a channel the owner closed goes like a member who left"
     #[test]
     fn members() {
         let mut m = HashMap::new();

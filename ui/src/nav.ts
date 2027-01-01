@@ -15,7 +15,7 @@ export type ChannelTab = "overview" | "general" | "routing" | "memory" | "schedu
 
 type ModalView = { kind: "person"; name: string } | { kind: "channel"; tab?: ChannelTab; end?: true } | { kind: "invite" } | { kind: "add-agent" } | { kind: "versions"; thread: string; name: string }
 
-type Dialog = "new-channel" | "join" | "bring-back" | null
+type Dialog = "new-channel" | "join" | null
 
 export type Section = "account" | "appearance" | "computers" | "agents" | "about"
 
@@ -203,10 +203,9 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" } | { to: "left" }>): Na
       return go.modal ? { ...nav, page: "channel", modal: go.modal, dialog: null, invite: undefined } : { ...nav, modal: null }
     case "dialog": {
       if (!go.dialog) return { ...nav, dialog: null, invite: undefined }
-      const exitsSettings = go.dialog === "new-channel" || go.dialog === "join"
       return {
         ...nav,
-        ...(exitsSettings ? { page: "channel" as const } : {}),
+        page: "channel",
         modal: null,
         dialog: go.dialog,
         ...(go.dialog === "join" ? {} : { invite: undefined }),

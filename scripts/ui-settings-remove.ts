@@ -25,7 +25,7 @@ const settingsStays = async (page: Page, what: string, want: string[]): Promise<
 async function run(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings`);
     await sheet(page).waitFor({ timeout: 60_000 });
     await sheet(page).getByRole("button", { name: "GitHub", exact: true }).click();
     const both = ["kiwi-init/channels", "kiwi-init/electrobun-livewire"];
@@ -75,7 +75,7 @@ async function run(browser: Browser): Promise<string | null> {
 async function oldPrivate(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=settings-agents&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=settings-agents`);
     const row = page.locator(".ctl-row", { hasText: "Old private messages" });
     const confirm = page.getByRole("dialog", { name: "Delete old private messages?" });
     await row.waitFor({ timeout: 20_000 });
@@ -103,7 +103,7 @@ async function oldPrivateRows(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const row = page.locator(".ctl-row", { hasText: "Old private messages" });
   const open = async (shot: string) => {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=settings-old-private-${shot}&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=settings-old-private-${shot}`);
     await row.waitFor({ timeout: 20_000 });
   };
   const confirmed = async () => {

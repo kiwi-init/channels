@@ -11,16 +11,14 @@ final class TitleTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-shot", "channel", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let pill = app.buttons["titlePill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 15), "the chat title is a button")
+        XCTAssertTrue(pill.waitForExistence(timeout: toStart), "the chat title is a button")
         add(shot(app, "title pill"))
 
-        pill.tap()
         let working = app.staticTexts["Working"]
-        XCTAssertTrue(working.waitForExistence(timeout: 5), "a tap opens who is working")
+        XCTAssertTrue(pill.opens(working), "a tap opens who is working")
         XCTAssertTrue(app.staticTexts["Rooms"].exists, "the sheet lists the rooms")
         add(shot(app, "title sheet"))
-        app.navigationBars["channels-dev"].buttons["Done"].tap()
-        XCTAssertTrue(working.waitForNonExistence(timeout: 5), "Done closes the sheet")
+        XCTAssertTrue(app.navigationBars["channels-dev"].buttons["Done"].closes(working), "Done closes the sheet")
     }
 
     @MainActor

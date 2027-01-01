@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react"
 
-import { setAccessibilityOption, useAccessibilityOption } from "@kiwi/app/accessibility.ts"
+import { setReduceMotion, useReduceMotion } from "@kiwi/app/accessibility.ts"
 import { setAppearance, setTextFont, setTextSize, useAppearance, useTextFont, useTextSize, type TextSize } from "@kiwi/app/theme.ts"
 import type { Prefs } from "~/model"
 
@@ -60,20 +60,18 @@ export function usePrefs(): Prefs {
   const theme = useAppearance()
   const size = useTextSize()
   const font = useTextFont()
-  const reduceMotion = useAccessibilityOption("reduce-motion")
-  const reduceTransparency = useAccessibilityOption("reduce-transparency")
+  const reduceMotion = useReduceMotion()
   const mine = useSyncExternalStore((l) => {
     listeners.add(l)
     return () => void listeners.delete(l)
   }, readOwn)
-  return useMemo(() => ({ theme, textSize: SIZES.indexOf(size) - 1, font, reduceMotion, reduceTransparency, ...mine }), [theme, size, font, reduceMotion, reduceTransparency, mine])
+  return useMemo(() => ({ theme, textSize: SIZES.indexOf(size) - 1, font, reduceMotion, ...mine }), [theme, size, font, reduceMotion, mine])
 }
 
 export function setPrefs(p: Partial<Prefs>): void {
   if (p.theme) setAppearance(p.theme)
   if (p.textSize !== undefined) setTextSize(SIZES[Math.min(Math.max(Math.round(p.textSize) + 1, 0), SIZES.length - 1)] ?? "default")
   if (p.font !== undefined) setTextFont(p.font)
-  if (p.reduceMotion !== undefined) setAccessibilityOption("reduce-motion", p.reduceMotion)
-  if (p.reduceTransparency !== undefined) setAccessibilityOption("reduce-transparency", p.reduceTransparency)
+  if (p.reduceMotion !== undefined) setReduceMotion(p.reduceMotion)
   if (p.muted !== undefined) writeOwn({ muted: p.muted })
 }

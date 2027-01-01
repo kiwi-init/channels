@@ -9,7 +9,7 @@ import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, keyOf, reserveS
 import { answerIn, claudeAnswer, claudeArgv, claudeTranscript, claudeTranscriptSize, type ClaudeAnswer, type ClaudeStatus } from "../src/loop/claude.ts";
 import { processStart } from "../src/pid.ts";
 import { seatsFor } from "../src/seats.ts";
-import { notAnsweringWhy, onlyArgs, placedWhy, readNotAnswering, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds, unplacedWhy } from "@kiwi/core/up-outcome.ts";
+import { notAnsweringWhy, onlyArgs, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
@@ -316,17 +316,19 @@ test("seats kiwi up can't start are reported by name, never started", async () =
   expect(f.spawned).toEqual([]);
 });
 
-test("loop seats restart their loop, a stale loop hold included; a live loop is left alone", () => {
+test("loop seats restart their loop, a stale loop hold included; a live loop and a headless agent are left alone", () => {
   place(
     dir,
     { alias: "ch", as: "looped", harness: "codex", session: "t", pid: DEAD_PID, loop: true, at: 1 },
     { alias: "ch", as: "between", harness: "claude", hold: { key: "k", at: 1, holder: { pid: DEAD_PID, started: "x" } }, at: 1 },
     { alias: "ch", as: "live", harness: "claude", hold: { key: "k", at: 1, holder: { pid: process.pid, started: processStart(process.pid) ?? "" } }, at: 1 },
+    { alias: "ch", as: "headless", harness: "claude", runner: true, hold: { key: "k", at: 1, holder: { pid: DEAD_PID, started: "x" } }, at: 1 },
   );
   expect(planUp(loadConfig(), testLive).map((p) => [p.as, p.kind])).toEqual([
     ["looped", "loop"],
     ["between", "loop"],
     ["live", "running"],
+    ["headless", "running"],
   ]);
 });
 
@@ -744,7 +746,7 @@ test("kiwi up --only refuses a bad selector, an unknown seat and --seat on the c
   expect(JSON.stringify(loadConfig())).toBe(before);
 }, 30_000);
 
-test("the desktop side reads the picker's plan with tmux, and passes only well-formed picks to kiwi up --only", () => {
+test("the desktop side reads kiwi up's plan with tmux, and passes only well-formed picks to kiwi up --only", () => {
   const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
   const seats = [planJson(plan, true)];
   expect(readUpChoices(JSON.stringify({ seats, tmux: false }))).toEqual({
@@ -774,7 +776,7 @@ test("the desktop side reads the picker's plan with tmux, and passes only well-f
   ]);
 });
 
-test("the picker's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
+test("kiwi up's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
   const roll = new Map([
     ["dev", { active: true, display: "coder-one" }],
     ["ops", { active: true }],
@@ -822,7 +824,7 @@ test("--only still reads a picked channel's roster through every local seat in i
   expect(names(readersFor(every, picked(every, ["ops/c"])))).toEqual(["ops/c"]);
 });
 
-test("the picker's plan decodes strictly: a malformed row or a missing tmux is no plan, an empty plan is a plan, and kiwi up --json outcomes stay lenient", () => {
+test("kiwi up's plan decodes strictly: a malformed row or a missing tmux is no plan, an empty plan is a plan, and kiwi up --json outcomes stay lenient", () => {
   const good = { channel: "work", handle: "a", folder: "/w", result: "planned" as const, why: "kiwi up --seat a -c work" };
   expect(readUpChoices(JSON.stringify({ tmux: true, seats: [{ channel: "work", handle: "a", result: "planned" }] }))).toBeNull();
   expect(readUpChoices(JSON.stringify({ tmux: true, seats: [good, { handle: "broken" }] }))).toBeNull();
@@ -908,7 +910,6 @@ test("drill: a resume whose first answer is an API error is not answering; its s
   f.answer.value = { kind: "error", line: "API Error: 401 invalid x-api-key" };
   const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
   expect(r).toEqual({ kind: "failed", why: `started, but it is not answering: API Error: 401 invalid x-api-key; to start it by hand: cd ${dir} && claude --resume dev-old` });
-  expect(r.kind === "failed" ? readNotAnswering(r.why) : null).toEqual({ line: "API Error: 401 invalid x-api-key", byHand: `cd ${dir} && claude --resume dev-old` });
   expect(f.stopped.length).toBe(1);
   expect({ ...seatOf("dev"), holds: undefined }).toEqual({ ...before, holds: undefined });
   expect(seatOf("dev")?.upKey).toBeUndefined();
@@ -1003,13 +1004,7 @@ test("kiwi up reports a seat still waiting for its first answer with the report 
   expect(readUpReports("not json")).toBeNull();
 });
 
-test("the app reads a not-answering failure's error line and hand-start command, and asks only for well-formed report ids (#21470)", () => {
-  expect(readNotAnswering("started, but it is not answering: API Error: 529 overloaded; retry; to start it by hand: cd /w && claude --resume s1")).toEqual({
-    line: "API Error: 529 overloaded; retry",
-    byHand: "cd /w && claude --resume s1",
-  });
-  expect(readNotAnswering("Claude Code didn't start a session within 60s")).toBeNull();
-  expect(readNotAnswering("started, but it is not answering: no command")).toBeNull();
+test("the app asks only for well-formed report ids (#21470)", () => {
   expect(reportIds(["b".repeat(16), "c".repeat(24)])).toEqual(["b".repeat(16), "c".repeat(24)]);
   expect(reportIds([])).toBeNull();
   expect(reportIds(["b".repeat(16), "../x"])).toBeNull();
@@ -1069,7 +1064,7 @@ test("kiwi up --reports gives each report's state and keeps it, so a read lost o
   expect(badWait.err).toContain("--answer-wait takes whole seconds, 1 to 3600");
 });
 
-test("a report keeps its place and the variables it couldn't restore in --reports, and the app strips the place to find the hand-start command (#21470)", async () => {
+test("a report keeps its place and the variables it couldn't restore in --reports (#21470)", async () => {
   const id = "f".repeat(16);
   const silent = notAnsweringWhy("API Error: 401", "cd /w && claude --resume s1");
   writeReport(id, { result: "failed", why: silent, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] });
@@ -1083,10 +1078,6 @@ test("a report keeps its place and the variables it couldn't restore in --report
   await p.exited;
   const [got] = readUpReports(out) ?? [];
   expect(got).toEqual({ report: id, result: "failed", why: `${silent}, in kiwi:3`, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] });
-  expect(readNotAnswering(unplacedWhy(got?.why ?? "", got?.place))).toEqual({ line: "API Error: 401", byHand: "cd /w && claude --resume s1" });
-  expect(unplacedWhy(placedWhy("it answered", "kiwi:2"), "kiwi:2")).toBe("it answered");
-  expect(unplacedWhy("it answered, in kiwi:2", "kiwi:9")).toBe("it answered, in kiwi:2");
-  expect(unplacedWhy("it answered", undefined)).toBe("it answered");
 });
 
 const launched = (argv: readonly string[]): string[] => argv.slice(argv.indexOf("kiwi-launch") + 1);

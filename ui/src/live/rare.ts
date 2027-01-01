@@ -14,6 +14,7 @@ import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { followDocChange } from "~/live/doc-late"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { t } from "~/i18n/i18n"
@@ -26,7 +27,7 @@ import { muteKey } from "~/live/mute"
 import { goneWords, unlessChanged, unlessRefused } from "~/live/decide"
 import { event, memberOf, need, owner } from "~/live/run"
 import { waits } from "~/live/answering"
-import { landedIn, whenLanded, whenLandedOrClosed, type Run } from "~/live/store"
+import { landedIn, openedRun, whenLanded, whenLandedOrClosed, type Run } from "~/live/store"
 import { whereIs } from "~/live/where-is"
 import type { Seen, SpecRead, SpecSent, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
@@ -226,6 +227,32 @@ function keepsLine({ state, savedPlaces }: Run, m: Message, walked: string | und
   return thread !== undefined && room !== undefined && docTakesRoom(state, thread, room)
 }
 
+interface Pressed {
+  at: number
+  text: string | null
+  held: number
+}
+
+const pressed = new Map<string, Pressed>()
+
+function wordsNow(state: Run["state"], key: string, seq: number): string | null {
+  const mine = pressed.get(key)
+  const theirs = state.edits.get(seq)
+  if (state.deleted.has(seq) || !mine || mine.text === null) return null
+  return theirs && theirs.seq > mine.at ? theirs.body : mine.text
+}
+
+function press(key: string, at: number, text: string | null): () => void {
+  const was = pressed.get(key)
+  const last = was && was.at >= at ? was : { at, text }
+  pressed.set(key, { ...last, held: (was?.held ?? 0) + 1 })
+  return () => {
+    const now = pressed.get(key)
+    if (now && now.held > 1) pressed.set(key, { ...now, held: now.held - 1 })
+    else pressed.delete(key)
+  }
+}
+
 export async function change(code: string, seq: number, text: string | null): Promise<void> {
   const run = need(code)
   const original = run.messages.find((m) => m.seq === seq)
@@ -234,8 +261,25 @@ export async function change(code: string, seq: number, text: string | null): Pr
   const to = changeTo(original)
   const { room, agrees } = await whereIs(run, seq)
   if (text !== null && !agrees) throw new Error(t("live.rare.place.unknown"))
-  await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
-  if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null || !keepsLine(run, original, room) ? null : text.trim())
+  const at = await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
+  if (!original.block) return
+  const { block } = original
+  const key = `${code}\n${seq}`
+  const over = press(key, at, text === null ? null : text.trim())
+  const now = (): Run => openedRun(code) ?? run
+  await followDocChange({
+    chat: `${code}\n${block.th}`,
+    id: key,
+    isGone: () => wordsNow(now().state, key, seq) === null,
+    start: () =>
+      changeBlock(
+        (thread, th, on) => now().ch.doc(thread, th, on),
+        now().state.docs,
+        block,
+        () => (keepsLine(now(), original, room) ? wordsNow(now().state, key, seq) : null)
+      ),
+    over,
+  })
 }
 
 export async function answerStep(code: string, id: string, reply: StepReply): Promise<number> {

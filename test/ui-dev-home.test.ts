@@ -60,7 +60,7 @@ test.skipIf(process.platform === "win32")(
     const dev = await devServer(() => ({}));
     const scratch = /scratch home (\S+);/.exec(dev.said)?.[1] ?? "";
     expect(scratch).toStartWith(join(dev.user, ".cache", "kiwi-ui-dev"));
-    expect((await fetch(`${dev.origin}/?demo&v2=1`)).status).toBe(200);
+    expect((await fetch(`${dev.origin}/?demo`)).status).toBe(200);
     await Bun.sleep(500);
     expect(dev.calls()).toEqual([]);
 

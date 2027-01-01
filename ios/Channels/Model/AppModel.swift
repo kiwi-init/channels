@@ -53,7 +53,11 @@ final class AppModel {
     var linking: Linking = .idle
     var relinkAsked = false
     var path: [Route] = [] {
-        didSet { if path != oldValue { stay() } }
+        didSet {
+            guard path != oldValue else { return }
+            stay()
+            if path.places != oldValue.places { leavePlaces() }
+        }
     }
     var tab: AppTab = .chats {
         didSet { if tab != oldValue { stay() } }
@@ -76,6 +80,7 @@ final class AppModel {
     var placeSeen: [String: Int] = UserDefaults.standard.dictionary(forKey: "placeSeen") as? [String: Int] ?? [:]
     var drafts: [String: Draft] = [:]
     var answers: [String: [Pending]] = [:]
+    var picks: [Pick] = []
     var sendingBack: [Spot: ReviewView] = [:]
     var reasons: [String: Reason] = [:]
     let covers = Covers()
@@ -101,6 +106,8 @@ final class AppModel {
     @ObservationIgnored private var leaving: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var liveing: Task<Void, Never>?
     @ObservationIgnored private var pushing: Task<Void, Never>?
+    @ObservationIgnored var resting: Task<Void, Never>?
+    @ObservationIgnored var gallery: (@MainActor () async throws -> [PhotoSource])?
 
     var channels: [RoomView] {
         rooms.values.filter { $0.gone == nil }.sorted { (($0.latest ?? $0.last)?.at ?? 0) > (($1.latest ?? $1.last)?.at ?? 0) }
@@ -268,7 +275,7 @@ final class AppModel {
         joining = (saved["seats"] as? [[String: Any]] ?? []).count { $0["requestId"] != nil && ($0["access"] == nil || $0["access"] is NSNull) }
     }
 
-    private func take(_ push: Push) {
+    func take(_ push: Push) {
         switch push {
         case .saved(let data):
             store(data)
@@ -310,6 +317,7 @@ final class AppModel {
             if !demo { live.follow(rooms) }
         case .gone(let code):
             rooms[code] = nil
+            picks.removeAll { $0.spot.code == code }
             Kept.drop(code)
             pushSoon()
             liveSoon()
@@ -318,6 +326,7 @@ final class AppModel {
             unsent.leave(code)
             pending = pending.filter { !$0.key.hasPrefix("\(code)|") }
             answers = answers.filter { !$0.key.hasPrefix("\(code)|") }
+            picks.removeAll { $0.spot.code == code }
         case .kept(let code, let sealed):
             Kept.save(code, sealed)
         case .log:
@@ -538,6 +547,7 @@ final class AppModel {
     }
 
     func answer(_ code: String, seq: Int, text: String, saidOpen: Bool, item: Pending? = nil) async throws {
+        endPicks(code) { $0 == seq }
         var request: [String: Any] = ["op": "answer", "code": code, "seq": seq, "text": text, "saidOpen": saidOpen]
         if let item, let answer = item.answer {
             request["imgs"] = outgoing(item.attached)
@@ -676,7 +686,7 @@ final class AppModel {
 
     private func syncMarks(_ code: String, write: Bool) async {
         guard let room = rooms[code], room.gone == nil else { return }
-        let keys = ["main"] + (room.sideKey.map { [$0] } ?? []) + room.places.filter { $0.kind == "room" }.map(\.key)
+        let keys = ["main"] + (room.sideKey.map { [$0] } ?? []) + room.listed.map(\.key)
         let local = marks(code, keys)
         if write && (local.isEmpty || wroteMarks[code] == local) { return }
         let merged: [String: Int]
@@ -786,6 +796,7 @@ final class AppModel {
         feeds = [:]
         drafts = [:]
         answers = [:]
+        picks = []
         sendingBack = [:]
         reasons = [:]
         pending = [:]

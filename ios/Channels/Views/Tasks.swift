@@ -5,6 +5,15 @@ enum Route: Hashable {
     case tasks(String)
 }
 
+extension [Route] {
+    var places: [Spot] {
+        compactMap { route -> Spot? in
+            guard case .place(let spot) = route else { return nil }
+            return spot
+        }
+    }
+}
+
 enum AppTab: Hashable {
     case chats
     case needs

@@ -14,7 +14,7 @@ use kiwi_core::format::{
 };
 use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, reentry_text, resumed_text};
 use kiwi_core::roles::{
-    areas_of_roles, balanced, briefs_of_roles, pref_for, read_areas, read_brief, read_role_pref,
+    areas_of_roles, briefs_of_roles, pref_for, ranked, read_areas, read_brief, read_role_pref,
     read_route, role_for_areas, role_models, role_pref_text, roles_of, route_text,
 };
 use kiwi_core::routing::{areas_of, pick_for, task_areas, task_candidates};
@@ -156,10 +156,16 @@ fn check_global(g: &Value, c: &mut Check) {
             json!(models),
             &r["models"],
         );
-        let first = models
-            .as_ref()
-            .and_then(|m| balanced(m, |_| true, |_| 0).map(|m| m.harness.clone()));
-        c.eq(|| format!("balanced {text:?}"), json!(first), &r["first"]);
+        let first = models.as_ref().and_then(|m| {
+            ranked(m, |_| true, |_| 0)
+                .first()
+                .map(|m| m.harness.clone())
+        });
+        c.eq(
+            || format!("first of ranked {text:?}"),
+            json!(first),
+            &r["first"],
+        );
     }
     for x in g["routes"].as_array().unwrap() {
         let r = x[0].as_str().unwrap();

@@ -8,6 +8,8 @@ pub mod blobs;
 pub mod cache;
 pub mod card;
 pub mod doc_write;
+#[cfg(test)]
+mod doc_write_tests;
 mod folds;
 pub mod fork;
 pub mod history;

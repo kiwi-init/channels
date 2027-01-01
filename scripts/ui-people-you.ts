@@ -24,7 +24,7 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   const people = page.locator(".v2-rail-section", { has: page.getByRole("heading", { name: "People" }) });
   const rows = people.locator(".v2-rail-row");
   await rows.first().waitFor();
@@ -38,7 +38,7 @@ try {
   const profile = page.getByRole("dialog", { name: `Profile of ${names[0]}` });
   await profile.waitFor({ timeout: 3000 }).catch(() => {});
   expect(await profile.isVisible(), "clicking your row opens your own profile");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
   const earlier = people.getByRole("button", { name: /^Earlier/ });
   await earlier.click();
   await people.locator(".v2-rail-row", { hasText: "#launch-plan" }).click();

@@ -58,7 +58,7 @@ try {
   await newChat(ana, "edit-old", data);
   const code = await inviteCode(ana);
   const bo = await open("bo");
-  await bo.goto(`${BASE}?v2=1#${code}`);
+  await bo.goto(`${BASE}#${code}`);
   await bo.getByRole("button", { name: "Ask to join" }).click({ timeout: 20000 });
   await approve(ana, await ownName(bo));
   await chatOpen(bo);

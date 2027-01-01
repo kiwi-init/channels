@@ -120,7 +120,7 @@ async function check(browser: Browser, target: (typeof FEEDS)[number], place: "a
   const fails: string[] = [];
   await pageErrors(page, (e) => fails.push(`the page threw: ${e}`));
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${target.shot}&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${target.shot}`);
     await page.waitForSelector(".v2-main .feed", { timeout: 15_000 });
     const feed = page.locator(target.feed);
     await feed.waitFor({ timeout: 15_000 });

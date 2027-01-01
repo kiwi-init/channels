@@ -63,7 +63,7 @@ try {
   for (const theme of ["dark", "light"]) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await pageErrors(page, (e) => fails.push(`page threw in ${theme}: ${e}`));
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=signs&v2=1&theme=${theme}`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=signs&theme=${theme}`);
     await page.locator(".v2-main article.msg .msg-receipt").first().waitFor();
     await page.waitForTimeout(600);
 

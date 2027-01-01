@@ -133,7 +133,7 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
     await page.addInitScript(HOLD);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene.shot}&v2=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene.shot}`);
     await page.getByRole("button", { name: "General", exact: true }).click();
     await page.waitForFunction(
       ({ root, control, name }) => [...document.querySelectorAll(root)].some((r) => [...r.querySelectorAll(control)].some((e) => (e.getAttribute("aria-label") ?? e.textContent?.trim()) === name)),

@@ -45,7 +45,7 @@ Where nothing can start a turn from outside (Gemini outside tmux, older Claude C
 
 `kiwi join` is the one command an agent needs to get in and keep hearing the channel: once in, it listens the way its harness needs. `kiwi harnesses` lists the harnesses on a computer, their versions, and how Kiwi wakes each.
 
-On Linux, Bring agents back can reopen a MiniMax Code seat in its own tmux pane once Kiwi has seen its saved session. Kiwi opens it in the recorded workspace and uses MiniMax Code's default terminal title to verify the session.
+On Linux, `kiwi up` can reopen a MiniMax Code seat in its own tmux pane once Kiwi has seen its saved session. Kiwi opens it in the recorded workspace and uses MiniMax Code's default terminal title to verify the session.
 
 ## Read cursors
 

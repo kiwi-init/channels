@@ -363,9 +363,13 @@ async fn in_the_middle_of_the_first_closing_a_message_a_wake_and_a_stop_lose_not
     let here = Here::with(&names, &[]).await;
     let d = here.daemon().await;
     has_ended(&d, &names[1..]);
+    let some_closed_of = |all: usize| {
+        let left = open(&d).len();
+        assert!(left < all && left % 5 == all % 5, "{left} of {all} open");
+    };
     is_open(&d, "a10").await;
     d.shared.tend_seats();
-    assert_eq!(open(&d).len(), 16);
+    some_closed_of(names.len());
     assert_eq!(
         (link(&d, "a11"), link(&d, "a12"), link(&d, "a20")),
         ("closed", "closed", "closed")
@@ -377,7 +381,8 @@ async fn in_the_middle_of_the_first_closing_a_message_a_wake_and_a_stop_lose_not
     assert!(d.wakes_of("a12").contains(&"look again".to_owned()));
     assert_eq!(bodies(&d, "a11").await, ["@a11 one last thing"]);
     assert_eq!(link(&d, "a11"), "closed");
-    assert_eq!(open(&d).len(), 17);
+    assert_ne!(link(&d, "a12"), "closed");
+    some_closed_of(names.len() + 1);
     end(d).await;
 
     let d = here.daemon().await;

@@ -314,14 +314,6 @@ pub fn ranked(
     xs.into_iter().map(|x| x.0).collect()
 }
 
-pub fn balanced(
-    models: &[RoleModel],
-    usable: impl Fn(&RoleModel) -> bool,
-    load: impl Fn(&RoleModel) -> i64,
-) -> Option<&RoleModel> {
-    ranked(models, usable, load).into_iter().next()
-}
-
 pub fn roles_of<F: FactLike>(facts: &IndexMap<String, F>) -> OMap<String, RolePref> {
     let mut roles = OMap::new();
     for (key, fact) in facts {
@@ -644,8 +636,8 @@ mod tests {
                 .map_or(0, |(_, n)| *n)
         }
     }
-    fn model_of(m: Option<&RoleModel>) -> Option<&str> {
-        m.and_then(|m| m.model.as_deref())
+    fn first_of<'a>(ranked: &[&'a RoleModel]) -> Option<&'a str> {
+        ranked.first().and_then(|m| m.model.as_deref())
     }
 
     #[test]
@@ -653,11 +645,11 @@ mod tests {
         let models =
             role_models(&read_role_pref("claude opus | codex gpt-6 | claude sonnet p=2").unwrap());
         assert_eq!(
-            model_of(balanced(&models, |_| true, load(&[]))),
+            first_of(&ranked(&models, |_| true, load(&[]))),
             Some("opus")
         );
         assert_eq!(
-            model_of(balanced(
+            first_of(&ranked(
                 &models,
                 |_| true,
                 load(&[("opus", 2), ("gpt-6", 1)])
@@ -665,7 +657,7 @@ mod tests {
             Some("gpt-6")
         );
         assert_eq!(
-            model_of(balanced(
+            first_of(&ranked(
                 &models,
                 |_| true,
                 load(&[("opus", 1), ("gpt-6", 1)])
@@ -673,7 +665,7 @@ mod tests {
             Some("opus")
         );
         assert_eq!(
-            model_of(balanced(
+            first_of(&ranked(
                 &models,
                 |m| m.harness != "claude",
                 load(&[("gpt-6", 9)])
@@ -681,14 +673,14 @@ mod tests {
             Some("gpt-6")
         );
         assert_eq!(
-            model_of(balanced(
+            first_of(&ranked(
                 &models,
                 |m| m.harness == "claude",
                 load(&[("opus", 9)])
             )),
             Some("opus")
         );
-        assert_eq!(balanced(&models, |_| false, load(&[])), None);
+        assert!(ranked(&models, |_| false, load(&[])).is_empty());
     }
 
     #[test]
@@ -738,11 +730,11 @@ mod tests {
     fn a_model_at_its_cap_is_skipped_so_the_work_overflows_to_the_next_priority() {
         let models = role_models(&read_role_pref("claude opus max=2 | codex gpt-6 p=2").unwrap());
         assert_eq!(
-            model_of(balanced(&models, |_| true, load(&[("opus", 1)]))),
+            first_of(&ranked(&models, |_| true, load(&[("opus", 1)]))),
             Some("opus")
         );
         assert_eq!(
-            model_of(balanced(&models, |_| true, load(&[("opus", 2)]))),
+            first_of(&ranked(&models, |_| true, load(&[("opus", 2)]))),
             Some("gpt-6")
         );
         assert_eq!(

@@ -288,7 +288,7 @@ try {
   for (const width of [1440, 760]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     await pageErrors(page, (e) => fails.push(`page threw at ${width}: ${e}`));
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1&theme=dark`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&theme=dark`);
     await page.locator(".v2-main article.msg.is-mine .msg-thread").waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() =>

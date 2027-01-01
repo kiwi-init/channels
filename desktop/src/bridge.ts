@@ -504,7 +504,7 @@ export interface KiwiBridge {
   bringBack(): Promise<UpOutcome[] | null>;
   /** What `kiwi up` would do now, changing nothing: each seat planned, running or skipped, and whether it ran before this boot. */
   upPlan(): Promise<UpOutcome[] | null>;
-  /** The same plan, with whether tmux is installed: what the Bring them back picker offers. */
+  /** The same plan, with whether tmux is installed. */
   upChoices(): Promise<UpChoices | null>;
   /** Runs `kiwi up --only` for the picked seats; at least one, never every seat. */
   bringBackOnly(picks: UpPick[]): Promise<UpOutcome[] | null>;

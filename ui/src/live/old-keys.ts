@@ -5,6 +5,7 @@ const OLD_KEYS = [
   "mc.hidden-places",
   "mc.sidebar-hidden",
   "mc.debug-options",
+  "mc.back-dismissed",
   "mc.panel.width",
   "channels.panel.width",
   "channels.side.width",
@@ -14,6 +15,7 @@ const OLD_KEYS = [
   "ui.prefs.oled",
   "ui.prefs.cinder",
   "ui.prefs.channels-dark",
+  "kiwi:a11y:reduce-transparency",
 ] as const
 
 export function dropOldKeys(): void {
