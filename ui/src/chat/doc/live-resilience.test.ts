@@ -10,9 +10,8 @@ import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { unreply } from "~/chat/doc/blocks"
 import { setDocFeed } from "~/chat/doc/feed-of"
 import { docFeeds, EMPTY_FEED, forgetChannelFeeds } from "~/chat/doc/finished"
-import { giveBackBlock, notifyForgetChannelDocs, onGiveBack, onTakeOut, takeOutBlock } from "~/chat/doc/give-back"
+import { notifyForgetChannelDocs, onTakeOut, takeOutBlock } from "~/chat/doc/give-back"
 import { forgetChannelDocs, holdDoc, LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
-import { forgetChannelMade, madeFor } from "~/chat/doc/made"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
 import { FRAGMENT, schema } from "~/chat/doc/schema"
 
@@ -27,7 +26,7 @@ afterEach(() => {
 })
 
 describe("holdDoc reuse rebinds poster callbacks", () => {
-  test("a reused LiveDoc calls the newly mounted holder's post and posted callbacks instead of stale closures", async () => {
+  test("a reused LiveDoc calls the newly mounted holder's post instead of a stale closure", async () => {
     let on: ((e: DocEvent) => void) | null = null
     const open: OpenDoc = (_th, take) => {
       on = take
@@ -35,15 +34,12 @@ describe("holdDoc reuse rebinds poster callbacks", () => {
     }
     const callsA: string[] = []
     const callsB: string[] = []
-    const knownA = new Set<string>()
-    const knownB = new Set<string>()
     const posterA: Poster = {
       me: "jow",
       post: (text) => {
         callsA.push(text)
         return Promise.resolve(true)
       },
-      posted: (block) => knownA.has(block),
     }
     const posterB: Poster = {
       me: "jow",
@@ -51,7 +47,6 @@ describe("holdDoc reuse rebinds poster callbacks", () => {
         callsB.push(text)
         return Promise.resolve(true)
       },
-      posted: (block) => knownB.has(block),
     }
 
     const key = "reuse-ch\nmain"
@@ -72,13 +67,6 @@ describe("holdDoc reuse rebinds poster callbacks", () => {
     expect(second.live).toBe(first.live)
 
     second.live.say("from second mount", null, () => {})
-    await flush()
-    expect(callsA).toEqual(["from first mount"])
-    expect(callsB).toEqual(["from second mount"])
-
-    const blockId = newBlock(second.live.doc, "text", "jow", "already known to mount B").id
-    knownB.add(blockId)
-    newBlock(second.live.doc, "text", "jow", "")
     await flush()
     expect(callsA).toEqual(["from first mount"])
     expect(callsB).toEqual(["from second mount"])
@@ -149,34 +137,6 @@ describe("LiveDoc.post rejection rollback and LiveDoc.say post-destroy guard", (
     await flush()
     expect(blocksOf(live.doc)).toEqual([])
     expect(back).toEqual(["must not vanish"])
-    live.destroy()
-  })
-
-  test("a rejected poster.post from postFinished gives the block back instead of leaving it stuck posted", async () => {
-    let on: ((e: DocEvent) => void) | null = null
-    const givenBack: string[] = []
-    const off = onGiveBack((id) => givenBack.push(id), "reject-ch")
-    const live = new LiveDoc(
-      (_th, take) => {
-        on = take
-        return heldPipe().pipe
-      },
-      undefined,
-      () => {},
-      {
-        me: "jow",
-        post: () => Promise.reject(new Error("send rejected")),
-      },
-      undefined,
-      "reject-ch"
-    )
-    const id = newBlock(live.doc, "text", "jow", "hello").id
-    newBlock(live.doc, "text", "jow", "")
-    ;(on as ((e: DocEvent) => void) | null)?.({ _tag: "Open", th: "th1" })
-    await flush()
-    expect(givenBack).toEqual([id])
-    expect(blocksOf(live.doc).find((b) => b.id === id)?.sent ?? false).toBe(false)
-    off()
     live.destroy()
   })
 
@@ -300,29 +260,17 @@ describe("LiveDoc reconnect backoff on Down", () => {
 })
 
 describe("channel doc cache eviction and scoped buses", () => {
-  test("forgetting a channel evicts its feeds, made blocks, held docs, and scoped give-back buses without touching sibling channels", () => {
+  test("forgetting a channel evicts its feeds, held docs and the listeners for lines taken out, without touching sibling channels", () => {
     setDocFeed("ab12\nmain", { ...EMPTY_FEED, hidden: new Set(["b1"]) })
     setDocFeed("ab12\nT7", { ...EMPTY_FEED, hidden: new Set(["b2"]) })
     setDocFeed("ab123\nmain", { ...EMPTY_FEED, hidden: new Set(["b3"]) })
 
-    const madeA = madeFor("ab12")
-    const madeB = madeFor("ab123")
-    madeA.add("block-a")
-    madeB.add("block-b")
-
-    const heardA: string[] = []
-    const heardB: string[] = []
     const removedA: string[] = []
     const removedB: string[] = []
-    const offA = onGiveBack((id) => heardA.push(id), "ab12")
-    const offB = onGiveBack((id) => heardB.push(id), "ab123")
     const offRemA = onTakeOut((id) => removedA.push(id), "ab12")
     const offRemB = onTakeOut((id) => removedB.push(id), "ab123")
 
-    giveBackBlock("only-a", "ab12")
     takeOutBlock("out-a", "ab12")
-    expect(heardA).toEqual(["only-a"])
-    expect(heardB).toEqual([])
     expect(removedA).toEqual(["out-a"])
     expect(removedB).toEqual([])
 
@@ -363,28 +311,20 @@ describe("channel doc cache eviction and scoped buses", () => {
     expect(docFeeds.get().has("ab12\nT7")).toBe(false)
     expect(docFeeds.get().has("ab123\nmain")).toBe(true)
 
-    expect(madeFor("ab12").has("block-a")).toBe(false)
-    expect(madeFor("ab123").has("block-b")).toBe(true)
-
     expect(destroyedA).toBe(true)
     expect(destroyedB).toBe(false)
 
-    giveBackBlock("after-forget", "ab12")
     takeOutBlock("after-forget", "ab12")
-    expect(heardA).toEqual(["only-a"])
     expect(removedA).toEqual(["out-a"])
 
-    giveBackBlock("still-b", "ab123")
-    expect(heardB).toEqual(["still-b"])
+    takeOutBlock("still-b", "ab123")
+    expect(removedB).toEqual(["still-b"])
 
-    offA()
-    offB()
     offRemA()
     offRemB()
     heldA.release()
     heldB.release()
     forgetChannelDocs("ab123")
-    forgetChannelMade("ab12")
   })
 })
 

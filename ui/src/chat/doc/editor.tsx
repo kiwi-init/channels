@@ -1,14 +1,14 @@
 import "~/i18n/en/chat-later"
 import "~/styles/thread-doc.css"
 
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react"
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import type { Node } from "prosemirror-model"
 import { EditorState, Plugin, type Transaction } from "prosemirror-state"
 import { Decoration, DecorationSet, EditorView, type DecorationSource, type NodeView } from "prosemirror-view"
 import { yCursorPlugin, ySyncPlugin, ySyncPluginKey } from "y-prosemirror"
 
-import { blockAt, continues, emptyHidden, isEmpty, unreply, type Made } from "~/chat/doc/blocks"
+import { blockAt, continues, isEmpty, unreply } from "~/chat/doc/blocks"
 import { filesOf } from "~/chat/doc/files-of"
 import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
@@ -35,7 +35,6 @@ import type { Channel, Message, QuestionAsk, Where } from "~/model"
 import { nickname } from "~/names"
 import { wordsRaw } from "~/words"
 import { useAct, useGo, useActions, useAppAccount } from "~/nav"
-import { keysHint } from "~/kit/keys"
 import { personGo } from "~/person-go"
 import { viewImage } from "~/chat/image-view"
 import { Wait } from "~/kit/wait"
@@ -201,11 +200,10 @@ class BlockView implements NodeView, Painted {
 interface Drafts {
   posted: (block: string) => boolean
   inFeed: (block: string) => boolean
-  made: Made
   version: number
 }
 
-function paintRuns(root: HTMLElement, shown: Map<HTMLElement, Painted>, me: string, here: string | null, drafts: Drafts): void {
+function paintRuns(root: HTMLElement, shown: Map<HTMLElement, Painted>, me: string, drafts: Drafts): void {
   let prev: Node | undefined
   const last = new Map<string, HTMLElement>()
   for (const el of root.children) {
@@ -214,27 +212,20 @@ function paintRuns(root: HTMLElement, shown: Map<HTMLElement, Painted>, me: stri
     const node = view?.node
     if (!view || !node) continue
     const a = attrsOf(node)
-    const empty = isEmpty(node)
     const mine = a.author === me
-    const hidden = emptyHidden(node, me, here, drafts.made) || drafts.posted(a.id) || drafts.inFeed(a.id)
+    const hidden = isEmpty(node) || drafts.posted(a.id) || drafts.inFeed(a.id)
     view.hide(hidden)
     el.classList.toggle("is-cont", !hidden && continues(prev, node))
-    el.classList.toggle("is-empty", empty)
     el.classList.toggle("is-mine", mine)
     el.classList.toggle("is-hidden", hidden)
     el.classList.toggle("is-draft", !hidden && isBack(node))
-    if (a.kind === "text" && !empty) last.set(a.author, el)
+    if (a.kind === "text" && !isEmpty(node)) last.set(a.author, el)
     if (!hidden) prev = node
   }
   for (const el of last.values()) {
     const node = shown.get(el)?.node
     if (node && !isSent(node) && !drafts.posted(attrsOf(node).id)) el.classList.add("is-draft")
   }
-}
-
-function hereOf(state: EditorState): string | null {
-  const at = blockAt(state)
-  return at ? attrsOf(at.node).id : null
 }
 
 function barePlugin(drafts: RefObject<Drafts>): Plugin {
@@ -259,16 +250,13 @@ function barePlugin(drafts: RefObject<Drafts>): Plugin {
 function runsPlugin(shown: Map<HTMLElement, Painted>, me: string, drafts: RefObject<Drafts>): Plugin {
   return new Plugin({
     view: (view) => {
-      let here = hereOf(view.state)
-      paintRuns(view.dom, shown, me, here, drafts.current)
+      paintRuns(view.dom, shown, me, drafts.current)
       let painted = drafts.current.version
       return {
         update: (v, prev) => {
-          const now = hereOf(v.state)
-          if (v.state.doc === prev.doc && painted === drafts.current.version && now === here) return
+          if (v.state.doc === prev.doc && painted === drafts.current.version) return
           painted = drafts.current.version
-          here = now
-          paintRuns(v.dom, shown, me, here, drafts.current)
+          paintRuns(v.dom, shown, me, drafts.current)
         },
       }
     },
@@ -308,7 +296,7 @@ function caretBuilder(seen: Map<number, { key: string; at: number }>) {
 function shareSelection(view: EditorView, shared: Shared, me: string): void {
   const { from, to } = view.state.selection
   const here = blockAt(view.state)
-  const block = here ? attrsOf(here.node).id : null
+  const block = here ? attrsOf(here).id : null
   const text = from === to ? "" : view.state.doc.textBetween(from, to, "\n", "￼").slice(0, 2000)
   const was: unknown = shared.awareness.getLocalState()?.kiwi
   const next = { author: me, selection: block ? { block, text } : null }
@@ -413,7 +401,7 @@ function Head({ channel, attrs, replyTo, onUnreply }: { channel: Channel; attrs:
 
 const KINDS: Record<"tool" | "comment", Key> = { tool: "chat.doc.editor.kind.tool", comment: "chat.doc.editor.kind.comment" }
 
-function ThreadDoc({ channel, where, thread, shared, arrival, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; arrival: Arrived; media?: DocMedia | null }) {
+function ThreadDoc({ channel, thread, shared, arrival, media = null }: { channel: Channel; thread: string; shared: Shared; arrival: Arrived; media?: DocMedia | null }) {
   const mount = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const [heads] = useState(() => new Heads())
@@ -439,7 +427,7 @@ function ThreadDoc({ channel, where, thread, shared, arrival, media = null }: { 
     () => writerFloor(shared.doc) > DOC_LEVEL
   )
   const latest = useRef(channel)
-  const drafts = useRef<Drafts>({ posted: () => false, inFeed: () => false, made: (block) => shared.made.has(block), version: 0 })
+  const drafts = useRef<Drafts>({ posted: () => false, inFeed: () => false, version: 0 })
   const sent = useMemo(() => postedBlocks(channel.messages), [channel.messages])
   const feedKey = `${channel.code}\n${thread}`
   const [open, setOpen] = useState(false)
@@ -466,7 +454,6 @@ function ThreadDoc({ channel, where, thread, shared, arrival, media = null }: { 
       drafts.current = {
         posted: (block) => sent.has(block),
         inFeed: (block) => feed.hidden.has(block),
-        made: (block) => shared.made.has(block),
         version: drafts.current.version + 1,
       }
       if (redraw && view.current && !view.current.isDestroyed) view.current.setProps({})
@@ -533,18 +520,8 @@ function ThreadDoc({ channel, where, thread, shared, arrival, media = null }: { 
     shared.awareness.setLocalStateField("user", { name: nickname(channel, me), color: you?.color ?? "blue" })
   }, [shared, channel, me, you?.color])
 
-  const place =
-    where.kind === "room"
-      ? `#${channel.rooms.find((r) => r.id === where.room)?.name ?? where.room}`
-      : where.kind === "task"
-        ? `T${where.task}`
-        : where.kind === "dm"
-          ? nickname(channel, where.with)
-          : ""
-  const prompt = where.kind === "dm" ? t("chat.doc.editor.write.to", { place }) : t("chat.doc.editor.write.in", { place })
-
   return (
-    <div className="thread-doc is-read-only" style={{ "--place": JSON.stringify(t("chat.doc.editor.placeholder", { prompt, keys: keysHint("↩") })) } as CSSProperties}>
+    <div className="thread-doc is-read-only">
       {tooOld && (
         <p className="doc-old">
           {t("chat.doc.editor.too.old")}
@@ -593,12 +570,9 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
   )
   const me = channel.you
   const here = useRef(where)
-  const sent = useMemo(() => postedBlocks(channel.messages), [channel.messages])
-  const known = useRef(sent)
 
   useLayoutEffect(() => {
     here.current = where
-    known.current = sent
   })
 
   useEffect(() => {
@@ -606,7 +580,6 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
       me,
       post: (text, block, reply, media, more) =>
         actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}), ...more }),
-      posted: (block) => known.current.has(block),
       waits: (text, block, reply, media, more) =>
         actions.holdLine?.(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, {
           block: { th: "", id: block },
@@ -678,5 +651,5 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
     [live, live?.isReady, code, thread, media, actions, landsAt]
   )
 
-  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} arrival={live.arrival} media={media} /> : null
+  return live?.isReady ? <ThreadDoc channel={channel} thread={thread} shared={live} arrival={live.arrival} media={media} /> : null
 }

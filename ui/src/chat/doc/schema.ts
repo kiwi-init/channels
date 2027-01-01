@@ -1,4 +1,5 @@
 import { GIVEN_BACK } from "@kiwi/core/doc/blocks.ts"
+import { pictureSizeOf } from "@kiwi/core/picture-size.ts"
 import { Schema, type Node } from "prosemirror-model"
 
 import type { DocFile, DocImage } from "~/model"
@@ -60,7 +61,7 @@ export const schema = new Schema({
       atom: true,
       selectable: true,
       draggable: false,
-      attrs: { name: { default: "" }, mime: { default: "" }, size: { default: 0 }, id: { default: "" }, key: { default: "" } },
+      attrs: { name: { default: "" }, mime: { default: "" }, size: { default: 0 }, id: { default: "" }, key: { default: "" }, width: { default: null }, height: { default: null } },
       toDOM: (node) => ["figure", { class: "doc-image", "data-image": String(node.attrs.name) }],
       leafText: (node) => `[image: ${String(node.attrs.name)}]`,
     },
@@ -129,7 +130,7 @@ export function newBlockId(): string {
 }
 
 export function imageNode(img: DocImage): Node {
-  return schema.nodes.image.create({ name: img.name, mime: img.mime, size: img.ref.size, id: img.ref.id, key: img.ref.key })
+  return schema.nodes.image.create({ name: img.name, mime: img.mime, size: img.ref.size, id: img.ref.id, key: img.ref.key, width: img.width ?? null, height: img.height ?? null })
 }
 
 export function fileNode(f: DocFile): Node {
@@ -138,7 +139,12 @@ export function fileNode(f: DocFile): Node {
 
 export function imageOf(node: Node): DocImage {
   const a = node.attrs
-  return { name: String(a.name ?? ""), mime: String(a.mime ?? ""), ref: { id: String(a.id ?? ""), key: String(a.key ?? ""), size: Number(a.size) || 0 } }
+  return {
+    name: String(a.name ?? ""),
+    mime: String(a.mime ?? ""),
+    ref: { id: String(a.id ?? ""), key: String(a.key ?? ""), size: Number(a.size) || 0 },
+    ...pictureSizeOf({ width: Number(a.width), height: Number(a.height) }),
+  }
 }
 
 export function fileOf(node: Node): DocFile | null {

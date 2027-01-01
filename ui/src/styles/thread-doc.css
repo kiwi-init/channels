@@ -59,8 +59,7 @@
   color: var(--ink-3);
 }
 
-.thread-doc .blk.is-cont .blk-line,
-.thread-doc .blk.is-empty .blk-line {
+.thread-doc .blk.is-cont .blk-line {
   display: none;
 }
 
@@ -101,13 +100,6 @@
   padding-left: 10px;
   border-left: 2px solid var(--line-3);
   color: var(--ink-2);
-}
-
-.thread-doc .blk.is-mine.is-empty .blk-body p:first-child::before {
-  content: var(--place);
-  position: absolute;
-  color: var(--ink-3);
-  pointer-events: none;
 }
 
 .thread-doc.is-read-only .doc {

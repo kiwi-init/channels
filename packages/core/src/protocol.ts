@@ -584,6 +584,8 @@ export interface ImageAttachment {
   /** Raw bytes, base64. */
   data?: string;
   ref?: ImageRef;
+  width?: number;
+  height?: number;
 }
 
 export interface ImageRef {

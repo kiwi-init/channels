@@ -79,7 +79,6 @@
       "entry": [
         "src/chat/react-native.ts",
         "src/chat/no-elk.ts",
-        "src/chat/doc/screen-selection.page.ts",
         "src/meadow/meadow.page.ts",
         "src/meadow/scene.page.ts",
         "src/demo/room-members-page.tsx",

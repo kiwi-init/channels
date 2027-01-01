@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -168,6 +168,59 @@ test.if(unix)(
       expect(gone.said).toContain(`build-tmux: could not download http://127.0.0.1:${server.port}/gone.tar.gz`);
     } finally {
       server.stop(true);
+    }
+  },
+  20_000,
+);
+
+test.if(unix)(
+  "build-tmux.sh takes a source from its second address when the first is dead or never answers, and refuses a file with another checksum from either",
+  async () => {
+    const [src, work] = [folder(), folder()];
+    mkdirSync(join(src, "pkg-1"));
+    writeFileSync(join(src, "pkg-1", "README"), "kept");
+    const tarball = join(folder(), "pkg-1.tar.gz");
+    expect(spawnOwnedSync(["tar", "-czf", tarball, "-C", src, "pkg-1"]).exitCode).toBe(0);
+    const bytes = readFileSync(tarball);
+    const sha = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    const mirror = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(new URL(req.url).pathname.startsWith("/good/") ? bytes : "something else") });
+    const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const closed = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const dead = `http://127.0.0.1:${closed.port}/pkg-1.tar.gz`;
+    closed.stop(true);
+    const mute = `https://127.0.0.1:${silent.port}/pkg-1.tar.gz`;
+    const good = `http://127.0.0.1:${mirror.port}/good/pkg-1.tar.gz`;
+    const other = `http://127.0.0.1:${mirror.port}/other/pkg-1.tar.gz`;
+    const script = readFileSync(join(import.meta.dir, "..", "scripts", "build-tmux.sh"), "utf8");
+    const fetchFn = /^fetch\(\) \{\n[\s\S]*?\n\}$/m
+      .exec(script)![0]
+      .replace(/--retry \d+/, "--retry 0")
+      .replace(/--connect-timeout \d+/, "--connect-timeout 1");
+    const run = async (first: string, second: string) => {
+      rmSync(join(work, "pkg-1"), { recursive: true, force: true });
+      const child = spawnOwned(["bash", "-c", `set -euo pipefail\nwork=${work}\n${fetchFn}\nfetch "$1" "$2" "$3"`, "fetch", first, sha, second], { stdout: "pipe", stderr: "pipe" });
+      const code = await child.exited;
+      return { code, said: await new Response(child.stderr).text(), unpacked: existsSync(join(work, "pkg-1", "README")) };
+    };
+    try {
+      for (const first of [dead, mute]) {
+        const went = await run(first, good);
+        expect([went.code, went.unpacked]).toEqual([0, true]);
+        expect(went.said).toContain(`build-tmux: could not download ${first}`);
+      }
+      for (const [first, second] of [
+        [other, good],
+        [dead, other],
+      ] as const) {
+        const refused = await run(first, second);
+        expect([refused.code, refused.unpacked]).toEqual([1, false]);
+        expect(refused.said).toContain(`build-tmux: ${other} has sha256`);
+      }
+      const neither = await run(dead, dead);
+      expect([neither.code, neither.unpacked]).toEqual([1, false]);
+    } finally {
+      silent.stop(true);
+      await mirror.stop(true);
     }
   },
   20_000,

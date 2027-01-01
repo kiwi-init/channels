@@ -16,7 +16,7 @@ const PLACES = "mc.places"
 const KEEP = 200
 const WRITE_MS = 500
 
-export const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
+const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
 
 export const isSpecRoom = (id: string): boolean => /^spec:\d+$/.test(id)
 

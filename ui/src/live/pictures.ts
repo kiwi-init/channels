@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { isRasterMime, type ImageAttachment, type Message as Wire } from "@kiwi/core/protocol.ts"
+import type { PictureSize } from "@kiwi/core/picture-size.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { Pictures } from "~/live/map"
 import { keepPictureSize, pictureSize } from "~/live/picture-sizes"
-import type { Image as Picture, ImageSpot, PictureSize } from "~/model"
+import type { Image as Picture, ImageSpot } from "~/model"
 
 const RETRIES = 3
 const RETRY_MS = 5_000
@@ -24,13 +25,24 @@ async function picture(ch: ChannelLink, img: ImageAttachment, id: string): Promi
   const url = `data:${img.mime};base64,${data}`
   const { width, height } = await import("~/chat/image-button").then((m) => m.warmFeed(id, url))
   keepPictureSize(id, { width, height })
-  return { url, width, height, alt: img.name, id }
+  return { url, width, height, alt: img.name, id, ...bytesIn(img) }
 }
 
-export function spotOf(entry: Entry | undefined, spot: string, alt: string, size?: PictureSize): Picture | ImageSpot {
+let held: typeof import("@kiwi/channel/image-bytes.ts") | null = null
+void import("@kiwi/channel/image-bytes.ts").then(
+  (m) => (held = m),
+  () => {}
+)
+
+const bytesIn = (img: ImageAttachment | undefined): { bytes?: number } => {
+  const bytes = img && !img.ref ? held?.imageBytes(img) : undefined
+  return bytes === undefined ? {} : { bytes }
+}
+
+export function spotOf(entry: Entry | undefined, spot: string, alt: string, size?: PictureSize, img?: ImageAttachment): Picture | ImageSpot {
   if (entry?.state === "ready") return entry.picture
   if (entry?.state === "failed" || entry?.state === "gone") return { spot, alt, state: entry.state }
-  return { spot, alt, state: "waiting", ...(size ? { size } : {}) }
+  return { spot, alt, state: "waiting", ...(size ? { size } : {}), ...(img?.ref ? { id: img.ref.id } : {}), ...bytesIn(img) }
 }
 
 const shown = (entry: Entry | undefined): string => (entry?.state === "ready" ? "ready" : entry?.state === "failed" ? "failed" : entry?.state === "gone" ? "gone" : "waiting")
@@ -87,7 +99,10 @@ export function usePictures(code: string, ch: ChannelLink, messages: readonly Wi
   }, [code, load])
 
   return useMemo(
-    () => ({ version, get: (seq: number, i: number, alt: string, id?: string) => spotOf(cache.current.get(`${seq}:${i}`), `${seq}:${i}`, alt, pictureSize(id ?? `${code}:${seq}:${i}`)) }),
+    () => ({
+      version,
+      get: (seq: number, i: number, alt: string, img?: ImageAttachment) => spotOf(cache.current.get(`${seq}:${i}`), `${seq}:${i}`, alt, pictureSize(img?.ref?.id ?? `${code}:${seq}:${i}`, img), img),
+    }),
     [code, version]
   )
 }

@@ -25,6 +25,10 @@ export function holdImages(m: Message): Message {
 
 export const holdAll = (messages: readonly Message[]): Message[] => messages.map(holdImages);
 
+const lengthOf = (data: string): number => (data.length / 4) * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+
+export const imageBytes = (img: ImageAttachment): number | undefined => held.get(img)?.size ?? (img.data === undefined ? undefined : lengthOf(img.data));
+
 export function heldImage(img: ImageAttachment): Promise<string> | null {
   const blob = held.get(img);
   return blob ? blob.arrayBuffer().then((b) => toBase64(new Uint8Array(b))) : null;

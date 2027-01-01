@@ -33,16 +33,17 @@ case "$os" in
 esac
 
 fetch() {
-  local url=$1 sha=$2 file
-  file="$work/$(basename "$url")"
-  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$file" "$url" || {
+  local url from="" sha=$2 file
+  file="$work/$(basename "$1")"
+  for url in "$1" "${@:3}"; do
+    curl -fsSL --connect-timeout 15 --retry 5 --retry-delay 2 --retry-all-errors -o "$file" "$url" && from=$url && break
     echo "build-tmux: could not download $url (curl exit $?)" >&2
-    exit 1
-  }
+  done
+  [ -n "$from" ] || exit 1
   local got
   got=$( (command -v sha256sum > /dev/null && sha256sum "$file") || shasum -a 256 "$file")
   [ "${got%% *}" = "$sha" ] || {
-    echo "build-tmux: $url has sha256 ${got%% *}, not the pinned $sha" >&2
+    echo "build-tmux: $from has sha256 ${got%% *}, not the pinned $sha" >&2
     exit 1
   }
   tar -xf "$file" -C "$work"
@@ -57,7 +58,7 @@ fetch "https://github.com/libevent/libevent/releases/download/release-$LIBEVENT_
 )
 
 if [ "$os" = Linux ]; then
-  fetch "https://ftp.gnu.org/gnu/ncurses/ncurses-$NCURSES_VERSION.tar.gz" "$NCURSES_SHA"
+  fetch "https://ftp.gnu.org/gnu/ncurses/ncurses-$NCURSES_VERSION.tar.gz" "$NCURSES_SHA" "https://mirrors.kernel.org/gnu/ncurses/ncurses-$NCURSES_VERSION.tar.gz"
   (
     cd "$work/ncurses-$NCURSES_VERSION"
     ./configure --prefix="$prefix" --without-shared --with-termlib --disable-widec --without-cxx --without-cxx-binding --without-ada --without-progs --without-tests --without-manpages --without-gpm --disable-db-install --disable-pc-files \

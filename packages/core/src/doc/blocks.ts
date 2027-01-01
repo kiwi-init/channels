@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { b64url } from "../bytes.ts";
 import type { FileAttachment, ImageAttachment } from "../protocol.ts";
+import { pictureSizeOf } from "../picture-size.ts";
 import { fileAttachment, rasterAttachment } from "../protocol-checks.ts";
 
 const THREAD_FRAGMENT = "thread";
@@ -230,6 +231,11 @@ function mediaElement(m: BlockMedia): Y.XmlElement {
     el.setAttribute("size", String(m.image.ref.size));
     el.setAttribute("id", m.image.ref.id);
     el.setAttribute("key", m.image.ref.key);
+    const shown = pictureSizeOf(m.image);
+    if (shown) {
+      el.setAttribute("width", String(shown.width));
+      el.setAttribute("height", String(shown.height));
+    }
     return el;
   }
   const el = new Y.XmlElement("file");
@@ -245,7 +251,12 @@ function mediaOf(el: Y.XmlElement): ImageAttachment | FileAttachment | null {
   const mime = el.getAttribute("mime");
   const size = Number(el.getAttribute("size"));
   if (el.nodeName === "image") {
-    const img = { name, mime, ref: { id: el.getAttribute("id"), key: el.getAttribute("key"), size } };
+    const img = {
+      name,
+      mime,
+      ref: { id: el.getAttribute("id"), key: el.getAttribute("key"), size },
+      ...pictureSizeOf({ width: Number(el.getAttribute("width")), height: Number(el.getAttribute("height")) }),
+    };
     return rasterAttachment(img) ? img : null;
   }
   let pieces: unknown;
