@@ -62,6 +62,8 @@ pub trait Harness: Send {
     fn say(&mut self, said: &Said, out: &mut Out) {
         self.send(&said.text, out);
     }
+    /// The daemon has looked whether a refused prompt was kept: what waited for that can go.
+    fn go_on(&mut self, _out: &mut Out) {}
     /// Asks the running turn to stop. Returns false if this harness can't.
     fn interrupt(&mut self, out: &mut Out) -> bool;
     /// One line the harness wrote to stdout.
@@ -109,7 +111,7 @@ impl Turns {
     }
     /// The next prompt to run, if the harness can take one now.
     pub fn take(&mut self, out: &mut Out) -> Option<Said> {
-        if !self.ready || self.busy {
+        if !self.ready || self.busy || out.telling.waits() {
             return None;
         }
         let mut said = self.queue.pop_front()?;

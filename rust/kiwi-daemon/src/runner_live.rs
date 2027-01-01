@@ -581,6 +581,12 @@ impl Runners {
         all.entry(id.to_string()).or_default().handed = now;
     }
 
+    /// Whether its program was handed any instructions since it was added.
+    pub(crate) fn was_handed(&self, id: &str) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| l.handed != Handed::None)
+    }
+
     pub fn has_its_first(&self, id: &str) -> bool {
         let all = self.live.lock().unwrap();
         all.get(id).is_some_and(|l| l.handed == Handed::First)
@@ -1449,6 +1455,9 @@ mod tests {
                 let e = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv());
                 match e.await.expect("an event").expect("the supervisor") {
                     SupEvent::Spawned { .. } => starts += 1,
+                    SupEvent::Refused { agent, refused } => {
+                        sup.looked(agent, "s-1", refused.at, false);
+                    }
                     SupEvent::Reviving { run, .. } => {
                         let given = Given::default();
                         let brief = kiwi_core::brief::hosted_briefing(&is, "boss", "lab", 3, given);

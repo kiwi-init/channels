@@ -959,10 +959,15 @@ fn message_ids<'a>(rows: &[Row], marks: &'a [Mark]) -> Vec<Option<&'a str>> {
     ids
 }
 
+/// Whether `prompt` is `said` (trimmed), or ends with it as a part of its own. Spaces that `said`
+/// began with are still there, behind the empty line that parts them.
 fn told(prompt: &str, said: &str) -> bool {
     let words = prompt.replace("[image]", "");
-    let words = words.trim();
-    words == said || (!said.is_empty() && words.ends_with(&format!("\n\n{said}")))
+    let Some(before) = words.trim().strip_suffix(said) else {
+        return false;
+    };
+    let gap = &before[before.trim_end().len()..];
+    before.is_empty() || (!said.is_empty() && gap.contains("\n\n"))
 }
 
 pub fn was_told(home: &Path, env: &Env, seat: &Seat, said: &str, since: i64) -> bool {

@@ -2282,12 +2282,17 @@ impl Scene {
     async fn in_steps(first_ms: u64) -> Scene {
         let mut s = unbriefed(first_ms).await;
         s.runs("opencode", STEPS);
+        s.is_saved();
+        s
+    }
+
+    fn is_saved(&self) {
         let row = json!({
-            "channel": "ch", "agent": "wren", "dir": s.work.path(), "harness": "opencode", "at": 1
+            "channel": "ch", "agent": "wren", "dir": self.work.path(),
+            "harness": self.ask.harness, "at": 1
         });
         let row = serde_json::from_value(row).unwrap();
-        s.daemon.shared.store.put_agent(&row).unwrap();
-        s
+        self.daemon.shared.store.put_agent(&row).unwrap();
     }
 
     fn was_told_in(&mut self, session: &str) {
@@ -2463,6 +2468,108 @@ async fn an_agent_that_is_stopped_while_it_waits_for_its_instructions_is_told_no
     s.until_answered(1).await;
     s.knew_its_instructions_from_the_first_answer_on();
     assert!(!s.answered()[0].contains("as they were saved"));
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_agent_started_again_gets_nothing_that_waited_for_the_one_before() {
+    let mut s = Scene::in_steps(1_500).await;
+    s.read_all().await;
+    s.line(Line::Cut);
+    s.wake_for("stand up").await;
+    for _ in 0..200 {
+        if s.agent_log().contains("waits for its instructions") {
+            break;
+        }
+        pause(25).await;
+    }
+    s.sup.park("ch", "wren");
+    for _ in 0..200 {
+        if !s.sup.is_live("ch", "wren") {
+            break;
+        }
+        pause(5).await;
+    }
+    assert!(!s.sup.is_live("ch", "wren"));
+    s.wake_for("sit down").await;
+    s.line(Line::Open);
+    s.mark("free");
+    s.until_answered(1).await;
+    pause(3_000).await;
+    let asked = s.asks().into_iter();
+    let prompts: Vec<String> = asked.filter(|a| a.contains("session/prompt")).collect();
+    assert_eq!(prompts.len(), 1, "{prompts:#?}");
+    assert!(prompts[0].contains("sit down"), "{prompts:#?}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_message_waits_no_longer_for_its_instructions_than_it_says() {
+    let mut s = Scene::in_steps(4_000).await;
+    s.read_all().await;
+    s.line(Line::Cut);
+    s.mark("free");
+    s.wake_for("stand up").await;
+    for _ in 0..600 {
+        if s.agent_log().contains("8 s at most") {
+            break;
+        }
+        pause(10).await;
+    }
+    let since = Instant::now();
+    s.until_asked(1).await;
+    let waited = since.elapsed();
+    assert!(s.agent_log().contains("8 s at most"), "{}", s.agent_log());
+    assert!(s.answered().len() <= 1 && s.asks()[0].contains("as they were saved"));
+    assert!(waited > Duration::from_secs(4), "{waited:?}");
+    assert!(waited < Duration::from_secs(9), "{waited:?}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_session_opened_in_place_of_a_told_one_gets_the_saved_instructions() {
+    let mut s = Scene::in_steps(60_000).await;
+    s.read_all().await;
+    s.was_told_in("a-1");
+    s.line(Line::Cut);
+    s.mark("free");
+    s.wake_for("stand up").await;
+    s.until_answered(1).await;
+    let first = &s.answered()[0];
+    assert!(first.contains("a-2") && first.contains("as they were saved"));
+    s.stop();
+}
+
+const WORKS: &str = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}'
+done
+"#;
+
+#[tokio::test]
+async fn instructions_count_as_told_as_soon_as_the_agent_works_even_if_kiwi_dies_then() {
+    let mut s = unbriefed(60_000).await;
+    s.read_all().await;
+    s.runs("claude", WORKS);
+    s.is_saved();
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    assert!(s.last_told().contains(TOLD));
+    let store = s.daemon.shared.store.clone();
+    let told = || store.told("ch", "wren").unwrap().unwrap_or_default();
+    for _ in 0..200 {
+        if told() == "s-1" {
+            break;
+        }
+        pause(25).await;
+    }
+    assert!(s.runners.busy("ch/wren"));
+    s.kiwi_restarts(60_000);
+    s.wake_for("sit down").await;
+    s.until_asked(2).await;
+    assert!(!s.last_told().contains(TOLD), "{}", s.last_told());
     s.stop();
 }
 

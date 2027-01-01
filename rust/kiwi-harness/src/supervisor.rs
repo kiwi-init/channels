@@ -23,7 +23,7 @@ use crate::telling::{Instructions, Refused, Telling};
 use crate::{HarnessKind, adapter, argv};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
@@ -219,6 +219,7 @@ enum Cmd {
     Say(AgentId, Said, String),
     Instructions(AgentId, Instructions),
     Told(AgentId, String),
+    Looked(AgentId, String, SystemTime, bool),
     Remind(AgentId, Run, Reminder),
     Interrupt(AgentId),
     Park(AgentId),
@@ -278,6 +279,19 @@ impl Supervisor {
     /// `session` has its instructions.
     pub fn told(&self, agent: impl Into<AgentId>, session: impl Into<String>) {
         let _ = self.tx.send(Cmd::Told(agent.into(), session.into()));
+    }
+
+    /// Whether `session` kept the prompt that was refused at `at`. Claude Code and Codex are
+    /// written nothing between [`SupEvent::Refused`] and this.
+    pub fn looked(
+        &self,
+        agent: impl Into<AgentId>,
+        session: impl Into<String>,
+        at: SystemTime,
+        kept: bool,
+    ) {
+        let cmd = Cmd::Looked(agent.into(), session.into(), at, kept);
+        let _ = self.tx.send(cmd);
     }
 
     pub fn remind(&self, agent: impl Into<AgentId>, run: Run, reminder: Reminder) {
@@ -539,9 +553,11 @@ impl Actor {
                     return;
                 }
                 let now = Instant::now();
+                let looks_back = matches!(&*launch, Launch::Headless(spec)
+                    if matches!(spec.kind, HarnessKind::Claude | HarnessKind::Codex));
                 let slot = Slot {
                     launch: *launch,
-                    telling: Telling::of(session.clone()),
+                    telling: Telling::of(session.clone(), looks_back),
                     said_session: (session.clone(), false),
                     session,
                     state: State::Parked,
@@ -585,6 +601,20 @@ impl Actor {
                     slot.telling.told(&session);
                 }
                 self.say_session(&agent);
+            }
+            Cmd::Looked(agent, session, at, kept) => {
+                let Some(slot) = self.slots.get_mut(&agent) else {
+                    return;
+                };
+                slot.telling.looked(&session, at, kept);
+                let live = match slot.state {
+                    State::Live(host) if slot.stopping.is_none() => Some(host),
+                    _ => None,
+                };
+                self.say_session(&agent);
+                if let Some(host) = live {
+                    self.on_lane(host, &agent, |h, out| h.go_on(out));
+                }
             }
             Cmd::Say(agent, said, id) => self.deliver(
                 &agent,

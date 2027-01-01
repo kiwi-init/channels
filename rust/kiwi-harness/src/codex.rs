@@ -211,6 +211,9 @@ impl Harness for Codex {
         self.turns.push(text);
         self.pump(out);
     }
+    fn go_on(&mut self, out: &mut Out) {
+        self.pump(out);
+    }
     fn say(&mut self, said: &Said, out: &mut Out) {
         if self.turns.waiting() || out.telling.is_due() || !self.steer(said, out) {
             self.turns.push(said.clone());

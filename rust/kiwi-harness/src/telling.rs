@@ -33,12 +33,17 @@ pub struct Telling {
     told: bool,
     carrier: Option<Carrier>,
     refused: Option<Refused>,
+    looks_back: bool,
+    looked_for: Option<SystemTime>,
 }
 
 impl Telling {
-    pub(crate) fn of(session: Option<String>) -> Telling {
+    /// `looks_back`: whether the program writes down what it was given, so the daemon can look
+    /// whether it kept a refused prompt.
+    pub(crate) fn of(session: Option<String>, looks_back: bool) -> Telling {
         Telling {
             session,
+            looks_back,
             ..Telling::default()
         }
     }
@@ -51,8 +56,23 @@ impl Telling {
         self.told |= self.session.as_deref() == Some(session);
     }
 
+    /// Nothing is written while the daemon looks whether the program kept a refused prompt.
+    pub(crate) fn waits(&self) -> bool {
+        self.looked_for.is_some()
+    }
+
+    pub(crate) fn looked(&mut self, session: &str, at: SystemTime, kept: bool) {
+        if kept {
+            self.told(session);
+        }
+        self.looked_for = self.looked_for.filter(|waited| *waited != at);
+    }
+
+    /// The session, and whether it has its instructions. A turn that worked says so before it
+    /// ends, and takes it back when it turns out to be a turn the agent started by itself.
     pub(crate) fn state(&self) -> (Option<String>, bool) {
-        (self.session.clone(), self.told)
+        let works = self.carrier.as_ref().is_some_and(|c| c.runs && c.worked);
+        (self.session.clone(), self.told || works)
     }
 
     pub(crate) fn take_refused(&mut self) -> Option<Refused> {
@@ -140,7 +160,10 @@ impl Telling {
         let Some(c) = self.carrier.take() else { return };
         match worked {
             true => self.told = true,
-            false => self.refused = Some(c.refused),
+            false => {
+                self.looked_for = self.looks_back.then_some(c.refused.at);
+                self.refused = Some(c.refused);
+            }
         }
     }
 
@@ -153,6 +176,7 @@ impl Telling {
     pub(crate) fn dropped(&mut self) {
         self.session = None;
         self.told = false;
+        self.looked_for = None;
     }
 
     /// What aged while the agent was away is left out: a reminder says it as it is now.
@@ -172,7 +196,7 @@ mod tests {
     use super::*;
 
     fn telling() -> Telling {
-        let mut t = Telling::of(Some("s1".into()));
+        let mut t = Telling::of(Some("s1".into()), false);
         t.instructions(Instructions {
             text: "INSTRUCTIONS\n\nBOARD".into(),
             standing: "BOARD".into(),
@@ -210,6 +234,42 @@ mod tests {
             assert_eq!(t.state(), (Some("s1".into()), told), "{events:?}");
             assert_eq!(t.take_refused().is_none(), told, "{events:?}");
             assert_eq!(written(&mut t).contains("INSTRUCTIONS"), !told);
+        }
+    }
+
+    #[test]
+    fn a_turn_that_works_says_so_before_it_ends() {
+        let tool = || AgentEvent::tool("1", "Bash", "ls");
+        let mut t = telling();
+        written(&mut t);
+        t.hear(&AgentEvent::text("Let me look."));
+        assert!(!t.state().1);
+        t.hear(&tool());
+        assert!(t.state().1);
+        t.hear(&AgentEvent::OwnTurn);
+        assert!(!t.state().1, "the tool was another turn's");
+        t.hear(&tool());
+        t.carrier_runs(false);
+        assert!(!t.state().1);
+    }
+
+    #[test]
+    fn nothing_is_written_until_somebody_looked_whether_a_refused_prompt_was_kept() {
+        for (session, kept) in [("s1", true), ("s1", false), ("s0", true)] {
+            let mut t = Telling::of(Some("s1".into()), true);
+            t.instructions(Instructions {
+                text: "INSTRUCTIONS".into(),
+                standing: String::new(),
+            });
+            written(&mut t);
+            t.hear(&AgentEvent::turn_failed("no answer"));
+            let at = t.take_refused().unwrap().at;
+            assert!(t.waits());
+            t.looked("s1", at - std::time::Duration::from_secs(1), false);
+            assert!(t.waits(), "that was an earlier prompt");
+            t.looked(session, at, kept);
+            assert!(!t.waits());
+            assert_eq!(t.state().1, kept && session == "s1");
         }
     }
 

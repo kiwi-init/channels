@@ -14,7 +14,7 @@ use kiwi_harness::{AgentEvent, HarnessKind, Instructions, Permission, Refused, S
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
@@ -23,10 +23,42 @@ use tokio::sync::{Notify, mpsc};
 const LAST_TURN: Duration = Duration::from_secs(6 * 3600);
 const LOOKS_WHETHER_OVER: Duration = Duration::from_millis(200);
 
+/// The agents that are here, and which start of each it is. Whoever waited for an agent that was
+/// stopped has nothing to say to the one started after it.
+#[derive(Default)]
+struct Starts {
+    here: Mutex<HashMap<String, u64>>,
+    last: AtomicU64,
+}
+
+impl Starts {
+    fn add(&self, id: &str) -> bool {
+        let mut here = self.here.lock().unwrap();
+        let is_new = !here.contains_key(id);
+        if is_new {
+            let start = self.last.fetch_add(1, Ordering::Relaxed);
+            here.insert(id.to_owned(), start);
+        }
+        is_new
+    }
+
+    fn of(&self, id: &str) -> Option<u64> {
+        self.here.lock().unwrap().get(id).copied()
+    }
+
+    fn is(&self, id: &str, start: u64) -> bool {
+        self.of(id) == Some(start)
+    }
+
+    fn end(&self, id: &str) -> bool {
+        self.here.lock().unwrap().remove(id).is_some()
+    }
+}
+
 #[derive(Clone)]
 pub struct Supervised {
     sup: Supervisor,
-    added: Arc<Mutex<HashSet<String>>>,
+    added: Arc<Starts>,
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     home: PathBuf,
@@ -120,7 +152,7 @@ enum Look {
 }
 
 struct Looking {
-    ask: Mutex<Option<WakeAsk>>,
+    ask: Mutex<(u64, Option<WakeAsk>)>,
     again: AtomicBool,
     bell: Notify,
 }
@@ -152,7 +184,7 @@ struct Turns {
     looking: Lookers,
     sup: Supervisor,
     runners: crate::runner_live::Runners,
-    added: Arc<Mutex<HashSet<String>>>,
+    added: Arc<Starts>,
     active: Arc<Mutex<HashSet<String>>>,
     home: PathBuf,
     first_ms: u64,
@@ -160,21 +192,27 @@ struct Turns {
 
 impl Turns {
     fn begin(&self, id: String, why: Start, ask: Option<WakeAsk>) {
+        if let Some(start) = self.added.of(&id) {
+            self.begin_in(start, id, why, ask);
+        }
+    }
+
+    fn begin_in(&self, start: u64, id: String, why: Start, ask: Option<WakeAsk>) {
         let turns = self.clone();
         if why != Start::Messages {
-            tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+            tokio::spawn(async move { turns.when_it_may(&id, start, why, ask).await });
             return;
         }
         let looker = {
             let mut all = self.looking.lock().unwrap();
             if let Some(looking) = all.get(&id) {
-                *looking.ask.lock().unwrap() = ask;
+                *looking.ask.lock().unwrap() = (start, ask);
                 looking.again.store(true, Ordering::Relaxed);
                 looking.bell.notify_one();
                 return;
             }
             let mine = Arc::new(Looking {
-                ask: Mutex::new(ask),
+                ask: Mutex::new((start, ask)),
                 again: AtomicBool::new(false),
                 bell: Notify::new(),
             });
@@ -193,9 +231,9 @@ impl Turns {
         let mut pause = crate::runner_live::first_pause(self.first_ms);
         loop {
             looking.again.store(false, Ordering::Relaxed);
-            let ask = looking.ask.lock().unwrap().clone();
-            let seen = self.when_it_may(id, Start::Messages, ask).await;
-            if seen == Look::Failed && self.added.lock().unwrap().contains(id) {
+            let (start, ask) = looking.ask.lock().unwrap().clone();
+            let seen = self.when_it_may(id, start, Start::Messages, ask).await;
+            if seen == Look::Failed && self.added.is(id, start) {
                 let _ = tokio::time::timeout(pause, looking.bell.notified()).await;
                 pause = (pause * 2).min(Duration::from_millis(self.first_ms * 10));
                 continue;
@@ -209,27 +247,39 @@ impl Turns {
     }
 
     fn after(&self, id: &str) {
+        let Some(start) = self.added.of(id) else {
+            return;
+        };
         let (turns, agent) = (self.clone(), id.to_string());
         let home = self.home.clone();
         self.runners
             .after_turn(id, self.first_ms, home, move |why| {
-                turns.begin(agent, why, None)
+                turns.begin_in(start, agent, why, None)
             });
     }
 
-    async fn when_it_may(&self, id: &str, why: Start, mut ask: Option<WakeAsk>) -> Look {
+    async fn when_it_may(
+        &self,
+        id: &str,
+        start: u64,
+        why: Start,
+        mut ask: Option<WakeAsk>,
+    ) -> Look {
         let Some((channel, agent)) = split(id) else {
             return Look::Done;
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let mut now = loop {
             while self.runners.is_leaving(id) {
-                if !self.added.lock().unwrap().contains(id) {
+                if !self.added.is(id, start) {
                     return Look::Done;
                 }
                 tokio::time::sleep(LOOKS_WHETHER_OVER).await;
             }
             let now = self.runners.wanted(channel, agent).await;
+            if !self.added.is(id, start) {
+                return Look::Done;
+            }
             if headless && why == Start::Messages {
                 match now.as_ref().filter(|w| !w.offline).map(|w| w.unread) {
                     None => return Look::Failed,
@@ -246,15 +296,18 @@ impl Turns {
         };
         let in_order = self.runners.in_order(id);
         let _turn = in_order.lock().await;
-        {
-            let added = self.added.lock().unwrap();
-            if !added.contains(id) {
-                return Look::Done;
-            }
-            self.active.lock().unwrap().insert(id.to_string());
+        if !self.added.is(id, start) {
+            return Look::Done;
         }
+        self.active.lock().unwrap().insert(id.to_string());
         let gave = match headless {
-            true if why != Start::First => self.give(id, ask.as_ref(), now.as_mut()).await,
+            true if why != Start::First => {
+                let gave = self.give(id, start, ask.as_ref(), now.as_mut()).await;
+                if !self.added.is(id, start) {
+                    return Look::Done;
+                }
+                gave
+            }
             _ => false,
         };
         let more = now.as_ref().is_some_and(|w| w.unread > 0 || w.docs > 0);
@@ -279,7 +332,9 @@ impl Turns {
                 self.runners.handed(id, Handed::First);
                 self.sup.instructions(id, brief);
             }
-            None if headless && !self.hand_over(id, ask.as_ref()).await => return Look::Done,
+            None if headless && !self.hand_over(id, start, ask.as_ref()).await => {
+                return Look::Done;
+            }
             None => {}
         }
         let waits = now.as_ref().filter(|now| headless && now.unread > 0);
@@ -320,8 +375,23 @@ impl Turns {
 const BRIEF_WAIT: Duration = Duration::from_secs(3);
 const BRIEF_WAIT_MAX: Duration = Duration::from_secs(60);
 
+/// How long to rest before looking again: the last look still fits in the time there is.
+fn until_last_look(most: Duration, waited: Duration) -> Duration {
+    let left = most.saturating_sub(waited);
+    match left > BRIEF_WAIT {
+        true => left - BRIEF_WAIT,
+        false => left,
+    }
+}
+
 impl Turns {
-    async fn give(&self, id: &str, ask: Option<&WakeAsk>, now: Option<&mut Wanted>) -> bool {
+    async fn give(
+        &self,
+        id: &str,
+        start: u64,
+        ask: Option<&WakeAsk>,
+        now: Option<&mut Wanted>,
+    ) -> bool {
         let (Some((channel, agent)), Some(shared)) = (split(id), self.runners.shared()) else {
             return false;
         };
@@ -375,12 +445,17 @@ impl Turns {
             }
             None => self.runners.renudged(id),
         }
-        if !self.hand_over(id, ask).await {
+        if !self.hand_over(id, start, ask).await {
             return false;
         }
         let rights = crate::said::rights(&shared, channel, agent).await;
         let mut gave = false;
         for s in rows {
+            let words = crate::said::words(&s);
+            let had = s.state == "lost" && self.was_told(&shared, id, &words, &s).await;
+            if !self.added.is(id, start) {
+                return gave;
+            }
             if s.state != "given" {
                 if let Err(why) = rights.allow(&s) {
                     let _ = store.said_set(s.n, &s.state, "failed", Some(&why));
@@ -397,7 +472,6 @@ impl Turns {
                     continue;
                 }
             };
-            let had = s.state == "lost" && self.was_told(&shared, id, &said.text, &s).await;
             let said = match had {
                 true => crate::said::go_on(&said.text).as_str().into(),
                 false => said,
@@ -413,12 +487,13 @@ impl Turns {
 
     /// Gives the harness the instructions as they are now, for a session that has to read them.
     /// Without any, the message waits up to a minute, and then the saved ones have to do.
-    /// False when the agent was stopped or left meanwhile.
-    async fn hand_over(&self, id: &str, ask: Option<&WakeAsk>) -> bool {
+    /// A session that was told gets the saved ones too after a start, in case its program can't
+    /// resume it and opens another. False when the agent was stopped or left meanwhile.
+    async fn hand_over(&self, id: &str, start: u64, ask: Option<&WakeAsk>) -> bool {
         let Some((channel, agent)) = split(id) else {
             return false;
         };
-        let is_here = || self.added.lock().unwrap().contains(id);
+        let is_here = || self.added.is(id, start);
         let needs = self.runners.needs(id);
         let most = match needs {
             Needs::Nothing => return is_here(),
@@ -428,9 +503,10 @@ impl Turns {
         let since = Instant::now();
         let mut pause = crate::runner_live::first_pause(self.first_ms);
         let mut said = false;
+        let mut may_take = BRIEF_WAIT;
         let now = loop {
             let look = self.runners.instructions(channel, agent);
-            let now = tokio::time::timeout(BRIEF_WAIT, look).await.ok().flatten();
+            let now = tokio::time::timeout(may_take, look).await.ok().flatten();
             if !is_here() {
                 return false;
             }
@@ -444,12 +520,13 @@ impl Turns {
                 );
                 append_agent_log(&self.home, agent, &line);
             }
-            tokio::time::sleep(pause.min(most)).await;
+            tokio::time::sleep(pause.min(until_last_look(most, since.elapsed()))).await;
             pause *= 2;
+            may_take = BRIEF_WAIT.min(most.saturating_sub(since.elapsed()));
         };
         let saved = || {
             let text = ask?.brief.clone().filter(|text| !text.is_empty())?;
-            (needs == Needs::Instructions).then(|| text.into())
+            (!self.runners.was_handed(id)).then(|| text.into())
         };
         if let Some(now) = now.or_else(|| saved().map(instructions_of)) {
             self.runners.handed(id, Handed::Read);
@@ -459,18 +536,23 @@ impl Turns {
     }
 
     /// A turn with the instructions came to nothing. Claude Code and Codex may have kept the
-    /// prompt in their session all the same, and then it has them.
+    /// prompt in their session all the same, and then it has them. Nothing is written to them
+    /// until this has answered.
     async fn look_whether_kept(&self, id: &str, refused: &Refused) {
-        let (Some(shared), Some(session)) = (self.runners.shared(), self.runners.session(id))
-        else {
-            return;
+        let session = self.runners.session(id).unwrap_or_default();
+        let look = tokio::time::timeout(BRIEF_WAIT, self.was_kept(id, refused));
+        let kept = look.await.unwrap_or(false);
+        self.sup.looked(id, session, refused.at, kept);
+    }
+
+    async fn was_kept(&self, id: &str, refused: &Refused) -> bool {
+        let Some(shared) = self.runners.shared() else {
+            return false;
         };
         let at = refused.at.duration_since(std::time::UNIX_EPOCH);
         let at = at.map_or(0, |at| at.as_millis() as i64);
         let has = agent_session::program_kept;
-        if self.in_session(&shared, id, &refused.prompt, at, has).await {
-            self.sup.told(id, session);
-        }
+        self.in_session(&shared, id, &refused.prompt, at, has).await
     }
 
     async fn was_told(
@@ -732,7 +814,7 @@ impl Supervised {
         knobs: Knobs,
     ) -> Supervised {
         let (sup, events) = Supervisor::start(knobs);
-        let added = Arc::new(Mutex::new(HashSet::new()));
+        let added = Arc::new(Starts::default());
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
         let turns = Turns {
@@ -897,8 +979,8 @@ impl Harness for Supervised {
         }
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
-        let first = !self.added.lock().unwrap().contains(&id);
-        if self.added.lock().unwrap().insert(id.clone()) {
+        let first = self.added.add(&id);
+        if first {
             self.runners.in_session(&id, ask.session.as_deref(), false);
             if ask.why != UNREAD_MESSAGES {
                 self.active.lock().unwrap().insert(id.clone());
@@ -916,7 +998,7 @@ impl Harness for Supervised {
                     }
                 }
                 Err(e) => {
-                    self.added.lock().unwrap().remove(&id);
+                    self.added.end(&id);
                     self.active.lock().unwrap().remove(&id);
                     return Err(e);
                 }
@@ -969,7 +1051,7 @@ impl Harness for Supervised {
             return;
         }
         self.codex.forget(channel, agent);
-        if self.added.lock().unwrap().remove(&id) {
+        if self.added.end(&id) {
             self.sup.end(id);
         }
     }

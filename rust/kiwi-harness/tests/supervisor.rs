@@ -19,6 +19,8 @@ struct World {
     rx: UnboundedReceiver<SupEvent>,
     dir: PathBuf,
     seen: Vec<SupEvent>,
+    /// What is answered when somebody has to look whether a refused prompt was kept.
+    kept: Option<bool>,
 }
 
 fn outside_env() -> impl Iterator<Item = (String, String)> {
@@ -50,6 +52,7 @@ impl World {
             rx,
             dir,
             seen: Vec::new(),
+            kept: Some(false),
         }
     }
 
@@ -101,12 +104,24 @@ impl World {
             match tokio::time::timeout(left, self.rx.recv()).await {
                 Ok(Some(e)) => {
                     self.seen.push(e.clone());
+                    self.look(&e);
                     if hit(&e) {
                         return e;
                     }
                 }
                 _ => panic!("no {what} within 15 s; saw {:#?}", self.seen),
             }
+        }
+    }
+
+    fn look(&self, e: &SupEvent) {
+        if let (SupEvent::Refused { agent, refused }, Some(kept)) = (e, self.kept) {
+            let session = self.seen.iter().rev().find_map(|e| match e {
+                SupEvent::Session { session, .. } => session.clone(),
+                _ => None,
+            });
+            let session = session.unwrap_or_default();
+            self.sup.looked(agent, session, refused.at, kept);
         }
     }
 
@@ -669,6 +684,42 @@ async fn a_turn_already_running_does_not_prove_instructions_queued_behind_it() {
         let told = [false, true, !claude_kept_it, false];
         assert_eq!(told_in(&w), told, "{kind:?}: {:#?}", inputs(&w));
         w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_refused_prompt_the_next_ones_wait_until_somebody_looked_whether_it_was_kept() {
+    for (kind, share) in LANES.into_iter().take(3) {
+        for kept in [true, false] {
+            let mut w = lane_world(&format!("looked-{kept}"), kind, share);
+            w.kept = None;
+            w.add(kind, "wren", None);
+            w.instructions("INSTRUCTIONS", "");
+            w.sup.deliver("wren", "one #slow #fail");
+            let refused = |e: &SupEvent| matches!(e, SupEvent::Refused { .. });
+            if kind == HarnessKind::Codex {
+                while inputs(&w).is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                w.sup.deliver("wren", "two #fail");
+            }
+            let e = w.until("refusal", refused).await;
+            if kind == HarnessKind::Claude {
+                w.sup.deliver("wren", "two #fail");
+            }
+            w.sup.deliver("wren", "three");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(told_in(&w), [true], "{kind:?}: {:#?}", inputs(&w));
+
+            w.kept = Some(kept);
+            w.look(&e);
+            while inputs(&w).len() < 3 {
+                w.answer("wren").await;
+            }
+            let behind = !kept && kind == HarnessKind::Codex;
+            assert_eq!(told_in(&w), [true, !kept, behind], "{kind:?}, {kept}");
+            w.sup.shutdown().await;
+        }
     }
 }
 
