@@ -261,13 +261,13 @@ impl Turns {
             .filter(|ask| ask.headless && ask.session.is_none())
             .filter(|_| standing.is_none() && !self.runners.is_briefed(id))
             .map(|ask| ask.brief.clone());
+        let waits = now.as_ref().filter(|now| headless && now.unread > 0);
+        let latest = waits.and_then(|now| now.latest);
         let text = if let Some(mut ask) = ask {
-            if let Some(now) = &now
-                && headless
-                && !matches!(why, Start::First)
-            {
-                ask.unread = now.unread;
-                ask.lead = now.lead;
+            if headless {
+                let told = why != Start::Messages && self.runners.has_named(id, latest);
+                ask.unread = now.as_ref().filter(|_| !told).map_or(0, |now| now.unread);
+                ask.lead = now.as_ref().map_or(ask.lead, |now| now.lead);
             }
             self.runners
                 .delivered(id, &ask.harness, ask.model.as_deref(), &ask.dir);
@@ -293,6 +293,7 @@ impl Turns {
         } else {
             (text, standing)
         };
+        self.runners.named(id, latest);
         let harness = self.runners.provider(id);
         crate::agent_session::tape_prompt(&self.home, id, &harness, &text);
         match standing {

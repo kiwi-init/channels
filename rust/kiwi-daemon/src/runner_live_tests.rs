@@ -1404,6 +1404,67 @@ async fn after_a_first_start_that_failed_the_next_one_brings_the_instructions() 
 }
 
 #[tokio::test]
+async fn a_wake_says_how_many_messages_wait_as_looked_up_or_not_at_all() {
+    for reads in [true, false] {
+        let mut s = Scene::start("", 60_000).await;
+        s.mend();
+        if !reads {
+            s.daemon.shared.sessions.lock().unwrap().clear();
+        }
+        s.ask.unread = 7;
+        for (n, why, standing) in [
+            (
+                1,
+                "You're wren in \"ch\".",
+                Some("wren works here".to_string()),
+            ),
+            (2, DOC_LINE, None),
+        ] {
+            s.ask.why = why.into();
+            s.ask.standing = standing;
+            s.wake();
+            s.until_asked(n).await;
+            let told = s.last_told();
+            assert!(told.contains(why), "{told}");
+            assert!(!told.contains("7 messages"), "{told}");
+            assert_eq!(told.contains("A message waits for you"), reads, "{told}");
+            for _ in 0..400 {
+                if !s.runners.busy("ch/wren") {
+                    break;
+                }
+                pause(10).await;
+            }
+        }
+        s.stop();
+    }
+}
+
+#[tokio::test]
+async fn one_turn_is_told_of_the_same_waiting_messages_once() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    s.mark("slow");
+    s.wake();
+    s.until_asked(1).await;
+    assert!(s.last_told().contains("A message waits for you"));
+    s.doc_line("ash", 1).await;
+    s.until_asked(2).await;
+    assert!(s.last_told().contains(DOC_LINE), "{}", s.last_told());
+    assert!(!s.last_told().contains("for you"), "{}", s.last_told());
+
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "and one more").await;
+    s.wake_for("stand up").await;
+    s.until_asked(3).await;
+    assert!(
+        s.last_told().contains("2 messages wait for you"),
+        "{}",
+        s.last_told()
+    );
+    s.stop();
+}
+
+#[tokio::test]
 async fn a_look_that_finds_nothing_does_not_use_up_the_instructions() {
     let mut s = unbriefed(60_000).await;
     s.read_all().await;

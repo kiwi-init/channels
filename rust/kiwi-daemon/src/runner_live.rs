@@ -46,6 +46,8 @@ struct Live {
     blocked: Option<String>,
     fails: u32,
     missed: bool,
+    /// The newest waiting message its turn was told about.
+    named: Option<i64>,
     retry_at: Option<Instant>,
     retries: u32,
     person_tried: Heard,
@@ -260,6 +262,7 @@ impl Runners {
                 return false;
             };
             l.busy = false;
+            l.named = None;
             if !given_again {
                 l.briefed &= l.session.is_some();
                 let given = std::mem::take(&mut l.given);
@@ -320,6 +323,7 @@ impl Runners {
                     error,
                 } => {
                     l.busy = false;
+                    l.named = None;
                     l.failed = !*ok;
                     let agent = split(id).map_or(id, |(_, agent)| agent);
                     let given = given_again.then(|| std::mem::take(&mut l.given));
@@ -492,6 +496,19 @@ impl Runners {
     pub fn holds(&self, id: &str) -> bool {
         let all = self.live.lock().unwrap();
         all.get(id).is_some_and(|l| !l.held.is_empty())
+    }
+
+    /// Whether the turn it is in was told of the waiting messages up to this one.
+    pub fn has_named(&self, id: &str, latest: Option<i64>) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id)
+            .is_some_and(|l| latest.is_some() && latest <= l.named)
+    }
+
+    pub fn named(&self, id: &str, latest: Option<i64>) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.named = l.named.max(latest);
+        }
     }
 
     pub fn is_briefed(&self, id: &str) -> bool {
