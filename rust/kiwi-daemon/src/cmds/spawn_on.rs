@@ -160,7 +160,7 @@ pub(super) async fn start(
         }
     }
     let place = json!({ "pk": there.to.device, "label": label });
-    let taken = names_taken(shared, w.alias, w.state);
+    let taken = names_taken(shared, w.alias, w.room, w.state);
     let name = || shared.names.pick(taken.clone(), &mut random_index);
     let (handle, said) = ask_named(name, |handle| {
         let (args, place, w, there, label, ask) = (&args, &place, &w, &there, &label, &ask);

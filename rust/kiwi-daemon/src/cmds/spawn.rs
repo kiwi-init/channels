@@ -260,10 +260,14 @@ fn own_folder(from: &Path, dir: &Path, branch: &str) -> WorktreeOutcome {
 pub(super) fn names_taken(
     shared: &Shared,
     alias: &str,
+    room: &str,
     state: &kiwi_core::state::ChannelState,
 ) -> Vec<String> {
-    let started = spawned_here(&shared.home, alias);
-    state.members.keys().cloned().chain(started).collect()
+    let members = state.members.keys().cloned();
+    members
+        .chain(spawned_here(&shared.home, alias))
+        .chain(crate::session::people::identities_in(&shared.home, room))
+        .collect()
 }
 
 fn says_taken(line: &str) -> bool {
@@ -1134,7 +1138,7 @@ async fn from_app(
                 .unwrap_or_default();
             let (from, branch) = (folder.clone(), format!("kiwi/{handle}"));
             let made =
-                tokio::task::spawn_blocking(move || git_worktree(&from, &place, &branch, None))
+                tokio::task::spawn_blocking(move || own_worktree(&from, &place, &branch, None))
                     .await
                     .map_err(|e| fail(e.to_string()))?;
             match made {
@@ -1167,7 +1171,7 @@ async fn from_app(
             let branch_for_git = branch.clone();
             let commit_owned = commit.to_string();
             let made = tokio::task::spawn_blocking(move || {
-                git_worktree(
+                own_worktree(
                     &folder_for_git,
                     &target_for_git,
                     &branch_for_git,
@@ -1583,7 +1587,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let installed = installed_for(&pref, &caller_env).await.map_err(fail)?;
     let (chosen, chosen_bin) = pick_model_for(&pref, &installed, &state).map_err(fail)?;
     let kind = HarnessKind::from_str(&chosen.harness).map_err(fail)?;
-    let taken = names_taken(shared, &alias, &state);
+    let taken = names_taken(shared, &alias, &jc.room_id, &state);
     let (handle, dir, wt) = match arg(c, "folder") {
         Some(f) => {
             let handle = shared.names.pick(taken, &mut random_index);
@@ -1890,7 +1894,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => c.cwd.clone(),
     };
     let folder_str = folder.to_string_lossy().into_owned();
-    let taken = names_taken(shared, &alias, &state);
+    let taken = names_taken(shared, &alias, &jc.room_id, &state);
     let forks = shared.home.join("agents").join("forks");
     let (from, base, here) = (folder.clone(), commit.clone(), shared.clone());
     let (handle, made) = tokio::task::spawn_blocking(move || {
@@ -2452,6 +2456,24 @@ mod tests {
         });
         assert_eq!(name, "fox");
         assert!(matches!(made, WorktreeOutcome::Failed(why) if why.contains("kiwi/fox")));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_agent_that_still_joins_keeps_its_name_and_its_key_after_a_restart() {
+        let home = tempfile::tempdir().unwrap();
+        note_spawned(home.path(), "lab", "wren", "bee", None);
+        j::load_identity(home.path(), "room", "lark").unwrap();
+        j::load_identity(home.path(), "elsewhere", "finch").unwrap();
+        let d = Daemon::start(home.path(), Plugins::default())
+            .await
+            .unwrap();
+        let nobody = kiwi_core::state::ChannelState::default();
+        assert_eq!(
+            names_taken(&d.shared, "lab", "room", &nobody),
+            ["wren", "lark"]
+        );
+        d.shared.stop();
+        d.wait().await;
     }
 
     #[test]

@@ -360,4 +360,11 @@ async fn a_computer_whose_repository_already_has_that_name_says_it_is_taken() {
     let (why, said) = launch(shared, &go, &folder, gate(&work)).await.unwrap_err();
     assert_eq!(why, "taken");
     assert!(said.contains("'kiwi/fox' already exists"), "{said}");
+
+    git(&["branch", "-D", "kiwi/fox"]);
+    let theirs = w.home.path().join("agents").join(ROOM).join("fox");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let (why, _) = launch(shared, &go, &folder, gate(&work)).await.unwrap_err();
+    assert_eq!(why, "taken");
+    assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
 }
