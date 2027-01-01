@@ -108,14 +108,11 @@ const FULLPLAN = JSON.stringify({
   build: true,
   doc: true,
   fuzz: true,
-  "desktop-mac": false,
   "desktop-linux": true,
   "cli-macos": false,
   shots: false,
-  "desktop-distros": false,
   ios: false,
   android: false,
-  "desktop-windows": false,
   "desktop-el-pack": false,
   "update-keeps-mac": false,
 });
@@ -126,14 +123,11 @@ const DOCPLAN = JSON.stringify({
   build: false,
   doc: true,
   fuzz: false,
-  "desktop-mac": false,
   "desktop-linux": false,
   "cli-macos": false,
   shots: false,
-  "desktop-distros": false,
   ios: false,
   android: false,
-  "desktop-windows": false,
   "desktop-el-pack": false,
   "update-keeps-mac": false,
 });
@@ -148,14 +142,11 @@ let v = verdict(
     build: "success",
     doc: "success",
     fuzz: "success",
-    "desktop-mac": "skipped",
     "desktop-linux": "success",
     "cli-macos": "skipped",
     shots: "skipped",
-    "desktop-distros": "skipped",
     ios: "skipped",
     android: "skipped",
-    "desktop-windows": "skipped",
     "desktop-el-pack": "skipped",
     "update-keeps-mac": "skipped",
   }),
@@ -186,13 +177,9 @@ check("non-boolean selection values are rejected", v.code !== 0 && v.out.include
 v = verdict(DOCPLAN, needs({ plan: "success", doc: "success", fuzz: "success" }));
 check("stray unselected success is rejected", v.code !== 0 && v.out.includes("fuzz: ran but not selected"));
 
-const macPlan = JSON.stringify({ ...JSON.parse(DOCPLAN), doc: false, "desktop-mac": true });
-v = verdict(macPlan, needs({ plan: "success", "desktop-mac": "failure" }));
-check("a Mac job started by hand still fails ci-ok when it fails", v.code !== 0 && v.out.includes("desktop-mac: failure"));
-
-const distrosPlan = JSON.stringify({ ...JSON.parse(DOCPLAN), doc: false, "desktop-distros": true });
-v = verdict(distrosPlan, needs({ plan: "success", "desktop-distros": "skipped", "desktop-linux": "skipped" }));
-check("dispatch naming distros without linux is rejected loudly", v.code !== 0 && v.out.includes("desktop-distros: selected by plan, skipped"));
+const macPlan = JSON.stringify({ ...JSON.parse(DOCPLAN), doc: false, "cli-macos": true });
+v = verdict(macPlan, needs({ plan: "success", "cli-macos": "failure" }));
+check("a Mac job started by hand still fails ci-ok when it fails", v.code !== 0 && v.out.includes("cli-macos: failure"));
 
 const shotsJob = parsed?.get("shots");
 check("shots job runs chromium and webkit", shotsJob?.strategy?.matrix?.engine?.join(",") === "chromium,webkit");
