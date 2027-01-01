@@ -834,6 +834,28 @@ mod tests {
         assert_eq!(see(&no_pid, &env, &live()), None);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_session_is_known_by_the_start_time_claude_code_writes() {
+        use crate::hooks::procs::{Procs, System};
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env("CLAUDE_CONFIG_DIR", tmp.path());
+        let pid = std::process::id();
+        let started = crate::win::started(pid).unwrap();
+        let seat = json!({ "harness": "claude", "session": "s-a", "pid": pid, "started": System.start(pid) });
+        let shown = |proc_start: u64| {
+            put(
+                &tmp.path().join(format!("sessions/{pid}.json")),
+                &[
+                    json!({ "pid": pid, "sessionId": "s-a", "status": "busy", "procStart": proc_start.to_string() }),
+                ],
+            );
+            Reads::default().now(tmp.path(), &seat, &env, &System).unwrap()["state"].clone()
+        };
+        assert_eq!(shown(started), "working");
+        assert_eq!(shown(started + 1), "unknown", "a reused pid");
+    }
+
     fn codex_index(home: &Path, rollout: &Path) {
         let db = rusqlite::Connection::open(home.join("state_5.sqlite")).unwrap();
         db.execute_batch("CREATE TABLE threads (id TEXT, rollout_path TEXT, model TEXT)")
