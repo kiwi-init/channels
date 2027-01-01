@@ -25,7 +25,7 @@ export function NeedsDrawer({ channel, onClose }: { channel: Channel; onClose: (
     const timer = setTimeout(onClose, CLEAR_MS)
     return () => clearTimeout(timer)
   }, [clear, onClose])
-  useDismiss(true, onClose, root, "[data-needs-opener]")
+  useDismiss(true, onClose, root, { ignore: "[data-needs-opener]" })
   return (
     <aside className="v2-needs-drawer" ref={root} aria-label={t("v2.state.needs")}>
       <header className="v2-needs-head">

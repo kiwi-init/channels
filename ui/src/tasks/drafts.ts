@@ -20,7 +20,8 @@ export const answerKey = (code: string, id: string, box: AnswerBox): ReasonKey =
 export const stepAnswered = (reply: StepReply): Answered => (reply.outcome === "done" ? { "step/output": reply.output ?? "" } : { "step/reason": reply.reason, "step/how": reply.outcome })
 
 export function answerTaken(code: string, id: string, sent: Answered): void {
-  for (const [box, text] of Object.entries(sent) as [AnswerBox, string][]) reasonTaken(answerKey(code, id, box), text)
+  const boxes = (Object.entries(sent) as [AnswerBox, string][]).map(([box, text]) => ({ key: answerKey(code, id, box), text }))
+  if (boxes.every(({ key, text }) => stillSays(key, text))) for (const { key } of boxes) setReason(key, "")
 }
 
 export const reasonKey = (code: string, task: number, what: "send-back" | "cancel"): ReasonKey => ({ code, field: `${task}/${what}` })
@@ -53,8 +54,10 @@ export function useBox(key: ReasonKey, opened: boolean): Box {
   }
 }
 
+const stillSays = (key: ReasonKey, sent: string): boolean => reasonNow(key).trim() === sent.trim()
+
 export function reasonTaken(key: ReasonKey, sent: string): void {
-  if (reasonNow(key).trim() === sent.trim()) setReason(key, "")
+  if (stillSays(key, sent)) setReason(key, "")
 }
 
 export function useReason({ code, field }: ReasonKey): [string, (text: string) => void] {

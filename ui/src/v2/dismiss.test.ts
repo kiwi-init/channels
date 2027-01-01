@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { closeAsked, onCloseFront } from "~/kit/commands"
 import { openMenu } from "~/kit/menu-open"
+import { navigate, startNav } from "~/nav"
 import { inFront, pushLayer, scrimDismiss, shouldDismissTarget } from "~/v2/dismiss"
 import { pushTrap } from "~/v2/trap"
 
@@ -350,6 +352,31 @@ describe("v2 layer Escape and inFront stack", () => {
     modal.isConnected = false
     inFront()?.close()
     expect(closed).toEqual(["drawer"])
+  })
+})
+
+describe("Close asks the app first, and the panel can show something else by then", () => {
+  const during = async (meanwhile: Parameters<typeof navigate>[1] | null) => {
+    makeDom()
+    let nav = navigate(startNav("c"), { to: "task", task: 12 })
+    const shut = () => void (nav = navigate(nav, { to: "panel", panel: null }))
+    track(pushLayer(shut, false, () => JSON.stringify([nav.channel, nav.panel])))
+    track(onCloseFront(() => inFront() ?? { what: "window", close: () => {} }))
+    await closeAsked(1, async () => {
+      if (meanwhile) nav = navigate(nav, meanwhile)
+      return true
+    })
+    return nav.panel
+  }
+
+  test("another task in the same column stays, the task that was there closes", async () => {
+    expect(await during({ to: "task", task: 14 })).toEqual({ kind: "task", task: 14 })
+    expect(await during(null)).toBeNull()
+  })
+
+  test("the column says what it shows", () => {
+    const shell = readFileSync(join(import.meta.dir, "shell.tsx"), "utf8")
+    expect(shell).toContain("useDismiss(over, shut, root, { shows })\n  useEscape(!over, shut, { shows })")
   })
 })
 

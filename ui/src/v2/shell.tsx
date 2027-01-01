@@ -1000,10 +1000,12 @@ function PlaceView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
 
 function PanelColumn({ channel, over }: { channel: Channel; over: boolean }) {
   const go = useGo()
+  const { panel } = useNav()
   const root = useRef<HTMLElement>(null)
+  const shows = JSON.stringify([channel.code, panel])
   const shut = useCallback(() => go({ to: "panel", panel: null }), [go])
-  useDismiss(over, shut, root)
-  useEscape(!over, shut)
+  useDismiss(over, shut, root, { shows })
+  useEscape(!over, shut, { shows })
   return (
     <aside className="v2-rail v2-rail-panel" id={RAIL_ID} ref={root} aria-label={t("v2.panel.details")}>
       <div className="panel">

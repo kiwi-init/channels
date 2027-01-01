@@ -194,6 +194,61 @@ describe("one pick sends one answer", () => {
     }
   })
 
+  test("words that were sent stay while the channel doesn't show the answer, and go when it does, however late", async () => {
+    const typed = answerKey("c", "1", "ask")
+    waits.land = 15
+    try {
+      const r = opened(choice)
+      setReason(typed, "first")
+      actions.answerQuestion("c", "1", "first")
+      await settled()
+      r.sent[0]?.ok(2)
+      await new Promise((done) => setTimeout(done, 40))
+      expect(reasonNow(typed)).toBe("first")
+      publish(null)
+      await settled()
+      r.show()
+      expect(reasonNow(typed)).toBe("first")
+      r.land(reply(2, "first"))
+      expect(reasonNow(typed)).toBe("")
+    } finally {
+      waits.land = 30_000
+      setReason(typed, "")
+    }
+  })
+
+  test("a step's way and reason go together or not at all, so a newer reason stays in sight", async () => {
+    const [reason, how] = (["step/reason", "step/how"] as const).map((box) => answerKey("c", "1", box))
+    for (const [changed, to] of [
+      [reason!, "second"],
+      [how!, "not-needed"],
+    ] as const) {
+      waits.land = 15
+      const r = opened(step)
+      try {
+        setReason(reason!, "first")
+        setReason(how!, "cant")
+        actions.answerStep("c", "1", { outcome: "cant", reason: "first" })
+        await settled()
+        await settled()
+        r.sent[0]?.ok(2)
+        await settled()
+        setReason(changed, to)
+        const kept = [reasonNow(reason!), reasonNow(how!)]
+        await new Promise((done) => setTimeout(done, 40))
+        expect(r.card()).toContain(`value="${kept[0]}"`)
+        r.land(reply(2, "first"))
+        await settled()
+        expect([reasonNow(reason!), reasonNow(how!)]).toEqual(kept)
+      } finally {
+        waits.land = 30_000
+        setReason(reason!, "")
+        setReason(how!, "")
+        forgetAnswers("c")
+      }
+    }
+  })
+
   test("a step: the sent reason goes, the output typed beside it stays", async () => {
     const [output, reason, how] = (["step/output", "step/reason", "step/how"] as const).map((box) => answerKey("c", "1", box))
     const r = opened(step)
