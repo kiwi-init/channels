@@ -41,7 +41,7 @@ pub struct Reply {
     pub copy: Copied,
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Said {
     pub(crate) fn for_test(n: i64, id: &str, payload: Value) -> Said {
         Said {
