@@ -27,6 +27,7 @@ export interface Host {
   shrinkImage(input: Uint8Array, limit: number): Promise<Shrunk>;
   badge(count: number): void;
   haptic(kind: Haptic): void;
+  pageDrawn(): void;
   appearance(appearance: "system" | "light" | "dark"): void;
   windowControl(action: "minimize" | "maximize" | "close"): void;
   windowMaximized(): boolean;

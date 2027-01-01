@@ -547,6 +547,7 @@ export interface KiwiBridge {
   compressImage(data: string, limit: number): Promise<PastedImage>;
   setBadge(count: number): Promise<void>;
   haptic(kind: Haptic): Promise<void>;
+  pageDrawn(): Promise<void>;
   setAppearance(appearance: "system" | "light" | "dark"): Promise<void>;
   /** An uncaught error while the UI boots, or one that brought the whole UI down. */
   uiError(message: string): Promise<void>;

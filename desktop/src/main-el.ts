@@ -376,6 +376,7 @@ function createWindow(): BrowserWindow {
       if (me.current && !wc.isDestroyed()) wc.send(PUSH, name, value);
     },
     reload: load,
+    drawn: () => first.ready(),
   });
   followPower(wc);
   showTextMenu(win, () => shownLang);

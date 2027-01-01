@@ -20,6 +20,7 @@ interface Shown {
   win: BrowserWindow;
   push: <P extends Push>(name: P, value: Pushes[P]) => void;
   reload: () => void;
+  drawn: () => void;
 }
 
 let shown: Shown | null = null;
@@ -74,6 +75,7 @@ export function elHost(identifier: string, dataDir: string): Host {
       return png.size > MAX_PASTED_BYTES ? null : { type: "image/png", data: Buffer.from(await png.arrayBuffer()).toString("base64") };
     },
     haptic: () => {},
+    pageDrawn: () => shownWindow()?.drawn(),
     badge: (count) => {
       app.setBadgeCount(Math.max(0, count));
       trayUnread(count);

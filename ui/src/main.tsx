@@ -29,7 +29,7 @@ import { hasBridge } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { applyStoredAppearance, stepTextSize } from "@kiwi/app/theme.ts"
 import { rememberChannel } from "@kiwi/app/last-channel.ts"
-import { uiBooted, watchRejections, watchUiBoot } from "@kiwi/app/ui-boot.ts"
+import { pageDrawn, uiBooted, watchRejections, watchUiBoot } from "@kiwi/app/ui-boot.ts"
 import { nudgeOnWake } from "@kiwi/app/wake.ts"
 
 watchUiBoot()
@@ -85,12 +85,18 @@ if (!demo) {
   watchRejections()
 }
 
+function FirstScreen() {
+  useEffect(pageDrawn, [])
+  return null
+}
+
 const render = (app: ReactNode) => {
   const root = document.getElementById("root")
   if (root)
     createRoot(root).render(
       <StrictMode>
         <Boundary whole>{app}</Boundary>
+        <FirstScreen />
       </StrictMode>
     )
 }

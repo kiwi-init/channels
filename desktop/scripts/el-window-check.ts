@@ -329,6 +329,11 @@ async function asksAbout(page: Page, code: string): Promise<void> {
   await until(`the window asks about the invite ${code}`, 15_000, async () => (await field.inputValue()) === code);
 }
 
+const waitedInVain = (): number => {
+  const log = join(data, "logs", "main.log");
+  return existsSync(log) ? readFileSync(log, "utf8").split("the window's page wasn't ready").length - 1 : 0;
+};
+
 async function onWayland(): Promise<void> {
   const socket = "window-check";
   const log = openSync(join(out, "weston.log"), "w");
@@ -340,6 +345,7 @@ async function onWayland(): Promise<void> {
   const x11 = env["DISPLAY"]!;
   delete env["DISPLAY"];
   Object.assign(env, { WAYLAND_DISPLAY: socket, XDG_SESSION_TYPE: "wayland" });
+  const before = waitedInVain();
   try {
     await startAlone();
     const there = (page = await openPage());
@@ -348,6 +354,7 @@ async function onWayland(): Promise<void> {
       there.evaluate((scale) => devicePixelRatio === scale && document.visibilityState === "visible" && innerWidth > 0, SCALE),
     );
     await there.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+    if (waitedInVain() > before) throw new Error("the window came up only because the app stopped waiting for its page");
     await quit(app);
   } finally {
     Object.assign(env, { DISPLAY: x11, XDG_SESSION_TYPE: "x11" });
