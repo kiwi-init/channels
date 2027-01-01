@@ -52,7 +52,7 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
                 let mut first = vec![0u8; 65_536];
                 let n = near.read(&mut first).await.unwrap_or(0);
                 let asks = String::from_utf8_lossy(&first[..n]).into_owned();
-                if how == Line::NoSingleReads && asks.contains("limit=1 ") {
+                if how == Line::NoSingleReads && asks.contains("limit=1&") {
                     return;
                 }
                 if how == Line::RefusesAClaim && asks.contains(REFUSED_CLAIM) {
@@ -1326,7 +1326,6 @@ async fn words_whose_claim_is_no_longer_held_here_stay_until_the_relay_says_whos
         let value = format!("{when} | count the goats");
         w.sets(&w.owner, 1, "schedule.goats", Some(&value)).await;
         let claim = "the-claim-of-this-run";
-        w.plans("goats", &run, claim, "these were kept");
         let id = match ours {
             true => claim,
             false => "the-claim-of-another-computer",
@@ -1339,7 +1338,10 @@ async fn words_whose_claim_is_no_longer_held_here_stay_until_the_relay_says_whos
             let said = json!({ "kind": "msg", "body": "hello", "id": id });
             w.over_relay(&w.ant, said).await;
         }
-        let seat = w.shared().session("ch", "bee").unwrap();
+        let shared = w.shared();
+        let read = shared.store.cursor_write(&shared.home, "ch", "bee", 850);
+        read.unwrap();
+        let seat = shared.session("ch", "bee").unwrap();
         for _ in 0..3 {
             let mut s = seat.lock().await;
             s.look_again();
@@ -1351,6 +1353,7 @@ async fn words_whose_claim_is_no_longer_held_here_stay_until_the_relay_says_whos
         assert_eq!(view.state.facts.0["schedule-ran.goats"].value, run);
 
         w.line(Line::NoSingleReads);
+        w.plans("goats", &run, claim, "these were kept");
         w.shared().move_clock(HOUR);
         w.looks().await;
         assert_eq!((w.times_told("these were kept"), w.planned()), (0, 1));
@@ -1408,8 +1411,12 @@ async fn a_task_that_fails_or_was_given_before_doesnt_hold_up_the_next_one() {
 #[tokio::test]
 async fn a_task_isnt_given_when_who_set_it_leaves_before_its_turn() {
     let w = World::start().await;
+    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "are you there"))
+        .await
+        .unwrap();
+    w.until("aaaaaaaaaaaaaaaa", published).await;
     w.mark("slow", true);
-    w.submit(&w.message(&w.owner, "aaaaaaaaaaaaaaaa", "look at this"))
+    w.submit(&w.message(&w.owner, "bbbbbbbbbbbbbbbb", "look at this"))
         .await
         .unwrap();
     w.until_told("look at this").await;
