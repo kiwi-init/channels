@@ -9,10 +9,6 @@ export function ownAppImage(image: string | undefined, appDir: string | undefine
   return exe.startsWith(`${path.resolve(appDir)}/`) ? image : undefined;
 }
 
-const STARTS: Partial<Record<NodeJS.Platform, string>> = { darwin: "kiwi-launcher", win32: "launcher.exe" };
-
-export const startsAgain = (platform: NodeJS.Platform, exe: string): string => path.join(path.dirname(exe), STARTS[platform] ?? "launcher");
-
 const ASSET_HOSTS = new Set(["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
 
 const parsed = (url: string | undefined): URL | null => {

@@ -4,13 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { keySources } from "../src/launcher-key-bun.ts";
+import { elKeySources } from "../src/keys-el.ts";
+import { nodeKeys } from "../src/secrets-node.ts";
 import { shellDataDir, openSealedStore, plainNote } from "../src/store-sealed.ts";
 import { readyMark, STORE_FILE } from "../src/store-v2.ts";
 
 const mode = process.argv[2];
 if (process.platform !== "linux" || (mode !== "keyring" && mode !== "none")) {
-  console.error("usage on Linux: bun desktop/scripts/linux-store-check.ts keyring (inside a session with an unlocked Secret Service) | none (with no session bus)");
+  console.error(
+    "usage on Linux: ELECTRON_RUN_AS_NODE=1 desktop/node_modules/electron/dist/electron desktop/scripts/linux-store-check.ts keyring (inside a session with an unlocked Secret Service) | none (with no session bus)",
+  );
   process.exit(2);
 }
 
@@ -26,7 +29,9 @@ const id = `com.kiwiinit.channels.store-check-${randomBytes(4).toString("hex")}`
 const dir = shellDataDir(id, "stable", "linux", home, {});
 const store = path.join(dir, STORE_FILE);
 const privateFile = (file: string): boolean => fs.existsSync(file) && (fs.statSync(file).mode & 0o777) === 0o600;
-const open = () => openSealedStore({ dir, keys: keySources("linux"), home, platform: "linux" });
+const SERVICE = "Channels";
+const { secrets } = nodeKeys("linux");
+const open = () => openSealedStore({ dir, keys: elKeySources(SERVICE, "linux"), home, platform: "linux" });
 
 try {
   if (mode === "keyring") {
@@ -45,10 +50,10 @@ try {
       JSON.stringify(first),
     );
     expect("both copies are 0600", privateFile(store) && privateFile(`${store}.bak`), `${store}`);
-    const key = await Bun.secrets.get({ service: "Channels", name: "store-key" });
+    const key = await secrets.get({ service: SERVICE, name: "store-key" });
     expect(
       "the store key and its ready mark are in the keyring",
-      key !== null && (await Bun.secrets.get({ service: "Channels", name: "store-key-ready" })) === readyMark(key),
+      key !== null && (await secrets.get({ service: SERVICE, name: "store-key-ready" })) === readyMark(key),
       `key ${key === null ? "missing" : "present"}`,
     );
     const second = await open();

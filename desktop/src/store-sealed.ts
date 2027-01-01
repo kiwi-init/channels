@@ -1,9 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 
-import type { KeySources } from "./launcher-key.ts";
-import { legacyFile, readLegacyStore } from "./legacy-store.ts";
-import { openStore, STORE_FILE, type OpenStore, type Refusal, type Ways } from "./store-v2.ts";
+import { legacyFile, readLegacyStore, type LegacyPassword } from "./legacy-store.ts";
+import { openStore, type OpenStore, type Refusal, type StoreKey, type Ways } from "./store-v2.ts";
 import type { StoreFile, StoreVault } from "./store.ts";
 
 export function shellDataDir(identifier: string, channel: string, platform: NodeJS.Platform = process.platform, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string {
@@ -19,32 +18,20 @@ export function shellDataDir(identifier: string, channel: string, platform: Node
   return path.join(root, identifier, channel);
 }
 
+export interface KeySources {
+  key: StoreKey;
+  legacy: LegacyPassword;
+}
+
 export interface SealedStoreOptions {
   dir: string;
-  keys: KeySources | Error;
+  keys: KeySources;
   home?: string;
   platform?: NodeJS.Platform;
 }
 
-export async function openSealedStore({ dir, keys, home = os.homedir(), platform = process.platform }: SealedStoreOptions): Promise<OpenStore> {
-  if (keys instanceof Error) return { kind: "unreadable", why: keys.message, file: path.join(dir, STORE_FILE), cause: "launcher" };
-  let waiting = false;
-  try {
-    const opened = await openStore({ dir, key: keys.key, legacy: () => readLegacyStore(keys.legacy, platform, home), legacyAt: () => legacyFile(platform, home), platform });
-    waiting = opened.kind === "unreadable" && opened.ways !== undefined;
-    return opened;
-  } finally {
-    if (!waiting) await endKeys(keys);
-  }
-}
-
-async function endKeys(keys: KeySources): Promise<void> {
-  try {
-    await keys.done();
-  } catch {
-    // The launcher has gone already: the store is open or refused either way, and nothing asks it for a key again.
-  }
-}
+export const openSealedStore = ({ dir, keys, home = os.homedir(), platform = process.platform }: SealedStoreOptions): Promise<OpenStore> =>
+  openStore({ dir, key: keys.key, legacy: () => readLegacyStore(keys.legacy, platform, home), legacyAt: () => legacyFile(platform, home), platform });
 
 export const waysBack = (opened: OpenStore | null): Ways | null => (opened?.kind === "unreadable" ? (opened.ways ?? null) : null);
 
@@ -61,7 +48,6 @@ export const REFUSAL_ADVICE: Record<Refusal, string> = {
     "The earlier Channels app always encrypted that file on a Mac, so Channels won't take a plain copy. If you didn't put it there, someone else may have: move it out of its folder, then reopen Channels.",
   save: "Make sure your disk has room and Channels' data folder can be written, then reopen Channels.",
   copy: "Neither copy of the store opens with the key in your keychain. If you restored your keychain or the store, restore both from the same backup, then reopen Channels.",
-  launcher: "Open Channels from your Applications folder: only its signed launcher can give it its key.",
 };
 
 export function v2Vault(opened: OpenStore): StoreVault {

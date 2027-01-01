@@ -2,18 +2,14 @@
   "name": "kiwi-desktop",
   "version": "2026.12.7",
   "private": true,
-  "description": "Channels desktop app: an Electrobun shell hosting ui/ for people (auto-approval, pairing, admin).",
+  "description": "Channels desktop app: an Electron shell hosting ui/ for people (auto-approval, pairing, admin).",
   "homepage": "https://github.com/kiwi-init/channels",
   "author": {
     "name": "Jow",
     "email": "ojowwalker77@users.noreply.github.com"
   },
   "scripts": {
-    "prepare:eb": "bun scripts/eb.ts prepare",
-    "start:eb": "bun scripts/eb.ts dev",
-    "build:eb": "bun scripts/eb.ts build --env=stable",
     "typecheck": "bunx tsrs --noEmit",
-    "typecheck:eb": "bun run prepare:eb && bunx tsrs --noEmit -p tsconfig.eb.json",
     "build:el": "bun scripts/el.ts build",
     "start:el": "bun scripts/el.ts dev"
   },
@@ -25,7 +21,6 @@
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
-    "electrobun": "2.0.6",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "tsrs": "7.1.0-beta.tsrs5"

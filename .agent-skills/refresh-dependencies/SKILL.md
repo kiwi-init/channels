@@ -1,14 +1,13 @@
 ---
 name: refresh-dependencies
-description: Refresh every Bun workspace dependency to what `ncu --workspaces --root` reports, move the pinned surfaces outside npm (Rust, Android, Electrobun/Livewire, GitHub Actions) when they have releases, and deliver the result as one issue and one PR. Use when asked to update or refresh dependencies, apply an ncu inventory, or take a specific dependency major.
+description: Refresh every Bun workspace dependency to what `ncu --workspaces --root` reports, move the pinned surfaces outside npm (Rust, Android, GitHub Actions) when they have releases, and deliver the result as one issue and one PR. Use when asked to update or refresh dependencies, apply an ncu inventory, or take a specific dependency major.
 ---
 
 # Refresh dependencies
 
 `AGENTS.md` owns the branch, CI and authorship rules. This file adds only what
-is specific to a dependency refresh. The precedents are #1014/#1016 (JavaScript,
-Android and Electrobun together), #1051 (a Livewire re-pin on its own) and
-#1062/#1066 (replacing a tool outright).
+is specific to a dependency refresh. The precedents are #1014/#1016 (JavaScript
+and Android together) and #1062/#1066 (replacing a tool outright).
 
 ## Set up
 
@@ -43,9 +42,6 @@ Things ncu does not move, or must not:
 - The `version` fields in `package.json` and `desktop/package.json`.
   `scripts/stamp.ts` writes them at release.
 - `ui/stubs/react-native`, the `file:` override in the root `overrides`.
-- `electrobun` in `desktop/package.json`. It is the npm shim for the Livewire
-  build pinned in `desktop/electrobun-pins.json`, and it moves only with those
-  pins (step 4).
 - `tsrs` is a beta pinned exact. ncu follows its beta line
   (`0.20.0-ts7.1.0-beta` to `0.20.1-ts7.1.0-beta`), so take that bump, but
   read the tsrs release notes for checker changes first.
@@ -87,11 +83,6 @@ Look at each one and say in the PR whether it moved.
   its latest stable release. Regenerate the wrapper with Gradle's `wrapper`
   task, not by editing the properties file. #1016 is the template, including
   the AGP migration notes.
-- **Electrobun/Livewire and Hutch:** only when kiwi-init/electrobun-livewire
-  has a new release. Update `desktop/electrobun-pins.json` and run
-  `bun desktop/scripts/eb-pins-check.ts macos-arm64 linux-x64 linux-arm64`.
-  Record which pinned files changed and why, as #1051 does, and read each
-  new pin before you take it.
 - **GitHub Actions:** every `uses:` is a full 40-character SHA, enforced by
   `bun scripts/action-pins.ts`. To bump one, resolve the new tag with
   `gh api repos/<owner>/<repo>/commits/<tag> -q .sha` and keep the tag in the
@@ -105,7 +96,7 @@ A refresh can push a bundle over its gate:
 - The CLI bundle: `BUDGET_BYTES` in `scripts/build-cli.ts`, checked by
   `bun run build`.
 - The ui bundle: `bun scripts/ui-bundle.ts`.
-- The desktop images: `desktop/scripts/eb-size.ts`.
+- The desktop app: `BUDGET` in `desktop/scripts/el-pack.ts`.
 
 Raising a budget needs the owner's approval in words. Quote the measured size
 in the PR, as #1016 does for the AppImage.
@@ -136,7 +127,7 @@ A PR's CI runs only `repo / static` and `test / unit`, and a refresh reaches
 every job. Dispatch the rest on the branch:
 
 ```
-gh workflow run ci.yml --ref <branch> -f jobs=build,doc,fuzz,shots,desktop-mac,desktop-linux,cli-macos,ios,android
+gh workflow run ci.yml --ref <branch> -f jobs=build,doc,fuzz,shots,desktop-linux,cli-macos,cli-windows,ios,android
 ```
 
 Before accepting a workaround for a failure (a pin, a shim, a suppressed

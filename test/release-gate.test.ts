@@ -22,7 +22,7 @@ const FULL_LEGS = [
   "ci-ok",
 ];
 
-const MAC_LEGS = ["desktop / mac", "cli / macos"];
+const LEGS_BY_HAND = ["cli / windows", "cli / macos"];
 
 type Job = { name: string; conclusion: string };
 type Run = { id: number; head_sha: string; status: string; attempt: number };
@@ -186,7 +186,7 @@ describe("the release gate", () => {
   });
 
   test("Mac legs skipped or absent don't hold a release", () => {
-    const skipped = MAC_LEGS.map((name) => ({ name, conclusion: "skipped" }));
+    const skipped = LEGS_BY_HAND.map((name) => ({ name, conclusion: "skipped" }));
     for (const jobs of [greenJobs, [...greenJobs, ...skipped]]) expect(gate({ runs: runAt("abc123"), jobs, manifest }).code).toBe(0);
   });
 
@@ -251,7 +251,7 @@ describe("the release gate", () => {
 
   test("an empty manifest refuses instead of shrinking the contract to two legs", () => {
     const jobs: Job[] = [
-      { name: "desktop / distros, arch", conclusion: "success" },
+      { name: "cli / macos", conclusion: "success" },
       { name: "ci-ok", conclusion: "success" },
       { name: "repo / static", conclusion: "failure" },
     ];

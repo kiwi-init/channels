@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { stampFor } from "../desktop/src/search-feed.ts";
 import { SearchIndex } from "../desktop/src/search-index.ts";
-import { bunSql } from "../desktop/src/sqlite-bun.ts";
+import { bunSql } from "./fixtures/bun-sqlite.ts";
 import { nodeSql } from "../desktop/src/sqlite-node.ts";
 import { inTransaction, sql, chooseSql, type Sql } from "../desktop/src/sqlite.ts";
 import { nodeRuntime } from "./node-runtime.ts";

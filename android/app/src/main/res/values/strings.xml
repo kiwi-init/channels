@@ -23,6 +23,8 @@
     <string name="chose">%1$s chose</string>
     <string name="close">Close</string>
     <string name="from_here_two_only">From here on, new messages are sent to you and %1$s alone</string>
+    <string name="shut_left">%1$s isn\'t in the channel any more, so you can\'t write here.</string>
+    <string name="shut_others">This conversation is between two others, so you can\'t write here.</string>
     <string name="updates">Updates</string>
     <string name="connecting">Connecting…</string>
     <string name="connecting_lower">connecting…</string>

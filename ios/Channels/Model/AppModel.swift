@@ -114,7 +114,9 @@ final class AppModel {
     }
 
     func fresh(_ room: RoomView, _ key: String) -> Bool {
-        guard let place = room.placeView(key), let last = place.last, !last.mine else { return false }
+        guard let place = room.placeView(key) else { return false }
+        if place.late == true { return true }
+        guard let last = place.last, !last.mine else { return false }
         let mark = key == "main" ? (seen[room.code] ?? 0) : (placeSeen["\(room.code)|\(key)"] ?? 0)
         return place.lastSeq > mark
     }
@@ -250,8 +252,7 @@ final class AppModel {
         }
         held(object)
         do {
-            let codes = (object["seats"] as? [[String: Any]] ?? []).compactMap { $0["code"] as? String }
-            try await engine.ask(["op": "start", "saved": object, "kept": Kept.load(codes)])
+            try await engine.ask(starting(object))
             phase = .ready
             Task { await tellFront() }
             PushDelegate.onToken = { [weak self] token in Task { await self?.registerPush(token) } }
@@ -260,6 +261,11 @@ final class AppModel {
         } catch {
             phase = .broken(error.localizedDescription)
         }
+    }
+
+    func starting(_ saved: [String: Any]) -> [String: Any] {
+        let codes = (saved["seats"] as? [[String: Any]] ?? []).compactMap { $0["code"] as? String }
+        return ["op": "start", "saved": saved, "kept": Kept.load(codes, .history), "late": Kept.load(codes, .late)]
     }
 
     private func held(_ saved: [String: Any]) {
@@ -328,7 +334,9 @@ final class AppModel {
             answers = answers.filter { !$0.key.hasPrefix("\(code)|") }
             picks.removeAll { $0.spot.code == code }
         case .kept(let code, let sealed):
-            Kept.save(code, sealed)
+            Kept.save(code, .history, sealed)
+        case .late(let code, let record):
+            if phase != .unlinked { Kept.save(code, .late, record) }
         case .log:
             return
         case .twoLists(let on):

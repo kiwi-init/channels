@@ -1,5 +1,5 @@
 // window.kiwi: the main-process bridge the renderer (ui/dist) talks to. Shared by
-// main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
+// main-el.ts and preload-el.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";

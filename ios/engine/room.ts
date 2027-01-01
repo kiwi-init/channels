@@ -23,10 +23,12 @@ import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
 import type { Aim } from "@kiwi/app/dm.ts";
 import { dmPlan } from "@kiwi/app/dm-plan.ts";
+import { READ_FLOOR } from "@kiwi/app/read-floor.ts";
 import { downWhy } from "@kiwi/core/client/relay.ts";
 import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
+import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "./late.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
 import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
@@ -145,6 +147,7 @@ interface RoomHooks {
   lost: (code: string) => void;
   person: () => string | null;
   log: (line: string) => void;
+  late?: (record: Late) => void;
   devices: (links: unknown) => void;
   needs?: NeedsOf;
   confirmMs?: number;
@@ -174,6 +177,10 @@ export class Room {
   private synced = false;
   private readonly later = new Map<number, CachedRow | null>();
   private failed = new Set<number>();
+  private late: Late = NONE_LATE;
+  private lateShown: ReadonlySet<number> = new Set();
+  private lateTold: Late | null = null;
+  private lateKnown = false;
   private readonly rows = new Map<number, CachedRow>();
   private sealed: { last: number; since: number; base: FoldBase | null; held: Held } | null = null;
   private title: string;
@@ -215,8 +222,11 @@ export class Room {
     return access?.ownerPk === this.seat.pk;
   }
 
-  async start(kept?: unknown): Promise<void> {
+  async start(kept?: unknown, late?: unknown): Promise<void> {
     this.kept = kept ?? null;
+    this.lateTold = lateFrom(late);
+    this.late = this.lateTold ?? NONE_LATE;
+    this.lateKnown = this.lateTold !== null;
     this.schedule();
     this.clock = setInterval(() => {
       this.schedule();
@@ -238,6 +248,8 @@ export class Room {
       await Promise.all([this.refreshRoster(), this.kept !== null ? this.resume() : null]);
       const head = await this.keyring.call(this.code, "head");
       this.head = head;
+      if (!this.lateKnown) this.late = settle(this.late, head);
+      this.lateKnown = true;
       if (!this.resumed || this.last > head || head - this.last > WINDOW) await this.fresh(head);
       void this.refreshInfo();
       if (this.closed) return;
@@ -295,6 +307,9 @@ export class Room {
     const failed = failedIn(opened);
     const read = new Set([...this.messages.map((m) => m.seq), ...failed]);
     for (const seq of at.waits) if (!read.has(seq)) this.later.set(seq, this.rows.get(seq) ?? null);
+    const waited = this.lateKnown ? this.late : lock(this.late, this.later.keys());
+    this.late = open(waited, new Set(this.messages.map((m) => m.seq)));
+    this.lateKnown = true;
     this.covered = at.covered;
     this.base = at.base;
     this.since = at.since;
@@ -518,6 +533,7 @@ export class Room {
     this.cameFailed(failed);
     if (!now.length) return;
     for (const m of now) this.later.delete(m.seq);
+    this.opens(now);
     this.messages = merged(this.messages, now);
     this.flush();
   }
@@ -560,6 +576,9 @@ export class Room {
     );
     if (write && !Object.keys(mine).length) return {};
     const merged = await this.keyring.call(this.code, "syncMarks", mine, { write, make: this.since === 0 || this.base !== null, as: this.seat.pk });
+    const before = this.late;
+    this.late = settle(before, merged?.[READ_FLOOR] ?? 0);
+    if (this.late !== before) this.schedule();
     return merged ? Object.fromEntries(keys.flatMap((k) => (merged[k] !== undefined ? [[k, merged[k]]] : []))) : {};
   }
 
@@ -802,6 +821,7 @@ export class Room {
         }
         this.failed.delete(ev.message.seq);
         this.messages = merged(this.messages, [ev.message]);
+        this.opens([ev.message]);
         if (this.later.size) void this.openLater();
         this.took(ev.message.seq, ev.row);
         this.head = Math.max(this.head, ev.message.seq);
@@ -809,7 +829,11 @@ export class Room {
       case "Unread":
         this.took(ev.seq, ev.row);
         if (ev.failed) this.cameFailed([ev.seq]);
-        else if (ev.later && ev.seq > (this.base?.n ?? 0)) this.later.set(ev.seq, ev.row);
+        else if (ev.later && ev.seq > (this.base?.n ?? 0)) {
+          this.later.set(ev.seq, ev.row);
+          this.late = lock(this.late, [ev.seq]);
+          this.schedule();
+        }
         return;
       case "Synced":
         this.synced = true;
@@ -849,6 +873,20 @@ export class Room {
     this.schedule();
   }
 
+  private opens(messages: readonly Message[]): void {
+    this.late = open(
+      this.late,
+      messages.map((m) => m.seq),
+    );
+  }
+
+  read(place: string): void {
+    const { state, late } = this;
+    if (!state) return;
+    this.late = read(late, new Set(this.messages.flatMap((m) => (this.lateShown.has(m.seq) && spotOf(state, this.me, m) === place ? [m.seq] : []))));
+    if (this.late !== late) this.schedule();
+  }
+
   private took(seq: number, row: CachedRow | null): void {
     if (!Number.isSafeInteger(seq) || seq <= 0) return;
     if (row?.seq === seq) this.rows.set(seq, row);
@@ -880,6 +918,8 @@ export class Room {
       this.messages = this.messages.filter((m) => m.seq > next.n);
     }
     this.cameFailed([]);
+    this.late = drop(this.late, this.base?.n ?? 0);
+    this.lateShown = new Set(this.late.opened);
     const floor = this.messages.at(-(this.failed.size || this.later.size ? 2 * WINDOW : WINDOW) - 1)?.seq;
     if (floor !== undefined) for (const seq of this.rows.keys()) if (seq <= floor) this.rows.delete(seq);
     this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
@@ -901,8 +941,12 @@ export class Room {
         state: this.state,
         online: onlineByName(this.heard, keyOf, now),
         place: this.place,
+        late: this.lateShown,
         needs: this.hooks.needs?.(this.state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
       }),
     );
+    if (!this.lateKnown || this.late === this.lateTold) return;
+    this.lateTold = this.late;
+    this.hooks.late?.(this.late);
   }
 }
