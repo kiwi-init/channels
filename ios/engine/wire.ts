@@ -56,6 +56,7 @@ export type Ask =
   | { op: "askReport"; code: string; place: string }
   | { op: "open"; code: string; place: string }
   | { op: "read"; code: string; place: string }
+  | { op: "older"; code: string; place: string; before: number }
   | { op: "placeOf"; code: string; seq: number }
   | { op: "stay" }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
@@ -157,6 +158,14 @@ export interface MessageView {
   membersOnly: boolean;
   deleted: boolean;
   edited: boolean;
+}
+
+export interface OlderView {
+  messages: MessageView[];
+  before: number;
+  end: "more" | "start" | "gone";
+  left: number;
+  wait: number;
 }
 
 interface ReactionView {

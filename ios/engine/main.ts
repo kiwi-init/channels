@@ -806,6 +806,8 @@ async function handle(ask: Ask): Promise<unknown> {
     case "read":
       room(ask.code).read(ask.place);
       return null;
+    case "older":
+      return room(ask.code).earlier(ask.place, ask.before);
     case "placeOf":
       return moves.find(() => room(ask.code).placeOf(ask.seq));
     case "stay":

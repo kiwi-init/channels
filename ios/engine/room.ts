@@ -29,10 +29,11 @@ import { quotedAbove } from "@kiwi/app/quoted.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
 import { Showings } from "./decide.ts";
 import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "./late.ts";
+import { Older } from "./older.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
 import { baseWithoutOldWords, changesIn, choicesIn, DELETION, keptWords, NO_CHANGES, readWords, withoutOldWords } from "./words.ts";
-import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
+import type { CardView, Connection, Line, NeedView, OlderView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
 const KEEP = 1_500;
@@ -205,6 +206,7 @@ export class Room {
   private readonly told = new Set<string>();
   private readonly unfolded = new Map<number, (refused: string | null) => void>();
   private readonly showings: Showings;
+  private readonly older: Older;
 
   constructor(
     private readonly keyring: Keyring,
@@ -213,6 +215,11 @@ export class Room {
   ) {
     this.title = seat.name ?? seat.label;
     this.showings = new Showings(hooks.settleMs);
+    this.older = new Older({
+      now: () => ({ state: this.settled(), places: this.base?.olderPlaces, me: this.me, head: this.head, held: this.messages }),
+      rows: (before, limit) => this.keyring.olderRows(this.code, before, limit),
+      open: (rows) => this.keyring.openRows(this.code, rows),
+    });
   }
 
   get code(): string {
@@ -278,6 +285,7 @@ export class Room {
 
   private async fresh(head: number): Promise<void> {
     this.resumed = false;
+    this.older.forget();
     this.messages = [];
     this.rows.clear();
     this.later.clear();
@@ -390,6 +398,7 @@ export class Room {
 
   open(place: string): void {
     this.place = placeFromKey(place) || isRoomKey(place) ? place : "main";
+    this.older.forget(this.place);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.flush();
@@ -623,7 +632,7 @@ export class Room {
 
   async image(seq: number, index: number): Promise<string | null> {
     if (this.state?.deleted.has(seq)) return null;
-    const img = this.messages.find((m) => m.seq === seq)?.imgs?.[index];
+    const img = (this.messages.find((m) => m.seq === seq) ?? this.older.line(seq))?.imgs?.[index];
     return img ? this.keyring.call(this.code, "image", img) : null;
   }
 
@@ -915,6 +924,15 @@ export class Room {
     );
   }
 
+  async earlier(place: string, before: number): Promise<OlderView> {
+    if (!Number.isSafeInteger(before) || before < 1) throw new Error("that isn't a place in this conversation");
+    if (!this.covered) await this.cover();
+    const state = this.settled();
+    if (!this.covered || this.closed) throw new Error("this channel is still loading");
+    if (!placeFromKey(place) && !roomOfKey(state, this.me, place)) throw new Error("that room isn't open to you here any more");
+    return this.older.read(place, before);
+  }
+
   read(place: string): void {
     const { state, late } = this;
     if (!state) return;
@@ -950,6 +968,7 @@ export class Room {
     const next = trimmed(this.messages, roster, now, this.rooms, this.guard, this.base, KEEP, undefined, this.failed);
     if (next) {
       this.base = baseWithoutOldWords(next, fold(this.messages, roster, now, this.rooms, this.guard, this.base));
+      this.older.leaves(this.messages.filter((m) => m.seq <= next.n));
       this.messages = this.messages.filter((m) => m.seq > next.n);
     }
     this.cameFailed([]);
