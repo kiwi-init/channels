@@ -23,6 +23,7 @@ pub mod login;
 mod old_private;
 pub mod ops;
 pub mod people;
+pub mod picture_size;
 pub mod review;
 pub mod run;
 pub mod runner;

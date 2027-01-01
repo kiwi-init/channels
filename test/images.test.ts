@@ -213,3 +213,19 @@ test("the local image cache keeps a channel under its cap and removes the least 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a picture goes out with its size, inside the message and stored apart, and any size a sender wrote is still read", async () => {
+  const bytes = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x1e\0\0\0\x14\x08\x02\0\0\0crc!", "latin1");
+  const img: ImageAttachment = { name: "s.png", mime: "image/png", data: bytes.toString("base64") };
+  const read = async (seq: number) => (await ownerCh.history(seq - 1)).messages.find((m) => m.seq === seq)!;
+  expect((await read(await memberCh.send("inline", { imgs: [img] }))).imgs).toEqual([{ ...img, width: 30, height: 20 }]);
+  expect(await memberCh.putImage({ ...img, data: img.data! })).toMatchObject({ width: 30, height: 20 });
+  await ownerCh.setImageRefs(true);
+  const apart = (await read(await memberCh.send("apart", { imgs: [img] }))).imgs![0]!;
+  expect(apart).toEqual({ name: "s.png", mime: "image/png", ref: apart.ref!, width: 30, height: 20 });
+  const odd = { ...apart, width: "wide", height: -4 } as unknown as ImageAttachment;
+  const got = await read(await memberCh.send("odd", { imgs: [odd] }));
+  expect([got.sigOk, got.imgs]).toEqual([true, [odd]]);
+  expect(await ownerCh.image(got.imgs![0]!)).toBe(img.data!);
+  await ownerCh.setImageRefs(false);
+});

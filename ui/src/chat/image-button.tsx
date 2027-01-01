@@ -2,6 +2,7 @@ import "~/i18n/en/chat-later"
 import { useEffect, useState } from "react"
 
 import { FEED_BOX, keyOf, scaleFor, thumbs, warmFor, type Shot } from "~/chat/thumbs"
+import { onScreen } from "~/chat/picture-box"
 import { t } from "~/i18n/i18n"
 import type { Image } from "~/model"
 
@@ -40,7 +41,7 @@ export function ImageButton({ image, onOpen }: { image: Image; onOpen: (url: str
   const src = useThumb(image.id, image.url, FEED_BOX)
   const width = image.width || undefined
   const height = image.height || undefined
-  const style = width && height ? { aspectRatio: `${width} / ${height}` } : undefined
+  const style = width && height ? onScreen({ width, height }) : undefined
   return (
     <button
       type="button"
@@ -49,7 +50,7 @@ export function ImageButton({ image, onOpen }: { image: Image; onOpen: (url: str
       onClick={() => onOpen(image.url, image.alt)}
     >
       <img src={src} alt={image.alt} width={width} height={height} style={style} draggable={src === image.url ? undefined : false} />
-      {src !== image.url && <img className="msg-image-full" src={image.url} alt={image.alt} width={width} height={height} style={style} />}
+      {src !== image.url && <img className="msg-image-full" src={image.url} alt={image.alt} width={width} height={height} />}
     </button>
   )
 }

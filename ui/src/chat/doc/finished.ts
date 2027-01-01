@@ -1,5 +1,5 @@
 import { store } from "~/live/value"
-import type { BlockFiles, Message, Where } from "~/model"
+import type { BlockFiles, Image, ImageSpot, Message, Where } from "~/model"
 import { wrote } from "~/words"
 
 export interface Line {
@@ -30,14 +30,39 @@ function mirrors(own: NonNullable<Message["images"]>, imgs: BlockFiles["imgs"]):
   })
 }
 
+export function twinsOf(own: readonly (Image | ImageSpot)[], imgs: BlockFiles["imgs"]): (string | undefined)[] {
+  const stored = new Set(imgs.map((i) => i.ref.id))
+  const ids = new Set(own.map((o) => o.id))
+  const looseOwn = own.filter((o) => o.id === undefined || !stored.has(o.id))
+  const looseImgs = imgs.filter((i) => !ids.has(i.ref.id))
+  return own.map((o) => {
+    if (o.id !== undefined && stored.has(o.id)) return o.id
+    const [img, ...others] = looseImgs.filter((i) => i.name === o.alt && i.ref.size === o.bytes)
+    const isOnlyOne = !others.length && looseOwn.filter((l) => l.alt === o.alt && l.bytes === o.bytes).length === 1
+    return isOnlyOne ? img?.ref.id : undefined
+  })
+}
+
+const alreadyRead = (own: readonly (Image | ImageSpot)[], twins: readonly (string | undefined)[]): Map<string, Image> =>
+  new Map(own.flatMap((o, i): [string, Image][] => (twins[i] !== undefined && !("spot" in o) ? [[twins[i], o]] : [])))
+
+const pointed = (own: readonly (Image | ImageSpot)[], twins: readonly (string | undefined)[]): (Image | ImageSpot)[] =>
+  own.map((o, i) => (twins[i] !== undefined && "spot" in o && o.state === "waiting" ? { ...o, twin: twins[i] } : o))
+
 export function withDocMedia(m: Message, media: BlockFiles | undefined, typed = false): Message {
   const own = m.images ?? []
   const fromBlock = !own.length || (typed && !!media && mirrors(own, media.imgs))
   const imgs = fromBlock ? (media?.imgs ?? []) : []
   const files = m.files?.length ? m.files : (media?.files ?? [])
-  if (!imgs.length && !files.length) return m
-  const row = { ...m, docMedia: { imgs, files } }
-  if (own.length && fromBlock) delete row.images
+  const twins = own.length && media ? twinsOf(own, media.imgs) : []
+  const isPointed = !fromBlock && twins.some((twin, i) => twin !== undefined && "spot" in own[i]!)
+  const base = isPointed ? { ...m, images: pointed(own, twins) } : m
+  if (!imgs.length && !files.length) return base
+  const row: Message = { ...base, docMedia: { imgs, files } }
+  if (own.length && fromBlock) {
+    delete row.images
+    row.docRead = alreadyRead(own, twins)
+  }
   return row
 }
 

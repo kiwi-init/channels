@@ -35,7 +35,6 @@ const rows = (page: Page, text: string) => page.locator(".v2-main article.msg", 
 interface Blocks {
   docs: number;
   hidden: number;
-  hiddenWithChildren: number;
   shown: { text: string; children: number }[];
 }
 
@@ -46,7 +45,6 @@ const blocksOf = (page: Page): Promise<Blocks> =>
     return {
       docs: document.querySelectorAll(".v2-main .thread-doc").length,
       hidden: hidden.length,
-      hiddenWithChildren: hidden.filter((b) => b.childElementCount > 0 && !b.classList.contains("is-empty")).length,
       shown: all.filter((b) => !b.classList.contains("is-hidden")).map((b) => ({ text: b.textContent ?? "", children: b.childElementCount })),
     };
   });

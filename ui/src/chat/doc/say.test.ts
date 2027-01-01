@@ -1,14 +1,15 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, test } from "bun:test"
 import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
-import { blocksOf, mediaOfBlock, newBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
+import { blocksOf, mediaOfBlock, newBlock, threadOf, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { changeBlock } from "~/chat/doc/change-block"
-import { LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
+import { takeOutBlock } from "~/chat/doc/give-back"
+import { holdDoc, LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { putAll, type DocMedia } from "~/chat/doc/media"
 import { attached, composerKey, drafts, giveBack } from "~/chat/drafts"
 import type { BlockFiles, Upload } from "~/model"
@@ -637,5 +638,97 @@ describe("a file for a line that answers a message still on its way", () => {
     expect([uploads, posts, back]).toEqual([[], [], ["here it is"]])
     expect(blocksOf(live.doc)).toEqual([])
     live.destroy()
+  })
+})
+
+describe("only what the message box sends goes out", () => {
+  const draftFromAnOldApp = (doc: Y.Doc): string => {
+    const old = new Y.Doc()
+    const { id } = newBlock(old, "text", "jow", "half a thought")
+    const line = threadOf(old).get(0)
+    if (!(line instanceof Y.XmlElement)) throw new Error("no line")
+    line.setAttribute("re", "12")
+    line.setAttribute("quote", "ship it friday")
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(old))
+    return id
+  }
+  const cancelQuote = (doc: Y.Doc): void => {
+    const line = threadOf(doc).get(0)
+    if (!(line instanceof Y.XmlElement)) throw new Error("no line")
+    line.removeAttribute("re")
+    line.removeAttribute("quote")
+  }
+
+  test("a line an old app left unsent never goes out unasked with your next message, also when you cancelled its quote here", async () => {
+    const { live, posts, open } = liveFor("jow")
+    const draft = draftFromAnOldApp(live.doc)
+    open()
+    cancelQuote(live.doc)
+    live.say("my message", null, () => {})
+    live.say("and one more", null, () => {})
+    await wait(0)
+    expect(posts.map((p) => p.text)).toEqual(["my message", "and one more"])
+    const kept = blocksOf(live.doc).find((b) => b.id === draft)
+    expect([kept?.text, kept?.posted, kept?.sent]).toEqual(["half a thought", undefined, undefined])
+    live.destroy()
+  })
+
+  test("a message refused while an old draft lies in the document comes back into the box alone, and the draft stays as it is", async () => {
+    const { live, posts, open } = liveFor("jow", () => false)
+    const draft = draftFromAnOldApp(live.doc)
+    const before = blocksOf(live.doc)
+    const back: string[] = []
+    open()
+    live.say("my message", null, (text) => back.push(text))
+    await wait(0)
+    expect(posts.map((p) => p.text)).toEqual(["my message"])
+    expect(back).toEqual(["my message"])
+    expect(before.map((b) => b.id)).toEqual([draft])
+    expect(blocksOf(live.doc)).toEqual(before)
+    live.destroy()
+  })
+
+  test("a line taken out leaves the document, and nothing is taken out of a closed one", () => {
+    const { live } = liveFor("jow")
+    live.say("first", null, () => {})
+    live.say("second", null, () => {})
+    const [first, second] = blocksOf(live.doc)
+    takeOutBlock(second!.id)
+    expect(lines(live.doc)).toEqual(["first"])
+    const { doc } = live
+    live.destroy()
+    takeOutBlock(first!.id)
+    expect(lines(doc)).toEqual(["first"])
+  })
+
+  test("the thread closes before a picture is up: the document stays open, and the line goes out with its picture", async () => {
+    const posts: [string, number | undefined][] = []
+    const upload = Promise.withResolvers<readonly BlockMedia[]>()
+    const held = holdDoc(
+      "closed-mid-upload",
+      () => new LiveDoc(relayOf(new Y.Doc()), undefined, () => {}, { me: "jow", post: (text, _block, _reply, files) => (posts.push([text, files?.imgs.length]), Promise.resolve(true)) })
+    )
+    let isClosed = false
+    held.live.doc.on("destroy", () => void (isClosed = true))
+    held.live.say(
+      "look at this",
+      null,
+      () => {},
+      () => upload.promise
+    )
+    await wait(0)
+    jest.useFakeTimers()
+    try {
+      held.release()
+      jest.advanceTimersByTime(5 * 60_000)
+      expect([isClosed, posts.length]).toEqual([false, 0])
+      upload.resolve([{ image: await media.putImage({ name: "board.png", mime: "image/png", data: "iVBORw==" }) }])
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      expect(posts).toEqual([["look at this", 1]])
+      jest.advanceTimersByTime(60_000)
+      expect(isClosed).toBe(true)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })

@@ -492,11 +492,19 @@ fn file_mime(path: &str) -> &'static str {
 /// A file read for a send: its name, MIME and bytes.
 type LocalFile = (String, &'static str, Vec<u8>);
 
+fn image_named(name: &str, mime: &str, raw: &[u8]) -> Value {
+    let mut img = json!({ "name": name, "mime": mime, "data": kiwi_proto::b64::to_base64(raw) });
+    if let Some((width, height)) = super::picture_size::picture_size(raw) {
+        img["width"] = width.into();
+        img["height"] = height.into();
+    }
+    img
+}
+
 /// The images and files a message names, read where the CLI runs (attach.ts loadImages and
 /// loadFiles): images inline as `{name, mime, data}`, files as their bytes. Errors are the
 /// TypeScript's text; nothing is stored until all of them load.
 fn load_attachments(c: &CmdParams) -> Result<(Vec<Value>, Vec<LocalFile>), Failure> {
-    use kiwi_proto::b64::to_base64;
     use kiwi_proto::wire::{MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES};
     let image_paths = paths(c, "image");
     if image_paths.len() > MAX_IMAGES {
@@ -528,14 +536,10 @@ fn load_attachments(c: &CmdParams) -> Result<(Vec<Value>, Vec<LocalFile>), Failu
                 .and_then(|s| s.to_str())
                 .unwrap_or("image")
                 .to_owned();
-            imgs.push(json!({
-                "name": format!("{stem}.webp"),
-                "mime": "image/webp",
-                "data": to_base64(&webp),
-            }));
+            imgs.push(image_named(&format!("{stem}.webp"), "image/webp", &webp));
             continue;
         }
-        imgs.push(json!({ "name": file_name, "mime": mime, "data": to_base64(&raw) }));
+        imgs.push(image_named(&file_name, mime, &raw));
     }
     let file_paths = paths(c, "attach");
     if file_paths.len() > MAX_FILES {
