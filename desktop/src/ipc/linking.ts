@@ -3,7 +3,7 @@ import { mutate } from "../store.ts";
 
 export function linkingCalls(): Serves<"forgetPhone"> {
   return {
-    forgetPhone: (at: number) =>
+    forgetPhone: (at) =>
       mutate((s) => {
         s.phones = (s.phones ?? []).filter((p) => p.at !== at);
       }),

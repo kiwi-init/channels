@@ -18,7 +18,7 @@ const was = g.window;
 g.window = {
   addEventListener: () => {},
   kiwi: {
-    getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [computer("here", true), computer("old")], phones: [], pending: [], personalities: [] }),
+    getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [computer("here", true), computer("old")], phones: [], personalities: [] }),
     onStore: () => {},
     forgetComputer: async (pk: string) => void touched.push(`forget ${pk}`),
   },

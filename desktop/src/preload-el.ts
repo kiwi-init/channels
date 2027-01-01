@@ -1,8 +1,8 @@
-import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { contextBridge, ipcRenderer } from "electron";
 
 import type { KeysReply, KeysRequest } from "./bridge.ts";
 import { makeBridge, type Call, type CallArgs, type CallValue, type Push, type Pushes } from "./calls.ts";
-import { answered, BOOT, bootOf, CALL, CARRIED, DROPPED, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
+import { answered, BOOT, bootOf, CALL, CARRIED, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import type { KeysFrame } from "./keys-controller.ts";
 import { keysPort } from "./keys-page.ts";
 import { imagesIn } from "./old-page-images.ts";
@@ -30,17 +30,6 @@ function listen<P extends Push>(name: P, cb: (value: Pushes[P]) => void): () => 
   set.add(cb);
   return () => void set.delete(cb);
 }
-
-const MAX_DROPPED = 20;
-
-window.addEventListener(
-  "drop",
-  (e) => {
-    const files = [...(e.dataTransfer?.files ?? [])].slice(0, MAX_DROPPED);
-    ipcRenderer.send(DROPPED, files.map((f) => webUtils.getPathForFile(f)).filter(Boolean));
-  },
-  true,
-);
 
 function tellLanguage(): void {
   const root = document.documentElement;

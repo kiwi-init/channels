@@ -95,7 +95,7 @@ function copyOf(v: unknown): TurnCopy {
   }
 }
 
-function payloadOf(v: unknown): TurnPayload | null {
+export function turnPayload(v: unknown): TurnPayload | null {
   const r = raw(v);
   const [id, from] = [text(r?.["id"]), text(r?.["from"])];
   if (!r || !id || !from || typeof r["body"] !== "string") return null;
@@ -114,7 +114,7 @@ function replyOf(v: unknown): TurnReply | null {
 
 export function readTurn(v: unknown): LeadTurn | null {
   const r = raw(v);
-  const payload = payloadOf(r?.["payload"]);
+  const payload = turnPayload(r?.["payload"]);
   if (!r || !payload || typeof r["at"] !== "number") return null;
   const state = raw(r["session"]);
   const session = text(r["session"]) ?? text(state?.["state"]);

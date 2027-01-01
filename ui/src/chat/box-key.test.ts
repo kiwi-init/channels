@@ -20,7 +20,7 @@ const localStorage = {
 }
 const as = (pk: string, code = CODE) => ({ code, label: "jow", pk, at: 1, access: { roomId: "room" } }) as unknown as ChannelView
 let aside: ChannelView[] = []
-const snapshot = (...channels: ChannelView[]) => ({ relayUrl: "", person: null, channels, aside, computers: [], phones: [], pending: [], personalities: [] }) as unknown as StoreSnapshot
+const snapshot = (...channels: ChannelView[]) => ({ relayUrl: "", person: null, channels, aside, computers: [], phones: [], personalities: [] }) as unknown as StoreSnapshot
 let publish: (next: StoreSnapshot) => void = () => {}
 const here = (...channels: ChannelView[]) => publish(snapshot(...channels))
 

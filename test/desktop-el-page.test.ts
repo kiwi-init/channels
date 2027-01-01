@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 
-import { answered, answering, bootOf, droppedPaths, fromOurPage } from "../desktop/src/el-bridge.ts";
+import { answered, answering, bootOf, fromOurPage } from "../desktop/src/el-bridge.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_URL, pageHeaders, pageSearch, pageUrl, permitted, served } from "../desktop/src/el-page.ts";
 import { csp } from "../desktop/src/guard.ts";
 
@@ -125,11 +125,5 @@ describe("Electron's bridge answers only the page's top frame (T59)", () => {
     expect(answered<number>({ ok: true, value: 3 })).toBe(3);
     expect(() => answered({ ok: false, message: "no" })).toThrow("no");
     expect(() => answered(null)).toThrow("the app answered with nothing");
-  });
-
-  test("dropped paths are strings, capped", () => {
-    expect(droppedPaths(["/a.png", 3, "", "/b.png"], 20)).toEqual(["/a.png", "/b.png"]);
-    expect(droppedPaths(["/a", "/b", "/c"], 2)).toEqual(["/a", "/b"]);
-    expect(droppedPaths("nope", 20)).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import type { SignInResult } from "../bridge.ts";
 import type { Serves } from "../calls.ts";
+import { textOf } from "../given.ts";
 import type { Host } from "../host.ts";
 import { githubSignInToken, githubSignsIn, relayConfig, signInToken, storeSignIns } from "../signin.ts";
 import { signInAttempt, signInWithGithub, stopSignIn } from "./github.ts";
@@ -21,7 +22,8 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
       host.tellKeys({ type: "seats", ...keysView() });
       return { token };
     },
-    devSignIn: async (name: string) => {
+    devSignIn: async (given) => {
+      const name = textOf(given, "a name to sign in with");
       const attempt = signInAttempt();
       const config = await relayConfig(store.relayUrl);
       attempt.throwIfAborted();

@@ -4,7 +4,7 @@ import type { ChannelView, StoreSnapshot } from "@kiwi/secrets/secrets.ts";
 
 const disk = new Map<string, string>();
 const localStorage = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v), removeItem: (k: string) => void disk.delete(k) };
-const nobody: StoreSnapshot = { relayUrl: "", person: null, channels: [], aside: [], computers: [], phones: [], pending: [], personalities: [] };
+const nobody: StoreSnapshot = { relayUrl: "", person: null, channels: [], aside: [], computers: [], phones: [], personalities: [] };
 let publish: (next: StoreSnapshot) => void = () => {};
 let stored: (e: { key: string }) => void = () => {};
 const was = (["window", "localStorage"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);

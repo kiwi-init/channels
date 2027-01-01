@@ -1,8 +1,7 @@
+import { fileDrag } from "@kiwi/app/dropped.ts"
 import { useEffect, useEffectEvent, useState, type ClipboardEvent, type DragEvent as ReactDragEvent, type RefObject } from "react"
 
 import { RASTER_MIMES } from "@kiwi/core/protocol.ts"
-import { fileDrag, takeDropped } from "@kiwi/app/dropped.ts"
-import { takePasted } from "@kiwi/app/pasted.ts"
 import type { Tone } from "~/kit/tone"
 import type { Upload } from "~/model"
 
@@ -116,13 +115,7 @@ export function useAttach({
 
   const takeIn = (dt: DataTransfer) => {
     setDropping(false)
-    if (dt.files.length) return attach([...dt.files])
-    track(
-      takeDropped(dt).then(({ files: dropped, refused: why }) => {
-        for (const w of why) toast(w, "error")
-        attach(dropped)
-      })
-    )
+    if (dt.files.length) attach([...dt.files])
   }
 
   const dropped = useEffectEvent((dt: DataTransfer) => takeIn(dt))
@@ -131,7 +124,7 @@ export function useAttach({
 
   const paste = (e: ClipboardEvent<HTMLElement>) => {
     const images = pastedFiles(e.clipboardData, anyFile)
-    if (!images.length) return track(takePasted(e.clipboardData).then((f) => f && attach([f])))
+    if (!images.length) return
     if (!e.clipboardData.getData("text/plain")) e.preventDefault()
     attach(images)
   }

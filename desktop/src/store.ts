@@ -3,7 +3,7 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import type { Personality } from "@kiwi/core/personality.ts";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
-import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
+import type { ChannelIdentityView, ComputerView, KeysAtRest, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
 import type { StartedOver } from "./devices.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
@@ -20,7 +20,7 @@ export interface StoreFile {
   aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
-  pending: PendingItem[];
+  pending: unknown[];
   /** A dev relay's sign-in: the name it took ("dev:<name>"). On any other relay the GitHub link signs in. */
   signin?: { access: string };
   github?: { login: string; id: number; token: string; at: number; relay?: string; clientId?: string };

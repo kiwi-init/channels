@@ -1,6 +1,7 @@
 import { generateIdentity } from "@kiwi/core/identity.ts";
-import type { ComputerView, PendingItem, PersonView } from "../bridge.ts";
+import type { ComputerView, PersonView } from "../bridge.ts";
 import type { Serves } from "../calls.ts";
+import { textOf } from "../given.ts";
 import { mergePublicChannels, migrateEntries, movedRelay, normalizeRelay, publicPerson } from "../guard.ts";
 import type { Host } from "../host.ts";
 import { unpairAt } from "../remote.ts";
@@ -16,9 +17,9 @@ function unpair(gone: readonly ComputerView[]): void {
   for (const c of gone) void unpairAt(asker, c.machinePk);
 }
 
-export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "forgetComputer" | "setPending"> {
+export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "forgetComputer"> {
   return {
-    setRelayUrl: (url: string) => {
+    setRelayUrl: (url) => {
       const norm = normalizeRelay(url);
       if (!norm) throw new Error("that isn't a relay URL (https, or http on localhost)");
       stopSignIn();
@@ -32,7 +33,8 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
       host.reload();
       return norm;
     },
-    createPerson: async (name: string) => {
+    createPerson: async (given) => {
+      const name = textOf(given, "a person's name");
       if (store.person || store.enrolled || makingPerson) throw new Error("this app already has your person key");
       makingPerson = true;
       try {
@@ -51,8 +53,8 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
         makingPerson = false;
       }
     },
-    saveChannels: (channels: unknown) => mutate((s) => (s.channels = mergePublicChannels(s.channels, channels))),
-    migrateChannels: (entries: unknown) => {
+    saveChannels: (channels) => mutate((s) => (s.channels = mergePublicChannels(s.channels, channels))),
+    migrateChannels: (entries) => {
       if (store.migrated) return 0;
       const { channels, added } = migrateEntries(store.channels, entries);
       mutate((s) => {
@@ -61,13 +63,12 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
       });
       return added;
     },
-    forgetComputer: (machinePk: string) => {
+    forgetComputer: (machinePk) => {
       const gone = store.computers.filter((c) => c.machinePk === machinePk);
       if (!gone.length) return;
       if (gone.some((c) => c.own)) throw new Error("this is the computer Channels runs on, so it stays");
       mutate((s) => (s.computers = s.computers.filter((c) => c.machinePk !== machinePk)));
       unpair(gone);
     },
-    setPending: (pending: PendingItem[]) => mutate((s) => (s.pending = pending)),
   };
 }

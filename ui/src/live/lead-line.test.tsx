@@ -142,7 +142,7 @@ function daemon(reach: TurnReach = REACH) {
     return turn
   }
   const kiwi = {
-    getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+    getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [], phones: [], personalities: [] }),
     onStore: () => () => {},
     leadReach: async () => state.reach,
     leadSend: async (s: TurnSend) => {

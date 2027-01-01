@@ -10,7 +10,7 @@ function messageOf(message: unknown): string {
 
 export function uiCalls(errors: PageErrors = pageErrors): Serves<"uiError" | "pageError"> {
   return {
-    uiError: (message: string) => errors.ui(messageOf(message)),
-    pageError: (message: string) => errors.page(messageOf(message)),
+    uiError: (message) => errors.ui(messageOf(message)),
+    pageError: (message) => errors.page(messageOf(message)),
   };
 }

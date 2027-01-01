@@ -4,7 +4,7 @@ const g = globalThis as { window?: unknown };
 const was = g.window;
 const computer = (machinePk: string) => ({ label: machinePk, os: "linux", machinePk, machineXpk: "x", personPk: "p", at: 1 });
 type Row = ReturnType<typeof computer> & { own?: boolean };
-const loaded = { relayUrl: "https://relay.example", person: null, channels: [], computers: [computer("old")] as Row[], phones: [], pending: [], personalities: [] };
+const loaded = { relayUrl: "https://relay.example", person: null, channels: [], computers: [computer("old")] as Row[], phones: [], personalities: [] };
 const asked: unknown[] = [];
 let push: (s: typeof loaded) => void = () => {};
 const kiwi: Record<string, unknown> = {

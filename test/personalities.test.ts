@@ -49,7 +49,7 @@ describe("personalities on the person's account", () => {
   });
 
   test("the desktop's snapshot hands the page only valid ones, and none from an older store", () => {
-    const base = { relayUrl: "https://r.example", person: null, channels: [], computers: [], pending: [] };
+    const base = { relayUrl: "https://r.example", person: null, channels: [], computers: [] };
     expect(snapshotOf(base).personalities).toEqual([]);
     expect(snapshotOf({ ...base, personalities: [webOnly, { ...webOnly, id: "BAD" }] }).personalities).toEqual([webOnly]);
   });

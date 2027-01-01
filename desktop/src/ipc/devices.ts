@@ -3,6 +3,7 @@ import { decodeJoinCode } from "@kiwi/core/join-code.ts";
 import type { ChannelIdentityView } from "../bridge.ts";
 import { daemonKeep } from "../daemon-client.ts";
 import type { Serves } from "../calls.ts";
+import { idOf, keptAgents } from "../given.ts";
 import { publicPerson } from "../guard.ts";
 import { asideEntries, asideSeats, publicAccess } from "../public-channel.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../devices.ts";
@@ -11,6 +12,9 @@ import { relayConfig, signInToken, storeSignIns } from "../signin.ts";
 import { listedChannels, mutate, store, upsertComputer } from "../store.ts";
 
 const OS_NAMES: Partial<Record<NodeJS.Platform, string>> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
+
+const ASKING = "the device that asks";
+const DEVICE = "the device";
 
 const label = () => os.hostname().split(".")[0] || "this computer";
 export const osName = (): string => OS_NAMES[process.platform] ?? process.platform;
@@ -94,19 +98,19 @@ export function devicesCalls(
   });
   return {
     enrollPoll: () => host.poll(),
-    enrollAnswer: (id: string) => host.answer(id),
-    enrollConfirm: (id: string, digits: string) => host.confirm(id, digits),
-    enrollDeny: (id: string) => host.deny(id),
+    enrollAnswer: (id) => host.answer(idOf(id, ASKING)),
+    enrollConfirm: (id, digits) => host.confirm(idOf(id, ASKING), idOf(digits, "the digits")),
+    enrollDeny: (id) => host.deny(idOf(id, ASKING)),
     enrollBegin: () => enrollee.begin(),
     enrollStatus: () => enrollee.status(),
     enrollKeep: () => enrollee.keep(),
     enrollCancel: () => enrollee.cancel(),
     devices: () => host.list(),
-    forgetDevice: (id: string) => host.forget(id),
-    renewDevice: (id: string) => host.renew(id),
+    forgetDevice: (id) => host.forget(idOf(id, DEVICE)),
+    renewDevice: (id) => host.renew(idOf(id, DEVICE)),
     deviceNews: () => host.news(),
     startOver: () => host.startOver(),
-    cancelStartOver: (id: string) => host.cancelStartOver(id),
-    keepAgents: (code: string, agents: { pk: string; from: string }[]) => daemonKeep(decodeJoinCode(code).roomId, agents),
+    cancelStartOver: (id) => host.cancelStartOver(idOf(id, "the new start to cancel")),
+    keepAgents: (code, agents) => daemonKeep(decodeJoinCode(idOf(code, "the project's code")).roomId, keptAgents(agents)),
   };
 }

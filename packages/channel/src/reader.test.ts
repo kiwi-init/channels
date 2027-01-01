@@ -12,7 +12,7 @@ const localStorage = {
   },
   removeItem: (k: string) => void disk.delete(k),
 };
-const nobody: StoreSnapshot = { relayUrl: "", person: null, channels: [], aside: [], computers: [], phones: [], pending: [], personalities: [] };
+const nobody: StoreSnapshot = { relayUrl: "", person: null, channels: [], aside: [], computers: [], phones: [], personalities: [] };
 let publish: (next: StoreSnapshot) => void = () => {};
 const was = (["window", "localStorage"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage });
