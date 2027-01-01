@@ -326,35 +326,6 @@ function useMachines(): ReadonlyMap<string, boolean | null> {
   return online
 }
 
-const uiUpdate = (() => {
-  let value: { version: string } | null = null
-  const listeners = new Set<Listener>()
-  let started = false
-  const set = (next: { version: string } | null) => {
-    value = next
-    for (const l of listeners) l()
-  }
-  const start = () => {
-    if (started) return
-    started = true
-    const b = bridge()
-    if (!b?.getUiUpdate) return
-    void b
-      .getUiUpdate()
-      .then(set)
-      .catch(() => {})
-    b.onUiUpdate(set)
-  }
-  return {
-    get: () => value,
-    subscribe: (l: Listener) => {
-      start()
-      listeners.add(l)
-      return () => void listeners.delete(l)
-    },
-  }
-})()
-
 export const moved = (() => {
   const value = store<MovedView | null>(null)
   let started = false
@@ -430,7 +401,6 @@ export function useAccount(): Account | null {
   const linked = useSyncExternalStore(github.subscribe, github.get)
   const code = useSyncExternalStore(githubCode.subscribe, githubCode.get)
   const gate = useSyncExternalStore(githubGate.subscribe, githubGate.get)
-  const look = useSyncExternalStore(uiUpdate.subscribe, uiUpdate.get)
   const home = useSyncExternalStore(moved.subscribe, moved.get)
   const stuck = useSyncExternalStore(stuckSwap.subscribe, stuckSwap.get)
   const enroll = useSyncExternalStore(enrollAsk.subscribe, enrollAsk.get)
@@ -464,7 +434,6 @@ export function useAccount(): Account | null {
               },
             }
           : {}),
-      ...(look ? { uiUpdate: look } : {}),
       ...(home ? { moved: home } : {}),
       key: person.pk.slice(0, 8),
       personPk: person.pk,
@@ -478,5 +447,5 @@ export function useAccount(): Account | null {
       ...(notes ? { listNotes: notes } : {}),
       ...(code ? { githubCode: code } : {}),
     }
-  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, look, home, notes, unsealed, enroll, trouble, signed, news])
+  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, home, notes, unsealed, enroll, trouble, signed, news])
 }

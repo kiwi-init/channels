@@ -1,5 +1,4 @@
 import { logMainError, logMainLine } from "./main-log.ts";
-import { hearUi } from "./ui-signals.ts";
 
 const WINDOW_MS = 60_000;
 export const PAGE_ERRORS_PER_WINDOW = 20;
@@ -34,5 +33,3 @@ export function pageErrorLog(now: () => number = () => performance.now()): PageE
 }
 
 export const pageErrors = pageErrorLog();
-
-export const hearPageErrors = (errors: PageErrors = pageErrors): void => hearUi({ ready: () => {}, error: errors.ui });
