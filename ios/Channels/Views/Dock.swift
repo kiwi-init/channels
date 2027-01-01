@@ -214,11 +214,7 @@ struct Dock: View {
             model.chosen(items.map { item -> PhotoSource in { try await item.loadTransferable(type: Data.self) } })
         }
         .onChange(of: choosing) { _, now in
-            guard !now else { return }
-            Task {
-                try? await Task.sleep(for: .milliseconds(500))
-                if !choosing { model.chosen([]) }
-            }
+            if !now { model.closedPicker() }
         }
     }
 

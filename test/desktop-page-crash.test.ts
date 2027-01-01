@@ -21,7 +21,7 @@ function keeper(answer: boolean) {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-describe("the Electrobun window's page, when its web content process ends (T439)", () => {
+describe("the window's page, when its web content process ends (T439)", () => {
   test("three ends in a minute reload by themselves, each written to the log; the fourth asks, and Reload reloads", async () => {
     const k = keeper(true);
     for (const at of [0, 1_000, 2_000]) {

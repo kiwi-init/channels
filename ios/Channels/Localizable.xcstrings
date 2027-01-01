@@ -254,6 +254,34 @@
         }
       }
     },
+    "%@ isn't in the channel any more, so you can't write here." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はもうチャンネルにいないため、ここには書き込めません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@님은 더 이상 채널에 없어서 여기에 쓸 수 없습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não está mais no canal, então você não pode escrever aqui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已不在频道里，所以你不能在这里写消息。"
+          }
+        }
+      }
+    },
     "%@ replied" : {
       "localizations" : {
         "ja" : {
@@ -5797,6 +5825,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此频道已不存在"
+          }
+        }
+      }
+    },
+    "This conversation is between two others, so you can't write here." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これはほかの 2 人の会話なので、ここには書き込めません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 둘 사이의 대화라서 여기에 쓸 수 없습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conversa é entre outros dois, então você não pode escrever aqui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是另外两位之间的对话，所以你不能在这里写消息。"
           }
         }
       }

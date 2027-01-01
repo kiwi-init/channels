@@ -7,9 +7,6 @@ export const MAX_PENDING_LINKS = 32;
 const MAX_LINK = 2048;
 
 const pending: string[] = [];
-let opened = 0;
-
-export const linksOpened = (): number => opened;
 
 export const takeDeepLink = (): string | null => pending.shift() ?? null;
 
@@ -20,13 +17,6 @@ export function queueDeepLink(url: string): boolean {
   if (!opensChannel(url)) return false;
   if (pending.length === MAX_PENDING_LINKS) pending.shift();
   pending.push(url);
-  opened += 1;
   host().push("deepLink", url);
   return true;
-}
-
-export function handleDeepLink(url: string, token?: string): void {
-  if (!queueDeepLink(url)) return;
-  const shell = host();
-  if (shell.app.ready()) shell.showWindow(token);
 }

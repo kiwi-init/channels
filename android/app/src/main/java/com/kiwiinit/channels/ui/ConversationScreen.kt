@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -75,6 +76,7 @@ import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.PlaceView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.Shut
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.PickState
 import com.kiwiinit.channels.model.leaveBox
@@ -163,9 +165,10 @@ fun ConversationScreen(
         }
         return
     }
-    val lastSeq = room.placeView(spot.place)?.lastSeq
-    LaunchedEffect(spot, lastSeq, resumed) {
-        if (resumed.isAtLeast(Lifecycle.State.RESUMED)) model.markRead(spot)
+    val place = room.placeView(spot.place)
+    val covered = updates || model.viewing || model.relinking
+    LaunchedEffect(spot, place?.lastSeq, place?.late, resumed, covered) {
+        if (resumed.isAtLeast(Lifecycle.State.RESUMED) && !covered) model.markRead(spot)
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().imePadding()) {
@@ -222,22 +225,38 @@ fun ConversationScreen(
                 }
             }
         }
-        Dock(
-            model = model,
-            room = room,
-            spot = spot,
-            replyTo = replyTo,
-            answering = answering,
-            focus = focus,
-            clearReply = { replyTo = null },
-            clearAnswer = { ask(null) },
-            modifier = Modifier.onFocusChanged { composing = it.hasFocus },
-            takeUp = { question ->
-                replyTo = null
-                model.sendingBack.remove(spot)
-                ask(question)
-            },
-        )
+        val place = room.placeView(spot.place)
+        val shut = place?.shut
+        if (shut == null || answering != null || spot in model.sendingBack) {
+            Dock(
+                model = model,
+                room = room,
+                spot = spot,
+                replyTo = replyTo,
+                answering = answering,
+                focus = focus,
+                clearReply = { replyTo = null },
+                clearAnswer = { ask(null) },
+                modifier = Modifier.onFocusChanged { composing = it.hasFocus },
+                takeUp = { question ->
+                    replyTo = null
+                    model.sendingBack.remove(spot)
+                    ask(question)
+                },
+            )
+        } else {
+            LaunchedEffect(Unit) { composing = false }
+            Text(
+                when (shut) {
+                    Shut.Left -> stringResource(R.string.shut_left, place.title)
+                    Shut.Others -> stringResource(R.string.shut_others)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Tone.current.ink2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
+            )
+        }
     }
     if (updates) UpdatesSheet(room) { updates = false }
 }

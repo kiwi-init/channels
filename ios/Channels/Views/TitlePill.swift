@@ -38,7 +38,7 @@ struct TitlePill: View {
     }
 
     @ViewBuilder private func line(_ status: String) -> some View {
-        if let ask = room.asks(in: spot.place).first {
+        if let ask = (room.asks(in: spot.place) + (spot.general ? room.elsewhere() : [])).first {
             Button {
                 answer(ask)
             } label: {

@@ -23,21 +23,6 @@ export interface SearchPlace {
   spawn(): SearchWorker;
 }
 
-const SMALL_HEAP = { name: "search", smol: true };
-
-export function bunSearchWorker(file: string): SearchWorker {
-  const worker = new Worker(file, SMALL_HEAP);
-  return {
-    postMessage: (ask) => worker.postMessage(ask),
-    terminate: () => worker.terminate(),
-    onReply: (fn) => worker.addEventListener("message", (e: MessageEvent<SearchReply>) => fn(e.data)),
-    onExit: (fn) => {
-      worker.addEventListener("error", (e) => fn(e.message));
-      worker.addEventListener("close", () => fn("exited"));
-    },
-  };
-}
-
 export async function indexKey(sk: string, roomId: string): Promise<string> {
   const enc = new TextEncoder();
   const base = await crypto.subtle.importKey("raw", enc.encode(sk), "HKDF", false, ["deriveBits"]);

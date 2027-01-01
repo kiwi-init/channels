@@ -3,6 +3,5 @@
   "compilerOptions": {
     "lib": ["ES2024", "DOM", "DOM.Iterable"]
   },
-  "include": ["scripts"],
-  "exclude": ["scripts/ui-dev-channel.ts"]
+  "include": ["scripts"]
 }

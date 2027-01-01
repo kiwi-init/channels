@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { openLink } from "@kiwi/core/open-link.ts";
 
-import { handleDeepLink, MAX_PENDING_LINKS, opensChannel, queueDeepLink, takeDeepLink } from "../desktop/src/deep-links.ts";
+import { MAX_PENDING_LINKS, opensChannel, queueDeepLink, takeDeepLink } from "../desktop/src/deep-links.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { fakeHost } from "./fake-host.ts";
 
@@ -43,13 +43,5 @@ describe("the links the app's main process hands to its window", () => {
     for (const link of links) queueDeepLink(link);
     expect(links.slice(2).map(() => takeDeepLink())).toEqual(links.slice(2));
     expect(takeDeepLink()).toBeNull();
-  });
-
-  test("the Electrobun handoff still shows the window and passes the activation token", () => {
-    const { host, did } = fakeHost();
-    useHost({ ...host, showWindow: (token) => void did.push(`show ${token}`) });
-    handleDeepLink("kiwi://join/first", "token");
-    expect(did).toEqual(["push deepLink", "show token"]);
-    expect(takeDeepLink()).toBe("kiwi://join/first");
   });
 });

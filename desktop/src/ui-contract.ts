@@ -1,8 +1,4 @@
-export const UI_CONTRACT = "3.29.0";
-
-export const UI_REQUIRES = "3.0.0";
-
-export const UI_DATA_SCHEMA = 1;
+export const UI_CONTRACT = "4.0.0";
 
 /**
  * Channel calls added after contract 1.10.0, by the contract that brought them. An older app lacks
@@ -213,6 +209,27 @@ export const UI_SURFACE_DELTAS: readonly (readonly [string, SurfaceDelta])[] = [
   ["3.27.0", { add: ["kiwi.foldersOn", "kiwi.placesOn", "kiwi.remoteHere", "kiwi.startAgentOn", "kiwi.stopAgentOn"], remove: [] }],
   ["3.28.0", { add: ["kiwi.deleteOldPrivate", "kiwi.oldPrivate"], remove: [] }],
   ["3.29.0", { add: [], remove: [] }],
+  [
+    "4.0.0",
+    {
+      add: [],
+      remove: [
+        "kiwi.bringBack",
+        "kiwi.bringBackOnly",
+        "kiwi.getAccentColor",
+        "kiwi.onAccent",
+        "kiwi.onFrost",
+        "kiwi.setLauncher",
+        "kiwi.upChoices",
+        "kiwi.upPlan",
+        "kiwi.upReports",
+        "kiwi.wallpaperBackdrop",
+        "kiwi.wallpaperTints",
+        "push:accent",
+        "push:frost",
+      ],
+    },
+  ],
 ];
 
 export function buildSurfaces(firstVersion: string, firstSurfaces: readonly string[], deltas: readonly (readonly [string, SurfaceDelta])[]): Record<string, readonly string[]> {
