@@ -46,9 +46,11 @@ enum Kept {
     }
 
     static func drop(_ code: String) {
-        for part in Part.allCases {
-            if let file = file(code, part) { remove(file) }
-        }
+        for part in Part.allCases { drop(code, part) }
+    }
+
+    static func drop(_ code: String, _ part: Part) {
+        if let file = file(code, part) { remove(file) }
     }
 
     static func wipe() {

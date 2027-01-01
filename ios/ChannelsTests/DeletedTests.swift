@@ -52,9 +52,20 @@ final class DeletedTests: XCTestCase {
         room.messages = [
             line(901, "The release is on Thursday.", edited: true), line(902, "", deleted: true), line(903, "Did you see it?", quoting: 902, quoteDeleted: true),
         ]
-        room.changed = Array(room.messages.prefix(2))
+        room.changed = room.messages.prefix(2).map(change)
         model.take(.room(room))
         try await shot(window, "messages deleted and edited")
+    }
+
+    func testWhatWasKeptGoesWhenTheEngineSaysSo() throws {
+        let (model, room) = try start()
+        defer { Kept.drop(room.code) }
+        model.take(.kept(room.code, Data("{\"v\":2}".utf8)))
+        Kept.save(room.code, .late, Data("{}".utf8))
+        XCTAssertNotNil(Kept.load([room.code], .history)[room.code])
+        model.take(.forget(room.code))
+        XCTAssertNil(Kept.load([room.code], .history)[room.code])
+        XCTAssertNotNil(Kept.load([room.code], .late)[room.code], "what opened late is another file")
     }
 
     private func show(_ model: AppModel, _ code: String) throws -> UIWindow {
@@ -90,8 +101,12 @@ final class DeletedTests: XCTestCase {
 
     private func hears(_ model: AppModel, _ changed: [MessageView]) {
         guard var room = model.rooms.values.first else { return XCTFail("no channel") }
-        room.changed = changed
+        room.changed = changed.map(change)
         model.take(.room(room))
+    }
+
+    private func change(_ m: MessageView) -> ChangeView {
+        ChangeView(seq: m.seq, deleted: m.isDeleted, body: m.body, shown: m.shown, plain: m.plain)
     }
 
     private func line(_ seq: Int, _ words: String, from: String = "ana", quoting: Int? = nil, quoteDeleted: Bool = false, deleted: Bool = false, edited: Bool = false)

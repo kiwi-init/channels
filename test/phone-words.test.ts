@@ -8,10 +8,11 @@ import type { ChannelState } from "@kiwi/core/state.ts";
 
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
-import { Keeping } from "../ios/engine/keeping.ts";
+import { asKeptNow, Keeping, keptNow } from "../ios/engine/keeping.ts";
 import { Room, type Held } from "../ios/engine/room.ts";
 import { standAsk } from "../ios/engine/stand.ts";
-import type { RoomView } from "../ios/engine/wire.ts";
+import type { Push, RoomView } from "../ios/engine/wire.ts";
+import { NO_CHANGES } from "../ios/engine/words.ts";
 
 const KEY = newChannelKey();
 const ROOM = "a".repeat(32);
@@ -103,6 +104,7 @@ function phone(head: number, offline = false) {
       for (const l of log) on({ _tag: "Message", message: l.message, row: l.row });
       await wait(90);
     },
+    tells: (ev: unknown) => on(ev),
     locks: (l: Logged) => {
       locked.add(l.message.seq);
       on({ _tag: "Unread", seq: l.message.seq, row: l.row, later: true });
@@ -305,56 +307,199 @@ describe("what a phone keeps on its disk holds no deleted words (#3991)", () => 
   });
 });
 
-describe("when a phone renews what it keeps (#3991)", () => {
-  const view = (n: number, ...changed: { seq: number; deleted: boolean; body: string }[]) => ({ code: "c", n, changed }) as unknown as RoomView & { n: number };
-  const gone = { seq: 1, deleted: true, body: "" };
+describe("no way round it: old words stay nowhere (#3991)", () => {
+  const disk = async (room: Room): Promise<string> => onDisk(await room.held());
 
-  test("a deletion or an edit at once, a new line with the next round", async () => {
-    const saved: number[] = [];
-    const keeping = new Keeping<RoomView & { n: number }>(80, async (v) => void saved.push(v.n));
-    keeping.shown(view(1));
-    keeping.shown(view(2));
-    await wait(10);
-    expect(saved).toEqual([]);
-    keeping.shown(view(3, gone));
-    await wait(10);
-    expect(saved).toEqual([3]);
-    keeping.shown(view(4, gone));
-    await wait(10);
-    expect(saved).toEqual([3]);
-    keeping.shown(view(5, gone, { seq: 2, deleted: false, body: "new" }));
-    await wait(10);
-    expect(saved).toEqual([3, 5]);
-    await wait(120);
-    expect(saved).toEqual([3, 5]);
-    keeping.shown(view(6, gone, { seq: 2, deleted: false, body: "new" }));
-    await wait(120);
-    expect(saved).toEqual([3, 5, 6]);
+  test("a save in the moment between a deletion and its showing holds no words, and neither does the next", async () => {
+    const log = await logOf({ from: "ana", body: "the typo" }, edits("ana", 1, "the secret"), deletes("ana", 1));
+    const p = phone(3);
+    await p.start();
+    await p.hears(log[0]!, log[1]!);
+    expect(await disk(p.room)).toContain("the secret");
+    p.tells({ _tag: "Message", message: log[2]!.message, row: log[2]!.row });
+    expect(await disk(p.room)).not.toMatch(/secret|typo/);
+    await wait(90);
+    expect(await disk(p.room)).not.toMatch(/secret|typo/);
+    expect(p.room.shown()?.messages[0]?.deleted).toBe(true);
+    p.room.stop();
   });
 
-  test("an older save that is still running never lands after the one without the words, and one that fails stops nothing", async () => {
-    const landed: number[] = [];
-    const keeping = new Keeping<RoomView & { n: number }>(1, async (v) => {
-      await wait(v.n === 1 ? 50 : 0);
-      if (v.n === 2) throw new Error("no room on the disk");
-      landed.push(v.n);
-    });
-    keeping.shown(view(1));
-    await wait(10);
-    keeping.shown(view(2, gone));
-    keeping.shown(view(3, gone, { seq: 2, deleted: true, body: "" }));
-    await wait(100);
-    expect(landed).toEqual([1, 3]);
+  test("a deletion that swaps with an edit isn't taken for the same history", async () => {
+    const log = await logOf({ from: "ana", body: "the secret" }, { from: "ana", body: "the typo" }, edits("ana", 2, "the word"), deletes("ana", 1));
+    const p = phone(4);
+    await p.start();
+    await p.hears(log[0]!, log[1]!, log[2]!);
+    const before = p.room.changes();
+    await p.hears(log[3]!);
+    expect(p.room.changes()).not.toBe(before);
+    p.room.stop();
   });
 
-  test("a channel that is gone is kept no more", async () => {
-    const saved: number[] = [];
-    const keeping = new Keeping<RoomView & { n: number }>(20, async (v) => void saved.push(v.n));
-    keeping.shown(view(1));
-    keeping.drop("c");
-    keeping.shown(view(2));
-    keeping.clear();
+  test("the folded part of a long history holds none either", async () => {
+    const lines = (n: number): Said[] => Array.from({ length: n }, (_, i) => ({ from: "bot", body: `more ${i}` }));
+    const [deleted, edited, head] = await Promise.all([
+      heard({ from: "ana", body: "the typo" }, edits("ana", 1, "the secret"), deletes("ana", 1), ...lines(399)),
+      heard({ from: "ana", body: "the typo" }, edits("ana", 1, "the secret"), edits("ana", 1, "the word"), ...lines(399)),
+      heard({ from: "ana", body: "the secret", to: ["bot"] }, { from: "ana", body: "the typo", to: ["bot"] }, deletes("ana", 1), edits("ana", 2, "the word"), ...lines(399)),
+    ]);
+    for (const p of [deleted, edited, head]) {
+      expect(await disk(p.room)).not.toMatch(/the secret|the typo/);
+      p.room.stop();
+    }
+    const held = await edited.room.held();
+    const next = phone(402);
+    await next.start(held);
+    next.room.stop();
+    expect(next.state().edits.get(1)).toMatchObject({ body: "the word", seq: 3 });
+    expect(next.state().deleted).toEqual(edited.state().deleted);
+  });
+
+  test("a change is kept at once, also while the connection is down", async () => {
+    const log = await logOf({ from: "ana", body: "the secret" }, deletes("ana", 1));
+    const p = phone(2);
+    await p.start();
+    await p.hears(log[0]!);
+    const done: string[] = [];
+    const keeping = new Keeping(10_000, { forget: () => void done.push("forget"), save: async () => void done.push((await disk(p.room)).includes("secret") ? "words" : "clean") });
+    keeping.shown("c", p.room.changes(), true);
+    p.tells({ _tag: "Message", message: log[1]!.message, row: log[1]!.row });
+    p.tells({ _tag: "Down", reason: "gone" });
+    await wait(90);
+    expect(p.view()).toMatchObject({ connection: "reconnecting", changed: [{ seq: 1, deleted: true, body: "" }] });
+    keeping.shown("c", p.room.changes(), false);
+    expect(done).toEqual(["forget"]);
     await wait(50);
-    expect(saved).toEqual([]);
+    expect(done).toEqual(["forget", "clean"]);
+    keeping.clear();
+    p.room.stop();
+  });
+
+  test("an app hears of a deleted or edited message that the engine no longer holds", async () => {
+    const more = Array.from({ length: 1_880 }, (_, i): Said => ({ from: "bot", body: `more ${i}` }));
+    const log = await logOf({ from: "ana", body: "the secret" }, { from: "ana", body: "the typo" }, ...more, deletes("ana", 1), edits("ana", 2, "the word"));
+    const p = phone(log.length);
+    await p.start();
+    await p.hears(...log.slice(0, -2));
+    await p.hears(...log.slice(-2));
+    expect((p.room as unknown as { messages: Message[] }).messages[0]!.seq).toBeGreaterThan(2);
+    expect(p.view().changed).toEqual([
+      { seq: 1, deleted: true, body: "", shown: "", plain: "" },
+      { seq: 2, deleted: false, body: "the word", shown: "the word", plain: "the word" },
+    ]);
+    p.room.stop();
+  }, 20_000);
+
+  test("an app hears of them again from an engine that started anew with the kept history", async () => {
+    const more = Array.from({ length: 450 }, (_, i): Said => ({ from: "bot", body: `more ${i}` }));
+    const log = await logOf({ from: "ana", body: "the secret" }, { from: "ana", body: "the typo" }, ...more, deletes("ana", 1), edits("ana", 2, "the word"));
+    const before = phone(log.length - 2);
+    await before.start();
+    await before.hears(...log.slice(0, -2));
+    const held = await before.room.held();
+    before.room.stop();
+    const next = phone(log.length);
+    await next.start(held);
+    await next.hears(...log.slice(-2));
+    next.room.stop();
+    expect((next.room as unknown as { messages: Message[] }).messages[0]!.seq).toBeGreaterThan(2);
+    expect(next.view().changed.map((c) => [c.seq, c.shown])).toEqual([
+      [1, ""],
+      [2, "the word"],
+    ]);
+  });
+
+  test("a deleted answer chooses nothing, whatever the choices are called", async () => {
+    const first = await heard(
+      { from: "bot", kind: "ask", body: "Which?", to: ["me"], choices: ["[deleted]", "keep"], esc: true },
+      { from: "me", body: "unsure", to: ["bot"], re: [1] },
+      deletes("me", 2),
+    );
+    const held = await first.room.held();
+    first.room.stop();
+    const next = phone(3);
+    await next.start(held);
+    next.room.stop();
+    expect([first, next].map((p) => p.view().messages[0]?.chosen)).toEqual([null, null]);
+  });
+});
+
+describe("when a phone renews what it keeps (#3991)", () => {
+  const keeps = (every: number, save: (n: number, stands: () => boolean) => Promise<void> = async () => {}) => {
+    const done: string[] = [];
+    let n = 0;
+    const keeping = new Keeping(every, {
+      forget: () => void done.push("forget"),
+      save: async (_code, stands) => {
+        const mine = ++n;
+        await save(mine, stands);
+        if (stands()) done.push(`save ${mine}`);
+      },
+    });
+    return { keeping, done };
+  };
+
+  test("the old copy goes first at a deletion or an edit, and a new line waits for the next round", async () => {
+    const { keeping, done } = keeps(80);
+    keeping.shown("c", NO_CHANGES, true);
+    keeping.shown("c", NO_CHANGES, true);
+    await wait(10);
+    expect(done).toEqual([]);
+    keeping.shown("c", "one", true);
+    expect(done).toEqual(["forget"]);
+    await wait(10);
+    expect(done).toEqual(["forget", "save 1"]);
+    keeping.shown("c", "one", true);
+    await wait(10);
+    expect(done).toEqual(["forget", "save 1"]);
+    await wait(120);
+    expect(done).toEqual(["forget", "save 1", "save 2"]);
+  });
+
+  test("without a connection only a change is kept", async () => {
+    const { keeping, done } = keeps(10);
+    keeping.shown("c", NO_CHANGES, false);
+    await wait(40);
+    expect(done).toEqual([]);
+    keeping.shown("c", "one", false);
+    await wait(40);
+    expect(done).toEqual(["forget", "save 1"]);
+  });
+
+  test("a save that began before a change never lands after it, also when the new one fails", async () => {
+    const { keeping, done } = keeps(1, async (n) => {
+      await wait(n === 1 ? 50 : 0);
+      if (n === 2) throw new Error("no room on the disk");
+    });
+    keeping.shown("c", NO_CHANGES, true);
+    await wait(15);
+    keeping.shown("c", "one", true);
+    await wait(100);
+    expect(done).toEqual(["forget"]);
+    keeping.shown("c", "two", true);
+    await wait(20);
+    expect(done).toEqual(["forget", "forget", "save 3"]);
+  });
+
+  test("a channel that is gone is kept no more, also when its save is running", async () => {
+    const { keeping, done } = keeps(1, () => wait(30));
+    keeping.shown("c", NO_CHANGES, true);
+    await wait(15);
+    keeping.drop("c");
+    keeping.shown("d", NO_CHANGES, true);
+    keeping.clear();
+    await wait(60);
+    expect(done).toEqual([]);
+  });
+
+  test("what a version before this one kept is thrown away at the start, and what this one kept is not", async () => {
+    expect([null, { view: {} }, { v: 1, view: {} }, asKeptNow({ view: {} })].map(keptNow)).toEqual([false, false, false, true]);
+    const entry = "../ios/engine/main.ts";
+    await import(entry);
+    const { kiwi } = globalThis as unknown as { kiwi: { ask(json: string): Promise<string>; listen(next: (p: Push) => void): void } };
+    const pushes: Push[] = [];
+    kiwi.listen((p) => pushes.push(p));
+    const saved = { relay: "http://127.0.0.1:9", person: null, seats: [] };
+    await kiwi.ask(JSON.stringify({ op: "start", saved, kept: { old: { view: {} }, now: asKeptNow({ view: {} }) } }));
+    expect(pushes.filter((p) => p.type === "forget")).toEqual([{ type: "forget", code: "old" }]);
   });
 });

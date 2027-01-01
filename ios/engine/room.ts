@@ -31,7 +31,7 @@ import { Showings } from "./decide.ts";
 import { drop, lateFrom, lock, NONE_LATE, open, read, settle, type Late } from "./late.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, personKeysFor, roomKeysFor, roomOfKey, roomView, roomWithPerson, spotOf, standLabel } from "./view.ts";
-import { choicesIn, isChanged, keptWords, readWords, withoutOldWords } from "./words.ts";
+import { baseWithoutOldWords, changesIn, choicesIn, keptWords, NO_CHANGES, readWords, withoutOldWords } from "./words.ts";
 import type { CardView, Connection, Line, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
@@ -186,7 +186,8 @@ export class Room {
   private lateTold: Late | null = null;
   private lateKnown = false;
   private readonly rows = new Map<number, CachedRow>();
-  private sealed: { last: number; since: number; base: FoldBase | null; lines: number; changed: number; held: Held } | null = null;
+  private sealed: { last: number; since: number; base: FoldBase | null; lines: number; changes: string; held: Held } | null = null;
+  private view: RoomView | null = null;
   private title: string;
   private icon: ChannelIcon | null = null;
   private stopLive: (() => void) | null = null;
@@ -324,13 +325,29 @@ export class Room {
     this.cameFailed(failed);
   }
 
+  changes(): string {
+    return this.state ? changesIn(this.state) : NO_CHANGES;
+  }
+
+  shown(): RoomView | null {
+    this.settled();
+    return this.view;
+  }
+
+  private settled(): ChannelState {
+    if (this.state && !this.timer) return this.state;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    return this.flush();
+  }
+
   async held(): Promise<Held | null> {
+    const state = this.settled();
     const { last, since, base, messages } = this;
-    const state = this.state ?? fold(messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base);
     const lines = messages.length;
-    const changed = messages.filter((m) => isChanged(state, m.seq)).length;
+    const changes = changesIn(state);
     const had = this.sealed;
-    if (had && had.last === last && had.since === since && had.base === base && had.lines === lines && had.changed === changed) return had.held;
+    if (had && had.last === last && had.since === since && had.base === base && had.lines === lines && had.changes === changes) return had.held;
     const over = this.messages.length > WINDOW;
     const failed = [...this.failed].filter((seq) => seq > (base?.n ?? 0));
     const next = over ? trimmed(this.messages, foldRoster(this.roster.filter((m) => !m.unverified)), Date.now(), this.rooms, this.guard, base, WINDOW, 0, failed) : null;
@@ -347,14 +364,14 @@ export class Room {
       bv: BASE_WIRE_VERSION,
       since,
       last,
-      base: cut ? toWire(cut) : null,
+      base: cut ? toWire(baseWithoutOldWords(cut, state)) : null,
       waits: [...this.later.keys()],
       ...(this.covered ? { whole: true } : {}),
       ...(words.length ? { words: keptWords(words) } : {}),
     });
     if (!resume) return null;
     const held = { resume, rows };
-    this.sealed = { last, since, base, lines, changed, held };
+    this.sealed = { last, since, base, lines, changes, held };
     return held;
   }
 
@@ -921,7 +938,7 @@ export class Room {
     }, EMIT_MS);
   }
 
-  private flush(): void {
+  private flush(): ChannelState {
     const now = Date.now();
     const admitted = this.roster.filter((m) => !m.unverified);
     const roster = foldRoster(admitted);
@@ -935,31 +952,32 @@ export class Room {
     this.lateShown = new Set(this.late.opened);
     const floor = this.messages.at(-(this.failed.size || this.later.size ? 2 * WINDOW : WINDOW) - 1)?.seq;
     if (floor !== undefined) for (const seq of this.rows.keys()) if (seq <= floor) this.rows.delete(seq);
-    this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
-    this.settle(this.state);
+    const state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
+    this.state = state;
+    this.settle(state);
     const keyOf = new Map(admitted.filter((m) => m.active).map((m) => [m.name, m.pk]));
-    this.hooks.emit(
-      roomView({
-        code: this.code,
-        title: this.title,
-        icon: this.icon,
-        me: this.me,
-        isOwner: this.isOwner,
-        connection: this.connection,
-        gone: this.gone,
-        error: this.error,
-        head: this.head,
-        whole: this.since === 0,
-        messages: this.messages,
-        state: this.state,
-        online: onlineByName(this.heard, keyOf, now),
-        place: this.place,
-        late: this.lateShown,
-        needs: this.hooks.needs?.(this.state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
-      }),
-    );
-    if (!this.lateKnown || this.late === this.lateTold) return;
+    this.view = roomView({
+      code: this.code,
+      title: this.title,
+      icon: this.icon,
+      me: this.me,
+      isOwner: this.isOwner,
+      connection: this.connection,
+      gone: this.gone,
+      error: this.error,
+      head: this.head,
+      whole: this.since === 0,
+      messages: this.messages,
+      state,
+      online: onlineByName(this.heard, keyOf, now),
+      place: this.place,
+      late: this.lateShown,
+      needs: this.hooks.needs?.(state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
+    });
+    this.hooks.emit(this.view);
+    if (!this.lateKnown || this.late === this.lateTold) return state;
     this.lateTold = this.late;
     this.hooks.late?.(this.late);
+    return state;
   }
 }

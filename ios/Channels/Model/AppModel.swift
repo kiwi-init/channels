@@ -309,7 +309,7 @@ final class AppModel {
             let wentLive = room.connection == .live && rooms[room.code]?.connection != .live
             if let changed = room.changed, !changed.isEmpty, changed != rooms[room.code]?.changed {
                 for (id, feed) in feeds where id.hasPrefix("\(room.code)|") { feeds[id] = feed.with(changed) }
-                if changed.contains(where: \.isDeleted) { pictures.removeAllObjects() }
+                if changed.contains(where: \.deleted) { pictures.removeAllObjects() }
             }
             feeds["\(room.code)|\(room.place)"] = Feed(messages: room.messages, whole: room.whole)
             defer { settle(room.code) }
@@ -339,6 +339,8 @@ final class AppModel {
             picks.removeAll { $0.spot.code == code }
         case .kept(let code, let sealed):
             Kept.save(code, .history, sealed)
+        case .forget(let code):
+            Kept.drop(code, .history)
         case .late(let code, let record):
             if phase != .unlinked { Kept.save(code, .late, record) }
         case .log:

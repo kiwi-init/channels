@@ -24,6 +24,7 @@ import com.kiwiinit.channels.R
 import com.kiwiinit.channels.engine.Aim
 import com.kiwiinit.channels.engine.AskView
 import com.kiwiinit.channels.engine.ChangedException
+import com.kiwiinit.channels.engine.ChangeView
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
 import com.kiwiinit.channels.engine.EngineException
@@ -137,12 +138,12 @@ data class Pending(
 }
 
 data class Feed(val messages: List<MessageView>, val whole: Boolean) {
-    fun with(changed: List<MessageView>): Feed {
+    fun with(changed: List<ChangeView>): Feed {
         val now = changed.associateBy { it.seq }
         return copy(
             messages = messages.map { m ->
                 val quote = m.quote?.let { q -> now[q.seq]?.let { q.copy(words = it.plain, deleted = it.deleted) } ?: q }
-                (now[m.seq] ?: m).copy(quote = quote)
+                m.with(now[m.seq]).copy(quote = quote)
             },
         )
     }

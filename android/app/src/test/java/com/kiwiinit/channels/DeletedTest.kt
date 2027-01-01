@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.kiwiinit.channels.engine.ChangeView
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.Push
 import com.kiwiinit.channels.engine.QuoteView
@@ -53,7 +54,6 @@ class DeletedTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(Registered).around(compose)
 
-    private val general = Spot(DEV)
     private val design = Spot(DEV, DESIGN_ROOM)
     private val app get() = RuntimeEnvironment.getApplication()
 
@@ -74,7 +74,7 @@ class DeletedTest {
         val room = rooms.getValue(DEV)
         fun fresh(m: MessageView) = now[m.seq] ?: m
         val places = room.places.map { place -> place.copy(last = place.last?.let(::fresh)) }
-        take(Push.Room(room.copy(messages = room.messages.map(::fresh), places = places, changed = changed.toList())))
+        take(Push.Room(room.copy(messages = room.messages.map(::fresh), places = places, changed = changed.map { ChangeView(it.seq, it.deleted, it.body, it.shown, it.plain) })))
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -92,13 +92,15 @@ class DeletedTest {
     @Test
     fun aDeletedMessageSaysSoAndAnEditedOneShowsItsNewWords() {
         val model = start()
-        show(model, general)
+        show(model, design)
+        val (first, second) = model.feeds.getValue(design.id).messages
+        for (m in listOf(first, second)) compose.onNodeWithText(m.body).assertExists()
         compose.onRoot().captureRoboImage("build/screens/message-before.png")
-        model.hears(line(model, 5).gone(), line(model, 6).now("Fixed at the root."))
+        model.hears(first.now("Mockups for the list are up."), second.gone())
         compose.waitForIdle()
-        compose.onNodeWithText("Fonts on dark mode are broken in the entire app").assertDoesNotExist()
+        for (m in listOf(first, second)) compose.onNodeWithText(m.body).assertDoesNotExist()
         compose.onNodeWithText("Message deleted").assertExists()
-        compose.onNodeWithText("Fixed at the root.").assertExists()
+        compose.onNodeWithText("Mockups for the list are up.").assertExists()
         compose.onNodeWithText("edited").assertExists()
         compose.onRoot().captureRoboImage("build/screens/message-deleted.png")
     }
@@ -169,9 +171,8 @@ class DeletedTest {
 
     @Test
     fun aRoomFromTheEngineCarriesWhatChanged() {
-        val text = """{"code":"c","title":"t","me":"jow","changed":[{"seq":1,"from":"jow","at":1,"kind":"msg","body":"","deleted":true,"quote":{"seq":2,"from":"ana","words":"","deleted":true}}]}"""
+        val text = """{"code":"c","title":"t","me":"jow","changed":[{"seq":1,"deleted":true,"body":"","shown":"","plain":""},{"seq":2,"deleted":false,"body":"new","shown":"new","plain":"new"}]}"""
         val room = wire.decodeFromString<RoomView>(text)
-        assertTrue(room.changed.single().deleted)
-        assertTrue(room.changed.single().quote!!.deleted)
+        assertEquals(listOf(ChangeView(1, deleted = true), ChangeView(2, body = "new", shown = "new", plain = "new")), room.changed)
     }
 }

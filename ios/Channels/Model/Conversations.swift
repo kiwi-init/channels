@@ -68,12 +68,12 @@ struct Feed {
     let messages: [MessageView]
     let whole: Bool
 
-    func with(_ changed: [MessageView]) -> Feed {
+    func with(_ changed: [ChangeView]) -> Feed {
         guard !changed.isEmpty else { return self }
         let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
         return Feed(
             messages: messages.map { m in
-                var next = now[m.seq] ?? m
+                var next = m.with(now[m.seq])
                 next.quote = m.quote.map { quote in
                     now[quote.seq].map { QuoteView(seq: quote.seq, from: quote.from, words: $0.plain, deleted: $0.deleted) } ?? quote
                 }
@@ -199,7 +199,7 @@ extension RoomView {
 
 extension RoomView {
     func now(_ message: MessageView) -> MessageView {
-        changed?.first { $0.seq == message.seq } ?? message
+        message.with(changed?.first { $0.seq == message.seq })
     }
 
     func stillLoading(_ key: String) -> Bool {

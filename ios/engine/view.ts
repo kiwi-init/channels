@@ -18,8 +18,8 @@ import { preview } from "../../ui/src/chat/preview.ts";
 import { reviewsFor } from "@kiwi/channel/task-actions.ts";
 import { shownOf } from "./decide.ts";
 import { hiddenBy, standBoard, standsIn, standView, type StandScope } from "./stand.ts";
-import { asShown, isChanged } from "./words.ts";
-import type { AskView, Connection, IconView, MemberView, MessageView, NeedView, PlaceView, ReviewView, RoomView, TaskView } from "./wire.ts";
+import { asShown } from "./words.ts";
+import type { AskView, ChangeView, Connection, IconView, MemberView, MessageView, NeedView, PlaceView, ReviewView, RoomView, TaskView } from "./wire.ts";
 
 const SHOWN = 300;
 const QUOTE_CHARS = 140;
@@ -246,6 +246,10 @@ export function roomView(r: RoomInput): RoomView {
     };
   };
 
+  const changed: ChangeView[] = [
+    ...[...state.deleted.keys()].map((seq) => ({ seq, deleted: true, body: "", shown: "", plain: "" })),
+    ...[...state.edits].map(([seq, { body }]) => ({ seq, deleted: false, body, shown: said(body), plain: plain(body) })),
+  ].sort((a, b) => a.seq - b.seq);
   const messages = shown.map((m, i) => messageView(m, i > 0 ? shown[i - 1] : visible[visible.length - shown.length - 1]));
   const sideKey = leadChatKey(state, me);
   const sideAll = sideKey ? r.messages.filter((m) => shownIn(m, state, me, sideKey) && !hidden(m)) : [];
@@ -390,7 +394,7 @@ export function roomView(r: RoomInput): RoomView {
     lead: state.lead,
     members: active.map((m) => memberView(m, state, r.online, worn)),
     messages,
-    changed: r.messages.filter((m) => isChanged(state, m.seq)).map((m) => messageView(m, undefined)),
+    changed,
     side,
     sideKey,
     tasks,

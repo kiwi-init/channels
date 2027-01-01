@@ -31,6 +31,7 @@ enum Push {
     case removed(String)
     case twoLists(Bool)
     case kept(String, Data)
+    case forget(String)
     case late(String, Data)
 }
 
@@ -193,6 +194,9 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 return dropped("a kept push without a code or sealed view")
             }
             onPush(.kept(code, blob))
+        case "forget":
+            guard let code = object["code"] as? String else { return dropped("a forget push without a code") }
+            onPush(.forget(code))
         case "late":
             guard let code = object["code"] as? String, let late = object["late"], let blob = try? JSONSerialization.data(withJSONObject: late) else {
                 return dropped("a late push without a code or record")

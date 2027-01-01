@@ -82,6 +82,9 @@ data class LaterView(
 data class ReactionView(val emoji: String, val who: List<String> = emptyList(), val mine: Boolean = false)
 
 @Serializable
+data class ChangeView(val seq: Int, val deleted: Boolean = false, val body: String = "", val shown: String = "", val plain: String = "")
+
+@Serializable
 data class MessageView(
     val seq: Int,
     val from: String,
@@ -106,6 +109,12 @@ data class MessageView(
     val deleted: Boolean = false,
     val edited: Boolean = false,
 ) {
+    fun with(change: ChangeView?): MessageView {
+        if (change == null) return this
+        val now = copy(body = change.body, shown = change.shown, plain = change.plain, deleted = change.deleted, edited = !change.deleted)
+        return if (change.deleted) now.copy(images = 0, reactions = emptyList()) else now
+    }
+
     val myReaction: String? get() = reactions.firstOrNull { it.mine }?.emoji
     val millis: Long get() = at.toLong()
 }
@@ -280,9 +289,9 @@ data class RoomView(
     val latestIn: String = "main",
     val place: String = "main",
     val places: List<PlaceView> = emptyList(),
-    val changed: List<MessageView> = emptyList(),
+    val changed: List<ChangeView> = emptyList(),
 ) {
-    fun now(message: MessageView): MessageView = changed.firstOrNull { it.seq == message.seq } ?: message
+    fun now(message: MessageView): MessageView = message.with(changed.firstOrNull { it.seq == message.seq })
 
     fun placeView(key: String): PlaceView? = places.firstOrNull { it.key == key }
 

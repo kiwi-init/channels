@@ -1,13 +1,20 @@
 import { asKept, DELETED } from "@kiwi/core/as-kept.ts";
 import { choiceIn } from "@kiwi/core/checks.ts";
 import { received } from "@kiwi/core/client/history.ts";
+import { inlineText } from "@kiwi/core/names.ts";
 import { asSent, wellFormed } from "@kiwi/core/protocol-checks.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState, FoldBase } from "@kiwi/core/state.ts";
+import { askHeadOf } from "@kiwi/core/state/asks.ts";
+import { DUTY_SAID_MAX } from "@kiwi/core/state/duty-notes.ts";
 
 type Changes = Pick<ChannelState, "edits" | "deleted">;
 
-export const isChanged = (state: Changes, seq: number): boolean => state.deleted.has(seq) || state.edits.has(seq);
+const isChanged = (state: Changes, seq: number): boolean => state.deleted.has(seq) || state.edits.has(seq);
+
+export const changesIn = (state: Changes): string => JSON.stringify([[...state.deleted.keys()], [...state.edits].map(([seq, edit]) => [seq, edit.seq])]);
+
+export const NO_CHANGES = changesIn({ edits: new Map(), deleted: new Map() });
 
 export function asShown(m: Message, state: Changes): Message {
   if (state.deleted.has(m.seq)) return { ...asKept(m, state), body: "" };
@@ -30,8 +37,22 @@ export function withoutOldWords(m: Message, state: Changes, choicesOf: (seq: num
   if (!isChanged(state, m.seq)) return null;
   const choices = (m.re ?? []).map(choicesOf);
   const picked = (body: string): string | undefined => choices.flatMap((c) => choiceIn(body, c) ?? [])[0];
-  const now = state.edits.get(m.seq)?.body ?? DELETED;
-  return { ...asKept(m, state), body: picked(m.body) ?? (picked(now) === undefined ? now : DELETED) };
+  const now = state.edits.get(m.seq)?.body ?? "";
+  return { ...asKept(m, state), body: picked(m.body) ?? (picked(now) === undefined ? now : "") };
+}
+
+export function baseWithoutOldWords(base: FoldBase, state: Changes): FoldBase {
+  const now = (seq: number): string => state.edits.get(seq)?.body ?? DELETED;
+  return {
+    ...base,
+    edits: base.edits.filter(([seq, edit]) => state.edits.get(seq)?.seq === edit.seq),
+    ...(base.askHeads
+      ? { askHeads: base.askHeads.map((h) => (h.words !== undefined && isChanged(state, h.id) ? { ...h, words: askHeadOf({ seq: h.id, from: h.by, body: now(h.id) }, "", 0, undefined).words } : h)) }
+      : {}),
+    ...(base.offDuty
+      ? { offDuty: { ...base.offDuty, notes: base.offDuty.notes.map((n) => (n.kind === "answer" && isChanged(state, n.seq) ? { ...n, said: inlineText(now(n.seq), DUTY_SAID_MAX) } : n)) } }
+      : {}),
+  };
 }
 
 export function keptWords(messages: readonly Message[]): object[] {

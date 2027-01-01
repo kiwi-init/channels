@@ -86,6 +86,7 @@ export type Push =
   | { type: "removed"; by: string }
   | { type: "twoLists"; on: boolean }
   | { type: "kept"; code: string; sealed: unknown }
+  | { type: "forget"; code: string }
   | { type: "late"; code: string; late: Late }
   | { type: "fetch"; id: number; url: string; body: string };
 
@@ -122,6 +123,14 @@ export interface Line {
   id: string;
   at: number;
   to?: Aim | null;
+}
+
+export interface ChangeView {
+  seq: number;
+  deleted: boolean;
+  body: string;
+  shown: string;
+  plain: string;
 }
 
 export interface MessageView {
@@ -312,7 +321,7 @@ export interface RoomView {
   lead: string | null;
   members: MemberView[];
   messages: MessageView[];
-  changed: MessageView[];
+  changed: ChangeView[];
   side: MessageView[];
   sideKey: string | null;
   tasks: TaskView[];

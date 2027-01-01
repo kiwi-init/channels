@@ -20,7 +20,7 @@ import { timedFetch } from "../../desktop/src/within.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
 import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
-import { Keeping } from "./keeping.ts";
+import { asKeptNow, Keeping, keptNow } from "./keeping.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { ChangedError } from "./decide.ts";
@@ -85,7 +85,7 @@ const KEEP_EVERY_MS = 5_000;
 
 const live = new Set<string>();
 const warmed = new Set<string>();
-const keeping = new Keeping<RoomView>(KEEP_EVERY_MS, save);
+const keeping = new Keeping(KEEP_EVERY_MS, { save, forget: (code) => post({ type: "forget", code }) });
 
 const checks = new Map<string, Signed[]>();
 const budget: SigningBudget = {
@@ -154,8 +154,10 @@ function start(next: Saved, kept: Record<string, unknown> = {}, late: Record<str
     budget,
   });
   keyring = ring;
-  for (const seat of next.seats) openRoom(ring, seat, seat.code ? kept[seat.code] : null, seat.code ? late[seat.code] : null);
-  void warm(ring, kept);
+  for (const [code, sealed] of Object.entries(kept)) if (!keptNow(sealed)) post({ type: "forget", code });
+  const clean = Object.fromEntries(Object.entries(kept).filter(([, sealed]) => keptNow(sealed)));
+  for (const seat of next.seats) openRoom(ring, seat, seat.code ? clean[seat.code] : null, seat.code ? late[seat.code] : null);
+  void warm(ring, clean);
   watchJoins();
   if (next.device) followBookSoon();
   if (next.person) {
@@ -206,16 +208,17 @@ function shown(ring: Keyring, view: RoomView): void {
   if (view.connection === "live") live.add(view.code);
   else if (warmed.has(view.code) && !live.has(view.code) && view.messages.length === 0) return;
   post({ type: "room", room: view });
-  if (view.connection !== "live" || view.gone) return;
-  keeping.shown(view);
+  const room = rooms.get(view.code);
+  if (room && !view.gone) keeping.shown(view.code, room.changes(), view.connection === "live");
 }
 
-async function save(view: RoomView): Promise<void> {
+async function save(code: string, stands: () => boolean): Promise<void> {
   const ring = keyring;
-  const room = rooms.get(view.code);
-  if (!ring || !room) return;
-  const [sealed, rows] = await Promise.all([ring.keep(view.code, view), room.held().catch(() => null)]);
-  if (sealed && keyring === ring && rooms.get(view.code) === room) post({ type: "kept", code: view.code, sealed: rows ? { view: sealed, ...rows } : { view: sealed } });
+  const room = rooms.get(code);
+  const view = room?.shown();
+  if (!ring || !room || !view || !stands()) return;
+  const [sealed, rows] = await Promise.all([ring.keep(code, view), room.held().catch(() => null)]);
+  if (sealed && keyring === ring && rooms.get(code) === room && stands()) post({ type: "kept", code, sealed: asKeptNow({ view: sealed, ...(rows ?? {}) }) });
 }
 
 async function warm(ring: Keyring, kept: Record<string, unknown>): Promise<void> {

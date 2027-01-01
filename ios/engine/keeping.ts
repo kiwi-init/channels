@@ -1,58 +1,73 @@
-import type { RoomView } from "./wire.ts";
+import { NO_CHANGES } from "./words.ts";
 
-type Shown = Pick<RoomView, "code" | "changed">;
+const KEPT_VERSION = 2;
 
-const wordsIn = (view: Shown): string => JSON.stringify(view.changed.map((m) => [m.seq, m.deleted, m.body]));
+export const keptNow = (sealed: unknown): boolean => !!sealed && typeof sealed === "object" && "v" in sealed && sealed.v === KEPT_VERSION;
 
-const NO_WORDS = JSON.stringify([]);
+export const asKeptNow = (parts: object): object => ({ v: KEPT_VERSION, ...parts });
 
-export class Keeping<V extends Shown> {
-  private readonly pending = new Map<string, { view: V; timer: ReturnType<typeof setTimeout> }>();
-  private readonly words = new Map<string, string>();
+export interface KeepingHooks {
+  forget(code: string): void;
+  save(code: string, stands: () => boolean): Promise<void>;
+}
+
+export class Keeping {
+  private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly changes = new Map<string, string>();
+  private readonly turns = new Map<string, number>();
   private readonly saving = new Map<string, Promise<void>>();
 
   constructor(
     private readonly every: number,
-    private readonly save: (view: V) => Promise<void>,
+    private readonly hooks: KeepingHooks,
   ) {}
 
-  shown(view: V): void {
-    const { code } = view;
-    const words = wordsIn(view);
-    const changed = words !== (this.words.get(code) ?? NO_WORDS);
-    this.words.set(code, words);
-    const waiting = this.pending.get(code);
+  shown(code: string, changes: string, live: boolean): void {
+    const changed = changes !== (this.changes.get(code) ?? NO_CHANGES);
+    this.changes.set(code, changes);
     if (changed) {
-      if (waiting) clearTimeout(waiting.timer);
-      this.pending.delete(code);
-      this.keep(view);
-    } else if (waiting) waiting.view = view;
-    else this.pending.set(code, { view, timer: setTimeout(() => this.due(code), this.every) });
+      this.stop(code);
+      this.turns.set(code, this.turn(code) + 1);
+      this.hooks.forget(code);
+      this.keep(code);
+    } else if (live && !this.pending.has(code))
+      this.pending.set(
+        code,
+        setTimeout(() => this.due(code), this.every),
+      );
   }
 
   drop(code: string): void {
-    const waiting = this.pending.get(code);
-    if (waiting) clearTimeout(waiting.timer);
-    this.pending.delete(code);
-    this.words.delete(code);
+    this.stop(code);
+    this.changes.delete(code);
+    this.turns.set(code, this.turn(code) + 1);
   }
 
   clear(): void {
-    for (const code of [...this.pending.keys()]) this.drop(code);
-    this.words.clear();
+    for (const code of new Set([...this.pending.keys(), ...this.changes.keys()])) this.drop(code);
+  }
+
+  private turn(code: string): number {
+    return this.turns.get(code) ?? 0;
+  }
+
+  private stop(code: string): void {
+    clearTimeout(this.pending.get(code));
+    this.pending.delete(code);
   }
 
   private due(code: string): void {
-    const waiting = this.pending.get(code);
     this.pending.delete(code);
-    if (waiting) this.keep(waiting.view);
+    this.keep(code);
   }
 
-  private keep(view: V): void {
-    const before = this.saving.get(view.code) ?? Promise.resolve();
+  private keep(code: string): void {
+    const turn = this.turn(code);
+    const stands = (): boolean => this.turn(code) === turn;
+    const before = this.saving.get(code) ?? Promise.resolve();
     this.saving.set(
-      view.code,
-      before.then(() => this.save(view)).catch(() => {}),
+      code,
+      before.then(() => (stands() ? this.hooks.save(code, stands) : undefined)).catch(() => {}),
     );
   }
 }
