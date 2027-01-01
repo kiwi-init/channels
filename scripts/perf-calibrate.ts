@@ -6,7 +6,7 @@ export interface Calibration {
   allRepsMedianMs: number;
 }
 
-export async function calibrateInPage(count: number | null): Promise<Calibration> {
+async function calibrateInPage(count: number | null): Promise<Calibration> {
   const OWN_ROWS = 2700;
   const times: number[] = [];
   const repeat = count && count > 5 ? count : 5;
@@ -39,18 +39,6 @@ export async function calibrateInPage(count: number | null): Promise<Calibration
   const reps = times.map((t) => Math.round(t * 10) / 10);
   const all = [...reps].sort((a, b) => a - b);
   return { ms: reps.slice(0, 5).sort((a, b) => a - b)[2]!, reps, allRepsMedianMs: all[Math.floor(all.length / 2)] ?? 0 };
-}
-
-export async function loopInPage(): Promise<number> {
-  const times: number[] = [];
-  let x = 0;
-  for (let r = 0; r < 5; r++) {
-    await new Promise((ok) => setTimeout(ok, 0));
-    const t0 = performance.now();
-    for (let i = 0; i < 5_000_000; i++) x = (x + i * 31) % 1_000_003;
-    times.push(performance.now() - t0);
-  }
-  return x < 0 ? -1 : Math.round([...times].sort((a, b) => a - b)[2]! * 10) / 10;
 }
 
 export async function calibrate(page: Page, count: number | null = null): Promise<Calibration> {

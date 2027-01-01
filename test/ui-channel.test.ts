@@ -1,14 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 
-import pkg from "../desktop/package.json" with { type: "json" };
-import { stageUi, uiJson } from "../desktop/scripts/ui-stage.ts";
 import { PAGE_URL } from "../desktop/src/eb-page.ts";
 import { UI_MANIFEST_URL, UI_PREFIX, UI_RELEASE_TAG, UI_TRUSTED_KEYS } from "../desktop/src/ui-channel.ts";
-import { UI_DATA_SCHEMA, UI_REQUIRES } from "../desktop/src/ui-contract.ts";
 import { latestTag } from "../desktop/src/update-asset.ts";
 
 describe("the UI channel", () => {
@@ -27,30 +21,5 @@ describe("the UI channel", () => {
     const repo = "kiwi-init/channels";
     expect(latestTag(repo, `https://github.com/${repo}/releases/tag/${UI_RELEASE_TAG}`)).toBeNull();
     expect(latestTag(repo, `https://github.com/${repo}/releases/tag/v2026.10.7`)).toBe("v2026.10.7");
-  });
-
-  test("a staged UI is ui/dist without _headers, plus ui.json for this contract", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ui-stage-"));
-    try {
-      const dist = path.join(tmp, "dist");
-      fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
-      fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html><head></head>");
-      fs.writeFileSync(path.join(dist, "assets", "index-abc.js"), "x");
-      fs.writeFileSync(path.join(dist, "_headers"), "/*\n  x: y");
-      const out = path.join(tmp, "ui");
-      const json = stageUi(dist, out, "0123456789abcdef0123456789abcdef01234567");
-      expect(json).toEqual({ uiVersion: `${pkg.version}-0123456789`, requiresContract: `^${UI_REQUIRES}`, dataSchema: UI_DATA_SCHEMA });
-      expect(fs.readdirSync(out).sort()).toEqual(["assets", "index.html", "ui.json"]);
-      expect(JSON.parse(fs.readFileSync(path.join(out, "ui.json"), "utf8"))).toEqual(json);
-      expect(() => stageUi(dist, out, "0123456")).toThrow("already exists");
-      expect(() => stageUi(path.join(tmp, "none"), path.join(tmp, "ui2"), "0123456")).toThrow("index.html is missing");
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  test("ui.json names a commit, and its uiVersion fits AppEngine's", () => {
-    expect(() => uiJson("main")).toThrow("isn't a commit sha");
-    expect(uiJson("abcdef1").uiVersion).toMatch(/^[A-Za-z0-9._-]{1,64}$/);
   });
 });

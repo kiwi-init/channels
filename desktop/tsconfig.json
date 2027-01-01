@@ -12,6 +12,6 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "scripts/linux-files.ts", "scripts/package-linux.ts", "scripts/eb-frame-check.ts", "scripts/eb-drive.ts", "scripts/eb-crash-reports.ts", "scripts/eb-driver-check.ts", "scripts/search-memory.ts"],
+  "include": ["src", "scripts/linux-files.ts"],
   "exclude": ["src/*-eb.ts"]
 }

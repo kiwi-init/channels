@@ -497,23 +497,6 @@ intents:
     reviewed:
       by: ojowwalker77
       at: 2026-11-03T19:30:04.538Z
-  - id: ship-ui-update
-    name: Ship UI Update
-    status: active
-    sentence: A UI change is published so installed apps load it, no new release.
-    actor: developer
-    triggers:
-      - Push to main touching ui or packages
-    code:
-      - desktop/scripts/ui-stage.ts
-      - desktop/src/ui-channel.ts
-      - desktop/src/ui-contract.ts
-      - scripts/ui-bundle.ts
-    confidence: medium
-    doubt: Is UI publishing a shipped path, or only a staging step?
-    reviewed:
-      by: ojowwalker77
-      at: 2026-11-03T19:30:12.190Z
   - id: self-host-relay
     name: Self-Host A Relay
     status: active

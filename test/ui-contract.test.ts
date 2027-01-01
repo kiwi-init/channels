@@ -11,7 +11,6 @@ import {
   UI_CONTRACT,
   UI_FIRST_CONTRACT,
   UI_FIRST_SURFACES,
-  UI_REQUIRES,
   UI_SURFACE_DELTAS,
   UI_SURFACES,
   type SurfaceDelta,
@@ -51,12 +50,6 @@ describe("the UI contract", () => {
 
   test("UI_CONTRACT is the newest version listed", () => {
     expect(Object.keys(UI_SURFACES).sort(newer).at(-1)).toBe(UI_CONTRACT);
-  });
-
-  test("published UIs ask for a contract the app lists, no newer than its own and in the same major version", () => {
-    expect(UI_SURFACES[UI_REQUIRES]).toBeDefined();
-    expect(newer(UI_REQUIRES, UI_CONTRACT)).toBeLessThanOrEqual(0);
-    expect(semver(UI_REQUIRES)[0]).toBe(semver(UI_CONTRACT)[0]);
   });
 
   test("within a major version, every later surface keeps all the names of the earlier ones", () => {

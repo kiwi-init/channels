@@ -22,7 +22,7 @@ build (0.27.4), which no longer updates.
 
 ```sh
 bun run ui:build && cd desktop && bun run start:eb   # dev build, opened
-bun run build:eb                                      # release-eb/: the stable build; scripts/eb-size.ts measures the plain .app we ship
+bun run build:eb                                      # release-eb/: the stable build
 bun run typecheck:eb                                  # fetches the devkit into .hutch/, then tsrs
 ```
 
