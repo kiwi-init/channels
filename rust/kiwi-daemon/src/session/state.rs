@@ -101,6 +101,7 @@ pub struct Session {
     outgrown: bool,
     loaded_at: u64,
     contradicted: bool,
+    disk_differs: Option<u64>,
     not_whole: Option<i64>,
     /// Fetched once per look: a sync after that trusts the log unless it is owed more.
     fetched: bool,
@@ -210,6 +211,7 @@ impl Session {
             outgrown: false,
             loaded_at: 0,
             contradicted: false,
+            disk_differs: None,
             not_whole: None,
             fetched: false,
             rooms_floor: None,
@@ -264,8 +266,18 @@ impl Session {
     }
 
     fn let_go(&mut self, store: &Store) -> bool {
+        let saves = self.pool.turns.saves();
+        if self.disk_differs == Some(saves) {
+            return false;
+        }
         match self.rests_with(store) {
             Rest::Stays => return false,
+            Rest::Differs => {
+                self.disk_differs = Some(saves);
+                self.loaded_at = saves;
+                self.keeps_its_own();
+                return false;
+            }
             Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
         }
         if self.covers_sealed() {
@@ -284,6 +296,7 @@ impl Session {
         self.not_whole = None;
         self.replayed = false;
         self.contradicted = false;
+        self.disk_differs = None;
         self.healed = false;
         self.fetched = false;
         self.floors_old = true;
@@ -540,9 +553,9 @@ impl Session {
         !self.replayed && self.wants_whole()
     }
 
-    fn holds(&self) -> Vec<Value> {
+    pub(super) fn holds(&self) -> Vec<Message> {
         let log = rows::messages(self.log.as_deref().unwrap_or_default());
-        self.shared_form(&log, self.base.as_ref().map_or(0, |b| b.n))
+        self.shared_rows(&log, self.base.as_ref().map_or(0, |b| b.n))
     }
 
     fn keeps_its_own(&mut self) {
@@ -555,16 +568,6 @@ impl Session {
     }
 
     fn load_again(&mut self, store: &Store) -> Result<(), Refusal> {
-        let saves = self.pool.turns.saves();
-        let holds = self.holds();
-        if !holds.is_empty()
-            && let Ok(disk) = store.log_load(&self.home, &self.room())
-            && contradicts(&holds, &disk.log, 0)
-        {
-            self.loaded_at = saves;
-            self.keeps_its_own();
-            return Ok(());
-        }
         match self.let_go(store) {
             true => self.cached(store),
             false => Ok(()),
@@ -612,13 +615,16 @@ impl Session {
         let room = self.room();
         let before = std::mem::replace(&mut self.held, 0);
         self.took(&messages, head);
-        let rows = self.shared_form(&messages, 0);
+        let rows = self.shared_rows(&messages, 0);
+        let values = to_values(&rows);
+        let rows = rows.into_iter().map(|m| (m.seq, m)).collect();
         let differs = contradicts(&holds, &rows, head);
         let on_top = match differs || based > head {
             true => None,
             false => self.reads_on_top(&knew, head, before),
         };
-        let change = Change::Replay { head, rows: &rows };
+        let rows = &values;
+        let change = Change::Replay { head, rows };
         let saves = || store.log_change(&room, change).unwrap_or(false);
         let Some(on_top) = on_top.filter(|_| saves()) else {
             self.held = before;
@@ -3789,6 +3795,44 @@ pub(crate) mod tests {
                 let again = r.look(&r.inside, &store).await;
                 assert_eq!(again.messages.last().unwrap().body, "only here", "{case}");
             }
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_only_this_session_holds_outlives_a_quiet_time() {
+        for (same_sender, noticed) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("{same_sender} {noticed}");
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", true).await;
+            let mut s = r.session(&r.inside);
+            s.cached(&store).unwrap();
+            let next = s.held + 1;
+            let sent = envelope(&r.inside, &r.key, next, "only here");
+            let opened = history::open_envelope(&s.access, &sent).ok();
+            s.sent(&store, next, opened);
+            let by = if same_sender { &r.inside } else { &r.owner };
+            let theirs = envelope(by, &r.key, next, "under the same number");
+            r.envs.push(theirs);
+            serve_counting(&mut r, 1).await;
+            s.access.relay = r.url.clone();
+            let mut other = r.session(&r.inside);
+            other.pool = s.pool.clone();
+            reads_it(&other.state(&store, 50_000).await.unwrap());
+            if noticed {
+                s.state(&store, 50_000).await.unwrap();
+            }
+            for _ in 0..2 {
+                s.unused_for(901);
+                s.rest(&store, false);
+                s.look_again();
+                let look = s.state(&store, 50_000).await.unwrap();
+                let last = look.messages.last().unwrap();
+                let last = (last.seq, last.body.as_str());
+                assert_eq!(last, (next, "only here"), "{case}");
+            }
+            other.unused_for(901);
+            assert!(other.rest(&store, false), "{case}");
             r.server.abort();
         }
     }
