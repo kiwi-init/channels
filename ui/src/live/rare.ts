@@ -301,7 +301,7 @@ export async function change(code: string, seq: number, text: string | null): Pr
   await followDocChange({
     chat: `${code}\n${block.th}`,
     id: key,
-    isGone: () => wordsNow(now().state, key, seq) === null,
+    isGone: () => text === null || now().state.deleted.has(seq),
     start,
     over: () => {
       release()
@@ -354,8 +354,8 @@ export async function correctLine(code: string, seq: number, edited: string | nu
   const th = m?.block?.th ?? docs.get(line.thread)
   if (th === undefined || (first === null && ![...docs.values()].includes(th))) return "late"
   const block = { th, id: m?.block?.id ?? line.block }
-  let isGone = first === null
-  const refused = (isNews: boolean): void => refusedLater({ chat: `${code}\n${th}`, id: `${code}\n${seq}`, isGone: () => isGone }, isNews)
+  const isGone = (): boolean => (openedRun(code) ?? opened).state.deleted.has(seq)
+  const refused = (isNews: boolean): void => refusedLater({ chat: `${code}\n${th}`, id: `${code}\n${seq}`, isGone }, isNews)
   const end = await changeBlock(
     (thread, id, on) => opened.ch.doc(thread, id, on),
     docs,
@@ -363,7 +363,6 @@ export async function correctLine(code: string, seq: number, edited: string | nu
     (held) => {
       const now = openedRun(code)
       const words = now ? wanted(now) : undefined
-      isGone = words === null
       if (!now || typeof words !== "string" || held === null) return words
       return isVersion(block.id, held) || wasEditedTo(now, seq, held) ? words : held
     },

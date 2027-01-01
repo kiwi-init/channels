@@ -967,3 +967,35 @@ test.each([
   follower.stop()
   expect(texts()).toEqual(["old words", "other words"])
 })
+
+test.each([
+  ["at once", true],
+  ["late too", false],
+] as const)("an edit's refusal that comes after its message's deletion was refused %s is told as a deletion, once", async (_, isKnown) => {
+  shutsOut()
+  arrive.whole()
+  event(101, { op: "msg.edit", seq: 1, body: "new words" })
+  const edit = correct(1, "new words")
+  await passes(5)
+  expect(await edit).toBe("done")
+  expect(notices()).toEqual([])
+  if (isKnown) raiseWriterFloor(host, DOC_LEVEL + 1)
+  event(102, { op: "msg.delete", seq: 1 })
+  const deletion = correct(1, null)
+  await passes(5)
+  expect(await deletion).toBe(isKnown ? "stuck" : "done")
+  expect(notices()).toEqual([])
+  await passes(100)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
+})
+
+test("an edit of mine that is refused after its message was deleted elsewhere is told as a deletion", async () => {
+  shutsOut()
+  arrive.whole()
+  actions.editMessage("c", 1, "new words")
+  await passes(5)
+  expect(notices()).toEqual([])
+  event(head + 1, { op: "msg.delete", seq: 1 })
+  await passes(100)
+  expect(notices()).toEqual([[notDeleted(), undefined]])
+})

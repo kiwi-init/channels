@@ -37,9 +37,8 @@ async function settle(change: DocChange): Promise<boolean> {
   const turn = Symbol(id)
   newest.set(id, turn)
   last.set(id, turn)
-  let isGone = false
   const end = await change.start(() => {
-    if (last.get(id) === turn) refusedLater({ chat, id, isGone: () => isGone })
+    if (last.get(id) === turn) refusedLater(change)
   })
   if (newest.get(id) !== turn) {
     change.over()
@@ -52,10 +51,7 @@ async function settle(change: DocChange): Promise<boolean> {
   was?.change.over()
   const isOpen = end === "late" || end === "stuck"
   if (isOpen) open.set(id, { change, helps: end === "late" })
-  else {
-    isGone = change.isGone()
-    change.over()
-  }
+  else change.over()
   if (open.size) late.set(chat, open)
   else late.delete(chat)
   return was !== undefined || isOpen
