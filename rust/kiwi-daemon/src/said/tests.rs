@@ -943,6 +943,8 @@ fn a_session_row_names_the_message_it_is() {
     crate::agent_session::tape_prompt(home.path(), "ch/bee", "pi", "hello");
     assert!(told("hello"));
     assert!(!told("hell"));
+    let kept = crate::agent_session::program_kept;
+    assert!(!kept(home.path(), &env, &seat, "hello", at));
     let mut tapes = crate::agent_session::Tapes::new(home.path());
     let text = kiwi_harness::AgentEvent::Text {
         text: "hi jo".into(),

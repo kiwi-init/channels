@@ -756,6 +756,10 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return give_up(&shared, &task, &made, None, &format!("join failed: {e}"));
         }
     };
+    let since = started_at - join_slack_ms(&task.caller_env);
+    if !joined.resumed {
+        shared.store.let_in(&task.room_id, &joined.id.pk, since);
+    }
     if task.start.is_called_off() {
         return undo(&shared, &task, &made, None, CALLED_OFF);
     }
@@ -877,8 +881,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             let mut s = seat.lock().await;
             s.look_again();
             let now = now_ms();
-            let slack = join_slack_ms(&task.caller_env);
-            let start = s.start_reading(&shared.store, joined.resumed, started_at, slack, now);
+            let start = s.start_reading(&shared.store, joined.resumed, since, now);
             let view = crate::timed(&say, "reading the channel", start).await;
             match view {
                 Ok(v) => {

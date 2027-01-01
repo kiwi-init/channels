@@ -1404,6 +1404,112 @@ async fn after_a_first_start_that_failed_the_next_one_brings_the_instructions() 
 }
 
 #[tokio::test]
+async fn a_first_turn_that_began_and_failed_did_not_give_the_instructions() {
+    for briefed in [false, true] {
+        let mut s = unbriefed(60_000).await;
+        let row = json!({
+            "channel": "ch", "agent": "wren", "dir": s.work.path(), "harness": "claude", "at": 1
+        });
+        let store = s.daemon.shared.store.clone();
+        let row = serde_json::from_value(row).unwrap();
+        store.put_agent(&row).unwrap();
+        let saved = || store.agents().unwrap()[0].session.clone();
+        s.mark("bad");
+        match briefed {
+            true => s.brief(),
+            false => s.wake(),
+        }
+        s.until_turn_over(1).await;
+        s.watcher.until("had a turn fail").await;
+        assert_eq!(s.runners.session("ch/wren").as_deref(), Some("s1"));
+        assert_eq!(saved(), None, "{briefed}");
+
+        s.mend();
+        s.wake_for("stand up").await;
+        s.until_asked(2).await;
+        let next = s.last_told();
+        assert_eq!(next.matches(TOLD).count(), 1, "{briefed}: {next}");
+        s.watcher.until("finished a turn").await;
+        assert_eq!(saved().as_deref(), Some("s1"), "{briefed}");
+
+        s.mark("bad");
+        s.wake_for("sit down").await;
+        s.until_turn_over(3).await;
+        s.wake_for("walk").await;
+        s.until_asked(4).await;
+        let told: Vec<String> = s.asks().split_off(2);
+        assert!(
+            !told.iter().any(|t| t.contains(TOLD)),
+            "{briefed}: {told:?}"
+        );
+        s.stop();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_at_its_limit_gets_its_instructions_twice_at_most_until_it_goes_on() {
+    let mut s = Scene::start("Claude usage limit reached", 40).await;
+    has_role(&mut s).await;
+    s.wake();
+    s.until_asked(5).await;
+    let told = |s: &Scene| s.asks().iter().filter(|t| t.contains(TOLD)).count();
+    assert_eq!(told(&s), 2, "{:?}", s.asks());
+    s.mend();
+    s.watcher.until("finished a turn").await;
+    let before = s.asks().len();
+    s.wake_for("stand up").await;
+    s.until_asked(before + 1).await;
+    assert_eq!(told(&s), 3, "{:?}", s.asks());
+    s.stop();
+}
+
+#[tokio::test]
+async fn instructions_count_as_given_once_the_agent_worked() {
+    let text = |t: &str| AgentEvent::Text { text: t.into() };
+    let tool = || AgentEvent::tool("1", "Bash", "ls".to_string());
+    let bad = || AgentEvent::turn_failed("You've hit your limit");
+    for (events, given) in [
+        (vec![bad()], false),
+        (vec![text("You've hit your limit"), bad()], false),
+        (vec![text("Let me look."), bad()], true),
+        (
+            vec![text("Let me look."), text("You've hit your limit"), bad()],
+            true,
+        ),
+        (vec![tool(), bad()], true),
+    ] {
+        let runners = Runners::default();
+        runners.delivered("ch/wren", "claude", None, Path::new("/w"));
+        runners.briefed("ch/wren", "the instructions", None);
+        assert!(runners.is_briefed("ch/wren"));
+        events.iter().for_each(|e| runners.event("ch/wren", e));
+        assert_eq!(runners.is_briefed("ch/wren"), given, "{events:?}");
+        assert_eq!(runners.missed("ch/wren").is_none(), given, "{events:?}");
+    }
+    let runners = Runners::default();
+    runners.delivered("ch/wren", "claude", None, Path::new("/w"));
+    runners.briefed("ch/wren", "the instructions", None);
+    runners.parked("ch/wren");
+    assert!(runners.missed("ch/wren").is_some());
+}
+
+#[tokio::test]
+async fn a_first_start_names_its_message_once_when_another_wake_comes_meanwhile() {
+    let mut s = unbriefed(60_000).await;
+    s.mark("slow");
+    s.brief();
+    s.until_asked(1).await;
+    assert!(s.last_told().contains("A message waits for you"));
+    let (ash, bee) = (s.ash.clone(), s.bee.name.clone());
+    let to_bee = json!({ "op": "task.add", "title": "Not for wren", "owner": bee });
+    s.ch.event(&ash, to_bee).await;
+    s.wake();
+    pause(1_000).await;
+    assert_eq!(s.asks().len(), 1, "{:?}", s.asks());
+    s.stop();
+}
+
+#[tokio::test]
 async fn a_wake_says_how_many_messages_wait_as_looked_up_or_not_at_all() {
     for reads in [true, false] {
         let mut s = Scene::start("", 60_000).await;
@@ -1609,6 +1715,7 @@ async fn a_blocked_agent_whose_restarts_hang_until_it_is_stuck_can_still_be_woke
     s.ch.tell_wren(&ash, "I raised the limit").await;
     s.wake();
     s.watcher.until("works again.**").await;
+    pause(500).await;
     assert_eq!(s.turns(), 2);
     assert_eq!(s.limit(), None);
     assert_eq!(s.watcher.letters().await.len(), 2);

@@ -2,47 +2,61 @@ use super::relay_api::Refusal;
 use super::state::{Session, View};
 use crate::store::Store;
 use kiwi_core::wire::Message;
+use serde_json::json;
 
 impl Session {
     pub async fn start_reading(
         &mut self,
         store: &Store,
         resumed: bool,
-        started: i64,
-        slack: i64,
+        since: i64,
         now: i64,
     ) -> Result<View, Refusal> {
         let me = self.me().to_string();
         let view = self.state(store, now).await?;
         let head = self.head().await?;
         let at = if !resumed {
-            Some(seen_before(&view.messages, head, started - slack, &me))
+            Some(seen_before(&view.messages, head, since, &me))
         } else if let Ok(None) = store.cursor_read(&self.home, &self.alias, &me) {
-            Some(match self.let_in_unheard(&view) {
-                Some(at) => seen_before(&view.messages, head, at - slack, &me),
+            let first = store.let_in_at(&self.access.room, &self.access.id.pk);
+            Some(match first {
+                Some(since) => seen_before(&view.messages, head, since, &me),
                 None => head,
             })
         } else {
             None
         };
-        if let Some(at) = at {
-            if let Err(e) = store.position_start(&self.home, &self.alias, &me, at) {
-                crate::log(format!(
-                    "{me} in {}: couldn't save where it starts reading: {e}",
-                    self.alias
-                ));
-            }
+        let saved = at.map_or(Ok(()), |at| {
+            store.position_start(&self.home, &self.alias, &me, at)
+        });
+        let noted = saved.and_then(|()| store.forget_let_in(&self.access.room, &self.access.id.pk));
+        if let Err(e) = noted {
+            crate::log(format!(
+                "{me} in {}: couldn't save where it starts reading: {e}",
+                self.alias
+            ));
         }
         Ok(view)
     }
+}
 
-    /// When this key was let in, if it never wrote here: an earlier try of its first start
-    /// then ended before it could read.
-    fn let_in_unheard(&self, view: &View) -> Option<i64> {
-        let pk = self.access.id.pk.as_str();
-        let wrote = |m: &Message| m.sig_ok && m.pk.as_deref() == Some(pk);
-        let me = view.state.members.values().find(|m| m.pk == pk)?;
-        (me.joined > 0 && !view.messages.iter().any(wrote)).then_some(me.joined)
+const LET_IN: &str = "let-in";
+
+/// From when an agent that was just let in has to read. Its first start can fail before it
+/// has a reading position, and the next one then still knows.
+impl Store {
+    pub fn let_in(&self, room: &str, pk: &str, since: i64) {
+        if let Err(e) = self.put_doc(LET_IN, &format!("{room} {pk}"), &json!(since)) {
+            crate::log(format!("couldn't note when an agent was let in: {e}"));
+        }
+    }
+
+    pub(super) fn let_in_at(&self, room: &str, pk: &str) -> Option<i64> {
+        self.doc(LET_IN, &format!("{room} {pk}")).ok()??.as_i64()
+    }
+
+    pub fn forget_let_in(&self, room: &str, pk: &str) -> rusqlite::Result<()> {
+        self.drop_doc(LET_IN, &format!("{room} {pk}"))
     }
 }
 
@@ -75,7 +89,6 @@ mod tests {
     use super::super::history::Access;
     use super::super::state::tests::{envelope, record, relay_with};
     use super::*;
-    use kiwi_proto::Identity;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -152,34 +165,13 @@ mod tests {
     }
 
     async fn seat(refuses: Refuses) -> Seat {
-        seat_where(refuses, 1, &[]).await
-    }
-
-    fn let_in(owner: &Identity, key: &str, who: &Identity, at: i64) -> serde_json::Value {
-        let rec = json!({
-            "room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name,
-            "kind": "agent", "at": at
-        });
-        let signed = owner.sign(rec.as_object().unwrap()).unwrap();
-        let signed = serde_json::Value::Object(signed).to_string();
-        let ad = kiwi_core::member_record::record_ad("ROOM");
-        let sealed = kiwi_proto::crypto::seal_with(key, &signed, &ad).unwrap();
-        json!({ "pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1 })
-    }
-
-    async fn seat_where(refuses: Refuses, at: i64, wrote: &[&str]) -> Seat {
-        let ash = Identity::generate("ash");
-        let wren = Identity::generate("wren");
-        let namesake = Identity::generate("wren");
+        let ash = kiwi_proto::Identity::generate("ash");
+        let wren = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
-        let members = json!([record(&ash, &key, &ash), let_in(&ash, &key, &wren, at)]);
-        let mut said: Vec<_> = (1..=3)
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let said = (1..=3)
             .map(|s| envelope(&ash, &key, s, &format!("@wren look {s}")))
             .collect();
-        for (who, seq) in wrote.iter().zip(4..) {
-            let by = if *who == "itself" { &wren } else { &namesake };
-            said.push(envelope(by, &key, seq, "here I am"));
-        }
         let (relay, _) = relay_with(said, members).await;
         let home = tempfile::tempdir().unwrap();
         let refuses = Arc::new(Mutex::new(refuses));
@@ -202,29 +194,11 @@ mod tests {
     #[tokio::test]
     async fn a_join_that_gets_no_newest_number_does_not_start_at_zero() {
         for resumed in [false, true] {
-            let mut w = seat_where(Refuses::Head, 1, &["itself"]).await;
-            w.s.start_reading(&w.store, resumed, LATER, 0, LATER)
+            let mut w = seat(Refuses::Head).await;
+            w.s.start_reading(&w.store, resumed, LATER, LATER)
                 .await
                 .unwrap();
-            assert_eq!(w.cursor(), Some(4), "resumed: {resumed}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_second_try_of_a_first_start_reads_from_when_it_was_let_in() {
-        for (at, slack, wrote, unread) in [
-            (1_002, 0, &[][..], &[2, 3][..]),
-            (1_003, 1, &[], &[2, 3]),
-            (LATER, 0, &[], &[]),
-            (1_002, 0, &["itself"], &[]),
-            (1_002, 0, &["a namesake"], &[2, 3]),
-        ] {
-            let mut w = seat_where(Refuses::Nothing, at, wrote).await;
-            w.s.start_reading(&w.store, true, LATER, slack, LATER)
-                .await
-                .unwrap();
-            let for_it: Vec<i64> = w.unread().await.into_iter().filter(|s| *s < 4).collect();
-            assert_eq!(for_it, unread, "let in at {at}, {wrote:?} wrote");
+            assert_eq!(w.cursor(), Some(3), "resumed: {resumed}");
         }
     }
 
@@ -232,7 +206,7 @@ mod tests {
     async fn a_new_join_forgets_what_the_same_name_read_before() {
         let mut w = seat(Refuses::Nothing).await;
         w.read_before();
-        w.s.start_reading(&w.store, false, 1_002, 0, LATER)
+        w.s.start_reading(&w.store, false, 1_002, LATER)
             .await
             .unwrap();
         assert_eq!((w.cursor(), w.seen()), (Some(1), vec![]));
@@ -240,10 +214,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_second_try_of_a_first_start_reads_from_when_it_was_let_in_and_only_then() {
+        let mut w = seat(Refuses::Everything).await;
+        let pk = w.s.access.id.pk.clone();
+        w.store.let_in("ROOM", &pk, 1_002);
+        let first = w.s.start_reading(&w.store, false, 1_002, LATER).await;
+        assert!(first.is_err());
+        *w.refuses.lock().unwrap() = Refuses::Nothing;
+        let again = w.s.start_reading(&w.store, true, LATER, LATER).await;
+        assert!(again.is_ok());
+        assert_eq!(w.unread().await, [2, 3]);
+
+        w.store.forget_reads("ch", "wren").unwrap();
+        let lost = w.s.start_reading(&w.store, true, LATER, LATER).await;
+        assert!(lost.is_ok());
+        assert_eq!(w.cursor(), Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_member_without_a_position_who_only_read_gets_nothing_old() {
+        let mut w = seat(Refuses::Nothing).await;
+        w.store.let_in("ROOM", "another-key", 1_002);
+        let moved = w.s.start_reading(&w.store, true, LATER, LATER).await;
+        assert!(moved.is_ok());
+        assert_eq!(w.cursor(), Some(3));
+        assert!(w.unread().await.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_resumed_join_keeps_what_it_read() {
         let mut w = seat(Refuses::Nothing).await;
         w.read_before();
-        w.s.start_reading(&w.store, true, LATER, 0, LATER)
+        w.s.start_reading(&w.store, true, LATER, LATER)
             .await
             .unwrap();
         assert_eq!((w.cursor(), w.seen()), (Some(1), vec![3]));
@@ -254,12 +256,12 @@ mod tests {
     async fn a_join_that_could_not_read_the_channel_leaves_the_old_position_for_the_next_try() {
         let mut w = seat(Refuses::Everything).await;
         w.read_before();
-        let got = w.s.start_reading(&w.store, false, LATER, 0, LATER).await;
+        let got = w.s.start_reading(&w.store, false, LATER, LATER).await;
         assert!(got.is_err());
         assert_eq!((w.cursor(), w.seen()), (Some(1), vec![3]));
 
         *w.refuses.lock().unwrap() = Refuses::Nothing;
-        w.s.start_reading(&w.store, true, LATER, 0, LATER)
+        w.s.start_reading(&w.store, true, LATER, LATER)
             .await
             .unwrap();
         assert_eq!(w.unread().await, [2]);

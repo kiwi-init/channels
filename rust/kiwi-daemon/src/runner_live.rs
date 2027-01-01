@@ -34,6 +34,59 @@ type Turn = (
     Option<TurnUsage>,
 );
 
+/// Instructions that were handed over, as a program got them.
+#[derive(Clone, Debug)]
+pub struct Instructions {
+    pub text: String,
+    pub saved: Option<String>,
+    pub at: i64,
+    pub times: u32,
+    wrote: Option<String>,
+}
+
+/// A program that runs may still never have read its instructions, so they count as given
+/// only once the agent worked or a turn ended well.
+#[derive(Default)]
+enum Told {
+    #[default]
+    Not,
+    Sent(Instructions),
+    Missed(Instructions),
+    Given,
+}
+
+impl Told {
+    fn worked(&mut self) {
+        if matches!(self, Told::Sent(_)) {
+            *self = Told::Given;
+        }
+    }
+
+    /// Some programs write an error as if the agent had said it, and then end the turn with
+    /// the same words.
+    fn wrote(&mut self, text: &str) {
+        let Told::Sent(now) = self else { return };
+        match now.wrote.replace(text.to_owned()) {
+            Some(before) if before != text => *self = Told::Given,
+            _ => {}
+        }
+    }
+
+    fn failed(&mut self, said: [Option<&str>; 2]) {
+        *self = match std::mem::take(self) {
+            Told::Sent(now) => match &now.wrote {
+                Some(wrote) if !said.contains(&Some(wrote.as_str())) => Told::Given,
+                _ => Told::Missed(now),
+            },
+            told => told,
+        };
+    }
+
+    fn proven(&self) -> bool {
+        matches!(self, Told::Not | Told::Given)
+    }
+}
+
 #[derive(Default)]
 struct Live {
     busy: bool,
@@ -67,7 +120,8 @@ struct Live {
     key: Option<(Option<i64>, usize)>,
     tries: u32,
     nudged: Option<i64>,
-    briefed: bool,
+    told: Told,
+    unsaved: bool,
     in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
@@ -264,7 +318,7 @@ impl Runners {
             l.busy = false;
             l.named = None;
             if !given_again {
-                l.briefed &= l.session.is_some();
+                l.told.failed([None, None]);
                 let given = std::mem::take(&mut l.given);
                 l.held.splice(0..0, given);
                 l.missed = true;
@@ -299,14 +353,17 @@ impl Runners {
             match e {
                 AgentEvent::Tool { name, .. } => {
                     l.tools += 1;
+                    l.told.worked();
                     Some(activity(l, "working", Some(name)))
                 }
                 AgentEvent::Text { text } => {
+                    l.told.wrote(text);
                     l.said = Some(text.clone());
                     None
                 }
                 AgentEvent::Started { session_id, model } => {
                     l.session = Some(session_id.clone()).filter(|s| !s.is_empty());
+                    l.unsaved = true;
                     if let Some(m) = model.as_ref().filter(|m| !m.is_empty()) {
                         l.model = Some(m.clone());
                     }
@@ -325,6 +382,11 @@ impl Runners {
                     l.busy = false;
                     l.named = None;
                     l.failed = !*ok;
+                    match ok {
+                        true => l.told.worked(),
+                        false if given_again => {}
+                        false => l.told.failed([error.as_deref(), result.as_deref()]),
+                    }
                     let agent = split(id).map_or(id, |(_, agent)| agent);
                     let given = given_again.then(|| std::mem::take(&mut l.given));
                     let news = l.judge(agent, *ok, error.as_deref().or(result.as_deref()));
@@ -512,13 +574,54 @@ impl Runners {
     }
 
     pub fn is_briefed(&self, id: &str) -> bool {
-        self.live.lock().unwrap().get(id).is_some_and(|l| l.briefed)
+        let all = self.live.lock().unwrap();
+        all.get(id)
+            .is_some_and(|l| matches!(l.told, Told::Sent(_) | Told::Given))
     }
 
-    pub fn briefed(&self, id: &str) {
+    pub fn briefed(&self, id: &str, text: &str, saved: Option<String>) {
         if let Some(l) = self.live.lock().unwrap().get_mut(id) {
-            l.briefed = true;
+            let times = match &l.told {
+                Told::Missed(before) => before.times + 1,
+                _ => 1,
+            };
+            l.told = Told::Sent(Instructions {
+                text: text.to_owned(),
+                saved,
+                at: crate::store::now_ms(),
+                times,
+                wrote: None,
+            });
         }
+    }
+
+    /// The instructions that were handed over in a turn that came to nothing.
+    pub fn missed(&self, id: &str) -> Option<Instructions> {
+        match &self.live.lock().unwrap().get(id)?.told {
+            Told::Missed(missed) => Some(missed.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn has_kept(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.told = Told::Given;
+        }
+    }
+
+    pub fn parked(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.told.failed([None, None]);
+        }
+    }
+
+    /// The session to come back to after a restart, once. One that may be without its
+    /// instructions isn't worth that: a new one gets them.
+    pub fn session_to_save(&self, id: &str) -> Option<String> {
+        let mut all = self.live.lock().unwrap();
+        let l = all.get_mut(id).filter(|l| l.unsaved && l.told.proven())?;
+        l.unsaved = false;
+        l.session.clone()
     }
 
     pub fn carry(&self, id: &str) -> Carry {
@@ -1057,9 +1160,7 @@ impl Live {
         }
         if when == Try::Now {
             self.person_tried = self.person_tried.with(person);
-            if *why != Start::First {
-                self.nudged = now.and_then(|w| w.latest);
-            }
+            self.nudged = now.and_then(|w| w.latest);
         }
         when
     }
