@@ -16,7 +16,9 @@ import type { Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { NOT_NOW } from "~/chat/doc/live"
 import { isVersion } from "~/chat/doc/own-lines"
+import { stayIn } from "~/live/chat-stay"
 import { followDocChange } from "~/live/doc-late"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
@@ -268,22 +270,43 @@ export async function change(code: string, seq: number, text: string | null): Pr
   if (!original.block) return
   const { block } = original
   const key = `${code}\n${seq}`
-  const over = press(key, at, text === null ? null : text.trim())
+  const release = press(key, at, text === null ? null : text.trim())
+  const stay = stayIn(code)
   const now = (): Run => openedRun(code) ?? run
+  const words = (): string | null | undefined => {
+    const wanted = wordsNow(now().state, key, seq)
+    const here = stay.here()
+    if (wanted === null || !here) return wanted === null ? null : undefined
+    return keepsLine(here, original, room) ? wanted : null
+  }
+  const start = async (refusedAfter: () => void): Promise<BlockChange> => {
+    if (words() === undefined) await stay.back()
+    if (stay.isOver()) return "no-doc"
+    let hasLeft = false
+    const end = await changeBlock(
+      (thread, th, on) => now().ch.doc(thread, th, on),
+      now().state.docs,
+      block,
+      () => {
+        const wanted = words()
+        hasLeft = wanted === undefined
+        return hasLeft ? NOT_NOW : wanted
+      },
+      undefined,
+      refusedAfter
+    )
+    if (stay.isOver()) return "no-doc"
+    return end === "late" && (hasLeft || words() === undefined) ? start(refusedAfter) : end
+  }
   await followDocChange({
     chat: `${code}\n${block.th}`,
     id: key,
     isGone: () => wordsNow(now().state, key, seq) === null,
-    start: (refusedAfter) =>
-      changeBlock(
-        (thread, th, on) => now().ch.doc(thread, th, on),
-        now().state.docs,
-        block,
-        () => (keepsLine(now(), original, room) ? wordsNow(now().state, key, seq) : null),
-        undefined,
-        refusedAfter
-      ),
-    over,
+    start,
+    over: () => {
+      release()
+      stay.end()
+    },
   })
 }
 

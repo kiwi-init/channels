@@ -71,15 +71,14 @@ onLocalChange((l) => {
 /** What's kept right now. */
 export const secrets = (): StoreSnapshot => snapshot;
 
+export function onSecrets(l: () => void): () => void {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+}
+
 /** The same, as React state. */
 export function useSecrets(): StoreSnapshot {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => snapshot,
-  );
+  return useSyncExternalStore(onSecrets, () => snapshot);
 }
 
 /** First run: make the person key under `name` and keep it. */

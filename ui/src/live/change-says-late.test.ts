@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { b64url } from "@kiwi/core/bytes.ts"
@@ -17,12 +17,23 @@ import { linePosted } from "~/chat/doc/own-lines"
 import { t } from "~/i18n/i18n"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
+import { saveChannels, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { publish, type Run } from "~/live/store"
 import type { Channel } from "~/model"
 import { wrote } from "~/words"
 
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } }]
 const actions = makeActions()
+
+const windowWas = Object.getOwnPropertyDescriptor(globalThis, "window")
+Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi: { getSnapshot: () => ({}), saveChannels: async () => {} } } })
+
+afterAll(() => {
+  if (windowWas) Object.defineProperty(globalThis, "window", windowWas)
+  else Reflect.deleteProperty(globalThis, "window")
+})
+
+const list = (codes: string[]): Promise<void> => saveChannels(codes.map((code) => ({ code, label: code, pk: "pk-jow", access: { roomId: "r" } }) as unknown as ChannelView))
 
 let said: { text: string; action: ToastAction | undefined }[]
 let sent: SendOptions[]
@@ -63,6 +74,8 @@ let messages: Wire[]
 let failing: WireError | null
 let gate: Y.Doc | null
 let lost: object
+let isSynced: boolean
+let sending: Promise<void>
 
 function shown(): void {
   const all = [...messages, ...events].sort((a, b) => a.seq - b.seq)
@@ -71,6 +84,7 @@ function shown(): void {
     roomId: "r",
     me: "jow",
     isOwner: true,
+    synced: isSynced,
     state: {
       ...fold(all, roster, 0),
       docs: new Map([["main", "th1"]]),
@@ -80,7 +94,9 @@ function shown(): void {
     roster,
     send: async (_body: string, opts: SendOptions) => {
       sent.push(opts)
-      return ++head
+      const seq = ++head
+      await sending
+      return seq
     },
     ch: {
       pk: "pk-jow",
@@ -119,8 +135,10 @@ const opensAnew = (): void => {
   arrive = { whole: toWhole, unreadable: toUnreadable }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.useFakeTimers()
+  await list(["c", "other"])
+  sending = Promise.resolve()
   said = []
   sent = []
   events.length = 0
@@ -128,6 +146,7 @@ beforeEach(() => {
   failing = null
   gate = null
   lost = {}
+  isSynced = true
   over = 0
   stop = onAnnounce((text, _tone, action) => {
     said.push({ text, action })
@@ -574,4 +593,190 @@ test("a line that already held an edit's words follows the next edit too, when t
   await edit(102, "third words")
   stop()
   expect(texts()).toEqual(["third words", "other words"])
+})
+
+test("an edit that waits when the chat is left writes nothing, and the next opening writes the newest words", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  arrive.whole()
+  await passes(60_000)
+  expect(texts()).toEqual(["old words", "other words"])
+  expect(said).toEqual([])
+  event(head + 1, { op: "msg.edit", seq: 1, body: "newer, from the other device" })
+  await passes(100)
+  expect(texts()).toEqual(["newer, from the other device", "other words"])
+  await passes(60_000)
+  expect([said.length, sent.length]).toEqual([0, 1])
+})
+
+test("an edit that waits is written once the chat has caught up again, not before", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  isSynced = false
+  shown()
+  arrive.whole()
+  await passes(20_000)
+  expect(texts()).toEqual(["old words", "other words"])
+  isSynced = true
+  event(head + 1, { op: "msg.edit", seq: 1, body: "newer, from the other device" })
+  await passes(100)
+  expect(texts()).toEqual(["newer, from the other device", "other words"])
+  expect(said).toEqual([])
+})
+
+test("an edit that waits in a chat that stays open is written without a connection", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  isSynced = false
+  shown()
+  arrive.whole()
+  await passes(100)
+  expect(texts()).toEqual(["mine", "other words"])
+})
+
+test("a deletion that waits when the chat is left still goes", async () => {
+  const kept = host
+  host = new Y.Doc()
+  actions.deleteMessage("c", 1)
+  await passes(1_000)
+  publish(null)
+  Y.applyUpdate(host, Y.encodeStateAsUpdate(kept))
+  await passes(100)
+  expect(texts()).toEqual(["other words"])
+  expect(said).toEqual([])
+})
+
+test("Try again pressed after the chat is left takes a deleted line out at once, and an edit waits for the next opening", async () => {
+  const kept = host
+  host = new Y.Doc()
+  actions.deleteMessage("c", 1)
+  actions.editMessage("c", 2, "mine")
+  await passes(16_000)
+  expect(said.at(-1)?.action?.label).toBe(again())
+  publish(null)
+  Y.applyUpdate(host, Y.encodeStateAsUpdate(kept))
+  opensAnew()
+  arrive.whole()
+  said.at(-1)!.action!.run!()
+  await passes(20_000)
+  expect(texts()).toEqual(["other words"])
+  event(head + 1, { op: "msg.edit", seq: 2, body: "newer, from the other device" })
+  await passes(100)
+  expect(texts()).toEqual(["newer, from the other device"])
+})
+
+test("an edit whose document came while the chat was left is written as soon as the chat is back", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  isSynced = false
+  shown()
+  arrive.whole()
+  await passes(1)
+  expect(texts()).toEqual(["old words", "other words"])
+  isSynced = true
+  shown()
+  await passes(100)
+  expect(texts()).toEqual(["mine", "other words"])
+  expect(said).toEqual([])
+})
+
+test("an edit whose document can't be read while the chat is left is tried again when the chat is back, and says nothing", async () => {
+  actions.editMessage("c", 1, "mine")
+  await passes(1_000)
+  publish(null)
+  arrive.unreadable()
+  await passes(100)
+  opensAnew()
+  arrive.whole()
+  shown()
+  await passes(100)
+  expect(texts()).toEqual(["mine", "other words"])
+  expect(said).toEqual([])
+})
+
+const listeners = (): number => {
+  let reads = 0
+  const run = {
+    get synced() {
+      reads++
+      return false
+    },
+  }
+  publish({ code: "c", channel: {} as unknown as Channel, run: run as unknown as Run })
+  publish(null)
+  return reads
+}
+
+const isPressed = async (): Promise<boolean> => {
+  isSynced = false
+  shown()
+  const end = correct(1, "mine")
+  await passes(100)
+  const isLate = (await end) === "late"
+  publish(null)
+  return isLate
+}
+
+const listListeners = async (): Promise<number> => {
+  let reads = 0
+  const seat = {
+    get code() {
+      reads++
+      return "other"
+    },
+  }
+  await saveChannels([seat as unknown as ChannelView])
+  await saveChannels([])
+  return reads
+}
+
+test.each([
+  ["waits for the chat to come back", 20_000],
+  ["still looks for its document", 1_000],
+] as const)("an edit that %s ends when its channel leaves the app's list, and nothing of it stays", async (_, before) => {
+  actions.editMessage("c", 1, "mine")
+  await passes(500)
+  event(head, { op: "msg.edit", seq: 1, body: "mine" })
+  publish(null)
+  await passes(before)
+  await list(["c"])
+  await passes(100)
+  expect([listeners(), await isPressed()]).toEqual([1, true])
+  await list([])
+  await passes(20_000)
+  expect(said).toEqual([])
+  expect([listeners(), await listListeners()]).toEqual([0, 0])
+  arrive.whole()
+  expect(await isPressed()).toBe(false)
+})
+
+test("a deletion still looking for its line says nothing once its channel has left the app's list", async () => {
+  host = new Y.Doc()
+  actions.deleteMessage("c", 1)
+  await passes(1_000)
+  publish(null)
+  await list([])
+  await passes(20_000)
+  expect(said).toEqual([])
+  expect(await listListeners()).toBe(0)
+})
+
+test("an edit whose channel leaves the app's list while it is being sent leaves nothing behind", async () => {
+  const held = Promise.withResolvers<void>()
+  sending = held.promise
+  actions.editMessage("c", 1, "mine")
+  await passes(100)
+  expect(sent).toHaveLength(1)
+  publish(null)
+  await list(["other"])
+  held.resolve()
+  await passes(20_000)
+  expect(said).toEqual([])
+  expect([listeners(), await listListeners()]).toEqual([0, 0])
+  event(head, { op: "msg.edit", seq: 1, body: "mine" })
+  arrive.whole()
+  expect(await isPressed()).toBe(false)
 })
