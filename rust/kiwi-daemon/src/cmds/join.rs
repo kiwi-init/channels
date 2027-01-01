@@ -1759,6 +1759,10 @@ async fn join_code(
     };
 
     // ---- settle ----
+    let since = started_at - join_slack_ms(&w.env);
+    if !resumed {
+        shared.store.let_in(&room, &id.pk, since);
+    }
     if auto || invite_path {
         done_asking();
     }
@@ -1838,7 +1842,7 @@ async fn join_code(
         .map(|cfg| seats::seat_holds(&cfg, &alias, &name))
         .unwrap_or(0);
     let view = s
-        .start_reading(store, resumed, started_at - join_slack_ms(&w.env), now_ms())
+        .start_reading(store, resumed, since, now_ms())
         .await
         .map_err(|r| die(r.text()))?;
     let scopes = view

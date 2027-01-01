@@ -357,6 +357,7 @@ fn forget_here(
         ))
     };
     shared.store.forget_reads(alias, me).map_err(stays)?;
+    shared.store.forget_let_in(room, &seat.pk).map_err(stays)?;
     let cfg = config::load(&shared.home).map_err(fail)?;
     let whole = config::channel(&cfg, alias).is_none();
     let mut others = members_in(&cfg, &shared.home, room);

@@ -2,6 +2,7 @@ use super::relay_api::Refusal;
 use super::state::{Session, View};
 use crate::store::Store;
 use kiwi_core::wire::Message;
+use serde_json::json;
 
 impl Session {
     pub async fn start_reading(
@@ -17,20 +18,46 @@ impl Session {
         let at = if !resumed {
             Some(seen_before(&view.messages, head, since, &me))
         } else if let Ok(None) = store.cursor_read(&self.home, &self.alias, &me) {
-            Some(head)
+            let first = store.let_in_at(&self.access.room, &self.access.id.pk);
+            Some(match first {
+                Some(since) => seen_before(&view.messages, head, since, &me),
+                None => head,
+            })
         } else {
             None
         };
-        if let Some(at) = at {
-            let ours = self.positions(store);
-            if let Err(e) = ours.position_start(&self.home, &self.alias, &me, at) {
-                crate::log(format!(
-                    "{me} in {}: couldn't save where it starts reading: {e}",
-                    self.alias
-                ));
-            }
+        let saved = at.map_or(Ok(()), |at| {
+            self.positions(store)
+                .position_start(&self.home, &self.alias, &me, at)
+        });
+        let noted = saved.and_then(|()| store.forget_let_in(&self.access.room, &self.access.id.pk));
+        if let Err(e) = noted {
+            crate::log(format!(
+                "{me} in {}: couldn't save where it starts reading: {e}",
+                self.alias
+            ));
         }
         Ok(view)
+    }
+}
+
+const LET_IN: &str = "let-in";
+
+/// From when an agent that was just let in has to read. Its first start can fail before it
+/// has a reading position, and the next one then still knows.
+impl Store {
+    pub fn let_in(&self, room: &str, pk: &str, since: i64) {
+        if let Err(e) = self.put_doc(LET_IN, &format!("{room} {pk}"), &json!(since)) {
+            crate::log(format!("couldn't note when an agent was let in: {e}"));
+        }
+    }
+
+    pub(super) fn let_in_at(&self, room: &str, pk: &str) -> Option<i64> {
+        self.doc(LET_IN, &format!("{room} {pk}")).ok()??.as_i64()
+    }
+
+    pub fn forget_let_in(&self, room: &str, pk: &str) -> rusqlite::Result<()> {
+        self.drop_doc(LET_IN, &format!("{room} {pk}"))
     }
 }
 
@@ -185,6 +212,34 @@ mod tests {
             .unwrap();
         assert_eq!((w.cursor(), w.seen()), (Some(1), vec![]));
         assert_eq!(w.unread().await, [2, 3]);
+    }
+
+    #[tokio::test]
+    async fn a_second_try_of_a_first_start_reads_from_when_it_was_let_in_and_only_then() {
+        let mut w = seat(Refuses::Everything).await;
+        let pk = w.s.access.id.pk.clone();
+        w.store.let_in("ROOM", &pk, 1_002);
+        let first = w.s.start_reading(&w.store, false, 1_002, LATER).await;
+        assert!(first.is_err());
+        *w.refuses.lock().unwrap() = Refuses::Nothing;
+        let again = w.s.start_reading(&w.store, true, LATER, LATER).await;
+        assert!(again.is_ok());
+        assert_eq!(w.unread().await, [2, 3]);
+
+        w.store.forget_reads("ch", "wren").unwrap();
+        let lost = w.s.start_reading(&w.store, true, LATER, LATER).await;
+        assert!(lost.is_ok());
+        assert_eq!(w.cursor(), Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_member_without_a_position_who_only_read_gets_nothing_old() {
+        let mut w = seat(Refuses::Nothing).await;
+        w.store.let_in("ROOM", "another-key", 1_002);
+        let moved = w.s.start_reading(&w.store, true, LATER, LATER).await;
+        assert!(moved.is_ok());
+        assert_eq!(w.cursor(), Some(3));
+        assert!(w.unread().await.is_empty());
     }
 
     #[tokio::test]

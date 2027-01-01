@@ -278,13 +278,11 @@ impl Acp {
             .filter(|_| !self.skipped.iter().any(|w| w.starts_with("model")));
         out.event(AgentEvent::started(id, model));
         if let Some(note) = self.note.take() {
-            out.event(AgentEvent::text(note));
+            out.event(AgentEvent::Note { text: note });
         }
         for w in std::mem::take(&mut self.skipped) {
-            out.event(AgentEvent::text(format!(
-                "{}: {w}, so it keeps its own",
-                self.kind
-            )));
+            let text = format!("{}: {w}, so it keeps its own", self.kind);
+            out.event(AgentEvent::Note { text });
         }
         self.turns.ready();
         self.pump(out);
@@ -791,9 +789,9 @@ mod tests {
         assert_eq!(got[0], AgentEvent::started("a-1", None));
         assert_eq!(
             got[1],
-            AgentEvent::text(
-                "opencode: model gpt-9 isn't one it offers (gemini-4-neon, claude-opus-5-5), so it keeps its own"
-            )
+            AgentEvent::Note {
+                text: "opencode: model gpt-9 isn't one it offers (gemini-4-neon, claude-opus-5-5), so it keeps its own".into()
+            }
         );
         assert!(
             !peer
@@ -846,9 +844,9 @@ mod tests {
         assert_eq!(got[0], AgentEvent::started("a-1", None));
         assert_eq!(
             got[1],
-            AgentEvent::text(
-                "couldn't resume a-gone (session/resume: session not found): started a fresh session"
-            )
+            AgentEvent::Note {
+                text: "couldn't resume a-gone (session/resume: session not found): started a fresh session".into()
+            }
         );
     }
 

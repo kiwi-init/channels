@@ -358,6 +358,8 @@ struct Slot {
     reminder: Option<String>,
     fresh: bool,
     briefed: bool,
+    /// It was restarted with its whole brief, so a reminder after the restart says nothing new.
+    told_all: bool,
     unanswered: bool,
     waiting_since: Option<std::time::Instant>,
     failed_starts: u32,
@@ -415,6 +417,7 @@ impl Slot {
 
     fn turn_ended(&mut self, answered: Answered) -> Vec<String> {
         self.own_turn = false;
+        self.told_all = false;
         self.turned = Instant::now();
         self.unsure = answered == Answered::OldestAtLeast;
         let these = match answered {
@@ -438,6 +441,7 @@ impl Slot {
 
     fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
         self.reminder = None;
+        self.told_all = false;
         self.fresh |= self.session.is_none();
         self.owed.iter_mut().for_each(Owed::forget_standing);
         self.state = State::Reviving(Instant::now() + after);
@@ -552,6 +556,7 @@ impl Actor {
                     reminder: None,
                     fresh: false,
                     briefed: false,
+                    told_all: false,
                     unanswered: false,
                     waiting_since: None,
                     failed_starts: 0,
@@ -596,6 +601,9 @@ impl Actor {
                 let Some(slot) = self.slots.get_mut(&agent).filter(|s| s.run == run) else {
                     return;
                 };
+                if std::mem::take(&mut slot.told_all) {
+                    return;
+                }
                 let owes_brief = slot.owed.iter().any(|o| o.standing.is_some());
                 let text = if slot.briefed || owes_brief {
                     reminder.if_briefed
@@ -715,6 +723,7 @@ impl Actor {
             images: owed.images.clone(),
         };
         let from_a_person = !owed.ids.is_empty();
+        let whole = owed.standing.as_ref().is_some_and(|s| !s.is_empty());
         slot.owe(owed);
         slot.stalls = 0;
         match slot.state {
@@ -722,6 +731,7 @@ impl Actor {
             State::Stuck => {
                 let resume = slot.session.clone();
                 slot.fresh |= resume.is_none();
+                slot.told_all = whole;
                 let (fresh, run) = (slot.fresh, slot.run);
                 self.emit(SupEvent::Reviving {
                     agent: agent.clone(),
@@ -1004,7 +1014,9 @@ impl Actor {
                         slot.own_turn = starts_turns;
                         slot.unsure = false;
                     }
-                    AgentEvent::Text { .. } | AgentEvent::Tool { .. } => slot.unsure = false,
+                    AgentEvent::Text { .. } | AgentEvent::Note { .. } | AgentEvent::Tool { .. } => {
+                        slot.unsure = false
+                    }
                     AgentEvent::Background { running } if slot.stopping.is_none() => {
                         slot.background.clone_from(running);
                     }

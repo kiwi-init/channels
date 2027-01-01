@@ -852,6 +852,49 @@ async fn a_turn_that_hangs_is_restarted_and_after_the_limit_the_agent_is_stuck_u
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_agent_woken_with_its_whole_brief_reads_the_board_once_also_when_it_then_dies() {
+    for dies in [false, true] {
+        let mut w = World::new(
+            &format!("stuck-brief-{dies}"),
+            Knobs {
+                stall: Duration::from_millis(600),
+                stall_limit: 1,
+                park_after: None,
+                ..knobs()
+            },
+        );
+        w.add(HarnessKind::Claude, "wren", None);
+        w.sup.deliver("wren", "#hangforever");
+        w.until("stuck", |e| matches!(e, SupEvent::Stuck { .. }))
+            .await;
+        let words = if dies { "start with #crash" } else { "start" };
+        let brief = format!("INSTRUCTIONS\n\nBOARD A\n\n{words}");
+        w.sup.brief("wren", brief, "BOARD A");
+        w.until("the restart", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        if dies {
+            w.until("the next restart", |e| {
+                matches!(e, SupEvent::Reviving { .. })
+            })
+            .await;
+        }
+        w.remind("wren", told("BOARD B"));
+        assert!(ok(&w.answer("wren").await));
+        w.sup.deliver("wren", "LAST");
+        w.until("the last answer", |e| {
+            matches!(e, SupEvent::Agent { event: AgentEvent::Text { text }, .. } if text.contains("LAST"))
+        })
+        .await;
+        let said = w.said("wren").join("\n");
+        let count = |what: &str| said.matches(what).count();
+        assert_eq!(count("INSTRUCTIONS"), 1, "{said}");
+        let boards = (count("BOARD A"), count("BOARD B"));
+        assert_eq!(boards, if dies { (0, 1) } else { (1, 0) }, "{said}");
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_message_after_a_long_idle_time_gets_the_whole_limit_and_later_ones_do_not_extend_it() {
     let stall = Duration::from_millis(900);
     let mut w = World::new(

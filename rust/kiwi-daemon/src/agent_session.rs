@@ -639,7 +639,9 @@ fn tape_rows(lines: &[String]) -> Rows {
             continue;
         };
         match event {
-            AgentEvent::Text { text } => rows.text(at, &text, Kind::Text),
+            AgentEvent::Text { text } | AgentEvent::Note { text } => {
+                rows.text(at, &text, Kind::Text)
+            }
             AgentEvent::Thought { text } => rows.text(at, &text, Kind::Thought),
             AgentEvent::Tool { id, name, summary } => {
                 let i = rows.tool(at, &id, &name, Value::Null);
@@ -747,7 +749,9 @@ impl Tapes {
         }
         let mut event = event.clone();
         match &mut event {
-            AgentEvent::Text { text } | AgentEvent::Thought { text } => {
+            AgentEvent::Text { text }
+            | AgentEvent::Note { text }
+            | AgentEvent::Thought { text } => {
                 *text = clip(text, BODY_MAX).0;
             }
             AgentEvent::ToolDetail {
@@ -861,7 +865,7 @@ fn codex_file(home: &Path, thread: &str) -> Option<PathBuf> {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Format {
     Claude,
     Codex,
@@ -971,6 +975,13 @@ pub fn was_told(home: &Path, env: &Env, seat: &Seat, said: &str, since: i64) -> 
     rows.iter().any(|r| {
         r.at >= since - MARK_SLACK_MS && matches!(&r.kind, Kind::Prompt(t) if told(t, &said))
     })
+}
+
+/// Whether the program itself kept these words in its session. What only Kiwi wrote down is
+/// no proof of that.
+pub fn program_kept(home: &Path, env: &Env, seat: &Seat, said: &str, since: i64) -> bool {
+    let own = source(home, env, seat).is_some_and(|(_, format)| format != Format::Tape);
+    own && was_told(home, env, seat, said, since)
 }
 
 /// The newest `limit` rows of the session, or `same` while nothing was added since `seen`.

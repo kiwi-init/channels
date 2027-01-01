@@ -57,6 +57,25 @@ fn a_claude_transcript_shows_what_it_was_told_said_and_ran() {
 }
 
 #[test]
+fn a_program_kept_what_its_own_transcript_shows() {
+    let home = tempfile::tempdir().unwrap();
+    let session = "0b7a4f6e-3c1d-4a52-9f0e-5d2c8b7a6e10";
+    let dir = home.path().join("claude");
+    let env = Env::from([(
+        "CLAUDE_CONFIG_DIR".to_string(),
+        dir.to_string_lossy().into_owned(),
+    )]);
+    put(
+        &dir.join("projects/-work").join(format!("{session}.jsonl")),
+        &claude(),
+    );
+    let seat = seat("claude", Some(session));
+    let kept = |words: &str| program_kept(home.path(), &env, &seat, words, 0);
+    assert!(kept("Do it"));
+    assert!(!kept("Do something else"));
+}
+
+#[test]
 fn a_tool_left_open_when_the_agent_is_told_more_is_stopped() {
     let mut all = claude();
     all.push(json!({ "type": "user", "timestamp": "2026-12-28T20:01:00.000Z", "message": { "content": "Go on" } }));
