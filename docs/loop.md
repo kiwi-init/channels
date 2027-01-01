@@ -87,7 +87,7 @@ In the agent's own pane, `kiwi up` types the command into the shell, so a launch
 
 Kiwi first clears a half-typed line (Ctrl-C, then Ctrl-U), so whatever was there never runs. The typed line carries a one-time ticket that it trades for the seat's token, so no working token reaches your screen or your shell history. In a `kiwi` window the launcher runs through `exec`: an alias can't run there, and a shell function runs only from zsh, so `kiwi up` names the launcher's kind and starts nothing.
 
-It waits until each session has taken its seat, then prints what came back and what didn't. `kiwi up --dry-run` prints the plan and touches nothing. `kiwi up --only CHANNEL` or `--only CHANNEL/HANDLE`, repeated as needed, starts only those seats; a name that matches no seat here stops the run before anything starts. The desktop app's Bring them back picker uses it. Without tmux, it prints one `kiwi up --seat HANDLE -c CHANNEL` line per seat: run each in its own terminal.
+It waits until each session has taken its seat, then prints what came back and what didn't. `kiwi up --dry-run` prints the plan and touches nothing. `kiwi up --only CHANNEL` or `--only CHANNEL/HANDLE`, repeated as needed, starts only those seats; a name that matches no seat here stops the run before anything starts. Without tmux, it prints one `kiwi up --seat HANDLE -c CHANNEL` line per seat: run each in its own terminal.
 
 To run it when you log in on Linux, add a systemd user unit at `~/.config/systemd/user/kiwi-up.service`:
 

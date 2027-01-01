@@ -1,4 +1,4 @@
-export type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "planned" | "waiting";
+type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "planned" | "waiting";
 
 type UpSkip = "unsupported" | "tool" | "unverified" | "left" | "idle" | "unknown" | "launch";
 
@@ -94,8 +94,6 @@ const PLACE_SUFFIX = ", in ";
 
 export const placedWhy = (why: string, place: string | undefined): string => (place ? `${why}${PLACE_SUFFIX}${place}` : why);
 
-export const unplacedWhy = (why: string, place: string | undefined): string => (place && why.endsWith(`${PLACE_SUFFIX}${place}`) ? why.slice(0, -(PLACE_SUFFIX.length + place.length)) : why);
-
 const REPORT_RESULTS: readonly UpReport["result"][] = ["restored", "running", "failed", "waiting"];
 
 export function readUpReports(stdout: string): UpReport[] | null {
@@ -122,13 +120,6 @@ const NOT_ANSWERING = "started, but it is not answering: ";
 const BY_HAND = "; to start it by hand: ";
 
 export const notAnsweringWhy = (line: string, byHand: string): string => `${NOT_ANSWERING}${line}${BY_HAND}${byHand}`;
-
-export function readNotAnswering(why: string): { line: string; byHand: string } | null {
-  if (!why.startsWith(NOT_ANSWERING)) return null;
-  const rest = why.slice(NOT_ANSWERING.length);
-  const at = rest.lastIndexOf(BY_HAND);
-  return at < 0 ? null : { line: rest.slice(0, at), byHand: rest.slice(at + BY_HAND.length) };
-}
 
 export const reportIds = (x: unknown): string[] | null => {
   if (!Array.isArray(x) || !x.length || x.length > SEATS_MAX) return null;
@@ -188,7 +179,7 @@ export function readUpPicks(x: unknown): [UpPick, ...UpPick[]] | null {
 
 export const onlyArgs = (picks: readonly UpPick[]): string[] => picks.map((p) => `--only=${p.channel}/${p.handle}`);
 
-export type LauncherKind = "executable" | "function" | "alias" | "builtin";
+type LauncherKind = "executable" | "function" | "alias" | "builtin";
 
 export type LauncherAnswer = { ok: true; launcher: string | null; kind: LauncherKind | null } | { ok: false; why: string };
 

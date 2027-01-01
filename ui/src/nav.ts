@@ -15,7 +15,7 @@ export type ChannelTab = "overview" | "general" | "routing" | "memory" | "schedu
 
 type ModalView = { kind: "person"; name: string } | { kind: "channel"; tab?: ChannelTab; end?: true } | { kind: "invite" } | { kind: "add-agent" } | { kind: "versions"; thread: string; name: string }
 
-type Dialog = "new-channel" | "join" | "bring-back" | null
+type Dialog = "new-channel" | "join" | null
 
 export type Section = "account" | "appearance" | "computers" | "agents" | "about"
 

@@ -31,12 +31,10 @@ import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
 import { CALM_CHANNELS, CALM_TILES } from "~/demo/home-calm"
 import { DEMO_FROZEN } from "~/demo/shots"
-import { notAnsweringWhy, placedWhy, type LauncherAnswer, type UpChoices, type UpOutcome, type UpPick } from "@kiwi/core/up-outcome.ts"
 import type {
   Account,
   Actions,
   App,
-  BackRun,
   Enrolling,
   Finding,
   GithubSignIn,
@@ -171,10 +169,6 @@ const COMPUTER: ThisComputer = {
     { harness: "codex", label: "Codex", state: "outdated" },
   ],
   contextLine: false,
-  back: null,
-  pick: true,
-  launcher: true,
-  run: { at: "idle" },
 }
 
 const OLD_PRIVATE: OldPrivate = {
@@ -199,129 +193,6 @@ const FINDINGS: Finding[] = [
   { ok: true, what: "kiwi     2026.10.8 at ~/.local/bin/kiwi" },
   { ok: true, what: "relay    wss://relay.kiwi.sh answers" },
   { ok: false, what: "Codex's hooks are from an older kiwi", how: "Update them in Settings > Agents > Harnesses." },
-]
-
-const RESTARTED: NonNullable<ThisComputer["back"]> = {
-  down: [
-    { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true },
-    { channel: "kiwi", handle: "win", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat win -c kiwi", before: true },
-  ],
-  apart: [{ channel: "kiwi", handle: "sage", folder: "~/code/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet", skip: "tool", before: true }],
-}
-
-const CHOICES: UpOutcome[] = [
-  { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true, nickname: "builder" },
-  { channel: "kiwi", handle: "win", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat win -c kiwi", before: true, nickname: "reviewer", launch: "unrecorded" },
-  {
-    channel: "kiwi",
-    handle: "quill",
-    folder: "~/code/kiwi",
-    result: "skipped",
-    why: "its launcher set ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)",
-    skip: "launch",
-    launch: "needs-launcher",
-    vars: ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"],
-    before: true,
-    nickname: "writer",
-  },
-  { channel: "kiwi", handle: "lead", folder: "~/code/kiwi", result: "running", why: "its session is still running", before: true, nickname: "lead" },
-  {
-    channel: "kiwi",
-    handle: "sage",
-    folder: "~/code/kiwi",
-    result: "skipped",
-    why: "kiwi up doesn't restore codex seats yet: start it yourself in its folder",
-    skip: "tool",
-    before: true,
-    nickname: "second-look",
-  },
-  {
-    channel: "site",
-    handle: "orbit",
-    folder: "~/code/site",
-    result: "skipped",
-    why: "kiwi up doesn't restore agy seats yet: start it yourself in its folder",
-    skip: "tool",
-    before: true,
-    nickname: "helper",
-  },
-  { channel: "kiwi", handle: "moss", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true },
-  { channel: "kiwi", handle: "fern", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: false },
-  { channel: "old", handle: "reed", folder: "~/code/old", result: "skipped", why: "the owner closed its channel", skip: "left", before: true },
-  { channel: "site", handle: "scout", folder: "~/code/site", result: "planned", why: "kiwi up --seat scout -c site", before: true },
-  {
-    channel: "site",
-    handle: "ember",
-    folder: "~/code/site",
-    result: "planned",
-    why: "kiwi up --seat ember -c site",
-    before: false,
-    stopped: "it stopped at 14:05, after this computer started: its session's process ended",
-  },
-  {
-    channel: "site",
-    handle: "dune",
-    folder: "~/code/site",
-    result: "skipped",
-    why: "it was joined from a plain terminal, not an agent's session",
-    skip: "unsupported",
-    before: true,
-    nickname: "docs",
-  },
-]
-
-const DEMO_PICKS = "kiwi.demo.back.picks"
-const DEMO_LAUNCHER = "kiwi.demo.back.launcher"
-const demoLaunchers = new Map<string, string>()
-
-function demoChoices(): UpOutcome[] {
-  return CHOICES.map((s) =>
-    demoLaunchers.has(`${s.channel}/${s.handle}`) && s.launch === "needs-launcher"
-      ? {
-          channel: s.channel,
-          handle: s.handle,
-          folder: s.folder,
-          result: "planned",
-          why: `kiwi up --seat ${s.handle} -c ${s.channel}`,
-          before: true,
-          launch: "replayable",
-          ...(s.nickname ? { nickname: s.nickname } : {}),
-        }
-      : s
-  )
-}
-
-function demoLauncher(seat: UpPick, words: string): LauncherAnswer {
-  try {
-    sessionStorage.setItem(DEMO_LAUNCHER, JSON.stringify({ seat, words }))
-  } catch {
-    // a browser without session storage only loses what the picker check reads back
-  }
-  const first = words.trim().split(/\s+/)[0] ?? ""
-  if (first === "nope") return { ok: false, why: "nope isn't a command, function or alias your login shell knows, so nothing was set" }
-  demoLaunchers.set(`${seat.channel}/${seat.handle}`, words.trim())
-  return { ok: true, launcher: words.trim(), kind: first === "glm" ? "alias" : "executable" }
-}
-const DEMO_ANSWER_MS = 1_500
-
-function pickedBack(p: UpPick): UpOutcome {
-  const folder = CHOICES.find((s) => s.channel === p.channel && s.handle === p.handle)?.folder ?? ""
-  if (p.handle === "win")
-    return {
-      ...p,
-      folder,
-      result: "failed",
-      why: placedWhy(notAnsweringWhy("API Error: 401 authentication_error: invalid x-api-key", "cd ~/code/kiwi && claude --resume 6f1d2c0e-41b7-4f0a-9d55-2a8e3c7b9f10"), "kiwi:3"),
-      place: "kiwi:3",
-    }
-  if (p.handle === "scout") return { ...p, folder, result: "waiting", why: placedWhy("started, no answer yet", "site:1"), report: "5d1e0c9a7b3f2e4d6c8a1b0f", place: "site:1" }
-  return { ...p, folder, result: "restored", why: placedWhy("it resumed its session and answered", "kiwi:2"), place: "kiwi:2" }
-}
-
-const BROUGHT_BACK: UpOutcome[] = [
-  { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "restored", why: "it resumed its session" },
-  { channel: "kiwi", handle: "win", folder: "~/code/kiwi", result: "running", why: "its session is still running" },
-  { channel: "kiwi", handle: "sage", folder: "~/code/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet: start it yourself in its folder" },
 ]
 
 const LEAD_OFF: Partial<Person> = { presence: "offline", activity: { state: "idle" }, wakes: false, lastSeen: Date.now() - 7 * 60_000, yours: true }
@@ -752,8 +623,6 @@ export type Scenario =
   | "spec-changed"
   | "spec-not-ready"
   | "forgotten-computer"
-  | "restarted"
-  | "restarted-no-tmux"
   | "unarmed"
   | "invite-failed"
   | "review-reset"
@@ -1122,7 +991,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   })
   const [shownUsage] = useState(usage)
   const [ownPersonalities, setOwnPersonalities] = useState<Personality[]>([])
-  const [computer, setComputer] = useState<ThisComputer>(scenario === "restarted" || scenario === "restarted-no-tmux" ? { ...COMPUTER, back: RESTARTED } : COMPUTER)
+  const [computer, setComputer] = useState<ThisComputer>(COMPUTER)
   const [arrived, setArrived] = useState(open)
   useEffect(() => {
     if (scenario !== "slow-open") return
@@ -1874,39 +1743,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return Promise.resolve(lost ? "unknown" : "deleted")
       },
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
-      bringAgentsBack: () => {
-        setComputer((c) => ({ ...c, run: { at: "working" } }))
-        return new Promise<BackRun>((done) =>
-          setTimeout(() => {
-            const run: BackRun = { at: "done", outcomes: BROUGHT_BACK }
-            setComputer((c) => ({ ...c, back: null, run }))
-            done(run)
-          }, 400)
-        )
-      },
-      backChoices: async (): Promise<UpChoices> => ({ seats: demoChoices(), tmux: scenario !== "restarted-no-tmux" }),
-      setLauncher: (seat, words) => new Promise<LauncherAnswer>((done) => setTimeout(() => done(demoLauncher(seat, words)), 300)),
-      bringPickedBack: (picks) => {
-        try {
-          sessionStorage.setItem(DEMO_PICKS, JSON.stringify(picks))
-        } catch {
-          // a browser without session storage only loses what the picker check reads back
-        }
-        setComputer((c) => ({ ...c, run: { at: "working" } }))
-        return new Promise<BackRun>((done) =>
-          setTimeout(() => {
-            const outcomes = picks.map(pickedBack)
-            const run: BackRun = { at: "done", outcomes }
-            setComputer((c) => ({ ...c, back: null, run }))
-            done(run)
-            if (outcomes.some((o) => o.result === "waiting"))
-              setTimeout(() => {
-                const answered = outcomes.map((o): UpOutcome => (o.result === "waiting" ? { ...o, result: "restored", why: placedWhy("it resumed its session and answered", o.place) } : o))
-                setComputer((c) => ({ ...c, run: { at: "done", outcomes: answered } }))
-              }, DEMO_ANSWER_MS)
-          }, 400)
-        )
-      },
       myUsage: async () => ({
         plan: "free",
         blocked: false,

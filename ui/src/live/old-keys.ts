@@ -5,6 +5,7 @@ const OLD_KEYS = [
   "mc.hidden-places",
   "mc.sidebar-hidden",
   "mc.debug-options",
+  "mc.back-dismissed",
   "mc.panel.width",
   "channels.panel.width",
   "channels.side.width",
