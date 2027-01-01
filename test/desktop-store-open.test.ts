@@ -58,9 +58,9 @@ test("a store that opens after a broken one is writable again", () => {
   expect(saved.map((f) => f.relayUrl)).toEqual(["https://r.example"]);
 });
 
-test("a readable store opens when removing an obsolete field cannot be saved", () => {
+test("a readable store opens when removing obsolete fields cannot be saved", () => {
   const saved: StoreFile[] = [];
-  const old = { relayUrl: "https://before.example", voice: {} };
+  const old = { relayUrl: "https://before.example", voice: {}, pending: [{ code: "mc2-waits" }] };
   let full = true;
   openStore({
     where: () => "/data/kiwi-store.bin",
@@ -73,11 +73,13 @@ test("a readable store opens when removing an obsolete field cannot be saved", (
   expect(brokenStore()).toBeNull();
   expect(store.relayUrl).toBe(old.relayUrl);
   expect(store).not.toHaveProperty("voice");
+  expect(store).not.toHaveProperty("pending");
   expect(mainLog()).toContain("ENOSPC: could not save obsolete field cleanup");
   full = false;
   mutate((s) => (s.relayUrl = "https://after.example"));
   expect(saved).toHaveLength(1);
   expect(saved[0]).not.toHaveProperty("voice");
+  expect(saved[0]).not.toHaveProperty("pending");
 });
 
 test("a save that fails leaves the store as it was: nothing half-changed in memory, nothing pushed, and the next save doesn't carry it (T1777)", () => {

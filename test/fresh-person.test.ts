@@ -11,7 +11,6 @@ const made = async (): Promise<StoreFile> => {
     person: { name: "jow", pk: id.pk, sk: id.sk, xpk: id.xpk!, xsk: id.xsk! },
     channels: [],
     computers: [{ label: "mac", os: "darwin", machinePk: "m", machineXpk: "mx", personPk: id.pk, at: 1, own: true }],
-    pending: [],
   };
 };
 
@@ -22,10 +21,9 @@ describe("a first run's own person gives way to the one on another computer", ()
     expect(freshPerson(await made())).toBe(true);
   });
 
-  test("a person with a channel, a pending join, a phone or linked devices is not", async () => {
+  test("a person with a channel, a phone or linked devices is not", async () => {
     const used: ((s: StoreFile) => void)[] = [
       (s) => (s.channels = [{ code: "c", label: "x" } as unknown as StoreFile["channels"][number]]),
-      (s) => (s.pending = [{} as StoreFile["pending"][number]]),
       (s) => (s.phones = [{ label: "p", at: 1 } as unknown as NonNullable<StoreFile["phones"]>[number]]),
       (s) => (s.deviceLinks = [{} as NonNullable<StoreFile["deviceLinks"]>[number]]),
     ];

@@ -20,7 +20,6 @@ export interface StoreFile {
   aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
-  pending: unknown[];
   /** A dev relay's sign-in: the name it took ("dev:<name>"). On any other relay the GitHub link signs in. */
   signin?: { access: string };
   github?: { login: string; id: number; token: string; at: number; relay?: string; clientId?: string };
@@ -47,7 +46,7 @@ export interface StoreVault {
 }
 
 function defaults(): StoreFile {
-  return { relayUrl: DEFAULT_RELAY, person: null, channels: [], computers: [], pending: [] };
+  return { relayUrl: DEFAULT_RELAY, person: null, channels: [], computers: [] };
 }
 
 export let store: StoreFile = defaults();
@@ -68,6 +67,8 @@ function loaded(v: StoreVault): VaultRead {
   }
 }
 
+const GONE = ["voice", "pending"];
+
 export function openStore(v: StoreVault): void {
   const read = loaded(v);
   vault = v;
@@ -76,8 +77,9 @@ export function openStore(v: StoreVault): void {
   brokenAdvice = read.ok ? null : (read.advice ?? null);
   store.relayUrl = normalizeRelay(store.relayUrl) ?? DEFAULT_RELAY;
   store.channels = store.channels.map((c) => (c.unanswered ? omit(c, "unmade") : c));
-  const staleVoice = Object.hasOwn(store, "voice") && Reflect.deleteProperty(store, "voice");
-  if (read.ok && read.file && (staleVoice || read.resave)) {
+  const gone = GONE.filter((field) => Object.hasOwn(store, field));
+  for (const field of gone) Reflect.deleteProperty(store, field);
+  if (read.ok && read.file && (gone.length > 0 || read.resave)) {
     try {
       saveStore();
     } catch (e) {

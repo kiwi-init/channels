@@ -1,6 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { answer } from "../desktop/src/bridge-answer.ts";
 import type { Call, CallArgs } from "../desktop/src/calls.ts";
+import { daemonSocketPath } from "../desktop/src/daemon-client.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { handlers } from "../desktop/src/ipc/handlers.ts";
 import { openStore, store } from "../desktop/src/store.ts";
@@ -12,14 +16,14 @@ openStore({ where: () => "memory", load: () => ({ ok: true, file: null, resave: 
 const table = handlers(shell.host);
 
 type Takes = { [K in Call]: CallArgs<K> extends [] ? never : K }[Call];
-type Meets = { refused: string } | { answers: unknown } | { asksTheDaemon: true };
+type Meets = { refused: string } | { answers: unknown };
 
 const CODE = "mc2-AAAAAAAAAAAAAAAAAAAAAA-coldcoldcoldcold";
 const NOT_YOURS = { ok: false, detail: "that isn't one of your computers" };
 const WHO = "name the project and its orchestrator";
 const SEAT = { room: "r", agent: "a", agentPk: "pk" };
 
-const ODD: Record<Takes, { given: unknown[][]; meets: Meets }> = {
+const ODD: Record<Exclude<Takes, "remoteHere">, { given: unknown[][]; meets: Meets }> = {
   setRelayUrl: { given: [[], [7], [{}], [["https://relay.example"]]], meets: { refused: "that isn't a relay URL" } },
   createPerson: { given: [[], [7], [{ replace: "x" }], ["x".repeat(5_000)]], meets: { refused: "a person's name must be a short text" } },
   saveChannels: { given: [[], [7], [{}]], meets: { refused: "bad channel list" } },
@@ -34,8 +38,8 @@ const ODD: Record<Takes, { given: unknown[][]; meets: Meets }> = {
   renewDevice: { given: [[], [7], [{}]], meets: { refused: "the device must be a short text" } },
   cancelStartOver: { given: [[], [7], [{}]], meets: { refused: "the new start to cancel must be a short text" } },
   keepAgents: {
-    given: [[CODE], [CODE, {}], [CODE, [null]], [CODE, [{ pk: 1, from: "x" }]], [CODE, [{ pk: "x" }]], [CODE, [{ pk: "x", from: "" }]], [7, []]],
-    meets: { refused: "" },
+    given: [[CODE], [CODE, {}], [CODE, "x"]],
+    meets: { refused: "the agents to keep come as a list" },
   },
   deleteOldPrivate: { given: [[], [7], ["--all"]], meets: { refused: "look at the old private messages before deleting them" } },
   startAgent: { given: [[], [7], [{}]], meets: { refused: "starting an agent needs its project" } },
@@ -72,12 +76,19 @@ const ODD: Record<Takes, { given: unknown[][]; meets: Meets }> = {
   setHooks: { given: [[], ["claude"], [7, "on"]], meets: { refused: "setHooks takes" } },
   setWake: { given: [[], [7, "a", "on"], ["0".repeat(32), "--all", "on"]], meets: { refused: "setWake takes" } },
   settingsOn: { given: [[], [7], [{}]], meets: { answers: NOT_YOURS } },
-  remoteHere: { given: [], meets: { asksTheDaemon: true } },
   placesOn: { given: [[], [7], [{}]], meets: { answers: NOT_YOURS } },
   foldersOn: { given: [[], [7, 7], [{}, {}]], meets: { answers: NOT_YOURS } },
   startAgentOn: { given: [[], [7, 7], [{}, {}]], meets: { answers: NOT_YOURS } },
   stopAgentOn: { given: [[], [7, 7], [{}, {}]], meets: { answers: NOT_YOURS } },
 };
+
+const homes: string[] = [];
+const homeBefore = process.env["KIWI_HOME"];
+afterAll(() => {
+  if (homeBefore === undefined) delete process.env["KIWI_HOME"];
+  else process.env["KIWI_HOME"] = homeBefore;
+  for (const home of homes) rmSync(home, { recursive: true, force: true });
+});
 
 const kept = (): string => JSON.stringify({ ...store, migrated: undefined, phones: store.phones ?? [] });
 
@@ -96,12 +107,46 @@ describe("what the page sends is checked before anything runs", () => {
           expect(got.refused).toBeInstanceOf(Error);
           expect(got.refused).not.toBeInstanceOf(TypeError);
           expect((got.refused as Error).message).toContain(meets.refused);
-        } else if ("answers" in meets) expect(got).toEqual({ value: meets.answers });
+        } else expect(got).toEqual({ value: meets.answers });
       }
       expect(kept()).toBe(before);
       expect(shell.did.filter((d) => d !== "push store")).toEqual([]);
     });
   }
+
+  test.each([
+    [[CODE, [null]], "an agent's key must be a short text"],
+    [[CODE, [{ pk: 1, from: "x" }]], "an agent's key must be a short text"],
+    [[CODE, [{ pk: "x" }]], "the key of the computer the agent was started from must be a short text"],
+    [[CODE, [{ pk: "x", from: "" }]], "the key of the computer the agent was started from is missing"],
+    [[7, []], "the project's code must be a short text"],
+  ])("keepAgents %j", async (args, why) => {
+    await expect(answer(table, "keepAgents", args)).rejects.toThrow(why);
+  });
+
+  test.skipIf(process.platform === "win32")("remoteHere passes on only a yes or a no; anything else just asks how it stands", async () => {
+    const home = mkdtempSync(join(tmpdir(), "kiwi-page-calls-"));
+    homes.push(home);
+    process.env["KIWI_HOME"] = home;
+    const asked: unknown[] = [];
+    const daemon = Bun.listen({
+      unix: daemonSocketPath(),
+      socket: {
+        data: (socket, data) => {
+          const { id, ...rest } = JSON.parse(data.toString()) as { id: number };
+          asked.push(rest);
+          socket.write(`${JSON.stringify({ id, ok: true, on: false, online: true })}\n`);
+        },
+      },
+    });
+    try {
+      for (const args of [[], [7], ["yes"], [{ on: true }], [true]]) expect(await answer(table, "remoteHere", args)).toEqual({ on: false, online: true });
+    } finally {
+      daemon.stop(true);
+    }
+    const plain = { verb: "remote" };
+    expect(asked).toEqual([plain, plain, plain, plain, { verb: "remote", on: true }]);
+  });
 
   test("a call the app doesn't have is refused, and so are arguments that aren't a list", async () => {
     await expect(answer(table, "toString", [])).rejects.toThrow("the app has no such call");

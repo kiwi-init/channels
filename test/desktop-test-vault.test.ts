@@ -11,7 +11,7 @@ test("a test build's store is a first run until saved, then comes back whole fro
   const dir = join(root, "data");
   const vault = testVault(dir);
   expect(vault.load()).toEqual({ ok: true, file: null, resave: false });
-  const store = { relayUrl: "http://127.0.0.1:8787", person: null, channels: [], computers: [], pending: [] };
+  const store = { relayUrl: "http://127.0.0.1:8787", person: null, channels: [], computers: [] };
   vault.save(store);
   expect(testVault(dir).load()).toEqual({ ok: true, file: store, resave: false });
   expect(statSync(join(dir, TEST_STORE_FILE)).mode & 0o777).toBe(0o600);
@@ -26,7 +26,7 @@ test("a file that isn't a store is refused whole, never read as a first run", ()
     ["null", "null", "isn't a store"],
   ] as const) {
     const dir = join(root, name);
-    testVault(dir).save({ relayUrl: "x", person: null, channels: [], computers: [], pending: [] });
+    testVault(dir).save({ relayUrl: "x", person: null, channels: [], computers: [] });
     writeFileSync(join(dir, TEST_STORE_FILE), body);
     expect(testVault(dir).load()).toEqual({ ok: false, why: `${TEST_STORE_FILE} ${why}` });
   }

@@ -15,6 +15,6 @@ export function keptAgents(v: unknown): { pk: string; from: string }[] {
   if (!Array.isArray(v)) throw new Error("the agents to keep come as a list");
   return v.map((one: unknown) => {
     const { pk, from } = (one ?? {}) as { pk?: unknown; from?: unknown };
-    return { pk: idOf(pk, "an agent's key"), from: idOf(from, "an agent's earlier key") };
+    return { pk: idOf(pk, "an agent's key"), from: idOf(from, "the key of the computer the agent was started from") };
   });
 }

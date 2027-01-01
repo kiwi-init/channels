@@ -60,7 +60,6 @@ export function storeDeviceHost(): DeviceHost {
         s.channels = s.channels.filter(owned);
         const others = new Set<unknown>(asideSeats(s.aside).filter((c) => !owned(c)));
         s.aside = asideEntries(s.aside).filter((c) => !others.has(c));
-        s.pending = [];
       }),
   });
 }
