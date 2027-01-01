@@ -567,7 +567,7 @@ impl Session {
         let based = self.base.as_ref().map_or(0, |b| b.n);
         let (whole, head) = match self.whole_log(based, now).await {
             Ok(Some(whole)) => whole,
-            Err(e) if e.stops_everybody() => return End::Failed,
+            Err(e) if !e.only_mine() => return End::Failed,
             Ok(None) | Err(_) => return End::OnlyMine,
         };
         tokio::task::yield_now().await;
@@ -634,7 +634,7 @@ impl Session {
                 true => self.cached(store),
                 false => Ok(()),
             };
-            pool.turns.one_by_one(until, load).await?;
+            pool.turns.one_by_one(load).await?;
         }
         if !self.stale() {
             return Ok(turn.filter(|_| self.has_nothing()));
@@ -678,6 +678,28 @@ impl Session {
     pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
         let (log, _turn) = self.catch_up(store, now, WhenLate::Downloads).await?;
         Ok(log)
+    }
+
+    async fn before(
+        &mut self,
+        first: i64,
+        floor: i64,
+        now: i64,
+    ) -> Result<(rows::Beginning, Vec<Message>), Refusal> {
+        let mut relay = history::oldest(&self.access).await?.unwrap_or(first);
+        let since = floor.max(relay - 1);
+        let mut lacked = Vec::new();
+        if since < first - 1 {
+            let page = history::range(&mut self.access, since, first - 1, now).await?;
+            let sent = page.first.unwrap_or(first);
+            relay = if sent > since + 1 { sent } else { relay };
+            lacked = self.read_page(&page);
+            self.start_missing |= !page.opened.is_empty();
+        }
+        let usable = self.unopened.usable_from(relay);
+        let begins = rows::Beginning { relay, usable };
+        self.pool.begins(begins);
+        Ok((begins, lacked))
     }
 
     async fn read_on(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
@@ -743,7 +765,14 @@ impl Session {
             let missing = start.filter(|f| *f > floor + 1);
             let known = self.pool.beginning();
             let known = known.filter(|b| missing.is_some_and(|f| f <= b.usable));
-            let hole = missing.is_some() && known.is_none();
+            let hole = missing.is_some() && known.is_none() && whole.is_some();
+            let (known, lacked) = match missing.filter(|_| known.is_none() && !hole) {
+                Some(first) => {
+                    let (begins, lacked) = self.before(first, floor, now).await?;
+                    (Some(begins), lacked)
+                }
+                None => (known, Vec::new()),
+            };
             let from = if hole { floor } else { held_to.max(floor) };
             let page = match whole {
                 Some((w, head)) if from == 0 => (w, None, head),
@@ -780,7 +809,8 @@ impl Session {
                     self.base = Some(one_copy(self.open_rooms(&f)));
                 }
             }
-            let mut next = log;
+            let mut next = self.pool.rows(lacked);
+            next.extend(log);
             if hole {
                 let mut by_seq: std::collections::BTreeMap<i64, Row> =
                     next.into_iter().map(|m| (m.seq, m)).collect();
@@ -1507,6 +1537,9 @@ pub(crate) mod tests {
                     body.len()
                 );
                 let _ = s.write_all(res.as_bytes()).await;
+                if req.contains("since=0&limit=1&") {
+                    envs.retain(|e| e["goes"] != true);
+                }
             }
         });
         (url, h)
@@ -1754,12 +1787,12 @@ pub(crate) mod tests {
         refusal: &'static str,
     ) -> (
         String,
-        Arc<Mutex<(usize, usize)>>,
+        Arc<Mutex<(usize, usize, usize)>>,
         tokio::task::JoinHandle<()>,
     ) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = format!("http://{}", l.local_addr().unwrap());
-        let together = Arc::new(Mutex::new((0, 0)));
+        let together = Arc::new(Mutex::new((0, 0, 0)));
         let counts = together.clone();
         let server = tokio::spawn(async move {
             while let Ok((mut s, _)) = l.accept().await {
@@ -1781,6 +1814,7 @@ pub(crate) mod tests {
                             let mut now = counts.lock().unwrap();
                             now.0 += 1;
                             now.1 = now.1.max(now.0);
+                            now.2 += 1;
                         }
                         tokio::time::sleep(Duration::from_millis(300)).await;
                         counts.lock().unwrap().0 -= 1;
@@ -1795,13 +1829,124 @@ pub(crate) mod tests {
         (relay, together, server)
     }
 
+    const FOR_EVERYBODY: [&str; 2] = [
+        "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 29\r\n\
+         connection: close\r\n\r\n{\"error\":\"too many requests\"}",
+        "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\n\
+         connection: close\r\n\r\n{\"error\":\"no such channel\"}",
+    ];
+
+    #[tokio::test]
+    async fn after_a_restart_nobody_downloads_a_channel_whose_start_is_gone() {
+        for (first, usable) in [(4, 4), (1, 4), (3, 5)] {
+            let here = NothingSaved::from(first, usable, 9).await;
+            let access = here.crew[0].access.clone();
+            let again = || {
+                let key = access.key(0).unwrap();
+                crew(&access.id, key, access.relay.clone(), here.dir.path())
+            };
+            again()[0].state(&here.store, 5_000).await.unwrap();
+            here.asked.lock().unwrap().clear();
+            let mut restarted = again();
+            for _ in 0..2 {
+                let looks = restarted.iter_mut().map(|s| s.state(&here.store, 5_000));
+                for look in futures_util::future::join_all(looks).await {
+                    assert_eq!(seqs(look), (usable..=9).collect::<Vec<_>>());
+                }
+            }
+            assert_eq!(
+                asked_for(&here.asked, "since=0&pages"),
+                0,
+                "{first} {usable}"
+            );
+            let oldest = asked_for(&here.asked, "since=0&limit=1&");
+            assert!((1..=5).contains(&oldest), "{first} {usable}: {oldest}");
+            let partial = restarted.iter().filter(|s| s.partial()).count();
+            assert_eq!(partial, if first > 1 { 5 } else { 0 });
+            here.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn only_what_the_saved_history_lacks_at_its_start_is_fetched_and_kept() {
+        let here = NothingSaved::from(6, 6, 9).await;
+        let id = here.crew[0].access.id.clone();
+        let key = here.crew[0].access.key(0).unwrap().to_string();
+        let old = here.crew[0].access.relay.clone();
+        let all = (3..=9).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+        let members = json!([record(&id, &key, &id)]);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (relay, server) = relay_counting(all.collect(), members, asked.clone()).await;
+        let look = |relay: &str| {
+            let mut s = crew(&id, &key, relay.to_string(), here.dir.path()).remove(0);
+            let store = &here.store;
+            async move { seqs(s.state(store, 5_000).await) }
+        };
+        assert_eq!(look(&old).await, (6..=9).collect::<Vec<_>>());
+        assert_eq!(look(&relay).await, (3..=9).collect::<Vec<_>>());
+        assert_eq!(asked_for(&asked, "since=2&limit=3&"), 1);
+        assert_eq!(asked_for(&asked, "since=0&pages"), 0);
+        asked.lock().unwrap().clear();
+        assert_eq!(look(&relay).await, (3..=9).collect::<Vec<_>>());
+        assert_eq!(asked_for(&asked, "since=2&"), 0);
+        server.abort();
+        here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn what_the_relay_drops_between_the_two_questions_is_known_to_be_gone() {
+        for start in [3, 6] {
+            let here = NothingSaved::from(6, 6, 9).await;
+            let access = here.crew[0].access.clone();
+            let key = access.key(0).unwrap();
+            let mut old = crew(&access.id, key, access.relay.clone(), here.dir.path());
+            old[0].state(&here.store, 5_000).await.unwrap();
+            let all = (1..=9).map(|seq| {
+                let mut e = envelope(&access.id, key, seq, &format!("hi {seq}"));
+                e["goes"] = json!(seq < start);
+                e
+            });
+            let members = json!([record(&access.id, key, &access.id)]);
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let (relay, server) = relay_counting(all.collect(), members, asked.clone()).await;
+            for s in &mut crew(&access.id, key, relay, here.dir.path())[..2] {
+                let look = s.state(&here.store, 5_000).await;
+                assert_eq!(seqs(look), (start..=9).collect::<Vec<_>>());
+                assert!(s.partial(), "{start}");
+            }
+            assert_eq!(asked_for(&asked, "since=0&limit=1&"), 1, "{start}");
+            server.abort();
+            here.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_everybody_while_an_older_base_is_renewed_is_asked_for_once() {
+        for refusal in FOR_EVERYBODY {
+            let mut here = NothingSaved::with(1).await;
+            keep_older_base(&here.store);
+            let id = here.crew[0].access.id.clone();
+            let key = here.crew[0].access.key(0).unwrap().to_string();
+            let messages = [1, 2].map(|s| envelope(&id, &key, s, "hi"));
+            let page = json!({"messages": messages, "head": 4});
+            let (relay, asked, server) = refuses_after_a_page(page, refusal).await;
+            here.crew
+                .iter_mut()
+                .for_each(|s| s.access.relay = relay.clone());
+            let looks = here.crew.iter_mut();
+            let looks = looks.map(|s| s.renew(&here.store, 5_000, WhenLate::Downloads));
+            for look in futures_util::future::join_all(looks).await {
+                assert!(look.is_ok_and(|turn| turn.is_none()));
+            }
+            assert_eq!(asked.lock().unwrap().2, 1);
+            server.abort();
+            here.server.abort();
+        }
+    }
+
     #[tokio::test]
     async fn a_refusal_that_is_for_everybody_ends_the_wait_for_all_at_once() {
-        let too_many = "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 29\r\n\
-                        connection: close\r\n\r\n{\"error\":\"too many requests\"}";
-        let closed = "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\n\
-                      connection: close\r\n\r\n{\"error\":\"no such channel\"}";
-        for refusal in [too_many, closed] {
+        for refusal in FOR_EVERYBODY {
             let mut here = NothingSaved::with(1).await;
             let id = here.crew[0].access.id.clone();
             let key = here.crew[0].access.key(0).unwrap().to_string();
@@ -1920,14 +2065,16 @@ pub(crate) mod tests {
         here.crew
             .iter_mut()
             .for_each(|s| s.access.relay = gone.clone());
+        let began = tokio::time::Instant::now();
         assert!(here.crew[0].state(&here.store, 5_000).await.is_err());
+        let one_took = began.elapsed();
         let alone = asked_for(&asked, "since=0&");
         let began = tokio::time::Instant::now();
         let looks = here.crew.iter_mut().map(|s| s.state(&here.store, 5_000));
         for look in futures_util::future::join_all(looks).await {
             assert!(look.is_err());
         }
-        assert!(began.elapsed() < WAITS);
+        assert!(began.elapsed() < one_took * 4);
         assert_eq!(asked_for(&asked, "since=0&"), alone * 6);
         here.server.abort();
         answering.abort();
@@ -1998,11 +2145,12 @@ pub(crate) mod tests {
         assert_eq!(began.elapsed(), WAITS);
         drop(another);
         let began = tokio::time::Instant::now();
-        let trims = crew[1].trim(&store, &log, &nobody, 0, 5_000);
-        let _ = tokio::join!(trims, async {
-            tokio::task::yield_now().await;
-            assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
-        });
+        let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
+        let waits =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
+        assert!(waits.await, "it doesn't trim");
+        assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
+        let _ = trims.await;
         assert_eq!(began.elapsed(), Duration::ZERO);
     }
 
