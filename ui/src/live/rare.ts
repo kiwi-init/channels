@@ -18,8 +18,9 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
 import { NOT_NOW } from "~/chat/doc/live"
 import { isVersion } from "~/chat/doc/own-lines"
+import { excerptOf } from "~/chat/quote"
 import { stayIn } from "~/live/chat-stay"
-import { followDocChange } from "~/live/doc-late"
+import { followDocChange, refusedLater } from "~/live/doc-late"
 export { restoreOf, versionsOf } from "~/chat/doc/restore-version"
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { t } from "~/i18n/i18n"
@@ -320,33 +321,51 @@ async function knownPlace(run: Run, seq: number): Promise<Whereabouts | null> {
   }
 }
 
+const PLACE_MS = 15_000
+
+async function placeInTime(run: Run, seq: number): Promise<Whereabouts | null | "late"> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<"late">((done) => (timer = setTimeout(() => done("late"), PLACE_MS)))
+  try {
+    return await Promise.race([knownPlace(run, seq), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const wasPostedAs = ({ body }: Message, line: string): boolean => line.trim() === body.trim() || line.trim() === excerptOf(body)?.rest
+
 const wasEditedTo = (run: Run, seq: number, words: string): boolean =>
   run.messages.some(({ seq: at, ev }) => ev?.op === "msg.edit" && ev.seq === seq && ev.body === words && !run.state.rejected.has(at))
 
-export async function correctLine(code: string, seq: number, edited: string | null): Promise<BlockChange> {
+export async function correctLine(code: string, seq: number, edited: string | null, line: { thread: string; block: string }): Promise<BlockChange> {
   const run = need(code)
   const m = run.messages.find((x) => x.seq === seq)
-  if (!m?.block) return "no-doc"
-  const { block } = m
-  const at = edited === null ? null : await knownPlace(run, seq)
+  const th = run.state.docs.get(line.thread)
+  const block = m ? m.block : edited === null && th !== undefined ? { th, id: line.block } : undefined
+  if (!block) return "no-doc"
+  const at = edited === null ? null : await placeInTime(run, seq)
+  if (at === "late") return "late"
   const isMoving = (now: Run): boolean => pressed.has(`${code}\n${seq}`) || now.state.edits.get(seq)?.body !== edited
   const wanted = (now: Run): string | null | undefined => {
     if (now.state.deleted.has(seq)) return null
-    return edited !== null && at?.agrees && !isMoving(now) && keepsLine(now, m, at.room) ? edited : undefined
+    return m && edited !== null && at?.agrees && !isMoving(now) && keepsLine(now, m, at.room) ? edited : undefined
   }
   const opened = openedRun(code)
   if (!opened) return "late"
   if (wanted(opened) === undefined) return edited !== null && isMoving(opened) ? "late" : "no-doc"
   return changeBlock(
-    (thread, th, on) => opened.ch.doc(thread, th, on),
+    (thread, id, on) => opened.ch.doc(thread, id, on),
     opened.state.docs,
     block,
-    (line) => {
+    (held) => {
       const now = openedRun(code)
       const words = now ? wanted(now) : undefined
-      if (!now || typeof words !== "string" || line === null) return words
-      return isVersion(block.id, line) || wasEditedTo(now, seq, line) ? words : line
-    }
+      if (!now || !m || typeof words !== "string" || held === null) return words
+      return isVersion(block.id, held) || wasPostedAs(m, held) || wasEditedTo(now, seq, held) ? words : held
+    },
+    undefined,
+    () => refusedLater({ chat: `${code}\n${block.th}`, id: `${code}\n${seq}`, isGone: () => edited === null })
   )
 }
 

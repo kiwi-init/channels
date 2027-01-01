@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, jest, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test"
 import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
 import { appendToBlock, blocksOf, newBlock, markPosted } from "@kiwi/core/doc/blocks.ts"
@@ -8,8 +8,21 @@ import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { changeBlock } from "~/chat/doc/change-block"
 import { followLines, OTHERS_FIRST_MS, type CorrectLine, type LineFollower } from "~/chat/doc/follow-lines"
 import { LiveDoc } from "~/chat/doc/live"
+import { linePosted, linesNumbered, OWN_LINES_KEY } from "~/chat/doc/own-lines"
 import type { Message } from "~/model"
 import { wrote } from "~/words"
+
+const disk = new Map<string, string>()
+const storageWas = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) },
+})
+
+afterAll(() => {
+  if (storageWas) Object.defineProperty(globalThis, "localStorage", storageWas)
+  else Reflect.deleteProperty(globalThis, "localStorage")
+})
 
 const MAIN = new Map([["main", "th1"]])
 const ME = "jow"
@@ -88,7 +101,10 @@ async function written(text: string, answers: CorrectLine | null = null): Promis
   return { mine, theirs, live, block, follower, asked, lands, message }
 }
 
-beforeEach(() => void jest.useFakeTimers())
+beforeEach(() => {
+  disk.clear()
+  jest.useFakeTimers()
+})
 
 afterEach(() => {
   for (const end of ends.splice(0)) end()
@@ -349,4 +365,68 @@ test("a correction that ends after the chat is left starts nothing more", async 
   await flush()
   expect(jest.getTimerCount()).toBe(timers)
   expect(w.asked).toHaveLength(1)
+})
+
+const onDisk = (): unknown => JSON.parse(disk.get(OWN_LINES_KEY) ?? "null")
+
+test("what is kept of a line for after a restart is its id, its message's number and its last edit, never its words", async () => {
+  const w = await written("the staging password is hunter2")
+  expect(onDisk()).toEqual([{ block: w.block, seq: 7, corrected: null }])
+  w.message({ edited: 9, text: wrote("new words") })
+  await passes(OTHERS_FIRST_MS + 100)
+  await passes(100)
+  expect(onDisk()).toEqual([{ block: w.block, seq: 7, corrected: 9 }])
+  expect(disk.get(OWN_LINES_KEY)).not.toMatch(/hunter2|new words/)
+})
+
+test("the newest 500 lines are kept, and a message that hasn't been sent gives no number", async () => {
+  for (let i = 0; i < 501; i++) linePosted(`many-${i}`, "x")
+  expect(onDisk()).toHaveLength(500)
+  expect(disk.get(OWN_LINES_KEY)).not.toContain('"many-0"')
+  const w = await written("words", null)
+  disk.clear()
+  linePosted("waits", "x")
+  w.follower.take([{ seq: -3, from: ME, at: 1, text: wrote("x"), block: "waits", where: { kind: "room", room: "general" }, failed: "offline" }])
+  expect(onDisk()).toEqual([{ block: "waits", seq: null, corrected: null }])
+})
+
+test.each([["not json"], ['{"block":"b"}'], ['[{"block":1},null,{"block":"b","seq":"9","corrected":null}]']])("something else in the kept lines (%s) counts as nothing", (raw) => {
+  disk.set(OWN_LINES_KEY, raw)
+  linesNumbered(new Map([["b", 9]]))
+  expect(disk.get(OWN_LINES_KEY)).toBe(raw)
+  linePosted(`after ${raw}`, "x")
+  expect(onDisk()).toEqual([{ block: `after ${raw}`, seq: null, corrected: null }])
+})
+
+test("a deleted message of another channel or thread takes no line out of this document, also when numbers are the same", async () => {
+  const docs = ["ours", "theirs"].map((text) => {
+    const doc = new Y.Doc()
+    const { id } = newBlock(doc, "text", ME, text)
+    markPosted(doc, id)
+    linePosted(id, text)
+    return { doc, id }
+  })
+  const [ours, theirs] = [docs[0]!, docs[1]!]
+  linesNumbered(
+    new Map([
+      [ours.id, 5],
+      [theirs.id, 5],
+    ])
+  )
+  const asked: string[] = []
+  const follower = followLines(theirs.doc, ME, (_seq, _edited, block) => {
+    asked.push(block)
+    return Promise.resolve("no-doc")
+  })
+  follower.take([], (seq) => seq === 6)
+  await passes(100)
+  expect(asked).toEqual([])
+  linesNumbered(new Map([[theirs.id, 7]]))
+  follower.take([], (seq) => seq === 5)
+  await passes(OTHERS_FIRST_MS + 100)
+  appendToBlock(theirs.doc, theirs.id, " and more")
+  await passes(100)
+  follower.stop()
+  expect(asked).toEqual([])
+  expect([texts(ours.doc), texts(theirs.doc)]).toEqual([["ours"], ["theirs and more"]])
 })

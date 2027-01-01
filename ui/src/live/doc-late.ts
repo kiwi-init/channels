@@ -21,11 +21,10 @@ const last = new Map<string, symbol>()
 const late = new Map<string, Map<string, Late>>()
 const showing = new Map<string, () => void>()
 
-function refused(change: DocChange): void {
-  const { chat, id } = change
+export function refusedLater({ chat, id, isGone }: Pick<DocChange, "chat" | "id" | "isGone">): void {
   const open = late.get(chat) ?? new Map<string, Late>()
   if (newest.has(id) || open.has(id)) return
-  open.set(id, { change, helps: false })
+  open.set(id, { change: { chat, id, isGone, start: () => Promise.resolve("stuck"), over: () => {} }, helps: false })
   late.set(chat, open)
   show(chat)
 }
@@ -37,7 +36,7 @@ async function settle(change: DocChange): Promise<boolean> {
   last.set(id, turn)
   let isGone = false
   const end = await change.start(() => {
-    if (last.get(id) === turn) refused({ ...change, isGone: () => isGone, over: () => {} })
+    if (last.get(id) === turn) refusedLater({ chat, id, isGone: () => isGone })
   })
   if (newest.get(id) !== turn) {
     change.over()

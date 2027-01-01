@@ -619,14 +619,14 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
   const follower = useRef<LineFollower | null>(null)
   useEffect(() => {
     if (!live || !isReady) return
-    const f = followLines(live.doc, me, async (seq, edited) => (await actions.correctLine?.(code, seq, edited)) ?? "no-doc")
+    const f = followLines(live.doc, me, async (seq, edited, block) => (await actions.correctLine?.(code, seq, edited, { thread, block })) ?? "no-doc")
     follower.current = f
     return () => {
       f.stop()
       follower.current = null
     }
-  }, [live, isReady, me, actions, code])
-  useEffect(() => follower.current?.take(channel.messages), [channel.messages, live, isReady, me, actions, code])
+  }, [live, isReady, me, actions, code, thread])
+  useEffect(() => follower.current?.take(channel.messages, (seq) => actions.isDeleted?.(code, seq) ?? false), [channel, live, isReady, me, actions, code, thread])
 
   const landsAt = useCallback(
     (re: number) => async (held: string | undefined) => {

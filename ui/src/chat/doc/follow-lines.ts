@@ -1,19 +1,19 @@
 import type * as Y from "yjs"
 import { blocksOf, type Block } from "@kiwi/core/doc/blocks.ts"
 
-import { isCorrected, isPostedHere, lineCorrected } from "~/chat/doc/own-lines"
+import { isCorrected, isPostedHere, lineCorrected, linesNumbered, numberedLines } from "~/chat/doc/own-lines"
 import type { BlockChange, Message } from "~/model"
 import { wordsRaw } from "~/words"
 
 export const OTHERS_FIRST_MS = 25_000
 const TIMER_SLACK_MS = 20
 
-export type CorrectLine = (seq: number, edited: string | null) => Promise<BlockChange>
+export type CorrectLine = (seq: number, edited: string | null, block: string) => Promise<BlockChange>
 
 type Behind = { kind: "deleted"; seq: number } | { kind: "edited"; seq: number; at: number; text: string; from: number }
 
 export interface LineFollower {
-  take: (messages: readonly Message[]) => void
+  take: (messages: readonly Message[], isDeleted?: (seq: number) => boolean) => void
   stop: () => void
 }
 
@@ -48,7 +48,7 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
     busy.add(id)
     let end: BlockChange
     try {
-      end = await correct(change.seq, change.kind === "edited" ? change.text : null)
+      end = await correct(change.seq, change.kind === "edited" ? change.text : null, id)
     } catch {
       // The channel can't be read just now: the line stays as it is, and the next look tries again.
       end = "late"
@@ -89,10 +89,12 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
   doc.on("update", lookSoon)
 
   return {
-    take: (messages) => {
+    take: (messages, isDeleted = () => false) => {
       const next = new Map<string, Behind>()
+      const seqs = new Map<string, number>()
       for (const m of messages) {
         if (m.from !== me || m.block === undefined || m.pending) continue
+        if (m.seq > 0) seqs.set(m.block, m.seq)
         if (m.deleted) next.set(m.block, { kind: "deleted", seq: m.seq })
         else if (m.edited !== undefined) {
           const change: Behind = { kind: "edited", seq: m.seq, at: m.edited, text: wordsRaw(m.text), from: Date.now() + waitMs }
@@ -102,6 +104,8 @@ export function followLines(doc: Y.Doc, me: string, correct: CorrectLine, waitMs
           if (!isSame(had, change)) later(waitMs + TIMER_SLACK_MS, () => {})
         }
       }
+      linesNumbered(seqs)
+      for (const { block, seq } of numberedLines()) if (!seqs.has(block) && isDeleted(seq)) next.set(block, { kind: "deleted", seq })
       behind = next
       lookSoon()
     },
