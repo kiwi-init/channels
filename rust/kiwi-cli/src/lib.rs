@@ -150,17 +150,12 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
             s.dim("channels:")
         );
     }
+    argv = join_dashed_values(argv);
     // Text that starts with a dash ("- a list\n- of notes") is a message, not an option: when
     // nothing after it is a flag, it goes after `--` so the parser reads it as text (TS's
     // parser took any word with a space in it as text).
     if !argv.iter().any(|a| a == "--")
-        && let Some(i) = (0..argv.len()).find(|&i| {
-            let a = &argv[i];
-            a.starts_with('-')
-                && a.contains(char::is_whitespace)
-                && !a.starts_with("--")
-                && (i == 0 || argv[i - 1] != "--append")
-        })
+        && let Some(i) = argv.iter().position(|a| is_dashed_text(a))
         && !argv[i + 1..].iter().any(|a| a.starts_with('-'))
     {
         argv.insert(i, "--".to_string());
@@ -820,6 +815,44 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
 
 /// Whether any command of the tree takes `--NAME` (TS parses one option table for every verb,
 /// so an option some verb knows is never "unknown").
+fn is_dashed_text(a: &str) -> bool {
+    a.starts_with('-') && a.contains(char::is_whitespace) && !a.starts_with("--")
+}
+
+fn join_dashed_values(argv: Vec<String>) -> Vec<String> {
+    let ends = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
+    if !argv[..ends].iter().any(|a| is_dashed_text(a)) {
+        return argv;
+    }
+    let tree = tree::Cli::command();
+    let mut at = &tree;
+    let words = &argv[aliases::command_index(&argv).unwrap_or(ends)..];
+    for word in words {
+        match at.find_subcommand(word) {
+            Some(sub) => at = sub,
+            None => break,
+        }
+    }
+    let takes_a_value = |option: &str| {
+        let mut known = at.get_arguments().chain(tree.get_arguments());
+        known.any(|a| a.get_long() == Some(option) && a.get_action().takes_values())
+    };
+    let mut joined: Vec<String> = Vec::with_capacity(argv.len());
+    for (i, a) in argv.into_iter().enumerate() {
+        match joined.last_mut() {
+            Some(option)
+                if i < ends
+                    && is_dashed_text(&a)
+                    && option.strip_prefix("--").is_some_and(takes_a_value) =>
+            {
+                *option = format!("{option}={a}");
+            }
+            _ => joined.push(a),
+        }
+    }
+    joined
+}
+
 fn known_anywhere(name: &str) -> bool {
     fn walk(c: &clap::Command, name: &str) -> bool {
         c.get_arguments().any(|a| {
@@ -999,6 +1032,134 @@ mod tests {
         all
     }
 
+    const NOT_IN_HELP: &[(&str, &[&str])] = &[
+        (
+            "the owner does it in the app",
+            &[
+                "admin approve",
+                "admin check",
+                "admin close",
+                "admin deny",
+                "admin kick",
+                "admin mode",
+                "admin role",
+                "admin room",
+                "admin scope",
+                "agent fork",
+                "agent hold",
+                "channel create",
+                "channel icon",
+            ],
+        ),
+        (
+            "it is gone and says so",
+            &[
+                "claim",
+                "claims",
+                "release",
+                "internal demo",
+                "internal relay",
+                "internal tui",
+                "internal web",
+                "internal now",
+                "internal try",
+                "internal aborted",
+                "task after",
+                "task match",
+                "task spec comment",
+            ],
+        ),
+        (
+            "a program calls it, or Kiwi itself",
+            &["completions", "hook", "internal", "daemon run"],
+        ),
+        (
+            "help names it by another word, or only in the words of a line",
+            &[
+                "admin",
+                "agent",
+                "agent log",
+                "agent show",
+                "agent switch",
+                "channel rooms",
+                "channel use",
+                "daemon restart",
+                "daemon start",
+                "daemon stop",
+                "hooks",
+                "lock",
+                "me hello",
+                "memory clear",
+                "memory set",
+                "note",
+                "task",
+                "task approve",
+                "task block",
+                "task claim",
+                "task first",
+                "task list",
+                "task reject",
+                "task review",
+                "task spec set",
+            ],
+        ),
+    ];
+
+    fn kept_out(path: &str) -> Option<&'static str> {
+        let mut all = NOT_IN_HELP.iter();
+        all.find_map(|(why, paths)| paths.contains(&path).then_some(*why))
+    }
+
+    fn path_of(words: &[String]) -> String {
+        let words = aliases::rewrite(words).map_or(words.to_vec(), |(new, _)| new);
+        let tree = tree::Cli::command();
+        let mut at = &tree;
+        let mut path: Vec<&str> = Vec::new();
+        for word in words.iter().filter(|w| !w.starts_with('-')) {
+            match at.find_subcommand(word) {
+                Some(sub) => {
+                    at = sub;
+                    path.push(at.get_name());
+                }
+                None if path == ["internal"] => path.push(word),
+                None => break,
+            }
+        }
+        path.join(" ")
+    }
+
+    fn paths_in(at: &clap::Command, before: &str, all: &mut Vec<String>) {
+        for sub in at.get_subcommands().filter(|c| c.get_name() != "help") {
+            let path = format!("{before} {}", sub.get_name());
+            let path = path.trim_start().to_string();
+            paths_in(sub, &path, all);
+            all.push(path);
+        }
+    }
+
+    fn not_named_in(help: &str) -> Vec<String> {
+        let mut all = Vec::new();
+        paths_in(&tree::Cli::command(), "", &mut all);
+        all.extend(aliases::INTERNAL.iter().map(|w| format!("internal {w}")));
+        let named = usages_of(help);
+        all.retain(|path| !named.contains(path) && kept_out(path).is_none());
+        all
+    }
+
+    fn usages_of(help: &str) -> std::collections::BTreeSet<String> {
+        help.replace("kiwi lock NAME", "kiwi lock take NAME")
+            .lines()
+            .filter(|line| line.len() - line.trim_start().len() < WORDS_START)
+            .flat_map(|line| {
+                let usage = line.trim_start().split("  ").next().unwrap_or(line);
+                let said = usage.split(" · ").flat_map(spellings);
+                said.map(|words| path_of(&words)).collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    const WORDS_START: usize = 20;
+
     fn command_named(words: &[String]) -> (Option<clap::Command>, bool) {
         let words = aliases::rewrite(words).map_or(words.to_vec(), |(new, _)| new);
         let mut at = tree::Cli::command();
@@ -1031,7 +1192,6 @@ mod tests {
     }
 
     fn wrong_in(help: &str) -> Vec<String> {
-        const WORDS_START: usize = 20;
         let help = help.replace("kiwi lock NAME", "kiwi lock take NAME");
         let mut wrong = Vec::new();
         for block in help.split("\n  kiwi ").skip(1) {
@@ -1050,7 +1210,13 @@ mod tests {
                     let mut here = Vec::new();
                     for words in spellings(said) {
                         match command_named(&words) {
-                            (Some(command), true) => here.push(command),
+                            (Some(command), true) => {
+                                let path = path_of(&words);
+                                if let Some(why) = kept_out(&path) {
+                                    wrong.push(format!("not for help, {why}: {path}"));
+                                }
+                                here.push(command);
+                            }
                             _ => wrong.push(format!("no command {}: {said}", words.join(" "))),
                         }
                     }
@@ -1097,6 +1263,60 @@ mod tests {
     fn help_names_only_commands_and_options_that_exist() {
         let wrong = wrong_in(HELP_ALL);
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        let left_out = not_named_in(HELP_ALL);
+        assert!(
+            left_out.is_empty(),
+            "help names none of these:\n{}",
+            left_out.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_command_that_leaves_help_is_noticed() {
+        for (line, path) in [
+            ("  kiwi card ", "me card"),
+            ("  kiwi memory [", "memory"),
+            ("  kiwi answering N", "internal answering"),
+        ] {
+            let without: Vec<&str> = HELP_ALL.lines().filter(|l| !l.starts_with(line)).collect();
+            assert_eq!(not_named_in(&without.join("\n")), [path]);
+        }
+    }
+
+    #[test]
+    fn what_is_kept_out_of_help_exists() {
+        let mut all = Vec::new();
+        paths_in(&tree::Cli::command(), "", &mut all);
+        all.extend(aliases::INTERNAL.iter().map(|w| format!("internal {w}")));
+        for path in NOT_IN_HELP.iter().flat_map(|(_, paths)| *paths) {
+            assert!(all.iter().any(|p| p == path), "{path}");
+        }
+    }
+
+    #[test]
+    fn text_with_a_dash_stays_the_value_of_its_option() {
+        let joined = |args: &[&str]| {
+            join_dashed_values(args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            joined(&["me", "card", "--note", "- a printer", "--model", "m"]),
+            ["me", "card", "--note=- a printer", "--model", "m"]
+        );
+        assert_eq!(
+            joined(&["-c", "ch", "memory", "release", "--append", "- a line"]),
+            ["-c", "ch", "memory", "release", "--append=- a line"]
+        );
+        assert_eq!(
+            joined(&["reply", "--file", "- a", "--", "--file", "- b"]),
+            ["reply", "--file=- a", "--", "--file", "- b"]
+        );
+        for kept in [
+            &["send", "--ask", "- a question"][..],
+            &["reply", "4", "- a list"],
+            &["send", "--", "--to", "- a list"],
+        ] {
+            assert_eq!(joined(kept), kept);
+        }
     }
 
     #[test]
@@ -1106,6 +1326,9 @@ mod tests {
             ("kiwi task start|juggle T7", "no command task juggle"),
             ("kiwi reply N · kiwi sing N", "no command sing"),
             ("kiwi reply N --loud", "no option --loud"),
+            ("kiwi demo", "not for help, it is gone"),
+            ("kiwi claim T7", "not for help, it is gone"),
+            ("kiwi kick NAME", "not for help, the owner"),
             ("kiwi reply N\n     --loud", "no option --loud"),
             (
                 "kiwi reply N\n                         with --loud",
@@ -1128,7 +1351,7 @@ mod tests {
             request::of(&tree::Cli::try_parse_from(args).unwrap())
         };
         for path in [&["memory"][..], &["memory", "set"]] {
-            let added = of(&[path, &["release", "--append", "- a line", "--ttl", "7d"]].concat());
+            let added = of(&[path, &["release", "--append=- a line", "--ttl", "7d"]].concat());
             assert_eq!(added.path, path);
             assert_eq!(added.args["_"], serde_json::json!(["release"]));
             assert_eq!(added.args["append"], "- a line");

@@ -117,7 +117,7 @@ fn simple(old: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-const INTERNAL: &[&str] = &[
+pub const INTERNAL: &[&str] = &[
     "answering",
     "context-line",
     "aborted",
@@ -150,7 +150,10 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         );
         return Some(finish(args, at, help, 1));
     }
-    let new: Vec<String> = if INTERNAL.contains(&old) {
+    let new: Vec<String> = if matches!(old, "demo" | "relay") {
+        let gone = vec!["internal".into(), old.into()];
+        return Some(finish(args, at, gone, rest.len()));
+    } else if INTERNAL.contains(&old) {
         vec!["internal".into(), old.into()]
     } else if old == "lock" {
         // `kiwi lock NAME` took a lease; now that's `lock take NAME`.

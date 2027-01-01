@@ -3,8 +3,9 @@
 //! follow in later changes.
 
 use super::{Out, arg, done, fail, fail_exit, pos};
+use crate::session::lease::tagged;
 use crate::session::send::Post;
-use crate::session::state::View;
+use crate::session::state::{Session, View};
 use crate::session::tasks::{TaskAddOpts, TaskChange, branch_areas};
 use crate::store::now_ms;
 use crate::{Failure, SeatSession, Shared};
@@ -50,7 +51,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const USAGE: &str =
-    "usage: kiwi memory [TOPIC [TEXT | --file note.md | --append \"…\"] [--ttl 7d]]";
+    "usage: kiwi memory [TOPIC [TEXT | --file note.md | --append \"…\" | --clear] [--ttl 7d]]";
 const NO_MEMORY: &str = "no project memory yet: save the first note with kiwi memory TOPIC --file note.md (or kiwi memory TOPIC \"…\")";
 
 const EDIT_THEN_GONE: &str = "task edit no longer takes --then: a task lands by its steps, and the lead or a person changes them with kiwi task steps T7 (add, remove, move, by, skip)";
@@ -139,11 +140,6 @@ async fn memory(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             json!({ "notes": notes_json(&notes) }),
         );
     }
-    // `kiwi note KEY` reaches here as `memory KEY` (the CLI can't tell a setting from a
-    // topic): a setting is read as facts.ts `note` reads it.
-    if pos(c, 0).is_some_and(kiwi_core::memory::is_setting_key) {
-        return note(shared, c).await;
-    }
     memory_set(shared, c).await
 }
 
@@ -158,24 +154,21 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "\"{raw}\" can't be a topic: use letters, numbers and dashes, like release-flow; {USAGE}"
         )));
     }
+    let setting = setting_named(raw, &topic);
     let seat = seat(shared, c).await?;
-    let view = view_of(shared, &seat).await?;
-    let had = memory_note(&view.state.facts, &topic);
 
     if let Some(append) = c.args.get("append").and_then(Value::as_str) {
         let line = append.trim();
         if line.is_empty() {
             return Err(fail(format!("--append takes the text to add; {USAGE}")));
         }
-        let (value, verb) = match &had {
-            Some(h) => (
-                format!("{}\n{line}", h.text.trim_end_matches('\n')),
-                "added to",
-            ),
-            None => (line.to_string(), "saved"),
-        };
-        return save(shared, &seat, &topic, &value, verb, had, c).await;
+        if let Some(setting) = setting {
+            return Err(not_a_note(setting));
+        }
+        return append_to(shared, &seat, &topic, line, c).await;
     }
+    let view = view_of(shared, &seat).await?;
+    let had = memory_note(&view.state.facts, &topic);
 
     // The text: --file, else the words after the topic, else stdin (a note keeps its lines).
     let words: Vec<&str> = (1..).map_while(|i| pos(c, i)).collect();
@@ -195,6 +188,11 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .to_string(),
     };
     let value = text.trim();
+    if let Some(setting) = setting
+        && (!value.is_empty() || had.is_none())
+    {
+        return Err(not_a_note(setting));
+    }
     if !value.is_empty() {
         return save(shared, &seat, &topic, value, "saved", had, c).await;
     }
@@ -335,24 +333,129 @@ async fn memory_clear(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         )));
     }
     let seat = seat(shared, c).await?;
-    let view = view_of(shared, &seat).await?;
-    let Some(had) = memory_note(&view.state.facts, &topic) else {
-        return Err(fail_exit(
-            format!("no memory note \"{topic}\" to forget"),
-            2,
-        ));
-    };
     let mut s = seat.lock().await;
-    let seq = s
-        .del_fact(&shared.store, &had.key)
-        .await
-        .map_err(|e| fail(e.text()))?;
-    s.confirm(&shared.store, seq)
-        .await
-        .map_err(|e| fail(e.text()))?;
+    let key = change_note(shared, &mut s, &topic, |had| match had {
+        Some(had) => Ok((
+            json!({ "op": "fact.del", "key": had.key }),
+            format!("unset {}", had.key),
+            had.key,
+        )),
+        None => Err(match setting_named(raw, &topic) {
+            Some(setting) => not_a_note(setting),
+            None => fail_exit(format!("no memory note \"{topic}\" to forget"), 2),
+        }),
+    })
+    .await?;
     done(
         format!("forgot memory note \"{topic}\""),
-        json!({ "topic": topic, "key": had.key }),
+        json!({ "topic": topic, "key": key }),
+    )
+}
+
+const NOTE_RACES: usize = 20;
+
+async fn change_note<T>(
+    shared: &Arc<Shared>,
+    s: &mut Session,
+    topic: &str,
+    change: impl Fn(Option<MemoryNote>) -> Result<(Value, String, T), Failure>,
+) -> Result<T, Failure> {
+    for _ in 0..=NOTE_RACES {
+        s.look_again();
+        let view = s.state(&shared.store, now_ms()).await;
+        let state = view.map_err(|e| fail(e.text()))?.state;
+        let (ev, body, told) = change(memory_note(&state.facts, topic))?;
+        let post = Post {
+            after: Some((state.head, now_ms())),
+            ..Post::default()
+        };
+        match s.event(&shared.store, ev, &body, &[], None, &post).await {
+            Ok(seq) => {
+                let confirmed = s.confirm(&shared.store, seq).await;
+                return confirmed.map(|_| told).map_err(|e| fail(e.text()));
+            }
+            Err(e) if tagged(&e, "MovedOn") => {}
+            Err(e) => return Err(fail(e.text())),
+        }
+    }
+    Err(fail(format!(
+        "the channel kept moving, so memory note \"{topic}\" is as it was: try again"
+    )))
+}
+
+fn setting_named<'a>(raw: &'a str, topic: &'a str) -> Option<&'a str> {
+    [raw, topic]
+        .into_iter()
+        .find(|k| kiwi_core::memory::is_setting_key(k))
+}
+
+fn not_a_note(setting: &str) -> Failure {
+    fail(format!(
+        "\"{setting}\" is a setting, not a memory note: kiwi note {setting} reads and sets it"
+    ))
+}
+
+async fn append_to(
+    shared: &Arc<Shared>,
+    seat: &SeatSession,
+    topic: &str,
+    line: &str,
+    c: &CmdParams,
+) -> Out {
+    let ttl = ttl_of(c)?;
+    let key = format!("memory.{topic}");
+    let mut s = seat.lock().await;
+    let (chars, had) = change_note(shared, &mut s, topic, |had| {
+        let value = match &had {
+            Some(h) => format!("{}\n{line}", h.text.trim_end_matches('\n')),
+            None => line.to_string(),
+        };
+        let chars = length_of(topic, &value)?;
+        let mut ev = json!({ "op": "fact.set", "key": key, "value": value });
+        if let Some(ttl) = ttl {
+            ev["ttl"] = json!(ttl);
+        }
+        Ok((ev, format!("{key} = {value}"), (chars, had)))
+    })
+    .await?;
+    let verb = if had.is_some() { "added to" } else { "saved" };
+    if let Some(old) = had.filter(|h| h.key != key) {
+        let seq = s.del_fact(&shared.store, &old.key).await;
+        let seq = seq.map_err(|e| fail(e.text()))?;
+        let gone = s.confirm(&shared.store, seq).await;
+        gone.map_err(|e| fail(e.text()))?;
+    }
+    said_saved(verb, topic, chars, ttl, c)
+}
+
+fn length_of(topic: &str, value: &str) -> Result<usize, Failure> {
+    let chars = value.encode_utf16().count();
+    match chars > MEMORY_MAX {
+        true => Err(fail(format!(
+            "\"{topic}\" would be {chars} characters, over the {MEMORY_MAX} a note holds: split it into narrower topics"
+        ))),
+        false => Ok(chars),
+    }
+}
+
+fn ttl_of(c: &CmdParams) -> Result<Option<i64>, Failure> {
+    let Some(raw) = arg(c, "ttl") else {
+        return Ok(None);
+    };
+    match parse_duration(raw).map_err(fail)? {
+        secs if secs <= 0 => Err(fail(format!(
+            "--ttl {raw} would forget it at once: say how long to keep it (try 30m, 2h, 7d), or leave --ttl out to keep it"
+        ))),
+        secs => Ok(Some(secs)),
+    }
+}
+
+fn said_saved(verb: &str, topic: &str, chars: usize, ttl: Option<i64>, c: &CmdParams) -> Out {
+    let for_part = arg(c, "ttl").map(|t| format!(", for {t}"));
+    let for_part = for_part.unwrap_or_default();
+    done(
+        format!("{verb} memory note \"{topic}\" ({chars} characters{for_part})"),
+        json!({ "topic": topic, "key": format!("memory.{topic}"), "characters": chars, "ttl": ttl }),
     )
 }
 
@@ -388,25 +491,8 @@ async fn save(
     had: Option<MemoryNote>,
     c: &CmdParams,
 ) -> Out {
-    let chars = value.encode_utf16().count();
-    if chars > MEMORY_MAX {
-        return Err(fail(format!(
-            "\"{topic}\" would be {chars} characters, over the {MEMORY_MAX} a note holds: split it into narrower topics"
-        )));
-    }
-    let ttl_raw = arg(c, "ttl");
-    let ttl = match ttl_raw {
-        None => None,
-        Some(raw) => {
-            let secs = parse_duration(raw).map_err(fail)?;
-            if secs <= 0 {
-                return Err(fail(format!(
-                    "--ttl {raw} would forget it at once: say how long to keep it (try 30m, 2h, 7d), or leave --ttl out to keep it"
-                )));
-            }
-            Some(secs)
-        }
-    };
+    let chars = length_of(topic, value)?;
+    let ttl = ttl_of(c)?;
     let key = format!("memory.{topic}");
     let mut s = seat.lock().await;
     let mut seq = s
@@ -422,11 +508,7 @@ async fn save(
     s.confirm(&shared.store, seq)
         .await
         .map_err(|e| fail(e.text()))?;
-    let for_part = ttl_raw.map(|t| format!(", for {t}")).unwrap_or_default();
-    done(
-        format!("{verb} memory note \"{topic}\" ({chars} characters{for_part})"),
-        json!({ "topic": topic, "key": key, "characters": chars, "ttl": ttl }),
-    )
+    said_saved(verb, topic, chars, ttl, c)
 }
 /// wire.rs MAX_SUMMARY: the longest summary a compaction proposal may carry, in characters.
 const MAX_SUMMARY: usize = 8000;
@@ -485,6 +567,11 @@ pub fn summary_refusal(
 /// `kiwi compact [--file summary.md | SUMMARY]`: show the compaction, or propose one for the
 /// owner to approve (the owner's approval is an event of its own).
 async fn compact(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if arg(c, "file").is_some() && pos(c, 0).is_some() {
+        return Err(fail(
+            "give the summary as words or as --file, not both: usage: kiwi compact [--file summary.md | \"summary\"]",
+        ));
+    }
     let text = match arg(c, "file") {
         Some(f) => {
             let path = c.cwd.join(f);

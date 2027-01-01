@@ -313,7 +313,7 @@ mod tests {
             "agent runner --dry-run",
             "task steps T7 skip 3 why",
             "lock take build --ttl 5m",
-            "internal context-line on --x",
+            "internal answering 5 --as bob --json",
             "memory set k v",
             "update",
             "upgrade --check",
@@ -374,13 +374,15 @@ mod tests {
     }
 
     #[test]
-    fn internal_passes_everything() {
-        let r = req("internal context-line on --x");
+    fn an_internal_command_takes_the_options_every_command_has() {
+        let r = req("internal answering 5 -c ch --as bob --relay http://r --json");
         assert_eq!(r.path, ["internal"]);
-        assert_eq!(
-            r.args["_"],
-            serde_json::json!(["context-line", "on", "--x"])
-        );
+        assert_eq!(r.args["_"], serde_json::json!(["answering", "5"]));
+        for (option, said) in [("channel", "ch"), ("as", "bob"), ("relay", "http://r")] {
+            assert_eq!(r.args[option], said, "{option}");
+        }
+        assert!(r.json);
+        assert!(Cli::try_parse_from(["kiwi", "internal", "context-line", "on", "--x"]).is_err());
     }
 
     #[test]

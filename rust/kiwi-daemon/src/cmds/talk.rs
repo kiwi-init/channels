@@ -81,7 +81,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["react"] => Some(react(shared, c).await),
         ["internal"] if pos(c, 0) == Some("answering") => Some(answering(shared, c).await),
         ["since"] => Some(since(shared, c).await),
-        [] if arg(c, "since").is_some() => Some(since(shared, c).await),
+        [] if c.args.contains_key("since") => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
         [] => Some(dashboard(shared, c).await),
         ["listen"] => Some(listen(shared, c).await),
@@ -129,10 +129,11 @@ pub fn parse_duration(s: &str) -> Option<f64> {
 const SINCE_USAGE: &str = "usage: kiwi since [24h | #N] [--json]";
 
 async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let said = arg(c, "since")
-        .or_else(|| pos(c, 0))
-        .unwrap_or("24h")
-        .to_string();
+    let said = c.args.get("since").and_then(Value::as_str);
+    let said = said.or_else(|| pos(c, 0)).unwrap_or("24h").to_string();
+    if said.trim().is_empty() {
+        return Err(fail(SINCE_USAGE));
+    }
     let digits = said.strip_prefix('#').unwrap_or(&said);
     let named: Option<i64> = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         digits.parse().ok()
@@ -186,6 +187,7 @@ const USAGE: &str = "usage: kiwi react N ok/trailer (kiwi react --list shows the
 
 async fn answering(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seq: i64 = pos(c, 1)
+        .filter(|_| pos(c, 2).is_none())
         .and_then(|s| s.trim_start_matches('#').parse().ok())
         .filter(|n| *n > 0)
         .ok_or_else(|| fail("usage: kiwi answering N"))?;

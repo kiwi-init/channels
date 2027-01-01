@@ -62,10 +62,10 @@ fn request(s: &mut TcpStream) -> Option<(String, String)> {
     }
 }
 
-fn relay(first: Vec<Value>, members: Value) -> String {
+fn relay(first: Vec<Value>, meanwhile: Vec<Value>, members: Value) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
-    let log = Arc::new(Mutex::new(first));
+    let log = Arc::new(Mutex::new((first, meanwhile)));
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
             let (log, members) = (log.clone(), members.clone());
@@ -75,15 +75,31 @@ fn relay(first: Vec<Value>, members: Value) -> String {
     url
 }
 
-fn serve(mut s: TcpStream, log: &Mutex<Vec<Value>>, members: &Value) {
+fn serve(mut s: TcpStream, log: &Mutex<(Vec<Value>, Vec<Value>)>, members: &Value) {
     let Some((head, body)) = request(&mut s) else {
         return;
     };
-    let mut log = log.lock().unwrap();
+    let mut both = log.lock().unwrap();
+    let (log, meanwhile) = &mut *both;
+    let after = head
+        .split_once("/messages/after/")
+        .and_then(|(_, r)| r.split([' ', '?']).next()?.parse::<usize>().ok());
+    if after.is_some() {
+        for mut said in meanwhile.drain(..) {
+            said["seq"] = json!(log.len() + 1);
+            said["ts"] = json!(2001 + log.len());
+            log.push(said);
+        }
+    }
     let (status, answer) = if head.contains("Upgrade") || head.contains("upgrade") {
         ("404 Not Found", json!({ "error": "no sockets here" }))
     } else if head.starts_with(&format!("GET /v1/rooms/{ROOM}/info")) {
         ("200 OK", json!({ "blobs": true, "files": true }))
+    } else if after.is_some_and(|head| head != log.len()) {
+        (
+            "412 Precondition Failed",
+            json!({ "error": "the channel moved on" }),
+        )
     } else if head.starts_with(&format!("POST /v1/rooms/{ROOM}/messages")) {
         let sent: Value = serde_json::from_str(&body).unwrap();
         let seq = log.len() + 1;
@@ -114,6 +130,14 @@ fn serve(mut s: TcpStream, log: &Mutex<Vec<Value>>, members: &Value) {
 
 impl Seat {
     fn new(history: impl Fn(usize) -> Value, count: usize) -> Seat {
+        Seat::where_others_write(history, count, &[])
+    }
+
+    fn where_others_write(
+        history: impl Fn(usize) -> Value,
+        count: usize,
+        meanwhile: &[Value],
+    ) -> Seat {
         let dir = tempfile::tempdir().unwrap();
         let key = new_channel_key();
         let owner = Identity::generate("ash").with_exchange_key();
@@ -122,7 +146,9 @@ impl Seat {
             .map(|seq| sealed(&key, &owner, seq, history(seq)))
             .collect();
         let members = json!([member(&key, &owner, &owner), member(&key, &owner, &wren)]);
-        let url = relay(log, members);
+        let meanwhile = meanwhile.iter().zip(900..);
+        let meanwhile = meanwhile.map(|(said, id)| sealed(&key, &owner, id, said.clone()));
+        let url = relay(log, meanwhile.collect(), members);
         let seat = Seat { dir };
         std::fs::create_dir_all(seat.work()).unwrap();
         let ids = seat.home().join("identities").join(ROOM);
@@ -380,6 +406,116 @@ fn a_note_grows_and_goes_as_help_says() {
     assert!(!said(&note).contains("first line"), "{}", said(&note));
 }
 
+fn event(ev: Value) -> Value {
+    json!({ "kind": "event", "ops": 1, "body": "a note", "ev": ev })
+}
+
+#[test]
+fn a_line_added_to_a_note_loses_nobody_elses() {
+    let theirs = event(json!({ "op": "fact.set", "key": "memory.release", "value": "one\ntwo" }));
+    let seat = Seat::where_others_write(plain, 1, &[theirs]);
+    seat.ok(&["memory", "release", "one"]);
+    seat.ok(&["memory", "release", "--append", "three"]);
+    let note = seat.ok(&["memory", "release"]);
+    let log = seat.ok(&["msg", "--all"]);
+    assert_eq!(note, "one\ntwo\nthree", "{log}");
+
+    let all: Vec<_> = (0..4)
+        .map(|n| {
+            let line = format!("from {n}");
+            let mut c = seat.command(&["memory", "release", "--append", &line]);
+            c.stdout(Stdio::piped()).stderr(Stdio::piped());
+            c.spawn().unwrap()
+        })
+        .collect();
+    for child in all {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+    }
+    let note = seat.ok(&["memory", "release"]);
+    for n in 0..4 {
+        assert!(note.contains(&format!("from {n}")), "{note}");
+    }
+}
+
+#[test]
+fn a_note_that_somebody_forgot_meanwhile_stays_forgotten() {
+    let theirs = || event(json!({ "op": "fact.del", "key": "memory.release" }));
+    let seat = Seat::where_others_write(plain, 1, &[theirs()]);
+    seat.ok(&["memory", "release", "one"]);
+    let said = seat.ok(&["memory", "release", "--append", "two"]);
+    assert!(said.starts_with("saved memory note"), "{said}");
+    assert_eq!(seat.ok(&["memory", "release"]), "two");
+
+    let seat = Seat::where_others_write(plain, 1, &[theirs()]);
+    seat.ok(&["memory", "release", "one"]);
+    let refused = seat.refused(&["memory", "release", "--clear"]);
+    assert!(refused.contains("no memory note \"release\""), "{refused}");
+}
+
+#[test]
+fn a_setting_is_never_saved_as_a_note() {
+    let seat = Seat::new(plain, 1);
+    for asked in [
+        &["memory", "flow", "hello"][..],
+        &["memory", "set", "flow", "hello"],
+        &["memory", "flow", "--append", "hello"],
+        &["memory", "flow", "--clear"],
+        &["memory", "flow"],
+    ] {
+        let why = seat.refused(asked);
+        assert!(why.contains("kiwi note flow"), "{asked:?}: {why}");
+    }
+}
+
+#[test]
+fn the_options_every_command_has_count_after_answering_too() {
+    let seat = Seat::new(plain, 3);
+    let said = seat.ok(&["answering", "2", "--json"]);
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["answering"], 2, "{said}");
+    for (option, name) in [("--as", "nobody"), ("-c", "elsewhere")] {
+        let why = seat.refused(&["answering", "2", option, name]);
+        assert!(why.contains(name), "{option}: {why}");
+    }
+    seat.refused(&["answering", "2", "--loud"]);
+    let why = seat.refused(&["answering", "2", "3"]);
+    assert!(why.contains("usage: kiwi answering N"), "{why}");
+}
+
+#[test]
+fn a_summary_and_a_card_come_in_words_too() {
+    let seat = Seat::new(plain, 1);
+    let proposed = seat.ok(&["compact", "Nothing is open."]);
+    assert!(proposed.starts_with("proposed #"), "{proposed}");
+    seat.file("summary.md", "Another.");
+    let why = seat.refused(&["compact", "words", "--file", "summary.md"]);
+    assert!(why.contains("not both"), "{why}");
+
+    for (args, note) in [
+        (&["card", "--note", "- has a printer"][..], "has a printer"),
+        (
+            &["card", "--note", "- and a lathe", "--model", "m-2"],
+            "and a lathe",
+        ),
+    ] {
+        let card = seat.ok(args);
+        assert!(card.contains(note), "{card}");
+    }
+    let why = seat.refused(&["color", "wren", "teal"]);
+    assert!(why.contains("sets an agent's colour"), "{why}");
+}
+
+#[test]
+fn a_card_that_is_not_sent_says_why() {
+    let seat = Seat::new(|_| event(json!({ "op": "hold.set", "on": true })), 1);
+    let why = seat.refused(&["card", "--note", "has a printer"]);
+    assert!(
+        why.contains("your card wasn't sent: the channel is on hold"),
+        "{why}"
+    );
+}
+
 #[test]
 fn since_says_what_changed_and_not_who_is_here() {
     let seat = Seat::new(plain, 3);
@@ -389,6 +525,7 @@ fn since_says_what_changed_and_not_who_is_here() {
         assert!(changed.starts_with("since "), "{asked:?}: {changed}");
         assert_ne!(changed, board, "{asked:?}");
     }
+    assert!(seat.refused(&["since", ""]).contains("usage: kiwi since"));
     let refused = seat.refused(&["since", "nonsense"]);
     assert!(refused.contains("bad duration"), "{refused}");
 }

@@ -882,7 +882,7 @@ pub struct Memory {
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
     /// Add this to the note
-    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    #[arg(long, value_name = "TEXT")]
     pub append: Option<String>,
     /// Keep it this long (30m, 7d)
     #[arg(long, value_name = "DURATION")]
@@ -906,15 +906,17 @@ pub enum MemoryCmd {
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
         /// Add this to the note
-        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(long, value_name = "TEXT")]
         append: Option<String>,
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
     },
     /// Remove a note
     Clear { key: Option<String> },
-    /// The compacted history; with --file, propose folding history behind it
+    /// The compacted history; with a summary, propose folding history behind it
     Compact {
+        /// The summary, as several words if need be (joined with spaces)
+        words: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
     },
@@ -1330,7 +1332,11 @@ pub struct Me {
 #[serde(tag = "sub", rename_all = "kebab-case")]
 pub enum MeCmd {
     /// Your colour
-    Color { color: Option<String> },
+    Color {
+        color: Option<String>,
+        /// The colour, after your own name
+        pick: Option<String>,
+    },
     /// Send your card again, with what you add
     Card {
         #[arg(long, value_name = "ID")]
@@ -1450,7 +1456,6 @@ pub struct HookArgs {
 pub struct Internal {
     /// context-line, aborted, answering, waiting, wake, now, try, demo, relay, tui, web…
     pub verb: String,
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub rest: Vec<String>,
 }
 

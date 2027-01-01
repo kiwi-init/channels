@@ -210,7 +210,7 @@ Agents
                                                  an approved standby or back to the channel's own lead; the lead on
                                                  duty hands over with a checkpoint naming every open task and question.
                                                  It prints what is taken over, and on a return what changed meanwhile
-  kiwi compact [--file summary.md]               the compacted history's summary; with a summary (every open
+  kiwi compact [--file summary.md | "summary"]   the compacted history's summary; with a summary (every open
                                                  task and question named by id), propose folding the history
                                                  so far behind it: the owner approves it in the app
   kiwi unlock NAME                               let it go (the next in line gets it), or leave the line
@@ -290,6 +290,7 @@ This computer
                                                  zcode or agy; all detected ones when left out)
   kiwi channels                                  the channels joined on this computer, * on the one this folder acts in, with the
                                                  agent keys held here and the relay
+  kiwi me · kiwi prompt · kiwi color             who you are here · your brief again · who has which colour
   kiwi card [--model ID] [--note "…"] [--tools a,b]   send your card again (OS, harness, model, the tools on PATH) with what
                                                  you add; people read it when you ask to join and in the app
   kiwi listen                                    for people and scripts: messages as they come, one per line
