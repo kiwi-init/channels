@@ -31,8 +31,46 @@ for ($i = 0; $i -lt 60 -and ($i -lt 16 -or ($win -and -not $startup)); $i++) {
 }
 if ($win -and -not (Get-Process -Id $win.Id -ErrorAction SilentlyContinue)) { $problems += "the window's process quit within $([math]::Round($i / 2)) s" }
 if ($startup) { Write-Output $startup.Line } else { Write-Output "no startup line in $mainLog yet" }
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Kiwi -Name Icons -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);'
+function Get-Drawn([scriptblock]$Draw, [int]$Size) {
+  $bitmap = New-Object System.Drawing.Bitmap $Size, $Size
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $graphics.Clear([System.Drawing.Color]::Gray)
+  & $Draw $graphics
+  $graphics.Dispose()
+  $bitmap
+}
+function Test-Icon([string]$What, $Icon) {
+  if (-not $Icon) { return "$What has no icon" }
+  $size = $Icon.Width
+  $file = Join-Path $PSScriptRoot "../build/icons/${size}x${size}.png"
+  if (-not (Test-Path -LiteralPath $file)) { return "$What has an icon of $size pixels, and there is no $file to compare it with" }
+  $picture = [System.Drawing.Image]::FromFile((Resolve-Path $file))
+  $area = New-Object System.Drawing.Rectangle 0, 0, $size, $size
+  $want = Get-Drawn { param($g) $g.DrawImage($picture, $area) } $size
+  $got = Get-Drawn { param($g) $g.DrawIcon($Icon, $area) } $size
+  $sum = 0
+  for ($x = 0; $x -lt $size; $x++) { for ($y = 0; $y -lt $size; $y++) {
+    $a = $want.GetPixel($x, $y); $b = $got.GetPixel($x, $y)
+    $sum += [math]::Abs($a.R - $b.R) + [math]::Abs($a.G - $b.G) + [math]::Abs($a.B - $b.B)
+  } }
+  $off = [math]::Round($sum / ($size * $size * 3), 1)
+  Write-Host "icon: $What, $size pixels, differs from Channels' by $off of 255"
+  if ($off -gt 8) { return "$What doesn't have the Channels icon: it differs by $off of 255" }
+}
+if (Test-Path -LiteralPath $launcher) { $problems += @(Test-Icon "launcher.exe" ([System.Drawing.Icon]::ExtractAssociatedIcon($launcher))) }
+if ($win) {
+  foreach ($kind in @(@("the window's title bar", 0), @("the window on the taskbar", 1))) {
+    $handle = [IntPtr]::Zero
+    [Kiwi.Icons]::SendMessageTimeoutW($win.MainWindowHandle, 0x7F, [IntPtr]$kind[1], [IntPtr]::Zero, 2, 5000, [ref]$handle) | Out-Null
+    $problems += @(Test-Icon $kind[0] $(if ($handle -ne [IntPtr]::Zero) { [System.Drawing.Icon]::FromHandle($handle) }))
+  }
+}
+$signature = (Get-AuthenticodeSignature -LiteralPath (Join-Path $root "app\bin\bun.exe")).Status
+Write-Output "bun.exe's signature: $signature"
+if ($signature -ne "Valid") { $problems += "bun.exe's signature is $signature, not Valid" }
 if ($Shot) {
-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)
