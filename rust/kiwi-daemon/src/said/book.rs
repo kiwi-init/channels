@@ -49,6 +49,17 @@ pub struct New<'a> {
     pub payload: &'a Value,
 }
 
+/// A due scheduled task's words, kept before its run is claimed.
+pub struct Scheduled<'a> {
+    pub room: &'a str,
+    pub by: &'a str,
+    pub channel: &'a str,
+    pub agent: &'a str,
+    pub id: &'a str,
+    pub claim: &'a str,
+    pub words: &'a str,
+}
+
 pub enum Out {
     Said(Said),
     Reply(Reply, Vec<Said>),
@@ -187,6 +198,58 @@ impl Store {
         self.with(|db| {
             let mut st = db.prepare_cached("SELECT blob, data FROM said_images WHERE n = ?1")?;
             st.query_map([n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
+    }
+
+    pub fn scheduled(&self, channel: &str, agent: &str) -> Result<Vec<Said>> {
+        self.with(|db| {
+            rows(
+                db,
+                "channel = ?1 AND agent = ?2 AND state = 'planned' ORDER BY n",
+                [channel, agent],
+            )
+        })
+    }
+
+    pub fn scheduled_keep(&self, new: &Scheduled) -> Result<Said> {
+        self.surely(|db| {
+            let had = |db: &Connection| {
+                let found = rows(db, "room = ?1 AND id = ?2", [new.room, new.id])?;
+                Ok::<_, rusqlite::Error>(found.into_iter().next())
+            };
+            db.execute(
+                "DELETE FROM said WHERE room = ?1 AND id = ?2 AND state = 'planned' AND (channel <> ?3 OR agent <> ?4)",
+                [new.room, new.id, new.channel, new.agent],
+            )?;
+            if let Some(kept) = had(db)? {
+                return Ok(kept);
+            }
+            let payload = json!({ "id": new.id, "body": new.words, "claim": new.claim });
+            db.execute(
+                "INSERT INTO said (room, by_pk, id, channel, agent, payload, at, state, copy)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'planned', 'own')",
+                params![
+                    new.room,
+                    new.by,
+                    new.id,
+                    new.channel,
+                    new.agent,
+                    payload.to_string(),
+                    now_ms()
+                ],
+            )?;
+            had(db)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+        })
+    }
+
+    pub fn scheduled_counts(&self, n: i64) -> Result<()> {
+        self.said_set(n, "planned", "waiting", None)
+    }
+
+    pub fn scheduled_drop(&self, n: i64) -> Result<()> {
+        self.surely(|db| {
+            db.execute("DELETE FROM said WHERE n = ?1 AND state = 'planned'", [n])
+                .map(|_| ())
         })
     }
 
@@ -364,7 +427,7 @@ impl Store {
     pub fn said_busy(&self) -> Result<Vec<(String, String)>> {
         self.with(|db| {
             let mut st = db.prepare_cached(
-                "SELECT channel, agent FROM said WHERE state NOT IN ('answered', 'failed', 'withdrawn') OR copy = 'waiting'
+                "SELECT channel, agent FROM said WHERE state NOT IN ('planned', 'answered', 'failed', 'withdrawn') OR copy = 'waiting'
                  UNION SELECT channel, agent FROM said_replies WHERE copy = 'waiting'",
             )?;
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
@@ -479,9 +542,9 @@ impl Store {
             let all = rows(
                 db,
                 &format!(
-                    "room = ?1 AND by_pk = ?2 AND (NOT ({over})
+                    "room = ?1 AND by_pk = ?2 AND copy <> 'own' AND (NOT ({over})
                        OR reply IN (SELECT id FROM said_replies WHERE copy = 'waiting')
-                       OR n IN (SELECT n FROM said WHERE room = ?1 AND by_pk = ?2 AND {over} ORDER BY n DESC LIMIT {FINISHED_KEPT}))
+                       OR n IN (SELECT n FROM said WHERE room = ?1 AND by_pk = ?2 AND copy <> 'own' AND {over} ORDER BY n DESC LIMIT {FINISHED_KEPT}))
                      ORDER BY n"
                 ),
                 [room, by],
