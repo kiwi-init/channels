@@ -498,6 +498,26 @@ fn a_line_whose_answer_is_lost_is_added_once_or_said_to_be_unsure() {
 }
 
 #[test]
+fn a_setting_the_channel_refuses_is_not_said_to_be_saved() {
+    let seat = Seat::new(plain, 1);
+    assert_eq!(seat.ok(&["note", "flow", "slow"]), "flow = slow");
+    assert_eq!(seat.ok(&["note", "flow"]), "slow");
+    assert_eq!(seat.ok(&["note", "flow", "--clear"]), "cleared flow");
+    seat.refused(&["note", "flow"]);
+
+    let held = |seq| match seq {
+        1 => event(json!({ "op": "fact.set", "key": "flow", "value": "slow" })),
+        _ => event(json!({ "op": "hold.set", "on": true })),
+    };
+    let seat = Seat::new(held, 2);
+    for change in ["fast", "--clear"] {
+        let why = seat.refused(&["note", "flow", change]);
+        assert!(why.contains("hold"), "{change}: {why}");
+        assert_eq!(seat.ok(&["note", "flow"]), "slow", "{change}");
+    }
+}
+
+#[test]
 fn a_setting_is_never_saved_as_a_note() {
     let seat = Seat::new(plain, 1);
     for asked in [

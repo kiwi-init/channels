@@ -236,29 +236,21 @@ async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             return Err(fail_exit(format!("no setting \"{key}\" to clear"), 2));
         }
         let mut s = seat.lock().await;
-        s.del_fact(&shared.store, key)
-            .await
-            .map_err(|e| fail(e.text()))?;
+        let seq = s.del_fact(&shared.store, key).await;
+        let seq = seq.map_err(|e| fail(e.text()))?;
+        let cleared = s.confirm(&shared.store, seq).await;
+        cleared.map_err(|e| fail(e.text()))?;
         return done(format!("cleared {key}"), Value::Null);
     }
     let value = pos(c, 1).unwrap_or("").to_owned();
     if !value.trim().is_empty() {
-        let ttl_raw = arg(c, "ttl");
-        let ttl = ttl_raw
-            .map(|raw| parse_duration(raw).map_err(fail))
-            .transpose()?;
-        if let (Some(raw), Some(secs)) = (ttl_raw, ttl) {
-            if secs <= 0 {
-                return Err(fail(format!(
-                    "--ttl {raw} would forget it at once: say how long to keep it (try 30m, 2h, 7d), or leave --ttl out to keep it"
-                )));
-            }
-        }
+        let ttl = ttl_of(c)?;
         let mut s = seat.lock().await;
-        s.set_fact(&shared.store, key, &value, ttl)
-            .await
-            .map_err(|e| fail(e.text()))?;
-        let shown = match ttl_raw {
+        let seq = s.set_fact(&shared.store, key, &value, ttl).await;
+        let seq = seq.map_err(|e| fail(e.text()))?;
+        let saved = s.confirm(&shared.store, seq).await;
+        saved.map_err(|e| fail(e.text()))?;
+        let shown = match arg(c, "ttl") {
             Some(t) => format!("{key} = {value} (for {t})"),
             None => format!("{key} = {value}"),
         };
