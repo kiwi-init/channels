@@ -643,11 +643,14 @@ impl Session {
         now: i64,
         when_late: WhenLate,
     ) -> Result<(Vec<Message>, Option<Turn>), Refusal> {
-        let first = match self.renew(store, now, when_late).await? {
-            Some(first) if self.has_nothing() => first,
-            turn => return Ok((self.read_on(store, now).await?, turn)),
+        let turn = Box::pin(self.renew(store, now, when_late)).await?;
+        let goes_first = self.has_nothing();
+        let reads = Box::pin(self.read_on(store, now));
+        let first = match turn {
+            Some(first) if goes_first => first,
+            turn => return Ok((reads.await?, turn)),
         };
-        let read = first.tells_of_pages(self.read_on(store, now)).await;
+        let read = first.tells_of_pages(reads).await;
         let kept = self.owed_changes.is_empty() && (self.saved > 0 || self.base.is_some());
         let end = match &read {
             Ok(_) if kept => End::Saved,
