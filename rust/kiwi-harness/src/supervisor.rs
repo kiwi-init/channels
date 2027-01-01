@@ -441,6 +441,7 @@ impl Slot {
 
     fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
         self.reminder = None;
+        self.told_all = false;
         self.fresh |= self.session.is_none();
         self.owed.iter_mut().for_each(Owed::forget_standing);
         self.state = State::Reviving(Instant::now() + after);
