@@ -111,6 +111,7 @@ export interface KeyInput {
   meta: boolean;
   shift: boolean;
   alt: boolean;
+  isAutoRepeat: boolean;
 }
 
 const PAGE_HEARS: ReadonlySet<MenuAction> = new Set((["find", "jump", "back", "forward", "sidebar"] as const).map(ui));
@@ -119,6 +120,9 @@ const keysIn = (items: readonly AppMenuItem[]): [string, MenuAction][] =>
   items.flatMap((i): [string, MenuAction][] => ("submenu" in i ? keysIn(i.submenu) : "action" in i && i.accelerator && !PAGE_HEARS.has(i.action) ? [[i.accelerator, i.action]] : []));
 
 const CTRL_KEYS: ReadonlyMap<string, MenuAction> = new Map([...keysIn(appMenu("linux")), ["+", "text-bigger"]]);
+
+export const heldClose = ({ type, key, control, meta, shift, alt, isAutoRepeat }: KeyInput, platform: NodeJS.Platform): boolean =>
+  isAutoRepeat && type === "keyDown" && key.toLowerCase() === "w" && !shift && !alt && (platform === "darwin" ? meta && !control : control && !meta);
 
 export function keyShortcut(input: KeyInput): MenuAction | null {
   if (input.type !== "keyDown" || input.alt || input.meta) return null;

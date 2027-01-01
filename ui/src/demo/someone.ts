@@ -1,8 +1,12 @@
 import { announce } from "~/kit/toasts"
 import type { Channel } from "~/model"
-import { wrote } from "~/words"
+import { wordsRaw, wrote } from "~/words"
 
-type Part = { kind: "fact"; code: string; by: string; key: string; value: string | null } | { kind: "goal"; code: string; text: string } | { kind: "task"; code: string; task: number; detail: string }
+type Part =
+  | { kind: "fact"; code: string; by: string; key: string; value: string | null }
+  | { kind: "goal"; code: string; text: string }
+  | { kind: "task"; code: string; task: number; detail: string }
+  | { kind: "message"; code: string; was: string; text: string }
 
 let passing = Infinity
 let held: Promise<void> | null = null
@@ -26,6 +30,7 @@ export const withFact = (c: Channel, key: string, value: string | null, by: stri
 export function changedBySomeone(c: Channel, part: Part): Channel {
   if (part.kind === "fact") return withFact(c, part.key, part.value, part.by)
   if (part.kind === "goal") return { ...c, goal: part.text || undefined }
+  if (part.kind === "message") return { ...c, messages: c.messages.map((m) => (wordsRaw(m.text) === part.was ? { ...m, text: wrote(part.text), edited: Date.now() } : m)) }
   return { ...c, tasks: c.tasks.map((t) => (t.id === part.task ? { ...t, detail: wrote(part.detail) } : t)) }
 }
 

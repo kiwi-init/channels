@@ -24,7 +24,7 @@ import { withDepartedDms } from "./departed-dms.ts"
 import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
 import { numberedDemo, withNumbered } from "~/demo/numbered"
-import { reasonKey, reasonTaken } from "~/tasks/drafts"
+import { answerSent, reasonKey, reasonTaken } from "~/tasks/drafts"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
@@ -1153,12 +1153,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           asks: c.asks.map((a) => (a.kind === "permission" && a.id === id ? { ...a, answer: { allow, by: c.you, at: Date.now() } } : a)),
           tasks: c.tasks.map((t) => (c.asks.some((a) => a.kind === "permission" && a.id === id && a.task === t.id) ? { ...t, status: allow ? "doing" : "todo" } : t)),
         })),
-      answerStep: (code, id, reply) =>
+      answerStep: (code, id, reply) => {
+        answerSent(code, id)
         edit(code, (c) => ({
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(stepReplyText(reply)), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
-        })),
+        }))
+      },
       answerQuestion: async (code, id, text) => {
+        answerSent(code, id)
         edit(code, (c) => ({
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(text), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),

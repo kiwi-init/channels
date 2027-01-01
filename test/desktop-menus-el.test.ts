@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { appMenu, keyShortcut, menuAccelerator, type AppMenuItem, type KeyInput, type MenuAction } from "../desktop/src/app-menus.ts";
+import { appMenu, heldClose, keyShortcut, menuAccelerator, type AppMenuItem, type KeyInput, type MenuAction } from "../desktop/src/app-menus.ts";
 import { electronMenu } from "../desktop/src/menu-template.ts";
 import { tintTray } from "../desktop/src/tray-unread.ts";
 
-const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ type: "keyDown", key: k, control: true, meta: false, shift: false, alt: false, ...mods });
+const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ type: "keyDown", key: k, control: true, meta: false, shift: false, alt: false, isAutoRepeat: false, ...mods });
 
 type Item = { label?: string; role?: string; accelerator?: string; submenu?: Item[]; click?: () => void; type?: string };
 
@@ -69,6 +69,14 @@ describe("Linux and Windows shortcuts", () => {
     const left = keys.filter(([k]) => keyShortcut(key(k)) === null).map(([, action]) => action);
     expect(left).toEqual(["ui-find", "ui-sidebar", "ui-jump", "ui-back", "ui-forward"]);
     expect(keys.filter(([k, action]) => ![null, action].includes(keyShortcut(key(k))))).toEqual([]);
+  });
+
+  test("only the first press of a held Close counts, on every system; other held keys go on", () => {
+    const again = { isAutoRepeat: true };
+    const mac = { control: false, meta: true };
+    expect([heldClose(key("w"), "linux"), heldClose(key("w", again), "linux"), heldClose(key("w", again), "win32")]).toEqual([false, true, true]);
+    expect([heldClose(key("w", mac), "darwin"), heldClose(key("w", { ...mac, ...again }), "darwin")]).toEqual([false, true]);
+    expect([heldClose(key("=", again), "linux"), heldClose(key("w", { control: false, ...again }), "linux"), heldClose(key("w", again), "darwin")]).toEqual([false, false, false]);
   });
 
   test("leave typing, other modifiers and key-ups alone", () => {

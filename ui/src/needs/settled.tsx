@@ -7,11 +7,11 @@ import type { Channel, Settled } from "~/model"
 import { nickname } from "~/names"
 import { useAct } from "~/nav"
 import { clock } from "~/kit/time"
-import { useBox } from "~/tasks/drafts"
+import { answerKey, useBox } from "~/tasks/drafts"
 
 function Row({ channel, item }: { channel: Channel; item: Settled }) {
   const { actions } = useAct()
-  const [text, setText] = useBox({ code: channel.code, field: `overrule/${item.id}` }, false)
+  const [text, setText] = useBox(answerKey(channel.code, item.id, "overrule"), false)
   return (
     <li className="settled-row">
       <p className="settled-question">{oneLine(item.question, channel.nicknames)}</p>

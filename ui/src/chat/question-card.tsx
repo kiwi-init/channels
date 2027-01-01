@@ -24,7 +24,7 @@ import { useAct } from "~/nav"
 import { nickname } from "~/names"
 import { viewImage } from "~/chat/image-view"
 import { earlierAnswer, oneLine } from "~/chat/earlier"
-import { useBox } from "~/tasks/drafts"
+import { answerKey, useBox } from "~/tasks/drafts"
 import { heldKey } from "~/v2/held"
 
 type Handoff = NonNullable<QuestionAsk["handoff"]>
@@ -93,7 +93,7 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
   const { actions } = useAct()
   const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const free = !ask.step && !ask.handoff && ask.options.length === 0
-  const [other, setOther] = useBox({ code: channel.code, field: `ask/${ask.id}` }, free)
+  const [other, setOther] = useBox(answerKey(channel.code, ask.id, "ask"), free)
   const now = useNow(ask.answer ? undefined : ask.handoff?.expiresAt)
   const asker = nickname(channel, ask.from)
   const tasks = useMemo(() => new Set(channel.tasks.map((t) => t.id)), [channel.tasks])

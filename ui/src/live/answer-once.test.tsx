@@ -17,6 +17,7 @@ import { publish, publishHome, type Run } from "~/live/store"
 import type { Ask, Channel } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { keptDrafts } from "~/chat/drafts"
+import { answerKey, reasonNow, setReason } from "~/tasks/drafts"
 import { Deck, sendHeld } from "~/v2/deck"
 
 const solo: Roster = [
@@ -148,6 +149,28 @@ describe("one pick sends one answer", () => {
     await settled()
     expect(r.card()).toContain("You chose <b>A: yes</b>")
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
+  })
+
+  test("words typed for a question stay when the answer isn't sent, and go once it is in the channel", async () => {
+    const typed = answerKey("c", "1", "ask")
+    const other = answerKey("c", "2", "ask")
+    setReason(typed, "maybe later")
+    setReason(other, "for another question")
+    const r = opened(choice)
+    actions.answerQuestion("c", "1", "maybe later")
+    await settled()
+    r.sent[0]?.fail(new Error("503"))
+    await settled()
+    expect(reasonNow(typed)).toBe("maybe later")
+    actions.answerQuestion("c", "1", "maybe later")
+    await settled()
+    r.sent[1]?.ok(2)
+    await settled()
+    expect(reasonNow(typed)).toBe("maybe later")
+    r.land(reply(2, "maybe later"))
+    await settled()
+    expect([reasonNow(typed), reasonNow(other)]).toEqual(["", "for another question"])
+    setReason(other, "")
   })
 
   test("an answer still held somewhere else isn't sent after yours has landed", async () => {

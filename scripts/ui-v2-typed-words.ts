@@ -564,6 +564,8 @@ async function answering(browser: Browser) {
   expect(await gone(ask, DRAWER), "an answer: Close from the desktop menu closes the list of questions");
   await askAgain();
   expect((await answer.inputValue({ timeout: 2000 }).catch(() => "")) === WORDS, "an answer: its words are back");
+  await answer.press("Enter");
+  await answer.waitFor({ state: "detached" });
   await ask.close();
 }
 
@@ -613,6 +615,33 @@ async function editingTask(browser: Browser) {
   await page.close();
 }
 
+async function editingMessage(browser: Browser) {
+  const page = await open(browser, "task", ".panel .composer textarea");
+  const box = page.locator(".panel .composer textarea").first();
+  const text = page.locator(".panel textarea.msg-edit-text");
+  await box.click();
+  await page.keyboard.type("said before");
+  await page.keyboard.press("Control+Enter");
+  await page.locator(".panel .msg", { hasText: "said before" }).first().waitFor();
+  await box.click();
+  await page.keyboard.press("ArrowUp");
+  await text.waitFor();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(` ${WORDS}`);
+  await closeFromMenu(page);
+  expect(await gone(page, ".panel"), "a message being edited: Close from the desktop menu closes the panel");
+  await page.getByText("Add a dark mode toggle").first().click();
+  await page.locator(".panel .composer textarea").first().waitFor();
+  expect((await text.inputValue({ timeout: 2000 }).catch(() => "")) === `said before ${WORDS}`, "a message being edited: its words are back");
+  await someone(page, { kind: "message", code: "kiwi", was: "said before", text: "said on the phone" });
+  const moved = page.locator(".panel .msg-edit .v2-moved");
+  await moved.waitFor();
+  expect((await moved.innerText()).includes("said on the phone") && (await text.inputValue()).endsWith(WORDS), "a message being edited: what the phone made of it is shown next to the words");
+  await moved.locator("button").click();
+  expect((await text.inputValue()) === "said on the phone", "a message being edited: Drop mine shows what it says now");
+  await page.close();
+}
+
 async function personality(browser: Browser) {
   const persona = await open(browser, "personality-editor", "form.persona-editor");
   const name = persona.locator("form.persona-editor input[maxlength]").first();
@@ -627,7 +656,7 @@ async function personality(browser: Browser) {
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 try {
   await Promise.all(
-    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining, answering, stepping, editingTask, personality].map((run) =>
+    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining, answering, stepping, editingTask, editingMessage, personality].map((run) =>
       run(browser).catch((e: unknown) => {
         fails.push(`${run.name} stopped: ${String(e).split("\n").slice(0, 4).join(" ")}`);
       }),

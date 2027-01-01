@@ -4,7 +4,7 @@ import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, utilityProcess, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
-import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
+import { appMenu, heldClose, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { childGoneError, KEYS_SERVICE } from "./child-gone.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
@@ -395,13 +395,13 @@ function createWindow(): BrowserWindow {
   });
   followPower(wc);
   showTextMenu(win, () => shownLang);
-  if (!mac)
-    wc.on("before-input-event", (e, input) => {
-      const a = keyShortcut(input);
-      if (!a) return;
-      e.preventDefault();
-      act(a);
-    });
+  wc.on("before-input-event", (e, input) => {
+    if (heldClose(input, process.platform)) return e.preventDefault();
+    const a = mac ? null : keyShortcut(input);
+    if (!a) return;
+    e.preventDefault();
+    act(a);
+  });
   win.on("maximize", () => host.push("maximized", true));
   win.on("unmaximize", () => host.push("maximized", false));
   const first = firstShow({

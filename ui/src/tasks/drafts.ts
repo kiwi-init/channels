@@ -9,6 +9,16 @@ export interface ReasonKey {
 
 const reasons = keeper<string>()
 
+type AnswerBox = "ask" | "step/output" | "step/reason" | "step/how" | "overrule"
+
+const ANSWER_BOXES: readonly AnswerBox[] = ["ask", "step/output", "step/reason", "step/how", "overrule"]
+
+export const answerKey = (code: string, id: string, box: AnswerBox): ReasonKey => ({ code, field: `${box}/${id}` })
+
+export function answerSent(code: string, id: string): void {
+  for (const box of ANSWER_BOXES) reasons.drop(code, answerKey(code, id, box).field)
+}
+
 export const reasonKey = (code: string, task: number, what: "send-back" | "cancel"): ReasonKey => ({ code, field: `${task}/${what}` })
 
 export function setReason({ code, field }: ReasonKey, text: string): void {

@@ -7,7 +7,7 @@ import { tr } from "~/i18n/rich"
 import { Icon } from "~/kit/icons"
 import { OutsideLink } from "~/kit/outside"
 import { copyText } from "~/kit/toasts"
-import { useReason } from "~/tasks/drafts"
+import { answerKey, useReason } from "~/tasks/drafts"
 
 const copy = (command: string) => copyText(command, t("chat.step.copied"))
 
@@ -55,9 +55,9 @@ export function StepHow({ step, you = [], text = asIs }: { step: Step; you?: rea
 }
 
 export function StepAnswer({ code, id, busy, onAnswer, onElse }: { code: string; id: string; busy: boolean; onAnswer: (reply: StepReply) => void; onElse: () => void }) {
-  const [output, setOutput] = useReason({ code, field: `step/${id}/output` })
-  const [reason, setReason] = useReason({ code, field: `step/${id}/reason` })
-  const [how, setHow] = useReason({ code, field: `step/${id}/how` })
+  const [output, setOutput] = useReason(answerKey(code, id, "step/output"))
+  const [reason, setReason] = useReason(answerKey(code, id, "step/reason"))
+  const [how, setHow] = useReason(answerKey(code, id, "step/how"))
   const mode = how === "cant" || how === "not-needed" ? how : null
   const setMode = (next: "cant" | "not-needed" | null) => setHow(next ?? "")
   return (

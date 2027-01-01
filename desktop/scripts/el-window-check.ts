@@ -576,12 +576,12 @@ try {
     return form.getByRole("textbox").first();
   };
   const HALF = "half a name";
-  await step("Ctrl+W closes the dialog in front and keeps what was typed, then closes the window", async () => {
+  await step("Ctrl+W, held, closes only the dialog in front and keeps what was typed; pressed again it closes the window", async () => {
     await write(win, p, await openForm(), HALF);
-    xdo("key", "ctrl+w");
+    xdo("keydown", "ctrl", "keydown", "w", "sleep", "1.5", "keyup", "w", "keyup", "ctrl");
     await form.waitFor({ state: "detached" });
     await Bun.sleep(HANG_ANSWER_MS);
-    if (away()) throw new Error("Ctrl+W took the window away while a dialog was open");
+    if (away()) throw new Error("holding Ctrl+W took the window away behind the dialog");
     const name = await openForm();
     await until("the typed name is there again", 10_000, async () => (await name.inputValue()) === HALF);
     xdo("key", "ctrl+w");
