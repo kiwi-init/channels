@@ -1,6 +1,6 @@
 use super::spawn::{
-    Ending, Installed, KeptOn, change_spawned, forget_spawned, is_record_of, note_spawned,
-    pick_model_for, random_index,
+    Ending, Installed, KeptOn, NAME_TRIES, change_spawned, forget_spawned, is_record_of,
+    names_taken, note_spawned, pick_model_for, random_index,
 };
 use super::{Failure, arg, fail};
 use crate::remote_ask::{Asking, Lost, knows, link};
@@ -148,14 +148,7 @@ pub(super) async fn start(
     let found = installed_there(w.pref, &words(&places, "harnesses"), &label);
     let (chosen, _) = pick_model_for(w.pref, &found, w.state).map_err(fail)?;
     let kind: HarnessKind = chosen.harness.parse().map_err(fail)?;
-    let taken: Vec<String> = w.state.members.keys().cloned().collect();
-    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
-    let invite = crate::invite::mint_invite(w.lead, w.room, Some(&handle), None, None, now_ms())
-        .ok_or_else(|| fail("couldn't sign an invite"))?;
-    let mut args = json!({
-        "code": w.code, "handle": handle, "invite": invite, "harness": chosen.harness,
-        "folder": folder,
-    });
+    let mut args = json!({ "code": w.code, "harness": chosen.harness, "folder": folder });
     for (k, v) in [
         ("model", chosen.model.as_deref()),
         ("effort", chosen.effort.as_deref()),
@@ -167,15 +160,31 @@ pub(super) async fn start(
         }
     }
     let place = json!({ "pk": there.to.device, "label": label });
-    remember(shared, &w, &handle, place).await;
-    let forget = || forget_spawned(&shared.home, w.alias, &handle);
-    let said = there.ask(ask("start", args)).await;
-    match said.and_then(|said| start_answered(said, &label)) {
-        Ok(()) => {}
-        Err(Lost::Never(why)) => {
-            let _ = forget();
-            return Err(fail(why));
+    let taken = names_taken(shared, w.alias, w.room, w.state);
+    let name = || shared.names.pick(taken.clone(), &mut random_index);
+    let (handle, said) = ask_named(name, |handle| {
+        let (args, place, w, there, label, ask) = (&args, &place, &w, &there, &label, &ask);
+        async move {
+            let by = w.lead;
+            let invite =
+                crate::invite::mint_invite(by, w.room, Some(&handle), None, None, now_ms())
+                    .ok_or_else(|| Lost::Never("couldn't sign an invite".into()))?;
+            let mut args = args.clone();
+            args["handle"] = json!(handle);
+            args["invite"] = json!(invite);
+            remember(shared, w, &handle, place.clone()).await;
+            let said = there.ask(ask("start", args)).await;
+            let started = said.and_then(|said| start_answered(said, label));
+            if matches!(started, Err(Lost::Never(_) | Lost::Taken(_))) {
+                let _ = forget_spawned(&shared.home, w.alias, &handle);
+            }
+            started
         }
+    })
+    .await;
+    match said {
+        Ok(()) => {}
+        Err(Lost::Never(why) | Lost::Taken(why)) => return Err(fail(why)),
         Err(Lost::Unsure(why)) => {
             return Err(fail(format!(
                 "{why}. @{handle} may still start there: check kiwi status --all, and end it with kiwi end {handle} \"why\" if you start another"
@@ -204,14 +213,29 @@ pub(super) async fn start(
     })
 }
 
+async fn ask_named<F: Future<Output = Result<(), Lost>>>(
+    mut name: impl FnMut() -> String,
+    ask: impl Fn(String) -> F,
+) -> (String, Result<(), Lost>) {
+    let mut handle = name();
+    for _ in 1..NAME_TRIES {
+        match ask(handle.clone()).await {
+            Err(Lost::Taken(_)) => handle = name(),
+            said => return (handle, said),
+        }
+    }
+    let said = ask(handle.clone()).await;
+    (handle, said)
+}
+
 /// A computer that says "unknown" still works on the start, so it may come.
 fn start_answered(said: Value, label: &str) -> Result<(), Lost> {
-    let unsure = said.get("why").and_then(Value::as_str) == Some("unknown");
-    match answered(said, label) {
-        Ok(_) => Ok(()),
-        Err(why) if unsure => Err(Lost::Unsure(why)),
-        Err(why) => Err(Lost::Never(why)),
-    }
+    let lost = match said.get("why").and_then(Value::as_str) {
+        Some("unknown") => Lost::Unsure,
+        Some("taken") => Lost::Taken,
+        _ => Lost::Never,
+    };
+    answered(said, label).map(drop).map_err(lost)
 }
 
 async fn remember(shared: &Arc<Shared>, w: &Want<'_>, handle: &str, place: Value) {
@@ -334,6 +358,35 @@ mod tests {
         assert!(matches!(unknown, Err(Lost::Unsure(_))));
         let failed = said(json!({ "ok": false, "why": "failed", "left": "join failed" }));
         assert!(matches!(failed, Err(Lost::Never(_))));
+        let taken = said(json!({ "ok": false, "why": "taken" }));
+        assert!(matches!(taken, Err(Lost::Taken(_))));
+    }
+
+    #[tokio::test]
+    async fn a_name_the_other_computer_already_has_is_asked_again_with_another() {
+        let pick = || {
+            let mut names = ["fox", "wren"].into_iter().cycle();
+            move || names.next().unwrap().to_string()
+        };
+        let taken = || Err(Lost::Taken("taken".into()));
+        let (handle, said) = ask_named(pick(), |h| async move {
+            if h == "fox" { taken() } else { Ok(()) }
+        })
+        .await;
+        assert_eq!(handle, "wren");
+        assert!(said.is_ok());
+        let (handle, said) =
+            ask_named(pick(), |_| async { Err(Lost::Never("harness".into())) }).await;
+        assert_eq!(handle, "fox");
+        assert!(matches!(said, Err(Lost::Never(_))));
+        let asked = std::cell::Cell::new(0);
+        let (_, said) = ask_named(pick(), |_| {
+            asked.set(asked.get() + 1);
+            async move { taken() }
+        })
+        .await;
+        assert!(matches!(said, Err(Lost::Taken(_))));
+        assert_eq!(asked.get(), NAME_TRIES);
     }
 
     #[test]

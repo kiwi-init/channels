@@ -23,6 +23,7 @@ pub mod doc_wakes;
 mod ended_seats;
 #[cfg(all(test, unix))]
 mod ended_tests;
+mod given_names;
 mod harness_model;
 pub mod harness_path;
 mod home;
@@ -159,6 +160,7 @@ pub struct Shared {
     pub(crate) inflight: inflight::InFlight,
     pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) joining: seat_turns::Joining,
+    pub(crate) names: given_names::GivenNames,
     pub(crate) device_marks: device_lists::Marks,
     pub(crate) ended: ended_seats::EndedSeats,
     pub(crate) door: seat_door::Door,
@@ -876,6 +878,7 @@ impl Daemon {
             inflight: inflight::InFlight::default(),
             turns: seat_turns::SeatTurns::default(),
             joining: seat_turns::Joining::default(),
+            names: given_names::GivenNames::default(),
             device_marks: device_lists::Marks::default(),
             ended: ended_seats::EndedSeats::default(),
             door: seat_door::Door::default(),
