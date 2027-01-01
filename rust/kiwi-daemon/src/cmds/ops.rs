@@ -401,7 +401,7 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         text_of("roomId").ok_or_else(|| fail(format!("{alias} has no room on this computer")))?;
     let relay = text_of("relay");
     let taken: Vec<String> = state.members.keys().cloned().collect();
-    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
+    let handle = shared.names.pick(taken, &mut random_index);
     let nick = match arg(c, "nick")
         .map(kiwi_core::js::trim)
         .filter(|n| !n.is_empty())

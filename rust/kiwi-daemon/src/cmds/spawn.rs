@@ -211,7 +211,66 @@ pub(super) struct Installed {
 enum WorktreeOutcome {
     Created(PathBuf),
     NotRepo,
+    Taken(String),
     Failed(String),
+}
+
+pub(super) const NAME_TRIES: usize = 20;
+
+fn named_folder(
+    mut name: impl FnMut() -> String,
+    make: impl Fn(&str) -> WorktreeOutcome,
+) -> (String, WorktreeOutcome) {
+    let mut handle = name();
+    for _ in 1..NAME_TRIES {
+        match make(&handle) {
+            WorktreeOutcome::Taken(_) => handle = name(),
+            made => return (handle, made),
+        }
+    }
+    let made = make(&handle);
+    (handle, made)
+}
+
+fn own_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> WorktreeOutcome {
+    if dir.exists() {
+        return WorktreeOutcome::Taken(format!("{} already exists", dir.display()));
+    }
+    git_worktree(from, dir, branch, base)
+}
+
+fn own_folder(from: &Path, dir: &Path, branch: &str) -> WorktreeOutcome {
+    let made = own_worktree(from, dir, branch, None);
+    if !matches!(made, WorktreeOutcome::NotRepo) {
+        return made;
+    }
+    let parent = dir.parent().map_or(Ok(()), std::fs::create_dir_all);
+    match parent.and_then(|()| std::fs::create_dir(dir)) {
+        Ok(()) => WorktreeOutcome::NotRepo,
+        Err(e) => {
+            let why = format!("couldn't make {}: {e}", dir.display());
+            match e.kind() {
+                std::io::ErrorKind::AlreadyExists => WorktreeOutcome::Taken(why),
+                _ => WorktreeOutcome::Failed(why),
+            }
+        }
+    }
+}
+
+pub(super) fn names_taken(
+    shared: &Shared,
+    alias: &str,
+    state: &kiwi_core::state::ChannelState,
+) -> Vec<String> {
+    let started = spawned_here(&shared.home, alias);
+    state.members.keys().cloned().chain(started).collect()
+}
+
+fn says_taken(line: &str) -> bool {
+    line.strip_prefix("fatal: ").is_some_and(|said| {
+        said.trim_end_matches('.').ends_with("already exists")
+            || said.contains("already registered worktree")
+    })
 }
 
 fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> WorktreeOutcome {
@@ -230,6 +289,7 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
     }
     match Command::new("git")
         .quiet()
+        .env("LC_ALL", "C")
         .arg("-C")
         .arg(&top)
         .args(&args)
@@ -243,7 +303,8 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
             }
         },
         Ok(o) => {
-            let said: String = String::from_utf8_lossy(&o.stderr)
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            let said: String = stderr
                 .trim()
                 .lines()
                 .map(|l| l.strip_prefix("fatal: ").unwrap_or(l))
@@ -254,9 +315,11 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
             } else {
                 format!(": {said}")
             };
-            WorktreeOutcome::Failed(format!(
-                "git couldn't make {branch}'s worktree in {dir_str}{suffix}"
-            ))
+            let why = format!("git couldn't make {branch}'s worktree in {dir_str}{suffix}");
+            match stderr.lines().any(says_taken) {
+                true => WorktreeOutcome::Taken(why),
+                false => WorktreeOutcome::Failed(why),
+            }
         }
         Err(e) => WorktreeOutcome::Failed(format!(
             "git couldn't make {branch}'s worktree in {dir_str}: {e}"
@@ -1053,6 +1116,7 @@ async fn from_app(
     if is_too_broad(&folder, &caller_env) {
         return Err(fail(whole_folder(&folder_str)));
     }
+    shared.names.note(&handle);
     let led = gate.as_ref().is_some_and(crate::remote::Gate::led);
     let (dir, fork_wt, branch) = match c.args.get("at").and_then(Value::as_str) {
         None if led => {
@@ -1080,6 +1144,12 @@ async fn from_app(
                     None,
                 ),
                 WorktreeOutcome::NotRepo => (folder, None, None),
+                WorktreeOutcome::Taken(why) => {
+                    if let Some(gate) = &gate {
+                        gate.told.taken();
+                    }
+                    return Err(fail(why));
+                }
                 WorktreeOutcome::Failed(why) => return Err(fail(why)),
             }
         }
@@ -1113,7 +1183,9 @@ async fn from_app(
                         "{folder_str} isn't in a git repository, so there's no commit to fork from"
                     )));
                 }
-                WorktreeOutcome::Failed(why) => return Err(fail(why)),
+                WorktreeOutcome::Taken(why) | WorktreeOutcome::Failed(why) => {
+                    return Err(fail(why));
+                }
             }
         }
     };
@@ -1511,24 +1583,33 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let installed = installed_for(&pref, &caller_env).await.map_err(fail)?;
     let (chosen, chosen_bin) = pick_model_for(&pref, &installed, &state).map_err(fail)?;
     let kind = HarnessKind::from_str(&chosen.harness).map_err(fail)?;
-    let taken: Vec<String> = state.members.keys().cloned().collect();
-    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
-    let place = shared.home.join("agents").join(&alias).join(&handle);
-    let (dir, wt) = match arg(c, "folder") {
-        Some(f) => (resolve_path(Path::new(f), &c.cwd), None),
+    let taken = names_taken(shared, &alias, &state);
+    let (handle, dir, wt) = match arg(c, "folder") {
+        Some(f) => {
+            let handle = shared.names.pick(taken, &mut random_index);
+            (handle, resolve_path(Path::new(f), &c.cwd), None)
+        }
         None => {
-            let cwd_for_git = c.cwd.clone();
-            let place_for_git = place.clone();
-            let branch = format!("kiwi/{handle}");
-            let made = tokio::task::spawn_blocking(move || {
-                git_worktree(&cwd_for_git, &place_for_git, &branch, None)
+            let (cwd, here) = (c.cwd.clone(), shared.clone());
+            let places = shared.home.join("agents").join(&alias);
+            let of = places.clone();
+            let (handle, made) = tokio::task::spawn_blocking(move || {
+                named_folder(
+                    || here.names.pick(taken.clone(), &mut random_index),
+                    |name| own_folder(&cwd, &of.join(name), &format!("kiwi/{name}")),
+                )
             })
             .await
             .map_err(|e| fail(e.to_string()))?;
             match made {
-                WorktreeOutcome::Created(d) => (d.clone(), Some(d)),
-                WorktreeOutcome::NotRepo => (place, None),
-                WorktreeOutcome::Failed(why) => return Err(fail(why)),
+                WorktreeOutcome::Created(d) => (handle, d.clone(), Some(d)),
+                WorktreeOutcome::NotRepo => {
+                    let place = places.join(&handle);
+                    (handle, place, None)
+                }
+                WorktreeOutcome::Taken(why) | WorktreeOutcome::Failed(why) => {
+                    return Err(fail(why));
+                }
             }
         }
     };
@@ -1804,24 +1885,23 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let installed = installed_for(&pref, &caller_env).await.map_err(fail)?;
     let (chosen, chosen_bin) = pick_model_for(&pref, &installed, &state).map_err(fail)?;
-    let taken: Vec<String> = state.members.keys().cloned().collect();
-    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
-    let branch = fork_branch(&handle);
     let folder = match arg(c, "folder") {
         Some(f) => resolve_path(&expand_tilde(f, &caller_env), &c.cwd),
         None => c.cwd.clone(),
     };
     let folder_str = folder.to_string_lossy().into_owned();
-    let target_dir = shared.home.join("agents").join("forks").join(&handle);
-    let (f, t, b, cm) = (
-        folder.clone(),
-        target_dir.clone(),
-        branch.clone(),
-        commit.clone(),
-    );
-    let made = tokio::task::spawn_blocking(move || git_worktree(&f, &t, &b, Some(&cm)))
-        .await
-        .map_err(|e| fail(e.to_string()))?;
+    let taken = names_taken(shared, &alias, &state);
+    let forks = shared.home.join("agents").join("forks");
+    let (from, base, here) = (folder.clone(), commit.clone(), shared.clone());
+    let (handle, made) = tokio::task::spawn_blocking(move || {
+        named_folder(
+            || here.names.pick(taken.clone(), &mut random_index),
+            |name| own_worktree(&from, &forks.join(name), &fork_branch(name), Some(&base)),
+        )
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))?;
+    let branch = fork_branch(&handle);
     let dir = match made {
         WorktreeOutcome::Created(d) => d,
         WorktreeOutcome::NotRepo => {
@@ -1829,7 +1909,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 "{folder_str} isn't in a git repository: run kiwi fork from the repo, or pass --folder"
             )));
         }
-        WorktreeOutcome::Failed(why) => return Err(fail(why)),
+        WorktreeOutcome::Taken(why) | WorktreeOutcome::Failed(why) => return Err(fail(why)),
     };
     let dir_str = dir.to_string_lossy().into_owned();
     std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
@@ -2282,6 +2362,96 @@ mod tests {
         }
         d.shared.stop();
         d.wait().await;
+    }
+
+    fn repo_with_a_commit(at: &Path) -> impl Fn(&[&str]) -> String {
+        std::fs::create_dir_all(at).unwrap();
+        let at = at.to_path_buf();
+        let git = move |args: &[&str]| {
+            let who = ["-c", "user.email=a@b", "-c", "user.name=a"];
+            let mut git = Command::new("git");
+            let said = git.arg("-C").arg(&at).args(who).args(args).output();
+            let said = said.unwrap();
+            assert!(said.status.success(), "{args:?}");
+            String::from_utf8_lossy(&said.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        git
+    }
+
+    fn picks(names: &[&str]) -> impl FnMut() -> String {
+        let mut names = names
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .into_iter();
+        move || names.next().unwrap()
+    }
+
+    #[test]
+    fn a_name_whose_branch_or_folder_is_there_leads_to_another_pick() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let git = repo_with_a_commit(&repo);
+        let sha = git(&["rev-parse", "HEAD"]);
+        let places = tmp.path().join("agents/lab");
+        let start = |names: &[&str]| {
+            named_folder(picks(names), |name| {
+                own_folder(&repo, &places.join(name), &format!("kiwi/{name}"))
+            })
+        };
+        let (first, made) = start(&["fox"]);
+        assert!(matches!(made, WorktreeOutcome::Created(_)));
+        assert_eq!(first, "fox");
+        git(&["branch", "kiwi/wren"]);
+        std::fs::create_dir_all(places.join("lark")).unwrap();
+        let (next, made) = start(&["fox", "wren", "lark", "finch"]);
+        assert!(matches!(made, WorktreeOutcome::Created(d) if d == places.join("finch")));
+        assert_eq!(next, "finch");
+        assert!(!places.join("wren").exists());
+
+        let forks = tmp.path().join("agents/forks");
+        git(&["branch", &fork_branch("fox")]);
+        let (fork, made) = named_folder(picks(&["fox", "wren"]), |name| {
+            own_worktree(&repo, &forks.join(name), &fork_branch(name), Some(&sha))
+        });
+        assert!(matches!(made, WorktreeOutcome::Created(_)));
+        assert_eq!(fork, "wren");
+    }
+
+    #[test]
+    fn without_a_repository_two_agents_never_share_a_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let places = tmp.path().join("agents/lab");
+        let start = |names: &[&str]| {
+            named_folder(picks(names), |name| {
+                own_folder(tmp.path(), &places.join(name), &format!("kiwi/{name}"))
+            })
+        };
+        assert!(matches!(
+            start(&["fox"]),
+            (name, WorktreeOutcome::NotRepo) if name == "fox"
+        ));
+        assert!(matches!(
+            start(&["fox", "wren"]),
+            (name, WorktreeOutcome::NotRepo) if name == "wren"
+        ));
+        assert!(places.join("fox").is_dir() && places.join("wren").is_dir());
+    }
+
+    #[test]
+    fn a_failure_that_is_not_about_the_name_is_told_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let git = repo_with_a_commit(&repo);
+        git(&["branch", "kiwi"]);
+        let (name, made) = named_folder(picks(&["fox"]), |name| {
+            let dir = tmp.path().join("agents/lab").join(name);
+            own_folder(&repo, &dir, &format!("kiwi/{name}"))
+        });
+        assert_eq!(name, "fox");
+        assert!(matches!(made, WorktreeOutcome::Failed(why) if why.contains("kiwi/fox")));
     }
 
     #[test]

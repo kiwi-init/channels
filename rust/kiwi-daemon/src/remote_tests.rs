@@ -328,3 +328,36 @@ async fn a_start_that_joins_or_still_waits_has_not_failed() {
     let gone = Told::default().0.subscribe();
     assert!(failed_soon(gone).await.is_some());
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_computer_whose_repository_already_has_that_name_says_it_is_taken() {
+    let w = world().await;
+    let shared = &w.daemon.shared;
+    set(shared, true).await.unwrap();
+    let work = std::fs::canonicalize(w.work.path()).unwrap();
+    let who = ["-c", "user.email=a@b", "-c", "user.name=a"];
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        let said = git.arg("-C").arg(&work).args(who).args(args).status();
+        assert!(said.unwrap().success(), "{args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(&["branch", "kiwi/fox"]);
+    let go = start_of(&w.args(), crate::store::now_ms(), None).unwrap();
+    let gate = |folder: &std::path::Path| Gate {
+        signer: w.person.pk.clone(),
+        folder: folder.to_path_buf(),
+        led: Some(Led {
+            room: ROOM.into(),
+            owner_fp: owner_fingerprint(&w.person.pk).unwrap(),
+            lead: w.person.pk.clone(),
+        }),
+        handle: "fox".into(),
+        told: Told::default(),
+    };
+    let folder = work.to_string_lossy();
+    let (why, said) = launch(shared, &go, &folder, gate(&work)).await.unwrap_err();
+    assert_eq!(why, "taken");
+    assert!(said.contains("'kiwi/fox' already exists"), "{said}");
+}
