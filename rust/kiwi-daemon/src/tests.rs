@@ -1329,6 +1329,42 @@ fn a_member_that_left_is_named_nowhere_as_here_although_its_key_file_stays() {
 }
 
 #[test]
+fn a_command_as_a_member_that_left_is_refused_and_saves_nothing() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["ann", "cat"])]).await;
+        crate::hooks::config::update(h, |cfg| {
+            cfg.insert("aside".into(), json!({ "mine": "torn" }));
+        })
+        .unwrap();
+        leaves(h, "away", "ann", true).await;
+        assert!(has_key(h, "away", "ann"));
+        let config = std::fs::read_to_string(h.join("config.json")).unwrap();
+        let refused = "ann left this channel on this computer; join again to use it";
+
+        let args = json!({ "channel": "away", "as": "ann", "_": ["away"] });
+        let asked = kiwi_ipc::CmdParams {
+            path: vec!["channel".into(), "use".into()],
+            args: args.as_object().unwrap().clone(),
+            cwd: h.join("work"),
+            ..Default::default()
+        };
+        let none = serde_json::Map::new();
+        let any = session::seat_for(h, &asked.args, &none, &h.join("work"));
+        assert_eq!(any.unwrap_err(), refused);
+        let used = crate::cmds::join::use_channel(h, &asked).unwrap_err();
+        assert_eq!(used.error, refused);
+        let again = leaves(h, "away", "ann", true).await;
+        assert_eq!(again["error"], refused);
+
+        let now = std::fs::read_to_string(h.join("config.json")).unwrap();
+        assert_eq!(now, config);
+        d.shared.stop();
+    });
+}
+
+#[test]
 fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();

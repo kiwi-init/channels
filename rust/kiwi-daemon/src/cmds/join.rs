@@ -148,6 +148,9 @@ pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
             "{name} has no key in \"{alias}\" on this machine"
         )));
     }
+    if let Some(left) = crate::session::people::left_here(&cfg, home, &room, &name) {
+        return Err(fail(left));
+    }
     let env = env_of(c);
     let system = procs::System;
     let tree = Tree {

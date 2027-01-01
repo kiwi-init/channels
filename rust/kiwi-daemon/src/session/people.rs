@@ -188,6 +188,13 @@ pub fn still_here(home: &Path, room: &str) -> bool {
     })
 }
 
+/// Why `name` can't act in `room`: it left, and only its key file is still here.
+pub fn left_here(cfg: &Config, home: &Path, room: &str, name: &str) -> Option<String> {
+    let pk = crate::keys::saved_pk(home, room, name)?;
+    has_left(cfg, room, &pk)
+        .then(|| format!("{name} left this channel on this computer; join again to use it"))
+}
+
 /// The names of the members of `room` here: whoever has a key file and didn't leave.
 pub fn members_in(cfg: &Config, home: &Path, room: &str) -> Vec<String> {
     let mut held = held_in(home, room).0;

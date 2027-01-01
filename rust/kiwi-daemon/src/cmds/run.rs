@@ -661,6 +661,9 @@ pub(crate) fn resolve_seat(
             "{name} has no key in \"{alias}\" on this machine"
         )));
     }
+    if let Some(left) = crate::session::people::left_here(&cfg, &shared.home, room_id, &name) {
+        return Err(fail(left));
+    }
     Ok((alias, name))
 }
 
