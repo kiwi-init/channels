@@ -5,7 +5,7 @@ import { inlineText } from "@kiwi/core/names.ts";
 import { asSent, wellFormed } from "@kiwi/core/protocol-checks.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState, FoldBase } from "@kiwi/core/state.ts";
-import { askHeadOf } from "@kiwi/core/state/asks.ts";
+import { withNewWords } from "@kiwi/core/state/asks.ts";
 import { DUTY_SAID_MAX } from "@kiwi/core/state/duty-notes.ts";
 
 type Changes = Pick<ChannelState, "edits" | "deleted">;
@@ -49,9 +49,7 @@ export function baseWithoutOldWords(base: FoldBase, state: Changes): FoldBase {
   return {
     ...base,
     edits: base.edits.filter(([seq, edit]) => state.edits.get(seq)?.seq === edit.seq),
-    ...(base.askHeads
-      ? { askHeads: base.askHeads.map((h) => (h.words !== undefined && isChanged(state, h.id) ? { ...h, words: askHeadOf({ seq: h.id, from: h.by, body: now(h.id) }, "", 0, undefined).words } : h)) }
-      : {}),
+    ...(base.askHeads ? { askHeads: base.askHeads.map((h) => (isChanged(state, h.id) ? withNewWords(h, now(h.id)) : h)) } : {}),
     ...(base.offDuty
       ? { offDuty: { ...base.offDuty, notes: base.offDuty.notes.map((n) => (n.kind === "answer" && isChanged(state, n.seq) ? { ...n, said: inlineText(now(n.seq), DUTY_SAID_MAX) } : n)) } }
       : {}),
