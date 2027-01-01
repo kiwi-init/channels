@@ -362,6 +362,14 @@ pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failur
     Ok(Begun { stop, log, lines })
 }
 
+pub(crate) fn has_a_loop(alias: &str, me: &str) -> Failure {
+    Failure {
+        error: format!("{me} in {alias} is run by a loop, and two sessions can't share one seat"),
+        fix: Some(format!("kiwi loop --stop -c {alias} --as {me}")),
+        exit: None,
+    }
+}
+
 struct Reserved<'a> {
     host: &'a LoopHost,
     key: Option<(String, String)>,
