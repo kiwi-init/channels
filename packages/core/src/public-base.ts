@@ -1,6 +1,7 @@
 import { omit } from "./omit.ts";
 import { GENERAL_ROOM, PLACES_RULES, type Message } from "./protocol.ts";
 import { publicView } from "./room-rules.ts";
+import { packAsks, unpackAsks } from "./state/asks.ts";
 import { packPlaces, unpackPlaces } from "./state/places.ts";
 import { fold, type FoldBase, type GuardFloor, type RoomsFloor, type Roster } from "./state.ts";
 
@@ -40,10 +41,14 @@ const numbered = ({ v, id, from, kind, to, re, room, task, dm, esc, holds, ts, p
 export function publicBoard(base: FoldBase): FoldBase {
   const secret = base.secret ?? [];
   const sealed = new Set(secret.map(([id]) => id));
+  const unknown = new Set(base.roomUnknown);
+  const askHeads = base.askHeads?.filter((h) => !unknown.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
+  const olderAsks = unpackAsks(base.olderAsks).filter((h) => h.room !== undefined && !sealed.has(h.room));
   const board: FoldBase = {
-    ...base,
+    ...omit(base, "olderAsks"),
     asks: base.asks.map(numbered),
-    ...(base.askHeads ? { askHeads: base.askHeads.map((h) => ({ ...h, words: `#${h.id}` })) } : {}),
+    ...(askHeads ? { askHeads: askHeads.map((h) => ({ ...h, words: `#${h.id}` })) } : {}),
+    ...(olderAsks.length ? { olderAsks: packAsks(olderAsks) } : {}),
     edits: [],
     ...(base.checks
       ? {

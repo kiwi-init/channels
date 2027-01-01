@@ -2793,7 +2793,7 @@ pub(crate) mod tests {
             assert!(view.state.specs.contains_key(&2));
             let told = json!([view.messages, view.state]).to_string();
             assert!(!told.contains(LETTER) && !told.contains(PRIVATE_ASK));
-            assert_eq!(view.state.ask_heads.get(&2).unwrap().words, "#2");
+            assert!(!view.state.ask_heads.contains_key(&2));
             assert_eq!(view.state.open_asks[0].body, "#3");
             assert_eq!(told.contains(ROOM_NAME), id.name == "wren");
             assert_eq!(s.missing_private().is_some(), id.name == "wren");

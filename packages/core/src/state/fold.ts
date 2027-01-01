@@ -29,7 +29,7 @@ import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
 import { lookupIn, MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
 import { rootOf, SHUT, shutTo } from "../room-rules.ts";
-import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./asks.ts";
+import { askHeadOf, askOfMessage, fileTask, packAsks, readHandedOver, unpackAsks, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
@@ -506,7 +506,9 @@ export function cursor(
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
   const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
-  const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]));
+  const askHeads = shown<number, AskHead>(
+    [...unpackAsks(from?.olderAsks), ...(from?.askHeads ?? [])].sort((a, b) => a.id - b.id).map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]),
+  );
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
   const checks = shown<number, CheckState>(from?.checks?.map((c) => [c.seq, checkFrom(c)]));
@@ -1186,6 +1188,8 @@ export function cursor(
           ...holdsOf.values(),
         ),
     );
+    const keepsHead = (h: AskHead): boolean => h.id > cut || h.goal !== undefined || filedUnder.has(h.id);
+    const droppedHeads = [...askHeads.values()].filter((h) => !keepsHead(h));
     keep?.(
       structuredClone({
         n: head,
@@ -1255,7 +1259,8 @@ export function cursor(
         hw,
         placesBefore: [...summarize(new Map([...placeOf].filter(([seq]) => seq <= cut)), tasks, trust, placesBefore).values()].map((p): [Place, number, number] => [p.place, p.count, p.last]),
         asks: openAsks.map((m) => (m.imgs?.length ? { ...m, imgs: m.imgs.map((i) => omit(i, "data")) } : m)),
-        askHeads: [...askHeads.values()].filter((h) => h.id > cut || filedUnder.has(h.id)),
+        askHeads: [...askHeads.values()].filter(keepsHead),
+        ...(droppedHeads.length ? { olderAsks: packAsks(droppedHeads) } : {}),
         specs: keptSpecs,
         specsOnly,
         duty,

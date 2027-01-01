@@ -2,6 +2,7 @@ import type { Frozen } from "./types.ts";
 import { asksPeople } from "../personality.ts";
 import { GENERAL_ROOM, ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
 import { sentHere } from "../room-rules.ts";
+import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
@@ -32,7 +33,16 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string,
 }
 
 export const tooOldToFileUnder = (seq: number): string =>
-  `#${seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+  `#${seq} is too old to file a task under: no person's message that a channel still knows holds it. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+
+export const packAsks = (heads: readonly AskHead[]): Authors => packAuthors(new Map(heads.map((h) => [h.id, `${h.pk ?? ""} ${h.room ?? ""} ${h.by}`])));
+
+export function unpackAsks(packed: unknown): AskHead[] {
+  return (unpackAuthors(packed) ?? []).flatMap(([id, said]): AskHead[] => {
+    const [, pk, room, by] = /^(\S*) (\S*) (.+)$/.exec(said) ?? [];
+    return by === undefined ? [] : [{ id, by, ...(pk ? { pk } : {}), ...(room ? { room } : {}) }];
+  });
+}
 
 export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, string>; tasks: ReadonlyMap<number, unknown> }): AskHead {
   const room = look.roomOf.get(head.id) ?? (look.tasks.has(head.id) ? GENERAL_ROOM : head.room);
@@ -40,7 +50,7 @@ export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, stri
 }
 
 export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): string | null {
-  return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? head.words : null;
+  return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? (head.words ?? null) : null;
 }
 
 export function askOfMessage(look: Lookup, seq: number): number | undefined {

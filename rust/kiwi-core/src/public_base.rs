@@ -1,3 +1,4 @@
+use crate::state::asks::{pack_asks, unpack_asks};
 use crate::state::types::{DutyNote, FoldBase};
 use crate::wire::Message;
 
@@ -21,9 +22,6 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
     let mut out = base.clone();
     out.public_only = None;
     out.asks = base.asks.iter().map(numbered).collect();
-    for head in out.ask_heads.iter_mut().flatten() {
-        head.words = format!("#{}", head.id);
-    }
     out.edits = Vec::new();
     out.passed_asks = None;
     out.step_questions = None;
@@ -50,5 +48,23 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
     for (_, room) in secret {
         room.meta = None;
     }
+    let sealed: Vec<&String> = base.secret.iter().flatten().map(|(id, _)| id).collect();
+    let unknown = |id: i64| base.room_unknown.iter().flatten().any(|seq| *seq == id);
+    if let Some(heads) = &mut out.ask_heads {
+        heads.retain(|h| !unknown(h.id) && h.room.as_ref().is_none_or(|r| !sealed.contains(&r)));
+        for head in heads {
+            head.words = Some(format!("#{}", head.id));
+        }
+    }
+    let mut older = base
+        .older_asks
+        .as_ref()
+        .map(unpack_asks)
+        .unwrap_or_default();
+    older.retain(|h| h.room.as_ref().is_some_and(|r| !sealed.contains(&r)));
+    out.older_asks = match older.is_empty() {
+        true => None,
+        false => serde_json::to_value(pack_asks(older.iter())).ok(),
+    };
     out
 }

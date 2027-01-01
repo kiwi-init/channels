@@ -22,7 +22,8 @@ use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
-    AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over, with_room,
+    AskLookup, ask_head_of, ask_of_message, file_task, pack_asks, read_handed_over, unpack_asks,
+    with_room,
 };
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -1269,14 +1270,14 @@ impl Cursor {
                 .map(unpack_places)
                 .unwrap_or_default();
             c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
-            c.ask_heads = f
-                .ask_heads
-                .iter()
-                .flatten()
-                .map(|h| {
-                    let mut h = h.clone();
+            let mut heads = f.older_asks.as_ref().map(unpack_asks).unwrap_or_default();
+            heads.extend(f.ask_heads.iter().flatten().cloned());
+            heads.sort_by_key(|h| h.id);
+            c.ask_heads = heads
+                .into_iter()
+                .map(|mut h| {
                     if c.deleted.contains_key(&h.id) {
-                        h.words = DELETED.to_owned();
+                        h.words = Some(DELETED.to_owned());
                     }
                     (h.id, with_room(h, &c.room_of, &c.tasks))
                 })
@@ -2633,7 +2634,7 @@ impl Cursor {
                         self.deleted.insert(t, at);
                         self.edits.delete(&t);
                         if let Some(mut head) = self.ask_heads.get(&t).cloned() {
-                            head.words = DELETED.to_owned();
+                            head.words = Some(DELETED.to_owned());
                             self.ask_heads.insert(t, head);
                         }
                         without_deleted(&mut self.duty_notes, &self.deleted);
@@ -3477,6 +3478,13 @@ impl Cursor {
             };
             older.insert(*seq, at);
         }
+        let keeps_head =
+            |h: &AskHead| h.id > cut || h.goal.is_some() || filed_under.contains(&Some(h.id));
+        let older_asks = Some(pack_asks(
+            self.ask_heads.values().filter(|h| !keeps_head(h)),
+        ))
+        .filter(|packed| !packed.runs.is_empty())
+        .and_then(|packed| serde_json::to_value(packed).ok());
         let older_places = Some(older)
             .filter(|o| !o.is_empty())
             .and_then(|o| serde_json::to_value(pack_places(&o)).ok());
@@ -3694,10 +3702,11 @@ impl Cursor {
             ask_heads: Some(
                 self.ask_heads
                     .values()
-                    .filter(|h| h.id > cut || filed_under.contains(&Some(h.id)))
+                    .filter(|h| keeps_head(h))
                     .cloned()
                     .collect(),
             ),
+            older_asks,
             specs: Some(kept_specs),
             specs_only: Some(self.specs_only),
             duty: Some(self.duty.clone()),
