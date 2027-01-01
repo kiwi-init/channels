@@ -7,7 +7,7 @@ final class LiveShotTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-shot", "live", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let working = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'working'")).firstMatch
-        XCTAssertTrue(working.waitForExistence(timeout: 15), "the island and Lock Screen say how many work")
+        XCTAssertTrue(working.waitForExistence(timeout: toStart), "the island and Lock Screen say how many work")
         sleep(2)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "live activity"
