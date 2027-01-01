@@ -316,17 +316,19 @@ test("seats kiwi up can't start are reported by name, never started", async () =
   expect(f.spawned).toEqual([]);
 });
 
-test("loop seats restart their loop, a stale loop hold included; a live loop is left alone", () => {
+test("loop seats restart their loop, a stale loop hold included; a live loop and a headless agent are left alone", () => {
   place(
     dir,
     { alias: "ch", as: "looped", harness: "codex", session: "t", pid: DEAD_PID, loop: true, at: 1 },
     { alias: "ch", as: "between", harness: "claude", hold: { key: "k", at: 1, holder: { pid: DEAD_PID, started: "x" } }, at: 1 },
     { alias: "ch", as: "live", harness: "claude", hold: { key: "k", at: 1, holder: { pid: process.pid, started: processStart(process.pid) ?? "" } }, at: 1 },
+    { alias: "ch", as: "headless", harness: "claude", runner: true, hold: { key: "k", at: 1, holder: { pid: DEAD_PID, started: "x" } }, at: 1 },
   );
   expect(planUp(loadConfig(), testLive).map((p) => [p.as, p.kind])).toEqual([
     ["looped", "loop"],
     ["between", "loop"],
     ["live", "running"],
+    ["headless", "running"],
   ]);
 });
 

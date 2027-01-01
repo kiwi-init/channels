@@ -172,6 +172,52 @@ async fn another_holder_keeps_the_seat() {
     assert!(!d.shared.loops.is_running("main", "fox"));
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_headless_agent_gets_no_second_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, proj) = (tmp.path().join("home"), tmp.path().join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    setup(&home, &proj);
+    config::update(&home, |cfg| {
+        let dir = proj.to_string_lossy().into_owned();
+        let seat = json!({
+            "alias": "main", "as": "fox", "harness": "claude", "runner": true, "at": config::now_ms(),
+            "hold": { "key": "k", "at": 1, "holder": { "pid": 999_999_999, "started": "gone" } }
+        });
+        config::store(cfg, &dir, vec![seat.as_object().unwrap().clone()]);
+    })
+    .unwrap();
+    let d = Daemon::start(&home, Plugins::default()).await.unwrap();
+    d.shared.host(&crate::store::AgentRow {
+        channel: "main".into(),
+        agent: "fox".into(),
+        dir: proj.to_string_lossy().into_owned(),
+        harness: "claude".into(),
+        model: None,
+        effort: None,
+        session: Some("s1".into()),
+        worktree: None,
+        relay: None,
+        room: None,
+        brief: None,
+        at: 1,
+    });
+
+    let up = params(&["channel", "up"], json!({ "since": "7d" }), &proj);
+    let back = crate::cmds::up::cmd(&d.shared, &up).await.unwrap().unwrap();
+    let seats = back["data"]["seats"].as_array().unwrap();
+    assert_eq!(seats.len(), 1, "{seats:?}");
+    assert_eq!(seats[0]["result"], "running", "{seats:?}");
+
+    let err = cmd(&d.shared, &params(&["agent", "loop"], json!({}), &proj))
+        .await
+        .unwrap_err();
+    assert!(err.error.contains("is a headless agent"), "{}", err.error);
+    assert!(!d.shared.loops.is_running("main", "fox"));
+}
+
 mod driver {
     use super::super::driver::type_first_for_test;
     use super::super::driver::*;

@@ -287,6 +287,22 @@ impl Said {
 /// Starts the loop for a seat: takes the hold now (so a refusal is the caller's), then runs the
 /// loop in the background. The hold is given back when the loop ends, however it ends.
 pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
+    if shared
+        .agent(&seat.alias, &seat.me)
+        .is_some_and(|h| h.spec.harness != "none" && h.spec.headless)
+    {
+        return Err(Failure {
+            error: format!(
+                "{} in {} is a headless agent: it starts by itself when something is new for it",
+                seat.me, seat.alias
+            ),
+            fix: Some(format!(
+                "kiwi agent end {} --channel {}",
+                seat.me, seat.alias
+            )),
+            exit: None,
+        });
+    }
     let key = (seat.alias.clone(), seat.me.clone());
     let stop = Arc::new(Stop::default());
     {

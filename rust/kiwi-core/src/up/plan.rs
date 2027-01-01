@@ -163,7 +163,18 @@ fn hold(b: &Record) -> Option<&Map<String, Value>> {
     b.get("hold").and_then(Value::as_object)
 }
 
+pub const HEADLESS: &str =
+    "it's a headless agent: it comes back by itself when something is new for it";
+
 fn plan_one(at: &SeatAt, b: &Record, io: &PlanIo) -> SeatPlan {
+    if truthy(b, "runner") {
+        return SeatPlan::new(
+            at,
+            PlanKind::Running {
+                why: HEADLESS.into(),
+            },
+        );
+    }
     if let Some(h) = hold(b) {
         if !truthy(h, "holder") {
             return SeatPlan::new(
@@ -615,6 +626,29 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&row).unwrap(),
             r#"{"channel":"a","handle":"claudy","folder":"/w/one","before":true,"nickname":"Claudy","result":"planned","why":"channels channel up --seat claudy -c a","launch":"unrecorded"}"#
+        );
+    }
+
+    #[test]
+    fn a_headless_agent_is_never_started() {
+        let held = json!({"key": "k", "at": 1, "holder": {"pid": 9, "started": "x"}});
+        let c = cfg(json!({
+            "channels": {"a": {}},
+            "bindings": {"/w": [
+                {"alias": "a", "as": "kept", "harness": "claude", "runner": true, "hold": held},
+                {"alias": "a", "as": "looper", "harness": "claude", "hold": held}
+            ]}
+        }));
+        let live = |_: &Record| Liveness::Dead;
+        let plans = plan_up(&c, &io_with(&live), &|_, _| Choice::Start);
+        let lines: Vec<String> = plans.iter().map(dry_run_line).collect();
+        assert_eq!(
+            lines,
+            vec![
+                format!("running  kept in a (/w): {HEADLESS}"),
+                "start    looper in a (/w): cd /w && channels agent loop --harness claude -c a --as looper"
+                    .to_string(),
+            ]
         );
     }
 
