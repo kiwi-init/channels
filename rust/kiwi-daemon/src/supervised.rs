@@ -279,7 +279,7 @@ impl Turns {
                 self.runners.handed(id, Handed::First);
                 self.sup.instructions(id, brief);
             }
-            None if headless => self.hand_over(id, ask.as_ref()).await,
+            None if headless && !self.hand_over(id, ask.as_ref()).await => return Look::Done,
             None => {}
         }
         let waits = now.as_ref().filter(|now| headless && now.unread > 0);
@@ -375,7 +375,9 @@ impl Turns {
             }
             None => self.runners.renudged(id),
         }
-        self.hand_over(id, ask).await;
+        if !self.hand_over(id, ask).await {
+            return false;
+        }
         let rights = crate::said::rights(&shared, channel, agent).await;
         let mut gave = false;
         for s in rows {
@@ -411,13 +413,15 @@ impl Turns {
 
     /// Gives the harness the instructions as they are now, for a session that has to read them.
     /// Without any, the message waits up to a minute, and then the saved ones have to do.
-    async fn hand_over(&self, id: &str, ask: Option<&WakeAsk>) {
+    /// False when the agent was stopped or left meanwhile.
+    async fn hand_over(&self, id: &str, ask: Option<&WakeAsk>) -> bool {
         let Some((channel, agent)) = split(id) else {
-            return;
+            return false;
         };
+        let is_here = || self.added.lock().unwrap().contains(id);
         let needs = self.runners.needs(id);
         let most = match needs {
-            Needs::Nothing => return,
+            Needs::Nothing => return is_here(),
             Needs::ALook => Duration::ZERO,
             Needs::Instructions => Duration::from_millis(self.first_ms * 2).min(BRIEF_WAIT_MAX),
         };
@@ -427,6 +431,9 @@ impl Turns {
         let now = loop {
             let look = self.runners.instructions(channel, agent);
             let now = tokio::time::timeout(BRIEF_WAIT, look).await.ok().flatten();
+            if !is_here() {
+                return false;
+            }
             if now.is_some() || since.elapsed() >= most {
                 break now;
             }
@@ -448,6 +455,7 @@ impl Turns {
             self.runners.handed(id, Handed::Read);
             self.sup.instructions(id, now);
         }
+        true
     }
 
     /// A turn with the instructions came to nothing. Claude Code and Codex may have kept the

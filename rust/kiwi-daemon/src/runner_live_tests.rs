@@ -2291,6 +2291,12 @@ impl Scene {
     }
 
     fn was_told_in(&mut self, session: &str) {
+        self.was_saved_in(session);
+        let store = &self.daemon.shared.store;
+        store.set_told("ch", "wren", session).unwrap();
+    }
+
+    fn was_saved_in(&mut self, session: &str) {
         let store = &self.daemon.shared.store;
         let (dir, harness) = (self.work.path(), &self.ask.harness);
         let row = json!({
@@ -2300,7 +2306,6 @@ impl Scene {
         store
             .put_agent(&serde_json::from_value(row).unwrap())
             .unwrap();
-        store.set_told("ch", "wren", session).unwrap();
         self.ask.session = Some(session.into());
     }
 
@@ -2431,6 +2436,47 @@ async fn a_session_that_went_on_without_readable_instructions_gets_them_after_a_
         s.until_answered(nth).await;
         assert_eq!(s.answered()[nth - 1].contains(TOLD), told, "{nth}");
     }
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_agent_that_is_stopped_while_it_waits_for_its_instructions_is_told_nothing_more() {
+    let mut s = Scene::in_steps(2_000).await;
+    s.read_all().await;
+    s.line(Line::Cut);
+    s.wake_for("stand up").await;
+    let waits = || s.agent_log().contains("waits for its instructions");
+    for _ in 0..200 {
+        if waits() {
+            break;
+        }
+        pause(25).await;
+    }
+    assert!(waits(), "{}", s.agent_log());
+    s.sup.park("ch", "wren");
+    pause(7_500).await;
+    assert_eq!(s.runners.needs("ch/wren"), Needs::Instructions);
+
+    s.line(Line::Open);
+    s.mark("free");
+    s.wake_for("sit down").await;
+    s.until_answered(1).await;
+    s.knew_its_instructions_from_the_first_answer_on();
+    assert!(!s.answered()[0].contains("as they were saved"));
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_session_that_an_older_kiwi_saved_beside_an_older_note_is_told() {
+    let mut s = unbriefed(60_000).await;
+    s.read_all().await;
+    s.was_told_in("s0");
+    s.was_saved_in("s1");
+    let store = &s.daemon.shared.store;
+    assert_eq!(store.told("ch", "wren").unwrap().as_deref(), Some("s0"));
+    s.wake_for("stand up").await;
+    s.until_asked(1).await;
+    assert_eq!(s.last_told().matches(TOLD).count(), 1, "{}", s.last_told());
     s.stop();
 }
 
