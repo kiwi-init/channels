@@ -14,7 +14,7 @@ import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
 import { useLimitHit } from "~/usage/store"
 import { showMode } from "~/theme/mode"
-import { closeTopLayer } from "~/v2/dismiss"
+import { inFront } from "~/v2/dismiss"
 import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/palette-call"
 import { useSaveOnLeave } from "~/v2/kept-words"
 import { useOnePlace } from "~/v2/one-place"
@@ -94,13 +94,7 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
       }),
     [go, sheet]
   )
-  useEffect(
-    () =>
-      onCloseFront(() => {
-        if (!closeTopLayer()) app.actions.windowControl("close")
-      }),
-    [app.actions]
-  )
+  useEffect(() => onCloseFront(() => inFront() ?? { what: "window", close: () => app.actions.windowControl("close") }), [app.actions])
   useHistoryKeys(go, sheet)
   useTheme(app)
 

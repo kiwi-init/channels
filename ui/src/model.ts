@@ -896,7 +896,7 @@ export interface Actions {
   docFile(code: string, f: DocFile): Promise<string | null>
   leaveRoom(code: string, room: string, name: string): Promise<boolean>
   react(code: string, seq: number, emoji: string): void
-  editMessage(code: string, seq: number, text: string): void
+  editMessage(code: string, seq: number, text: string): Promise<boolean>
   deleteMessage(code: string, seq: number): void
   correctLine?(code: string, seq: number, edited: string | null, line: { thread: string; block: string }, refusedAfter?: () => void): Promise<BlockChange>
   isDeleted?(code: string, seq: number): boolean
@@ -911,7 +911,7 @@ export interface Actions {
   finishTask(code: string, task: number, on: Seen): boolean
   reopenTask(code: string, task: number): void
   cancelTask(code: string, task: number, why: string, on: Seen): boolean
-  editTask(code: string, task: number, change: { title?: string; detail?: string }): void
+  editTask(code: string, task: number, change: { title?: string; detail?: string }): Promise<boolean>
   deleteTask(code: string, task: number, on: Seen): boolean
   assignTask(code: string, task: number, to: string, why: string): void
   setReviewer(code: string, task: number, reviewer: string): void

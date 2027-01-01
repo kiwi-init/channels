@@ -63,15 +63,20 @@ export function movedOn(draft: Draft, saved: string | undefined): "changed" | "g
 
 export const drafts = keeper<Draft>()
 
-export async function saveDraft(code: string, field: string, draft: Draft, save: (text: string) => Promise<boolean>): Promise<boolean> {
-  const sending: Draft = { ...draft, saving: true }
-  drafts.keep(code, field, sending)
-  const ok = await save(draft.text.trim())
-  if (drafts.get(code, field) !== sending) return false
-  if (ok) drafts.drop(code, field)
-  else drafts.keep(code, field, { text: draft.text, base: draft.base })
-  return ok
+export async function saveDrafts(code: string, given: ReadonlyMap<string, Draft>, save: () => Promise<boolean>): Promise<boolean> {
+  const sending = [...given].map(([field, draft]) => ({ field, draft, sent: { ...draft, saving: true } satisfies Draft }))
+  for (const { field, sent } of sending) drafts.keep(code, field, sent)
+  const ok = await save()
+  const still = sending.filter(({ field, sent }) => drafts.get(code, field) === sent)
+  for (const { field, draft } of still) {
+    if (ok) drafts.drop(code, field)
+    else drafts.keep(code, field, { text: draft.text, base: draft.base })
+  }
+  return ok && still.length === sending.length
 }
+
+export const saveDraft = (code: string, field: string, draft: Draft, save: (text: string) => Promise<boolean>): Promise<boolean> =>
+  saveDrafts(code, new Map([[field, draft]]), () => save(draft.text.trim()))
 
 export const caughtUp = (draft: Draft, saved: string | undefined): Draft =>
   !draft.saving && saved !== undefined && !same(saved, draft.base) && same(saved, draft.text) ? { ...draft, base: saved } : draft

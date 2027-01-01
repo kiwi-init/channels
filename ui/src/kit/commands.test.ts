@@ -31,14 +31,37 @@ describe("a menu item runs what its shortcut runs, once (T1851)", () => {
 })
 
 describe("Close, asked by the app", () => {
+  const window = { what: "window", close: () => void closed.push("window") }
+  const panel = { what: {}, close: () => void closed.push("panel") }
+  const closed: string[] = []
+
   test("what is in front closes only when the app says the request is still open", async () => {
-    let closed = 0
-    const stop = onCloseFront(() => void closed++)
+    closed.length = 0
+    const stop = onCloseFront(() => panel)
     await closeAsked(1, async (request) => request === 1)
-    expect(closed).toBe(1)
+    expect(closed).toEqual(["panel"])
     await closeAsked(2, async () => false)
     await closeAsked(3, () => Promise.reject(new Error("gone")))
-    expect(closed).toBe(1)
+    expect(closed).toEqual(["panel"])
+    stop()
+  })
+
+  test("what went away while the app answered takes nothing else with it, and what came up meanwhile stays", async () => {
+    closed.length = 0
+    let front: { what: unknown; close: () => void } = panel
+    const stop = onCloseFront(() => front)
+    for (const [before, after] of [
+      [panel, window],
+      [window, panel],
+      [panel, { ...panel, what: {} }],
+    ] as const) {
+      front = before
+      await closeAsked(1, async () => {
+        front = after
+        return true
+      })
+    }
+    expect(closed).toEqual([])
     stop()
   })
 

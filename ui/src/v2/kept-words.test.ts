@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 
 import { type Go, navigate, startNav } from "~/nav"
-import { caughtUp, closesSheet, type Draft, drafts, forgetKeptWords, keeper, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
+import { caughtUp, closesSheet, type Draft, drafts, forgetKeptWords, keeper, movedOn, saveDraft, saveDrafts, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
 import { catchUpOn } from "~/v2/unsaved-sections"
 
 const forms = keeper<{ name: string }>()
@@ -74,6 +74,23 @@ describe("words go only when the save has succeeded", () => {
     expect(await saveDraft("garden", "note:release", mine, async (text) => sent.push(text) > 0)).toBe(true)
     expect(sent).toEqual(["tag v2 now"])
     expect(drafts.get("garden", "note:release")).toBeUndefined()
+  })
+
+  test("two fields saved at once: both stay when it is refused, and only what was saved goes", async () => {
+    const title: Draft = { text: "Tag twice", base: "Tag" }
+    const both = new Map([
+      ["task/1/title", title],
+      ["task/1/detail", mine],
+    ])
+    expect(await saveDrafts("garden", both, async () => false)).toBe(false)
+    expect([drafts.get("garden", "task/1/title"), drafts.get("garden", "task/1/detail")]).toEqual([title, mine])
+    const since: Draft = { text: "typed since", base: "tag v2" }
+    await saveDrafts("garden", both, async () => {
+      drafts.keep("garden", "task/1/detail", since)
+      return true
+    })
+    expect([drafts.get("garden", "task/1/title"), drafts.get("garden", "task/1/detail")]).toEqual([undefined, since])
+    drafts.drop("garden", "task/1/detail")
   })
 
   test("while a save is on its way the words are locked, and a refusal unlocks them", async () => {

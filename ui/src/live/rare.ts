@@ -7,7 +7,7 @@ import { closedDigest } from "@kiwi/channel/task-digest.ts"
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission-answers.ts"
-import { GENERAL_ROOM, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type Message, type SpecVerdict, type StepReply } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, MAX_SPEC, MAX_SPEC_NOTE, TASK_TITLE_MAX_LENGTH, type Event, type Message, type SpecVerdict, type StepReply } from "@kiwi/core/protocol.ts"
 import { docTakesRoom } from "@kiwi/core/doc/threads.ts"
 import { filedIn, surelyIn } from "@kiwi/core/state/places.ts"
 import { taskId, type Frozen, type Spec } from "@kiwi/core/state.ts"
@@ -36,6 +36,7 @@ import { landedIn, openedRun, whenLanded, whenLandedOrClosed, type Run } from "~
 import { whereIs } from "~/live/where-is"
 import type { BlockChange, Seen, SpecRead, SpecSent, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
+import { bodyTooLong } from "~/tasks/body"
 import { reasonKey, reasonTaken } from "~/tasks/drafts"
 import { boxesIn, carryBoxes, evenLines, placeMark, sameWords, type BoxMark } from "~/specs/boxes"
 import { wordsRaw } from "~/words"
@@ -91,7 +92,8 @@ export async function editTask(code: string, id: number, change: { title?: strin
   const title = wholeText(cutText(change.title?.trim() ?? "", TASK_TITLE_MAX_LENGTH))
   if (change.title !== undefined && !title) throw new Error(t("live.run.task.needs.title"))
   const detail = change.detail === undefined ? undefined : wholeText(change.detail.trim())
-  if (detail && detail.length > TASK_BODY_MAX_LENGTH) throw new Error(t("live.rare.body.too.long", { max: String(TASK_BODY_MAX_LENGTH) }))
+  const long = bodyTooLong(detail ?? "")
+  if (long) throw new Error(long)
   const renamed = title && title !== task.title ? { title } : {}
   const rewritten = detail !== undefined && detail !== (task.detail ?? "") ? { detail } : {}
   if (!("title" in renamed) && !("detail" in rewritten)) return
@@ -258,7 +260,7 @@ function press(key: string, at: number, text: string | null): () => void {
   }
 }
 
-export async function change(code: string, seq: number, text: string | null): Promise<void> {
+export async function change(code: string, seq: number, text: string | null, sent: () => void = () => {}): Promise<void> {
   const run = need(code)
   const original = run.messages.find((m) => m.seq === seq)
   if (!original) throw new Error(t("live.rare.message.not.loaded"))
@@ -267,6 +269,7 @@ export async function change(code: string, seq: number, text: string | null): Pr
   const { room, agrees } = await whereIs(run, seq)
   if (text !== null && !agrees) throw new Error(t("live.rare.place.unknown"))
   const at = await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
+  sent()
   if (!original.block) return
   const { block } = original
   const key = `${code}\n${seq}`

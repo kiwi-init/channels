@@ -20,24 +20,30 @@ export function onCommand(l: Listener): () => void {
   return () => void listeners.delete(l)
 }
 
-let closer: (() => void) | null = null
+export interface Front {
+  readonly what: unknown
+  close(): void
+}
 
-export function onCloseFront(close: () => void): () => void {
-  closer = close
+let front: (() => Front) | null = null
+
+export function onCloseFront(now: () => Front): () => void {
+  front = now
   return () => {
-    if (closer === close) closer = null
+    if (front === now) front = null
   }
 }
 
-export const closeFront = (): void => closer?.()
+export const closeFront = (): void => front?.().close()
 
 export async function closeAsked(request: number, taken: (request: number) => Promise<boolean>): Promise<void> {
-  if (!closer) return
+  const asked = front?.()
+  if (!asked) return
   const mine = await taken(request).catch(() => {
     // The app closes the window itself when nobody takes its request.
     return false
   })
-  if (mine) closeFront()
+  if (mine && front?.().what === asked.what) asked.close()
 }
 
 export const channelOf = (command: UiCommand): number | null => {

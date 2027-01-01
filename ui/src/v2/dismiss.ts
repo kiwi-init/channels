@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useEffectEvent } from "react"
 
+import type { Front } from "~/kit/commands"
 import { dialogOpen } from "~/kit/keys"
 import { openMenu } from "~/kit/menu-open"
 
@@ -38,35 +39,23 @@ export function scrimDismiss(e: { target: EventTarget | null; currentTarget: Eve
   close()
 }
 
-export function closeTopLayer(): boolean {
+const closing = (dialog: HTMLDialogElement): void => {
+  if (typeof dialog.requestClose === "function") return dialog.requestClose()
+  const ev = typeof Event === "function" ? new Event("cancel", { cancelable: true }) : null
+  if (!ev || dialog.dispatchEvent(ev)) dialog.close?.()
+}
+
+export function inFront(): Front | null {
   const popover = [...document.querySelectorAll<HTMLElement>("[popover]:popover-open")].at(-1)
-  if (popover) {
-    popover.hidePopover?.()
-    return true
-  }
+  if (popover) return { what: popover, close: () => popover.hidePopover?.() }
   const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1)
-  if (dialog) {
-    if (typeof dialog.requestClose === "function") dialog.requestClose()
-    else {
-      const ev = typeof Event === "function" ? new Event("cancel", { cancelable: true }) : null
-      if (!ev || dialog.dispatchEvent(ev)) dialog.close?.()
-    }
-    return true
-  }
-  if (openMenu.get()) {
-    openMenu.set(null)
-    return true
-  }
+  if (dialog) return { what: dialog, close: () => closing(dialog) }
+  const menu = openMenu.get()
+  if (menu) return { what: menu, close: () => openMenu.set(null) }
   const top = topLayer()
   const first = asks.at(-1)
-  if (first && first.over === top) {
-    first.ask()
-    return true
-  }
-  if (!top) return false
-  if (!top.modal && dialogOpen()) return false
-  top.close()
-  return true
+  if (first && first.over === top) return { what: first, close: first.ask }
+  return top && (top.modal || !dialogOpen()) ? { what: top, close: top.close } : null
 }
 
 function escapeTop(e: KeyboardEvent) {

@@ -45,9 +45,10 @@ import { moverWords, quietWords, TROUBLES, useTaskNow } from "~/tasks/mover"
 import { TONES } from "~/tasks/tones"
 import { useAsShown } from "~/tasks/as-shown"
 import { roundWords } from "~/tasks/round-words"
+import { bodyTooLong } from "~/tasks/body"
 import { reasonKey, useReason } from "~/tasks/drafts"
 import { DraftMoved } from "~/v2/draft-moved"
-import { drafts, movedOn, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
+import { type Draft, drafts, movedOn, saveDrafts, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
 import { SendBack } from "~/tasks/send-back"
 import { useShown, type Live } from "~/tasks/settled"
 import { personGo } from "~/person-go"
@@ -551,6 +552,7 @@ function TaskMenu({ channel, task, live }: { channel: Channel; task: Task; live:
 
 function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
   const actions = useActions()
+  const toast = useToast()
   const { code } = channel
   const titleWas = wordsRaw(task.title)
   const detailWas = task.detail ? wordsRaw(task.detail) : ""
@@ -568,6 +570,23 @@ function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Ta
     else drafts.drop(code, field)
   }
   const [titleMoved, detailMoved] = [movedIn(titleField, titleWas), movedIn(detailField, detailWas)]
+  const busy = !!kept.get(titleField)?.saving || !!kept.get(detailField)?.saving
+  const save = () => {
+    if (busy || !title.trim()) return
+    const long = bodyTooLong(detail)
+    if (long) return toast(long, "error")
+    const mine = new Map<string, Draft>()
+    for (const [field, was] of [
+      [titleField, titleWas],
+      [detailField, detailWas],
+    ] as const) {
+      const draft = unsaved(kept.get(field), was)
+      if (draft) mine.set(field, draft)
+    }
+    if (!mine.size) return close()
+    onClose()
+    void saveDrafts(code, mine, () => actions.editTask(code, task.id, { title, detail }))
+  }
   const close = () => {
     drafts.drop(code, titleField)
     drafts.drop(code, detailField)
@@ -585,9 +604,7 @@ function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Ta
         className="task-cancel task-edit"
         onSubmit={(e) => {
           e.preventDefault()
-          if (!title.trim()) return
-          actions.editTask(channel.code, task.id, { title, detail })
-          close()
+          save()
         }}
       >
         {titleMoved && <DraftMoved how={titleMoved} now={titleWas} onDrop={() => drafts.drop(code, titleField)} />}
@@ -613,7 +630,7 @@ function EditTask({ channel, task, open, onClose }: { channel: Channel; task: Ta
           <button type="button" className="btn is-quiet" onClick={close}>
             {t("panels.task.edit.cancel")}
           </button>
-          <button type="submit" className="btn is-primary" disabled={!title.trim()}>
+          <button type="submit" className="btn is-primary" disabled={busy || !title.trim()}>
             {t(titleMoved || detailMoved ? "v2.kept.save.mine" : "panels.task.edit.save")}
           </button>
         </div>

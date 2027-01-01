@@ -7,7 +7,7 @@ import { createPortal } from "react-dom"
 
 import { tooLong } from "~/chat/drafts"
 import { DraftMoved } from "~/v2/draft-moved"
-import { drafts, movedOn, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
+import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
 import { askDelete, EditHere, startEditing, stopAskingDelete, stopEditing, useAskingDelete } from "~/chat/editing"
 import { mentionNames } from "~/chat/linked"
 import { composing } from "~/chat/send-keys"
@@ -89,6 +89,7 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
   const text = wordsIn(kept, now)
   const draft = unsaved(kept, now)
   const moved = draft ? movedOn(draft, now) : null
+  const busy = !!kept?.saving
   const stop = () => {
     drafts.drop(code, field)
     stopEditing()
@@ -103,17 +104,13 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
     el.setSelectionRange(el.value.length, el.value.length)
   }, [])
   const save = () => {
-    const next = text.trim()
-    if (next && next !== wordsRaw(m.text).trim()) {
-      const sent = mentions.sent(next)
-      const long = tooLong(sent)
-      if (long) {
-        announce(long, "error")
-        return
-      }
-      actions.editMessage(channel.code, m.seq, sent)
-    }
-    stop()
+    if (busy) return
+    if (!draft || !text.trim()) return stop()
+    const sent = mentions.sent(text.trim())
+    const long = tooLong(sent)
+    if (long) return announce(long, "error")
+    stopEditing()
+    void saveDraft(code, field, draft, () => actions.editMessage(code, m.seq, sent))
   }
   return (
     <div className="msg-edit">
@@ -145,7 +142,7 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
         <button type="button" className="btn is-quiet is-small" onClick={stop}>
           {t("chat.changes.cancel")}
         </button>
-        <button type="button" className="btn is-primary is-small" disabled={!text.trim()} onClick={save}>
+        <button type="button" className="btn is-primary is-small" disabled={busy || !text.trim()} onClick={save}>
           {t(moved ? "v2.kept.save.mine" : "chat.changes.save")}
         </button>
       </p>

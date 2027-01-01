@@ -11,7 +11,7 @@ import { answerKey, useBox } from "~/tasks/drafts"
 
 function Row({ channel, item }: { channel: Channel; item: Settled }) {
   const { actions } = useAct()
-  const [text, setText] = useBox(answerKey(channel.code, item.id, "overrule"), false)
+  const { text, type, open, cancel } = useBox(answerKey(channel.code, item.id, "overrule"), false)
   return (
     <li className="settled-row">
       <p className="settled-question">{oneLine(item.question, channel.nicknames)}</p>
@@ -26,7 +26,7 @@ function Row({ channel, item }: { channel: Channel; item: Settled }) {
       {item.overruled ? (
         <p className="settled-answer is-overruled">{t("needs.settled.overruled", { text: oneLine(item.overruled.text, channel.nicknames) })}</p>
       ) : text === null ? (
-        <button type="button" className="btn is-quiet is-small" onClick={() => setText("")}>
+        <button type="button" className="btn is-quiet is-small" onClick={open}>
           {t("needs.settled.overrule")}
         </button>
       ) : (
@@ -44,8 +44,8 @@ function Row({ channel, item }: { channel: Channel; item: Settled }) {
             value={text}
             aria-label={t("needs.settled.placeholder", { asker: nickname(channel, item.asker) })}
             placeholder={t("needs.settled.placeholder", { asker: nickname(channel, item.asker) })}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setText(null)}
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && cancel()}
           />
           <button type="submit" className="btn is-primary is-small" disabled={!text.trim()}>
             {t("needs.settled.overrule")}

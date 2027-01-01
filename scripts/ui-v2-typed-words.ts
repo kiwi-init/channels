@@ -569,6 +569,24 @@ async function answering(browser: Browser) {
   await ask.close();
 }
 
+async function sameQuestionTwice(browser: Browser) {
+  const [page, show] = await drawer(browser, "channel");
+  const inList = page.locator(`${DRAWER} .ask`).filter({ hasText: "Only on Livewire" }).first();
+  const inChat = page.locator(".v2-main .ask").filter({ hasText: "Only on Livewire" }).first();
+  await inList.locator(".is-else").click();
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  await gone(page, DRAWER);
+  await inChat.locator(".is-else").click();
+  const box = inChat.locator(".ask-other input");
+  expect((await box.inputValue()) === WORDS, "a question shown twice: its card in the chat opens with the words typed in the list");
+  await box.press("Escape");
+  await show();
+  await inList.locator(".is-else").click();
+  expect((await inList.locator(".ask-other input").inputValue()) === "", "a question shown twice: Cancel clears them in both");
+  await page.close();
+}
+
 async function stepping(browser: Browser) {
   const [step, stepAgain] = await drawer(browser, "step-card");
   const output = step.locator(`${DRAWER} .ask-step-answer textarea`).first();
@@ -612,6 +630,24 @@ async function editingTask(browser: Browser) {
   await page.locator("form.task-edit button.is-quiet").click();
   await edit();
   expect((await detail.inputValue()) === was, "a task: Cancel drops the words");
+  const save = page.locator("form.task-edit button.is-primary");
+  const long = "x".repeat(10_001);
+  await detail.fill(long);
+  await save.click();
+  await page.getByText("at most 10000 characters").first().waitFor();
+  expect((await detail.inputValue()) === long, "a task: a text that is too long is said in the form, which stays open");
+  await detail.fill(WORDS);
+  await refuseSaves(page, true);
+  await save.click();
+  await gone(page, "form.task-edit");
+  await edit();
+  expect((await detail.inputValue()) === WORDS, "a task: a refused save keeps the words for the next time");
+  await refuseSaves(page, false);
+  await save.click();
+  await gone(page, "form.task-edit");
+  await someone(page, { kind: "task", code: "kiwi", task: 12, detail: "what maya wrote" });
+  await edit();
+  expect((await detail.inputValue()) === "what maya wrote", "a task: a saved one leaves none behind");
   await page.close();
 }
 
@@ -639,6 +675,18 @@ async function editingMessage(browser: Browser) {
   expect((await moved.innerText()).includes("said on the phone") && (await text.inputValue()).endsWith(WORDS), "a message being edited: what the phone made of it is shown next to the words");
   await moved.locator("button").click();
   expect((await text.inputValue()) === "said on the phone", "a message being edited: Drop mine shows what it says now");
+  await text.fill(WORDS);
+  await refuseSaves(page, true);
+  await text.press("Enter");
+  await gone(page, ".panel textarea.msg-edit-text");
+  await page.locator(".panel .composer textarea").first().click();
+  await page.keyboard.press("ArrowUp");
+  await text.waitFor();
+  expect((await text.inputValue()) === WORDS, "a message being edited: a refused save keeps the words for the next time");
+  await refuseSaves(page, false);
+  await text.press("Enter");
+  await page.locator(".panel .msg", { hasText: WORDS }).first().waitFor();
+  expect(await gone(page, ".panel textarea.msg-edit-text"), "a message being edited: the next save goes through");
   await page.close();
 }
 
@@ -656,7 +704,7 @@ async function personality(browser: Browser) {
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 try {
   await Promise.all(
-    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining, answering, stepping, editingTask, editingMessage, personality].map((run) =>
+    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining, answering, sameQuestionTwice, stepping, editingTask, editingMessage, personality].map((run) =>
       run(browser).catch((e: unknown) => {
         fails.push(`${run.name} stopped: ${String(e).split("\n").slice(0, 4).join(" ")}`);
       }),

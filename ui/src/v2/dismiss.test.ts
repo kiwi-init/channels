@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { openMenu } from "~/kit/menu-open"
-import { closeTopLayer, pushLayer, scrimDismiss, shouldDismissTarget } from "~/v2/dismiss"
+import { inFront, pushLayer, scrimDismiss, shouldDismissTarget } from "~/v2/dismiss"
 import { pushTrap } from "~/v2/trap"
 
 type AnyListener = (e: Event) => void
@@ -240,7 +240,7 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, "getComputedStyle")
 })
 
-describe("v2 layer Escape and closeTopLayer stack", () => {
+describe("v2 layer Escape and inFront stack", () => {
   test("modal layers outrank non-modal layers and unwind in LIFO order", () => {
     const dom = makeDom()
     const closed: string[] = []
@@ -268,7 +268,7 @@ describe("v2 layer Escape and closeTopLayer stack", () => {
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
   })
 
-  test("native dialog or open popover suppresses Escape while closeTopLayer closes them one layer at a time", () => {
+  test("native dialog or open popover suppresses Escape while inFront closes them one layer at a time", () => {
     const dom = makeDom()
     const events: string[] = []
 
@@ -301,26 +301,26 @@ describe("v2 layer Escape and closeTopLayer stack", () => {
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
     expect(events).toEqual([])
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover"])
 
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover", "dialog"])
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(openMenu.get()).toBeNull()
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover", "dialog", "sheet"])
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover", "dialog", "sheet", "drawer"])
 
-    expect(closeTopLayer()).toBe(false)
+    expect(inFront()).toBeNull()
   })
 
-  test("closeTopLayer falls back to cancel event + close() when requestClose is absent", () => {
+  test("inFront falls back to cancel event + close() when requestClose is absent", () => {
     const dom = makeDom()
     const events: string[] = []
     const dialog = dom.createEl(["dialog[open]"])
@@ -333,22 +333,22 @@ describe("v2 layer Escape and closeTopLayer stack", () => {
       dialog.matchesSet.delete("dialog[open]")
     }
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["cancel", "close"])
   })
 
-  test("non-modal Escape and closeTopLayer are suppressed while an aria-modal dialog is open", () => {
+  test("non-modal Escape and inFront are suppressed while an aria-modal dialog is open", () => {
     const dom = makeDom()
     const modal = dom.createEl(["[aria-modal='true']:not(dialog)"])
     const closed: string[] = []
     track(pushLayer(() => closed.push("drawer"), false))
 
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
-    expect(closeTopLayer()).toBe(false)
+    expect(inFront()).toBeNull()
     expect(closed).toEqual([])
 
     modal.isConnected = false
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(closed).toEqual(["drawer"])
   })
 })
