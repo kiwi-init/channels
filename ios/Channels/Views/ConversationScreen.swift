@@ -102,9 +102,20 @@ struct ConversationScreen: View {
                     if open { report() }
                 }
                 .bar(.bottom) {
-                    if !zoom.zoomed && (talks(room) || answering != nil || sendingBack != nil) {
-                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: asked, typing: $typing)
-                            .modifier(ZoomAway(zoom: zoom))
+                    if !zoom.zoomed {
+                        if talks(room) || answering != nil || sendingBack != nil {
+                            Dock(room: room, spot: spot, replyTo: $replyTo, answering: asked, typing: $typing)
+                                .modifier(ZoomAway(zoom: zoom))
+                        } else if let place = room.placeView(spot.place), let shut = place.shut {
+                            Text(shut.words(place.title))
+                                .type(.meta)
+                                .foregroundStyle(Tone.ink2)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 12)
+                                .modifier(ZoomAway(zoom: zoom))
+                        }
                     }
                 }
                 .navigationTitle(room.spotTitle(spot.place))
@@ -168,7 +179,7 @@ struct ConversationScreen: View {
     }
 
     private func talks(_ room: RoomView) -> Bool {
-        spot.general || spot.place == room.sideKey || room.listed.contains { $0.key == spot.place }
+        spot.general || spot.place == room.sideKey || room.listed.contains { $0.key == spot.place && $0.shut == nil }
     }
 
     private func answer(_ ask: AskView) {

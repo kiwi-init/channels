@@ -23,6 +23,8 @@
     <string name="chose">%1$s 选择了</string>
     <string name="close">关闭</string>
     <string name="from_here_two_only">从这里开始，新消息只发送给你和 %1$s</string>
+    <string name="shut_left">%1$s 已不在频道里，所以你不能在这里写消息。</string>
+    <string name="shut_others">这是另外两位之间的对话，所以你不能在这里写消息。</string>
     <string name="updates">动态</string>
     <string name="connecting">正在连接…</string>
     <string name="connecting_lower">正在连接…</string>

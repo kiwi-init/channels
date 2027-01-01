@@ -27,7 +27,6 @@ import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
 import com.kiwiinit.channels.engine.EngineException
-import com.kiwiinit.channels.engine.LaterException
 import com.kiwiinit.channels.engine.EnrollDigits
 import com.kiwiinit.channels.engine.EnrollPerson
 import com.kiwiinit.channels.engine.EnrollStart
@@ -997,8 +996,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
             } catch (e: EngineException) {
                 val list = pending[spot.id] ?: return@launch
                 if (list.none { it.id == item.id }) return@launch
-                val why = if (e is LaterException || item.attached.isNotEmpty()) e.message else null
-                pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = true, why = why) else it }
+                pending[spot.id] = list.map { if (it.id == item.id) it.copy(failed = true, why = e.message) else it }
                 buzz.tryEmit(Buzz.Fail)
             }
         }

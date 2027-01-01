@@ -33,7 +33,8 @@
                 PlaceView(
                     key: place, kind: "dm", title: "Ana", with: [room.me, "ana"], withMe: true, task: nil, lastSeq: messages.last?.seq ?? 0, last: messages.last,
                     membersOnly: made,
-                    to: Aim(pk: away != nil && UserDefaults.standard.bool(forKey: "openAgain") ? "another-key" : "ana-key", person: true)))
+                    to: Aim(pk: away != nil && UserDefaults.standard.bool(forKey: "openAgain") ? "another-key" : "ana-key", person: true),
+                    shut: UserDefaults.standard.bool(forKey: "hasLeft") ? .left : nil))
             let questions = away == nil ? [question] : [question, second]
             for asked in questions {
                 room.asks.append(

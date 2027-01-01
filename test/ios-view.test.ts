@@ -384,6 +384,20 @@ describe("the room for two people is the conversation with that person (#3756)",
     ]);
   });
 
+  test("a conversation says when no line can be written there", async () => {
+    const all = roster;
+    const log = direct();
+    const shut = async (drafts: Draft[], more: Draft[] = []) => Object.fromEntries(view(await signedLog([...drafts, ...more]), "jow").places.map((p) => [p.key, p.shut]));
+    const older = log.slice(0, 2);
+    const others = say("ana", "see you there", { to: ["bea"], dm: true });
+    const agent = say("dev", "done", { to: ["jow"], dm: true });
+    expect(await shut(older, [others, agent])).toEqual({ main: null, "dm:jow~lead": null, "dm:ana~jow": null, "dm:ana~bea": "others", "dm:dev~jow": null });
+    roster = all.map((m) => (m.name === "ana" || m.name === "dev" ? { ...m, active: false } : m));
+    expect(await shut(older, [agent])).toEqual({ main: null, "dm:jow~lead": null, "dm:ana~jow": "left", "dm:dev~jow": null });
+    expect((await shut(log))["dm:ana~jow"]).toBeNull();
+    roster = all;
+  });
+
   test("nobody else sees its lines, not even as the channel's latest", async () => {
     const log = await signedLog(direct());
     for (const name of ["bea", "lead"]) {

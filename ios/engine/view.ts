@@ -133,6 +133,11 @@ export function roomWithPerson(state: ChannelState, me: string, name: string): s
   return aim?.person ? dmRoomFor(state, me, aim.pk) : undefined;
 }
 
+function hasLeft(state: ChannelState, me: string, name: string): boolean {
+  const them = state.members.get(name);
+  return !!them && !them.active && isPerson(them) && roomWithPerson(state, me, name) === undefined;
+}
+
 function membersOnly(state: ChannelState, me: string, place: Frozen<Place>): boolean {
   if (place.kind !== "dm") return false;
   const root = rootOf(me, state.members);
@@ -275,6 +280,7 @@ export function roomView(r: RoomInput): RoomView {
       done: false,
       membersOnly: room.members !== undefined,
       to: null,
+      shut: null,
     };
   };
   const placeView = (key: string): PlaceView | null => {
@@ -300,6 +306,7 @@ export function roomView(r: RoomInput): RoomView {
       done: p.kind === "task" && (!!summary?.done || state.tasks.get(p.task)?.state === "done"),
       membersOnly: membersOnly(state, me, p),
       to: other === null ? null : (aimAt(state, other) ?? null),
+      shut: !withMe ? "others" : other !== null && hasLeft(state, me, other) ? "left" : null,
     };
   };
   const others = [...state.places.keys(), ...lastIn.keys()].filter((k) => k !== "main" && k !== sideKey);

@@ -266,6 +266,7 @@ export interface PlaceView {
   done: boolean;
   membersOnly: boolean;
   to: Aim | null;
+  shut: "left" | "others" | null;
 }
 
 export type IconView = { kind: "robot"; robot: string } | { kind: "emoji"; emoji: string } | { kind: "image"; mime: string; data: string };

@@ -219,6 +219,12 @@ data class NeedView(
 data class Aim(val pk: String, val person: Boolean)
 
 @Serializable
+enum class Shut {
+    @SerialName("left") Left,
+    @SerialName("others") Others,
+}
+
+@Serializable
 data class PlaceView(
     val key: String,
     val kind: String,
@@ -230,6 +236,7 @@ data class PlaceView(
     val last: MessageView? = null,
     val membersOnly: Boolean = false,
     val to: Aim? = null,
+    val shut: Shut? = null,
 )
 
 @Serializable
