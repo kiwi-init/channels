@@ -6,8 +6,8 @@ import { EditorState, type Plugin, type PluginView, type Transaction } from "pro
 import type { EditorView } from "prosemirror-view"
 import { ySyncPlugin } from "y-prosemirror"
 
-import { startBlock } from "~/chat/doc/blocks"
 import { attrsOf, FRAGMENT, schema } from "~/chat/doc/schema"
+import { typedLine } from "~/chat/doc/typed-line"
 
 const NET = Symbol("net")
 const LINE = "Salve mister :)"
@@ -65,7 +65,7 @@ async function authorAndDaemon() {
   said.write("on it")
   said.post()
   sync()
-  jow.dispatch(startBlock(jow.state(), "jow", 1))
+  jow.dispatch(typedLine(jow.state(), "jow", 1))
   jow.dispatch(jow.state().tr.insertText(LINE))
   sync()
   const id = blocksOf(desk).find((b) => b.author === "jow")!.id

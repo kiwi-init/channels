@@ -5,10 +5,10 @@ import type { EditorView } from "prosemirror-view"
 import { ySyncPlugin } from "y-prosemirror"
 import { attachToBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 
-import { blockAfter, startBlock } from "~/chat/doc/blocks"
 import { holdDoc, LiveDoc } from "~/chat/doc/live"
 import { postFinished, type Finished } from "~/chat/doc/post"
 import { attrsOf, FRAGMENT, schema } from "~/chat/doc/schema"
+import { typedLine } from "~/chat/doc/typed-line"
 import { afterUploads, startUpload } from "~/chat/doc/uploads"
 
 interface Editor {
@@ -54,11 +54,11 @@ describe("a line waits for its upload and goes out with the image (#3001)", () =
     const sent = poster(doc)
     const e = editor(doc)
     await settle()
-    e.dispatch(startBlock(e.state(), "jow", 1))
+    e.dispatch(typedLine(e.state(), "jow", 1))
     e.dispatch(e.state().tr.insertText("Album viu essa imagem ?"))
     const target = here(e)
     const done = startUpload(target)
-    e.dispatch(blockAfter(e.state(), "jow", 3)!)
+    e.dispatch(typedLine(e.state(), "jow", 3))
     await settle()
     expect(sent).toEqual([])
     e.dispatch(e.state().tr.insertText("next line"))
@@ -79,11 +79,11 @@ describe("a line waits for its upload and goes out with the image (#3001)", () =
     const sent = poster(doc)
     const e = editor(doc)
     await settle()
-    e.dispatch(startBlock(e.state(), "jow", 1))
+    e.dispatch(typedLine(e.state(), "jow", 1))
     const target = here(e)
     const done = startUpload(target)
     e.dispatch(e.state().tr.insertText("olha isso"))
-    e.dispatch(blockAfter(e.state(), "jow", 2)!)
+    e.dispatch(typedLine(e.state(), "jow", 2))
     await settle()
     expect(sent).toEqual([])
     expect(attachToBlock(doc, target, [image(2)])).toBe(true)
@@ -99,9 +99,9 @@ describe("a line waits for its upload and goes out with the image (#3001)", () =
     const sent = poster(doc)
     const e = editor(doc)
     await settle()
-    e.dispatch(startBlock(e.state(), "jow", 1))
+    e.dispatch(typedLine(e.state(), "jow", 1))
     e.dispatch(e.state().tr.insertText("plain line"))
-    e.dispatch(blockAfter(e.state(), "jow", 2)!)
+    e.dispatch(typedLine(e.state(), "jow", 2))
     await settle()
     expect(sent.map((s) => s.text)).toEqual(["plain line"])
   })
@@ -124,11 +124,11 @@ describe("a line waits for its upload and goes out with the image (#3001)", () =
     live.doc.on("destroy", () => void (destroyed = true))
     const e = editor(live.doc)
     await settle()
-    e.dispatch(startBlock(e.state(), "jow", 1))
+    e.dispatch(typedLine(e.state(), "jow", 1))
     e.dispatch(e.state().tr.insertText("olha a foto"))
     const target = here(e)
     const done = startUpload(target)
-    e.dispatch(blockAfter(e.state(), "jow", 3)!)
+    e.dispatch(typedLine(e.state(), "jow", 3))
     await settle()
     expect(posted).toEqual([])
     jest.useFakeTimers()

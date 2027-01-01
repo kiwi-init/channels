@@ -7,12 +7,13 @@ import type { EditorView } from "prosemirror-view"
 import { ySyncPlugin } from "y-prosemirror"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
-import { blockAfter, blocks, startBlock } from "~/chat/doc/blocks"
+import { blocks } from "~/chat/doc/blocks"
 import { docFeed } from "~/chat/doc/feed-of"
 import { giveBackBlock, onGiveBack, takeOutBlock } from "~/chat/doc/give-back"
 import { LiveDoc } from "~/chat/doc/live"
 import { postFinished, type Finished } from "~/chat/doc/post"
 import { FRAGMENT, isBack, isSent, schema } from "~/chat/doc/schema"
+import { typedLine } from "~/chat/doc/typed-line"
 
 const REMOTE = Symbol("remote")
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
@@ -236,9 +237,9 @@ describe("a person's block posts as their message when they press Enter", () => 
     const doc = new Y.Doc()
     const out = watch(doc)
     const ed = bound(doc)
-    ed.dispatch(startBlock(ed.state(), "jow", 1))
+    ed.dispatch(typedLine(ed.state(), "jow", 1))
     ed.dispatch(ed.state().tr.insertText("ship it"))
-    ed.dispatch(blockAfter(ed.state(), "jow", 2))
+    ed.dispatch(typedLine(ed.state(), "jow", 2))
     await wait(0)
     expect(out.map((b) => b.text)).toEqual(["ship it"])
     expect(blocks(ed.state().doc).map((b) => isSent(b.node))).toEqual([true, false])
@@ -306,7 +307,7 @@ describe("Back to draft keeps the line in the doc, so it's never resent (T1678)"
     const b = blocks(ed.state().doc)[index]
     if (!b) throw new Error("no block")
     ed.dispatch(ed.state().tr.setSelection(TextSelection.near(ed.state().doc.resolve(b.pos + b.node.nodeSize - 1), -1)))
-    ed.dispatch(blockAfter(ed.state(), "jow", at))
+    ed.dispatch(typedLine(ed.state(), "jow", at))
   }
 
   test("Enter, Back to draft, then a line typed in the block below: the given-back line stays a draft and posts only when Enter is pressed on it", async () => {
@@ -314,9 +315,9 @@ describe("Back to draft keeps the line in the doc, so it's never resent (T1678)"
     const posts: string[] = []
     const posting = postFinished(doc, { me: "jow", local: (o) => o !== REMOTE }, (f) => posts.push(f.text))
     const ed = bound(doc)
-    ed.dispatch(startBlock(ed.state(), "jow", 1))
+    ed.dispatch(typedLine(ed.state(), "jow", 1))
     ed.dispatch(ed.state().tr.insertText("ship it"))
-    ed.dispatch(blockAfter(ed.state(), "jow", 2))
+    ed.dispatch(typedLine(ed.state(), "jow", 2))
     await wait(0)
     expect(posts).toEqual(["ship it"])
     const id = blocksOf(doc)[0]!.id
@@ -326,12 +327,12 @@ describe("Back to draft keeps the line in the doc, so it's never resent (T1678)"
     expect(isBack(ed.state().doc.child(0))).toBe(true)
     ed.dispatch(ed.state().tr.insertText("next line"))
     expect(inDoc(doc, id)).toBe(true)
-    ed.dispatch(blockAfter(ed.state(), "jow", 3))
+    ed.dispatch(typedLine(ed.state(), "jow", 3))
     await wait(0)
     expect(posts).toEqual(["ship it", "next line"])
     expect(inDoc(doc, id)).toBe(true)
     ed.dispatch(ed.state().tr.insertText("third"))
-    ed.dispatch(blockAfter(ed.state(), "jow", 4))
+    ed.dispatch(typedLine(ed.state(), "jow", 4))
     await wait(0)
     expect(posts).toEqual(["ship it", "next line", "third"])
     enterAtEndOf(ed, 0, 5)

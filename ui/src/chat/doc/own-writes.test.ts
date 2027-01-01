@@ -5,9 +5,9 @@ import { EditorState, TextSelection, type Plugin, type PluginView, type Transact
 import type { EditorView } from "prosemirror-view"
 import { ySyncPlugin, ySyncPluginKey } from "y-prosemirror"
 
-import { startBlock } from "~/chat/doc/blocks"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
 import { attrsOf, FRAGMENT, schema } from "~/chat/doc/schema"
+import { typedLine } from "~/chat/doc/typed-line"
 
 const NET = Symbol("net")
 
@@ -83,10 +83,10 @@ async function behindOn(line: string, missed: (e: Editor) => void) {
   const jow = editor(desk, true)
   const dad = editor(peer, true)
   await Promise.resolve()
-  dad.dispatch(startBlock(dad.state(), "dad", 1))
+  dad.dispatch(typedLine(dad.state(), "dad", 1))
   dad.dispatch(dad.state().tr.insertText("bom dia"))
   sync()
-  jow.dispatch(startBlock(jow.state(), "jow", 2))
+  jow.dispatch(typedLine(jow.state(), "jow", 2))
   jow.dispatch(jow.state().tr.insertText(line))
   sync()
   missed(jow)
@@ -107,10 +107,10 @@ async function outOfStep(guarded: boolean) {
   const jow = editor(desk, guarded)
   const dad = editor(peer, guarded)
   await Promise.resolve()
-  dad.dispatch(startBlock(dad.state(), "dad", 1))
+  dad.dispatch(typedLine(dad.state(), "dad", 1))
   dad.dispatch(dad.state().tr.insertText("bom dia"))
   sync()
-  jow.dispatch(startBlock(jow.state(), "jow", 2))
+  jow.dispatch(typedLine(jow.state(), "jow", 2))
   jow.dispatch(jow.state().tr.insertText("Salve mister :)"))
   let once = true
   peer.on("update", (_u: Uint8Array, o: unknown) => {
@@ -152,10 +152,10 @@ describe("an editor writes only the lines it changed, so a peer out of step neve
     const jow = editor(desk, true)
     const dad = editor(peer, true)
     await Promise.resolve()
-    dad.dispatch(startBlock(dad.state(), "dad", 1))
+    dad.dispatch(typedLine(dad.state(), "dad", 1))
     dad.dispatch(dad.state().tr.insertText("bom dia"))
     sync()
-    jow.dispatch(startBlock(jow.state(), "jow", 2))
+    jow.dispatch(typedLine(jow.state(), "jow", 2))
     jow.dispatch(jow.state().tr.insertText("Salve mister :)"))
     sync()
     typeAtEnd(jow, "jow", " NEW")
@@ -254,7 +254,7 @@ describe("an editor writes only the lines it changed, so a peer out of step neve
     const doc = new Y.Doc()
     const me = editor(doc, true)
     await Promise.resolve()
-    me.dispatch(startBlock(me.state(), "jow", 1))
+    me.dispatch(typedLine(me.state(), "jow", 1))
     me.dispatch(me.state().tr.insertText("one"))
     newLine(me, "jow", "two", "two")
     expect(texts(doc)).toEqual(["jow: one", "jow: two"])
@@ -296,7 +296,7 @@ describe("an editor writes only the lines it changed, so a peer out of step neve
       const jow = editor(desk, true)
       const dad = editor(peer, true)
       await Promise.resolve()
-      dad.dispatch(startBlock(dad.state(), "dad", 1))
+      dad.dispatch(typedLine(dad.state(), "dad", 1))
       dad.dispatch(dad.state().tr.insertText("bom dia"))
       sync()
       await settle()
@@ -359,7 +359,7 @@ describe("an editor writes only the lines it changed, so a peer out of step neve
       const jow = editor(desk, true)
       const dad = editor(peer, true)
       await Promise.resolve()
-      dad.dispatch(startBlock(dad.state(), "dad", 1))
+      dad.dispatch(typedLine(dad.state(), "dad", 1))
       dad.dispatch(dad.state().tr.insertText(a))
       sync()
       await settle()
