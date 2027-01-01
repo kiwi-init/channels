@@ -5,8 +5,7 @@ import { join } from "node:path";
 
 import { useHost } from "../desktop/src/host.ts";
 import { uiCalls } from "../desktop/src/ipc/ui.ts";
-import { hearPageErrors, PAGE_ERRORS_PER_WINDOW, pageErrorLog } from "../desktop/src/page-errors.ts";
-import { hearUi } from "../desktop/src/ui-signals.ts";
+import { PAGE_ERRORS_PER_WINDOW, pageErrorLog } from "../desktop/src/page-errors.ts";
 import { fakeHost } from "./fake-host.ts";
 
 const root = mkdtempSync(join(tmpdir(), "kiwi-page-errors-"));
@@ -26,9 +25,7 @@ beforeEach(() => {
   logs = mkdtempSync(join(root, "logs-"));
   useHost(fakeHost({ paths: { logs } }).host);
   clock = 10_000_000;
-  const errors = pageErrorLog(() => clock);
-  calls = uiCalls(errors);
-  hearPageErrors(errors);
+  calls = uiCalls(pageErrorLog(() => clock));
 });
 
 describe.each(["uiError", "pageError"] as const)("an error the page reports with %s", (name) => {
@@ -96,14 +93,4 @@ test("setting the computer's clock doesn't move the window", () => {
   setSystemTime(Date.now() + 3_600_000);
   errors.page("Error: render loop");
   expect(count("page: Error: render loop")).toBe(1);
-});
-
-test("a page error never reaches what rolls a UI back; a UI error does", () => {
-  const heard: string[] = [];
-  hearUi({ ready: () => {}, error: (message) => void heard.push(message) });
-  void calls.pageError("Error: one panel");
-  expect(heard).toEqual([]);
-  expect(count("page: Error: one panel")).toBe(1);
-  void calls.uiError("Error: the whole UI");
-  expect(heard).toEqual(["Error: the whole UI"]);
 });

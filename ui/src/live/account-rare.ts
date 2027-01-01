@@ -272,12 +272,6 @@ export async function installUpdate(): Promise<void> {
   await downloadAndRestart(b, announce, () => stuckHere(b))
 }
 
-export async function applyUi(): Promise<void> {
-  const b = bridge()
-  if (!b) throw new Error(t("live.account.new.look.desktop"))
-  await b.applyUi()
-}
-
 export async function signOut(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.sign.in.desktop"))

@@ -460,7 +460,6 @@ export function makeActions(): Actions {
     checkUpdate: async () => (await rare()).checkUpdate(),
     setRelay: async (url) => (await account()).setRelay(url),
     installUpdate: () => attempt(t("live.actions.update.failed"), async () => (await account()).installUpdate()),
-    applyUi: () => attempt(t("live.actions.new.look.failed"), async () => (await account()).applyUi()),
     dismissMoved: () => attempt(t("live.actions.note.away.failed"), async () => (await account()).dismissMoved()),
     signOut: () => attempt(t("live.actions.sign.out.failed"), async () => (await account()).signOut()),
     setNewMembers: (code, can) =>

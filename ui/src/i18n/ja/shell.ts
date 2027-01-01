@@ -37,8 +37,6 @@ export default {
   "shell.updates.moved.old.copy": "古いコピーは削除できます:",
   "shell.updates.moved.delete.copy": "ダウンロードしたコピーは削除できます。",
   "shell.updates.ok": "OK",
-  "shell.updates.look.ready": "新しい見た目の準備ができました",
-  "shell.updates.switch": "切り替える",
   "shell.updates.ready": "Channels {version} の準備ができました",
   "shell.updates.restart": "再起動",
   "shell.updates.restarting": "再起動中…",
