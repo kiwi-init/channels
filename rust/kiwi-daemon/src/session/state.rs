@@ -674,11 +674,13 @@ impl Session {
         floor: i64,
         now: i64,
     ) -> Result<(rows::Beginning, Vec<Message>), Refusal> {
-        let relay = history::oldest(&self.access).await?.unwrap_or(first);
+        let mut relay = history::oldest(&self.access).await?.unwrap_or(first);
         let since = floor.max(relay - 1);
         let mut lacked = Vec::new();
         if since < first - 1 {
             let page = history::range(&mut self.access, since, first - 1, now).await?;
+            let sent = page.first.unwrap_or(first);
+            relay = if sent > since + 1 { sent } else { relay };
             lacked = self.read_page(&page);
             self.start_missing |= !page.opened.is_empty();
         }
@@ -1518,6 +1520,9 @@ pub(crate) mod tests {
                     body.len()
                 );
                 let _ = s.write_all(res.as_bytes()).await;
+                if req.contains("since=0&limit=1&") {
+                    envs.retain(|e| e["goes"] != true);
+                }
             }
         });
         (url, h)
@@ -1869,6 +1874,33 @@ pub(crate) mod tests {
         assert_eq!(asked_for(&asked, "since=2&"), 0);
         server.abort();
         here.server.abort();
+    }
+
+    #[tokio::test]
+    async fn what_the_relay_drops_between_the_two_questions_is_known_to_be_gone() {
+        for start in [3, 6] {
+            let here = NothingSaved::from(6, 6, 9).await;
+            let access = here.crew[0].access.clone();
+            let key = access.key(0).unwrap();
+            let mut old = crew(&access.id, key, access.relay.clone(), here.dir.path());
+            old[0].state(&here.store, 5_000).await.unwrap();
+            let all = (1..=9).map(|seq| {
+                let mut e = envelope(&access.id, key, seq, &format!("hi {seq}"));
+                e["goes"] = json!(seq < start);
+                e
+            });
+            let members = json!([record(&access.id, key, &access.id)]);
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let (relay, server) = relay_counting(all.collect(), members, asked.clone()).await;
+            for s in &mut crew(&access.id, key, relay, here.dir.path())[..2] {
+                let look = s.state(&here.store, 5_000).await;
+                assert_eq!(seqs(look), (start..=9).collect::<Vec<_>>());
+                assert!(s.partial(), "{start}");
+            }
+            assert_eq!(asked_for(&asked, "since=0&limit=1&"), 1, "{start}");
+            server.abort();
+            here.server.abort();
+        }
     }
 
     #[tokio::test]
