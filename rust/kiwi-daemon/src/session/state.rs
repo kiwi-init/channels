@@ -266,6 +266,9 @@ impl Session {
             Rest::Stays => return false,
             Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
         }
+        if self.covers_sealed() {
+            self.reader = self.reader.fresh();
+        }
         self.log = None;
         self.base = None;
         self.kept = None;
@@ -494,12 +497,7 @@ impl Session {
         out
     }
 
-    /// The whole log from seq 1, when the relay still has it all (wholeLog).
-    async fn whole_log(
-        &mut self,
-        base: i64,
-        now: i64,
-    ) -> Result<Option<(Vec<Message>, i64)>, Refusal> {
+    async fn whole_page(&mut self, base: i64, now: i64) -> Result<Option<history::Page>, Refusal> {
         if self.not_whole == Some(base) {
             return Ok(None);
         }
@@ -509,39 +507,57 @@ impl Session {
         }
         let page = history::history(&mut self.access, 0, now).await?;
         self.head = Some(page.head);
-        let messages = self.read_page(&page);
         if !page.whole() {
             self.not_whole = Some(base);
+            self.read_page(&page);
             return Ok(None);
         }
-        Ok(Some((messages, page.head)))
+        Ok(Some(page))
     }
 
-    async fn replay_private(&mut self, store: &Store, now: i64) {
+    /// The whole log from seq 1, when the relay still has it all (wholeLog).
+    async fn whole_log(
+        &mut self,
+        base: i64,
+        now: i64,
+    ) -> Result<Option<(Vec<Message>, i64)>, Refusal> {
+        let page = self.whole_page(base, now).await?;
+        Ok(page.map(|page| (self.read_page(&page), page.head)))
+    }
+
+    fn lacks_private(&mut self, store: &Store) -> bool {
         self.aside = self.aside && store.log_aside(&self.room()).unwrap_or(true);
-        if self.replayed || !(self.aside || self.covers_sealed()) {
-            return;
-        }
-        let Ok(page) = history::history(&mut self.access, 0, now).await else {
-            return;
+        let in_one = !self.reader.rooms.room_keys.is_empty();
+        let old = |b: &FoldBase| older_rules(b.rules);
+        let helps = in_one || self.base.as_deref().is_some_and(old);
+        !self.replayed && (self.aside || self.covers_sealed() && helps)
+    }
+
+    async fn replay_private(&mut self, store: &Store, now: i64) -> End {
+        let based = self.base.as_ref().map_or(0, |b| b.n);
+        let page = match self.whole_page(based, now).await {
+            Err(e) if !e.only_mine() => return End::Failed,
+            Err(_) => return End::OnlyMine,
+            Ok(page) => page,
         };
         self.replayed = true;
-        let messages = self.read_page(&page);
-        if !page.whole() {
-            return;
-        }
+        let Some(page) = page else {
+            return End::OnlyMine;
+        };
+        tokio::task::yield_now().await;
+        let fresh = self.reader.fresh();
+        let knew = std::mem::replace(&mut self.reader, fresh);
+        let (messages, head) = (self.read_page(&page), page.head);
         let room = self.room();
         let before = std::mem::replace(&mut self.held, 0);
-        self.took(&messages, page.head);
+        self.took(&messages, head);
         let rows = self.shared_form(&messages, 0);
-        let change = Change::Replay {
-            head: page.head,
-            rows: &rows,
-        };
+        let change = Change::Replay { head, rows: &rows };
         if !store.log_change(&room, change).unwrap_or(false) {
             self.held = before;
+            self.reader = knew;
             self.aside = store.log_aside(&room).unwrap_or(true);
-            return;
+            return End::OnlyMine;
         }
         self.saved = self.held;
         self.start_missing = false;
@@ -551,6 +567,7 @@ impl Session {
         self.outgrown = false;
         self.aside = false;
         self.log = Some(self.pool.rows(messages));
+        End::Saved
     }
 
     fn stale(&self) -> bool {
@@ -615,8 +632,7 @@ impl Session {
         }
         self.cached(store)?;
         let ours = self.ours(store);
-        self.replay_private(&ours, now).await;
-        if !self.stale() && !self.has_nothing() {
+        if !self.lacks_private(&ours) && !self.stale() && !self.has_nothing() {
             return Ok(None);
         }
         let until = self.waits_until();
@@ -639,13 +655,24 @@ impl Session {
             };
             pool.turns.one_by_one(load).await?;
         }
-        if !self.stale() {
+        let private = self.lacks_private(&ours);
+        if !private && !self.stale() {
             return Ok(turn.filter(|_| self.has_nothing()));
         }
         if late && when_late == WhenLate::GoesOn {
             return Ok(None);
         }
-        let end = http::until_silent(self.replay_whole(store, now)).await;
+        let end = match (private, &turn) {
+            (false, _) => http::until_silent(self.replay_whole(store, now)).await,
+            (true, None) => http::until_silent(self.replay_private(&ours, now)).await,
+            (true, Some(turn)) => {
+                let replays = turn.tells_of_moves(self.replay_private(&ours, now));
+                http::until_silent(replays).await
+            }
+        };
+        if end == Some(End::OnlyMine) && self.has_nothing() {
+            return Ok(turn);
+        }
         let turn = pool.turns.end(turn, end.unwrap_or(End::Failed));
         if end.is_none() {
             http::pass_silence_on().await;
@@ -3499,6 +3526,207 @@ pub(crate) mod tests {
             assert!(!left.contains(PRIVATE_ASK) && !left.contains(LETTER));
             reads_it(&r.look(&r.inside, &store).await);
             r.server.abort();
+        }
+    }
+
+    async fn five_look(r: &PrivateRoom, store: &Store) -> Vec<Session> {
+        let pool: Arc<Pool> = Arc::default();
+        let mut crew = [&r.outside, &r.inside, &r.outside, &r.inside, &r.outside].map(|id| {
+            let mut s = r.session(id);
+            s.pool = pool.clone();
+            s
+        });
+        let looks = crew.iter_mut().map(|s| s.state(store, 50_000));
+        let views = futures_util::future::join_all(looks).await;
+        for (s, view) in crew.iter().zip(views) {
+            let Ok(view) = view else { continue };
+            match (s.me(), s.missing_private()) {
+                ("wren", None) => reads_it(&view),
+                ("wren", Some(_)) => {
+                    let found = private_text_in(&view, "wren");
+                    assert!(found.iter().all(|f| f.ends_with("room name")), "{found:?}");
+                }
+                _ => clean(&view),
+            }
+        }
+        crew.into()
+    }
+
+    async fn part_missing(r: &mut PrivateRoom, name: &str, covered: bool) -> Store {
+        let store = r.store(name);
+        if !covered {
+            r.legacy(&store, Some(50)).await;
+            return store;
+        }
+        let snapshot = r.sealed(&r.base(true, 100).await);
+        r.serve(50, snapshot).await;
+        let mut s = r.session(&r.inside);
+        s.state(&store, 50_000).await.unwrap();
+        assert!(s.covers_sealed() && !s.aside);
+        store
+    }
+
+    async fn serve_counting(r: &mut PrivateRoom, first: usize) -> Arc<Mutex<Vec<String>>> {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        r.server.abort();
+        let (envs, members) = (r.envs[first - 1..].to_vec(), r.members.clone());
+        (r.url, r.server) = relay_serving(envs, members, Value::Null, asked.clone()).await;
+        asked
+    }
+
+    #[tokio::test]
+    async fn a_missing_private_part_is_downloaded_once_for_all_agents_here() {
+        for covered in [false, true] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            let asked = serve_counting(&mut r, 1).await;
+            for s in five_look(&r, &store).await {
+                assert_eq!(s.missing_private(), None, "{covered}");
+            }
+            assert_eq!(asked_for(&asked, "since=0&pages"), 1, "{covered}");
+            let left = r.on_disk("kiwi.db");
+            assert!(!left.contains(PRIVATE_ASK) && !left.contains(LETTER));
+            asked.lock().unwrap().clear();
+            for s in five_look(&r, &store).await {
+                assert_eq!(s.missing_private(), None, "{covered}");
+            }
+            assert_eq!(asked_for(&asked, "since=0&"), 0, "{covered}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn who_is_in_no_private_room_downloads_nothing_for_a_missing_private_part() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let asked = serve_counting(&mut r, 1).await;
+        for _ in 0..3 {
+            clean(&r.look(&r.outside, &store).await);
+        }
+        assert_eq!(asked_for(&asked, "since=0&"), 0);
+        reads_it(&r.look(&r.inside, &store).await);
+        assert_eq!(asked_for(&asked, "since=0&pages"), 1);
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_had_loaded_the_old_summary_reads_the_private_part_another_agent_fetched() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let asked = serve_counting(&mut r, 1).await;
+        let (mut one, mut other) = (r.session(&r.inside), r.session(&r.inside));
+        other.pool = one.pool.clone();
+        other.cached(&store).unwrap();
+        assert!(other.covers_sealed());
+        for s in [&mut one, &mut other] {
+            reads_it(&s.state(&store, 50_000).await.unwrap());
+        }
+        assert_eq!(asked_for(&asked, "since=0&pages"), 1);
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_summary_by_older_rules_with_a_private_part_is_renewed_by_anybody_here() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let saved = store.log_load(r.dir.path(), "ROOM").unwrap();
+        let mut base = saved.base.unwrap();
+        base["rules"] = json!(36);
+        let keep = Change::KeepBase { base: &base };
+        assert!(store.log_change("ROOM", keep).unwrap());
+        let asked = serve_counting(&mut r, 1).await;
+        clean(&r.look(&r.outside, &store).await);
+        reads_it(&r.look(&r.inside, &store).await);
+        assert_eq!(asked_for(&asked, "since=0&pages"), 1);
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_stops_while_fetching_a_missing_private_part_hands_over_to_the_next() {
+        for covered in [false, true] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            let asked = serve_counting(&mut r, 1).await;
+            let pool: Arc<Pool> = Arc::default();
+            let mut crew = [0; 4].map(|_| {
+                let mut s = r.session(&r.inside);
+                s.pool = pool.clone();
+                s
+            });
+            let [first, others @ ..] = &mut crew;
+            let stops = async {
+                let begun = async {
+                    loop {
+                        if asked_for(&asked, "since=0&pages") > 0 {
+                            return;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    () = begun => {}
+                    _ = first.state(&store, 50_000) => panic!("it wasn't stopped"),
+                }
+            };
+            let looks = others.iter_mut().map(|s| s.state(&store, 50_000));
+            let all = async { tokio::join!(stops, futures_util::future::join_all(looks)) };
+            let (_, views) = tokio::time::timeout(Duration::from_secs(4), all)
+                .await
+                .unwrap();
+            for view in views {
+                reads_it(&view.unwrap());
+            }
+            assert_eq!(asked_for(&asked, "since=0&pages"), 2, "{covered}");
+            let knows = |s: &Session| !s.reader.rooms.room_keys.is_empty();
+            assert!(knows(first) || !covered);
+            reads_it(&first.state(&store, 50_000).await.unwrap());
+            assert_eq!(asked_for(&asked, "since=0&pages"), 2, "{covered}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_downloads_for_a_private_part_whose_start_the_relay_no_longer_has() {
+        for covered in [false, true] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            let asked = serve_counting(&mut r, 50).await;
+            for s in five_look(&r, &store).await {
+                let tells = !covered || s.me() == "wren";
+                assert_eq!(s.missing_private().is_some(), tells, "{covered}");
+            }
+            let whole = asked_for(&asked, "since=0&pages");
+            assert_eq!(whole, usize::from(!covered), "{covered}");
+            assert_eq!(store.log_aside("ROOM").unwrap(), !covered);
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_everybody_while_a_private_part_is_missing_is_asked_for_once() {
+        for refusal in FOR_EVERYBODY {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", true).await;
+            r.server.abort();
+            let messages = [1, 2].map(|s| envelope(&r.owner, &r.key, s, "hi"));
+            let page = json!({"messages": messages, "head": 4});
+            let (relay, asked, server) = refuses_after_a_page(page, refusal).await;
+            r.url = relay;
+            let pool: Arc<Pool> = Arc::default();
+            let mut crew = [&r.inside, &r.outside, &r.inside].map(|id| {
+                let mut s = r.session(id);
+                s.pool = pool.clone();
+                s
+            });
+            let looks = crew.iter_mut();
+            let looks = looks.map(|s| s.renew(&store, 50_000, WhenLate::Downloads));
+            for look in futures_util::future::join_all(looks).await {
+                assert!(look.is_ok_and(|turn| turn.is_none()));
+            }
+            assert_eq!(asked.lock().unwrap().2, 1);
+            assert!(crew.iter().all(|s| s.covers_sealed()));
+            server.abort();
         }
     }
 
