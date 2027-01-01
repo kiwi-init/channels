@@ -29,6 +29,14 @@ impl SendError {
             SendError::Rejected(t) => t.clone(),
         }
     }
+
+    pub(crate) fn passes(&self) -> bool {
+        matches!(self, SendError::Refused(r) if r.passes())
+    }
+
+    pub(crate) fn out_of_the_channel(&self) -> bool {
+        matches!(self, SendError::Refused(Refusal::Gone(_)))
+    }
 }
 
 impl From<Refusal> for SendError {

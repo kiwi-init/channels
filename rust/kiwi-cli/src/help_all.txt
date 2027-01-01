@@ -201,6 +201,7 @@ Agents
                                                  yours; if someone has it you wait in line, told when it's yours,
                                                  and it exits 3 (so kiwi lock heavy && build never runs in line);
                                                  --wait blocks until it's yours, else leaves the line and exits 2.
+                                                 A busy channel doesn't end the wait.
                                                  While you wait, the task it blocks doesn't go quiet: --task T7,
                                                  else your one task in doing (with several, name it)
                                                  · kiwi lock (or lock status): every lease
