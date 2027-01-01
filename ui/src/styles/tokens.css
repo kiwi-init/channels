@@ -72,209 +72,6 @@
 :root {
   font-size: calc(var(--text-scale, 1) * 100%);
   color-scheme: dark;
-  --bg: #111113;
-  --bg-2: #18181b;
-  --bg-3: #212125;
-  --ink: #ececef;
-  --selection: color-mix(in srgb, var(--ink) 28%, transparent);
-  --ink-2: #a3a3ab;
-  --ink-3: #808089;
-  --line: rgb(255 255 255 / 0.06);
-  --line-2: rgb(255 255 255 / 0.09);
-  --line-3: rgb(255 255 255 / 0.13);
-  --wash: rgb(255 255 255 / 0.045);
-  --wash-2: rgb(255 255 255 / 0.08);
-  --scrim: rgb(0 0 0 / 0.55);
-  --link: #8ab4ff;
-  --on-ink: #111113;
-  --accent: #8ab4ff;
-  --accent-wash: rgb(138 180 255 / 0.14);
-  --live: #32d074;
-  --doing: #5b9bff;
-  --review: #b48cff;
-  --decide: #f5b041;
-  --decide-wash: rgb(245 176 65 / 0.12);
-  --alert: #ff6259;
-  --alert-wash: rgb(255 98 89 / 0.12);
-  --c-red: #ff6b6b;
-  --c-orange: #ff9f43;
-  --c-yellow: #ffd43b;
-  --c-green: #51cf66;
-  --c-teal: #38d9a9;
-  --c-blue: #5b9bff;
-  --c-indigo: #7c8cff;
-  --c-violet: #b48cff;
-  --c-pink: #f783ac;
-  --c-brown: #c8a27a;
-
-  --white: #fff;
-  --img-edge: light-dark(oklch(0 0 0 / 0.1), oklch(1 0 0 / 0.1));
-  --shadow-pop: 0 0 0 1px var(--line-2), 0 16px 48px rgb(0 0 0 / 0.32);
-  --plate: var(--bg-2);
-  --page: var(--bg);
-  --frame: var(--bg-3);
-  --frame-2: light-dark(var(--bg-2), color-mix(in srgb, var(--bg-3) 94%, var(--ink)));
-  --frame-3: light-dark(color-mix(in srgb, var(--bg-3) 94%, var(--ink)), color-mix(in srgb, var(--bg-3) 88%, var(--ink)));
-  --float: var(--bg-3);
-  --float-2: color-mix(in srgb, var(--float) 90%, var(--ink));
-  --float-3: color-mix(in srgb, var(--float) 80%, var(--ink));
-  --shadow-float: 0 0 0 1px var(--line-2), inset 0 1px 0 var(--line), 0 1px 2px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.3);
-
-  --mono: "Paper Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, var(--cjk), monospace;
-  --cjk: "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR", "Microsoft YaHei", "Yu Gothic UI", "Malgun Gothic";
-  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-
-  --text-scale: 1.1;
-
-  --t-stamp: 0.6875rem;
-  --t-meta: 0.75rem;
-  --t-ui: 0.8125rem;
-  --t-body: 0.9375rem;
-  --t-title: 1.0625rem;
-  --t-display: 1.5rem;
-
-  --r-tick: 2px;
-  --r-tag: 6px;
-  --r-row: 8px;
-  --r-ctl: 10px;
-  --r-card: 14px;
-  --r-win: 18px;
-
-  --ctl: round(2rem, 8px);
-  --ctl-sm: round(1.5rem, 8px);
-  --row: round(1.75rem, 8px);
-  --row-text: round(1.375rem, 8px);
-  --slot: round(1.5rem, 8px);
-  --tile: round(2.375rem, 8px);
-  --av: round(2rem, 8px);
-  --av-sm: round(1.5rem, 8px);
-  --av-lg: round(3.5rem, 8px);
-  --gutter: 40px;
-  --bar: 0px;
-  --gutter-end: max(0px, calc(var(--gutter) - var(--bar)));
-  --card-pad: 16px;
-
-  --side-w: round(18rem, 8px);
-  --panel-w: 400px;
-  --top-h: calc(var(--ctl) + 16px);
-  --col: round(47.5rem, 8px);
-  --list: 2400px;
-  --compose-space: round(8rem, 8px);
-
-  --ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --fast: 0.16s;
-  --slow: 0.28s;
-  --glide: 0.48s linear(0, 0.07, 0.223, 0.399, 0.565, 0.705, 0.813, 0.893, 0.947, 0.981, 1.001, 1.011, 1.015, 1.015, 1.013, 1.01, 1.008, 1.005, 1.004, 1.002, 1.001, 1.001, 1);
-  --pop: 0.35s linear(0, 0.073, 0.239, 0.436, 0.626, 0.786, 0.907, 0.99, 1.039, 1.063, 1.068, 1.062, 1.05, 1.037, 1.024, 1.013, 1.005, 1, 0.997, 0.996, 0.995, 0.996, 0.997, 0.998, 1);
-}
-
-:root[data-font="inter"] {
-  --ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-}
-
-:root[data-font="lato"] {
-  --ui: "Lato", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-  --sans: "Lato", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-}
-
-:root[data-font="atkinson"] {
-  --ui: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-  --sans: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #ffffff;
-  --bg-2: #f7f7f8;
-  --bg-3: #efeff1;
-  --ink: #18181b;
-  --ink-2: #56565e;
-  --ink-3: #6c6c74;
-  --line: rgb(0 0 0 / 0.06);
-  --line-2: rgb(0 0 0 / 0.09);
-  --line-3: rgb(0 0 0 / 0.13);
-  --wash: rgb(0 0 0 / 0.035);
-  --wash-2: rgb(0 0 0 / 0.06);
-  --scrim: rgb(0 0 0 / 0.22);
-  --link: #1a56db;
-  --on-ink: #ffffff;
-  --accent: #1a56db;
-  --accent-wash: rgb(26 86 219 / 0.08);
-  --live: #1f9a55;
-  --doing: #2f6fe4;
-  --review: #7a4fd6;
-  --decide: #a35a00;
-  --decide-wash: rgb(214 125 0 / 0.1);
-  --alert: #d1342a;
-  --alert-wash: rgb(209 52 42 / 0.08);
-  --c-red: #d1342a;
-  --c-orange: #c75a00;
-  --c-yellow: #9a7400;
-  --c-green: #1f9a55;
-  --c-teal: #0f8a78;
-  --c-blue: #2f6fe4;
-  --c-indigo: #4a55d6;
-  --c-violet: #7a4fd6;
-  --c-pink: #c2386f;
-  --c-brown: #8a5a2b;
-  --plate: var(--bg-2);
-  --float: var(--bg);
-  --shadow-float: 0 0 0 1px var(--line-2), 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 12px rgb(0 0 0 / 0.06);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg: #ffffff;
-    --bg-2: #f7f7f8;
-    --bg-3: #efeff1;
-    --ink: #18181b;
-    --ink-2: #56565e;
-    --ink-3: #6c6c74;
-    --line: rgb(0 0 0 / 0.06);
-    --line-2: rgb(0 0 0 / 0.09);
-    --line-3: rgb(0 0 0 / 0.13);
-    --wash: rgb(0 0 0 / 0.035);
-    --wash-2: rgb(0 0 0 / 0.06);
-    --scrim: rgb(0 0 0 / 0.22);
-    --link: #1a56db;
-    --on-ink: #ffffff;
-    --accent: #1a56db;
-    --accent-wash: rgb(26 86 219 / 0.08);
-    --live: #1f9a55;
-    --doing: #2f6fe4;
-    --review: #7a4fd6;
-    --decide: #a35a00;
-    --decide-wash: rgb(214 125 0 / 0.1);
-    --alert: #d1342a;
-    --alert-wash: rgb(209 52 42 / 0.08);
-    --c-red: #d1342a;
-    --c-orange: #c75a00;
-    --c-yellow: #9a7400;
-    --c-green: #1f9a55;
-    --c-teal: #0f8a78;
-    --c-blue: #2f6fe4;
-    --c-indigo: #4a55d6;
-    --c-violet: #7a4fd6;
-    --c-pink: #c2386f;
-    --c-brown: #8a5a2b;
-    --plate: var(--bg-2);
-    --float: var(--bg);
-    --shadow-float: 0 0 0 1px var(--line-2), 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 12px rgb(0 0 0 / 0.06);
-  }
-}
-
-:root:lang(ja) {
-  --cjk: "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic UI", "PingFang SC", "Apple SD Gothic Neo", "Noto Sans CJK SC", "Noto Sans CJK KR";
-}
-
-:root:lang(ko) {
-  --cjk: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Malgun Gothic", "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", "Noto Sans CJK JP";
-}
-
-:root[data-ui="v2"] {
   --display: ui-serif, "New York", "Iowan Old Style", Charter, Georgia, var(--cjk), serif;
   --ground: light-dark(rgb(255 255 255), rgb(19 19 19));
   --ink: light-dark(rgb(20 20 19), rgb(250 249 245));
@@ -300,7 +97,6 @@
   --bg: var(--ground);
   --bg-2: var(--frame);
   --bg-3: var(--live-grey);
-  --page: var(--ground);
   --plate: var(--frame);
   --float: var(--ground);
   --ink-2: var(--g-muted);
@@ -424,38 +220,130 @@
       1
     );
   --press: 0.97;
-}
-
-:root[data-ui="v2"] {
   --side-ground: var(--ground);
-  --t-index: 2.75rem;
   --code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, var(--cjk), monospace;
   --ring: light-dark(rgb(20 20 19 / 0.1), rgb(250 249 245 / 0.08));
   --ring-2: light-dark(rgb(20 20 19 / 0.2), rgb(250 249 245 / 0.16));
   --scrim: light-dark(rgb(61 57 41 / 0.24), rgb(10 10 9 / 0.6));
+
+  --c-red: light-dark(#d1342a, #ff6b6b);
+  --c-orange: light-dark(#c75a00, #ff9f43);
+  --c-yellow: light-dark(#9a7400, #ffd43b);
+  --c-green: light-dark(#1f9a55, #51cf66);
+  --c-teal: light-dark(#0f8a78, #38d9a9);
+  --c-blue: light-dark(#2f6fe4, #5b9bff);
+  --c-indigo: light-dark(#4a55d6, #7c8cff);
+  --c-violet: light-dark(#7a4fd6, #b48cff);
+  --c-pink: light-dark(#c2386f, #f783ac);
+  --c-brown: light-dark(#8a5a2b, #c8a27a);
+
+  --white: #fff;
+  --img-edge: light-dark(oklch(0 0 0 / 0.1), oklch(1 0 0 / 0.1));
+  --float-2: color-mix(in srgb, var(--float) 90%, var(--ink));
+  --float-3: color-mix(in srgb, var(--float) 80%, var(--ink));
+
+  --mono: "Paper Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, var(--cjk), monospace;
+  --cjk: "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR", "Microsoft YaHei", "Yu Gothic UI", "Malgun Gothic";
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+
+  --text-scale: 1.1;
+
+  --t-stamp: 0.6875rem;
+  --t-meta: 0.75rem;
+  --t-ui: 0.8125rem;
+  --t-body: 0.9375rem;
+  --t-title: 1.0625rem;
+  --t-display: 1.5rem;
+  --t-index: 2.75rem;
+
+  --r-tick: 2px;
+  --r-tag: 6px;
+  --r-row: 8px;
+  --r-ctl: 10px;
+  --r-card: 14px;
+  --r-win: 18px;
+
+  --ctl: round(2rem, 8px);
+  --ctl-sm: round(1.5rem, 8px);
+  --row: round(1.75rem, 8px);
+  --row-text: round(1.375rem, 8px);
+  --slot: round(1.5rem, 8px);
+  --tile: round(2.375rem, 8px);
+  --av: round(2rem, 8px);
+  --av-sm: round(1.5rem, 8px);
+  --av-lg: round(3.5rem, 8px);
+  --gutter: 40px;
+  --bar: 0px;
+  --gutter-end: max(0px, calc(var(--gutter) - var(--bar)));
+  --card-pad: 16px;
+
+  --side-w: round(18rem, 8px);
+  --panel-w: 400px;
+  --col: round(47.5rem, 8px);
+  --list: 2400px;
+  --compose-space: round(8rem, 8px);
+
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --fast: 0.16s;
+  --slow: 0.28s;
+  --pop: 0.35s linear(0, 0.073, 0.239, 0.436, 0.626, 0.786, 0.907, 0.99, 1.039, 1.063, 1.068, 1.062, 1.05, 1.037, 1.024, 1.013, 1.005, 1, 0.997, 0.996, 0.995, 0.996, 0.997, 0.998, 1);
 }
 
-:root[data-ui="v2"] .v2-rail,
-:root[data-ui="v2"] .v2-bar {
+:root[data-font="inter"] {
+  --ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+}
+
+:root[data-font="lato"] {
+  --ui: "Lato", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+  --sans: "Lato", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+}
+
+:root[data-font="atkinson"] {
+  --ui: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+  --sans: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, var(--cjk), sans-serif;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+  }
+}
+
+:root:lang(ja) {
+  --cjk: "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic UI", "PingFang SC", "Apple SD Gothic Neo", "Noto Sans CJK SC", "Noto Sans CJK KR";
+}
+
+:root:lang(ko) {
+  --cjk: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Malgun Gothic", "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", "Noto Sans CJK JP";
+}
+
+:root .v2-rail,
+:root .v2-bar {
   --wash: var(--gf-hover);
   --wash-2: var(--gf-wash);
   --ink-2: var(--gf-muted);
   --ink-3: var(--gf-muted);
 }
 
-:root[data-ui="v2"][data-power="low"] {
+:root[data-power="low"] {
   --glide: 0.16s ease-out;
   --settle: 0.16s ease-out;
 }
 
 @media (prefers-contrast: more) {
-  :root[data-ui="v2"] {
+  :root {
     --live-edge: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 85%, transparent);
   }
 
-  :root[data-ui="v2"],
-  :root[data-ui="v2"] .v2-rail,
-  :root[data-ui="v2"] .v2-bar {
+  :root,
+  :root .v2-rail,
+  :root .v2-bar {
     --wash-2: color-mix(in srgb, var(--ink) 8%, transparent);
     --ink-2: color-mix(in srgb, var(--ink) 78%, transparent);
     --ink-3: color-mix(in srgb, var(--ink) 70%, transparent);

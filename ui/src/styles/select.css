@@ -1,31 +1,31 @@
-:root[data-ui="v2"] {
+:root {
   -webkit-user-select: none;
   user-select: none;
 }
 
-:root[data-ui="v2"] :is(.md, .msg-text, .msg-quote-text, .spec-doc, .spec-diff-text) {
+:root :is(.md, .msg-text, .msg-quote-text, .spec-doc, .spec-diff-text) {
   -webkit-user-select: text;
   user-select: text;
 }
 
-:root[data-ui="v2"] .ctl-page .md {
+:root .ctl-page .md {
   -webkit-user-select: none;
   user-select: none;
 }
 
-:root[data-ui="v2"] :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"]),
-:root[data-ui="v2"] :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"]) * {
+:root :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"]),
+:root :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"]) * {
   -webkit-user-select: none;
   user-select: none;
 }
 
-:root[data-ui="v2"]
+:root
   :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable]:not([contenteditable="false"]), :is(pre, code, samp):not(button *)) {
   -webkit-user-select: text;
   user-select: text;
 }
 
-:root[data-ui="v2"] :is(.start-digits, .start-code, .start-gh-code, .invite-box code) {
+:root :is(.start-digits, .start-code, .start-gh-code, .invite-box code) {
   -webkit-user-select: all;
   user-select: all;
 }

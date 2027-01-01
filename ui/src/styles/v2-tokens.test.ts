@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 const tokens = readFileSync(join(import.meta.dir, "tokens.css"), "utf8")
 const v2 = readFileSync(join(import.meta.dir, "v2.css"), "utf8")
-const block = tokens.slice(tokens.indexOf(':root[data-ui="v2"] {'), tokens.indexOf("}", tokens.indexOf(':root[data-ui="v2"] {')))
+const block = tokens.slice(tokens.indexOf(":root {"), tokens.indexOf("}", tokens.indexOf(":root {")))
 
 describe("v2 takes its colours from the warm ivory and slate palette", () => {
   test("every ground and ink is a light/dark pair: #fff by day, #131313 by night", () => {
@@ -21,10 +21,10 @@ describe("v2 takes its colours from the warm ivory and slate palette", () => {
     expect(block).toContain("--frame: var(--ground);")
   })
 
-  test("the only accents are safe, unsafe and clay, and needs-you is unsafe", () => {
+  test("the only warm colours are safe, unsafe, clay and the scrim, and needs-you is unsafe", () => {
     for (const [, name, value] of block.matchAll(/--([\w-]+): ([^;]+);/g)) {
       const accent = [...value!.matchAll(/rgb\(([\d.]+) ([\d.]+) ([\d.]+)/g)].some(([, r, , b]) => Number(r) - Number(b) > 12)
-      if (accent) expect(["safe", "unsafe", "clay"]).toContain(name)
+      if (accent) expect(["safe", "unsafe", "clay", "scrim"]).toContain(name)
     }
     expect(block).toContain("--decide: var(--unsafe);")
   })
@@ -58,7 +58,7 @@ describe("v2 takes its colours from the warm ivory and slate palette", () => {
     expect(block).toContain("--quick: 0.14s ease-out;")
     expect(block).toMatch(/--glide: 0\.4\ds\s+linear\(/)
     expect(block).toMatch(/--settle: 0\.4\ds\s+linear\(/)
-    expect(tokens).toMatch(/:root\[data-ui="v2"\]\[data-power="low"\] \{\s*--glide: 0\.16s ease-out;\s*--settle: 0\.16s ease-out;/)
+    expect(tokens).toMatch(/:root\[data-power="low"\] \{\s*--glide: 0\.16s ease-out;\s*--settle: 0\.16s ease-out;/)
     expect(v2).not.toContain("var(--fast) var(--ease)")
     expect(v2).toContain("scale: var(--press);")
   })

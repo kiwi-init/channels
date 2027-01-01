@@ -7,7 +7,7 @@ import { holdStill } from "~/kit/hold-still"
 const css = ["select", "v2"].map((name) => readFileSync(join(import.meta.dir, `../styles/${name}.css`), "utf8")).join("\n")
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m, at) => ({ at, selector: m[1]!.trim(), body: m[2]! }))
 const select = (body: string): string | undefined => /(?:^|;|\s)user-select:\s*([a-z]+)/.exec(body)?.[1]
-const shared = rules.filter((r) => r.selector.startsWith(':root[data-ui="v2"]') && select(r.body) !== undefined)
+const shared = rules.filter((r) => r.selector.startsWith(":root") && select(r.body) !== undefined)
 const ruleFor = (value: string, part: string) => shared.find((r) => select(r.body) === value && r.selector.includes(part))
 
 const v2Files = readdirSync(import.meta.dir).filter((f) => f.endsWith(".tsx"))
@@ -15,7 +15,7 @@ const read = (f: string) => readFileSync(join(import.meta.dir, f), "utf8")
 
 describe("v2 selects only what people want to copy", () => {
   test("the whole v2 page starts unselectable, in WebKit too", () => {
-    const base = shared.find((r) => r.selector === ':root[data-ui="v2"]')
+    const base = shared.find((r) => r.selector === ":root")
     expect(base?.body).toContain("-webkit-user-select: none")
     expect(select(base?.body ?? "")).toBe("none")
   })
