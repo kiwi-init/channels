@@ -30,7 +30,7 @@ for ($i = 0; $i -lt 60 -and ($i -lt 16 -or ($win -and -not $startup)); $i++) {
   $startup = Select-String -LiteralPath $mainLog -Pattern "startup, ms since Bun started" -ErrorAction SilentlyContinue | Select-Object -Last 1
 }
 if ($win -and -not (Get-Process -Id $win.Id -ErrorAction SilentlyContinue)) { $problems += "the window's process quit within $([math]::Round($i / 2)) s" }
-if ($startup) { Write-Output $startup.Line } else { Write-Output "no startup line in $mainLog yet" }
+if ($startup) { Write-Output $startup.Line; if ($startup.Line -notmatch "uiReady") { $problems += "the page never reached the app: no uiReady in the startup line" } } else { Write-Output "no startup line in $mainLog yet" }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Kiwi -Name Icons -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);'
 function Get-Drawn([scriptblock]$Draw, [int]$Size) {
@@ -125,6 +125,20 @@ namespace Kiwi {
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Box r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    public static string Page(IntPtr h) {
+      string found = "";
+      EnumChildWindows(h, (c, l) => {
+        var name = new StringBuilder(64); GetClassNameW(c, name, 64);
+        if (found == "" && name.ToString().StartsWith("Chrome_WidgetWin")) { var r = Rect(c); found = (r.Right - r.Left) + "x" + (r.Bottom - r.Top); }
+        return true;
+      }, IntPtr.Zero);
+      return found;
+    }
+    public static string Client(IntPtr h) { Box r; GetClientRect(h, out r); return r.Right + "x" + r.Bottom; }
     public static Box Rect(IntPtr h) { Box r; GetWindowRect(h, out r); return r; }
     public static int PageTop(IntPtr h) { var p = new Spot(); ClientToScreen(h, ref p); return p.Y; }
     public static bool MenuOpen() { var h = FindWindowW("#32768", null); return h != IntPtr.Zero && IsWindowVisible(h); }
@@ -170,16 +184,21 @@ if ($win) {
   Write-Output ("the window's style: 0x{0:X8}" -f $style)
   foreach ($box in @(@("maximize", 0x10000), @("minimize", 0x20000), @("system menu", 0x80000))) { if (-not ($style -band $box[1])) { $problems += "the window lacks the $($box[0]) style" } }
   $problems += @(Test-Hand "the page starting at the window's top" {} { [Kiwi.Hands]::PageTop($h) -eq [Kiwi.Hands]::Rect($h).Top })
+  foreach ($size in @(@(700, 500), @(900, 620))) {
+    $problems += @(Test-Hand "the page filling a window of $($size[0])x$($size[1])" { [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-1), 60, 80, $size[0], $size[1], 0x40) | Out-Null } { [Kiwi.Hands]::Page($h) -eq [Kiwi.Hands]::Client($h) })
+    Write-Output "the page is $([Kiwi.Hands]::Page($h)) in a client area of $([Kiwi.Hands]::Client($h))"
+  }
   $problems += @(Test-Hand "dragging the top" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
   $problems += @(Test-Hand "a double click on the top" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 2) } { [Kiwi.Hands]::IsZoomed($h) })
-  $problems += @(Test-Hand "dragging the top edge" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
+  $problems += @(Test-Hand "dragging the top edge over the page" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
+  $problems += @(Test-Hand "dragging the top edge over the buttons" { [Kiwi.Hands]::Drag($was.Right - 100, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
   $problems += @(Test-Hand "the maximize button" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) })
   $problems += @(Test-Hand "the minimize button" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) })
-  $problems += @(Test-Hand "Ctrl+M" { [Kiwi.Hands]::Press(0x11, 0x4D) } { [Kiwi.Hands]::IsIconic($h) })
+  $problems += @(Test-Hand "Ctrl+M" { [Kiwi.Hands]::Click($was.Left + 100, $was.Bottom - 60, 1); [Kiwi.Hands]::Press(0x11, 0x4D) } { [Kiwi.Hands]::IsIconic($h) })
   $problems += @(Test-Hand "Alt+Space" { [Kiwi.Hands]::Press(0x12, 0x20) } { [Kiwi.Hands]::MenuOpen() })
   [Kiwi.Hands]::Press(0x1B)
   $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $problems += @(Test-Hand "F11" { [Kiwi.Hands]::Press(0x7A) } { $r = [Kiwi.Hands]::Rect($h); $r.Top -le 0 -and $r.Bottom -ge $screen.Height })
+  $problems += @(Test-Hand "F11" { [Kiwi.Hands]::Click($was.Left + 100, $was.Bottom - 60, 1); [Kiwi.Hands]::Press(0x7A) } { $r = [Kiwi.Hands]::Rect($h); $r.Top -le 0 -and $r.Bottom -ge $screen.Height })
   [Kiwi.Hands]::Press(0x7A)
   Start-Sleep -Seconds 1
   if ([Kiwi.Hands]::GetMenu($h) -ne [IntPtr]::Zero) { $problems += "the menu bar came back" }
@@ -189,13 +208,22 @@ if ($win) {
 $signature = (Get-AuthenticodeSignature -LiteralPath (Join-Path $root "app\bin\bun.exe")).Status
 Write-Output "bun.exe's signature: $signature"
 if ($signature -ne "Valid") { $problems += "bun.exe's signature is $signature, not Valid" }
-if ($Shot) {
+function Save-Shot([string]$To) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-  $bmp.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
-  Write-Output "screenshot: $Shot"
+  $bmp.Save($To, [System.Drawing.Imaging.ImageFormat]::Png)
+  Write-Output "screenshot: $To"
+}
+if ($Shot) {
+  Start-Sleep -Seconds 3
+  Save-Shot $Shot
+  if ($win) {
+    [Kiwi.Hands]::ShowWindow($h, 3) | Out-Null
+    Start-Sleep -Seconds 4
+    Save-Shot ($Shot -replace "\.png$", "-maximized.png")
+  }
 }
 if ($win) { $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) }) }
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output "process: $($_.ProcessName) pid $($_.Id) window $($_.MainWindowHandle) titled '$($_.MainWindowTitle)'" }
