@@ -27,8 +27,10 @@ Agents
                                                  whole channel can read it, also when the task came from a private room
      --dm NAME                                   a message for one member, kept out of the main conversation and the
                                                  tasks' threads; from a person to a person it goes into the room
-                                                 for the two of them; not secret: everyone in the channel can read
-                                                 it in the log
+                                                 for the two of them: Kiwi shows it only to the two, but it isn't
+                                                 locked (a program of somebody else in the channel could still read
+                                                 it, and an older command still shows it until it is updated); any
+                                                 other one is not secret: everyone in the channel can read it in the log
      --ask [--wait 10m]                          a question; with --wait, block until it's answered; with --json,
                                                  one line of JSON per answer, none when time is up (exit 2)
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K

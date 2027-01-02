@@ -64,7 +64,7 @@ const TASK_THREAD_OPS: [&str; 6] = [
     "task.wake",
 ];
 
-fn event_number(m: &Message, key: &str) -> Option<i64> {
+pub(crate) fn event_number(m: &Message, key: &str) -> Option<i64> {
     let v = m.ev.as_ref()?.get(key)?;
     v.as_i64().or_else(|| {
         v.as_f64()
@@ -166,6 +166,31 @@ pub fn place_of_message(
     place_parent(m)
         .and_then(place_at)
         .unwrap_or_else(|| own_place(tasks, members, m))
+}
+
+pub fn surely_in(state: &ChannelState, look: &AskLookup, m: &Message) -> Option<String> {
+    let said = look.room_at(m.seq).cloned().or_else(|| m.room.clone());
+    if let Some(room) = said.filter(|room| room != GENERAL_ROOM) {
+        return Some(room);
+    }
+    if look.is_lost(m.seq) {
+        return None;
+    }
+    let general = || Some(GENERAL_ROOM.to_owned());
+    let parent = match place_parent(m) {
+        Some(parent) if !state.tasks.contains_key(&parent) => parent,
+        _ => return general(),
+    };
+    let top = look.top_of(m.seq);
+    if top == m.seq || look.is_lost(parent) {
+        return None;
+    }
+    if state.tasks.contains_key(&top) {
+        return general();
+    }
+    (look.holds(top) && !look.is_lost(top))
+        .then(|| look.room_at(top).cloned().or_else(general))
+        .flatten()
 }
 
 const UNKNOWN_ROOM: &str = "?";

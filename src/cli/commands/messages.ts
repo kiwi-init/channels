@@ -58,6 +58,7 @@ import { args, opt, optionsInOrder, unexpectedOptions } from "../args.ts";
 import { blankPlace, parseWhere, repeatedPlace, replyNumbers } from "../where.ts";
 import { docPlaceOf, goesToGeneral } from "../../agent/docs.ts";
 import { NOT_DIRECT_ASK } from "../../agent/messaging.ts";
+import { elsewhere } from "@kiwi/core/state/outside.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, err, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
@@ -325,6 +326,8 @@ export const messageCommands: Record<string, Command> = {
       const { messages, state: folded } = yield* s.state();
       const found = yield* s.message(seq, messages, folded);
       const said = found && !ignored(folded.trust.get(seq)) ? asKept(found, folded) : yield* die(notShown(seq));
+      const outside = s.outside(folded);
+      if (outside.hides(said)) return yield* die(elsewhere(`#${seq}`));
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
         yield* noteRead(s);
@@ -337,11 +340,12 @@ export const messageCommands: Record<string, Command> = {
         }),
       );
       const root = folded.threadOf.get(seq) ?? seq;
-      const answers = yield* s.threadMessages(root, messages, folded);
-      const read = [...new Map([...messages, ...answers, said].map((x) => [x.seq, x])).values()];
+      const all = yield* s.threadMessages(root, messages, folded);
+      const answers = all.filter((x) => !outside.hides(x));
+      const read = [...new Map([...messages, ...all, said].map((x) => [x.seq, x])).values()];
       const state = withEdits(folded, yield* s.editsFor([seq, ...answers.map((x) => x.seq)], read, folded));
       const thread = answers.map((x) => asKept(x, state));
-      const known = [...messages.map((x) => asKept(x, state)), ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))];
+      const known = [...messages.filter((x) => !outside.hides(x)).map((x) => asKept(x, state)), ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))];
       const dir = args[2] ?? joinPath(home(), "downloads", s.ch.roomId);
       const { images, kept } = yield* saveMessage(s.ch, m, dir);
       const missing = m.imgs?.length ? missingImages(seq, m.imgs.length, images.length) : null;
@@ -362,6 +366,8 @@ export const messageCommands: Record<string, Command> = {
         const s = yield* readSession();
         const { messages: held, state } = yield* s.state();
         const room = opt.room === undefined ? undefined : yield* s.roomId(opt.room, state);
+        const outside = s.outside(state);
+        if (room !== undefined && outside.hidesRoom(room)) return yield* die(elsewhere(`#${room}`));
         const task = opt.task === undefined ? undefined : (parseTaskId(opt.task) ?? (yield* die(`no task ${opt.task}`)));
         if (task !== undefined && !state.tasks.has(task)) return yield* die(`no task T${task}`);
         const aged = task !== undefined && threadForgotten(state, task);
@@ -377,6 +383,7 @@ export const messageCommands: Record<string, Command> = {
           m.seq > since &&
           (opt.all || !isQuiet(m)) &&
           !ignored(state.trust.get(m.seq)) &&
+          !outside.hides(m) &&
           (room === undefined || (m.kind !== "event" && state.roomOf.get(m.seq) === room)) &&
           (task === undefined || here);
         const n = Number(opt.n ?? 30);

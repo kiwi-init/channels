@@ -4,7 +4,7 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::behind::{STILL_FETCHING, gone_note};
-use crate::session::dm_room::{everyone_reads, other_in};
+use crate::session::dm_room::{other_in, two_read};
 use crate::session::doc_write::{LineEnd, doc_place_of, goes_to_general};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
@@ -23,6 +23,7 @@ use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::ChannelState;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::older_edits::edits_among;
+use kiwi_core::state::outside::Outside;
 use kiwi_core::state::places::{
     Answered, Outgoing, ThreadAsk, choose_thread, open_direct, replied_at, went_to,
 };
@@ -166,7 +167,7 @@ async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     s.look_again();
     let now = now_ms();
     let view = s
-        .state_to_read(&shared.store, now)
+        .view_to_show(&shared.store, now)
         .await
         .map_err(|e| fail(e.text()))?;
     let from = match named {
@@ -334,7 +335,7 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     let mut view = s
-        .state_to_read(&shared.store, now_ms())
+        .view_to_show(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
     let mut said = s
@@ -344,6 +345,13 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
         .map(|m| as_kept(m, &view.state))
         .ok_or_else(|| fail(not_shown(seq)))?;
+    let (older, me) = (s.saved_places(), s.me().to_owned());
+    let look = AskLookup::over(&view.state, &older);
+    let outside = Outside::of(&view.state, look, Some(&me));
+    if outside.hides(&said) {
+        let why = s.not_here(&view.state, &format!("#{seq}")).await;
+        return Err(fail(why));
+    }
     // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
     // images and files in the shared doc, not on the message: read them from there.
     let no_media = ["imgs", "files"].iter().all(|k| {
@@ -426,7 +434,9 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .as_ref()
             .is_some_and(|t| t.iter().any(|n| n == s.me()));
     let mut thread = s.with_thread(&said, &view.messages, &view.state).await;
-    view.state.edits = edits_among(&view.state, &thread.messages);
+    let edits = edits_among(&view.state, &thread.messages);
+    thread.messages.retain(|m| !outside.hides(m));
+    view.state.edits = edits;
     thread.messages = thread
         .messages
         .into_iter()
@@ -1101,7 +1111,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         )
         .or_else(|| {
             let at = parent.as_ref().and_then(|at| at.room.as_deref());
-            everyone_reads(&view.state, s.me(), &wired(&view.state, at.or(room)?))
+            two_read(&view.state, s.me(), &wired(&view.state, at.or(room)?))
         });
         // messages.ts notes: a long line in #general is told so.
         let general = goes_to_general(task, dm, room, parent.as_ref());
@@ -1952,7 +1962,7 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let mut s = seat.lock().await;
         s.look_again();
         let view = s
-            .state_to_read(&shared.store, now_ms())
+            .view_to_show(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
         let state = &view.state;
@@ -1961,7 +1971,9 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .into_iter()
             .map(|m| as_kept(m, state))
             .collect();
-        query_tables(state, &kept, s.me())
+        let older = s.saved_places();
+        let outside = Outside::of(state, AskLookup::over(state, &older), Some(s.me()));
+        query_tables(state, &kept, s.me(), &outside)
     };
     tokio::task::spawn_blocking(move || run_query(&sql, &tables))
         .await
@@ -2079,7 +2091,7 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let mut s = seat.lock().await;
         s.look_again();
         let view = s
-            .state_to_read(&shared.store, now)
+            .view_to_show(&shared.store, now)
             .await
             .map_err(|e| fail(e.text()))?;
         let unread = s
@@ -2222,7 +2234,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     let view = s
-        .state_to_read(&shared.store, now_ms())
+        .view_to_show(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
@@ -2231,6 +2243,11 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Some(r) => Some(crate::session::post::room_id(state, Some(r)).map_err(fail)?),
         None => None,
     };
+    let older = s.saved_places();
+    let outside = Outside::of(state, AskLookup::over(state, &older), Some(&me));
+    if let Some(id) = room.as_deref().filter(|id| outside.hides_room(id)) {
+        return Err(fail(s.not_here(state, &format!("#{id}")).await));
+    }
     if let Some(t) = task
         && !state.tasks.contains_key(&t)
     {
@@ -2269,6 +2286,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         m.seq > since
             && (all || !is_quiet(m))
             && !ignored(state.trust.get(&m.seq).copied())
+            && !outside.hides(m)
             && room.as_deref().is_none_or(|r| {
                 m.kind != "event"
                     && state
@@ -2411,6 +2429,7 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .gone
         .map(gone_note)
         .into_iter()
+        .chain(s.direct_waits(u.direct).map(str::to_owned))
         .chain(
             u.messages
                 .iter()

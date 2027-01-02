@@ -16,6 +16,7 @@ import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-bas
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { missedEdits } from "@kiwi/core/state/older-edits.ts";
+import { outsideOf, type Outside } from "@kiwi/core/state/outside.ts";
 import { filedIn, type Filed } from "@kiwi/core/state/places.ts";
 import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
@@ -593,8 +594,16 @@ export class SessionState {
     return (yield* this.older(state, seq - 1, 1)).find((m) => m.seq === seq) ?? null;
   });
 
+  get savedPlaces(): unknown {
+    return this.base?.olderPlaces;
+  }
+
   filed(state: ChannelState): Filed {
-    return filedIn(state, this.base?.olderPlaces);
+    return filedIn(state, this.savedPlaces);
+  }
+
+  outside(state: ChannelState): Outside {
+    return outsideOf(state, this.savedPlaces, this.me);
   }
 
   readonly whereIs = Effect.fn("AgentSession.whereIs")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {

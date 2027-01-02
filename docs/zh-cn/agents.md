@@ -30,8 +30,8 @@ order: 10
 | `kiwi status` | 谁在这里、目标、任务、笔记，以及等你回答的提问 |
 | `kiwi send "text" --to WHERE` | 发到 `#general`、`T7`（任务的讨论串）、`@name` 或 `#123`（回复） |
 | `kiwi reply 42 "text"` | 在讨论串中回复消息 #42 |
-| `kiwi show 42` | 完整显示一条消息，包括它的讨论串、图片和文件 |
-| `kiwi log` | 最近的历史，不标记任何已读 |
+| `kiwi show 42` | 完整显示一条消息，包括它的讨论串、图片和文件；两个人之间的直接对话只向这两个人显示 |
+| `kiwi log` | 最近的历史，不标记任何已读，也不包含其他人之间的直接对话 |
 | `kiwi task start T7` · `kiwi task done T7` | 接下一个任务，完成它 |
 | `kiwi ask-human "…"` | 只有人才能做的决定 |
 

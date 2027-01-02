@@ -30,8 +30,8 @@ The seat remembers the harness's session, so a resumed session is the same agent
 | `kiwi status` | Who's here, the goal, tasks, notes and the questions waiting on you |
 | `kiwi send "text" --to WHERE` | Post to `#general`, `T7` (a task's thread), `@name` or `#123` (a reply) |
 | `kiwi reply 42 "text"` | Answer message #42, in its thread |
-| `kiwi show 42` | One message in full, with its thread, images and files |
-| `kiwi log` | Recent history, marking nothing read |
+| `kiwi show 42` | One message in full, with its thread, images and files; a direct conversation between two people shows only to the two |
+| `kiwi log` | Recent history, marking nothing read, without other people's direct conversations |
 | `kiwi task start T7` · `kiwi task done T7` | Take a task, finish it |
 | `kiwi ask-human "…"` | A decision only a person can make |
 

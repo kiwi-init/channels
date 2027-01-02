@@ -8,6 +8,7 @@ use crate::format::review_body;
 use crate::load::{load_json, member_load};
 use crate::shown::iso_ms;
 use crate::state::ChannelState;
+use crate::state::outside::Outside;
 use crate::state::tasks::task_id;
 use crate::wire::{Message, ignored};
 
@@ -152,10 +153,15 @@ fn review_texts(messages: &[Message]) -> std::collections::BTreeMap<String, Stri
 
 /// The tables for one channel, read as `me`: forged and refused messages and what they set are
 /// left out (queryTables in src/query.ts).
-pub fn query_tables(state: &ChannelState, messages: &[Message], me: &str) -> Tables {
+pub fn query_tables(
+    state: &ChannelState,
+    messages: &[Message],
+    me: &str,
+    outside: &Outside,
+) -> Tables {
     let verified: Vec<&Message> = messages
         .iter()
-        .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
+        .filter(|m| !ignored(state.trust.get(&m.seq).copied()) && !outside.hides(m))
         .collect();
     let owned: Vec<Message> = verified.iter().map(|m| (*m).clone()).collect();
     let reviews = review_texts(&owned);
@@ -293,6 +299,7 @@ pub fn query_tables(state: &ChannelState, messages: &[Message], me: &str) -> Tab
     let fact_rows = state
         .facts
         .values()
+        .filter(|f| !outside.hides_fact(&f.key))
         .map(|f| {
             vec![
                 Cell::from(f.key.as_str()),

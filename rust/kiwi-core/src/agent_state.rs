@@ -15,7 +15,9 @@ use crate::js;
 use crate::personality::persona_answers;
 use crate::room_rules::{root_of, sent_here, sent_to};
 use crate::serde_util::is_false;
+use crate::state::asks::AskLookup;
 use crate::state::asks::lead_answer_of;
+use crate::state::outside::Outside;
 use crate::state::people::is_person;
 use crate::state::places::thread_members;
 use crate::state::rooms::message_sent_to;
@@ -85,13 +87,15 @@ pub struct Delivery {
     /// A loop session: while its round waits on a verdict, only what changes its work.
     #[serde(default, rename = "loop", skip_serializing_if = "is_false")]
     pub loop_: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub by_agent: bool,
 }
 
 // ---- src/agent/wants.ts ----
 
 /// `narrows(d)`: whether a delivery keeps to less than the seat's usual view.
 pub fn narrows(d: &Delivery) -> bool {
-    d.thread.is_some() || d.room.is_some() || d.for_me || d.loop_
+    d.thread.is_some() || d.room.is_some() || d.for_me || d.loop_ || d.by_agent
 }
 
 /// `waitingTask(state, me)`: the first task `me` owns that isn't done and has a round open for
@@ -321,6 +325,12 @@ pub fn wants(me: &str, m: &Message, state: Option<&ChannelState>, d: &Delivery) 
             if truthy(Some(list)) && !ev_sent_to(list, me, s) {
                 return false;
             }
+        }
+    }
+    if let Some(s) = state {
+        let outside = |who| Outside::of(s, AskLookup::of(s), who);
+        if (event && outside(Some(me)).surely_hides(m)) || (d.by_agent && outside(None).hides(m)) {
+            return false;
         }
     }
     if !event {

@@ -1,3 +1,4 @@
+use super::dm_room::kept_from_agent;
 use super::history::{self, Access, Opened};
 use super::relay_api::Refusal;
 use super::state::Session;
@@ -43,6 +44,7 @@ struct Scan {
     from: i64,
     to: i64,
     held: Option<i64>,
+    direct: Option<i64>,
     found: Vec<Message>,
     waits: BTreeMap<i64, i64>,
     gone: Option<Range>,
@@ -63,6 +65,7 @@ impl Drop for Scan {
 pub(super) struct Older {
     pub messages: Vec<Message>,
     pub held: Option<i64>,
+    pub direct: Option<i64>,
     pub gone: Option<Range>,
     pub open: bool,
 }
@@ -112,6 +115,7 @@ impl Scan {
             from: since,
             to: since,
             held: None,
+            direct: None,
             found: vec![],
             waits: BTreeMap::new(),
             gone: None,
@@ -349,6 +353,9 @@ impl Session {
                 .into_iter()
                 .chain(scan.waits.keys().next().copied())
                 .min(),
+            direct: scan
+                .direct
+                .filter(|seq| *seq > since && !seen.contains(seq)),
             gone: scan.gone,
             open,
         };
@@ -474,7 +481,12 @@ impl Session {
                     break;
                 }
                 scan.found.push(m);
-            } else if scan.held.is_none() && narrows(d) && wants(&me, &m, Some(state), &all) {
+                continue;
+            }
+            if scan.direct.is_none() && kept_from_agent(&me, &m, state, d) {
+                scan.direct = Some(m.seq);
+            }
+            if scan.held.is_none() && narrows(d) && wants(&me, &m, Some(state), &all) {
                 scan.held = Some(m.seq);
             }
         }

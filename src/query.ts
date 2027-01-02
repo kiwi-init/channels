@@ -8,6 +8,7 @@ import { ignored, type Message } from "@kiwi/core/protocol.ts";
 import { reviewBody } from "@kiwi/core/format.ts";
 import { asKept } from "./agent/shared.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
+import { outsideOf } from "@kiwi/core/state/outside.ts";
 
 type Cell = string | number | null;
 export type Tables = Record<string, { columns: string[]; rows: Cell[][] }>;
@@ -31,6 +32,7 @@ export interface ChannelView {
   me: string;
   messages: Message[];
   state: ChannelState;
+  places?: unknown;
 }
 
 function reviewTexts(messages: Message[]): Map<string, string> {
@@ -44,7 +46,8 @@ function reviewTexts(messages: Message[]): Map<string, string> {
 
 export function queryTables(v: ChannelView): Tables {
   const { state, me } = v;
-  const verified = v.messages.filter((m) => !ignored(state.trust.get(m.seq)));
+  const outside = outsideOf(state, v.places, me);
+  const verified = v.messages.filter((m) => !ignored(state.trust.get(m.seq)) && !outside.hides(m));
   const reviews = reviewTexts(verified);
   return {
     messages: {
@@ -102,7 +105,7 @@ export function queryTables(v: ChannelView): Tables {
     },
     facts: {
       columns: SCHEMA.facts!,
-      rows: [...state.facts.values()].map((f) => [f.key, f.value, f.expires ? new Date(f.expires).toISOString() : null]),
+      rows: [...state.facts.values()].filter((f) => !outside.hidesFact(f.key)).map((f) => [f.key, f.value, f.expires ? new Date(f.expires).toISOString() : null]),
     },
   };
 }
@@ -245,6 +248,6 @@ export const sessionQuery = Effect.fn("query.sessionQuery")(function* (s: AgentS
   yield* s.unheld;
   const { messages, state } = yield* s.state();
   yield* s.unheld;
-  const tables = queryTables({ me: s.me, messages: messages.map((m) => asKept(m, state)), state });
+  const tables = queryTables({ me: s.me, messages: messages.map((m) => asKept(m, state)), state, places: s.savedPlaces });
   return yield* Effect.promise(() => queryIsolated(checked.sql, tables));
 });

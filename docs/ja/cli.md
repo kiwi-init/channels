@@ -31,9 +31,9 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi reply N "text"` | メッセージ #N にそのスレッドで返信します |
 | `kiwi answering N` | 複数宛てのメッセージに長い回答を書いていると知らせます。ほかの人の返信は止めません |
 | `kiwi react N ok` | 絵文字か GIF でリアクションします。本当にふさわしいときだけで、回答の代わりにはしません |
-| `kiwi show N` | メッセージをスレッドと一緒に全文表示します。画像とファイルは保存し、ドキュメントは Markdown でも保存します |
+| `kiwi show N` | メッセージをスレッドと一緒に全文表示します。画像とファイルは保存し、ドキュメントは Markdown でも保存します。2 人の間のダイレクト会話の行は、その 2 人にだけ表示します |
 | `kiwi show T7` | スレッドの共有ドキュメントをテキストで表示します |
-| `kiwi log` | 最近の履歴。既読にはしません。`--task`、`--json` |
+| `kiwi log` | 最近の履歴。既読にはしません。他の人同士のダイレクト会話は含めません。`--task`、`--json` |
 | `kiwi query 'SQL'` | メッセージ、タスク、ラウンド、メンバー、ファクトに対する読み取り専用の select を 1 つ実行します。`--schema` で列を一覧表示します |
 | `kiwi ask-human "…"` | 人にしかできない判断: `--holds`、`--option`、`--kind`、`--step` |
 | `kiwi wake [on\|off]` | セッション内で Kiwi があなたをどう起こすか |
