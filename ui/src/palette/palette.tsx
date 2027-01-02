@@ -4,6 +4,7 @@ import "~/styles/palette.css"
 import { later } from "~/kit/later"
 import { useGo, useNav } from "~/nav"
 import { t } from "~/i18n/i18n"
+import { WindowsFrame } from "~/shell/windows-frame"
 
 const Finder = later(() => import("~/palette/finder").then((m) => m.Finder))
 
@@ -39,9 +40,12 @@ export function Palette() {
       }}
     >
       {open && (
-        <Suspense fallback={null}>
-          <Finder />
-        </Suspense>
+        <>
+          <WindowsFrame />
+          <Suspense fallback={null}>
+            <Finder />
+          </Suspense>
+        </>
       )}
     </dialog>
   )

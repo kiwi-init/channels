@@ -1,7 +1,6 @@
 import { stepTextSize } from "@kiwi/app/theme.ts"
-import { bridge } from "@kiwi/secrets/secrets.ts"
 import type { TextStep } from "../../../desktop/src/text-size.ts"
-import { HELP_URL, type UiCommand } from "../../../desktop/src/ui-command.ts"
+import { HELP_URL, windowUrl, type UiCommand } from "../../../desktop/src/ui-command.ts"
 import { keyRan, runCommand } from "~/kit/commands"
 import { dialogOpen } from "~/kit/keys"
 import { openOutside } from "~/kit/outside"
@@ -29,10 +28,7 @@ function run(key: WindowsKey): void {
     runCommand(key.command)
     keyRan(key.command)
   } else if ("text" in key) stepTextSize(key.text)
-  else if ("window" in key)
-    void bridge()
-      ?.windowControl(key.window)
-      .catch(() => {})
+  else if ("window" in key) window.location.assign(windowUrl(key.window))
   else openOutside(HELP_URL)
 }
 

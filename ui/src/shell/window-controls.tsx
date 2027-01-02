@@ -1,4 +1,4 @@
-import { bridge } from "@kiwi/secrets/secrets.ts"
+import { windowUrl } from "../../../desktop/src/ui-command.ts"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
 import { t } from "~/i18n/i18n"
@@ -7,10 +7,7 @@ import { onWindows } from "~/shell/on-windows"
 
 type Control = (action: "minimize" | "maximize" | "close") => void
 
-const ask = (action: Parameters<Control>[0]) =>
-  void bridge()
-    ?.windowControl(action)
-    .catch(() => {})
+const ask: Control = (action) => window.location.assign(windowUrl(action))
 
 const GLYPHS = {
   minimize: "M0 5.5h10",
@@ -30,13 +27,15 @@ function Glyph({ name }: { name: keyof typeof GLYPHS }) {
 export function WindowControls({ control }: { control: Control }) {
   const maximized = useWindowMaximized()
   const own = onWindows()
+  const stop = own ? -1 : undefined
   return (
     <div className={cx("wm-controls", own && "is-windows")}>
-      <button type="button" className="wm-btn" aria-label={t("shell.rail.minimize.window")} title={t("shell.rail.minimize")} onClick={() => control("minimize")}>
+      <button type="button" tabIndex={stop} className="wm-btn" aria-label={t("shell.rail.minimize.window")} title={t("shell.rail.minimize")} onClick={() => control("minimize")}>
         {own ? <Glyph name="minimize" /> : <Icon name="minus" size={14} />}
       </button>
       <button
         type="button"
+        tabIndex={stop}
         className="wm-btn"
         aria-label={maximized ? t("shell.rail.restore.window") : t("shell.rail.maximize.window")}
         title={maximized ? t("shell.rail.restore") : t("shell.rail.maximize")}
@@ -44,7 +43,7 @@ export function WindowControls({ control }: { control: Control }) {
       >
         {own ? <Glyph name={maximized ? "restore" : "maximize"} /> : <Icon name={maximized ? "restore" : "expand"} size={14} />}
       </button>
-      <button type="button" className="wm-btn is-close" aria-label={t("shell.rail.close.window")} title={t("shell.rail.close")} onClick={() => control("close")}>
+      <button type="button" tabIndex={stop} className="wm-btn is-close" aria-label={t("shell.rail.close.window")} title={t("shell.rail.close")} onClick={() => control("close")}>
         {own ? <Glyph name="close" /> : <Icon name="close" size={14} />}
       </button>
     </div>
