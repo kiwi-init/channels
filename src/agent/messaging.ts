@@ -459,7 +459,10 @@ export class SessionMessaging extends SessionListen {
     { self: this },
     function* (this: SessionMessaging, seq: number) {
       const { messages, state } = yield* this.state();
-      if (!(yield* this.message(seq, messages, state)) || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
+      const said = yield* this.message(seq, messages, state);
+      if (!said || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
+      const hidden = this.outside(state).whyHidden(said);
+      if (hidden) return yield* new Rejected(`${hidden}: nothing was sent`);
       const sent = yield* this.event({ op: "fact.set", key: answeringKey(seq), value: this.me, ttl: ANSWERING_TTL / 1000 }, `answering #${seq}`, undefined, undefined, {
         slot: { name: `re:${seq}`, ttl: ANSWERING_TTL },
       }).pipe(this.taken((who) => `${who} is already answering #${seq}; a reply of yours still goes out, under theirs`));
@@ -524,8 +527,11 @@ export class SessionMessaging extends SessionListen {
     { self: this },
     function* (this: SessionMessaging, seq: number, emoji: string | null) {
       if (emoji !== null && !wellFormedReaction(emoji)) return yield* new Rejected("a reaction is one emoji, or a GIF key like ok/trailer (kiwi react --list)");
-      const { state } = yield* this.state();
-      if (!state.placeOf.has(seq) || ignored(state.trust.get(seq))) return yield* new Rejected(`no message #${seq} to react to`);
+      const { messages, state } = yield* this.state();
+      const said = state.placeOf.has(seq) && !ignored(state.trust.get(seq)) ? yield* this.message(seq, messages, state) : null;
+      if (!said) return yield* new Rejected(`no message #${seq} to react to`);
+      const hidden = this.outside(state).whyHidden(said);
+      if (hidden) return yield* new Rejected(`${hidden}: nothing was sent`);
       return yield* this.confirm(yield* this.event({ op: "react", seq, emoji }, "reaction"));
     },
     oneLook,

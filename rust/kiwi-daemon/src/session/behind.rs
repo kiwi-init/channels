@@ -1,9 +1,10 @@
+use super::dm_room::kept_from_agent;
 use super::history::{self, Access, Opened};
 use super::relay_api::Refusal;
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::ChannelState;
-use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants};
+use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants_with};
 use kiwi_core::wire::{Message, ignored};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,6 +44,7 @@ struct Scan {
     from: i64,
     to: i64,
     held: Option<i64>,
+    direct: Option<i64>,
     found: Vec<Message>,
     waits: BTreeMap<i64, i64>,
     gone: Option<Range>,
@@ -63,6 +65,7 @@ impl Drop for Scan {
 pub(super) struct Older {
     pub messages: Vec<Message>,
     pub held: Option<i64>,
+    pub direct: Option<i64>,
     pub gone: Option<Range>,
     pub open: bool,
 }
@@ -112,6 +115,7 @@ impl Scan {
             from: since,
             to: since,
             held: None,
+            direct: None,
             found: vec![],
             waits: BTreeMap::new(),
             gone: None,
@@ -329,12 +333,14 @@ impl Session {
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
         self.unsaved.seen(&seen);
+        let places = self.places_by_direct_rooms(state);
+        let wants = |m: &Message| wants_with(&me, m, Some(state), d, Some(&places));
         let Some(scan) = self.behind.scan(d) else {
             return Older::default();
         };
         scan.looked = Instant::now();
         scan.found
-            .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(&me, m, Some(state), d));
+            .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(m));
         scan.gone = scan.gone.filter(|(_, last)| *last > since);
         self.take_unsaved(state, d, end);
         let Some(scan) = self.behind.scan(d) else {
@@ -349,6 +355,9 @@ impl Session {
                 .into_iter()
                 .chain(scan.waits.keys().next().copied())
                 .min(),
+            direct: scan
+                .direct
+                .filter(|seq| *seq > since && !seen.contains(seq)),
             gone: scan.gone,
             open,
         };
@@ -463,18 +472,25 @@ impl Session {
             .filter(|m| self.shown_by(state, m))
             .collect();
         let all = Delivery::default();
+        let places = self.places_by_direct_rooms(state);
+        let wants = |m: &Message, d| wants_with(&me, m, Some(state), d, Some(&places));
         let Some(scan) = self.behind.scan(d) else {
             return;
         };
         let mut to = got.to;
         for m in read {
-            if wants(&me, &m, Some(state), d) {
+            if wants(&m, d) {
                 if scan.found.len() == got.most {
                     to = m.seq - 1;
                     break;
                 }
                 scan.found.push(m);
-            } else if scan.held.is_none() && narrows(d) && wants(&me, &m, Some(state), &all) {
+                continue;
+            }
+            if scan.direct.is_none() && kept_from_agent(&me, &m, state, d, &places) {
+                scan.direct = Some(m.seq);
+            }
+            if scan.held.is_none() && narrows(d) && wants(&m, &all) {
                 scan.held = Some(m.seq);
             }
         }

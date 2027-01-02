@@ -363,14 +363,18 @@ impl Session {
             ));
         }
         let view = self.state(store, crate::store::now_ms()).await?;
-        if !view.state.place_of.contains_key(&seq)
-            || kiwi_core::wire::ignored(view.state.trust.get(&seq).copied())
-        {
+        let there = view.state.place_of.contains_key(&seq)
+            && !kiwi_core::wire::ignored(view.state.trust.get(&seq).copied());
+        let said = match there {
+            true => Box::pin(self.message(seq, &view.messages, &view.state)).await?,
+            false => None,
+        };
+        let Some(said) = said else {
             return Err(SendError::Rejected(format!(
                 "no message #{seq} to react to"
             )));
-        }
-        Box::pin(self.by_own_hand_on(&view.state, seq)).await?;
+        };
+        Box::pin(self.by_own_hand_on(&view.state, &said)).await?;
         let ev = json!({ "op": "react", "seq": seq, "emoji": emoji });
         let at = self
             .event(store, ev, "reaction", &[], None, &Post::default())

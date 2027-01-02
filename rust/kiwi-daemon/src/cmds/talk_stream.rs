@@ -294,6 +294,12 @@ pub(crate) async fn hand(
             s.gone_told(u.gone);
         }
     }
+    if hook.is_none()
+        && let Some(waits) = s.direct_waits(u.direct)
+    {
+        failed = failed || !f.line(waits);
+        n += 1;
+    }
     let most = hook.map_or(HANDED_AT_ONCE, |_| usize::MAX);
     for m in u.messages.iter().take(most).filter(|_| !failed) {
         match hook {

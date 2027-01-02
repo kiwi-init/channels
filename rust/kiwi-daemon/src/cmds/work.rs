@@ -101,9 +101,8 @@ async fn seat(shared: &Arc<Shared>, c: &CmdParams) -> Result<SeatSession, Failur
 async fn view_of(shared: &Arc<Shared>, seat: &SeatSession) -> Result<View, Failure> {
     let mut s = seat.lock().await;
     s.look_again();
-    s.state(&shared.store, now_ms())
-        .await
-        .map_err(|e| fail(e.text()))
+    let view = s.state(&shared.store, now_ms()).await;
+    Ok(s.for_caller(view.map_err(|e| fail(e.text()))?).await)
 }
 
 /// A boolean option that was given.

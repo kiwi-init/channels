@@ -33,7 +33,7 @@ struct Channel {
     _dir: tempfile::TempDir,
 }
 
-fn said(id: &Identity, key: &str, seq: i64, more: Value) -> Value {
+pub(super) fn said(id: &Identity, key: &str, seq: i64, more: Value) -> Value {
     let mut p = json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": format!("said {seq}"), "ts": 1});
     p.as_object_mut()
         .unwrap()
