@@ -79,6 +79,20 @@ pub fn invoked_as(argv0: &str) -> &str {
     file.strip_suffix(".exe").unwrap_or(file)
 }
 
+/// What `--version` prints. The TypeScript command's own `upgrade` keeps a download only when it
+/// says the bare number, and asks it in a folder it made for that; everywhere else the name
+/// comes first, by which the app tells this command from the TypeScript one.
+fn version_line(exe: &Path) -> String {
+    let folder = exe.parent().and_then(Path::file_name);
+    let asked_by_an_upgrade = folder
+        .and_then(|f| f.to_str())
+        .is_some_and(|f| kiwi_core::cleanup::upgrade_stage_pid(f).is_some());
+    match asked_by_an_upgrade && exe.file_stem().is_some_and(|f| f == "kiwi") {
+        true => VERSION.to_string(),
+        false => format!("{NAME} {VERSION}"),
+    }
+}
+
 /// The full help (`help all`): the lines the TS CLI prints, kept in step with its help text.
 const HELP_ALL: &str = include_str!("help_all.txt");
 
@@ -104,7 +118,8 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
         args.first().map(String::as_str),
         Some("version" | "--version" | "-V")
     ) {
-        println!("{NAME} {VERSION}");
+        let exe = std::env::current_exe().unwrap_or_default();
+        println!("{}", version_line(&exe));
         return 0;
     }
     let no_color = args.iter().any(|a| a == "--no-color");
@@ -1462,5 +1477,23 @@ mod tests {
     #[test]
     fn version_is_stamped_or_the_crates() {
         assert!(!VERSION.is_empty());
+    }
+
+    #[test]
+    fn only_an_upgrade_of_the_typescript_command_is_told_the_bare_version() {
+        let named = format!("channels {VERSION}");
+        for (exe, said) in [
+            (
+                "/home/x/.kiwi/versions/1.2.3/.kiwi-upgrade-77-aB3xY9/kiwi",
+                VERSION,
+            ),
+            ("/home/x/.kiwi/versions/1.2.3/kiwi", &named),
+            ("/home/x/.kiwi/bin/kiwi", &named),
+            ("/home/x/.channels/versions/1.2.3/channels", &named),
+            ("/home/x/.kiwi-upgrade-77-aB3xY9/channels", &named),
+            ("/home/x/.kiwi-upgrade-me/kiwi", &named),
+        ] {
+            assert_eq!(version_line(Path::new(exe)), said, "{exe}");
+        }
     }
 }

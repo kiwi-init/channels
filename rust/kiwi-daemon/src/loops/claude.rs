@@ -85,7 +85,7 @@ impl Recipe for Claude {
         if kiwi_core::claude_hooks::installed(state) {
             return None;
         }
-        let exe = std::env::current_exe().ok()?;
+        let exe = crate::paths::own_exe().ok()?;
         let bin = tools::stable_bin(&exe).to_string_lossy().into_owned();
         Some(match tools::install_settings(&path, &bin, false, version) {
             Ok(()) => format!("installed: {}", path.display()),

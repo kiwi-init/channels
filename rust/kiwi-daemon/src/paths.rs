@@ -57,6 +57,19 @@ pub fn write_note(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o600), false)
 }
 
+/// This program's own file. On Linux a daemon whose file was replaced since it started is told
+/// "<path> (deleted)": an update by the TypeScript command does that where `bin/kiwi` was a plain
+/// file and is now a link, so what is at that path by now counts.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(there_by_now(&exe).unwrap_or(exe))
+}
+
+fn there_by_now(exe: &Path) -> Option<PathBuf> {
+    let path = PathBuf::from(exe.to_str()?.strip_suffix(" (deleted)")?);
+    (!exe.exists() && path.exists()).then_some(path)
+}
+
 pub fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o755), true)
 }
@@ -243,6 +256,19 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_program_whose_file_was_replaced_is_what_is_there_by_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let kiwi = dir.path().join("kiwi");
+        let gone = dir.path().join("kiwi (deleted)");
+        assert_eq!(there_by_now(&gone), None);
+        std::fs::write(&kiwi, "").unwrap();
+        assert_eq!(there_by_now(&gone), Some(kiwi.clone()));
+        assert_eq!(there_by_now(&kiwi), None);
+        std::fs::write(&gone, "").unwrap();
+        assert_eq!(there_by_now(&gone), None);
     }
 
     #[test]

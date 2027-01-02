@@ -666,7 +666,7 @@ pub(crate) fn source_hooks_refused(env: &Map<String, Value>) -> Option<String> {
     if env.get("KIWI_SOURCE_HOOKS").and_then(Value::as_str) == Some("1") {
         return None;
     }
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::paths::own_exe().ok()?;
     let dir = exe.parent()?;
     let built = matches!(
         dir.file_name().and_then(|n| n.to_str()),
@@ -683,7 +683,7 @@ pub(crate) fn source_hooks_refused(env: &Map<String, Value>) -> Option<String> {
 }
 
 pub(crate) fn self_bin() -> Result<String, Failure> {
-    let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+    let exe = crate::paths::own_exe().map_err(|e| fail(e.to_string()))?;
     Ok(stable_bin(&exe).to_string_lossy().into_owned())
 }
 
@@ -1295,7 +1295,7 @@ async fn doctor(home: &Path, c: &CmdParams) -> Out {
             .await
             .map_err(|e| fail(format!("doctor --fix: {e}")));
     }
-    let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+    let exe = crate::paths::own_exe().map_err(|e| fail(e.to_string()))?;
     let relay = relay_findings(home, &c.env).await;
     let findings = doctor_findings(home, &c.env, &exe, &relay);
     // TS exits 1 when a finding needs fixing; the CLI takes the exit code from `exit`.
@@ -1596,7 +1596,19 @@ pub fn cleanup_at(places: &Places) -> Cleaned {
 /// "nothing to clean up" line.
 fn cleanup_reply(home: &Path, c: &CmdParams) -> Value {
     let places = Places::from_env(home, &c.env);
-    let done = cleanup_at(&places);
+    let mut done = cleanup_at(&places);
+    let exe = crate::paths::own_exe().and_then(std::fs::canonicalize);
+    let named = exe.ok().and_then(|exe| take_names(home, &exe));
+    match &named {
+        Some(Err(why)) => done
+            .warnings
+            .push(format!("couldn't add the names channels and chn: {why}")),
+        Some(Ok(left)) => done.warnings.extend(
+            left.iter()
+                .map(|name| format!("{} isn't Kiwi's, so it stays as it is", name.display())),
+        ),
+        None => {}
+    }
     let quiet = c
         .args
         .get("quiet")
@@ -1610,6 +1622,14 @@ fn cleanup_reply(home: &Path, c: &CmdParams) -> Value {
     lines.extend(done.warnings.iter().map(|w| format!("note: {w}")));
     if lines.is_empty() && !quiet {
         lines.push("nothing to clean up".to_string());
+    }
+    if let Some(Ok(left)) = named
+        && left.is_empty()
+    {
+        let bin = places.bin.display();
+        lines.push(format!(
+            "`kiwi` is now `channels` (or `chn`): all three names are in {bin}"
+        ));
     }
     json!({
         "text": lines.join("\n"),
@@ -1805,7 +1825,7 @@ fn version_of_link(link: &Path, versions: &Path) -> Option<String> {
 /// keep their own updates.
 async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
     let root = home.to_path_buf();
-    let exe = std::env::current_exe()
+    let exe = crate::paths::own_exe()
         .and_then(std::fs::canonicalize)
         .map_err(|e| fail(e.to_string()))?;
     let shown = exe.to_string_lossy().into_owned();
@@ -1820,7 +1840,12 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
         ));
     }
     let versions = root.join("versions");
-    if !exe.starts_with(&versions) {
+    // An update by the TypeScript command that stopped before its clean-up is finished here.
+    let finished = match take_names(&root, &exe) {
+        Some(taken) => taken.map(|_| true).map_err(fail)?,
+        None => false,
+    };
+    if !finished && !exe.starts_with(&versions) {
         return Err(fail(format!(
             "this channels isn't in {}, so update can't replace it; reinstall with the installer",
             versions.display()
@@ -1925,7 +1950,7 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
     std::fs::create_dir_all(&bin).map_err(|e| fail(e.to_string()))?;
     clear_old_links(&bin);
     let previous = linked_version(&bin, &versions);
-    point_links(&staged, &bin).map_err(fail)?;
+    point_links(&staged, &bin, &NAMES).map_err(fail)?;
     let _ = crate::paths::write_private(&bin.join(".current"), version.as_bytes());
 
     // Prune: only the new folder and the one the links pointed at before remain.
@@ -1951,6 +1976,87 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
         ),
         json!({ "from": installed, "to": version, "updated": true, "pruned": pruned, "restart": true }),
     )
+}
+
+const NAMES: [&str; 3] = ["channels", "chn", "kiwi"];
+
+/// Who holds one of our names in `bin`.
+#[cfg(unix)]
+enum Holder {
+    Nobody,
+    /// This binary, or a version no newer than it.
+    Older,
+    Newer,
+    SomebodyElse,
+}
+
+#[cfg(unix)]
+fn holder(name: &Path, versions: &Path, exe: &Path) -> Holder {
+    if std::fs::symlink_metadata(name).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Holder::Nobody;
+    }
+    let Ok(leads_to) = std::fs::canonicalize(name) else {
+        return Holder::SomebodyElse;
+    };
+    let folder = leads_to
+        .strip_prefix(versions)
+        .ok()
+        .and_then(|rest| rest.components().next()?.as_os_str().to_str());
+    match folder {
+        _ if leads_to == exe => Holder::Older,
+        Some(v) if kiwi_core::versions::compare_versions(v, crate::VERSION).is_gt() => {
+            Holder::Newer
+        }
+        Some(_) => Holder::Older,
+        None => Holder::SomebodyElse,
+    }
+}
+
+/// The TypeScript command's own `upgrade` puts this binary where that one was: `bin/kiwi`, or the
+/// `versions/<the old one>/kiwi` it links to. Every line this command prints says `channels`, so
+/// it takes its own folder in `versions` and the three names, except one that somebody else or a
+/// newer version holds: those come back as left alone. `None`: not installed that way.
+#[cfg(unix)]
+fn take_names(home: &Path, exe: &Path) -> Option<Result<Vec<PathBuf>, String>> {
+    let root = std::fs::canonicalize(home).ok()?;
+    let (bin, versions) = (home.join("bin"), root.join("versions"));
+    let in_a_version = exe.parent().and_then(Path::parent) == Some(&versions);
+    let in_bin = exe.parent() == Some(&root.join("bin"));
+    if exe.file_name()? != "kiwi" || !(in_a_version || in_bin) {
+        return None;
+    }
+    let held: Vec<(&str, Holder)> = NAMES
+        .iter()
+        .map(|name| (*name, holder(&bin.join(name), &versions, exe)))
+        .collect();
+    if held.iter().any(|(_, by)| matches!(by, Holder::Newer)) {
+        return None;
+    }
+    let (free, left): (Vec<_>, Vec<_>) = held
+        .into_iter()
+        .partition(|(_, by)| !matches!(by, Holder::SomebodyElse));
+    let free: Vec<&str> = free.into_iter().map(|(name, _)| name).collect();
+    let staged = home.join("versions").join(crate::VERSION).join("channels");
+    let placed = match check_version(&staged, crate::VERSION) {
+        true => Ok(()),
+        false => std::fs::read(exe)
+            .and_then(|program| crate::paths::write_program(&staged, &program))
+            .map_err(|e| e.to_string()),
+    };
+    let taken = placed.and_then(|()| match check_version(&staged, crate::VERSION) {
+        true => point_links(&staged, &bin, &free),
+        false => Err(format!("{} doesn't start", staged.display())),
+    });
+    Some(taken.map(|()| {
+        let _ = crate::paths::write_private(&bin.join(".current"), crate::VERSION.as_bytes());
+        left.into_iter().map(|(name, _)| bin.join(name)).collect()
+    }))
+}
+
+/// The TypeScript command has no `upgrade` on Windows, so nothing is installed that way there.
+#[cfg(not(unix))]
+fn take_names(_home: &Path, _exe: &Path) -> Option<Result<Vec<PathBuf>, String>> {
+    None
 }
 
 fn link_path(bin: &Path) -> PathBuf {
@@ -1996,8 +2102,8 @@ fn bin_file(name: &str) -> String {
 /// can't be overwritten, so the old link is renamed aside first and the new hard link (or a copy)
 /// renamed in; `.old-<pid>` files go on the next update.
 #[cfg(unix)]
-fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
-    for name in ["channels", "chn", "kiwi"] {
+fn point_links(staged: &Path, bin: &Path, names: &[&str]) -> Result<(), String> {
+    for name in names {
         let link = bin.join(name);
         let tmp = bin.join(format!(
             "{name}.link-{}-{}",
@@ -2014,9 +2120,9 @@ fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
+fn point_links(staged: &Path, bin: &Path, names: &[&str]) -> Result<(), String> {
     let pid = std::process::id();
-    for name in ["channels", "chn", "kiwi"] {
+    for name in names {
         let link = bin.join(bin_file(name));
         let tmp = bin.join(format!("{}.new-{pid}.exe", name));
         if std::fs::hard_link(staged, &tmp).is_err() {
@@ -2123,7 +2229,7 @@ async fn fold_standalone(root: &Path, versions: &Path) -> Result<Option<String>,
         return Ok(None);
     }
     clear_old_links(&bin);
-    point_links(&staged, &bin).map_err(fail)?;
+    point_links(&staged, &bin, &NAMES).map_err(fail)?;
     let _ = crate::paths::write_private(&bin.join(".current"), v.as_bytes());
     Ok(Some(v))
 }
