@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { iconFile, iconGroup, iconImages } from "../desktop/scripts/eb-icon.ts";
-import { propertyKey, samePath, startMenuShortcut } from "../desktop/src/app-identity-eb.ts";
+import { keptIcon, pinnedFolder, propertyKey, samePath, startMenuShortcut } from "../desktop/src/app-identity-eb.ts";
 
 const images = iconImages(path.resolve(import.meta.dirname, "../desktop/build/icons-windows"));
 
@@ -35,4 +37,26 @@ test("only the Start menu shortcut that opens this copy of the app gets its iden
   expect(startMenuShortcut("C:\\Users\\me\\AppData\\Roaming", "Channels")).toBe("C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Channels.lnk");
   expect(samePath("C:\\Apps\\bin\\launcher.exe", "c:\\apps\\bin\\Launcher.exe")).toBe(true);
   expect(samePath("C:\\Apps\\bin\\launcher.exe", "C:\\Other\\bin\\launcher.exe")).toBe(false);
+});
+
+test("the icon Windows is pointed at is kept under a name that changes when the icon does", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-icon-"));
+  try {
+    const bundled = path.join(dir, "channels.ico");
+    fs.writeFileSync(bundled, iconFile(images));
+    const kept = keptIcon(bundled, path.join(dir, "icons"));
+    expect(path.basename(kept)).toMatch(/^channels-[0-9a-f]{12}\.ico$/);
+    expect(fs.readFileSync(kept).equals(fs.readFileSync(bundled))).toBe(true);
+    expect(keptIcon(bundled, path.join(dir, "icons"))).toBe(kept);
+    fs.writeFileSync(bundled, iconFile(images.slice(1)));
+    const next = keptIcon(bundled, path.join(dir, "icons"));
+    expect(next).not.toBe(kept);
+    expect(fs.readdirSync(path.join(dir, "icons")).toSorted()).toEqual([path.basename(kept), path.basename(next)].toSorted());
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the shortcuts a person pinned to the taskbar are looked for where Windows keeps them", () => {
+  expect(pinnedFolder("C:\\Users\\me\\AppData\\Roaming")).toBe("C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
 });

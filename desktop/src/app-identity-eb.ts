@@ -1,4 +1,5 @@
 import type { Pointer } from "bun:ffi";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -7,6 +8,7 @@ const PROPERTY_STORE = "886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99";
 const SHELL_LINK_CLASS = "00021401-0000-0000-C000-000000000046";
 const SHELL_LINK = "000214F9-0000-0000-C000-000000000046";
 const PERSIST_FILE = "0000010B-0000-0000-C000-000000000046";
+const DESKTOP = "B4BFCC3A-DB2C-424C-B029-7FE99A87C641";
 const KEYS = {
   relaunchCommand: [APP_USER_MODEL, 2],
   relaunchIcon: [APP_USER_MODEL, 3],
@@ -27,7 +29,8 @@ const SHCNF_PATHW = 5;
 const QUERY_INTERFACE = 0;
 const RELEASE = 2;
 const STORE = { getValue: 5, setValue: 6, commit: 7 };
-const LINK = { getPath: 3 };
+const LINK = { getPath: 3, getIconLocation: 16, setIconLocation: 17 };
+const HASH_LETTERS = 12;
 const FILE = { load: 5, save: 6 };
 
 const wide = (text: string): Buffer => Buffer.from(`${text}\0`, "utf16le");
@@ -51,16 +54,30 @@ export const startMenuShortcut = (appData: string, name: string): string => path
 
 export const samePath = (a: string, b: string): boolean => path.win32.resolve(a).toLowerCase() === path.win32.resolve(b).toLowerCase();
 
+export const pinnedFolder = (appData: string): string => path.win32.join(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
+
+export function keptIcon(bundled: string, dir: string): string {
+  const bytes = fs.readFileSync(bundled);
+  const kept = path.join(dir, `channels-${createHash("sha256").update(bytes).digest("hex").slice(0, HASH_LETTERS)}.ico`);
+  if (!fs.existsSync(kept)) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(kept, bytes);
+  }
+  return kept;
+}
+
 async function shell() {
   const { CFunction, dlopen, ptr, read } = await import("bun:ffi");
   const ole32 = dlopen("ole32.dll", {
     CoInitializeEx: { args: ["ptr", "u32"], returns: "i32" },
     CoCreateInstance: { args: ["ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+    CoTaskMemFree: { args: ["ptr"], returns: "void" },
     PropVariantClear: { args: ["ptr"], returns: "i32" },
   }).symbols;
   const shell32 = dlopen("shell32.dll", {
     SetCurrentProcessExplicitAppUserModelID: { args: ["ptr"], returns: "i32" },
     SHChangeNotify: { args: ["i32", "u32", "ptr", "ptr"], returns: "void" },
+    SHGetKnownFolderPath: { args: ["ptr", "u32", "ptr", "ptr"], returns: "i32" },
     SHGetPropertyStoreForWindow: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   }).symbols;
   ole32.CoInitializeEx(null, COINIT_APARTMENTTHREADED);
@@ -88,17 +105,25 @@ async function shell() {
   const as = (object: Pointer, interfaceId: string): Pointer =>
     objectFrom(`the interface ${interfaceId}`, (out) => CFunction({ ptr: method(object, QUERY_INTERFACE), args: ["ptr", "ptr", "ptr"], returns: "i32" })(object, guidBytes(interfaceId), out));
 
+  const textAt = (from: Pointer): string => {
+    let text = "";
+    for (let i = 0; i < LONGEST_TEXT && read.u16(from, i * 2) !== 0; i++) text += String.fromCharCode(read.u16(from, i * 2));
+    return text;
+  };
+
   const readText = (store: Pointer, key: Key): string | null => {
     const value = Buffer.alloc(VARIANT_BYTES);
     check(CFunction({ ptr: method(store, STORE.getValue), args: ["ptr", "ptr", "ptr"], returns: "i32" })(store, propertyKey(key), value), `to read ${key}`);
-    let text: string | null = null;
-    if (value.readUInt16LE(0) === VT_LPWSTR) {
-      const from = pointerAt(ptr(value), POINTER_BYTES);
-      text = "";
-      for (let i = 0; i < LONGEST_TEXT && read.u16(from, i * 2) !== 0; i++) text += String.fromCharCode(read.u16(from, i * 2));
-    }
+    const text = value.readUInt16LE(0) === VT_LPWSTR ? textAt(pointerAt(ptr(value), POINTER_BYTES)) : null;
     ole32.PropVariantClear(value);
     return text;
+  };
+
+  const desktop = (): string => {
+    const held = objectFrom("the desktop's folder", (out) => shell32.SHGetKnownFolderPath(guidBytes(DESKTOP), 0, null, out));
+    const folder = textAt(held);
+    ole32.CoTaskMemFree(held);
+    return folder;
   };
 
   const write = (store: Pointer, values: Partial<Record<Key, string>>): void => {
@@ -128,6 +153,14 @@ async function shell() {
         check(CFunction({ ptr: method(link, LINK.getPath), args: ["ptr", "ptr", "i32", "ptr", "u32"], returns: "i32" })(link, text, LONGEST_TEXT, null, 0), `to read what ${file} opens`);
         return text.toString("utf16le").split("\0", 1)[0] ?? "";
       },
+      icon(): string {
+        const text = Buffer.alloc(LONGEST_TEXT * 2);
+        check(CFunction({ ptr: method(link, LINK.getIconLocation), args: ["ptr", "ptr", "i32", "ptr"], returns: "i32" })(link, text, LONGEST_TEXT, Buffer.alloc(4)), `to read the icon of ${file}`);
+        return text.toString("utf16le").split("\0", 1)[0] ?? "";
+      },
+      setIcon(icon: string): void {
+        check(CFunction({ ptr: method(link, LINK.setIconLocation), args: ["ptr", "ptr", "i32"], returns: "i32" })(link, wide(icon), 0), `to give ${file} the icon ${icon}`);
+      },
       save(): void {
         check(CFunction({ ptr: method(persisted, FILE.save), args: ["ptr", "ptr", "i32"], returns: "i32" })(persisted, null, 1), `to save ${file}`);
         shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, wide(file), null);
@@ -135,27 +168,38 @@ async function shell() {
       close: () => [store, persisted, link].forEach(release),
     };
   };
-  return { check, objectFrom, openLink, readText, release, shell32, write };
+  return { check, desktop, objectFrom, openLink, readText, release, shell32, write };
 }
 
-export async function identifyWindow(win: Pointer, appId: string, name: string, launcher: string): Promise<void> {
+export async function identifyWindow(win: Pointer, appId: string, name: string, launcher: string, icon: string): Promise<void> {
   const { check, objectFrom, release, shell32, write } = await shell();
   check(shell32.SetCurrentProcessExplicitAppUserModelID(wide(appId)), `the taskbar identity ${appId}`);
   const store = objectFrom("the window's properties", (out) => shell32.SHGetPropertyStoreForWindow(win, guidBytes(PROPERTY_STORE), out));
   try {
-    write(store, { relaunchCommand: `"${launcher}"`, relaunchIcon: `${launcher},0`, relaunchName: name, appId });
+    write(store, { relaunchCommand: `"${launcher}"`, relaunchIcon: `${icon},0`, relaunchName: name, appId });
   } finally {
     release(store);
   }
 }
 
-export async function identifyShortcut(shortcut: string, appId: string, launcher: string): Promise<void> {
+export async function shortcutsOf(appData: string, name: string): Promise<string[]> {
+  const { desktop } = await shell();
+  const pinned = pinnedFolder(appData);
+  const held = fs.existsSync(pinned) ? fs.readdirSync(pinned).filter((file) => file.toLowerCase().endsWith(".lnk")) : [];
+  return [startMenuShortcut(appData, name), path.win32.join(desktop(), `${name}.lnk`), ...held.map((file) => path.win32.join(pinned, file))];
+}
+
+export async function identifyShortcut(shortcut: string, appId: string, launcher: string, icon: string): Promise<void> {
   if (!fs.existsSync(shortcut)) return;
   const { openLink, readText, write } = await shell();
   const link = openLink(shortcut);
   try {
-    if (!samePath(link.target(), launcher) || readText(link.store, "appId") === appId) return;
-    write(link.store, { appId });
+    if (!samePath(link.target(), launcher)) return;
+    const named = readText(link.store, "appId") === appId;
+    const drawn = samePath(link.icon(), icon);
+    if (named && drawn) return;
+    if (!named) write(link.store, { appId });
+    if (!drawn) link.setIcon(icon);
     link.save();
   } finally {
     link.close();
