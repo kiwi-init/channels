@@ -2,7 +2,6 @@ import { spawnOwned } from "./owned.ts";
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentSession, runAgent } from "../src/agent.ts";
 import { loadConfig } from "../src/config.ts";
 import type { Presence } from "@kiwi/core/protocol.ts";
 import { wakeKey } from "@kiwi/core/wake.ts";
@@ -14,21 +13,6 @@ const w = wakeHarness();
 const { fake, calls, bindAs, until, readAll, seat, quiet, home, bin } = w;
 
 describe("waking an agent in its own session, across sessions, relay outages and wake off", () => {
-  test("a wake still unread in an old session doesn't hold back the wake of the session that replaced it", async () => {
-    const before = await quiet();
-    try {
-      await w.ownerCh.send("for the old session", { to: ["claude"] });
-      await until("the old session's wake", () => calls().length === before + 1);
-      await until("the wake's record", async () => (await seat())?.wake.last?.ok === true);
-      bindAs({ harness: "codex", session: "thread-replacement" });
-      await w.ownerCh.send("for the new session", { to: ["claude"] });
-      await until("the new session's wake", () => calls().length === before + 2, 3_500);
-      expect(calls().at(-1)).toContain("thread-replacement");
-    } finally {
-      bindAs({ harness: "codex", session: "thread-1" });
-    }
-  });
-
   test("a message held back by a wake the agent never reads gets its wake once that one has been outstanding long enough", async () => {
     const before = await quiet();
     await w.ownerCh.send("never read", { to: ["claude"] });
@@ -37,22 +21,6 @@ describe("waking an agent in its own session, across sessions, relay outages and
     await w.ownerCh.send("held back", { to: ["claude"] });
     await until("the held-back message's wake", () => calls().length === before + 2, 20_000);
     expect(Date.now() - first).toBeGreaterThanOrEqual(1_000);
-  });
-
-  test("an agent that read the woken-for message as a reply, without moving its cursor, is woken for the next one", async () => {
-    const before = await quiet();
-    const cfg = loadConfig().channels.test;
-    if (!cfg) throw new Error("the test channel is missing");
-    const s = await AgentSession.open("test", cfg, "claude");
-    const from = await w.ownerCh.head();
-    const reply = await w.ownerCh.send("a reply to the agent", { to: ["claude"], re: [from] });
-    await until("the reply's wake", () => calls().length === before + 1);
-    const replies = await runAgent(s.awaitReplies(from, from, 2));
-    expect(replies.map((r) => r.seq)).toContain(reply);
-    const { messages, state } = await runAgent(s.state());
-    expect(await runAgent(s.unreadCount(state, messages))).toBe(0);
-    await w.ownerCh.send("after the reply was read", { to: ["claude"] });
-    await until("the next message's wake", () => calls().length === before + 2, 3_500);
   });
 
   test("a binding that changes after the message is the one woken", async () => {

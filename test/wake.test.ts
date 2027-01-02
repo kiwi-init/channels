@@ -1,7 +1,8 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Config } from "../src/config.ts";
+import { AgentSession, runAgent } from "../src/agent.ts";
+import { loadConfig, type Config } from "../src/config.ts";
 import { seatRecordFor } from "../src/daemon.ts";
 import { howMessagesReachYou } from "../src/hooks.ts";
 import { listenMode, wokenBy } from "../src/hooks/reach.ts";
@@ -11,7 +12,7 @@ import { wakeHarness } from "./wake-harness.ts";
 setDefaultTimeout(60_000);
 
 const w = wakeHarness({ wakeOutstandingMs: 60_000 });
-const { calls, until, readAll, seat, quiet, home, wakeLog, heard } = w;
+const { calls, bindAs, until, readAll, seat, quiet, home, wakeLog, heard } = w;
 
 describe("waking an agent in its own session", () => {
   test("a message for a Codex agent queues one turn in its thread, with a prompt that carries no message text", async () => {
@@ -68,6 +69,37 @@ describe("waking an agent in its own session", () => {
     await readAll();
     await w.ownerCh.send("third, after the agent read", { to: ["claude"] });
     await until("a wake for the third", () => calls().length === before + 2);
+  });
+
+  test("a wake still unread in an old session doesn't hold back the wake of the session that replaced it", async () => {
+    const before = await quiet();
+    try {
+      await w.ownerCh.send("for the old session", { to: ["claude"] });
+      await until("the old session's wake", () => calls().length === before + 1);
+      await until("the wake's record", async () => (await seat())?.wake.last?.ok === true);
+      bindAs({ harness: "codex", session: "thread-replacement" });
+      await w.ownerCh.send("for the new session", { to: ["claude"] });
+      await until("the new session's wake", () => calls().length === before + 2);
+      expect(calls().at(-1)).toContain("thread-replacement");
+    } finally {
+      bindAs({ harness: "codex", session: "thread-1" });
+    }
+  });
+
+  test("an agent that read the woken-for message as a reply, without moving its cursor, is woken for the next one", async () => {
+    const before = await quiet();
+    const cfg = loadConfig().channels.test;
+    if (!cfg) throw new Error("the test channel is missing");
+    const s = await AgentSession.open("test", cfg, "claude");
+    const from = await w.ownerCh.head();
+    const reply = await w.ownerCh.send("a reply to the agent", { to: ["claude"], re: [from] });
+    await until("the reply's wake", () => calls().length === before + 1);
+    const replies = await runAgent(s.awaitReplies(from, from, 2));
+    expect(replies.map((r) => r.seq)).toContain(reply);
+    const { messages, state } = await runAgent(s.state());
+    expect(await runAgent(s.unreadCount(state, messages))).toBe(0);
+    await w.ownerCh.send("after the reply was read", { to: ["claude"] });
+    await until("the next message's wake", () => calls().length === before + 2);
   });
 });
 
