@@ -28,6 +28,15 @@ licenses/tmux-COPYING, licenses/libevent-LICENSE, licenses/utf8proc-LICENSE.md a
 licenses/ncurses-COPYING. scripts/build-tmux.sh builds it from sources pinned by SHA-256.
 Kiwi runs it as its own tmux server, where agents started from the app live.
 
+The desktop app for Linux ships secret-tool and libsecret
+(https://gitlab.gnome.org/GNOME/libsecret), libgcrypt (https://gnupg.org/software/libgcrypt)
+and libgpg-error (https://gnupg.org/software/libgpg-error), unchanged from the packages of the
+Ubuntu release it is built on, whose source is at https://launchpad.net/ubuntu. They are
+licensed under the GNU Lesser General Public License, version 2.1 or later. The license and
+the copyright notices are in licenses/LGPL-2.1, licenses/libsecret-copyright,
+licenses/libgcrypt-copyright and licenses/libgpg-error-copyright, and beside the libraries in
+the app, which starts secret-tool as its own program.
+
 The desktop app for macOS and Linux ships libkiwi-vt: libghostty-vt 1.0.2
 (https://github.com/ghostty-org/ghostty), Copyright (c) 2024 Mitchell Hashimoto, Ghostty
 contributors, licensed under the MIT License, linked with Kiwi's src/vt/shim.c.

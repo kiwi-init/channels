@@ -162,8 +162,22 @@ function stageResources(): void {
     for (const { size, dir } of BREEZE_DARK_APPS)
       fs.writeFileSync(path.join(resources, darkIcon(dir)), pngInSvg(fs.readFileSync(path.join(desktop, "build", "icons-dark", `${size}x${size}.png`)), size));
     const tool = ["/usr/bin/secret-tool", "/bin/secret-tool"].find((f) => fs.existsSync(f));
-    if (tool) fs.copyFileSync(tool, path.join(resources, "secret-tool"));
-    else if (kind === "release") throw new Error("el-pack: secret-tool isn't installed (apt install libsecret-tools); the app reads its store key through it");
+    if (tool) {
+      fs.copyFileSync(tool, path.join(resources, "secret-tool"));
+      const libs = path.join(resources, "secret-tool-libs");
+      fs.mkdirSync(libs, { recursive: true });
+      const linked = must("ldd", [tool], "listing what secret-tool needs");
+      for (const lib of ["libsecret-1.so.0", "libgcrypt.so.20", "libgpg-error.so.0"]) {
+        const from = linked
+          .split("\n")
+          .find((line) => line.trim().startsWith(`${lib} => /`))
+          ?.split(" => ")[1]
+          ?.split(" ")[0];
+        if (!from) throw new Error(`el-pack: secret-tool here doesn't name its ${lib}`);
+        fs.copyFileSync(from, path.join(libs, lib));
+      }
+      for (const text of ["LGPL-2.1", "libsecret-copyright", "libgcrypt-copyright", "libgpg-error-copyright"]) fs.copyFileSync(path.join(root, "licenses", text), path.join(libs, text));
+    } else if (kind === "release") throw new Error("el-pack: secret-tool isn't installed (apt install libsecret-tools); the app reads its store key through it");
     else console.log("el-pack: no secret-tool here, so the app needs the computer's own");
   }
 }

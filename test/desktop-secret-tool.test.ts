@@ -104,7 +104,7 @@ describe.if(process.platform !== "win32")("a secret-tool that ends before it rea
 });
 
 const LOCKED_SEARCH = `printf '[/1]\\nlabel = \\nschema = org.freedesktop.Secret.Generic\\n'; echo "secret-tool: Cannot get secret of a locked object" >&2; exit 0`;
-const failing = (words: string, code = 1): string => `printf '%s\\n' '${words}' >&2; exit ${code}`;
+const failing = (words: string, code = 1): string => `printf '%s\\n' '${words.replaceAll("'", "'\\''")}' >&2; exit ${code}`;
 const NO_KEYRING_WORDS: [string, string][] = [
   ["no session bus and no screen", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY"],
   ["no session bus, in plain quotes", "secret-tool: Failed to execute child process ?dbus-launch? (No such file or directory)"],
@@ -112,7 +112,11 @@ const NO_KEYRING_WORDS: [string, string][] = [
   ["an address with no bus behind it", "secret-tool: Could not connect: No such file or directory"],
   ["a bus with no service for secrets", "secret-tool: The name org.freedesktop.secrets was not provided by any .service files"],
   ["the same on dbus-broker", "secret-tool: The name is not activatable"],
-  ["no libsecret to ask with", "/app/resources/secret-tool: error while loading shared libraries: libsecret-1.so.0: cannot open shared object file: No such file or directory"],
+];
+const NO_LIBRARY: [string, string][] = [
+  ["it's missing", failing("/app/resources/secret-tool: error while loading shared libraries: libsecret-1.so.0: cannot open shared object file: No such file or directory", 127)],
+  ["it's too old", failing("/app/resources/secret-tool: symbol lookup error: libsecret-1.so.0: undefined symbol: g_task_set_static_name", 127)],
+  ["the app's own needs a newer system", failing("/app/resources/secret-tool: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found (required by libgcrypt.so.20)")],
 ];
 const NO_ANSWER: [string, string][] = [
   ["the service ends at once", failing("secret-tool: Error calling StartServiceByName for org.freedesktop.secrets: Process org.freedesktop.secrets exited with status 1")],
@@ -183,6 +187,51 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
     const raw = sealedIn(k.dir);
     expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "silent" });
     expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  });
+
+  test("without the computer's libsecret it asks with the one the app ships, and with the computer's own where there is one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiwi-own-libs-"));
+    dirs.push(dir);
+    const file = join(dir, "secret-tool");
+    const needsOwn = (own: boolean): SecretTool => {
+      writeFileSync(
+        file,
+        `#!/bin/sh\necho "\${LD_LIBRARY_PATH:-none}" >> "${dir}/asked"\n${own ? `[ "$LD_LIBRARY_PATH" = "${dir}/secret-tool-libs" ] || { echo "$0: error while loading shared libraries: libsecret-1.so.0: cannot open shared object file" >&2; exit 127; }\n` : ""}echo a-value\n`,
+      );
+      chmodSync(file, 0o755);
+      return secretTool(() => file);
+    };
+    const asked = (): string[] => readFileSync(join(dir, "asked"), "utf8").trim().split("\n");
+    const tool = needsOwn(true);
+    const values = await Promise.all([tool.secrets.get(item), tool.secrets.get(item)]);
+    expect(values.map((v) => v?.trim())).toEqual(["a-value", "a-value"]);
+    expect(await tool.keyringSays(item)).toEqual({ kind: "held" });
+    expect(asked().at(-1)).toBe(`${dir}/secret-tool-libs`);
+    rmSync(join(dir, "asked"));
+    await needsOwn(false).secrets.get(item);
+    expect(asked()).toEqual(["none"]);
+  });
+
+  test.each(NO_LIBRARY)("no library: %s, so nothing is written and the page says which to install", async (_, fails) => {
+    expect(await says(fails)).toMatchObject({ kind: "no-library" });
+    const k = answering({ lookup: fails, store: fails, search: fails });
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "library" });
+    expect(existsSync(join(k.dir, STORE_FILE))).toBe(false);
+    const raw = sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "library" });
+    expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  });
+
+  test("once the library is installed, asking again uses it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiwi-installed-"));
+    dirs.push(dir);
+    const file = join(dir, "secret-tool");
+    writeFileSync(file, `#!/bin/sh\n[ -z "$LD_LIBRARY_PATH" ] && [ -e "${dir}/installed" ] && exit 0\necho "error while loading shared libraries" >&2\nexit 127\n`);
+    chmodSync(file, 0o755);
+    const tool = secretTool(() => file);
+    expect(await tool.keyringSays(item)).toMatchObject({ kind: "no-library" });
+    writeFileSync(join(dir, "installed"), "");
+    expect(await tool.keyringSays(item)).toEqual({ kind: "not-held" });
   });
 
   test("a tool that can't be started is no answer", async () => {

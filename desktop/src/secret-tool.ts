@@ -8,6 +8,7 @@ import type { KeyringSays, SecretItem, Secrets } from "./secrets.ts";
 const BUN_SCHEMA = "com.oven-sh.bun.Secret";
 const TOOL_MS = 30_000;
 const SEARCH_MS = 5_000;
+const OWN_LIBS = "secret-tool-libs";
 
 const NO_KEYRING = [
   "Cannot autolaunch D-Bus without X11 $DISPLAY",
@@ -15,8 +16,9 @@ const NO_KEYRING = [
   "Could not connect: No such file or directory",
   "The name org.freedesktop.secrets was not provided by any .service files",
   "The name is not activatable",
-  "error while loading shared libraries: libsecret-1.so.0",
 ];
+
+const neverStarted = ({ code, err }: Ran): boolean => code === 127 || /version `GLIBC_\S+' not found/.test(err);
 
 const provesNoKeyring = (words: string): boolean => NO_KEYRING.some((sign) => (typeof sign === "string" ? words.includes(sign) : sign.test(words)));
 
@@ -46,8 +48,9 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
   const reads = new Set<ChildProcess>();
   const running = new Set<Promise<Ran>>();
   let ending = false;
+  let ownLibs: string | null = null;
 
-  const spawned = (args: readonly string[], input?: string, timeout: number = TOOL_MS, env: NodeJS.ProcessEnv = childEnv()): Promise<Ran> =>
+  const spawned = (args: readonly string[], input?: string, timeout: number = TOOL_MS, env?: NodeJS.ProcessEnv): Promise<Ran> =>
     new Promise((resolve, reject) => {
       const child = execFile(file(), args, { timeout, env, encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
         reads.delete(child);
@@ -65,13 +68,17 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
 
   async function run(args: readonly string[], input?: string, timeout?: number, env?: NodeJS.ProcessEnv): Promise<Ran> {
     if (ending) throw new Error("secret-tool didn't run: Channels is quitting");
-    const ran = spawned(args, input, timeout, env);
+    const libs = ownLibs;
+    const ran = spawned(args, input, timeout, { ...(env ?? childEnv()), ...(libs && { LD_LIBRARY_PATH: libs }) });
     running.add(ran);
-    try {
-      return await ran;
-    } finally {
-      running.delete(ran);
+    const ended = await ran.finally(() => running.delete(ran));
+    if (!neverStarted(ended)) return ended;
+    if (libs || !path.isAbsolute(file())) {
+      ownLibs = null;
+      return ended;
     }
+    ownLibs = path.join(path.dirname(file()), OWN_LIBS);
+    return run(args, input, timeout, env);
   }
 
   async function lookup(attributes: Record<string, string>): Promise<string | null> {
@@ -100,7 +107,8 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
       try {
         const ran = await run(["search", ...fields(bunItem(item))], undefined, searchMs, { ...childEnv(), LC_ALL: "C" });
         if (ran.code === 0) return { kind: ran.out.trim() ? "held" : "not-held" };
-        return provesNoKeyring(ran.err) ? { kind: "no-keyring" } : { kind: "no-answer", why: ran.err.trim() || `secret-tool ended with ${ran.code}` };
+        if (provesNoKeyring(ran.err)) return { kind: "no-keyring" };
+        return { kind: neverStarted(ran) ? "no-library" : "no-answer", why: ran.err.trim() || `secret-tool ended with ${ran.code}` };
       } catch (e) {
         // It didn't start, was ended or took too long: nothing of that proves there's no keyring.
         return { kind: "no-answer", why: e instanceof Error ? e.message : String(e) };

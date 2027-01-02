@@ -70,7 +70,7 @@ already asks for:
 | Linux | `Channels-<v>-linux-x86_64.AppImage`, `Channels-<v>-linux-aarch64.AppImage` |
 | Windows | `Channels-<v>-windows-x64-Setup.zip` (holds `Channels-Setup.exe`, NSIS, per user) |
 
-- **In the app**: the kiwi CLI ships as `kiwi.zst`. On Linux, `secret-tool` is bundled too.
+- **In the app**: the kiwi CLI ships as `kiwi.zst`. On Linux, `secret-tool` is bundled too, with the three libraries it needs beyond Electron's own (`secret-tool-libs`), which it uses only where the computer has none.
 - **Fuses**: RunAsNode, NODE_OPTIONS and inspect arguments are off; asar integrity and only-from-asar are on.
 - **Environment**: test and dev builds read `KIWI_EL_*`; a release build ignores all of it.
 - **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
