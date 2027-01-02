@@ -35,6 +35,8 @@ export function secretToolPath(resources: string | undefined = process.resources
 
 const fields = (attributes: Record<string, string>): string[] => Object.entries(attributes).flat();
 
+const libraryPath = (dir: string | null): NodeJS.ProcessEnv => (dir ? { LD_LIBRARY_PATH: dir } : {});
+
 const bunItem = ({ service, name }: SecretItem): Record<string, string> => ({ service, account: name });
 
 export interface SecretTool {
@@ -50,9 +52,9 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
   let ending = false;
   let ownLibs: string | null = null;
 
-  const spawned = (args: readonly string[], input?: string, timeout: number = TOOL_MS, env?: NodeJS.ProcessEnv): Promise<Ran> =>
+  const spawned = (args: readonly string[], libs: string | null, input?: string, timeout: number = TOOL_MS, from?: NodeJS.ProcessEnv): Promise<Ran> =>
     new Promise((resolve, reject) => {
-      const child = execFile(file(), args, { timeout, env, encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
+      const child = execFile(file(), args, { timeout, env: { ...childEnv(from), ...libraryPath(libs) }, encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
         reads.delete(child);
         const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
         if (err?.killed) reject(new Error(`the keyring didn't answer secret-tool ${args[0]}`));
@@ -66,10 +68,10 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
       child.stdin?.end(input);
     });
 
-  async function run(args: readonly string[], input?: string, timeout?: number, env?: NodeJS.ProcessEnv): Promise<Ran> {
+  async function run(args: readonly string[], input?: string, timeout?: number, from?: NodeJS.ProcessEnv): Promise<Ran> {
     if (ending) throw new Error("secret-tool didn't run: Channels is quitting");
     const libs = ownLibs;
-    const ran = spawned(args, input, timeout, { ...(env ?? childEnv()), ...(libs && { LD_LIBRARY_PATH: libs }) });
+    const ran = spawned(args, libs, input, timeout, from);
     running.add(ran);
     const ended = await ran.finally(() => running.delete(ran));
     if (!neverStarted(ended)) return ended;
@@ -78,7 +80,7 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
       return ended;
     }
     ownLibs = path.join(path.dirname(file()), OWN_LIBS);
-    return run(args, input, timeout, env);
+    return run(args, input, timeout, from);
   }
 
   async function lookup(attributes: Record<string, string>): Promise<string | null> {
@@ -105,7 +107,7 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
     libsecret: (application) => lookup({ application }),
     keyringSays: async (item) => {
       try {
-        const ran = await run(["search", ...fields(bunItem(item))], undefined, searchMs, { ...childEnv(), LC_ALL: "C" });
+        const ran = await run(["search", ...fields(bunItem(item))], undefined, searchMs, { ...process.env, LC_ALL: "C" });
         if (ran.code === 0) return { kind: ran.out.trim() ? "held" : "not-held" };
         if (provesNoKeyring(ran.err)) return { kind: "no-keyring" };
         return { kind: neverStarted(ran) ? "no-library" : "no-answer", why: ran.err.trim() || `secret-tool ended with ${ran.code}` };
