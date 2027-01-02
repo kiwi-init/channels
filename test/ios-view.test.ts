@@ -42,7 +42,7 @@ function inputOf(log: Message[], me: string): RoomInput {
     gone: null,
     error: null,
     head: log.length,
-    whole: true,
+    first: 1,
     messages: log,
     state: fold(log, roster, T0 + log.length * 60_000),
     online: new Map(),
@@ -119,11 +119,12 @@ describe("the phone's room view", () => {
     const many = (from: string, more: Partial<Draft> = {}) => Array.from({ length: 301 }, (_, i) => say(from, `line ${i}`, more));
     const whole = async (drafts: Draft[]) => {
       const room = view(await signedLog(drafts), "jow");
-      return [room.whole, room.messages.length, room.side?.length];
+      return [room.whole, room.messages.length, room.sideWhole, room.side?.length];
     };
-    expect(await whole(many("dev").slice(1))).toEqual([true, 300, 0]);
-    expect(await whole(many("dev"))).toEqual([false, 300, 0]);
-    expect(await whole(many("lead", { to: ["jow"], dm: true }))).toEqual([false, 0, 300]);
+    const toLead: Partial<Draft> = { to: ["jow"], dm: true };
+    expect(await whole(many("dev").slice(1))).toEqual([true, 300, true, 0]);
+    expect(await whole([...many("dev"), ...many("lead", toLead).slice(299)])).toEqual([false, 300, true, 2]);
+    expect(await whole([...many("dev").slice(299), ...many("lead", toLead)])).toEqual([true, 2, false, 300]);
   });
 
   test("with nothing past #general, the latest line is #general's", async () => {
@@ -148,7 +149,7 @@ describe("one person, several seats", () => {
       gone: null,
       error: null,
       head: log.length,
-      whole: true,
+      first: 1,
       messages: log,
       state: fold(log, people, T0 + 60_000),
       online: new Map(),
@@ -187,7 +188,7 @@ describe("names in the phone's room view (#1251)", () => {
       gone: null,
       error: null,
       head: log.length,
-      whole: true,
+      first: 1,
       messages: log,
       state: fold(log, people, T0 + log.length * 60_000),
       online: new Map(),
@@ -235,7 +236,7 @@ describe("names in the phone's room view (#1251)", () => {
       gone: null,
       error: null,
       head: 1,
-      whole: true,
+      first: 1,
       messages: log,
       state: fold(log, people, T0 + 60_000),
       online: new Map(),
@@ -246,7 +247,7 @@ describe("names in the phone's room view (#1251)", () => {
 
   test("an ask shows the nickname, while its choices and the answer that picks one keep their text, which the phone sends back and matches", async () => {
     const room = named(await signedLog([say("lead", "Who takes it, @dev?", { kind: "ask", to: ["jow"], choices: ["@dev", "nobody"] }), say("jow", "@dev", { re: [1] })]));
-    expect(room.messages[0]).toMatchObject({ shown: "Who takes it, @Earnest Heron?", choices: ["@dev", "nobody"], chosen: { choice: "@dev", by: "jow" } });
+    expect(room.messages[0]).toMatchObject({ shown: "Who takes it, @Earnest Heron?", choices: ["@dev", "nobody"], chosen: { choice: "@dev", by: "jow", seq: 2 } });
     expect(room.messages[1]?.body).toBe("@dev");
     const open = named(await signedLog([ev("jow", { op: "task.add", title: "ship it", owner: "lead" }), say("lead", "Ping @dev?", { kind: "ask", to: ["jow"], choices: ["yes"], holds: [1] })]));
     expect(open.asks[0]).toMatchObject({ body: "Ping @dev?", shown: "Ping @Earnest Heron?", plain: "Ping @Earnest Heron?", choices: ["yes"] });
@@ -289,7 +290,7 @@ describe("a phone on a second seat of its person (T1372)", () => {
       gone: null,
       error: null,
       head: log.length,
-      whole: true,
+      first: 1,
       messages: log,
       state: fold(log, roster, T0 + log.length * 60_000),
       online: new Map(),
@@ -457,7 +458,7 @@ describe("a phone answers every question asked of its seat, as the desktop does 
   test("a question answered or closed waits for nobody", async () => {
     const answered = await signedLog([decision(), say("jow", "A", { re: [1] })]);
     expect(waiting(answered, "jow", 1)).toBe(false);
-    expect(chosen(answered, "jow", 1)).toEqual({ choice: "A", by: "jow" });
+    expect(chosen(answered, "jow", 1)).toEqual({ choice: "A", by: "jow", seq: 2 });
     const closed = await signedLog([decision(), ev("lead", { op: "ask.close", ask: 1, why: "settled elsewhere" })]);
     expect(waiting(closed, "jow", 1)).toBe(false);
   });
@@ -468,7 +469,7 @@ describe("a phone answers every question asked of its seat, as the desktop does 
     expect(chosen(typed, "jow", 2)).toBeNull();
     const tapped = await signedLog([ev("jow", { op: "asks.tap.set", on: true }), decision(), say("jow", "A", { re: [2], pick: true })]);
     expect(waiting(tapped, "jow", 2)).toBe(false);
-    expect(chosen(tapped, "jow", 2)).toEqual({ choice: "A", by: "jow" });
+    expect(chosen(tapped, "jow", 2)).toEqual({ choice: "A", by: "jow", seq: 3 });
   });
 });
 

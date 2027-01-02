@@ -5,12 +5,28 @@ struct Older {
     private(set) var messages: [MessageView] = []
     private(set) var end = OlderEnd.more
     private(set) var unsure = false
-    var loading = false
-    var error: String?
+    private(set) var error: String?
+    private var load: UUID?
     private var heard: [ChangeView] = []
 
     init(before: Int) {
         self.before = before
+    }
+
+    var loading: Bool { load != nil }
+
+    func isIn(_ load: UUID) -> Bool { self.load == load }
+
+    mutating func starts(_ load: UUID) {
+        self.load = load
+        error = nil
+        heard = []
+    }
+
+    mutating func ends(_ error: String? = nil) {
+        load = nil
+        self.error = error ?? self.error
+        heard = []
     }
 
     mutating func hears(_ changed: [ChangeView]) {
@@ -53,26 +69,28 @@ extension RoomView {
         let first = messages.map(\.seq).min() ?? .max
         return showing(place, Feed(messages: older.messages.filter { $0.seq < first } + messages, whole: whole || older.end == .start))
     }
-
-    var mayHaveEarlier: Bool {
-        guard !whole else { return false }
-        guard messages.isEmpty, let here = placeView(place) else { return true }
-        return here.kind == "main" || here.kind == "room" || here.lastSeq > 0
-    }
 }
 
 extension AppModel {
+    func mayHaveEarlier(_ spot: Spot) -> Bool {
+        guard let room = shown(spot), !room.whole else { return false }
+        let open = rooms[spot.code].map { spot.place == $0.sideKey || spot.place == $0.place } ?? false
+        return !room.messages.isEmpty || ((open || feeds[spot.id] != nil) && room.connection == .live)
+    }
+
     func earlier(_ spot: Spot, came: (Int) -> Void = { _ in }) async {
         guard let room = shown(spot) else { return }
         var held = older[spot.id] ?? Older(before: room.messages.map(\.seq).min() ?? room.head + 1)
         guard !held.loading, !room.whole, held.end != .gone else { return }
-        held.loading = true
-        held.error = nil
+        let load = UUID()
+        held.starts(load)
         older[spot.id] = held
-        defer { older[spot.id]?.loading = false }
+        func mine() -> Bool { older[spot.id]?.isIn(load) ?? false }
+        defer { if mine() { older[spot.id]?.ends() } }
         do {
-            while let before = older[spot.id]?.before {
+            while mine(), let before = older[spot.id]?.before {
                 let got = try await engine.ask(["op": "older", "code": spot.code, "place": spot.place, "before": before], as: OlderView.self)
+                guard mine() else { return }
                 let first = shown(spot)?.messages.first { !$0.event }?.seq
                 var calm = Transaction()
                 calm.disablesAnimations = true
@@ -86,7 +104,7 @@ extension AppModel {
         } catch is CancellationError {
             return
         } catch {
-            older[spot.id]?.error = error.localizedDescription
+            if mine() { older[spot.id]?.ends(error.localizedDescription) }
         }
     }
 
@@ -100,7 +118,10 @@ extension AppModel {
         for id in mine { older[id]?.hears(changed) }
         let at = "\(room.code)|\(room.place)"
         follow(at, feeds[at]?.messages ?? [], room.messages)
-        if let key = room.sideKey {
+        let before = rooms[room.code]?.sideKey
+        if before != room.sideKey {
+            for key in [before, room.sideKey].compactMap({ $0 }) { older["\(room.code)|\(key)"] = nil }
+        } else if let key = room.sideKey {
             follow("\(room.code)|\(key)", Feed(messages: rooms[room.code]?.side ?? [], whole: false).with(changed).messages, room.side ?? [])
         }
         for id in mine {

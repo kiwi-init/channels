@@ -47,7 +47,7 @@ class QuestionTest {
             answers += request
             val room = model.rooms.getValue(DEV)
             val answer = request.getValue("text").jsonPrimitive.content
-            model.rooms[DEV] = room.copy(messages = room.messages.map { if (it.seq == UNHELD_SEQ) it.copy(waiting = false, chosen = Chosen(answer, room.me)) else it })
+            model.rooms[DEV] = room.copy(messages = room.messages.map { if (it.seq == UNHELD_SEQ) it.copy(waiting = false, chosen = Chosen(answer, room.me, UNHELD_SEQ + 1)) else it })
             JsonPrimitive(UNHELD_SEQ + 1)
         }
         open(model, waiting = true)

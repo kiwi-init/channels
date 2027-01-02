@@ -170,15 +170,10 @@ sealed interface Line {
             var lastAt: MessageView? = null
             val held: List<Pair<Double, Line>> = asks.map { it.at to Ask("a${it.seq}", it) } + reviews.map { it.at to Review("r${it.task}", it) } + needs.map { it.at to Need("n${it.kind}-${it.id}", it) }
             val waiting = ArrayDeque(held.sortedBy { it.first })
-            val answers = mutableMapOf<String, ArrayDeque<Int>>()
-            for (m in messages) m.chosen?.let { answers.getOrPut("${it.by}|${it.choice}") { ArrayDeque() } += m.seq }
+            val answers = messages.mapNotNull { it.chosen }.associate { it.seq to it.choice }
             for (m in messages) {
                 if (m.event) continue
-                val polls = answers["${m.from}|${m.body}"]
-                if (m.choices.isEmpty() && polls != null && polls.isNotEmpty() && polls.first() < m.seq) {
-                    polls.removeFirst()
-                    continue
-                }
+                if (m.choices.isEmpty() && answers[m.seq] == m.body) continue
                 while (waiting.isNotEmpty() && waiting.first().first < m.at) {
                     out += waiting.removeFirst().second
                     prev = null
@@ -247,7 +242,7 @@ fun Conversation(
         if (atBottom) follow.unseen = 0
     }
     val older = model.older[spot.id]
-    val earlier by rememberUpdatedState(room.mayHaveEarlier() && older?.error == null && older?.end != OlderEnd.Gone)
+    val earlier by rememberUpdatedState(model.mayHaveEarlier(spot) && older?.error == null && older?.end != OlderEnd.Gone)
     var scrolledUp by remember { mutableStateOf(false) }
     LaunchedEffect(atBottom, state.isScrollInProgress) { if (state.isScrollInProgress && !atBottom) scrolledUp = true }
     LaunchedEffect(spot) {
@@ -347,7 +342,7 @@ fun Conversation(
                 val talk = room.messages.any { !it.event }
                 if (room.whole || (!talk && room.connection == Connection.Live)) Intro(room)
                 if (older?.unsure == true) EarlierWords(stringResource(R.string.earlier_unsure))
-                if (room.mayHaveEarlier()) Earlier(older) { scope.launch { model.earlier(spot) } }
+                if (model.mayHaveEarlier(spot)) Earlier(older) { scope.launch { model.earlier(spot) } }
             }
         }
     }
@@ -419,19 +414,23 @@ fun Intro(room: RoomView) {
     val task = room.taskIn(room.place)?.let { id -> room.tasks.firstOrNull { it.id == id } }
     val empty = room.messages.isEmpty()
     val tone = Tone.current
+
+    @Composable
+    fun start(words: Int): String? = if (!room.whole) null else stringResource(if (empty) R.string.no_messages_yet else words)
+
     val lines: List<String> = when {
         room.place == "main" -> {
             val names = othersOf(room.members, room.me).map { it.display }
-            listOf(stringResource(R.string.you_and, names.joinToString(", ")), if (empty) stringResource(R.string.no_messages_yet) else stringResource(R.string.start_of_general))
+            listOfNotNull(stringResource(R.string.you_and, names.joinToString(", ")), start(R.string.start_of_general))
         }
         task != null -> {
             val state = TASK_STATES.firstOrNull { it.first == task.state }?.second?.let { stringResource(it) } ?: task.state
-            listOf(
+            listOfNotNull(
                 listOfNotNull(task.owner?.let { room.display(it) }, stringResource(R.string.state_in, state, room.title)).joinToString(" · "),
-                stringResource(R.string.start_of_task_thread),
+                start(R.string.start_of_task_thread),
             )
         }
-        person == null -> listOf(if (empty) stringResource(R.string.no_messages_yet) else stringResource(R.string.start_of_thread))
+        person == null -> listOfNotNull(start(R.string.start_of_thread))
         else -> {
             val member = room.member(person)
             val now = if (member?.working == true) member.doing.firstOrNull()?.let { stringResource(R.string.working_on_cap, taskLabel(it)) } ?: stringResource(R.string.working_cap) else null

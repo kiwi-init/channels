@@ -172,6 +172,7 @@ export class Room {
   private error: string | null = null;
   private head = 0;
   private since = 0;
+  private first = Infinity;
   private last = 0;
   private upto = 0;
   private listed = false;
@@ -292,6 +293,7 @@ export class Room {
     this.failed.clear();
     this.base = null;
     this.since = Math.max(0, head - WINDOW);
+    this.first = head === 0 ? 1 : Infinity;
     this.last = this.since;
     this.upto = this.since;
     this.synced = false;
@@ -327,6 +329,7 @@ export class Room {
     this.covered = at.covered;
     this.base = at.base;
     this.since = at.since;
+    this.first = Math.min(...[...(held.rows as CachedRow[]), ...at.words].map((m) => m.seq));
     this.last = at.last;
     this.upto = at.last;
     this.head = Math.max(this.head, at.last);
@@ -944,6 +947,7 @@ export class Room {
     if (!Number.isSafeInteger(seq) || seq <= 0) return;
     if (row?.seq === seq) this.rows.set(seq, row);
     else this.rows.delete(seq);
+    this.first = Math.min(this.first, seq);
     this.last = Math.max(this.last, seq);
   }
 
@@ -970,6 +974,7 @@ export class Room {
       this.base = baseWithoutOldWords(next, fold(this.messages, roster, now, this.rooms, this.guard, this.base));
       this.older.leaves(this.messages.filter((m) => m.seq <= next.n));
       this.messages = this.messages.filter((m) => m.seq > next.n);
+      this.first = Math.max(this.first, next.n + 1);
     }
     this.cameFailed([]);
     this.late = drop(this.late, this.base?.n ?? 0);
@@ -990,7 +995,7 @@ export class Room {
       gone: this.gone,
       error: this.error,
       head: this.head,
-      whole: this.since === 0,
+      first: this.first,
       messages: this.messages,
       state,
       online: onlineByName(this.heard, keyOf, now),

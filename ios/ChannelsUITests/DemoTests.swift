@@ -123,6 +123,7 @@ final class DemoTests: XCTestCase {
         up(app, to: line(app, 751))
         app.swipeDown()
         XCTAssertFalse(show.exists, "nothing earlier, no button")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Some messages aren't shown here")).firstMatch.exists, "the note stays at the beginning")
         add(shot(app, "earlier beginning"))
     }
 

@@ -34,7 +34,7 @@ export interface RoomInput {
   gone: "removed" | "closed" | null;
   error: string | null;
   head: number;
-  whole: boolean;
+  first: number;
   messages: readonly Message[];
   state: ChannelState;
   online: ReadonlyMap<string, Online>;
@@ -148,6 +148,11 @@ function membersOnly(state: ChannelState, me: string, place: Frozen<Place>): boo
   return roomWithPerson(state, me, place.with[0] === root ? place.with[1] : place.with[0]) !== undefined;
 }
 
+function holdsStart(key: string, first: number): boolean {
+  const place = placeFromKey(key);
+  return first <= (place?.kind === "task" ? place.task : 1);
+}
+
 function shownIn(m: Message, state: ChannelState, me: string, key: string): boolean {
   return spotOf(state, me, m) === key && !isQuiet(m) && !ignored(state.trust.get(m.seq));
 }
@@ -208,7 +213,8 @@ export function linesOf(state: ChannelState, me: string, messages: readonly Mess
     const deleted = state.deleted.has(m.seq);
     const re = m.re?.length === 1 ? m.re[0]! : null;
     const quoted = re !== null && prev?.seq !== re ? bySeq.get(re) : undefined;
-    const chosen = m.choices?.length ? chosenOf(m, counted(m, repliesTo.get(m.seq) ?? []), decidersOf(state, m)) : undefined;
+    const answer = m.choices?.length ? counted(m, repliesTo.get(m.seq) ?? []).find((r) => chosenOf(m, [r], decidersOf(state, m))) : undefined;
+    const chosen = answer && chosenOf(m, [answer], decidersOf(state, m));
     const place = state.placeOf.get(m.seq);
     return {
       seq: m.seq,
@@ -223,7 +229,7 @@ export function linesOf(state: ChannelState, me: string, messages: readonly Mess
       mine: myself(m.from),
       quote: quoted && quoted.kind !== "event" ? { seq: quoted.seq, from: quoted.from, words: oneLine(plain(now(quoted).body), QUOTE_CHARS), deleted: state.deleted.has(quoted.seq) } : null,
       choices: m.choices ?? [],
-      chosen: chosen ? { choice: chosen.choice, by: chosen.by } : null,
+      chosen: chosen ? { choice: chosen.choice, by: chosen.by, seq: answer.seq } : null,
       waiting: waiting.has(m.seq),
       step: m.step ?? null,
       stepAnswer: m.step ? stepAnswerOf(m) : null,
@@ -399,7 +405,7 @@ export function roomView(r: RoomInput): RoomView {
     gone: r.gone,
     error: r.error,
     head: r.head,
-    whole: r.whole && shown.length === visible.length && sideShown.length === sideAll.length,
+    whole: holdsStart(here, r.first) && shown.length === visible.length,
     hold: state.hold ? (state.hold.note ?? "") : null,
     charter: state.charter?.text ?? null,
     lead: state.lead,
@@ -408,6 +414,7 @@ export function roomView(r: RoomInput): RoomView {
     changed,
     side,
     sideKey,
+    sideWhole: sideKey !== null && holdsStart(sideKey, r.first) && sideShown.length === sideAll.length,
     tasks,
     asks,
     reviews,

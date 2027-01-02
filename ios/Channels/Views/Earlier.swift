@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Earlier: View {
     let older: Older?
+    let more: Bool
     let load: () -> Void
 
     var body: some View {
@@ -9,7 +10,9 @@ struct Earlier: View {
             if older?.unsure == true {
                 note(Text("Some messages aren't shown here, because this phone can't tell for sure which conversation they belong to"))
             }
-            if older?.loading == true {
+            if !more {
+                EmptyView()
+            } else if older?.loading == true {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Loading earlier messages…").type(.meta).foregroundStyle(Tone.ink3)

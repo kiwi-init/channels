@@ -49,7 +49,7 @@ data class MemberView(
 data class QuoteView(val seq: Int, val from: String, val words: String, val deleted: Boolean = false)
 
 @Serializable
-data class Chosen(val choice: String, val by: String)
+data class Chosen(val choice: String, val by: String, val seq: Int)
 
 @Serializable
 data class StepView(
@@ -297,6 +297,7 @@ data class RoomView(
     val messages: List<MessageView> = emptyList(),
     val side: List<MessageView>? = null,
     val sideKey: String? = null,
+    val sideWhole: Boolean = false,
     val tasks: List<TaskView> = emptyList(),
     val asks: List<AskView> = emptyList(),
     val reviews: List<ReviewView> = emptyList(),

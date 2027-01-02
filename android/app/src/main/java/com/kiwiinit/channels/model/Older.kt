@@ -1,10 +1,10 @@
 package com.kiwiinit.channels.model
 
 import com.kiwiinit.channels.engine.ChangeView
+import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.OlderEnd
 import com.kiwiinit.channels.engine.OlderView
-import com.kiwiinit.channels.engine.PlaceView
 import com.kiwiinit.channels.engine.RoomView
 
 data class Older(
@@ -12,10 +12,18 @@ data class Older(
     val messages: List<MessageView> = emptyList(),
     val end: OlderEnd = OlderEnd.More,
     val unsure: Boolean = false,
-    val loading: Boolean = false,
     val error: String? = null,
+    private val load: Int = 0,
     private val heard: List<ChangeView> = emptyList(),
 ) {
+    val loading: Boolean get() = load != 0
+
+    fun isIn(load: Int): Boolean = this.load == load
+
+    fun starts(load: Int): Older = copy(load = load, error = null, heard = emptyList())
+
+    fun ends(error: String? = this.error): Older = copy(load = 0, error = error, heard = emptyList())
+
     fun with(changed: List<ChangeView>): Older =
         if (changed.isEmpty()) this else copy(messages = messages.with(changed), heard = if (loading) heard + changed else heard)
 
@@ -44,8 +52,9 @@ fun RoomView.with(older: Older?): RoomView {
     return copy(messages = older.messages.filter { it.seq < first } + messages, whole = whole || older.end == OlderEnd.Start)
 }
 
-fun RoomView.mayHaveEarlier(): Boolean {
-    if (whole) return false
-    val place: PlaceView? = placeView(this.place)
-    return messages.isNotEmpty() || place == null || place.kind == "main" || place.kind == "room" || place.lastSeq > 0
+fun AppModel.mayHaveEarlier(spot: Spot): Boolean {
+    val room = shown(spot) ?: return false
+    if (room.whole) return false
+    val came = rooms[spot.code]?.let { spot.place == it.sideKey || spot.place == it.place } == true || spot.id in feeds
+    return room.messages.isNotEmpty() || (came && room.connection == Connection.Live)
 }

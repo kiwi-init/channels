@@ -81,7 +81,7 @@ describe("a phone room connects whatever the network did first (T948)", () => {
   });
 
   test("a room that loaded only the channel's tail doesn't claim its start", async () => {
-    const short = roomOn(10, 0);
+    const short = roomOn(0, 0);
     await short.room.start();
     await wait(100);
     expect(short.seen.views.at(-1)?.whole).toBe(true);

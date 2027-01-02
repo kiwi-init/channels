@@ -7,7 +7,7 @@ import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
 import { Older } from "../ios/engine/older.ts";
-import { Room } from "../ios/engine/room.ts";
+import { Room, type Held } from "../ios/engine/room.ts";
 import type { OlderView, RoomView } from "../ios/engine/wire.ts";
 
 const T0 = Date.now() - 24 * 60 * 60_000;
@@ -55,6 +55,8 @@ function phone(log: Message[], { first = 1, places = true, authors = true, locke
   let on: (ev: unknown) => void = () => {};
   let refuse: (read: number) => Promise<void> | void = () => {};
   const keyring = {
+    keep: async (_code: string, state: object) => JSON.parse(JSON.stringify(state)) as unknown,
+    openKept: async (_code: string, kept: unknown) => kept,
     call: async (_code: string, op: string, arg: unknown): Promise<unknown> => {
       if (op === "head") return head;
       if (op === "members") return roster;
@@ -81,7 +83,7 @@ function phone(log: Message[], { first = 1, places = true, authors = true, locke
   const seat = { code: "code", label: "me", idName: "me", name: "general", pk: "pk-me", access: {} } as unknown as ChannelIdentityView;
   const r = new Room(keyring, seat, { emit: (v) => void views.push(v), lost: () => {}, person: () => null, log: () => {}, devices: () => {} });
   const hears = (...messages: Message[]) => {
-    for (const message of messages) on({ _tag: "Message", message, row: null });
+    for (const message of messages) on({ _tag: "Message", message, row: { seq: message.seq, e: 0, iv: "", ct: "" } });
   };
   return {
     room: r,
@@ -91,10 +93,10 @@ function phone(log: Message[], { first = 1, places = true, authors = true, locke
     hears,
     view: () => views.at(-1)!,
     refuses: (how: typeof refuse) => void (refuse = how),
-    start: async () => {
-      await r.start();
+    start: async (kept?: Held) => {
+      await r.start(kept);
       on({ _tag: "Open" });
-      hears(...log.slice(Math.max(0, head - 400)));
+      if (!kept) hears(...log.slice(Math.max(0, head - 400)).filter((m) => m.seq >= first));
       on({ _tag: "Synced", head });
       await wait(90);
     },
@@ -236,13 +238,13 @@ describe("an old line stands only where it belongs for sure", () => {
     for (const x of [inside, outside]) x.room.stop();
   });
 
-  test("a line the channel refused or nobody signed stays out, a locked one is counted", async () => {
+  test("a line the channel refused or nobody signed stays out; the note counts those without a sure place, not a locked one", async () => {
     const log = channel(6_000, { 20: { from: "stranger", body: "let me in" }, 21: { sigOk: false, body: "forged" }, 22: { from: "ana", room: "nowhere1", body: "refused" } });
     const p = await open(log, { locked: [30, 31], unsigned: [29] });
     const { lines, answers } = await toTheEnd(p, "main", 300);
     expect(seqs(lines).filter((seq) => seq >= 19 && seq <= 32)).toEqual([19, 23, 24, 25, 26, 27, 28, 32]);
     expect(JSON.stringify(answers)).not.toMatch(/let me in|forged|refused/);
-    expect(leftIn(answers)).toBe(4);
+    expect(leftIn(answers)).toBe(2);
     p.room.stop();
     const recent = await open(channel(1_000, { 20: { from: "stranger" }, 21: { sigOk: false }, 22: { from: "ana", room: "nowhere1" } }));
     const near = await toTheEnd(recent, "main", 300);
@@ -349,6 +351,74 @@ describe("an old line is shown as it stands now", () => {
     expect(lines.find((m) => m.seq === 10)?.body).toBe("the word");
     p.room.stop();
   }, 30_000);
+});
+
+describe("a conversation begins where the phone knows it does", () => {
+  const begins = (p: Phone, place: string) => {
+    p.room.open(place);
+    return p.view().whole;
+  };
+
+  test("a task the phone holds from its own line on is whole, an older one isn't known to be", async () => {
+    const p = await open(channel(1_000, { 590: TASK, 595: { task: 590 }, 700: TASK, 720: { task: 700 } }));
+    expect([begins(p, "task:700"), begins(p, "task:590"), begins(p, "main")]).toEqual([true, false, false]);
+    p.room.stop();
+  });
+
+  test("a task made from an earlier message begins with its own line too", async () => {
+    const made = { ...TASK, re: [605] };
+    const log = channel(1_000, {
+      605: { from: "ana", body: "the fence needs paint" },
+      610: { from: "bo", re: [605] },
+      700: made,
+      710: { from: "ana", re: [605] },
+      720: { from: "ana", re: [700] },
+      730: { task: 700 },
+    });
+    const p = await open(log);
+    expect(begins(p, "task:700")).toBe(true);
+    const { lines, answers } = await toTheEnd(p, "task:700");
+    expect([seqs(lines), answers.at(-1)!.end]).toEqual([[700, 720, 730], "start"]);
+    p.room.stop();
+  });
+
+  test("where the relay dropped the first lines, only what begins after them is whole", async () => {
+    const p = await open(channel(300, { 50: TASK, 120: { task: 50 }, 150: TASK, 160: { task: 150 } }), { first: 101 });
+    expect([begins(p, "main"), begins(p, "task:50"), begins(p, "task:150")]).toEqual([false, false, true]);
+    expect(await p.room.earlier("main", 101)).toMatchObject({ messages: [], end: "gone" });
+    p.room.stop();
+  });
+
+  test("lines folded away in a long session aren't the beginning any more", async () => {
+    const log = channel(2_000, { 1: TASK, 2: { task: 1 }, 299: { task: 1 }, 1_900: TASK, 1_950: { task: 1_900 } });
+    const p = phone(log.slice(0, 300));
+    await p.start();
+    expect([begins(p, "main"), begins(p, "task:1")]).toEqual([true, true]);
+    p.hears(...log.slice(300));
+    await wait(200);
+    expect([begins(p, "main"), begins(p, "task:1"), begins(p, "task:1900")]).toEqual([false, false, true]);
+    p.room.stop();
+  });
+
+  test("after a restart only what the kept lines hold from its first line is whole", async () => {
+    const log = channel(460, { 1: TASK, 2: { task: 1 }, 401: { task: 1 }, 420: TASK, 430: { task: 420 } });
+    for (const [head, whole] of [
+      [300, [true, true]],
+      [460, [false, false]],
+    ] as const) {
+      const was = phone(log.slice(0, 300));
+      await was.start();
+      was.hears(...log.slice(300, head));
+      await wait(90);
+      const kept = await was.room.held();
+      was.room.stop();
+      const again = phone(log.slice(0, head));
+      await again.start(kept!);
+      expect([begins(again, "main"), begins(again, "task:1")]).toEqual([...whole]);
+      if (head === 460) expect(begins(again, "task:420")).toBe(true);
+      again.room.stop();
+    }
+  });
 });
 
 describe("reading old pages never holds up what is new", () => {

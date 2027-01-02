@@ -3,6 +3,9 @@ package com.kiwiinit.channels
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -17,6 +20,8 @@ import androidx.compose.ui.test.swipeDown
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kiwiinit.channels.engine.ChangeView
+import com.kiwiinit.channels.engine.Chosen
+import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.OlderEnd
@@ -30,9 +35,12 @@ import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.mayHaveEarlier
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
+import com.kiwiinit.channels.ui.Line
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -94,6 +102,8 @@ class OlderTest {
     private fun swipe() = compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
 
     private fun shoot(name: String) = compose.onRoot().captureRoboImage("build/screens/$name.png")
+
+    private fun edit(seq: Int, words: String) = ChangeView(seq, body = words, shown = words, plain = words)
 
     private fun AppModel.seqs() = shown(design)?.messages.orEmpty().map { it.seq }
 
@@ -259,10 +269,124 @@ class OlderTest {
     }
 
     @Test
-    fun anEmptyConversationOffersEarlierMessagesOnlyWhereThereMayBeSome() {
-        val room = sample(RuntimeEnvironment.getApplication()).rooms.getValue(DEV).copy(place = LEAD_CHAT, messages = emptyList(), whole = false)
-        assertTrue(room.mayHaveEarlier())
-        assertFalse(room.copy(places = room.places.map { it.copy(lastSeq = 0) }).mayHaveEarlier())
-        assertFalse(room.copy(whole = true).mayHaveEarlier())
+    fun anEmptyConversationOffersEarlierMessagesOnceItIsLoaded() {
+        val model = start { before -> page(before, 100) }
+        model.feeds.remove(design.id)
+        assertFalse("still loading", model.mayHaveEarlier(design))
+        model.feeds[design.id] = Feed(emptyList(), whole = false)
+        assertTrue(model.mayHaveEarlier(design))
+        model.feeds[design.id] = Feed(emptyList(), whole = true)
+        assertFalse(model.mayHaveEarlier(design))
+        model.feeds[design.id] = Feed(emptyList(), whole = false)
+        model.rooms[DEV] = model.rooms.getValue(DEV).copy(connection = Connection.Connecting)
+        assertFalse("not connected", model.mayHaveEarlier(design))
+    }
+
+    @Test
+    fun anEditHeardInAFailedLoadIsNotPutOverANewerOne() {
+        lateinit var model: AppModel
+        model = start { before ->
+            if (asked.size == 1) {
+                model.hears(edit(300, "first edit"))
+                throw EngineException("no connection")
+            }
+            OlderView(page(before, 100).messages.map { if (it.seq == 300) line(300, "second edit") else it }, before - 100, OlderEnd.More)
+        }
+        runBlocking { model.earlier(design) }
+        model.hears(edit(300, "second edit"))
+        runBlocking { model.earlier(design) }
+        assertEquals("second edit", model.shown(design)!!.messages.first { it.seq == 300 }.shown)
+    }
+
+    @Test
+    fun theLastOfTwoEditsHeardInOneLoadStands() {
+        lateinit var model: AppModel
+        model = start { before ->
+            model.hears(edit(300, "first edit"))
+            model.hears(edit(300, "second edit"))
+            page(before, 100)
+        }
+        runBlocking { model.earlier(design) }
+        assertEquals("second edit", model.shown(design)!!.messages.first { it.seq == 300 }.shown)
+    }
+
+    @Test
+    fun aLateAnswerDoesNotGoIntoALaterLoad() {
+        val gate = CompletableDeferred<Unit>()
+        val model = start { before ->
+            if (asked.size == 2) {
+                gate.await()
+            }
+            page(before, 100)
+        }
+        runBlocking {
+            model.earlier(design)
+            val late = launch { model.earlier(design) }
+            while (asked.size < 2) yield()
+            model.leaves(design)
+            model.earlier(design)
+            gate.complete(Unit)
+            late.join()
+        }
+        assertEquals(listOf(361, 261, 361), asked)
+        assertEquals((261..400).toList(), model.seqs())
+        assertFalse(model.older.getValue(design.id).loading)
+    }
+
+    @Test
+    fun linesOfOneLeadNeverStandInTheChatWithAnother() {
+        val ana = Spot(DEV, TWO_PEOPLE)
+        val swan = Spot(DEV, LEAD_CHAT)
+        fun side(from: Int, to: Int, by: String) = (from..to).map { line(it, "$by says $it").copy(from = by) }
+        val model = start { before -> page(before, 100) }
+        val room = model.rooms.getValue(DEV).copy(sideKey = LEAD_CHAT, side = side(300, 450, "swan"), sideWhole = false)
+        val other = room.copy(lead = "ana", sideKey = TWO_PEOPLE, side = side(401, 440, "ana"))
+        model.take(Push.Room(room))
+        model.feeds[ana.id] = Feed(side(401, 440, "ana"), whole = false)
+        runBlocking { model.earlier(ana) }
+        assertEquals(setOf(ana.id), model.older.keys.toSet())
+        model.take(Push.Room(other))
+        assertEquals((401..440).toList(), model.shown(ana)!!.messages.map { it.seq })
+        assertEquals(emptySet<String>(), model.older.keys.toSet())
+        runBlocking { model.earlier(ana) }
+        model.take(Push.Room(room))
+        assertEquals(emptySet<String>(), model.older.keys.toSet())
+        assertEquals((300..450).toList(), model.shown(swan)!!.messages.map { it.seq })
+        runBlocking { model.earlier(swan) }
+        model.take(Push.Room(other))
+        assertEquals(emptySet<String>(), model.older.keys.toSet())
+    }
+
+    @Test
+    fun theSideChatSaysForItselfWhetherItIsWhole() {
+        val model = start { before -> page(before, 100) }
+        val room = model.rooms.getValue(DEV)
+        model.take(Push.Room(room.copy(whole = true, sideWhole = false)))
+        assertEquals(false, model.shown(Spot(DEV, LEAD_CHAT))?.whole)
+        model.take(Push.Room(room.copy(whole = false, sideWhole = true)))
+        assertEquals(true, model.shown(Spot(DEV, LEAD_CHAT))?.whole)
+    }
+
+    @Test
+    fun olderLinesGoWhenTheConversationIsLeft() {
+        val model = start { before -> page(before, 100) }
+        var open by mutableStateOf(true)
+        compose.setContent { ChannelsTheme { Surface(Modifier.fillMaxSize()) { if (open) ConversationScreen(model, design, back = {}) } } }
+        compose.waitForIdle()
+        runBlocking { model.earlier(design) }
+        assertEquals((261..400).toList(), model.seqs())
+        open = false
+        compose.waitForIdle()
+        assertTrue("back to the list", model.older.isEmpty())
+    }
+
+    @Test
+    fun onlyTheLineThatAnsweredAPollIsLeftOut() {
+        fun by(seq: Int, words: String) = line(seq, words).copy(from = "jow")
+        val poll = line(2, "Which day?").copy(choices = listOf("Tuesday", "Friday"), chosen = Chosen("Tuesday", "jow", 4))
+        fun shown(vararg messages: MessageView) = Line.build(messages.toList(), emptyList(), emptyList(), emptyList(), emptyMap()).filterIsInstance<Line.Bubble>().map { it.message.seq }
+        assertEquals(listOf(1, 2, 3, 5), shown(by(1, "Tuesday"), poll, by(3, "Tuesday"), by(4, "Tuesday"), by(5, "Tuesday")))
+        assertEquals("the answer isn't among these lines", listOf(2, 5), shown(poll, by(5, "Tuesday")))
+        assertEquals("edited since", listOf(2, 4), shown(poll, by(4, "Tuesday, after lunch")))
     }
 }

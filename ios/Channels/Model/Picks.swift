@@ -64,6 +64,7 @@ extension AppModel {
             for id in answers.keys where id.hasPrefix("\(code)|") { leaveBox(Spot(code: code, place: String(id.dropFirst(code.count + 1)))) }
         }
         picks.removeAll { $0.row == nil }
+        older = [:]
     }
 
     func comingBack(_ spot: Spot) -> Pending? {

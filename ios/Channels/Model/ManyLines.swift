@@ -14,7 +14,7 @@
                 if asks == 2 { throw EngineError.refused("no connection") }
                 let size = asks == 1 ? 100 : 10
                 return try JSONEncoder().encode(
-                    OlderView(messages: lines(before - size, before - 1), before: before - size, end: asks == 1 ? .more : .start, left: 0, wait: 0, error: nil))
+                    OlderView(messages: lines(before - size, before - 1), before: before - size, end: asks == 1 ? .more : .start, left: asks == 1 ? 0 : 1, wait: 0, error: nil))
             }
         }
 

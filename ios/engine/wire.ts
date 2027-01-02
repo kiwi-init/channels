@@ -148,7 +148,7 @@ export interface MessageView {
   mine: boolean;
   quote: QuoteView | null;
   choices: readonly string[];
-  chosen: { choice: string; by: string } | null;
+  chosen: { choice: string; by: string; seq: number } | null;
   waiting: boolean;
   step: Step | null;
   stepAnswer: { by: string; outcome: StepReply["outcome"] | null } | null;
@@ -335,6 +335,7 @@ export interface RoomView {
   changed: ChangeView[];
   side: MessageView[];
   sideKey: string | null;
+  sideWhole: boolean;
   tasks: TaskView[];
   asks: readonly AskView[];
   reviews: ReviewView[];

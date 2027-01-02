@@ -56,7 +56,7 @@ private fun dev(): RoomView {
         MessageView(5, "jow", at(4), "msg", "Fonts on dark mode are broken in the entire app", mine = true, quote = QuoteView(3, "hearty-badger", "The app is on your moto g75 (Android 16)…")),
         MessageView(6, "hearty-badger", at(5), "msg", "Fixed at the root:\n```\nSurface(Modifier.fillMaxSize()) { … }\n```\nCI is building it, `android / build`."),
         MessageView(7, "lively-swan", at(6), "msg", "Remove the emulator job, or fix it?", choices = listOf("Remove it", "Fix it"), waiting = true, task = 535),
-        MessageView(8, "gentle-jaguar", at(7), "msg", "Which way should the Linux keys go?", choices = listOf("KDE wallet", "A file"), chosen = Chosen("KDE wallet", "jow")),
+        MessageView(8, "gentle-jaguar", at(7), "msg", "Which way should the Linux keys go?", choices = listOf("KDE wallet", "A file"), chosen = Chosen("KDE wallet", "jow", 9)),
     )
     val side = listOf(
         MessageView(20, "lively-swan", at(8), "msg", "Next: keep fixing the Android app, one small PR each, merged on green."),
@@ -94,6 +94,7 @@ private fun dev(): RoomView {
         messages = messages,
         side = side,
         sideKey = LEAD_CHAT,
+        sideWhole = true,
         tasks = listOf(
             TaskView(535, "android / device: the emulator step hangs", "doing", owner = "lively-swan"),
             TaskView(543, "Remove the android / device job", "review", owner = "hearty-badger", review = "jow"),

@@ -49,11 +49,11 @@ final class OlderTests: XCTestCase {
         }
         await model.earlier(spot)
         XCTAssertEqual(model.older[spot.id]?.error, "no connection")
-        XCTAssertEqual(model.shown(spot)?.mayHaveEarlier, true)
+        XCTAssertTrue(model.mayHaveEarlier(spot))
         await model.earlier(spot)
         XCTAssertNil(model.older[spot.id]?.error)
         XCTAssertEqual(model.shown(spot)?.whole, true)
-        XCTAssertEqual(model.shown(spot)?.mayHaveEarlier, false, "the button is gone at the beginning")
+        XCTAssertFalse(model.mayHaveEarlier(spot), "the button is gone at the beginning")
         await model.earlier(spot)
         XCTAssertEqual(asked, [361, 361], "at the beginning nothing is read any more")
     }
@@ -112,6 +112,141 @@ final class OlderTests: XCTestCase {
         await model.earlier(spot)
         model.take(.gone(spot.code))
         XCTAssertTrue(model.older.isEmpty, "the channel is gone")
+    }
+
+    func testOlderLinesGoWhenTheConversationIsLeft() async throws {
+        let (model, spot) = try start { self.page($0, 100) }
+        model.path = [.place(spot)]
+        await model.earlier(spot)
+        XCTAssertEqual(Array(model.older.keys), [spot.id])
+        model.path = []
+        XCTAssertTrue(model.older.isEmpty, "back to the list")
+    }
+
+    func testAnEmptyConversationOffersEarlierMessagesOnceItIsLoaded() async throws {
+        let (model, spot) = try start { self.page($0, 100) }
+        model.feeds[spot.id] = nil
+        XCTAssertFalse(model.mayHaveEarlier(spot), "still loading")
+        model.feeds[spot.id] = Feed(messages: [], whole: false)
+        model.rooms[spot.code]?.connection = .live
+        XCTAssertTrue(model.mayHaveEarlier(spot))
+        model.feeds[spot.id] = Feed(messages: [], whole: true)
+        XCTAssertFalse(model.mayHaveEarlier(spot))
+        model.feeds[spot.id] = Feed(messages: [], whole: false)
+        model.rooms[spot.code]?.connection = .connecting
+        XCTAssertFalse(model.mayHaveEarlier(spot), "not connected")
+    }
+
+    func testAnEditHeardInAFailedLoadIsNotPutOverANewerOne() async throws {
+        let (model, spot) = try start { before in
+            if self.asked.count == 1, let held = self.held {
+                self.hears(held, [self.edit(300, "first edit")])
+                throw EngineError.refused("no connection")
+            }
+            let got = self.page(before, 100)
+            return OlderView(
+                messages: got.messages.map { $0.seq == 300 ? $0.with(self.edit(300, "second edit")) : $0 }, before: got.before, end: got.end, left: 0, wait: 0,
+                error: nil)
+        }
+        held = model
+        await model.earlier(spot)
+        hears(model, [edit(300, "second edit")])
+        await model.earlier(spot)
+        XCTAssertEqual(line(model, spot, 300)?.shown, "second edit")
+    }
+
+    func testTheLastOfTwoEditsHeardInOneLoadStands() async throws {
+        let (model, spot) = try start { before in
+            if let held = self.held {
+                self.hears(held, [self.edit(300, "first edit")])
+                self.hears(held, [self.edit(300, "second edit")])
+            }
+            return self.page(before, 100)
+        }
+        held = model
+        await model.earlier(spot)
+        XCTAssertEqual(line(model, spot, 300)?.shown, "second edit")
+    }
+
+    func testALateAnswerDoesNotGoIntoALaterLoad() async throws {
+        let (model, spot) = try start { before in
+            if self.asked.count == 2 {
+                while !self.go { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            return self.page(before, 100)
+        }
+        await model.earlier(spot)
+        let late = Task { await model.earlier(spot) }
+        for _ in 0..<400 where asked.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        model.older = [:]
+        await model.earlier(spot)
+        go = true
+        await late.value
+        XCTAssertEqual(asked, [361, 261, 361])
+        XCTAssertEqual(seqs(model, spot), Array(261...400))
+        XCTAssertEqual(model.older[spot.id]?.loading, false)
+    }
+
+    func testLinesOfOneLeadNeverStandInTheChatWithAnother() async throws {
+        let (model, ana) = try start { self.page($0, 100) }
+        let first = try lead(model, "dm:jow~lead", 300, 450)
+        let other = try lead(model, place, 401, 440)
+        let was = Spot(code: ana.code, place: "dm:jow~lead")
+        model.take(.room(first))
+        model.feeds[ana.id] = Feed(messages: lines(401, 440), whole: false)
+        await model.earlier(ana)
+        XCTAssertEqual(Array(model.older.keys), [ana.id])
+        model.take(.room(other))
+        XCTAssertEqual(seqs(model, ana), Array(401...440))
+        XCTAssertTrue(model.older.isEmpty)
+        await model.earlier(ana)
+        model.take(.room(first))
+        XCTAssertTrue(model.older.isEmpty)
+        XCTAssertEqual(seqs(model, was), Array(300...450))
+        await model.earlier(was)
+        model.take(.room(other))
+        XCTAssertTrue(model.older.isEmpty)
+    }
+
+    func testTheSideChatSaysForItselfWhetherItIsWhole() async throws {
+        let (model, ana) = try start { self.page($0, 100) }
+        model.take(.room(try lead(model, place, 401, 440, whole: false)))
+        XCTAssertEqual(model.rooms[ana.code]?.whole, true)
+        XCTAssertEqual(model.shown(ana)?.whole, false)
+        model.take(.room(try lead(model, place, 401, 440, whole: true)))
+        XCTAssertEqual(model.shown(ana)?.whole, true)
+    }
+
+    func testOnlyTheLineThatAnsweredAPollIsLeftOut() {
+        func said(_ seq: Int, _ words: String, _ choices: [String] = [], _ chosen: Chosen? = nil) -> MessageView {
+            MessageView(
+                seq: seq, from: "jow", at: Double(seq) * 1000, kind: "msg", body: words, event: false, mine: true, quote: nil, choices: choices, chosen: chosen,
+                waiting: false, images: 0, task: nil, reactions: [], shown: words, plain: words)
+        }
+        func shown(_ messages: MessageView...) -> [Int] {
+            Line.build(messages).compactMap { line in
+                guard case .bubble(let m, _, _) = line.kind else { return nil }
+                return m.seq
+            }
+        }
+        let poll = said(2, "Which day?", ["Tuesday", "Friday"], Chosen(choice: "Tuesday", by: "jow", seq: 4))
+        XCTAssertEqual(shown(said(1, "Tuesday"), poll, said(3, "Tuesday"), said(4, "Tuesday"), said(5, "Tuesday")), [1, 2, 3, 5])
+        XCTAssertEqual(shown(poll, said(5, "Tuesday")), [2, 5], "the answer isn't among these lines")
+        XCTAssertEqual(shown(poll, said(4, "Tuesday, after lunch")), [2, 4], "edited since")
+    }
+
+    private func edit(_ seq: Int, _ words: String) -> ChangeView {
+        ChangeView(seq: seq, deleted: false, body: words, shown: words, plain: words)
+    }
+
+    private func lead(_ model: AppModel, _ key: String, _ from: Int, _ to: Int, whole: Bool = false) throws -> RoomView {
+        let room = try XCTUnwrap(model.rooms.values.first)
+        let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(room))
+        var fields = try XCTUnwrap(raw as? [String: Any])
+        fields["sideKey"] = key
+        fields["side"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(lines(from, to)))
+        fields["sideWhole"] = whole
+        return try JSONDecoder().decode(RoomView.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
     private func start(_ answer: @escaping @MainActor (Int) async throws -> OlderView) throws -> (AppModel, Spot) {
