@@ -420,6 +420,18 @@ jobs:
           (cd desktop/node_modules/electron && node install.js)
           dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && desktop/node_modules/electron/dist/electron desktop/scripts/linux-store-check.ts keyring'
           DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/kiwi-no-session-bus desktop/node_modules/electron/dist/electron desktop/scripts/linux-store-check.ts none
+      - name: a real KDE wallet and a real GNOME keyring, cancelled and asked again, and an older store brought over
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
+        timeout-minutes: 8
+        run: bun desktop/scripts/wallet-check.ts desktop/release-el/out/linux-unpacked "$RUNNER_TEMP/window/wallets"
+      - name: PROOF ONLY, an app that looks for the older key in the wrong wallet folder turns it red
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
+        timeout-minutes: 8
+        run: |
+          cp -a desktop/release-el/out/linux-unpacked "$RUNNER_TEMP/broken"
+          perl -pi -e '$n += s/\} Keys`/} Kezs`/g; END { die "nothing patched" unless $n }' "$RUNNER_TEMP/broken/resources/app.asar"
+          ! bun desktop/scripts/wallet-check.ts "$RUNNER_TEMP/broken" "$RUNNER_TEMP/broken-out" 2>&1 | tee "$RUNNER_TEMP/broken.log" || true
+          grep -F "wallet-check failed: kwallet-older (" "$RUNNER_TEMP/broken.log"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
