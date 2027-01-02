@@ -125,7 +125,7 @@ async function lookup(source: StoreKey): Promise<Lookup> {
   return key ? { kind: "key", key } : { kind: "useless", why: value ? "the key it holds isn't 32 bytes in base64" : "its item for the store key is empty" };
 }
 
-const unasked = (says: KeyringSays): "silent" | "library" | "locked" => (says.kind === "no-library" ? "library" : says.kind === "no-answer" ? "silent" : "locked");
+const unasked = (says: KeyringSays): "silent" | "library" | "locked" => (says.kind === "no-library" ? "library" : says.kind === "no-answer" || says.kind === "no-keyring" ? "silent" : "locked");
 
 async function create(source: StoreKey): Promise<Lookup> {
   const key = randomBytes(KEY_BYTES);
