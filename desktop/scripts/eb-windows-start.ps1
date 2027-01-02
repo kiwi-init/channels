@@ -67,6 +67,41 @@ if ($win) {
     $problems += @(Test-Icon $kind[0] $(if ($handle -ne [IntPtr]::Zero) { [System.Drawing.Icon]::FromHandle($handle) }))
   }
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace Kiwi {
+  [StructLayout(LayoutKind.Sequential)] public struct Key { public Guid Set; public uint Id; }
+  [StructLayout(LayoutKind.Sequential)] public struct Value { public ushort Type; public ushort A, B, C; public IntPtr Data; public IntPtr More; }
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IStore { void GetCount(out uint n); void GetAt(uint i, out Key k); void GetValue(ref Key k, out Value v); void SetValue(ref Key k, ref Value v); void Commit(); }
+  public static class Window {
+    [DllImport("shell32.dll", PreserveSig = false)] static extern void SHGetPropertyStoreForWindow(IntPtr h, ref Guid i, out IStore s);
+    public static string Read(IntPtr window, uint id) {
+      var i = typeof(IStore).GUID; IStore s; SHGetPropertyStoreForWindow(window, ref i, out s);
+      var k = new Key { Set = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = id }; Value v; s.GetValue(ref k, out v);
+      return v.Type == 31 ? Marshal.PtrToStringUni(v.Data) : "";
+    }
+  }
+}
+'@
+$appId = "com.kiwiinit.channels"
+if ($win) {
+  foreach ($want in @(@("identity", 5, $appId), @("command to open it again", 2, "`"$launcher`""), @("name", 4, "Channels"), @("icon when pinned", 3, "$launcher,0"))) {
+    $has = [Kiwi.Window]::Read($win.MainWindowHandle, $want[1])
+    Write-Output "the window's $($want[0]): '$has'"
+    if ($has -ne $want[2]) { $problems += "the window's $($want[0]) is '$has', not '$($want[2])'" }
+  }
+  $app = $null
+  for ($i = 0; $i -lt 60 -and -not $app; $i++) {
+    $app = (New-Object -ComObject Shell.Application).NameSpace("shell:AppsFolder").Items() | Where-Object { $_.Path -eq $appId } | Select-Object -First 1
+    if (-not $app) { Start-Sleep -Milliseconds 500 }
+  }
+  if ($app) { Write-Output "the Start menu's app with that identity: $($app.Name)" } else { $problems += "no app in the Start menu has the identity $appId, so another taskbar can't tell the window is Channels" }
+  $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk"))
+  Write-Output "the Start menu shortcut opens $($link.TargetPath) with the icon $($link.IconLocation)"
+  if ($link.TargetPath -ne $launcher) { $problems += "the Start menu shortcut opens '$($link.TargetPath)', not $launcher" }
+}
 $signature = (Get-AuthenticodeSignature -LiteralPath (Join-Path $root "app\bin\bun.exe")).Status
 Write-Output "bun.exe's signature: $signature"
 if ($signature -ne "Valid") { $problems += "bun.exe's signature is $signature, not Valid" }
