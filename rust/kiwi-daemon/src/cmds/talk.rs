@@ -2168,9 +2168,6 @@ fn finished_agents(
 
 const LOG_MESSAGES: usize = 30;
 
-/// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
-/// (30 by default), `--task T`, `--room NAME`, `--json`. What the local log
-/// no longer holds is read from the relay.
 fn first_words(
     s: &crate::session::state::Session,
     state: &ChannelState,
@@ -2192,6 +2189,9 @@ fn first_words(
     })
 }
 
+/// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
+/// (30 by default), `--task T`, `--room NAME`, `--json`. What the local log
+/// no longer holds is read from the relay.
 async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let count = super::count(c, "count").unwrap_or(LOG_MESSAGES);
     let task = match arg(c, "task") {

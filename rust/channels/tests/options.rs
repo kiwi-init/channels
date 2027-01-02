@@ -93,13 +93,17 @@ fn serve(
     };
     let mut both = log.lock().unwrap();
     let (log, meanwhile) = &mut *both;
+    let last = |log: &[Value]| {
+        log.last()
+            .map_or(0, |m| m["seq"].as_u64().unwrap() as usize)
+    };
     let after = head
         .split_once("/messages/after/")
         .and_then(|(_, r)| r.split([' ', '?']).next()?.parse::<usize>().ok());
     if after.is_some() {
         for mut said in meanwhile.drain(..) {
-            said["seq"] = json!(log.len() + 1);
-            said["ts"] = json!(2001 + log.len());
+            said["seq"] = json!(last(log) + 1);
+            said["ts"] = json!(2001 + last(log));
             log.push(said);
         }
     }
@@ -111,29 +115,30 @@ fn serve(
         ("200 OK", json!({ "blobs": true, "files": true }))
     } else if let Some(prior) = prior {
         ("200 OK", json!({ "seq": prior["seq"], "ts": prior["ts"] }))
-    } else if after.is_some_and(|head| head != log.len()) {
+    } else if after.is_some_and(|head| head != last(log)) {
         (
             "412 Precondition Failed",
             json!({ "error": "the channel moved on" }),
         )
     } else if head.starts_with(&format!("POST /v1/rooms/{ROOM}/messages")) {
         let sent: Value = serde_json::from_str(&body).unwrap();
-        let seq = log.len() + 1;
+        let seq = last(log) + 1;
         log.push(json!({ "seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"], "cid": cid }));
         ("200 OK", json!({ "seq": seq, "ts": 2000 + seq }))
     } else {
-        let since: u64 = head
-            .split_once("since=")
-            .and_then(|(_, r)| r.split(['&', ' ']).next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0);
+        let asked = |name: &str| -> Option<usize> {
+            let (_, rest) = head.split_once(name)?;
+            rest.split(['&', ' ']).next()?.parse().ok()
+        };
+        let since = asked("since=").unwrap_or(0) as u64;
         let newer: Vec<&Value> = log
             .iter()
             .filter(|e| e["seq"].as_u64().unwrap() > since)
+            .take(asked("limit=").unwrap_or(usize::MAX))
             .collect();
         (
             "200 OK",
-            json!({ "messages": newer, "head": log.len(), "members": members }),
+            json!({ "messages": newer, "head": last(log), "members": members }),
         )
     };
     if after.is_some() && lose.load(Relaxed) > 0 {
@@ -158,11 +163,19 @@ impl Seat {
         count: usize,
         meanwhile: &[Value],
     ) -> Seat {
+        Seat::numbered(1..=count, history, meanwhile)
+    }
+
+    fn numbered(
+        seqs: impl Iterator<Item = usize>,
+        history: impl Fn(usize) -> Value,
+        meanwhile: &[Value],
+    ) -> Seat {
         let dir = tempfile::tempdir().unwrap();
         let key = new_channel_key();
         let owner = Identity::generate("ash").with_exchange_key();
         let wren = Identity::generate("wren").with_exchange_key();
-        let log = (1..=count)
+        let log = seqs
             .map(|seq| sealed(&key, &owner, seq, history(seq)))
             .collect();
         let members = json!([member(&key, &owner, &owner), member(&key, &owner, &wren)]);
@@ -296,13 +309,16 @@ fn msg_prints_as_many_messages_as_asked() {
 fn an_old_edited_message_shows_its_new_words() {
     const NEW: &str = "new words (edited)";
     let edit = |line: usize| json!({ "kind": "event", "body": "", "ev": { "op": "msg.edit", "seq": line, "body": "new words" } });
-    let seat = Seat::new(
+    let old = (1..=400).map(|n| 20 + n * 16);
+    let spread = (1..=20).chain(old).chain(6_421..=6_920);
+    let seat = Seat::numbered(
+        spread,
         |seq| match seq {
             12 => edit(11),
-            400 => edit(3),
+            340 => edit(3),
             _ => plain(seq),
         },
-        5_100,
+        &[],
     );
     seat.ok(&["msg", "-n", "1"]);
     seat.ok(&["daemon", "stop"]);
@@ -311,7 +327,7 @@ fn an_old_edited_message_shows_its_new_words() {
         let first = shown.lines().next().unwrap();
         assert!(first.contains(NEW), "{shown}");
     }
-    let listed = seat.ok(&["msg", "-n", "5100"]);
+    let listed = seat.ok(&["msg", "-n", "920"]);
     for (seq, words) in [(2, "message 2"), (3, NEW), (11, NEW), (13, "message 13")] {
         let line = listed
             .lines()
