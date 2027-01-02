@@ -190,12 +190,15 @@ pub fn key_stays(
     Ok(held.and_then(|k| stays_put(cfg, &seat.room, &k)))
 }
 
-/// Every other channel here that is owned with the key in `room` has its own copy
-/// afterwards, read back and compared.
-fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(), String> {
+fn without_so(why: &str) -> &str {
+    why.trim_end_matches(&format!(", so {SO}"))
+}
+
+fn copies_due(cfg: &Config, room: &str, held: &Held) -> Result<Vec<String>, String> {
     let Held { name, key, .. } = held;
+    let mut due = Vec::new();
     if !secret(key) {
-        return Ok(());
+        return Ok(due);
     }
     for o in owned(cfg)? {
         if o.pk != part(key, "pk") || same_room(o.room.as_deref(), room) {
@@ -212,16 +215,56 @@ fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(),
                 "{name}'s key is incomplete and another channel uses it, so {SO}"
             ));
         }
-        let places = [identity_dir(home, &of), home.join("identities")];
+        due.push(of);
+    }
+    Ok(due)
+}
+
+fn copy_all(home: &Path, due: &[(&Held, String)]) -> Result<(), String> {
+    let mut made: Vec<String> = Vec::new();
+    for (held, of) in due {
+        let places = [identity_dir(home, of), home.join("identities")];
         if places.iter().any(|dir| {
-            let held = held_at_dir(dir).0;
-            held.iter().any(|k| fits(k) && same_key(&k.key, key))
+            let there = held_at_dir(dir).0;
+            there.iter().any(|k| fits(k) && same_key(&k.key, &held.key))
         }) {
             continue;
         }
-        copy_to(home, &of, held, "key for the channel it owns")?;
+        match copy_to(home, of, held, "key for the channel it owns") {
+            Ok(copy) => made.push(copy.display().to_string()),
+            Err(why) if made.is_empty() => return Err(why),
+            Err(why) => {
+                return Err(format!(
+                    "{}. Already copied before that: {}",
+                    without_so(&why),
+                    made.join(", ")
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(), String> {
+    let due = copies_due(cfg, room, held)?;
+    copy_all(
+        home,
+        &due.into_iter().map(|of| (held, of)).collect::<Vec<_>>(),
+    )
+}
+
+pub fn ready_to_go(home: &Path, cfg: &Config, going: &[(&str, &SeatKey)]) -> Result<(), String> {
+    let mut held = Vec::new();
+    for (name, seat) in going {
+        let path = identity_path(home, &seat.room, name);
+        let found = holds(&path, name, &seat.pk, &owners_of(cfg, &seat.room)?)?;
+        held.extend(found.map(|k| (seat.room.as_str(), k)));
+    }
+    let mut due = Vec::new();
+    for (room, k) in &held {
+        due.extend(copies_due(cfg, room, k)?.into_iter().map(|of| (k, of)));
+    }
+    copy_all(home, &due)
 }
 
 /// Writes `held` under a name that is free in `room` and in the older shared folder, reads
@@ -254,7 +297,7 @@ fn copy_to(home: &Path, room: &str, held: &Held, what: &str) -> Result<PathBuf, 
     changed(copy.display());
     if !held_at(&copy).is_some_and(|k| k.name == free && same_key(&k.key, key)) {
         return Err(format!(
-            "the copy of {name}'s key in {} isn't the same key, so {SO}",
+            "the copy of {name}'s key in {} isn't the same key, so {name}'s key stays where it was",
             copy.display()
         ));
     }
@@ -388,6 +431,55 @@ pub fn drop_key(home: &Path, cfg: &Config, name: &str, seat: &SeatKey) -> Result
     change(home, &seat.room, name, Some(&seat.pk), None, Some(cfg))
 }
 
+pub fn drop_spare(
+    home: &Path,
+    cfg: &Config,
+    name: &str,
+    seat: &SeatKey,
+    kept: &str,
+) -> Result<(), String> {
+    let Err(why) = drop_key(home, cfg, name, seat) else {
+        return Ok(());
+    };
+    Err(format!(
+        "{}. The key is saved as {kept} in {}, and the same key is still in the old file too. Run the same command again once that file can be deleted",
+        without_so(&why),
+        identity_path(home, &seat.room, kept).display()
+    ))
+}
+
+pub fn make_way(
+    home: &Path,
+    cfg: &Config,
+    theirs: &SeatKey,
+    aside: &Identity,
+    next: &Identity,
+) -> Result<(), String> {
+    let room = theirs.room.as_str();
+    add_key(home, room, aside)?;
+    let Err(why) = swap_key(home, cfg, theirs, next) else {
+        return Ok(());
+    };
+    if last_look().is_err() || take_back(home, room, &aside.name, &next.name) {
+        return Err(why);
+    }
+    Err(format!(
+        "{}. {} holds {}'s key, which was there before",
+        without_so(&why),
+        identity_path(home, room, &aside.name).display(),
+        next.name
+    ))
+}
+
+fn take_back(home: &Path, room: &str, copy: &str, original: &str) -> bool {
+    let at = identity_path(home, room, copy);
+    let (Some(a), Some(b)) = (held_at(&at), held_at(&identity_path(home, room, original))) else {
+        return false;
+    };
+    let same = same_key(&a.key, &b.key) && same_key(&b.key, &a.key);
+    same && std::fs::remove_file(at).is_ok()
+}
+
 pub fn swap_key(home: &Path, cfg: &Config, seat: &SeatKey, next: &Identity) -> Result<(), String> {
     let was = Some(seat.pk.as_str());
     change(home, &seat.room, &next.name, was, Some(next), Some(cfg)).map(|_| ())
@@ -495,7 +587,7 @@ fn take_out(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<Option
     let copied = keep_copies(home, cfg, room, held);
     last_look()?;
     let gone = copied
-        .map_err(|e| Why::NotCopied(e.trim_end_matches(&format!(", so {SO}")).to_owned()))
+        .map_err(|e| Why::NotCopied(without_so(&e).to_owned()))
         .and_then(|()| {
             std::fs::remove_file(&held.path)
                 .map_err(|e| Why::NotDeleted(format!("{} ({e})", held.path.display())))
@@ -736,6 +828,77 @@ mod tests {
         let copy = std::fs::read_to_string(identity_path(h, "r2", "ash")).unwrap();
         let copy: Identity = serde_json::from_str(&copy).unwrap();
         assert_eq!((copy.sk, copy.xsk), (ash.sk, ash.xsk));
+    }
+
+    #[test]
+    fn a_copy_is_taken_back_only_while_the_original_holds_the_same_key() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let fox = Identity::generate("fox");
+        let copy = Identity {
+            name: "fox-2".into(),
+            ..fox.clone()
+        };
+        let path = |name: &str| identity_path(h, "r1", name);
+        add_key(h, "r1", &copy).unwrap();
+        assert!(!take_back(h, "r1", "fox-2", "fox"));
+        add_key(h, "r1", &Identity::generate("fox")).unwrap();
+        assert!(!take_back(h, "r1", "fox-2", "fox"));
+        std::fs::write(path("fox"), "{").unwrap();
+        assert!(!take_back(h, "r1", "fox-2", "fox"));
+        assert!(path("fox-2").exists());
+        write(&path("fox"), &fox).unwrap();
+        assert!(take_back(h, "r1", "fox-2", "fox"));
+        assert!(!path("fox-2").exists() && path("fox").exists());
+    }
+
+    #[test]
+    fn a_name_that_cant_be_taken_over_leaves_its_key_there_and_no_second_one() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let (fox, next) = (Identity::generate("fox"), Identity::generate("fox"));
+        let copy_of = |id: &Identity| Identity {
+            name: "fox-2".into(),
+            ..id.clone()
+        };
+        add_key(h, "r1", &fox).unwrap();
+        let none = cfg(json!({"channels": {}}));
+        let expected = |pk: &str| SeatKey {
+            room: "r1".into(),
+            pk: pk.into(),
+        };
+        let pk = |name: &str| held_at(&identity_path(h, "r1", name)).and_then(|k| k.pk);
+        let why = make_way(h, &none, &expected("another"), &copy_of(&fox), &next).unwrap_err();
+        assert!(why.ends_with("so nothing was changed"), "{why}");
+        assert_eq!((pk("fox"), pk("fox-2")), (Some(fox.pk.clone()), None));
+
+        let other = Identity::generate("fox");
+        let why = make_way(h, &none, &expected("another"), &copy_of(&other), &next).unwrap_err();
+        assert!(why.contains("fox-2.json holds fox's key"), "{why}");
+        assert!(!why.contains(SO), "{why}");
+        assert_eq!((pk("fox"), pk("fox-2")), (Some(fox.pk), Some(other.pk)));
+    }
+
+    #[test]
+    fn a_second_copy_that_fails_says_where_the_first_one_is() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let ash = Identity::generate("ash");
+        add_key(h, "r1", &ash).unwrap();
+        std::fs::write(identity_dir(h, "r3"), "a file where a folder belongs").unwrap();
+        let away = cfg(json!({
+            "channels": {"a": {"ownerPk": ash.pk, "roomId": "r2"}},
+            "aside": {"b": {"ownerPk": ash.pk, "roomId": "r3"}},
+        }));
+        let seat = SeatKey {
+            room: "r1".into(),
+            pk: ash.pk.clone(),
+        };
+        let said = ready_to_go(h, &away, &[("ash", &seat)]).unwrap_err();
+        let first = identity_path(h, "r2", "ash");
+        assert!(first.exists() && identity_path(h, "r1", "ash").exists());
+        assert!(said.ends_with(&first.display().to_string()), "{said}");
+        assert!(!said.contains(SO), "{said}");
     }
 
     #[test]
