@@ -30,6 +30,7 @@ import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.mayHaveEarlier
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
@@ -142,7 +143,7 @@ class OlderTest {
             for (i in 1..14) {
                 compose.mainClock.advanceTimeBy(48)
                 val now = tops()
-                val lowest = was.keys.maxOrNull()
+                val lowest = now.keys.filter { it in was }.maxOrNull()
                 val moved = now.filterKeys { it in was && it != lowest }.mapValues { (seq, y) -> y - was.getValue(seq) }.toSortedMap()
                 steps += "round $round, step $i, asked $asked: $moved at $now"
                 val by = moved.values
@@ -151,7 +152,8 @@ class OlderTest {
                 was = now
             }
         }
-        assertEquals(steps.joinToString("\n"), emptyList<String>(), wrong)
+        File("build/screens/older-steps.txt").writeText((wrong + steps).joinToString("\n"))
+        assertEquals(emptyList<String>(), wrong)
         assertTrue("older lines were reached: ${was.keys}", asked.isNotEmpty() && was.keys.any { it < 361 })
         compose.mainClock.autoAdvance = true
     }
