@@ -12,6 +12,8 @@ const PASSWORD = "made-up";
 const PORT = 9333;
 const WINDOW_MS = 20_000;
 const WALLET_SAVES_MS = 6_000;
+const APP = "/app/channels";
+const APP_RUNS = `^${APP} `;
 const OLD_APP = "kiwi-desktop";
 const CLASSIC_WALLET = { x: 136, y: 141 };
 
@@ -126,7 +128,7 @@ async function startKeyring(unlocked: boolean): Promise<void> {
   await until("the keyring is on the bus", async () => ((await onBus("string:org.freedesktop.secrets")).includes("boolean true") ? true : null));
 }
 
-const startApp = () => start(["/app/channels", "--no-sandbox", `--remote-debugging-port=${PORT}`]);
+const startApp = () => start([APP, "--no-sandbox", `--remote-debugging-port=${PORT}`]);
 
 async function inPage(expression: string): Promise<unknown> {
   const pages = (await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json())) as { type: string; webSocketDebuggerUrl: string }[];
@@ -160,8 +162,8 @@ async function appOpens(name: string): Promise<void> {
 }
 
 async function quitApp(): Promise<void> {
-  await run(["pkill", "-TERM", "-o", "-x", "channels"]);
-  await until("the app quits", async () => ((await run(["pgrep", "-x", "channels"])).code === 1 ? true : null));
+  await run(["pkill", "-TERM", "-o", "-f", APP_RUNS]);
+  await until("the app quits", async () => ((await run(["pgrep", "-f", APP_RUNS])).code === 1 ? true : null));
 }
 
 const held = async (account: string): Promise<string | null> => {

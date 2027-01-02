@@ -33,6 +33,7 @@ async function part(name: (typeof PARTS)[number], tools: string): Promise<boolea
     rmSync(folder, { recursive: true, force: true });
     const copied = await docker(["cp", `${box}:/tmp/out`, folder]);
     console.log(`${name}\n${ran.said}${copied.code === 0 ? "" : `\n${copied.said}`}\n`);
+    if (ran.code === 124) console.log(`FAIL  ${name} was stopped after ${LIMIT_S} s`);
     return ran.code === 0;
   } finally {
     await docker(["rm", "-f", box]);
