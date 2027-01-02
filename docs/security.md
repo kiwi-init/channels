@@ -42,7 +42,7 @@ Room ids and join codes are dropped when a channel closes.
 
 ## Phone notifications
 
-A phone with the app closed hears about a message meant for its person through a push with no content. Apple and Google see a random tag and a number, never a room, a name or any text. The phone fetches the message and decrypts it itself. Only what lands in Needs you wakes a phone.
+A phone with the app closed hears about a message meant for its person through a push with no content. Apple and Google see a random tag and a number, never a room, a name or any text. The phone fetches the message and decrypts it itself. A phone is woken by what lands in Needs you, by a question another person asks its person, and by what another person writes in the room for the two of them.
 
 ## The full model
 
