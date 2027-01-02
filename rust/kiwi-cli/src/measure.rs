@@ -5,25 +5,37 @@
 /// The variable that turns it on.
 pub const ENV: &str = "CHANNELS_MEASURE";
 
-/// Print `channels-measure: peak_kb=N` (Linux: VmHWM from /proc/self/status).
+/// Print `channels-measure: peak_kb=N file_kb=M` (Linux: VmHWM and the pages backed by
+/// a file, RssFile and RssShmem, from /proc/self/status).
 pub fn report() {
     if std::env::var_os(ENV).is_none() {
         return;
     }
-    if let Some(kb) = peak_kb() {
-        eprintln!("channels-measure: peak_kb={kb}");
+    if let Some(Used { peak_kb, file_kb }) = used() {
+        eprintln!("channels-measure: peak_kb={peak_kb} file_kb={file_kb}");
     }
 }
 
-/// The process's peak resident set so far, in KB, where the system says.
-pub fn peak_kb() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    parse_hwm(&status)
+/// The process's peak resident set so far and its file pages now, in KB.
+#[derive(Debug, PartialEq)]
+struct Used {
+    peak_kb: u64,
+    file_kb: u64,
 }
 
-fn parse_hwm(status: &str) -> Option<u64> {
-    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
-    line.split_whitespace().nth(1)?.parse().ok()
+fn used() -> Option<Used> {
+    parse(&std::fs::read_to_string("/proc/self/status").ok()?)
+}
+
+fn parse(status: &str) -> Option<Used> {
+    let kb = |name: &str| -> Option<u64> {
+        let line = status.lines().find_map(|l| l.strip_prefix(name))?;
+        line.split_whitespace().next()?.parse().ok()
+    };
+    Some(Used {
+        peak_kb: kb("VmHWM:")?,
+        file_kb: kb("RssFile:")? + kb("RssShmem:")?,
+    })
 }
 
 #[cfg(test)]
@@ -31,13 +43,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_vmhwm() {
+    fn reads_the_peak_and_the_file_pages() {
+        let peak = "Name:\tx\nVmPeak:\t 9 kB\nVmHWM:\t    3524 kB\nVmRSS:\t 1 kB\n";
+        let file = "RssAnon:\t 200 kB\nRssFile:\t    2800 kB\nRssShmem:\t 24 kB\n";
         assert_eq!(
-            parse_hwm("Name:\tx\nVmPeak:\t 9 kB\nVmHWM:\t    3524 kB\nVmRSS:\t 1 kB\n"),
-            Some(3524)
+            parse(&format!("{peak}{file}")),
+            Some(Used {
+                peak_kb: 3524,
+                file_kb: 2824
+            })
         );
-        assert_eq!(parse_hwm("Name:\tx\n"), None);
+        assert_eq!(parse(peak), None);
+        assert_eq!(parse(file), None);
         #[cfg(target_os = "linux")]
-        assert!(peak_kb().is_some_and(|k| k > 0));
+        assert!(used().is_some_and(|u| u.peak_kb > u.file_kb && u.file_kb > 0));
     }
 }
