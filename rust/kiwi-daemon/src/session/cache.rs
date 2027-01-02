@@ -123,6 +123,28 @@ fn same_message(saved: &Value, row: &Value) -> bool {
         }
 }
 
+fn same_words(held: &Message, row: &Message) -> bool {
+    const ADDED_HERE: [&str; 7] = ["rts", "rocc", "opened", "proven", "newer", "sigOk", "lean"];
+    if held == row {
+        return true;
+    }
+    let (Ok(held), Ok(row)) = (serde_json::to_value(held), serde_json::to_value(row)) else {
+        return false;
+    };
+    held.as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| !ADDED_HERE.contains(&name.as_str()))
+        .all(|(name, is)| row.get(name).is_none_or(|other| other == is))
+}
+
+pub(super) fn contradicts(held: &[Message], rows: &BTreeMap<i64, Message>, whole_to: i64) -> bool {
+    held.iter().any(|m| match rows.get(&m.seq) {
+        Some(row) => !same_words(m, row),
+        None => m.seq <= whole_to,
+    })
+}
+
 struct Replay<'a> {
     head: i64,
     rows: BTreeMap<i64, &'a Value>,
@@ -212,7 +234,7 @@ pub(super) struct Piece<'a> {
 
 pub(super) struct OnDisk {
     pub covered: i64,
-    pub rows: BTreeSet<i64>,
+    pub rows: BTreeMap<i64, Message>,
     pub noted: BTreeMap<i64, i64>,
 }
 
@@ -250,10 +272,10 @@ fn saved_row(text: &str) -> Option<Value> {
     halves::parse(text)
 }
 
-fn reads_back(seq: i64, text: &str) -> bool {
+fn reads_back(seq: i64, text: &str) -> Option<Message> {
     saved_row(text)
         .and_then(|m| serde_json::from_value::<Message>(m).ok())
-        .is_some_and(|m| m.seq == seq)
+        .filter(|m| m.seq == seq)
 }
 
 fn write_rows<'a>(
@@ -1394,10 +1416,13 @@ impl Store {
                 read_unopened(&tx, room)?,
             ))
         })?;
-        let readable = texts.iter().filter(|(seq, text)| reads_back(*seq, text));
+        let rows = texts
+            .iter()
+            .filter_map(|(seq, text)| Some((*seq, reads_back(*seq, text)?)))
+            .collect();
         Ok(OnDisk {
             covered,
-            rows: readable.map(|(seq, _)| *seq).collect(),
+            rows,
             noted,
         })
     }

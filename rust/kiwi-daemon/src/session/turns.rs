@@ -23,7 +23,7 @@ pub(super) enum End {
 #[derive(Default)]
 struct Now {
     running: Option<watch::Receiver<Step>>,
-    saved: bool,
+    saves: u64,
 }
 
 #[derive(Default)]
@@ -82,6 +82,10 @@ impl Turns {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub(super) fn saves(&self) -> u64 {
+        self.now().saves
+    }
+
     fn join(&self, moves_from: Option<Instant>) -> Result<watch::Receiver<Step>, Place> {
         let mut now = self.now();
         if let Some(step) = now.runs() {
@@ -91,7 +95,7 @@ impl Turns {
         now.running = Some(step);
         Err(Place::First {
             turn: Turn { tells },
-            saved_before: now.saved,
+            saved_before: now.saves > 0,
         })
     }
 
@@ -131,7 +135,7 @@ impl Turns {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => return None,
                 Err(_) => {
-                    let saved = self.now().saved;
+                    let saved = self.saves() > 0;
                     return Some(Place::Late { saved });
                 }
             }
@@ -164,14 +168,14 @@ impl Turns {
         let Some(turn) = turn else {
             if end == End::Saved {
                 let mut now = self.now();
-                now.saved = true;
+                now.saves += 1;
                 now.running = None;
             }
             return None;
         };
         match end {
             End::Saved => {
-                self.now().saved = true;
+                self.now().saves += 1;
                 turn.tells.send_replace(Step::Saved);
                 return Some(turn);
             }

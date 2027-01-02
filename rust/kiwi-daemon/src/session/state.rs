@@ -4,7 +4,7 @@
 //! rooms and guard floors, and folds them with kiwi-core.
 
 use super::behind::{Behind, Handed, Older, Range};
-use super::cache::Change;
+use super::cache::{Change, contradicts};
 use super::folds::{Inputs, Shared};
 use super::history::{self, Access};
 use super::http;
@@ -99,7 +99,9 @@ pub struct Session {
     aside: bool,
     replayed: bool,
     outgrown: bool,
-    refused: bool,
+    loaded_at: u64,
+    contradicted: bool,
+    disk_differs: Option<u64>,
     not_whole: Option<i64>,
     /// Fetched once per look: a sync after that trusts the log unless it is owed more.
     fetched: bool,
@@ -207,7 +209,9 @@ impl Session {
             aside: false,
             replayed: false,
             outgrown: false,
-            refused: false,
+            loaded_at: 0,
+            contradicted: false,
+            disk_differs: None,
             not_whole: None,
             fetched: false,
             rooms_floor: None,
@@ -262,9 +266,22 @@ impl Session {
     }
 
     fn let_go(&mut self, store: &Store) -> bool {
+        let saves = self.pool.turns.saves();
+        if self.disk_differs == Some(saves) {
+            return false;
+        }
         match self.rests_with(store) {
             Rest::Stays => return false,
+            Rest::Differs => {
+                self.disk_differs = Some(saves);
+                self.loaded_at = saves;
+                self.keeps_its_own();
+                return false;
+            }
             Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
+        }
+        if self.covers_sealed() {
+            self.reader = self.reader.fresh();
         }
         self.log = None;
         self.base = None;
@@ -276,9 +293,10 @@ impl Session {
         self.held = 0;
         self.partial = false;
         self.outgrown = false;
-        self.refused = false;
         self.not_whole = None;
         self.replayed = false;
+        self.contradicted = false;
+        self.disk_differs = None;
         self.healed = false;
         self.fetched = false;
         self.floors_old = true;
@@ -399,6 +417,7 @@ impl Session {
         if self.log.is_some() {
             return Ok(());
         }
+        self.loaded_at = self.pool.turns.saves();
         let room = self.room();
         let Ok(loaded) = store.log_load(&self.home, &room) else {
             self.log = Some(Vec::new());
@@ -494,12 +513,7 @@ impl Session {
         out
     }
 
-    /// The whole log from seq 1, when the relay still has it all (wholeLog).
-    async fn whole_log(
-        &mut self,
-        base: i64,
-        now: i64,
-    ) -> Result<Option<(Vec<Message>, i64)>, Refusal> {
+    async fn whole_page(&mut self, base: i64, now: i64) -> Result<Option<history::Page>, Refusal> {
         if self.not_whole == Some(base) {
             return Ok(None);
         }
@@ -509,56 +523,73 @@ impl Session {
         }
         let page = history::history(&mut self.access, 0, now).await?;
         self.head = Some(page.head);
-        let messages = self.read_page(&page);
         if !page.whole() {
             self.not_whole = Some(base);
+            self.read_page(&page);
             return Ok(None);
         }
-        Ok(Some((messages, page.head)))
+        Ok(Some(page))
     }
 
-    async fn replay_private(&mut self, store: &Store, now: i64) {
+    /// The whole log from seq 1, when the relay still has it all (wholeLog).
+    async fn whole_log(
+        &mut self,
+        base: i64,
+        now: i64,
+    ) -> Result<Option<(Vec<Message>, i64)>, Refusal> {
+        let page = self.whole_page(base, now).await?;
+        Ok(page.map(|page| (self.read_page(&page), page.head)))
+    }
+
+    fn wants_whole(&self) -> bool {
+        let base = self.base.as_deref();
+        let old = self.outgrown || base.is_some_and(|b| older_rules(b.rules));
+        let in_a_room = !self.reader.rooms.room_keys.is_empty();
+        self.aside || old || self.covers_sealed() && in_a_room
+    }
+
+    fn lacks_whole(&mut self, store: &Store) -> bool {
         self.aside = self.aside && store.log_aside(&self.room()).unwrap_or(true);
-        if self.replayed || !(self.aside || self.covers_sealed()) {
-            return;
-        }
-        let Ok(page) = history::history(&mut self.access, 0, now).await else {
-            return;
-        };
-        self.replayed = true;
-        let messages = self.read_page(&page);
-        if !page.whole() {
-            return;
-        }
-        let room = self.room();
-        let before = std::mem::replace(&mut self.held, 0);
-        self.took(&messages, page.head);
-        let rows = self.shared_form(&messages, 0);
-        let change = Change::Replay {
-            head: page.head,
-            rows: &rows,
-        };
-        if !store.log_change(&room, change).unwrap_or(false) {
-            self.held = before;
-            self.aside = store.log_aside(&room).unwrap_or(true);
-            return;
-        }
-        self.saved = self.held;
-        self.start_missing = false;
-        self.base = None;
-        self.partial = false;
-        self.behind.rebuilt();
-        self.outgrown = false;
-        self.aside = false;
-        self.log = Some(self.pool.rows(messages));
+        !self.replayed && self.wants_whole()
     }
 
-    fn stale(&self) -> bool {
-        let base = self.base.as_ref();
-        (self.outgrown || base.is_some_and(|b| older_rules(b.rules)))
-            && !self.covers_sealed()
-            && !self.refused
-            && self.not_whole != Some(base.map_or(0, |b| b.n))
+    pub(super) fn holds(&self) -> Vec<Message> {
+        let log = rows::messages(self.log.as_deref().unwrap_or_default());
+        self.shared_rows(&log, self.base.as_ref().map_or(0, |b| b.n))
+    }
+
+    fn keeps_its_own(&mut self) {
+        if !std::mem::replace(&mut self.contradicted, true) {
+            crate::log(
+                "an agent keeps the history it holds: another copy has \
+                 something different under the same number",
+            );
+        }
+    }
+
+    fn load_again(&mut self, store: &Store) -> Result<(), Refusal> {
+        match self.let_go(store) {
+            true => self.cached(store),
+            false => Ok(()),
+        }
+    }
+
+    fn reads_on_top(&mut self, knew: &Reader, head: i64, held: i64) -> Option<Vec<Message>> {
+        let log = self.log.clone().unwrap_or_default();
+        let mut on_top = Vec::new();
+        for seq in head + 1..=held {
+            let at = log.binary_search_by_key(&seq, |m| m.seq).ok();
+            let row = at.and_then(|at| log.get(at)).map(|m| Message::clone(m));
+            let m = match knew.letters.get(&seq) {
+                Some(letter) => match self.reader.unseal(letter.clone()) {
+                    None if row.is_some() => return None,
+                    read => read,
+                },
+                None => Some(row?),
+            };
+            on_top.extend(m.map(|m| self.reader.settle(&m)));
+        }
+        Some(on_top)
     }
 
     fn has_nothing(&self) -> bool {
@@ -566,29 +597,54 @@ impl Session {
     }
 
     async fn replay_whole(&mut self, store: &Store, now: i64) -> End {
-        let store = &self.ours(store);
         let based = self.base.as_ref().map_or(0, |b| b.n);
-        let (whole, head) = match self.whole_log(based, now).await {
-            Ok(Some(whole)) => whole,
+        let page = match self.whole_page(based, now).await {
             Err(e) if !e.only_mine() => return End::Failed,
-            Ok(None) | Err(_) => return End::OnlyMine,
+            Err(_) => return End::OnlyMine,
+            Ok(page) => page,
         };
         tokio::task::yield_now().await;
-        let before = self.held;
-        self.took(&whole, head);
-        let rows = self.shared_form(&whole, 0);
-        let change = Change::Replay { head, rows: &rows };
-        if !store.log_change(&self.room(), change).unwrap_or(false) {
-            self.held = before;
-            self.refused = true;
+        self.replayed = true;
+        let Some(page) = page else {
             return End::OnlyMine;
-        }
+        };
+        let holds = self.holds();
+        let fresh = self.reader.fresh();
+        let knew = std::mem::replace(&mut self.reader, fresh);
+        let (mut messages, head) = (self.read_page(&page), page.head);
+        let room = self.room();
+        let before = std::mem::replace(&mut self.held, 0);
+        self.took(&messages, head);
+        let rows = self.shared_rows(&messages, 0);
+        let values = to_values(&rows);
+        let rows = rows.into_iter().map(|m| (m.seq, m)).collect();
+        let differs = contradicts(&holds, &rows, head);
+        let on_top = match differs || based > head {
+            true => None,
+            false => self.reads_on_top(&knew, head, before),
+        };
+        let rows = &values;
+        let change = Change::Replay { head, rows };
+        let saves = || store.log_change(&room, change).unwrap_or(false);
+        let Some(on_top) = on_top.filter(|_| saves()) else {
+            self.held = before;
+            self.reader = knew;
+            self.aside = self.aside && store.log_aside(&room).unwrap_or(true);
+            if differs {
+                self.keeps_its_own();
+            }
+            return End::OnlyMine;
+        };
+        self.saved = self.held;
+        self.held = self.held.max(before);
+        self.start_missing = false;
         self.base = None;
+        self.partial = false;
         self.behind.rebuilt();
         self.outgrown = false;
-        self.saved = self.held;
-        self.start_missing = false;
-        self.log = Some(self.pool.rows(whole));
+        self.aside = false;
+        messages.extend(on_top);
+        self.log = Some(self.pool.rows(messages));
         End::Saved
     }
 
@@ -615,8 +671,10 @@ impl Session {
         }
         self.cached(store)?;
         let ours = self.ours(store);
-        self.replay_private(&ours, now).await;
-        if !self.stale() && !self.has_nothing() {
+        if self.wants_whole() && self.loaded_at != pool.turns.saves() {
+            pool.turns.one_by_one(|| self.load_again(store)).await?;
+        }
+        if !self.lacks_whole(&ours) && !self.has_nothing() {
             return Ok(None);
         }
         let until = self.waits_until();
@@ -633,19 +691,23 @@ impl Session {
             Place::Failed => return Ok(None),
         };
         if saved {
-            let load = || match self.let_go(store) {
-                true => self.cached(store),
-                false => Ok(()),
-            };
-            pool.turns.one_by_one(load).await?;
+            pool.turns.one_by_one(|| self.load_again(store)).await?;
         }
-        if !self.stale() {
+        if !self.lacks_whole(&ours) {
             return Ok(turn.filter(|_| self.has_nothing()));
         }
         if late && when_late == WhenLate::GoesOn {
             return Ok(None);
         }
-        let end = http::until_silent(self.replay_whole(store, now)).await;
+        let private = self.aside || self.covers_sealed();
+        let replays = self.replay_whole(&ours, now);
+        let end = match turn.as_ref().filter(|_| private) {
+            Some(turn) => http::until_silent(turn.tells_of_moves(replays)).await,
+            None => http::until_silent(replays).await,
+        };
+        if end == Some(End::OnlyMine) && self.has_nothing() {
+            return Ok(turn);
+        }
         let turn = pool.turns.end(turn, end.unwrap_or(End::Failed));
         if end.is_none() {
             http::pass_silence_on().await;
@@ -3264,7 +3326,7 @@ pub(crate) mod tests {
             let mut s = seat.lock().await;
             assert_eq!(s.behind.scans(), 1);
             s.access.relay = r.url.clone();
-            s.replay_private(&store, 50_000).await;
+            s.replay_whole(&store, 50_000).await;
             assert_eq!(s.behind.scans(), 0, "the scan outlived the old log");
         }
 
@@ -3499,6 +3561,482 @@ pub(crate) mod tests {
             assert!(!left.contains(PRIVATE_ASK) && !left.contains(LETTER));
             reads_it(&r.look(&r.inside, &store).await);
             r.server.abort();
+        }
+    }
+
+    async fn five_look(r: &PrivateRoom, store: &Store) -> Vec<Session> {
+        let pool: Arc<Pool> = Arc::default();
+        let mut crew = [&r.outside, &r.inside, &r.outside, &r.inside, &r.outside].map(|id| {
+            let mut s = r.session(id);
+            s.pool = pool.clone();
+            s
+        });
+        let looks = crew.iter_mut().map(|s| s.state(store, 50_000));
+        let views = futures_util::future::join_all(looks).await;
+        for (s, view) in crew.iter().zip(views) {
+            let Ok(view) = view else { continue };
+            match (s.me(), s.missing_private()) {
+                ("wren", None) => reads_it(&view),
+                ("wren", Some(_)) => {
+                    let found = private_text_in(&view, "wren");
+                    assert!(found.iter().all(|f| f.ends_with("room name")), "{found:?}");
+                }
+                _ => clean(&view),
+            }
+        }
+        crew.into()
+    }
+
+    async fn part_missing(r: &mut PrivateRoom, name: &str, covered: bool) -> Store {
+        let store = r.store(name);
+        if !covered {
+            r.legacy(&store, Some(50)).await;
+            return store;
+        }
+        let snapshot = r.sealed(&r.base(true, 100).await);
+        r.serve(50, snapshot).await;
+        let mut s = r.session(&r.inside);
+        s.state(&store, 50_000).await.unwrap();
+        assert!(s.covers_sealed() && !s.aside);
+        store
+    }
+
+    async fn serve_counting(r: &mut PrivateRoom, first: usize) -> Arc<Mutex<Vec<String>>> {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        r.server.abort();
+        let (envs, members) = (r.envs[first - 1..].to_vec(), r.members.clone());
+        (r.url, r.server) = relay_serving(envs, members, Value::Null, asked.clone()).await;
+        asked
+    }
+
+    #[tokio::test]
+    async fn a_missing_private_part_is_downloaded_once_for_all_agents_here() {
+        for covered in [false, true] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            let asked = serve_counting(&mut r, 1).await;
+            for s in five_look(&r, &store).await {
+                assert_eq!(s.missing_private(), None, "{covered}");
+            }
+            assert_eq!(asked_for(&asked, "since=0&pages"), 1, "{covered}");
+            let left = r.on_disk("kiwi.db");
+            assert!(!left.contains(PRIVATE_ASK) && !left.contains(LETTER));
+            asked.lock().unwrap().clear();
+            for s in five_look(&r, &store).await {
+                assert_eq!(s.missing_private(), None, "{covered}");
+            }
+            assert_eq!(asked_for(&asked, "since=0&"), 0, "{covered}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn who_is_in_no_private_room_downloads_nothing_for_a_missing_private_part() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let asked = serve_counting(&mut r, 1).await;
+        for _ in 0..3 {
+            clean(&r.look(&r.outside, &store).await);
+        }
+        assert_eq!(asked_for(&asked, "since=0&"), 0);
+        reads_it(&r.look(&r.inside, &store).await);
+        assert_eq!(asked_for(&asked, "since=0&pages"), 1);
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_had_loaded_the_old_summary_reads_the_private_part_another_agent_fetched() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let asked = serve_counting(&mut r, 1).await;
+        let (mut one, mut other) = (r.session(&r.inside), r.session(&r.inside));
+        other.pool = one.pool.clone();
+        other.cached(&store).unwrap();
+        assert!(other.covers_sealed());
+        for s in [&mut one, &mut other] {
+            reads_it(&s.state(&store, 50_000).await.unwrap());
+        }
+        assert_eq!(asked_for(&asked, "since=0&pages"), 1);
+        r.server.abort();
+    }
+
+    async fn polled<T>(times: usize, work: impl Future<Output = T>) -> Option<T> {
+        let (mut work, mut left) = (std::pin::pin!(work), times);
+        std::future::poll_fn(|cx| {
+            if left == 0 {
+                return std::task::Poll::Ready(None);
+            }
+            left -= 1;
+            work.as_mut().poll(cx).map(Some)
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn stopped_at_any_point_an_agent_still_finds_a_missing_private_part() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        serve_counting(&mut r, 1).await;
+        let mut one = r.session(&r.inside);
+        for times in 1.. {
+            let look = one.renew(&store, 50_000, WhenLate::Downloads);
+            if polled(times, look).await.is_some() {
+                break;
+            }
+            assert!(one.log.is_none() || one.covers_sealed(), "{times}");
+            assert!(!one.replayed, "{times}");
+        }
+        reads_it(&one.state(&store, 50_000).await.unwrap());
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_could_not_replace_a_missing_private_part_reads_it_once_another_agent_did() {
+        for (covered, short) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            serve_counting(&mut r, if short { 50 } else { 1 }).await;
+            let (mut one, mut other) = (r.session(&r.inside), r.session(&r.inside));
+            other.pool = one.pool.clone();
+            let sql = |sql: &str| store.with(|db| db.execute_batch(sql)).unwrap();
+            if !short {
+                sql("CREATE TRIGGER stops BEFORE INSERT ON log \
+                     BEGIN SELECT RAISE(ABORT, 'x'); END");
+            }
+            one.renew(&store, 50_000, WhenLate::Downloads)
+                .await
+                .unwrap();
+            assert!(one.replayed && one.missing_private().is_some());
+            one.state(&store, 50_000).await.unwrap();
+            if !short {
+                sql("DROP TRIGGER stops");
+            }
+            let asked = serve_counting(&mut r, 1).await;
+            other.access.relay = r.url.clone();
+            one.access.relay = r.url.clone();
+            reads_it(&other.state(&store, 50_000).await.unwrap());
+            reads_it(&one.state(&store, 50_000).await.unwrap());
+            assert_eq!(one.missing_private(), None);
+            let whole = asked_for(&asked, "since=0&pages");
+            assert_eq!(whole, 1, "{covered} {short}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn who_could_not_renew_an_older_base_reads_what_another_agent_renewed() {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&id, &key, &id)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        keep_older_base(&store);
+        let from = |first: i64| {
+            let all = (first..=6).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+            relay_counting(all.collect(), members.clone(), Arc::default())
+        };
+        let (short, one_server) = from(3).await;
+        let (whole, other_server) = from(1).await;
+        let mut crew = crew(&id, &key, short, dir.path());
+        let [one, other, ..] = &mut crew[..] else {
+            panic!("a crew of five");
+        };
+        one.state(&store, 5_000).await.unwrap();
+        for s in [other, one] {
+            s.access.relay = whole.clone();
+            let look = s.state(&store, 5_000).await;
+            assert_eq!(seqs(look), (1..=6).collect::<Vec<_>>());
+        }
+        one_server.abort();
+        other_server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_message_only_this_session_holds_outlives_every_other_history() {
+        for (theirs, saved) in [
+            (0, false),
+            (0, true),
+            (1, false),
+            (1, true),
+            (2, false),
+            (2, true),
+        ] {
+            let case = format!("{theirs} {saved}");
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", true).await;
+            let mut s = r.session(&r.inside);
+            s.cached(&store).unwrap();
+            let next = s.held + 1;
+            let sent = envelope(&r.inside, &r.key, next, "only here");
+            let opened = history::open_envelope(&s.access, &sent).ok();
+            s.sent(&store, next, opened);
+            let by = [None, Some(&r.owner), Some(&r.inside)][theirs];
+            let another = by.map(|id| envelope(id, &r.key, next, "under the same number"));
+            r.envs.extend(another);
+            serve_counting(&mut r, 1).await;
+            s.access.relay = r.url.clone();
+            if saved {
+                let mut other = r.session(&r.inside);
+                other.pool = s.pool.clone();
+                reads_it(&other.state(&store, 50_000).await.unwrap());
+            }
+            for _ in 0..2 {
+                let look = s.state(&store, 50_000).await.unwrap();
+                let last = look.messages.last().unwrap();
+                let last = (last.seq, last.body.as_str());
+                assert_eq!(last, (next, "only here"), "{case}");
+                assert_eq!(s.missing_private().is_some(), theirs > 0, "{case}");
+                if theirs == 0 {
+                    reads_it(&look);
+                }
+                s.look_again();
+            }
+            if theirs == 0 {
+                let again = r.look(&r.inside, &store).await;
+                assert_eq!(again.messages.last().unwrap().body, "only here", "{case}");
+            }
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_only_this_session_holds_outlives_a_quiet_time() {
+        for (same_sender, noticed) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("{same_sender} {noticed}");
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", true).await;
+            let mut s = r.session(&r.inside);
+            s.cached(&store).unwrap();
+            let next = s.held + 1;
+            let sent = envelope(&r.inside, &r.key, next, "only here");
+            let opened = history::open_envelope(&s.access, &sent).ok();
+            s.sent(&store, next, opened);
+            let by = if same_sender { &r.inside } else { &r.owner };
+            let theirs = envelope(by, &r.key, next, "under the same number");
+            r.envs.push(theirs);
+            serve_counting(&mut r, 1).await;
+            s.access.relay = r.url.clone();
+            let mut other = r.session(&r.inside);
+            other.pool = s.pool.clone();
+            reads_it(&other.state(&store, 50_000).await.unwrap());
+            if noticed {
+                s.state(&store, 50_000).await.unwrap();
+            }
+            for _ in 0..2 {
+                s.unused_for(901);
+                s.rest(&store, false);
+                s.look_again();
+                let look = s.state(&store, 50_000).await.unwrap();
+                let last = look.messages.last().unwrap();
+                let last = (last.seq, last.body.as_str());
+                assert_eq!(last, (next, "only here"), "{case}");
+            }
+            other.unused_for(901);
+            assert!(other.rest(&store, false), "{case}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_private_room_only_this_session_holds_stays_known_after_a_replay() {
+        use kiwi_proto::crypto::{new_channel_key, room_box_info, seal, seal_to};
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let mut s = r.session(&r.inside);
+        s.cached(&store).unwrap();
+        let next = s.held + 1;
+        let room_key = new_channel_key();
+        let signed = |seq: i64, rest: Value| {
+            let mut p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ts": 1});
+            let rest = rest.as_object().unwrap().clone();
+            p.as_object_mut().unwrap().extend(rest);
+            Value::Object(r.owner.sign(p.as_object().unwrap()).unwrap())
+        };
+        let sent = |seq: i64, ev: Value| {
+            let s = seal(&r.key, "ROOM", &signed(seq, json!({"ev": ev})), false).unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        };
+        let keys = [&r.owner, &r.inside].map(|m| {
+            let to = m.xpk.as_deref().unwrap();
+            seal_to(to, &room_key, &room_box_info("ROOM", "r2", 1)).unwrap()
+        });
+        let who = [&r.owner, &r.inside].map(|m| json!({"name": m.name, "pk": m.pk}));
+        let meta = json!({"name": "garden", "members": who});
+        let meta = seal(&room_key, "ROOM/room/r2/1", &meta, false).unwrap();
+        let meta = json!({"iv": meta.iv, "ct": meta.ct});
+        let made = json!({"op": "room.seal", "id": "r2", "n": 1, "keys": keys, "meta": meta});
+        let inner = json!({"id": "inner", "room": "r2", "kind": "ask", "to": ["wren"], "body": "roses or beans?"});
+        let inner = seal(&room_key, "ROOM/room/r2/1", &signed(next + 1, inner), false).unwrap();
+        let asks = json!({"op": "room.msg", "room": "r2", "n": 1, "iv": inner.iv, "ct": inner.ct});
+        let (made, asks) = (sent(next, made), sent(next + 1, asks));
+        let opened = history::open_envelope(&s.access, &made).ok();
+        s.sent(&store, next, opened);
+        serve_counting(&mut r, 1).await;
+        s.access.relay = r.url.clone();
+        reads_it(&s.state(&store, 50_000).await.unwrap());
+        r.envs.extend([made, asks]);
+        serve_counting(&mut r, 1).await;
+        s.access.relay = r.url.clone();
+        s.look_again();
+        let look = s.state(&store, 50_000).await.unwrap();
+        assert_eq!(look.messages.last().unwrap().body, "roses or beans?");
+        assert!(json!(look.state.rooms).to_string().contains("garden"));
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_private_message_only_this_session_holds_is_kept_and_saved_locked() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let mut s = r.session(&r.inside);
+        s.cached(&store).unwrap();
+        let next = s.held + 1;
+        let edit = json!({"op": "msg.edit", "seq": 2, "body": "only here"});
+        let sent = r.sealed_change(&r.owner, next, edit);
+        let opened = history::open_envelope(&s.access, &sent).ok();
+        s.sent(&store, next, opened);
+        serve_counting(&mut r, 1).await;
+        s.access.relay = r.url.clone();
+        let holds = |view: &View| view.messages.last().unwrap().seq == next;
+        assert!(holds(&s.state(&store, 50_000).await.unwrap()));
+        assert_eq!(s.missing_private(), None);
+        assert!(holds(&r.look(&r.inside, &store).await));
+        assert!(!holds(&r.look(&r.outside, &store).await));
+        assert!(!r.on_disk("kiwi.db").contains("only here"));
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_message_only_this_session_holds_outlives_the_renewal_of_an_older_base() {
+        for (other, next, kept) in [(false, 4, 4), (true, 4, 1), (false, 6, 1)] {
+            let id = kiwi_proto::Identity::generate("wren");
+            let key = kiwi_proto::crypto::new_channel_key();
+            let members = json!([record(&id, &key, &id)]);
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+            keep_older_base(&store);
+            let mut all: Vec<Value> = (1..=3).map(|s| envelope(&id, &key, s, "hi")).collect();
+            if other {
+                let ash = kiwi_proto::Identity::generate("ash");
+                all.push(envelope(&ash, &key, 4, "under the same number"));
+            }
+            let (relay, server) = relay_counting(all, members, Arc::default()).await;
+            let mut s = crew(&id, &key, relay, dir.path()).remove(0);
+            s.cached(&store).unwrap();
+            s.held = next - 1;
+            let sent = envelope(&id, &key, next, "only here");
+            let opened = history::open_envelope(&s.access, &sent).ok();
+            s.sent(&store, next, opened);
+            s.renew(&store, 5_000, WhenLate::Downloads).await.unwrap();
+            let log = s.log.as_deref().unwrap();
+            assert_eq!(log.last().unwrap().body, "only here");
+            assert_eq!(log.len(), kept);
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_summary_by_older_rules_with_a_private_part_is_renewed_by_anybody_here() {
+        let mut r = private_room(0, 100).await;
+        let store = part_missing(&mut r, "kiwi.db", true).await;
+        let saved = store.log_load(r.dir.path(), "ROOM").unwrap();
+        let mut base = saved.base.unwrap();
+        base["rules"] = json!(36);
+        let keep = Change::KeepBase { base: &base };
+        assert!(store.log_change("ROOM", keep).unwrap());
+        let asked = serve_counting(&mut r, 1).await;
+        clean(&r.look(&r.outside, &store).await);
+        reads_it(&r.look(&r.inside, &store).await);
+        assert_eq!(asked_for(&asked, "since=0&pages"), 1);
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn who_stops_while_fetching_a_missing_private_part_hands_over_to_the_next() {
+        for covered in [false, true] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            let asked = serve_counting(&mut r, 1).await;
+            let pool: Arc<Pool> = Arc::default();
+            let mut crew = [0; 4].map(|_| {
+                let mut s = r.session(&r.inside);
+                s.pool = pool.clone();
+                s
+            });
+            let [first, others @ ..] = &mut crew;
+            let stops = async {
+                let begun = async {
+                    loop {
+                        if asked_for(&asked, "since=0&pages") > 0 {
+                            return;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    () = begun => {}
+                    _ = first.state(&store, 50_000) => panic!("it wasn't stopped"),
+                }
+            };
+            let looks = others.iter_mut().map(|s| s.state(&store, 50_000));
+            let all = async { tokio::join!(stops, futures_util::future::join_all(looks)) };
+            let (_, views) = tokio::time::timeout(Duration::from_secs(4), all)
+                .await
+                .unwrap();
+            for view in views {
+                reads_it(&view.unwrap());
+            }
+            assert_eq!(asked_for(&asked, "since=0&pages"), 2, "{covered}");
+            let knows = |s: &Session| !s.reader.rooms.room_keys.is_empty();
+            assert!(knows(first) || !covered);
+            reads_it(&first.state(&store, 50_000).await.unwrap());
+            assert_eq!(asked_for(&asked, "since=0&pages"), 2, "{covered}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_downloads_for_a_private_part_whose_start_the_relay_no_longer_has() {
+        for covered in [false, true] {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", covered).await;
+            let asked = serve_counting(&mut r, 50).await;
+            for s in five_look(&r, &store).await {
+                let tells = !covered || s.me() == "wren";
+                assert_eq!(s.missing_private().is_some(), tells, "{covered}");
+            }
+            let whole = asked_for(&asked, "since=0&pages");
+            assert_eq!(whole, usize::from(!covered), "{covered}");
+            assert_eq!(store.log_aside("ROOM").unwrap(), !covered);
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_everybody_while_a_private_part_is_missing_is_asked_for_once() {
+        for refusal in FOR_EVERYBODY {
+            let mut r = private_room(0, 100).await;
+            let store = part_missing(&mut r, "kiwi.db", true).await;
+            r.server.abort();
+            let messages = [1, 2].map(|s| envelope(&r.owner, &r.key, s, "hi"));
+            let page = json!({"messages": messages, "head": 4});
+            let (relay, asked, server) = refuses_after_a_page(page, refusal).await;
+            r.url = relay;
+            let pool: Arc<Pool> = Arc::default();
+            let mut crew = [&r.inside, &r.outside, &r.inside].map(|id| {
+                let mut s = r.session(id);
+                s.pool = pool.clone();
+                s
+            });
+            let looks = crew.iter_mut();
+            let looks = looks.map(|s| s.renew(&store, 50_000, WhenLate::Downloads));
+            for look in futures_util::future::join_all(looks).await {
+                assert!(look.is_ok_and(|turn| turn.is_none()));
+            }
+            assert_eq!(asked.lock().unwrap().2, 1);
+            assert!(crew.iter().all(|s| s.covers_sealed()));
+            server.abort();
         }
     }
 

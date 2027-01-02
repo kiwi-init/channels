@@ -1,4 +1,4 @@
-use super::cache::{Change, Piece};
+use super::cache::{Change, OnDisk, Piece, contradicts};
 use super::history::{self, PAGE_LIMIT};
 use super::rows::{self, Row};
 use super::state::Session;
@@ -14,6 +14,7 @@ pub(super) enum Owed {
 
 pub(super) enum Rest {
     Stays,
+    Differs,
     Goes(Option<Part>),
 }
 
@@ -133,10 +134,17 @@ impl Session {
         let Ok(disk) = store.on_disk(&self.access.room) else {
             return Rest::Stays;
         };
+        match self.rests_on(store, &disk) {
+            Rest::Goes(_) if contradicts(&self.holds(), &disk.rows, 0) => Rest::Differs,
+            rest => rest,
+        }
+    }
+
+    fn rests_on(&self, store: &Store, disk: &OnDisk) -> Rest {
         let waits = self.unopened.waiting.keys().copied();
         let mut lost = self.held_seqs();
         lost.extend(waits.filter(|seq| !disk.noted.contains_key(seq)));
-        lost.retain(|seq| !disk.rows.contains(seq));
+        lost.retain(|seq| !disk.rows.contains_key(seq));
         if lost.is_empty() {
             return Rest::Goes(None);
         }

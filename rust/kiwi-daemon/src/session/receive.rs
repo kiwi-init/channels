@@ -33,6 +33,10 @@ impl Reader {
         }
     }
 
+    pub(super) fn fresh(&self) -> Reader {
+        Reader::new(&self.rooms.room_id, &self.me, self.rooms.xsk.as_deref())
+    }
+
     fn opens_rooms(&self) -> bool {
         self.rooms.xsk.is_some()
     }
