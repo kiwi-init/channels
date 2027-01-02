@@ -328,6 +328,48 @@ if ($win) {
   Write-Output ("icon: the taskbar, 24 pixels at {0},{1}, differs from the original reduced to 24 by {2:n1} of 255" -f $found[1], $found[2], $found[0])
   if ($found[0] -gt 3) { $problems += ("the taskbar doesn't show the Channels icon as the original reduced to 24 pixels: its nearest 24 pixels differ by {0:n1} of 255" -f $found[0]) }
 }
+function Say-Rect([string]$What) { $r = [Kiwi.Hands]::Rect($h); Write-Output "snap: $What leaves the window at $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)" }
+if ($win -and $Shot) {
+  $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  Write-Output "snap: the work area is $($area.Width)x$($area.Height)"
+  $tall = { $r = [Kiwi.Hands]::Rect($h); $r.Top -le 4 -and $r.Bottom -ge $area.Height - 4 -and -not [Kiwi.Hands]::IsZoomed($h) }
+  $atLeft = { (& $tall) -and [Kiwi.Hands]::Rect($h).Left -le 4 }
+  $atRight = { (& $tall) -and [Kiwi.Hands]::Rect($h).Right -ge $area.Width - 4 }
+  $problems += @(Test-Hand "Win+Left" { [Kiwi.Hands]::Press(0x5B, 0x25) } $atLeft); Say-Rect "Win+Left"; [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "Win+Right" { [Kiwi.Hands]::Press(0x5B, 0x27) } $atRight); Say-Rect "Win+Right"; [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "Win+Up" { [Kiwi.Hands]::Press(0x5B, 0x26) } { [Kiwi.Hands]::IsZoomed($h) })
+  $problems += @(Test-Hand "Win+Down" { [Kiwi.Hands]::Press(0x5B, 0x28) } { [Kiwi.Hands]::IsIconic($h) })
+  $problems += @(Test-Hand "dragging to the left side" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, -($was.Left + 200), 200) } $atLeft); Say-Rect "dragging to the left side"; Save-Shot ($Shot -replace "\.png$", "-snap-left.png"); [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "dragging to the right side" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, $area.Width - 1 - $was.Left - 200, 200) } $atRight); Say-Rect "dragging to the right side"; [Kiwi.Hands]::Press(0x1B)
+  $button = Wait-Taskbar $shown 3
+  $problems += @(Test-Hand "minimizing from the taskbar" { [Kiwi.Hands]::Click($button[1] + 12, $button[2] + 12, 1) } { [Kiwi.Hands]::IsIconic($h) })
+  $problems += @(Test-Hand "coming back from the taskbar" { [Kiwi.Hands]::Click($button[1] + 12, $button[2] + 12, 1); Start-Sleep -Seconds 1; $script:down = [Kiwi.Hands]::IsIconic($h); [Kiwi.Hands]::Click($button[1] + 12, $button[2] + 12, 1) } { $script:down -and -not [Kiwi.Hands]::IsIconic($h) })
+  Test-Hand "nothing, before resting on maximize" {} { $true } | Out-Null
+  [Kiwi.Hands]::Click($was.Left + 200, $was.Bottom - 30, 1)
+  [Kiwi.Hands]::Drag($was.Right - 90, $was.Top + 60, 13, -40)
+  Start-Sleep -Seconds 3
+  Save-Shot ($Shot -replace "\.png$", "-rest-channels.png")
+  [Kiwi.Hands]::Press(0x5B, 0x5A)
+  Start-Sleep -Seconds 2
+  Save-Shot ($Shot -replace "\.png$", "-win-z-channels.png")
+  [Kiwi.Hands]::Press(0x1B)
+  [Kiwi.Hands]::ShowWindow($h, 6) | Out-Null
+  $mine = $h
+  Start-Process explorer.exe "C:\Windows"
+  $folder = $null
+  for ($n = 0; $n -lt 40 -and -not $folder; $n++) { Start-Sleep -Milliseconds 500; $folder = (New-Object -ComObject Shell.Application).Windows() | Select-Object -First 1 }
+  if ($folder) {
+    $script:h = [IntPtr]$folder.HWND
+    Test-Hand "nothing, before resting on File Explorer's maximize" {} { $true } | Out-Null
+    [Kiwi.Hands]::Drag($was.Right - 90, $was.Top + 200, 13, -180)
+    Start-Sleep -Seconds 3
+    Save-Shot ($Shot -replace "\.png$", "-rest-explorer.png")
+    $folder.Quit()
+    $script:h = $mine
+  } else { Write-Output "snap: File Explorer didn't open" }
+  [Kiwi.Hands]::ShowWindow($h, 9) | Out-Null
+  [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-2), 40, 40, 940, 640, 0x40) | Out-Null
+}
 if ($Shot) {
   Start-Sleep -Seconds 3
   Save-Shot $Shot
