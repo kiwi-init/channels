@@ -20,7 +20,9 @@ use kiwi_core::query::{
 use kiwi_core::send::SendOptions;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
+use kiwi_core::state::ChannelState;
 use kiwi_core::state::asks::AskLookup;
+use kiwi_core::state::older_edits::edits_among;
 use kiwi_core::state::places::{
     Answered, Outgoing, ThreadAsk, choose_thread, open_direct, replied_at, went_to,
 };
@@ -331,7 +333,7 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let mut s = seat.lock().await;
     s.look_again();
-    let view = s
+    let mut view = s
         .state_to_read(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
@@ -424,6 +426,7 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .as_ref()
             .is_some_and(|t| t.iter().any(|n| n == s.me()));
     let mut thread = s.with_thread(&said, &view.messages, &view.state).await;
+    view.state.edits = edits_among(&view.state, &thread.messages);
     thread.messages = thread
         .messages
         .into_iter()
@@ -453,6 +456,11 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .missing
         .into_iter()
         .chain(unread)
+        .chain(first_words(
+            s.edits_unknown(),
+            &view.state,
+            std::slice::from_ref(&said),
+        ))
         .map(|w| format!("channels: {w}\n"))
         .collect();
     if !notes.is_empty() {
@@ -2164,6 +2172,32 @@ fn finished_agents(
 
 const LOG_MESSAGES: usize = 30;
 
+fn first_words(
+    edits_unknown: bool,
+    state: &ChannelState,
+    shown: &[kiwi_core::wire::Message],
+) -> Option<String> {
+    let doubtful: Vec<i64> = shown
+        .iter()
+        .filter(|m| edits_unknown && m.kind != "event")
+        .map(|m| m.seq)
+        .filter(|seq| {
+            !state.trust.contains_key(seq)
+                && !state.edits.contains_key(seq)
+                && !state.deleted.contains_key(seq)
+        })
+        .collect();
+    let last = doubtful.last()?;
+    Some(match doubtful.len() {
+        1 => format!(
+            "#{last} is shown as first written: whether it was edited since isn't known here"
+        ),
+        n => format!(
+            "{n} of these messages, up to #{last}, are shown as first written: whether they were edited since isn't known here"
+        ),
+    })
+}
+
 /// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
 /// (30 by default), `--task T`, `--room NAME`, `--json`. What the local log
 /// no longer holds is read from the relay.
@@ -2265,15 +2299,30 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let thread = aged.map(|t| kiwi_core::request::in_thread(state, t, &read.messages));
     let shown: Vec<kiwi_core::wire::Message> = read
         .messages
-        .into_iter()
+        .iter()
         .filter(|m| match &thread {
             Some(thread) => fits(m) && thread.contains(&m.seq),
             None => visible(m),
         })
-        .map(|m| as_kept(m, state))
+        .map(|m| as_kept(m.clone(), state))
         .collect();
     let start = shown.len().saturating_sub(count);
     let last = &shown[start..];
+    let known = s
+        .edits_for(last.iter().map(|m| m.seq), read.messages, state)
+        .await;
+    let edits = edits_among(state, &known);
+    let state = &ChannelState {
+        edits,
+        ..view.state
+    };
+    if let Some(note) = first_words(s.edits_unknown(), state, last) {
+        let note = format!("channels: {note}");
+        out["stderr"] = Value::String(match out.get("stderr").and_then(Value::as_str) {
+            Some(said) => format!("{said}\n{note}"),
+            None => note,
+        });
+    }
     let text = last
         .iter()
         .map(|m| {
@@ -2507,6 +2556,29 @@ mod tests {
             );
             assert_eq!(out.get("data"), None);
         }
+    }
+
+    #[test]
+    fn the_note_about_first_words_counts_only_lines_shown_so() {
+        let mut state = ChannelState::default();
+        let edit = json!({ "body": "new", "at": 1, "seq": 900 });
+        state.edits.insert(5, serde_json::from_value(edit).unwrap());
+        state.deleted.insert(7, 1);
+        state.trust.insert(800, kiwi_core::wire::Trust::Verified);
+        let said = |seq: i64| -> Message {
+            serde_json::from_value(json!({ "v": 1, "id": "a", "from": "jon", "kind": "msg",
+                "body": "first", "ts": 0, "seq": seq, "sigOk": true }))
+            .unwrap()
+        };
+        let note = |seqs: &[i64]| {
+            let shown: Vec<Message> = seqs.iter().map(|seq| said(*seq)).collect();
+            first_words(true, &state, &shown)
+        };
+        assert_eq!(note(&[5, 7, 800]), None);
+        assert!(note(&[3, 5, 7, 800]).unwrap().starts_with("#3 is shown"));
+        let two = note(&[3, 4, 5, 7, 800]).unwrap();
+        assert!(two.starts_with("2 of these messages, up to #4, are shown"));
+        assert_eq!(first_words(false, &state, &[said(3)]), None);
     }
 
     #[test]

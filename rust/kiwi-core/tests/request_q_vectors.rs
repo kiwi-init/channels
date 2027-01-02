@@ -1,7 +1,7 @@
 use std::io::Read;
 
 use kiwi_core::ChannelState;
-use kiwi_core::format::{Snapshot, format_status};
+use kiwi_core::format::{Snapshot, format_message, format_status};
 use kiwi_core::public_base::public_board;
 use kiwi_core::reentry::reentry_text;
 use kiwi_core::request::{
@@ -11,6 +11,7 @@ use kiwi_core::request::{
 use kiwi_core::room_rules::RoomMember;
 use kiwi_core::serde_util::OMap;
 use kiwi_core::state::fold::{fold, fold_with_base};
+use kiwi_core::state::older_edits::edits_among;
 use kiwi_core::state::types::Roster;
 use kiwi_core::task_show::format_task;
 use kiwi_core::wire::Message;
@@ -124,15 +125,28 @@ fn check_aged(aged: &Value, roster: &Value, c: &mut Check) {
     last.seq += 1;
     last.id = "m9001".into();
     let state = fold_with_base(&[last], &roster, now, None, None, Some(&base), None);
-    let words: Vec<_> = state
-        .tasks
-        .values()
-        .map(|t| {
-            let words = task_words(&state, t, "ann", &messages);
-            request_lines(&words, &state, "ann", now, "mc")
-        })
-        .collect();
-    c.eq("aged words".into(), json!(words), &aged["words"]);
+    for (i, read) in aged["reads"].as_array().unwrap().iter().enumerate() {
+        let messages: Vec<Message> = serde_json::from_value(read["messages"].clone()).unwrap();
+        let words: Vec<_> = state
+            .tasks
+            .values()
+            .map(|t| {
+                let words = task_words(&state, t, "ann", &messages);
+                request_lines(&words, &state, "ann", now, "mc")
+            })
+            .collect();
+        c.eq(format!("aged words {i}"), json!(words), &read["words"]);
+        let mut state = state.clone();
+        state.edits = edits_among(&state, &messages);
+        let shown: Vec<_> = messages
+            .iter()
+            .map(|m| {
+                let trust = state.trust.get(&m.seq).copied();
+                format_message(m, trust, Some(&state), Some("ann"))
+            })
+            .collect();
+        c.eq(format!("aged lines {i}"), json!(shown), &read["shown"]);
+    }
 }
 
 fn check_unopened(v: &Value, c: &mut Check) {

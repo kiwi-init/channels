@@ -4,6 +4,7 @@ use super::state::Session;
 use kiwi_core::ChannelState;
 use kiwi_core::request::{linked_seqs, start_seqs, word_seqs};
 use kiwi_core::state::Task;
+use kiwi_core::state::older_edits::{missed_edit, unpack_edits};
 use kiwi_core::wire::{Message, ignored};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -96,7 +97,36 @@ impl Session {
             .chain(said.re.iter().flatten().copied())
             .chain([root])
             .collect();
-        self.held_or_fetched(missing, known, state).await
+        let mut edited = missing.clone();
+        edited.insert(said.seq);
+        let got = self.held_or_fetched(missing, known, state).await;
+        Earlier {
+            messages: self.edits_for(edited, got.messages, state).await,
+            stopped: got.stopped,
+        }
+    }
+
+    pub async fn edits_for(
+        &mut self,
+        seqs: impl IntoIterator<Item = i64>,
+        messages: Vec<Message>,
+        state: &ChannelState,
+    ) -> Vec<Message> {
+        let edits: BTreeSet<i64> = seqs
+            .into_iter()
+            .filter_map(|seq| missed_edit(state, seq))
+            .collect();
+        if edits.is_empty() {
+            return messages;
+        }
+        let known = messages.into_iter().map(|m| (m.seq, m)).collect();
+        self.held_or_fetched(edits, known, state).await.messages
+    }
+
+    pub fn edits_unknown(&self) -> bool {
+        self.base
+            .as_ref()
+            .is_some_and(|b| unpack_edits(b.older_edits.as_ref()).is_none())
     }
 
     async fn held_or_fetched(
@@ -138,9 +168,10 @@ impl Session {
         state: &ChannelState,
     ) -> Vec<Message> {
         let words = word_seqs(state, task);
-        let seqs = words.request.into_iter().chain(words.later).collect();
+        let seqs: BTreeSet<i64> = words.request.into_iter().chain(words.later).collect();
         let known = messages.iter().map(|m| (m.seq, m.clone())).collect();
-        self.held_or_fetched(seqs, known, state).await.messages
+        let got = self.held_or_fetched(seqs.clone(), known, state).await;
+        self.edits_for(seqs, got.messages, state).await
     }
 
     pub async fn start_messages(
@@ -172,11 +203,14 @@ impl Session {
         state: &ChannelState,
     ) -> Vec<Message> {
         let known = messages.iter().map(|m| (m.seq, m.clone())).collect();
-        let fetch = self.held_or_fetched(seqs, known, state);
-        match tokio::time::timeout(START, fetch).await {
-            Ok(got) => got.messages,
-            Err(_) => messages.to_vec(),
-        }
+        let by = tokio::time::Instant::now() + START;
+        let fetch = self.held_or_fetched(seqs.clone(), known, state);
+        let Ok(got) = tokio::time::timeout_at(by, fetch).await else {
+            return messages.to_vec();
+        };
+        let words = got.messages.clone();
+        let fetch = self.edits_for(seqs, got.messages, state);
+        tokio::time::timeout_at(by, fetch).await.unwrap_or(words)
     }
 
     pub async fn earlier(
@@ -231,6 +265,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use kiwi_core::send::SendOptions;
+    use kiwi_core::state::older_edits::{MISSED_EDIT, edits_among};
     use kiwi_core::wire::Trust;
     use kiwi_proto::Identity;
     use serde_json::{Value, json};
@@ -254,6 +289,15 @@ mod tests {
         json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
     }
 
+    fn edited(id: &Identity, key: &str, seq: i64, line: i64, body: &str) -> Value {
+        let p = id
+            .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "event", "body": "", "ts": 1,
+                "ev": {"op": "msg.edit", "seq": line, "body": body}}).as_object().unwrap())
+            .unwrap();
+        let s = kiwi_proto::crypto::seal(key, "ROOM", &Value::Object(p), false).unwrap();
+        json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+    }
+
     async fn trimmed() -> Trimmed {
         let ash = Identity::generate("ash");
         let wren = Identity::generate("wren");
@@ -262,6 +306,7 @@ mod tests {
         let mut envs: Vec<Value> = (1..=SENT)
             .map(|seq| match seq {
                 5 => reply(&ash, &key, seq, "an early answer", 3),
+                12 => edited(&ash, &key, seq, 11, "new words"),
                 _ => envelope(&ash, &key, seq, &format!("said {seq}")),
             })
             .collect();
@@ -502,6 +547,53 @@ mod tests {
         assert!(started.iter().any(|m| m.seq == 5));
         assert!(started.iter().all(|m| m.seq != 7));
         t.server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_old_edit_is_fetched_with_its_line_and_said_when_it_cannot_be() {
+        let mut t = trimmed().await;
+        let View { messages, state } = &mut t.view;
+        assert!(state.edits.shift_remove(&11).is_some());
+        state.older_edits.insert(11, 12);
+        let asked: Task = serde_json::from_value(
+            json!({"id": 901, "title": "t", "state": "doing", "owner": "wren", "ask": 11,
+            "createdBy": "ash", "createdAt": 1, "updatedAt": 1, "notes": [], "workedBy": [], "rounds": []}),
+        )
+        .unwrap();
+        state.tasks.insert(901, asked.clone());
+        state.place_of.insert(901, kiwi_core::state::Place::Main);
+        let lines = |known: &[Message], state: &ChannelState| {
+            let words = kiwi_core::request::task_words(state, &asked, "wren", known);
+            kiwi_core::request::request_lines(&words, state, "wren", 5_000, "kiwi")
+        };
+        let said = t.session.message(11, messages, state).await.unwrap();
+        let said = said.unwrap();
+        assert_eq!(said.body, "said 11");
+
+        let thread = t.session.with_thread(&said, messages, state).await;
+        let read = edits_among(state, &thread.messages);
+        assert_eq!(read[&11].body, "new words");
+        for known in [
+            t.session.words_for(&asked, messages, state).await,
+            t.session.start_messages(messages, state).await,
+        ] {
+            let lines = lines(&known, state);
+            assert!(lines[0].contains(", edited"), "{lines:?}");
+            assert_eq!(lines[1], "  │ new words");
+        }
+
+        t.server.abort();
+        let _ = (&mut t.server).await;
+        let held = [vec![said], messages.clone()].concat();
+        let known = t.session.edits_for([11], held, state).await;
+        assert!(!edits_among(state, &known).contains_key(&11));
+        let lines = lines(&known, state);
+        assert!(lines[0].contains(MISSED_EDIT), "{lines:?}");
+        assert_eq!(lines[1], "  │ said 11");
+
+        assert!(!t.session.edits_unknown());
+        std::sync::Arc::make_mut(t.session.base.as_mut().unwrap()).older_edits = None;
+        assert!(t.session.edits_unknown());
     }
 
     #[tokio::test]

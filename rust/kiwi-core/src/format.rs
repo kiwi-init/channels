@@ -1584,6 +1584,7 @@ fn describe_update(
 use crate::membership::inline_text as inline_js;
 use crate::room_rules::root_of;
 use crate::state::asks::handed_to;
+use crate::state::older_edits::{MISSED_EDIT, missed_edit};
 use crate::state::people::{fully_trusted, human_of, is_person as seat_is_person};
 use crate::state::rooms::{OUTSIDE_ROOM, message_sent_to, unless_outside};
 use crate::state::specs::{
@@ -1840,6 +1841,8 @@ pub fn format_message(
         "[deleted]".to_owned()
     } else if let Some(edit) = edit {
         format!("{} (edited)", edit.body)
+    } else if state.is_some_and(|s| missed_edit(s, m.seq).is_some()) {
+        format!("{} ({MISSED_EDIT})", m.body)
     } else {
         m.body.clone()
     };

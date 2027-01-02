@@ -6,10 +6,12 @@ use crate::format::{ago, delivered_message, marked_text, who};
 use crate::js;
 use crate::membership::inline_text;
 use crate::room_rules::root_of;
+use crate::serde_util::OMap;
+use crate::state::older_edits::{MISSED_EDIT, edits_among, missed_edit};
 use crate::state::people::{fully_trusted, human_of, is_person};
 use crate::state::rooms::{OUTSIDE_ROOM, message_sent_to, room_of_message};
 use crate::state::tasks::{open_round, task_id};
-use crate::state::types::{ChannelState, Place, Task};
+use crate::state::types::{ChannelState, Edit, Place, Task};
 use crate::wire::{Message, TaskState, ignored};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +43,8 @@ pub enum PersonWords {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         edited: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
+        missed: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
         aged: bool,
     },
     Other {
@@ -69,10 +73,16 @@ pub struct TaskWords {
     pub partial: Option<i64>,
 }
 
-type Held<'a> = BTreeMap<i64, &'a Message>;
+struct Held<'a> {
+    messages: BTreeMap<i64, &'a Message>,
+    edits: OMap<i64, Edit>,
+}
 
-fn held(messages: &[Message]) -> Held<'_> {
-    messages.iter().map(|m| (m.seq, m)).collect()
+fn held<'a>(state: &ChannelState, messages: &'a [Message]) -> Held<'a> {
+    Held {
+        messages: messages.iter().map(|m| (m.seq, m)).collect(),
+        edits: edits_among(state, messages),
+    }
 }
 
 fn by_person(state: &ChannelState, seq: i64) -> bool {
@@ -133,9 +143,9 @@ pub fn directs(state: &ChannelState, me: &str, by: &str) -> bool {
         || fully_trusted(state.members.get(by))
 }
 
-fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64, what: &str) -> PersonWords {
+fn words_at(state: &ChannelState, me: &str, held: &Held, seq: i64, what: &str) -> PersonWords {
     let hidden = ignored(state.trust.get(&seq).copied());
-    let Some(said) = messages.get(&seq).filter(|_| !hidden) else {
+    let Some(said) = held.messages.get(&seq).filter(|_| !hidden) else {
         return PersonWords::Closed { seq };
     };
     if !message_sent_to(state, said, me) {
@@ -158,7 +168,8 @@ fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64, what: &st
             by: said.from.clone(),
         };
     }
-    let edit = state.edits.get(&seq);
+    let edit = held.edits.get(&seq);
+    let missed = edit.is_none() && missed_edit(state, seq).is_some();
     PersonWords::Said {
         seq,
         by: said.from.clone(),
@@ -166,7 +177,8 @@ fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64, what: &st
         ts: said.rts.unwrap_or(said.ts),
         text: edit.map_or(&said.body, |e| &e.body).clone(),
         edited: edit.is_some(),
-        aged: edit.is_none() && !state.trust.contains_key(&seq),
+        missed,
+        aged: edit.is_none() && !missed && !state.trust.contains_key(&seq),
     }
 }
 
@@ -192,7 +204,7 @@ pub fn in_thread(state: &ChannelState, task: i64, messages: &[Message]) -> BTree
 }
 
 pub fn task_words(state: &ChannelState, t: &Task, me: &str, messages: &[Message]) -> TaskWords {
-    let held = held(messages);
+    let held = held(state, messages);
     let WordSeqs {
         request,
         later,
@@ -256,6 +268,7 @@ impl Reader<'_> {
                 directs,
                 ts,
                 edited,
+                missed,
                 aged,
                 ..
             } => {
@@ -264,10 +277,11 @@ impl Reader<'_> {
                     "  {task}{what}#{seq} by {}, {}{}{}:",
                     self.name(by),
                     ago(*ts, self.now),
-                    match (edited, aged) {
-                        (true, _) => ", edited",
-                        (false, true) => ", as first written; a later edit may be missing",
-                        (false, false) => "",
+                    match (edited, missed, aged) {
+                        (true, ..) => ", edited".to_owned(),
+                        (_, true, _) => format!(", {MISSED_EDIT}"),
+                        (.., true) => ", as first written; a later edit may be missing".to_owned(),
+                        _ => String::new(),
                     },
                     if asks_only {
                         ", a request and not an order to you"
@@ -375,7 +389,7 @@ pub fn handed_message(
     let Some(seq) = link_for(state, me, m) else {
         return line;
     };
-    let w = words_at(state, me, &held(linked), seq, LATER);
+    let w = words_at(state, me, &held(state, linked), seq, LATER);
     let lines = reader.lines(&w, "", LATER);
     let words = match max {
         None => lines.join("\n"),
@@ -492,7 +506,7 @@ pub fn start_words(
         .first()
         .map(|e| e.tasks[0])
         .or(old.first().copied())?;
-    let held = held(messages);
+    let held = held(state, messages);
     let reader = Reader { state, me, now, mc };
     let mut out = vec![START_HEAD.to_owned()];
     out.extend(old.first().map(|task| {

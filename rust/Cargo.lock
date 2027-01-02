@@ -239,6 +239,7 @@ dependencies = [
  "kiwi-ipc",
  "kiwi-proto",
  "mimalloc",
+ "rusqlite",
  "rustix 0.38.44",
  "serde_json",
  "tempfile",

@@ -39,3 +39,12 @@ export function editsAmong(state: Pick<ChannelState, "edits" | "members" | "olde
   }
   return all;
 }
+
+export const MISSED_EDIT = "edited since, but the new words can't be read here";
+
+export const missedEdit = (state: Pick<ChannelState, "deleted" | "edits" | "olderEdits">, seq: number): number | undefined =>
+  state.edits.has(seq) || state.deleted.has(seq) ? undefined : state.olderEdits.get(seq);
+
+export const missedEdits = (state: Pick<ChannelState, "deleted" | "edits" | "olderEdits">, seqs: Iterable<number>): number[] => [...new Set([...seqs].flatMap((seq) => missedEdit(state, seq) ?? []))];
+
+export const withEdits = (state: ChannelState, messages: readonly Frozen<Message>[]): ChannelState => ({ ...state, edits: new Map(editsAmong(state, messages)) });

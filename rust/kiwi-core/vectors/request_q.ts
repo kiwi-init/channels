@@ -1,4 +1,4 @@
-import { formatStatus, formatTask } from "../../../packages/core/src/format.ts";
+import { formatMessage, formatStatus, formatTask } from "../../../packages/core/src/format.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
 import { handedMessage, inThread, linkedLine, linkedSeqs, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
@@ -6,6 +6,7 @@ import type { ChannelState, FoldBase, Roster } from "../../../packages/core/src/
 import { publicBoard } from "../../../packages/core/src/public-base.ts";
 import { handedOver } from "../../../packages/core/src/state/asks.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
+import { withEdits } from "../../../packages/core/src/state/older-edits.ts";
 
 type Case = { test: string; messages: Message[]; roster: Roster; now: number; roomsFloor: never; guardFloor: never };
 
@@ -192,8 +193,17 @@ let base: FoldBase | undefined;
 fold(structuredClone(agedLog), roster, NOW, undefined, undefined, undefined, (b) => void (base = b));
 if (base?.edits.length !== 0) throw new Error(`the base keeps ${base?.edits.length} edits`);
 const resumed = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, base);
-const aged = { messages: agedLog, edits: base.edits, now: NOW, words: [...resumed.tasks.values()].map((t) => requestLines(taskWords(resumed, t, "ann", agedLog), resumed, "ann", NOW, "mc")) };
-const open = json([own.map((o) => [o.answers.filter((a) => !["jon", "kim"].includes(a.me)), o.handed.filter((h) => h.me !== "jon"), o.lists.filter((l) => l.me !== "jon")]), aged.words]);
+if (!resumed.olderEdits.size) throw new Error("no old edit is tried");
+const forged = agedLog.map((m) => (m.ev?.op === "msg.edit" ? { ...m, from: "kim" } : m));
+const unsigned = agedLog.map((m) => (m.ev?.op === "msg.edit" ? { ...m, sigOk: false } : m));
+const unread = agedLog.filter((m) => m.ev?.op !== "msg.edit");
+const reads = [agedLog, unread, forged, unsigned].map((messages) => ({
+  messages,
+  words: [...resumed.tasks.values()].map((t) => requestLines(taskWords(resumed, t, "ann", messages), resumed, "ann", NOW, "mc")),
+  shown: messages.map((m) => formatMessage(m, resumed.trust.get(m.seq), withEdits(resumed, messages), "ann")),
+}));
+const aged = { messages: agedLog, edits: base.edits, now: NOW, reads };
+const open = json([own.map((o) => [o.answers.filter((a) => !["jon", "kim"].includes(a.me)), o.handed.filter((h) => h.me !== "jon"), o.lists.filter((l) => l.me !== "jon")]), aged.reads[0]!.words]);
 if (open.includes(HUT)) throw new Error("the hut's words reach someone outside it");
 if (!open.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
 const board = publicBoard(base);

@@ -93,13 +93,17 @@ fn serve(
     };
     let mut both = log.lock().unwrap();
     let (log, meanwhile) = &mut *both;
+    let last = |log: &[Value]| {
+        log.last()
+            .map_or(0, |m| m["seq"].as_u64().unwrap() as usize)
+    };
     let after = head
         .split_once("/messages/after/")
         .and_then(|(_, r)| r.split([' ', '?']).next()?.parse::<usize>().ok());
     if after.is_some() {
         for mut said in meanwhile.drain(..) {
-            said["seq"] = json!(log.len() + 1);
-            said["ts"] = json!(2001 + log.len());
+            said["seq"] = json!(last(log) + 1);
+            said["ts"] = json!(2001 + last(log));
             log.push(said);
         }
     }
@@ -111,29 +115,30 @@ fn serve(
         ("200 OK", json!({ "blobs": true, "files": true }))
     } else if let Some(prior) = prior {
         ("200 OK", json!({ "seq": prior["seq"], "ts": prior["ts"] }))
-    } else if after.is_some_and(|head| head != log.len()) {
+    } else if after.is_some_and(|head| head != last(log)) {
         (
             "412 Precondition Failed",
             json!({ "error": "the channel moved on" }),
         )
     } else if head.starts_with(&format!("POST /v1/rooms/{ROOM}/messages")) {
         let sent: Value = serde_json::from_str(&body).unwrap();
-        let seq = log.len() + 1;
+        let seq = last(log) + 1;
         log.push(json!({ "seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"], "cid": cid }));
         ("200 OK", json!({ "seq": seq, "ts": 2000 + seq }))
     } else {
-        let since: u64 = head
-            .split_once("since=")
-            .and_then(|(_, r)| r.split(['&', ' ']).next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0);
+        let asked = |name: &str| -> Option<usize> {
+            let (_, rest) = head.split_once(name)?;
+            rest.split(['&', ' ']).next()?.parse().ok()
+        };
+        let since = asked("since=").unwrap_or(0) as u64;
         let newer: Vec<&Value> = log
             .iter()
             .filter(|e| e["seq"].as_u64().unwrap() > since)
+            .take(asked("limit=").unwrap_or(usize::MAX))
             .collect();
         (
             "200 OK",
-            json!({ "messages": newer, "head": log.len(), "members": members }),
+            json!({ "messages": newer, "head": last(log), "members": members }),
         )
     };
     if after.is_some() && lose.load(Relaxed) > 0 {
@@ -158,11 +163,19 @@ impl Seat {
         count: usize,
         meanwhile: &[Value],
     ) -> Seat {
+        Seat::numbered(1..=count, history, meanwhile)
+    }
+
+    fn numbered(
+        seqs: impl Iterator<Item = usize>,
+        history: impl Fn(usize) -> Value,
+        meanwhile: &[Value],
+    ) -> Seat {
         let dir = tempfile::tempdir().unwrap();
         let key = new_channel_key();
         let owner = Identity::generate("ash").with_exchange_key();
         let wren = Identity::generate("wren").with_exchange_key();
-        let log = (1..=count)
+        let log = seqs
             .map(|seq| sealed(&key, &owner, seq, history(seq)))
             .collect();
         let members = json!([member(&key, &owner, &owner), member(&key, &owner, &wren)]);
@@ -290,6 +303,85 @@ fn msg_prints_as_many_messages_as_asked() {
     assert_eq!(seat.messages(&["msg", "-n", "200"]).len(), 40);
     assert_eq!(seat.messages(&["msg"]).len(), 30);
     assert_eq!(seat.ok(&["msg", "-n", "2"]).lines().count(), 2);
+}
+
+const NEW: &str = "new words (edited)";
+
+fn saved_state_far_ahead() -> Seat {
+    let edit = |line: usize| json!({ "kind": "event", "body": "", "ev": { "op": "msg.edit", "seq": line, "body": "new words" } });
+    let old = (1..=400).map(|n| 20 + n * 16);
+    let spread = (1..=20).chain(old).chain(6_421..=6_920);
+    let seat = Seat::numbered(
+        spread,
+        |seq| match seq {
+            12 => edit(11),
+            340 => edit(3),
+            6_600 => edit(5),
+            6_700 => {
+                json!({ "kind": "event", "body": "", "ev": { "op": "msg.delete", "seq": 7 } })
+            }
+            _ => plain(seq),
+        },
+        &[],
+    );
+    seat.ok(&["msg", "-n", "1"]);
+    seat.ok(&["daemon", "stop"]);
+    seat
+}
+
+#[test]
+fn an_old_edited_message_shows_its_new_words() {
+    let seat = saved_state_far_ahead();
+    for line in ["3", "11"] {
+        let shown = seat.ok(&["msg", "show", line]);
+        let first = shown.lines().next().unwrap();
+        assert!(first.contains(NEW), "{shown}");
+    }
+    let listed = seat.ok(&["msg", "-n", "920"]);
+    for (seq, words) in [(2, "message 2"), (3, NEW), (11, NEW), (13, "message 13")] {
+        let line = listed
+            .lines()
+            .find(|l| l.starts_with(&format!("#{seq} ")))
+            .unwrap();
+        assert!(line.ends_with(words), "{line}");
+    }
+}
+
+#[test]
+fn only_a_line_shown_as_first_written_is_said_to_be() {
+    let seat = saved_state_far_ahead();
+    let db = rusqlite::Connection::open(seat.home().join("kiwi.db")).unwrap();
+    let forget = "UPDATE log_base SET base = json_remove(base, '$.olderEdits') \
+                  WHERE json_type(base, '$.olderEdits') = 'array'";
+    assert_eq!(db.execute(forget, []).unwrap(), 1);
+    drop(db);
+    let both = |args: &[&str]| {
+        let o = seat.output(args);
+        assert!(o.status.success(), "{}", said(&o));
+        [o.stdout, o.stderr].map(|out| String::from_utf8(out).unwrap())
+    };
+    let mut wrong = Vec::new();
+    for (seq, words, note) in [
+        ("3", "message 3", "channels: #3 is shown as first written"),
+        ("5", NEW, ""),
+        ("7", "[deleted]", ""),
+    ] {
+        let [shown, notes] = both(&["msg", "show", seq]);
+        assert!(shown.contains(words), "{shown}");
+        if !notes.starts_with(note) || notes.is_empty() != note.is_empty() {
+            wrong.push(format!("show {seq}: {notes}"));
+        }
+    }
+    let [_, notes] = both(&["msg", "-n", "920"]);
+    let note = "channels: 108 of these messages, up to #1492, are shown as first written";
+    if !notes.starts_with(note) {
+        wrong.push(format!("the whole list: {notes}"));
+    }
+    let [_, notes] = both(&["msg", "-n", "300"]);
+    if !notes.is_empty() {
+        wrong.push(format!("the newest lines: {notes}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
