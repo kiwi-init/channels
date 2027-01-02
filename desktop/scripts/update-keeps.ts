@@ -164,6 +164,22 @@ class Hands {
 
   takes = async (name: string): Promise<boolean> => (await this.look()).some((s) => s.kind === "button" && s.name === name && s.on);
 
+  async keeps(name: string): Promise<void> {
+    let last: Seen[] = [];
+    await until(`the released app did not keep the setting ${name} while the others were chosen`, 10_000, async () => {
+      last = await this.look();
+      const reads = CHOSEN.map((c) => {
+        const button = last.find((s) => s.kind === "button" && s.name === c);
+        return { c, as: button ? (button.on ? "on" : "off") : "not there" };
+      });
+      if (reads.some(({ c, as }) => c === name && as === "on")) return true;
+      say(`looking for the setting ${name} again, it read ${reads.map(({ c, as }) => `${c} ${as}`).join(", ")} among ${last.length} things`);
+      return null;
+    }).catch((e: unknown) => {
+      throw new Error(`${e instanceof Error ? e.message : String(e)}; its buttons are ${JSON.stringify(last.flatMap((s) => (s.kind === "button" ? [`${s.name}${s.on ? " (on)" : ""}`] : [])))}`);
+    });
+  }
+
   async write(name: RegExp, text: string): Promise<void> {
     await this.press("field", name);
     await this.ask({ do: "type", text });
@@ -386,7 +402,7 @@ async function liveInTheOldApp(hands: Hands): Promise<string> {
   await hands.press("button", /^Appearance$/);
   for (const name of CHOSEN) await hands.choose(name);
   await hands.shot("1-released-settings");
-  for (const name of CHOSEN) if (!(await hands.takes(name))) throw new Error(`the released app did not keep the setting ${name} while the others were chosen`);
+  for (const name of CHOSEN) await hands.keeps(name);
   await hands.press("button", new RegExp(`^${CHANNEL}$`));
   await hands.write(/^Message$/, DRAFT);
   await hands.ask({ do: "copy", file: pictureFile });
