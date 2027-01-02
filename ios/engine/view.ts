@@ -177,19 +177,11 @@ function standScope(state: ChannelState, me: string, key: string): StandScope {
   return others.length === 1 ? { kind: "owner", owner: others[0]! } : { kind: "none" };
 }
 
-export function roomView(r: RoomInput): RoomView {
-  const { state, me } = r;
-  const active = [...state.members.values()].filter((m) => m.active) as FoldMember[];
-  const worn = agentColors(active.filter((m) => (m.kind ?? (m.owner ? "human" : "agent")) === "agent"));
-  const bySeq = new Map(r.messages.map((m) => [m.seq, m]));
+export function linesOf(state: ChannelState, me: string, messages: readonly Message[]) {
+  const bySeq = new Map(messages.map((m) => [m.seq, m]));
   const repliesTo = new Map<number, Message[]>();
-  for (const m of r.messages) for (const seq of m.re ?? []) repliesTo.set(seq, [...(repliesTo.get(seq) ?? []), m]);
+  for (const m of messages) for (const seq of m.re ?? []) repliesTo.set(seq, [...(repliesTo.get(seq) ?? []), m]);
   const decides = answersDecisions(state.members, me);
-  const { decisions, escalations, questions } = asksFor(
-    heldAsks(state).filter((m) => !m.permission),
-    me,
-    decides,
-  );
   const askedOfMe = (m: Frozen<Message>): boolean =>
     !m.permission && m.from !== me && answersAsk(state.members, m, me) && (!m.to?.length || m.to.includes(me) || m.to.includes("*") || (decides && !!m.esc && !m.handoff));
   const waiting = new Set(state.openAsks.filter(askedOfMe).map((m) => m.seq));
@@ -201,17 +193,12 @@ export function roomView(r: RoomInput): RoomView {
   };
   const root = rootOf(me, state.members);
   const myself = (name: string) => name === me || rootOf(name, state.members) === root;
-  const here = placeFromKey(r.place) || roomOfKey(state, me, r.place) ? r.place : "main";
   const lead = state.lead && !myself(state.lead) ? state.lead : null;
   const now = (m: Message): Message => asShown(m, state);
   const knownTask = (id: number | null | undefined): number | null => (id != null && state.tasks.has(id) ? id : null);
-  const knownMessage = (seq: number | null): number | null => (seq !== null && seq > 0 && seq <= r.head ? seq : null);
-  const current = r.messages.map(now);
+  const current = messages.map(now);
   const stands = standsIn(current, lead, myself);
   const hidden = hiddenBy(stands);
-  const visible = r.messages.filter((m) => shownIn(m, state, me, here) && !hidden(m));
-  const general = here === "main" ? visible : r.messages.filter((m) => shownIn(m, state, me, "main") && !hidden(m));
-  const shown = visible.slice(-SHOWN);
   const nicknames = new Map([...state.members.values()].map((m) => [m.name, m.display || m.name]));
   const said = (text: string) => namedMarkdown(text, nicknames);
   const plain = (text: string) => named(preview(text), nicknames);
@@ -249,6 +236,25 @@ export function roomView(r: RoomInput): RoomView {
     };
   };
 
+  return { messageView, hidden, stands, current, myself, lead, said, plain, knownTask, decides };
+}
+
+export function roomView(r: RoomInput): RoomView {
+  const { state, me } = r;
+  const active = [...state.members.values()].filter((m) => m.active) as FoldMember[];
+  const worn = agentColors(active.filter((m) => (m.kind ?? (m.owner ? "human" : "agent")) === "agent"));
+  const { messageView, hidden, stands, current, myself, lead, said, plain, knownTask, decides } = linesOf(state, me, r.messages);
+  const { decisions, escalations, questions } = asksFor(
+    heldAsks(state).filter((m) => !m.permission),
+    me,
+    decides,
+  );
+  const root = rootOf(me, state.members);
+  const here = placeFromKey(r.place) || roomOfKey(state, me, r.place) ? r.place : "main";
+  const knownMessage = (seq: number | null): number | null => (seq !== null && seq > 0 && seq <= r.head ? seq : null);
+  const visible = r.messages.filter((m) => shownIn(m, state, me, here) && !hidden(m));
+  const general = here === "main" ? visible : r.messages.filter((m) => shownIn(m, state, me, "main") && !hidden(m));
+  const shown = visible.slice(-SHOWN);
   const changed: ChangeView[] = [
     ...[...state.deleted.keys()].filter((seq) => r.told?.get(seq) !== DELETION).map((seq) => ({ seq, deleted: true, body: "", shown: "", plain: "" })),
     ...[...state.edits].filter(([seq, edit]) => r.told?.get(seq) !== edit.seq).map(([seq, { body }]) => ({ seq, deleted: false, body, shown: said(body), plain: plain(body) })),
