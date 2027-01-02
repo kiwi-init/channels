@@ -348,9 +348,20 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
             Missing::Start | Missing::Tell => {}
         }
     }
-    match reply {
+    let not_found = matches!(&reply, Err(client::Error::Refused { error, .. }) if error.starts_with("unknown channel"));
+    let code = match reply {
         Ok(r) => print_reply(style, json, &r),
         Err(e) => failed(Style::stderr(cli.global.no_color), json, &e),
+    };
+    if not_found || params.path == ["doctor"] || params.path == ["channel"] {
+        tell_two_homes();
+    }
+    code
+}
+
+fn tell_two_homes() {
+    if let Some(said) = client::two_homes() {
+        let _ = writeln!(std::io::stderr().lock(), "note: {said}");
     }
 }
 
@@ -453,6 +464,7 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
             } else {
                 println!("{}", output::paint_text(style, &said));
             }
+            tell_two_homes();
             0
         }
         Err(e) => {

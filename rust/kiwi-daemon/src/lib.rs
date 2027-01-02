@@ -1072,6 +1072,7 @@ pub fn rss_kb() -> Option<u64> {
 /// `kiwi daemon run [--home DIR]`.
 pub fn run(args: &[String]) -> i32 {
     let (mut home, mut old) = paths::resolve_home();
+    let mut given = paths::given_home().is_some();
     if let Some(o) = old.as_ref().filter(|o| home::pending(o)) {
         // Where a folder link can't be made (Windows without rights), ~/.kiwi stays the home.
         let _ = std::fs::create_dir_all(&home);
@@ -1088,6 +1089,7 @@ pub fn run(args: &[String]) -> i32 {
                 Some(h) => {
                     home = PathBuf::from(h);
                     old = None;
+                    given = true;
                 }
                 None => {
                     eprintln!("kiwi daemon: --home needs a folder");
@@ -1099,6 +1101,10 @@ pub fn run(args: &[String]) -> i32 {
                 return 2;
             }
         }
+    }
+    if !given && let Some(why) = paths::home_is_gone() {
+        eprintln!("kiwi daemon: {why}");
+        return 1;
     }
     let served = std::thread::Builder::new()
         .name("daemon".into())

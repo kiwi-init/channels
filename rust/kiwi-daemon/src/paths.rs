@@ -1,25 +1,37 @@
 //! Where the daemon keeps its files. Same names as the TypeScript daemon
 //! (src/daemon/protocol.ts, src/daemon/lock.ts) so either one finds the other.
 
+pub use kiwi_ipc::homes::given_home;
+use kiwi_ipc::homes::{Homes, homes};
 use std::fs::File;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The home: `$CHANNELS_HOME`, else `$KIWI_HOME`, else `~/.channels`. The second value
-/// is the old `~/.kiwi` to fold into it, when the home is the default one.
+/// is the old `~/.kiwi` to fold into it, when the home is the default one. A `~/.kiwi` that is the
+/// person's own link, with no `~/.channels`, is the home itself.
 pub fn kiwi_home() -> PathBuf {
     resolve_home().0
 }
 
 pub fn resolve_home() -> (PathBuf, Option<PathBuf>) {
-    for var in ["CHANNELS_HOME", "KIWI_HOME"] {
-        if let Some(h) = std::env::var_os(var).filter(|v| !v.is_empty()) {
-            return (PathBuf::from(h), None);
-        }
+    if let Some(h) = given_home() {
+        return (h, None);
     }
     let user = home_dir();
-    (user.join(".channels"), Some(user.join(".kiwi")))
+    let (kiwi, channels) = (user.join(".kiwi"), user.join(".channels"));
+    match homes(&kiwi, &channels) {
+        Homes::KiwiLinked => (kiwi, None),
+        Homes::KiwiToMove => (channels, Some(kiwi)),
+        Homes::Channels | Homes::Both(_) | Homes::Nowhere { .. } => (channels, None),
+    }
+}
+
+/// Why no daemon may start on the default home: its link leads nowhere.
+pub fn home_is_gone() -> Option<String> {
+    let user = home_dir();
+    homes(&user.join(".kiwi"), &user.join(".channels")).stops()
 }
 
 pub(crate) fn home_dir() -> PathBuf {
