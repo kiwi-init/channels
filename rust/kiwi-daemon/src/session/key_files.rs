@@ -25,7 +25,7 @@ pub fn is_there(path: &Path) -> bool {
     !std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
 }
 
-pub fn not_theirs(path: &Path, name: &str) -> String {
+fn not_theirs(path: &Path, name: &str) -> String {
     format!(
         "{} doesn't hold {name}'s key, so it isn't used and {SO}",
         path.display()
@@ -50,6 +50,10 @@ pub fn unreadable(home: &Path, room: &str, name: &str) -> Option<String> {
             path.display()
         )
     })
+}
+
+pub fn unusable(home: &Path, room: &str, name: &str, path: &Path) -> String {
+    unreadable(home, room, name).unwrap_or_else(|| not_theirs(path, name))
 }
 
 /// Whether the folder that holds `name`'s old key can take a new one, asked before anything

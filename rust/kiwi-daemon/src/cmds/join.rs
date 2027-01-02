@@ -24,7 +24,7 @@ use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
 use crate::session::key_files::{
-    add_key, drop_spare, is_there, key_still, make_way, not_theirs, ready_to_go, swap_key,
+    add_key, drop_spare, is_there, key_still, make_way, ready_to_go, swap_key, unusable,
 };
 use crate::session::people::{SeatKey, held_at, is_aside};
 use crate::session::relay_api::{self, Answer, Call, Refusal};
@@ -2019,6 +2019,7 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
         name: name.into(),
         ..id
     };
+    let mut saved_as_to = false;
     config::update(home, |cfg| {
         let names = crate::session::people::identities_in(home, room);
         let mine = seat(&id.pk);
@@ -2034,7 +2035,7 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
         let other = match taken && is_there(&path) {
             true => Some(
                 keys.identity(room, to)
-                    .ok_or_else(|| not_theirs(&path, to))?,
+                    .ok_or_else(|| unusable(home, room, to, &path))?,
             ),
             false => None,
         };
@@ -2048,7 +2049,7 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
         let aside = kiwi_core::handles::free_agent_name(to, &names);
         let aside_path = j::identity_path(home, room, &aside);
         if other.is_some() && is_there(&aside_path) {
-            return Err(not_theirs(&aside_path, &aside));
+            return Err(unusable(home, room, &aside, &aside_path));
         }
         ready_to_go(home, cfg, &going)?;
         if let (Some(other), Some(theirs)) = (other, &theirs) {
@@ -2065,10 +2066,19 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
         } else if taken {
             add_key(home, room, &named(to, id.clone()))?;
         }
+        saved_as_to = true;
         let spare: Vec<String> = old
             .filter_map(|n| drop_spare(home, cfg, n, &mine, to).err())
             .collect();
         Ok(spare)
+    })
+    .map_err(|why| match saved_as_to {
+        true => format!(
+            "couldn't save config.json: {why}. The key of this join is already saved as {to} in {}. Run the same command again with {}",
+            j::identity_path(home, room, to).display(),
+            as_option(to)
+        ),
+        false => why,
     })?
     .and_then(|spare| match spare.is_empty() {
         true => Ok(()),
@@ -2469,6 +2479,28 @@ mod tests {
             rename_key(self.home.path(), "r1", &self.ours, "fox")
         }
 
+        fn says_what_is_in_the_way(&self, name: &str) {
+            let path = j::identity_path(self.home.path(), "r1", name);
+            let zed = serde_json::to_string(&Identity::generate("zed")).unwrap();
+            for (holds, why) in [
+                (
+                    "{",
+                    "can't be read as a key, so kiwi can't tell whose it is",
+                ),
+                (zed.as_str(), &format!("doesn't hold {name}'s key")),
+            ] {
+                std::fs::write(&path, holds).unwrap();
+                let before = self.files();
+                let said = self.run().unwrap_err();
+                assert!(
+                    said.starts_with(&format!("{} {why}", path.display())),
+                    "{said}"
+                );
+                assert!(said.contains("nothing was changed"), "{said}");
+                assert_eq!(self.files(), before);
+            }
+        }
+
         fn files(&self) -> std::collections::BTreeMap<String, String> {
             let mut found = std::collections::BTreeMap::new();
             let mut dirs = vec![self.home.path().join("identities")];
@@ -2542,13 +2574,36 @@ mod tests {
             true,
             json!({"aside": {"b": {"ownerPk": "THEIRS", "roomId": "r4"}}}),
         );
-        let in_the_way = j::identity_path(r.home.path(), "r1", "fox-2");
-        std::fs::write(&in_the_way, "{").unwrap();
-        let before = r.files();
-        let said = r.run().unwrap_err();
-        assert!(said.contains("fox-2.json"), "{said}");
-        assert!(said.ends_with("nothing was changed"), "{said}");
-        assert_eq!(r.files(), before);
+        r.says_what_is_in_the_way("fox-2");
+    }
+
+    #[test]
+    fn a_new_name_whose_file_cant_be_used_says_whether_it_could_be_read() {
+        Renaming::new(false, json!({})).says_what_is_in_the_way("fox");
+    }
+
+    #[test]
+    fn a_config_that_cant_be_saved_says_where_the_key_went() {
+        for taken in [false, true] {
+            let r = Renaming::new(taken, json!({}));
+            let config = r.home.path().join("config.json");
+            let before = std::fs::read_to_string(&config).unwrap();
+            let stays = crate::paths::block(&config);
+            let said = r.run().unwrap_err();
+            let fox = j::identity_path(r.home.path(), "r1", "fox");
+            assert!(said.starts_with("couldn't save config.json: "), "{said}");
+            assert!(
+                said.ends_with(&format!(
+                    "already saved as fox in {}. Run the same command again with --as fox",
+                    fox.display()
+                )),
+                "{said}"
+            );
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+            assert_eq!(r.pk("r1", "fox"), Some(r.ours.pk.clone()));
+            assert_eq!(r.pk("r1", "fox-2"), taken.then(|| r.theirs.pk.clone()));
+            drop(stays);
+        }
     }
 
     #[test]
