@@ -286,6 +286,14 @@ pub fn start_in(on: Option<&Path>) -> Result<bool, Error> {
     if answering() {
         return Ok(false);
     }
+    if let Some(error) = client::home_is_gone() {
+        return Err(Error::Refused {
+            error,
+            fix: None,
+            exit: Some(5),
+            ask: None,
+        });
+    }
     let home = client::home();
     let _ = std::fs::create_dir_all(&home);
     let (since, until) = (SystemTime::now(), Instant::now() + READY_WAIT);

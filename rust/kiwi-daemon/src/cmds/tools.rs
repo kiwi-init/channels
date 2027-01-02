@@ -1553,18 +1553,21 @@ fn bun_shims(bun: &Path, out: &mut Cleaned) {
     }
 }
 
-/// A `kiwi` earlier on PATH than this one's bin folder runs instead of it: warned about.
+/// A `kiwi` earlier on PATH than this one's bin folder runs instead of it: warned about, except for
+/// the one in the person's other home, which the app keeps.
 fn shadowing(bin: &Path, path: &str, out: &mut Cleaned) {
     let names: &[&str] = if cfg!(windows) {
         &["kiwi.exe", "kiwi.cmd"]
     } else {
         &["kiwi"]
     };
+    let own = bin.parent().filter(|h| h.ends_with(".channels"));
+    let other = own.map(|h| h.with_file_name(".kiwi").join("bin"));
     for dir in std::env::split_paths(path) {
         if dir.as_os_str().is_empty() {
             continue;
         }
-        if dir == bin {
+        if dir == bin || Some(&dir) == other.as_ref() {
             return;
         }
         for name in names {

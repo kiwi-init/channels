@@ -7,27 +7,51 @@
 //! `{id, ok: false, error, fix?}`. A stream sends `{id, status|message|event}`
 //! lines before its answer.
 
+use kiwi_ipc::homes::{Homes, given_home, homes};
 use serde_json::{Map, Value};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// `$CHANNELS_HOME`, else `$KIWI_HOME` (one more release), else `~/.channels`, else
-/// `~/.kiwi` on a computer the daemon hasn't moved yet.
+/// `~/.kiwi` on a computer the daemon hasn't moved yet, or where it is the person's own link.
 pub fn home() -> PathBuf {
-    for var in ["CHANNELS_HOME", "KIWI_HOME"] {
-        if let Some(h) = std::env::var_os(var).filter(|h| !h.is_empty()) {
-            return PathBuf::from(h);
-        }
+    if let Some(h) = given_home() {
+        return h;
     }
+    let (kiwi, channels) = own_homes();
+    if channels.exists() {
+        return channels;
+    }
+    match homes(&kiwi, &channels) {
+        Homes::Channels => channels,
+        Homes::KiwiToMove | Homes::KiwiLinked | Homes::Both(_) => kiwi,
+        Homes::Nowhere { link, .. } => link,
+    }
+}
+
+fn own_homes() -> (PathBuf, PathBuf) {
     let base =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-    let channels = PathBuf::from(&base).join(".channels");
-    let kiwi = PathBuf::from(base).join(".kiwi");
-    if channels.exists() || !kiwi.exists() {
-        channels
-    } else {
-        kiwi
+    let base = PathBuf::from(base);
+    (base.join(".kiwi"), base.join(".channels"))
+}
+
+/// Why no daemon may start on this computer's home: its link leads nowhere.
+pub fn home_is_gone() -> Option<String> {
+    let (kiwi, channels) = own_homes();
+    match given_home() {
+        Some(_) => None,
+        None => homes(&kiwi, &channels).stops(),
+    }
+}
+
+/// What to say where the person has two folders with channels and keys.
+pub fn two_homes() -> Option<String> {
+    let (kiwi, channels) = own_homes();
+    match given_home() {
+        Some(_) => None,
+        None => homes(&kiwi, &channels).both(&kiwi, &channels),
     }
 }
 

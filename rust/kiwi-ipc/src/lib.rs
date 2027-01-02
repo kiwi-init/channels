@@ -8,6 +8,8 @@
 //!
 //! Owner: the daemon thread. The CLI thread builds against it; changes go through the lead.
 
+pub mod homes;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
