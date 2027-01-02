@@ -748,7 +748,8 @@ impl Runners {
                 .map(|m| m.seq)
                 .max()
         };
-        let message = newest_from(&by_person);
+        let to_the_lead = people.iter().map(|l| l.seq).max();
+        let message = newest_from(&by_person).max(to_the_lead);
         let led = newest_from(&|from| lead_name.as_deref() == Some(from));
         let docs = crate::doc_wakes::DocWakes::new(&shared.home, channel, agent).pending();
         let doc = docs
