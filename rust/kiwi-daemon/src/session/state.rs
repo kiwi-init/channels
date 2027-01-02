@@ -1429,6 +1429,7 @@ pub(super) fn to_values(ms: &[Message]) -> Vec<Value> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::session::http::stopped_clock_stands_still;
     use serde_json::json;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
@@ -2178,8 +2179,18 @@ pub(crate) mod tests {
         server.abort();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
+    #[test]
+    fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .max_blocking_threads(1)
+            .build()
+            .unwrap()
+            .block_on(trims_beside_the_daemons_thread_and_one_at_a_time());
+    }
+
+    async fn trims_beside_the_daemons_thread_and_one_at_a_time() {
         let id = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
         let dir = tempfile::tempdir().unwrap();
@@ -2195,12 +2206,14 @@ pub(crate) mod tests {
         };
         let log: Vec<Message> = (1..=1_000).map(message).collect();
         let nobody = Roster::default();
+        let other_thread_is_busy = stopped_clock_stands_still();
         let mut trims = Box::pin(crew[0].trim(&store, &log, &nobody, 0, 5_000));
         let waits =
             std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
         assert!(waits.await, "the daemon's thread did the work");
         let another = pool.turns.trims.try_lock();
         assert!(another.is_err(), "two could trim at once");
+        drop(other_thread_is_busy);
         let _ = trims.await;
 
         let another = pool.turns.trims.lock().await;
@@ -2210,11 +2223,13 @@ pub(crate) mod tests {
         assert_eq!(began.elapsed(), WAITS);
         drop(another);
         let began = tokio::time::Instant::now();
+        let other_thread_is_busy = stopped_clock_stands_still();
         let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
         let waits =
             std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
         assert!(waits.await, "it doesn't trim");
         assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
+        drop(other_thread_is_busy);
         let _ = trims.await;
         assert_eq!(began.elapsed(), Duration::ZERO);
     }
