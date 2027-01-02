@@ -102,6 +102,90 @@ if ($win) {
   Write-Output "the Start menu shortcut opens $($link.TargetPath) with the icon $($link.IconLocation)"
   if ($link.TargetPath -ne $launcher) { $problems += "the Start menu shortcut opens '$($link.TargetPath)', not $launcher" }
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+namespace Kiwi {
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct Spot { public int X, Y; }
+  public static class Hands {
+    [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetStyle(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Spot p);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+    [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+    public static Box Rect(IntPtr h) { Box r; GetWindowRect(h, out r); return r; }
+    public static int PageTop(IntPtr h) { var p = new Spot(); ClientToScreen(h, ref p); return p.Y; }
+    public static bool MenuOpen() { var h = FindWindowW("#32768", null); return h != IntPtr.Zero && IsWindowVisible(h); }
+    static void Button(uint f) { mouse_event(f, 0, 0, 0, UIntPtr.Zero); }
+    public static void Click(int x, int y, int times) {
+      SetCursorPos(x, y); Thread.Sleep(150);
+      for (int i = 0; i < times; i++) { Button(2); Thread.Sleep(30); Button(4); Thread.Sleep(60); }
+    }
+    public static void Drag(int x, int y, int dx, int dy) {
+      SetCursorPos(x, y); Thread.Sleep(150); Button(2); Thread.Sleep(300);
+      for (int i = 1; i <= 10; i++) { SetCursorPos(x + dx * i / 10, y + dy * i / 10); Thread.Sleep(40); }
+      Thread.Sleep(150); Button(4);
+    }
+    public static void Press(params byte[] keys) {
+      foreach (var k in keys) { keybd_event(k, 0, 0, UIntPtr.Zero); Thread.Sleep(40); }
+      for (int i = keys.Length - 1; i >= 0; i--) { keybd_event(keys[i], 0, 2, UIntPtr.Zero); Thread.Sleep(40); }
+    }
+  }
+}
+'@
+function Wait-For([scriptblock]$Ok, [int]$Tries = 20) {
+  for ($n = 0; $n -lt $Tries; $n++) { if (& $Ok) { return $true }; Start-Sleep -Milliseconds 150 }
+  $false
+}
+function Test-Hand([string]$What, [scriptblock]$Do, [scriptblock]$Ok) {
+  for ($try = 1; $try -le 3; $try++) {
+    [Kiwi.Hands]::ShowWindow($h, 9) | Out-Null
+    [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-1), 60, 80, 860, 560, 0x40) | Out-Null
+    [Kiwi.Hands]::SetForegroundWindow($h) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $script:was = [Kiwi.Hands]::Rect($h)
+    & $Do
+    if (Wait-For $Ok) { Write-Host "hand: $What works (try $try)"; return }
+  }
+  $r = [Kiwi.Hands]::Rect($h)
+  Write-Host "hand: $What does NOT work; the window went from $($was.Left),$($was.Top),$($was.Right),$($was.Bottom) to $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)"
+  "$What doesn't work"
+}
+if ($win) {
+  $h = $win.MainWindowHandle
+  if ([Kiwi.Hands]::GetMenu($h) -ne [IntPtr]::Zero) { $problems += "the window has a menu bar" } else { Write-Output "the window has no menu bar" }
+  $style = [Kiwi.Hands]::GetStyle($h, -16).ToInt64()
+  Write-Output ("the window's style: 0x{0:X8}" -f $style)
+  foreach ($box in @(@("maximize", 0x10000), @("minimize", 0x20000), @("system menu", 0x80000))) { if (-not ($style -band $box[1])) { $problems += "the window lacks the $($box[0]) style" } }
+  $problems += @(Test-Hand "the page starting at the window's top" {} { [Kiwi.Hands]::PageTop($h) -eq [Kiwi.Hands]::Rect($h).Top })
+  $problems += @(Test-Hand "dragging the top" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
+  $problems += @(Test-Hand "a double click on the top" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 2) } { [Kiwi.Hands]::IsZoomed($h) })
+  $problems += @(Test-Hand "dragging the top edge" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
+  $problems += @(Test-Hand "the maximize button" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) })
+  $problems += @(Test-Hand "the minimize button" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) })
+  $problems += @(Test-Hand "Ctrl+M" { [Kiwi.Hands]::Press(0x11, 0x4D) } { [Kiwi.Hands]::IsIconic($h) })
+  $problems += @(Test-Hand "Alt+Space" { [Kiwi.Hands]::Press(0x12, 0x20) } { [Kiwi.Hands]::MenuOpen() })
+  [Kiwi.Hands]::Press(0x1B)
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $problems += @(Test-Hand "F11" { [Kiwi.Hands]::Press(0x7A) } { $r = [Kiwi.Hands]::Rect($h); $r.Top -le 0 -and $r.Bottom -ge $screen.Height })
+  [Kiwi.Hands]::Press(0x7A)
+  Start-Sleep -Seconds 1
+  if ([Kiwi.Hands]::GetMenu($h) -ne [IntPtr]::Zero) { $problems += "the menu bar came back" }
+  [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-2), 40, 40, 940, 640, 0x40) | Out-Null
+  Start-Sleep -Milliseconds 800
+}
 $signature = (Get-AuthenticodeSignature -LiteralPath (Join-Path $root "app\bin\bun.exe")).Status
 Write-Output "bun.exe's signature: $signature"
 if ($signature -ne "Valid") { $problems += "bun.exe's signature is $signature, not Valid" }
@@ -113,6 +197,7 @@ if ($Shot) {
   $bmp.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
   Write-Output "screenshot: $Shot"
 }
+if ($win) { $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) }) }
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output "process: $($_.ProcessName) pid $($_.Id) window $($_.MainWindowHandle) titled '$($_.MainWindowTitle)'" }
 $logs = @(@($root, (Join-Path $env:APPDATA "com.kiwiinit.channels"), (Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels")) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Include *.log -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)
 @($logs) + @(Get-ChildItem -LiteralPath $stage -Include app.out, app.err -Recurse -ErrorAction SilentlyContinue) | ForEach-Object { Write-Output "--- $($_.FullName)"; Get-Content $_.FullName -Tail 80 }
