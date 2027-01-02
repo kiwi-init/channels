@@ -3,14 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import Electrobun, { BrowserWindow, PATHS, Utils, type BrowserView } from "electrobun/main";
 
-import { identifyShortcut, identifyWindow, keptIcon, shortcutsOf } from "./app-identity-eb.ts";
+import { identifyAgain, identifyShortcut, identifyWindow, keptIcon, probe, putBackOnTaskbar, shortcutsOf } from "./app-identity-eb.ts";
 import { onOurPage, preloadSource, toPageScript } from "./eb-bridge.ts";
 import { glassWindow, lookMarks } from "./frost-eb.ts";
 import { keys, keysToPage } from "./keys-start-eb.ts";
 import { cString, committedPage, mac, setPageHtml, setPreload, windowLook } from "./native-eb.ts";
 import { navigation, openedUrl, PAGE_RULES, PAGE_TEMPLATE, PAGE_URL, pageWithCsp, RULES_CANARY } from "./eb-page.ts";
 import { mark } from "./eb-startup.ts";
-import { logMainError } from "./main-log.ts";
+import { logMainError, logMainLine } from "./main-log.ts";
 import { fail } from "./start-fail-eb.ts";
 import { heldWithin } from "./start-failure.ts";
 import { externalUrl } from "./guard.ts";
@@ -90,10 +90,27 @@ async function identify(win: Pointer): Promise<void> {
   const launcher = path.join(path.dirname(process.execPath), "launcher.exe");
   const bundled = path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico");
   const icon = iconFile(bundled);
+  const [way = "a", wait = "0"] = (process.env["CHANNELS_ICON_PROBE"] ?? "a").split(":");
+  probe.flush = way === "b" || way === "c";
+  logMainLine(`probe ${way}:${wait} starts with the icon ${icon}`);
   await showIcon(win, icon).catch(logMainError);
-  await identifyWindow(win, id, APP_NAME, launcher, icon).catch(logMainError);
   const shortcuts = process.env["APPDATA"] ? await shortcutsOf(process.env["APPDATA"], APP_NAME).catch((err): string[] => (logMainError(err), [])) : [];
-  for (const shortcut of shortcuts) await identifyShortcut(shortcut, id, launcher, icon, bundled).catch(logMainError);
+  const link = async (): Promise<void> => {
+    for (const shortcut of shortcuts) await identifyShortcut(shortcut, id, launcher, icon, bundled).catch(logMainError);
+  };
+  if (way === "d") await link();
+  await identifyWindow(win, id, APP_NAME, launcher, icon).catch(logMainError);
+  if (way !== "d") await link();
+  if (way === "c") await Bun.sleep(Number(wait));
+  const later = (what: string, act: () => Promise<void>): void =>
+    void setTimeout(() => {
+      act()
+        .then(() => logMainLine(`probe ${way}: ${what}`))
+        .catch(logMainError);
+    }, Number(wait));
+  if (way === "g") later("the window went off the taskbar and back", () => putBackOnTaskbar(win));
+  if (way === "h") later("the window's identity changed and came back", () => identifyAgain(win, id));
+  logMainLine(`probe ${way}:${wait} identified the window and its shortcuts`);
 }
 
 export async function createWindow(keyring: KeyringState | null = null, unreadable: Unreadable | null = null): Promise<BrowserWindow | null> {

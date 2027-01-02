@@ -9,6 +9,11 @@ const SHELL_LINK_CLASS = "00021401-0000-0000-C000-000000000046";
 const SHELL_LINK = "000214F9-0000-0000-C000-000000000046";
 const PERSIST_FILE = "0000010B-0000-0000-C000-000000000046";
 const DESKTOP = "B4BFCC3A-DB2C-424C-B029-7FE99A87C641";
+const TASKBAR_LIST_CLASS = "56FDF344-FD6D-11D0-958A-006097C9A090";
+const TASKBAR_LIST = "56FDF342-FD6D-11D0-958A-006097C9A090";
+const TASKBAR = { start: 3, addTab: 4, deleteTab: 5 };
+const SHCNF_FLUSH = 0x1000;
+export const probe = { flush: false };
 const KEYS = {
   relaunchCommand: [APP_USER_MODEL, 2],
   relaunchIcon: [APP_USER_MODEL, 3],
@@ -177,12 +182,45 @@ async function shell() {
       },
       save(): void {
         check(CFunction({ ptr: method(persisted, FILE.save), args: ["ptr", "ptr", "i32"], returns: "i32" })(persisted, null, 1), `to save ${file}`);
-        shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, wide(file), null);
+        shell32.SHChangeNotify(SHCNE_UPDATEITEM, probe.flush ? SHCNF_PATHW | SHCNF_FLUSH : SHCNF_PATHW, wide(file), null);
       },
       close: () => [store, persisted, link].forEach(release),
     };
   };
-  return { check, desktop, objectFrom, openLink, readText, release, shell32, write };
+  const taskbarList = () => {
+    const list = objectFrom("the taskbar's list", (out) => ole32.CoCreateInstance(guidBytes(TASKBAR_LIST_CLASS), null, CLSCTX_INPROC_SERVER, guidBytes(TASKBAR_LIST), out));
+    check(CFunction({ ptr: method(list, TASKBAR.start), args: ["ptr"], returns: "i32" })(list), "to start the taskbar's list");
+    return {
+      remove: (win: Pointer): void => check(CFunction({ ptr: method(list, TASKBAR.deleteTab), args: ["ptr", "ptr"], returns: "i32" })(list, win), "to take the window off the taskbar"),
+      add: (win: Pointer): void => check(CFunction({ ptr: method(list, TASKBAR.addTab), args: ["ptr", "ptr"], returns: "i32" })(list, win), "to put the window back on the taskbar"),
+      close: () => release(list),
+    };
+  };
+  return { check, desktop, objectFrom, openLink, readText, release, shell32, taskbarList, write };
+}
+
+export async function putBackOnTaskbar(win: Pointer): Promise<void> {
+  const { taskbarList } = await shell();
+  const list = taskbarList();
+  try {
+    list.remove(win);
+    await Bun.sleep(300);
+    list.add(win);
+  } finally {
+    list.close();
+  }
+}
+
+export async function identifyAgain(win: Pointer, appId: string): Promise<void> {
+  const { objectFrom, release, shell32, write } = await shell();
+  const store = objectFrom("the window's properties", (out) => shell32.SHGetPropertyStoreForWindow(win, guidBytes(PROPERTY_STORE), out));
+  try {
+    write(store, { appId: `${appId}.moving` });
+    await Bun.sleep(300);
+    write(store, { appId });
+  } finally {
+    release(store);
+  }
 }
 
 export async function identifyWindow(win: Pointer, appId: string, name: string, launcher: string, icon: string): Promise<void> {

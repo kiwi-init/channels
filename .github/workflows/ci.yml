@@ -868,7 +868,7 @@ jobs:
         run: find desktop/release-eb -maxdepth 5 -not -path '*/views/*' | head -200
       - name: Channels-Setup.exe installs the app, which starts and keeps its window
         shell: pwsh
-        run: ./desktop/scripts/eb-windows-start.ps1 -Setup "$PWD\desktop\release-eb\artifacts\win-x64-Channels-Setup.zip" -Shot "$env:RUNNER_TEMP\windows-start.png"
+        run: ./desktop/scripts/probe-update.ps1 -Setup "$PWD\desktop\release-eb\artifacts\win-x64-Channels-Setup.zip" -Results "$env:RUNNER_TEMP\probe"
       - name: the installed app makes a channel and sends
         if: ${{ !cancelled() }}
         run: |
@@ -882,7 +882,7 @@ jobs:
           retention-days: 7
           path: |
             desktop/release-eb/artifacts/*
-            ${{ runner.temp }}/windows-start.png
+            ${{ runner.temp }}/probe/*.png
           if-no-files-found: warn
 
   ios:
