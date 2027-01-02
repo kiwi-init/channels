@@ -432,7 +432,7 @@ fun Intro(room: RoomView) {
             val state = TASK_STATES.firstOrNull { it.first == task.state }?.second?.let { stringResource(it) } ?: task.state
             listOfNotNull(
                 listOfNotNull(task.owner?.let { room.display(it) }, stringResource(R.string.state_in, state, room.title)).joinToString(" · "),
-                start(R.string.start_of_task_thread),
+                if (room.whole) stringResource(R.string.start_of_task_thread) else null,
             )
         }
         person == null -> listOfNotNull(start(R.string.start_of_thread))
