@@ -238,6 +238,27 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
     expect(await secretTool(() => join(tmpdir(), "no-such-secret-tool")).keyringSays(item)).toMatchObject({ kind: "no-answer" });
   });
 
+  test("KWallet's cancelled window says how to go on, and the store stays as it is", async () => {
+    const k = answering({ lookup: failing("secret-tool: Can't find item at path /"), search: LOCKED_SEARCH });
+    const raw = sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  });
+
+  test("a key that can't be read while the keyring has stopped answering says so", async () => {
+    const k = answering({ lookup: failing("secret-tool: Could not connect: Connection refused"), search: failing("secret-tool: Could not connect: Connection refused") });
+    const raw = sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "silent" });
+    expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  });
+
+  test("a sealed store where no keyring is there any more isn't called locked, and stays as it is", async () => {
+    const k = answering({ lookup: NO_KEYRING, search: NO_KEYRING });
+    const raw = sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "silent" });
+    expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  });
+
   test("a keyring that just answered is there, whatever the next answer says", async () => {
     const k = answering({ lookup: "exit 1", search: NO_KEYRING });
     sealedIn(k.dir);

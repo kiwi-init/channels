@@ -58,7 +58,8 @@
         "src/preload-el.ts",
         "src/keys-worker-el.ts",
         "src/search-worker-el.ts",
-        "scripts/*.ts"
+        "scripts/*.ts",
+        "scripts/wallet-check/inside.ts"
       ],
       "project": ["src/**/*.ts", "scripts/**/*.ts"]
     },

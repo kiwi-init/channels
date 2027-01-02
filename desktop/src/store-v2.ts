@@ -125,7 +125,7 @@ async function lookup(source: StoreKey): Promise<Lookup> {
   return key ? { kind: "key", key } : { kind: "useless", why: value ? "the key it holds isn't 32 bytes in base64" : "its item for the store key is empty" };
 }
 
-const unasked = (says: KeyringSays): "silent" | "library" | "locked" => (says.kind === "no-library" ? "library" : says.kind === "no-answer" ? "silent" : "locked");
+const unasked = (says: KeyringSays): "silent" | "library" | "locked" => (says.kind === "no-library" ? "library" : says.kind === "no-answer" || says.kind === "no-keyring" ? "silent" : "locked");
 
 async function create(source: StoreKey): Promise<Lookup> {
   const key = randomBytes(KEY_BYTES);
@@ -279,7 +279,10 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
     const found: Lookup = looked.kind !== "useless" ? looked : needsKey ? { kind: "failed", why: looked.why } : { kind: "none" };
     if (found.kind === "silent" || found.kind === "library") return refuse(`Channels couldn't ask your keyring: ${found.why}`, found.kind);
     if (found.kind === "locked") return refuse("your keyring stayed locked, so it didn't give Channels its store key", "locked");
-    if (found.kind === "failed" && (sealed || platform !== "linux")) return refuse(keychainWhy(found.why), (await key.keyring?.())?.kind === "no-library" ? "library" : "keychain");
+    if (found.kind === "failed" && (sealed || platform !== "linux")) {
+      const says = await key.keyring?.();
+      return refuse(keychainWhy(found.why), says ? unasked(says) : "keychain");
+    }
     if (found.kind === "none" && sealed) return refuse(keychainWhy("it holds no store key"), "keyless");
     if (main === null && back === null) {
       if (found.kind === "key") {
