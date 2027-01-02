@@ -178,7 +178,8 @@ export function pusherFrom(c: PushConfig): Pusher | null {
   const toApns = async (w: Wake): Promise<boolean> => {
     if (!apns) return false;
     const expires = String(Math.floor(now() / 1000) + WAKE_TTL_S);
-    return postApns(apns, "a wake", w.token, w.sandbox, { "apns-topic": apns.topic, "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": expires }, apnsBody(w));
+    const headers = { "apns-topic": apns.topic, "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": expires, "apns-collapse-id": w.tag };
+    return postApns(apns, "a wake", w.token, w.sandbox, headers, apnsBody(w));
   };
 
   const toLive = async (s: LiveSend): Promise<boolean> => {
