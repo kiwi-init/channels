@@ -100,7 +100,7 @@ export async function answering(run: Reader, room: string, seq: number, text: st
   const answered = await row(seq)
   const later = run.state.olderEdits.get(seq)
   const edit = later === undefined ? undefined : await row(later)
-  const words = later === undefined ? (run.state.edits.get(seq)?.body ?? answered?.body) : editsAmong(run.state, edit ? [edit] : []).get(seq)?.body
+  const words = later === undefined ? (run.state.edits.get(seq)?.body ?? answered?.body) : editsAmong(run.state, answered && edit ? [answered, edit] : []).get(seq)?.body
   return [quotedAbove(preview(words ?? ""), text), alone]
 }
 

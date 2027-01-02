@@ -1,4 +1,5 @@
 import type { Message } from "../protocol.ts";
+import { sameAuthor } from "./people.ts";
 import type { ChannelState, Edit, FoldBase, Frozen } from "./types.ts";
 
 export function packEdits(of: ReadonlyMap<number, number>): number[] {
@@ -27,9 +28,14 @@ export const editsEndBy = (packed: unknown, n: number): boolean => [...(unpackEd
 
 export const olderEditsIn = (base: Pick<FoldBase, "olderEdits"> | null | undefined): Map<number, number> | null => (base ? unpackEdits(base.olderEdits) : new Map());
 
-export function editsAmong(state: Pick<ChannelState, "edits" | "olderEdits">, messages: Iterable<Frozen<Message>>): ReadonlyMap<number, Frozen<Edit>> {
+export function editsAmong(state: Pick<ChannelState, "edits" | "members" | "olderEdits">, messages: readonly Frozen<Message>[]): ReadonlyMap<number, Frozen<Edit>> {
   if (!state.olderEdits.size) return state.edits;
   const all = new Map<number, Frozen<Edit>>(state.edits);
-  for (const m of messages) if (m.sigOk && m.ev?.op === "msg.edit" && state.olderEdits.get(m.ev.seq) === m.seq) all.set(m.ev.seq, { body: m.ev.body, at: m.rts ?? m.ts, seq: m.seq });
+  const writers = new Map(messages.flatMap((m): [number, string][] => (state.olderEdits.has(m.seq) ? [[m.seq, m.from]] : [])));
+  for (const m of messages) {
+    if (!m.sigOk || m.ev?.op !== "msg.edit" || state.olderEdits.get(m.ev.seq) !== m.seq) continue;
+    const writer = writers.get(m.ev.seq);
+    if (writer !== undefined && sameAuthor(state.members.get(writer), state.members.get(m.from))) all.set(m.ev.seq, { body: m.ev.body, at: m.rts ?? m.ts, seq: m.seq });
+  }
   return all;
 }

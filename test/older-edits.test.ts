@@ -98,6 +98,21 @@ describe("which edits were accepted stays known for old messages", () => {
   });
 });
 
+test("an edit counts only from who wrote the line, whatever the saved state says", () => {
+  const mine = { user: "u1", name: "Maya" };
+  const seats: Roster = [
+    { name: "maya", pk: "pk-maya", owner: false, at: 0, active: true, kind: "human", sponsor: mine },
+    { name: "maya-2", pk: "pk-maya-2", owner: false, at: 0, active: true, kind: "human", sponsor: mine },
+    { name: "ana", pk: "pk-ana", owner: true, at: 0, active: true, kind: "human" },
+    { name: "otter", pk: "pk-otter", owner: false, at: 0, active: true, kind: "agent", sponsor: mine },
+  ];
+  const state = { ...fold([], seats, now), olderEdits: new Map([[1, 9]]) };
+  const row = (seq: number, from: string, more: object) => ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body: "first", ts: seq, ...more }) as Message;
+  const shown = (by: string) => editsAmong(state, [row(1, "maya", {}), row(9, by, { kind: "event", body: "", ev: { op: "msg.edit", seq: 1, body: "new" } })]).get(1)?.body;
+  expect(["maya", "maya-2", "ana", "otter", "nobody"].map(shown)).toEqual(["new", "new", undefined, undefined, undefined]);
+  expect(editsAmong(state, [row(9, "maya", { kind: "event", body: "", ev: { op: "msg.edit", seq: 1, body: "new" } })]).size).toBe(0);
+});
+
 describe("who isn't in a members-only room", () => {
   test("learns nothing of an edit there, not even its number", () => {
     for (const a of cuts) {

@@ -22,11 +22,11 @@ const said: Record<number, Partial<Wire>> = {
 }
 const line = (seq: number): Wire => ({ v: 1, id: `m${seq}`, seq, from: "maya", pk: "pk-maya", sigOk: true, kind: "msg", body: "hello", ts: seq * 1000, ...said[seq] }) as Wire
 
-function opened(head: number) {
+function opened(head: number, list?: number[]) {
   const log = Array.from({ length: head }, (_, i) => line(i + 1))
   const kept: { base?: FoldBase } = {}
   fold(log, roster, 0, null, null, null, (b) => void (kept.base = b))
-  return { log, state: fold([], roster, 0, null, null, kept.base) }
+  return { log, state: fold([], roster, 0, null, null, list ? { ...kept.base!, olderEdits: list } : kept.base) }
 }
 
 test.each([1_000, 5_010, 6_000])("an old message shows its new words, %i messages later", (head) => {
@@ -43,6 +43,14 @@ test("a row drawn before its edit was loaded is drawn again", () => {
   const words = (rows: Wire[]) => wordsRaw(messagesOf(state, rows, "jow", new Map(), pictures, [], cache).find((m) => m.seq === 10)!.text)
   expect(words(log.filter((m) => m.seq !== 201))).toBe("the typo")
   expect(words(log)).toBe("the word")
+})
+
+test("a saved state that names somebody else's edit changes no words", async () => {
+  const { log, state } = opened(6_000, [11, 191])
+  expect([...state.olderEdits]).toEqual([[11, 202]])
+  const shown = messagesOf(state, log, "jow", new Map(), pictures, []).find((m) => m.seq === 11)!
+  expect([wordsRaw(shown.text), shown.edited]).toEqual(["only these words", undefined])
+  expect((await answering({ ch: {}, me: "jow", messages: log, savedPlaces: undefined, state } as unknown as Run, "room0001", 11, "yes", { re: [11] }))[0]).not.toContain("not theirs")
 })
 
 test("an answer from another room quotes the new words, also when the edit has to be fetched", async () => {
