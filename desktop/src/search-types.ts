@@ -28,7 +28,6 @@ export interface SearchCalls {
   feed: { args: { messages: Message[]; inputs: FoldInputs; from: number }; value: { through: number } };
   search: { args: { query: string; rooms: string[]; limit: number }; value: { hits: IndexHit[]; through: number } };
   around: { args: { seq: number; rooms: string[]; span: number }; value: { hits: IndexHit[]; through: number } };
-  dropRoom: { args: { room: string }; value: { through: number } };
   save: { args: Record<never, never>; value: null };
   forget: { args: Record<never, never>; value: null };
   unload: { args: Record<never, never>; value: null };
