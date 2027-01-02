@@ -90,8 +90,11 @@ namespace Kiwi {
 }
 '@
 $appId = "com.kiwiinit.channels"
+$bundled = Join-Path $root "app\Resources\app\assets\channels.ico"
+$icon = if (Test-Path -LiteralPath $bundled) { Join-Path $root ("icons\channels-" + (Get-FileHash -LiteralPath $bundled -Algorithm SHA256).Hash.ToLower().Substring(0, 12) + ".ico") } else { "" }
+if (-not $icon) { $problems += "the app has no $bundled" } elseif (-not (Test-Path -LiteralPath $icon)) { $problems += "the app didn't keep its icon as $icon, the name that changes when the icon does" }
 if ($win) {
-  foreach ($want in @(@("identity", 5, $appId), @("command to open it again", 2, "`"$launcher`""), @("name", 4, "Channels"), @("icon when pinned", 3, "$launcher,0"))) {
+  foreach ($want in @(@("identity", 5, $appId), @("command to open it again", 2, "`"$launcher`""), @("name", 4, "Channels"), @("icon when pinned", 3, "$icon,0"))) {
     $has = [Kiwi.Window]::Read($win.MainWindowHandle, $want[1])
     Write-Output "the window's $($want[0]): '$has'"
     if ($has -ne $want[2]) { $problems += "the window's $($want[0]) is '$has', not '$($want[2])'" }
@@ -105,6 +108,7 @@ if ($win) {
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk"))
   Write-Output "the Start menu shortcut opens $($link.TargetPath) with the icon $($link.IconLocation)"
   if ($link.TargetPath -ne $launcher) { $problems += "the Start menu shortcut opens '$($link.TargetPath)', not $launcher" }
+  if ($link.IconLocation -ne "$icon,0") { $problems += "the Start menu shortcut has the icon '$($link.IconLocation)', not $icon,0: the taskbar draws the shortcut's icon, and keeps an old one until its file has another name" }
 }
 Add-Type -TypeDefinition @'
 using System;
@@ -216,13 +220,113 @@ if ($win) {
 $signature = (Get-AuthenticodeSignature -LiteralPath (Join-Path $root "app\bin\bun.exe")).Status
 Write-Output "bun.exe's signature: $signature"
 if ($signature -ne "Valid") { $problems += "bun.exe's signature is $signature, not Valid" }
-function Save-Shot([string]$To) {
+Add-Type -TypeDefinition @'
+using System;
+namespace Kiwi {
+  public static class Taskbar {
+    public static double[] Nearest(byte[] screen, int width, int height, int strip, byte[] want, int size) {
+      double best = double.MaxValue; int left = 0, top = 0;
+      for (int y = height - strip; y + size <= height; y++) for (int x = 0; x + size <= width; x++) {
+        double sum = 0; int n = 0;
+        for (int j = 0; j < size; j++) for (int i = 0; i < size; i++) {
+          int w = (j * size + i) * 4, s = ((y + j) * width + x + i) * 4;
+          if (want[w + 3] != 255) continue;
+          for (int c = 0; c < 3; c++) { double d = screen[s + c] - want[w + c]; sum += d * d; }
+          n += 3;
+        }
+        double off = Math.Sqrt(sum / n);
+        if (off < best) { best = off; left = x; top = y; }
+      }
+      return new double[] { best, left, top };
+    }
+  }
+}
+'@
+function Get-Pixels($Bitmap) {
+  $data = $Bitmap.LockBits((New-Object System.Drawing.Rectangle 0, 0, $Bitmap.Width, $Bitmap.Height), [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $bytes = New-Object byte[] ($data.Stride * $Bitmap.Height)
+  [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+  $Bitmap.UnlockBits($data)
+  , $bytes
+}
+function Get-Screen {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $g.Dispose()
+  $bmp
+}
+function Test-Taskbar($Screen, [string]$File) {
+  $picture = New-Object System.Drawing.Bitmap ((Resolve-Path $File).Path)
+  $found = [Kiwi.Taskbar]::Nearest((Get-Pixels $Screen), $Screen.Width, $Screen.Height, 48, (Get-Pixels $picture), $picture.Width)
+  $picture.Dispose()
+  , $found
+}
+function Wait-Taskbar([string]$File, [double]$Within) {
+  for ($i = 0; $i -lt 20; $i++) {
+    if ($script:screen) { $script:screen.Dispose() }
+    $script:screen = Get-Screen
+    $found = Test-Taskbar $script:screen $File
+    if ($found[0] -le $Within) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  , $found
+}
+function New-PlainIcon([string]$File, [string]$Picture) {
+  $sizes = 16, 32, 48, 256
+  $plain = { param($size)
+    $bitmap = New-Object System.Drawing.Bitmap $size, $size
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.Clear([System.Drawing.Color]::Magenta)
+    $graphics.Dispose()
+    $bitmap
+  }
+  $images = @($sizes | ForEach-Object {
+    $bitmap = & $plain $_
+    $bytes = New-Object System.IO.MemoryStream
+    $bitmap.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Dispose()
+    , $bytes.ToArray()
+  })
+  $out = New-Object System.IO.MemoryStream
+  $writer = New-Object System.IO.BinaryWriter $out
+  $writer.Write([uint16]0); $writer.Write([uint16]1); $writer.Write([uint16]$sizes.Count)
+  $at = 6 + 16 * $sizes.Count
+  for ($i = 0; $i -lt $sizes.Count; $i++) {
+    $writer.Write([byte]($sizes[$i] % 256)); $writer.Write([byte]($sizes[$i] % 256)); $writer.Write([byte]0); $writer.Write([byte]0)
+    $writer.Write([uint16]1); $writer.Write([uint16]32); $writer.Write([uint32]$images[$i].Length); $writer.Write([uint32]$at)
+    $at += $images[$i].Length
+  }
+  foreach ($image in $images) { $writer.Write([byte[]]$image) }
+  $writer.Flush()
+  [System.IO.File]::WriteAllBytes($File, $out.ToArray())
+  $small = & $plain 24
+  $small.Save($Picture, [System.Drawing.Imaging.ImageFormat]::Png)
+  $small.Dispose()
+}
+function Open-With([string]$Icon) {
+  & $ours | Stop-Process -Force -ErrorAction SilentlyContinue
+  for ($i = 0; $i -lt 40 -and (& $ours); $i++) { Start-Sleep -Milliseconds 250 }
+  Copy-Item -LiteralPath $Icon -Destination $bundled -Force
+  Start-Process -FilePath $launcher -WorkingDirectory (Split-Path $launcher) | Out-Null
+  $window = $null
+  for ($i = 0; $i -lt 90 -and -not $window; $i++) { Start-Sleep -Milliseconds 500; $window = & $find }
+  $window
+}
+function Save-Shot([string]$To) {
+  $bmp = Get-Screen
   $bmp.Save($To, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
   Write-Output "screenshot: $To"
+}
+$script:screen = $null
+$found = $null
+$shown = Join-Path $PSScriptRoot "../build/icons-windows/24x24.png"
+if ($win) {
+  $found = Wait-Taskbar $shown 3
+  Write-Output ("icon: the taskbar, 24 pixels at {0},{1}, differs from the original reduced to 24 by {2:n1} of 255" -f $found[1], $found[2], $found[0])
+  if ($found[0] -gt 3) { $problems += ("the taskbar doesn't show the Channels icon as the original reduced to 24 pixels: its nearest 24 pixels differ by {0:n1} of 255" -f $found[0]) }
 }
 if ($Shot) {
   Start-Sleep -Seconds 3
@@ -276,6 +380,25 @@ if ($win) {
   if ((Ask-Page "String(!!document.querySelector('main[role=alert]'))") -ne "true") { $problems += "no warning page for a store Channels can't read" }
   if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-warning.png") }
   $problems += @(Test-Buttons "on a warning page")
+}
+if ($found -and $found[0] -le 3 -and $icon) {
+  $other = Join-Path $stage "other.ico"
+  $otherShown = Join-Path $stage "other-24.png"
+  $kept = Join-Path $stage "channels.ico"
+  New-PlainIcon $other $otherShown
+  Copy-Item -LiteralPath $bundled -Destination $kept
+  $win = Open-With $other
+  $before = Wait-Taskbar $otherShown 8
+  Write-Output ("icon: as a version with another icon, the taskbar shows that icon within {0:n1} of 255" -f $before[0])
+  if (-not $win) { $problems += "no window titled Channels within 45 s of opening a version with another icon" }
+  elseif ($before[0] -gt 8) { $problems += ("a version with another icon didn't get it onto the taskbar: the nearest 24 pixels differ from it by {0:n1} of 255" -f $before[0]) }
+  $win = Open-With $kept
+  $after = Wait-Taskbar $shown 3
+  Write-Output ("icon: after the update to this version, the taskbar differs from the original reduced to 24 by {0:n1} of 255" -f $after[0])
+  if (-not $win) { $problems += "no window titled Channels within 45 s of opening the app after the update" }
+  elseif ($after[0] -gt 3) { $problems += ("after an update the taskbar kept the icon of the version before: its nearest 24 pixels differ from this version's by {0:n1} of 255" -f $after[0]) }
+  $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk"))
+  if ($link.IconLocation -ne "$icon,0") { $problems += "after the update the Start menu shortcut has the icon '$($link.IconLocation)', not $icon,0" }
 }
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output "process: $($_.ProcessName) pid $($_.Id) window $($_.MainWindowHandle) titled '$($_.MainWindowTitle)'" }
 $logs = @(@($root, (Join-Path $env:APPDATA "com.kiwiinit.channels"), (Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels")) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Include *.log -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)
