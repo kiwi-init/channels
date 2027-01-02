@@ -211,6 +211,7 @@ pub struct Loaded {
     pub base: Option<Value>,
     pub aside: bool,
     pub unopened: BTreeMap<i64, i64>,
+    pub skipped: BTreeSet<i64>,
     pub history: u64,
 }
 
@@ -1200,6 +1201,7 @@ impl Store {
                 delete_saved(&tx, room)?;
                 (saved.log, saved.base) = (vec![], None);
             }
+            let skipped = read_skipped(&tx, room, saved.base.as_ref().map_or(0, base_n));
             tx.commit()?;
             if trusted.is_none() {
                 self.throws_away(room);
@@ -1212,6 +1214,7 @@ impl Store {
                 log: saved.log,
                 base: saved.base,
                 unopened: trusted.unwrap_or_default(),
+                skipped,
                 history: self.history(room),
             })
         })

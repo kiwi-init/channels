@@ -29,6 +29,7 @@ pub(super) struct Unopened {
     closed: BTreeSet<i64>,
     covered: BTreeSet<i64>,
     skipped: BTreeSet<i64>,
+    skipped_on_disk: BTreeSet<i64>,
     keys_asked_at: Option<i64>,
 }
 
@@ -41,6 +42,15 @@ impl Unopened {
 
     pub(super) fn skip(&mut self, seqs: impl IntoIterator<Item = i64>) {
         self.skipped.extend(seqs);
+    }
+
+    pub(super) fn recall_skipped(&mut self, seqs: BTreeSet<i64>) {
+        self.skipped_on_disk.extend(seqs);
+    }
+
+    pub(super) fn skipped_through(&self, n: i64) -> i64 {
+        let known = |seq: &i64| self.skipped.contains(seq) || self.skipped_on_disk.contains(seq);
+        (n + 1..).take_while(known).last().unwrap_or(n)
     }
 
     pub(super) fn usable_from(&self, first: i64) -> i64 {
@@ -86,6 +96,7 @@ impl Unopened {
         self.noted.retain(|seq| *seq > n);
         self.settled.retain(|seq| *seq > n);
         self.skipped.retain(|seq| *seq > n);
+        self.skipped_on_disk.retain(|seq| *seq > n);
         moved.into_keys().next_back()
     }
 
@@ -339,7 +350,8 @@ impl Session {
         let Ok(Some(covered)) = store.save_piece(&self.access.room, &piece) else {
             return false;
         };
-        self.unopened.skipped.clear();
+        let saved = std::mem::take(&mut self.unopened.skipped);
+        self.unopened.recall_skipped(saved);
         let noted = new.into_keys().filter(|seq| !covered.contains(seq));
         self.unopened.noted.extend(noted);
         self.unopened.covered.extend(covered);
@@ -694,7 +706,7 @@ mod tests {
         assert!(!held(&ch, &mut wren, signed(&ch, 2, hold(false))).await);
     }
 
-    fn save_state_at(ch: &Channel, n: i64, members: &Value) {
+    fn base_at(n: i64) -> kiwi_core::state::types::FoldBase {
         use kiwi_core::state::fold::fold_with_base;
         let mut base = None;
         let mut keep = |b| base = Some(b);
@@ -702,6 +714,11 @@ mod tests {
         fold_with_base(&[], &roster, 5_000, None, None, None, Some(&mut keep));
         let mut base = base.unwrap();
         base.n = n;
+        base
+    }
+
+    fn save_state_at(ch: &Channel, n: i64, members: &Value) {
+        let mut base = base_at(n);
         base.rooms = serde_json::from_value(
             json!([{"id": "r1", "name": "ops", "createdBy": "ash", "at": 1, "members": members}]),
         )
@@ -1129,6 +1146,56 @@ mod tests {
         assert_eq!(ch.read(&mut wren).await, [8]);
         assert!(rests(&ch, &mut wren));
         assert!(drop(9).unwrap());
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_only_a_number_nobody_read_is_a_gap() {
+        type Seqs = &'static [i64];
+        let cases: [(Seqs, Seqs, Seqs, bool); 8] = [
+            (&[4, 5, 6, 7], &[4, 5], &[4, 5, 6, 7], true),
+            (&[4, 5, 6, 7], &[4, 5], &[5, 6, 7], true),
+            (&[4, 5, 6, 7], &[4, 5], &[6, 7], true),
+            (&[4, 5, 6], &[5, 6], &[7, 8], true),
+            (&[4, 5], &[4, 5], &[6, 7], true),
+            (&[4, 6, 7], &[4], &[6, 7], false),
+            (&[5, 6, 7], &[5], &[6, 7], false),
+            (&[4, 5], &[5], &[7, 8], false),
+        ];
+        let mut wrong = Vec::new();
+        for (first, unusable, then, stays) in cases {
+            let told = format!("read {first:?}, unusable {unusable:?}, then {then:?}");
+            let ch = Channel::new().await;
+            ch.read(&mut ch.seat(&ch.access.id, true)).await;
+            let wire = kiwi_core::base_wire::to_wire(&base_at(3));
+            let trim = Change::Trim { base: &wire };
+            assert!(ch.store.log_change("ROOM", trim).unwrap());
+            let key = ch.access.keys["0"].as_str().unwrap().to_string();
+            let env = |seq: i64| match unusable.contains(&seq) {
+                true => {
+                    let words = json!("not a message");
+                    let s = kiwi_proto::crypto::seal(&key, "ROOM", &words, false).unwrap();
+                    json!({"seq": seq, "ts": 1, "iv": s.iv, "ct": s.ct})
+                }
+                false => envelope(&ch.ash, &key, seq, "@wren later"),
+            };
+            let later = first.iter().map(|seq| env(*seq));
+            ch.served.lock().unwrap().envs.extend(later);
+            ch.read(&mut ch.seat(&ch.access.id, true)).await;
+
+            ch.served.lock().unwrap().envs = then.iter().map(|seq| env(*seq)).collect();
+            let mut again = ch.seat(&ch.access.id, true);
+            for look in 1..=2 {
+                ch.read(&mut again).await;
+                let base = again.base.as_ref().map(|b| b.n);
+                let on_disk = ch.store.base_read(ch.dir.path(), "ROOM").unwrap();
+                let got = (base, again.partial(), on_disk.is_some());
+                let rested = rests(&ch, &mut again);
+                if got != (stays.then_some(3), !stays, stays) || !rested {
+                    wrong.push(format!("{told}, look {look}: {got:?}, rests {rested}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]
