@@ -204,6 +204,19 @@ pub fn reads_at(home: &Path) -> String {
     }
 }
 
+/// This program's own file. On Linux a daemon whose file was replaced since it started is told
+/// "<path> (deleted)": an update by the TypeScript command does that where `bin/kiwi` was a plain
+/// file and is now a link, so what is at that path by now counts.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(there_by_now(&exe).unwrap_or(exe))
+}
+
+pub fn there_by_now(exe: &Path) -> Option<PathBuf> {
+    let path = PathBuf::from(exe.to_str()?.strip_suffix(" (deleted)")?);
+    (!exe.exists() && path.exists()).then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

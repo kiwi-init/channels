@@ -40,7 +40,7 @@ pub fn start(
     let tmux = host::tmux_bin(env).map_or("tmux".into(), |p| p.to_string_lossy().into_owned());
     let spot = host::pane_spot(at.as_ref().map(|(rec, _)| rec), typed.dir, &tmux)
         .map_err(|why| format!("its pane can't take it any more ({why}): run kiwi up again"))?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::paths::own_exe().map_err(|e| e.to_string())?;
     let ticket = new_ticket(home, token);
     let carried = host::carried(env);
     let line = typed_line(

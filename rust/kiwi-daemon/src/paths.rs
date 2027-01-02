@@ -57,6 +57,8 @@ pub fn write_note(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o600), false)
 }
 
+pub use kiwi_ipc::own_exe;
+
 pub fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o755), true)
 }
@@ -255,6 +257,19 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_program_whose_file_was_replaced_is_what_is_there_by_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let kiwi = dir.path().join("kiwi");
+        let gone = dir.path().join("kiwi (deleted)");
+        assert_eq!(kiwi_ipc::there_by_now(&gone), None);
+        std::fs::write(&kiwi, "").unwrap();
+        assert_eq!(kiwi_ipc::there_by_now(&gone), Some(kiwi.clone()));
+        assert_eq!(kiwi_ipc::there_by_now(&kiwi), None);
+        std::fs::write(&gone, "").unwrap();
+        assert_eq!(kiwi_ipc::there_by_now(&gone), None);
     }
 
     #[test]

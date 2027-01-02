@@ -985,7 +985,7 @@ async fn every_seat(shared: &Arc<Shared>, c: &CmdParams, bind_ms: u64, answer_ms
     let inside = var(&env, "TMUX").is_some();
     let carried = host::carried(&env);
     let prog = vec![
-        std::env::current_exe()
+        crate::paths::own_exe()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "channels".into()),
     ];

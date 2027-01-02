@@ -2385,7 +2385,7 @@ fn auto_install_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<Strin
     if let Some(why) = super::tools::source_hooks_refused(&envm) {
         return Some(Err(why));
     }
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::paths::own_exe().ok()?;
     let bin = super::tools::stable_bin(&exe)
         .to_string_lossy()
         .into_owned();

@@ -757,7 +757,7 @@ impl Closings {
 }
 
 fn ensure_kiwi_shim(home: &std::path::Path) -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::paths::own_exe().ok()?;
     let dir = home.join("agents").join("bin");
     std::fs::create_dir_all(&dir).ok()?;
     let exe_str = exe.to_string_lossy();
