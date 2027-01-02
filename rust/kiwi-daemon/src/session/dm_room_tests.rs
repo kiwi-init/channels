@@ -58,18 +58,26 @@ async fn channel(others: &[(&str, Value)]) -> Two {
     }
 }
 
+fn caller_in(dir: &std::path::Path, in_an_agent: bool) -> Caller {
+    let env = if in_an_agent {
+        json!({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s1"})
+    } else {
+        json!({})
+    };
+    Caller::of(&kiwi_ipc::CmdParams {
+        env: env.as_object().cloned().unwrap(),
+        cwd: dir.to_path_buf(),
+        ..Default::default()
+    })
+}
+
+fn agents(dir: &std::path::Path) -> Caller {
+    caller_in(dir, true)
+}
+
 impl Two {
     fn caller(&self, in_an_agent: bool) -> Caller {
-        let env = if in_an_agent {
-            json!({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s1"})
-        } else {
-            json!({})
-        };
-        Caller::of(&kiwi_ipc::CmdParams {
-            env: env.as_object().cloned().unwrap(),
-            cwd: self.dir.path().to_path_buf(),
-            ..Default::default()
-        })
+        caller_in(self.dir.path(), in_an_agent)
     }
 
     async fn room(&mut self, name: &str, in_an_agent: bool) -> Result<Option<String>, String> {
@@ -156,6 +164,14 @@ async fn an_agents_session_writes_to_nobody_as_a_person() {
     let caller = c.caller(true);
     let reply = c.session.may_reply(&c.store, seq, "msg");
     assert_eq!(called_by(caller, reply).await.unwrap_err().text(), words);
+    for emoji in [Some("👍"), None] {
+        let react = c.session.react(&c.store, seq, emoji);
+        let why = called_by(agents(c.dir.path()), react).await.unwrap_err();
+        assert_eq!(why.text(), words);
+    }
+    let claim = c.session.answering(&c.store, seq);
+    let why = called_by(agents(c.dir.path()), claim).await.unwrap_err();
+    assert_eq!(why.text(), words);
     assert_eq!(c.state().await.head, seq);
 }
 

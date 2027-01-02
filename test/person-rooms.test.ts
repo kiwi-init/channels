@@ -97,7 +97,7 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
 
   test("the first line makes the room for the two, with every device of both, where the app looks too", async () => {
     const first = await mine("send", "--dm", "tia", "hello in the room");
-    expect(first).toMatchObject({ code: 0, err: "" });
+    expect(first).toMatchObject({ code: 0, err: OPEN });
     expect(first.out).toContain("to tia, in the room for the two of you");
     const one = await last();
     theirs = one.room;
@@ -106,22 +106,24 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     expect([one.body, room?.dm, room?.members?.map((m) => m.name).sort()]).toEqual(["hello in the room", true, [me, "tia", phone.id.name].sort()]);
     expect([dmRoomFor(now, me, tia.id.pk), dmRoomFor(now, "tia", s.owner.pk)]).toEqual([theirs, theirs]);
 
-    expect(await mine("send", "--to", "@tia", "again")).toMatchObject({ code: 0, err: "" });
+    expect(await mine("send", "--to", "@tia", "--json", "again")).toMatchObject({ code: 0, err: OPEN });
     expect((await last()).room).toBe(theirs);
     expect(between(await state(), "tia")).toHaveLength(1);
   });
 
   test("answers stay where their message is, in the room or in the open thread, and a question goes into the room", async () => {
-    expect((await hers("reply", String((await last()).seq), "and back")).code).toBe(0);
+    expect(await hers("reply", String((await last()).seq), "and back")).toMatchObject({ code: 0, err: OPEN });
     const inside = await last();
     expect([inside.body, inside.room]).toEqual(["and back", theirs]);
-    expect((await mine("send", "--dm", "tia", "--re", String(inside.seq), "an answer there")).code).toBe(0);
+    const answer = await mine("send", "--re", String(inside.seq), "an answer there");
+    expect(answer).toMatchObject({ code: 0, err: OPEN });
+    expect(answer.out).toContain("to tia, in the room for the two of you");
     expect((await last()).room).toBe(theirs);
 
     expect(await mine("send", "--dm", "tia", "--re", String(old), "to the old line")).toMatchObject({ code: 0, err: OPEN });
     expect(await last()).toMatchObject({ room: "general", place: "dm" });
 
-    expect((await mine("send", "--dm", "tia", "--ask", "lunch?")).code).toBe(0);
+    expect(await mine("send", "--dm", "tia", "--ask", "lunch?")).toMatchObject({ code: 0, err: OPEN });
     expect(await last()).toMatchObject({ kind: "ask", to: ["tia"], room: theirs });
   });
 
@@ -143,8 +145,13 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
       ["reply", String(seq), "x"],
       ["send", "--re", String(seq), "x"],
       ["send", "--to", `#${room}`, "x"],
+      ["react", String(seq), "👍"],
+      ["react", String(seq), "--clear"],
+      ["internal", "answering", String(seq)],
     ];
     for (const way of ways) await refused("This is an agent's session, so it can't write to tia as you. Nothing was sent. Run it in a plain terminal.", () => run("mine", me, way, AGENT));
+    expect((await run("mine", me, ["react", String(old), "👍"], AGENT)).code).toBe(0);
+    expect((await mine("react", String(seq), "👍")).code).toBe(0);
   });
 
   test("two first lines at once end up in one room, and an empty second room is never used or listed", async () => {

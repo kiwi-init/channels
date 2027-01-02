@@ -383,7 +383,7 @@ pub struct Send {
     /// Post to the main conversation, not a task's thread
     #[arg(long)]
     pub main: bool,
-    /// A message for one other member, by name, kept out of the main conversation and the tasks' threads (--to @name can go to one). From a person to a person it goes into the room for the two of them; any other can be read by everyone in the log
+    /// A message for one other member, by name, kept out of the main conversation and the tasks' threads (--to @name can go to one). From a person to a person it goes into the room for the two of them. It is not secret: everyone in the channel can read it in the log
     #[arg(long, value_name = "NAME")]
     pub dm: Option<String>,
     /// With --human: a browser link a person finishes, https with no user name or password

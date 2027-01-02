@@ -4,7 +4,7 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::behind::{STILL_FETCHING, gone_note};
-use crate::session::dm_room::other_in;
+use crate::session::dm_room::{everyone_reads, other_in};
 use crate::session::doc_write::{LineEnd, doc_place_of, goes_to_general};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
@@ -1090,7 +1090,11 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .and_then(|to| to.first())
                 .filter(|_| dm)
                 .map(String::as_str),
-        );
+        )
+        .or_else(|| {
+            let at = parent.as_ref().and_then(|at| at.room.as_deref());
+            everyone_reads(&view.state, s.me(), &wired(&view.state, at.or(room)?))
+        });
         // messages.ts notes: a long line in #general is told so.
         let general = goes_to_general(task, dm, room, parent.as_ref());
         if general {

@@ -3,6 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
+use super::dm_room::everyone_reads;
 use super::doc_write::{DocLine, DocPlace, LineEnd, doc_place_of, goes_to_general};
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
@@ -211,6 +212,7 @@ impl Session {
         if !trusted || self.message(seq, &messages, &state).await?.is_none() {
             return Err(SendError::Rejected(not_shown(seq)));
         }
+        Box::pin(self.by_own_hand_on(&state, seq)).await?;
         let key = format!("answering #{seq}");
         let ev = json!({ "op": "fact.set", "key": key, "value": self.me(), "ttl": ANSWERING_TTL / 1000 });
         let post = Post {
@@ -575,7 +577,8 @@ impl Session {
                 re: &[seq],
             }),
             None,
-        );
+        )
+        .or_else(|| everyone_reads(&state, &me, replying.room.as_deref()?));
         let at = (into_doc && kind == "msg")
             .then(|| doc_place_of(&state, None, false, None, Some(&parent)))
             .flatten();

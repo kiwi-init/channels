@@ -6,6 +6,8 @@ use kiwi_core::ChannelState;
 use kiwi_core::dm_plan::{DmPlan, Hold, between_people, dm_members, dm_plan};
 use kiwi_core::member_record::RecordMember;
 use kiwi_core::room_rules::{is_person, root_of};
+use kiwi_core::state::asks::AskLookup;
+use kiwi_core::state::places::EVERYONE_READS;
 use kiwi_core::wire::RoomMember;
 use serde_json::json;
 
@@ -42,6 +44,12 @@ pub fn other_in(state: &ChannelState, me: &str, room: &str) -> Option<String> {
         .find(|root| *root != mine)
 }
 
+pub fn everyone_reads(state: &ChannelState, me: &str, room: &str) -> Option<&'static str> {
+    other_in(state, me, room)
+        .filter(|_| !state.secret.contains_key(room))
+        .map(|_| EVERYONE_READS)
+}
+
 impl Session {
     pub(super) async fn by_own_hand(
         &self,
@@ -56,6 +64,16 @@ impl Session {
             }
             _ => Ok(()),
         }
+    }
+
+    pub(super) async fn by_own_hand_on(
+        &self,
+        state: &ChannelState,
+        seq: i64,
+    ) -> Result<(), SendError> {
+        let older = self.saved_places();
+        let room = AskLookup::over(state, &older).room_at(seq).cloned();
+        self.by_own_hand(state, room.as_deref()).await
     }
 
     pub async fn room_for_two(
