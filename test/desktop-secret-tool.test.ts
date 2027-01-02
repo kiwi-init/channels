@@ -153,15 +153,15 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
   const says = (search: string) => answering({ lookup: "exit 1", search }).tool.keyringSays(item);
 
   test("a key that's there is held, also while locked, and an empty list isn't", async () => {
-    expect(await says(LOCKED_SEARCH)).toBe("held");
-    expect(await says("exit 0")).toBe("not-held");
+    expect(await says(LOCKED_SEARCH)).toEqual({ kind: "held" });
+    expect(await says("exit 0")).toEqual({ kind: "not-held" });
   });
 
   test("it's asked in one language, whatever the desktop's is", async () => {
     const before = process.env["LC_ALL"];
     process.env["LC_ALL"] = "pt_BR.UTF-8";
     try {
-      expect(await says(`[ "$LC_ALL" = C ] && exit 0; echo held`)).toBe("not-held");
+      expect(await says(`[ "$LC_ALL" = C ] && exit 0; echo held`)).toEqual({ kind: "not-held" });
     } finally {
       if (before === undefined) delete process.env["LC_ALL"];
       else process.env["LC_ALL"] = before;
@@ -169,24 +169,24 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
   });
 
   test.each(NO_KEYRING_WORDS)("no keyring: %s, and a first start opens as it did", async (_, words) => {
-    expect(await says(failing(words))).toBe("no-keyring");
+    expect(await says(failing(words))).toEqual({ kind: "no-keyring" });
     const k = answering({ lookup: failing(words), store: failing(words), search: failing(words) });
     expect(await k.open()).toMatchObject({ kind: "open", sealed: false });
   });
 
   test.each(NO_ANSWER)("no answer: %s, so a first start writes no store, and a sealed store's key isn't called lost", async (_, search) => {
-    expect(await says(search)).toBe("no-answer");
+    expect(await says(search)).toMatchObject({ kind: "no-answer" });
     const first = answering({ lookup: failing("secret-tool: it failed for a moment"), search });
-    expect(await first.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(await first.open()).toMatchObject({ kind: "unreadable", cause: "silent" });
     expect(existsSync(join(first.dir, STORE_FILE))).toBe(false);
     const k = answering({ lookup: "exit 1", search });
     const raw = sealedIn(k.dir);
-    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "silent" });
     expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
   });
 
   test("a tool that can't be started is no answer", async () => {
-    expect(await secretTool(() => join(tmpdir(), "no-such-secret-tool")).keyringSays(item)).toBe("no-answer");
+    expect(await secretTool(() => join(tmpdir(), "no-such-secret-tool")).keyringSays(item)).toMatchObject({ kind: "no-answer" });
   });
 
   test("a keyring that just answered is there, whatever the next answer says", async () => {
@@ -237,7 +237,7 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
     const opening = k.open();
     while (!existsSync(begun)) await Bun.sleep(5);
     await k.tool.end();
-    expect(await opening).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(await opening).toMatchObject({ kind: "unreadable", cause: "silent" });
     expect(existsSync(join(k.dir, STORE_FILE))).toBe(false);
   });
 });

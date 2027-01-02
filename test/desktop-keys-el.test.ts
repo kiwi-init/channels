@@ -15,7 +15,7 @@ function deps(start: Record<string, string> = {}): { deps: KeyDeps; items: Map<s
         delete: async (i) => items.delete(at(i)),
       },
       libsecret: () => null,
-      keyringSays: async (i) => (items.has(at(i)) ? "held" : "not-held"),
+      keyringSays: async (i) => ({ kind: items.has(at(i)) ? "held" : "not-held" }),
     },
   };
 }

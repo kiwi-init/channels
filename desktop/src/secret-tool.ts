@@ -99,11 +99,11 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
     keyringSays: async (item) => {
       try {
         const ran = await run(["search", ...fields(bunItem(item))], undefined, searchMs, { ...childEnv(), LC_ALL: "C" });
-        if (ran.code === 0) return ran.out.trim() ? "held" : "not-held";
-        return provesNoKeyring(ran.err) ? "no-keyring" : "no-answer";
-      } catch {
+        if (ran.code === 0) return { kind: ran.out.trim() ? "held" : "not-held" };
+        return provesNoKeyring(ran.err) ? { kind: "no-keyring" } : { kind: "no-answer", why: ran.err.trim() || `secret-tool ended with ${ran.code}` };
+      } catch (e) {
         // It didn't start, was ended or took too long: nothing of that proves there's no keyring.
-        return "no-answer";
+        return { kind: "no-answer", why: e instanceof Error ? e.message : String(e) };
       }
     },
     end: async () => {
