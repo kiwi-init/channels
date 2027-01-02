@@ -165,7 +165,7 @@ export default {
   "chat.feed.notes.paused.by": "{name} pausou os agentes",
   "chat.feed.notes.resume": "Retomar",
   "chat.feed.notes.start.room": "Este é o começo de #{room}.",
-  "chat.feed.notes.dm.alone": "Estas vão só para você e {name}. Qualquer pessoa no canal ainda pode abri-las.",
+  "chat.feed.notes.dm.alone": "Estas vão só para você e {name}. O Kiwi não as mostra a mais ninguém, mas elas não estão trancadas.",
   "chat.feed.notes.dm.everyone": "Todo mundo no canal pode ler suas mensagens com {name}.",
   "chat.feed.notes.start.between": "Este é o começo de {names}.",
   "chat.feed.notes.nothing.yet": "Nada aqui ainda.",

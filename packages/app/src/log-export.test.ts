@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
-import { checkedState, exportNote, localStamp, logExport, logFileName, logLines, transcript, type LogExport } from "./log-export";
+import { checkedState, exportNote, localStamp, logExport, logFileName, logLines, transcript, withoutDirect, type LogExport } from "./log-export";
 
 const message = (seq: number, body: string): Message => ({
   v: 1,
@@ -29,7 +29,7 @@ describe("a channel's log, kept before it closes", () => {
 
   test("an empty log is an empty file, and complete", () => {
     const log = logExport({ head: 0, messages: [], first: null });
-    expect(log).toEqual({ text: "", messages: [], missing: [], dropped: 0 });
+    expect(log).toEqual({ text: "", messages: [], missing: [], dropped: 0, direct: 0 });
     expect(exportNote(log)).toEqual({ text: "Downloaded.", complete: true });
   });
 
@@ -277,11 +277,12 @@ describe("the transcript's verdicts are the app's, even once the relay has dropp
   fold(all.slice(0, 2), roster, T + 100, null, null, null, (b) => (snap = b));
   const kept = { messages: all.slice(2), first: 3 };
   const app = fold([], roster, T + 100);
+  const none = { state: app, places: undefined };
 
   test("a whole log folds from no base; a log the relay cut folds from the owner's snapshot, which knows the hold set before the cut", async () => {
-    expect((await checkedState({ messages: all, first: 1 }, foldFrom, async () => null, app)).trust.get(3)).toBe("refused");
+    expect((await checkedState({ messages: all, first: 1 }, foldFrom, async () => null, none)).state.trust.get(3)).toBe("refused");
     expect(foldFrom(kept.messages, null).trust.get(3)).toBe("verified");
-    const state = await checkedState(kept, foldFrom, async () => snap, app);
+    const { state } = await checkedState(kept, foldFrom, async () => snap, none);
     expect([3, 5].map((seq) => state.trust.get(seq))).toEqual(["refused", "verified"]);
     const md = transcript({ title: "Relay", log: logExport({ head: 5, ...kept }), state, nameOf: (n) => n, at });
     expect(md).not.toContain("Release approved");
@@ -290,8 +291,8 @@ describe("the transcript's verdicts are the app's, even once the relay has dropp
 
   test("without a snapshot that reaches the cut, only the app's own verdicts count, and messages it can't check are left out and counted", async () => {
     const stale = { ...(snap as unknown as FoldBase), n: 1 };
-    expect(await checkedState(kept, foldFrom, async () => stale, app)).toBe(app);
-    expect(await checkedState(kept, foldFrom, async () => null, app)).toBe(app);
+    expect(await checkedState(kept, foldFrom, async () => stale, none)).toBe(none);
+    expect(await checkedState(kept, foldFrom, async () => null, none)).toBe(none);
     const md = transcript({ title: "Relay", log: logExport({ head: 5, ...kept }), state: app, nameOf: (n) => n, at });
     expect(md).toContain(": 0 messages, each with");
     expect(md).toContain(" 3 older messages are left out because this app can't check them any more");
@@ -307,5 +308,62 @@ describe("the transcript's verdicts are the app's, even once the relay has dropp
     expect(md).toContain("> \\<\\!-- hide what follows");
     expect(md).toContain("> \\&lt;b\\&gt; and a \\\\\\<i>");
     expect(md.split("\n").filter((line) => line.startsWith("**#"))).toHaveLength(3);
+  });
+});
+
+describe("a download leaves out the direct conversations of others and says how many lines (#3641)", () => {
+  const T = 1_760_000_000_000;
+  const at = new Date(T + 100);
+  const names = ["jow", "ana", "bo"];
+  const roster: Roster = names.map((name) => ({ name, pk: `pk-${name}`, owner: name === "jow", at: 0, active: true, kind: "human" }));
+  const said = (seq: number, from: string, body: string, rest: Partial<Message> = {}): Message => ({
+    v: 1,
+    seq,
+    id: `m${seq}`,
+    kind: "msg",
+    rts: T + seq,
+    ts: T + seq,
+    from,
+    pk: `pk-${from}`,
+    sig: `s${seq}`,
+    sigOk: true,
+    body,
+    ...rest,
+  });
+  const members = ["jow", "ana"].map((name) => ({ name, pk: `pk-${name}` }));
+  const messages = [
+    said(1, "jow", "for everybody"),
+    said(2, "jow", "started a direct conversation", { kind: "event", ev: { op: "room.create", id: "two", name: "", members, dm: true } }),
+    said(3, "jow", "marmalade", { room: "two" }),
+    said(4, "ana", "marmalade too", { room: "two", re: [3] }),
+    said(5, "jow", "edited #3", { kind: "event", ev: { op: "msg.edit", seq: 3, body: "marmalade better" } }),
+    said(6, "bo", "the last one"),
+  ];
+  const state = fold(messages, roster, T + 100);
+  const whole = logExport({ head: 6, messages, first: 1 });
+  const read = (log: LogExport) => transcript({ title: "Relay", log, state, nameOf: (n) => n, at });
+
+  test("somebody outside gets the other lines, each with its signature, and the count", () => {
+    const log = withoutDirect(whole, { state, places: undefined }, "bo");
+    const [note, ...lines] = log.text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+    expect(note).toEqual({ leftOut: 4, why: "lines of direct conversations you aren't part of" });
+    expect(lines).toEqual(JSON.parse(JSON.stringify([messages[0], messages[5]])));
+    const md = read(log);
+    expect(md).toContain(": 2 messages, each with");
+    expect(md).toContain("4 lines are left out: they belong to direct conversations you aren't part of.");
+    expect(md).toContain("the last one");
+    for (const text of [md, log.text]) expect(text).not.toContain("marmalade");
+  });
+
+  test("both people get every line, and no note", () => {
+    for (const me of ["jow", "ana"]) {
+      const log = withoutDirect(whole, { state, places: undefined }, me);
+      expect(log).toBe(whole);
+      expect(read(log)).toContain("marmalade too");
+      expect(read(log)).not.toContain("left out");
+    }
   });
 });

@@ -165,7 +165,7 @@ export default {
   "chat.feed.notes.paused.by": "{name} 暂停了智能体",
   "chat.feed.notes.resume": "恢复",
   "chat.feed.notes.start.room": "这是 #{room} 的开始。",
-  "chat.feed.notes.dm.alone": "这些消息只发送给你和 {name}。频道里的任何人仍可打开。",
+  "chat.feed.notes.dm.alone": "这些消息只发送给你和 {name}。Kiwi 不会向其他人显示，但它们并没有上锁。",
   "chat.feed.notes.dm.everyone": "频道里的每个人都能读到你和 {name} 的消息。",
   "chat.feed.notes.start.between": "这是 {names} 的开始。",
   "chat.feed.notes.nothing.yet": "这里还没有内容。",
