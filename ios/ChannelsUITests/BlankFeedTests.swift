@@ -15,8 +15,11 @@ final class BlankFeedTests: XCTestCase {
         try await typeAndWatch(["-busy", "YES"])
     }
 
+}
+
+extension XCTestCase {
     @MainActor
-    private func typeAndWatch(_ extra: [String]) async throws {
+    func typeAndWatch(_ extra: [String]) async throws {
         let screen = try Screen.list(extra)
         try await screen.enter(after: .milliseconds(800))
         let app = screen.app

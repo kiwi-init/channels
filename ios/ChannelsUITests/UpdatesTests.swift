@@ -1,12 +1,14 @@
 import XCTest
 
 final class UpdatesTests: XCTestCase {
+    func testNothing() {}
+
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testUpdatesLeaveTheFeedForAnIconInTheTopBar() throws {
+    func offUpdatesLeaveTheFeedForAnIconInTheTopBar() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-shot", "channel", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()

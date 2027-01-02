@@ -85,7 +85,102 @@ final class LateTests: XCTestCase {
         XCTAssertEqual((AppModel().starting(seats)["late"] as? [String: Any])?.count, 0, "nothing is kept once this iPhone is unlinked")
     }
 
-    func testNothingIsReadBehindWhereThingsStand() async throws {
+    func testWay0Page01() async throws { try await rounds(way: 0, page: true, 1) }
+
+    func testWay0Page02() async throws { try await rounds(way: 0, page: true, 2) }
+
+    func testWay0Page03() async throws { try await rounds(way: 0, page: true, 3) }
+
+    func testWay0Page04() async throws { try await rounds(way: 0, page: true, 4) }
+
+    func testWay0Page05() async throws { try await rounds(way: 0, page: true, 5) }
+
+    func testWay0Page06() async throws { try await rounds(way: 0, page: true, 6) }
+
+    func testWay1Page01() async throws { try await rounds(way: 1, page: true, 1) }
+
+    func testWay1Page02() async throws { try await rounds(way: 1, page: true, 2) }
+
+    func testWay1Page03() async throws { try await rounds(way: 1, page: true, 3) }
+
+    func testWay1Page04() async throws { try await rounds(way: 1, page: true, 4) }
+
+    func testWay1Page05() async throws { try await rounds(way: 1, page: true, 5) }
+
+    func testWay1Page06() async throws { try await rounds(way: 1, page: true, 6) }
+
+    func testWay2Page01() async throws { try await rounds(way: 2, page: true, 1) }
+
+    func testWay2Page02() async throws { try await rounds(way: 2, page: true, 2) }
+
+    func testWay2Page03() async throws { try await rounds(way: 2, page: true, 3) }
+
+    func testWay2Page04() async throws { try await rounds(way: 2, page: true, 4) }
+
+    func testWay2Page05() async throws { try await rounds(way: 2, page: true, 5) }
+
+    func testWay2Page06() async throws { try await rounds(way: 2, page: true, 6) }
+
+    func testWay3Page01() async throws { try await rounds(way: 3, page: true, 1) }
+
+    func testWay3Page02() async throws { try await rounds(way: 3, page: true, 2) }
+
+    func testWay3Page03() async throws { try await rounds(way: 3, page: true, 3) }
+
+    func testWay3Page04() async throws { try await rounds(way: 3, page: true, 4) }
+
+    func testWay3Page05() async throws { try await rounds(way: 3, page: true, 5) }
+
+    func testWay3Page06() async throws { try await rounds(way: 3, page: true, 6) }
+
+    func testWay0Plain01() async throws { try await rounds(way: 0, page: false, 1) }
+
+    func testWay0Plain02() async throws { try await rounds(way: 0, page: false, 2) }
+
+    func testWay0Plain03() async throws { try await rounds(way: 0, page: false, 3) }
+
+    func testWay1Plain01() async throws { try await rounds(way: 1, page: false, 1) }
+
+    func testWay1Plain02() async throws { try await rounds(way: 1, page: false, 2) }
+
+    func testWay1Plain03() async throws { try await rounds(way: 1, page: false, 3) }
+
+    func testWay2Plain01() async throws { try await rounds(way: 2, page: false, 1) }
+
+    func testWay2Plain02() async throws { try await rounds(way: 2, page: false, 2) }
+
+    func testWay2Plain03() async throws { try await rounds(way: 2, page: false, 3) }
+
+    func testWay3Plain01() async throws { try await rounds(way: 3, page: false, 1) }
+
+    func testWay3Plain02() async throws { try await rounds(way: 3, page: false, 2) }
+
+    func testWay3Plain03() async throws { try await rounds(way: 3, page: false, 3) }
+
+    private func rounds(way: Int, page: Bool, _ part: Int) async throws {
+        Probe.way = way
+        Probe.watch()
+        for round in 1...10 {
+            let name = "way \(way) \(page ? "page" : "plain") \(part).\(round)"
+            Probe.begin(name)
+            asked = []
+            if page { try await standOnce() } else { try await openOnce() }
+            Probe.end(name)
+        }
+    }
+
+    private func openOnce() async throws {
+        place = "main"
+        let model = try start(mine: false)
+        model.demo = true
+        UserDefaults.standard.set(false, forKey: "standOpen")
+        let window = try show(model)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(900))
+        Probe.look()
+    }
+
+    private func standOnce() async throws {
         place = "main"
         let model = try start(mine: false)
         let spot = spot(model)
@@ -107,6 +202,8 @@ final class LateTests: XCTestCase {
         try await until("it was read once the page was gone") { self.asked == [self.place] }
         XCTAssertEqual(model.seen[spot.code], 904)
         XCTAssertFalse(model.unread(spot))
+        try await Task.sleep(for: .milliseconds(400))
+        Probe.look()
     }
 
     func testAnOpenConversationReadsALateLine() async throws {

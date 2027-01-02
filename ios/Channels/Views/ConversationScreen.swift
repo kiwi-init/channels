@@ -12,7 +12,7 @@ struct ConversationScreen: View {
     @State private var spot: Spot
     @State private var reply: Replying
     @State private var answering: AskView?
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var position = Probe.way & 2 == 0 ? ScrollPosition(edge: .bottom) : ScrollPosition(idType: String.self)
     @State private var follow = Follow()
     @State private var visible = false
     @State private var zoom = ZoomState()

@@ -1,6 +1,68 @@
 import SwiftUI
 import UIKit
 
+enum Probe {
+    nonisolated(unsafe) static var way = UserDefaults.standard.integer(forKey: "way")
+    nonisolated(unsafe) static var turn = 0
+    nonisolated(unsafe) static var most = 0
+    nonisolated(unsafe) static var corrections = 0
+    nonisolated(unsafe) static var longest = 0.0
+    nonisolated(unsafe) static var name = ""
+    nonisolated(unsafe) static var seen = ""
+    nonisolated(unsafe) static var ended = ""
+    nonisolated(unsafe) static var watching = false
+
+    nonisolated static func say(_ words: String) {
+        FileHandle.standardError.write(Data("REST \(words)\n".utf8))
+    }
+
+    nonisolated static func begin(_ what: String) {
+        name = what
+        most = 0
+        corrections = 0
+        longest = 0
+        ended = ""
+    }
+
+    nonisolated static func end(_ what: String) {
+        say("\(what): longest \(Int(longest * 1000)) ms, looks \(most), corrections \(corrections), \(ended)")
+    }
+
+    nonisolated static func look() {
+        ended = seen
+    }
+
+    nonisolated static func watch() {
+        guard !watching else { return }
+        watching = true
+        Thread.detachNewThread {
+            while true {
+                let sent = Date.now
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async {
+                    turn = 0
+                    answered.signal()
+                }
+                while answered.wait(timeout: .now() + 1) == .timedOut {
+                    guard Date.now.timeIntervalSince(sent) > 10 else { continue }
+                    say("\(name): HUNG for 10 s, looks \(most), corrections \(corrections), \(seen)")
+                    exit(1)
+                }
+                longest = max(longest, Date.now.timeIntervalSince(sent))
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+    }
+
+    nonisolated static func past(_ geo: ScrollGeometry, _ now: Bool) -> Bool {
+        turn += 1
+        most = max(most, turn)
+        let bottom = geo.contentSize.height + geo.contentInsets.bottom
+        seen = "past \(now), below the last message \(Int(geo.visibleRect.maxY - bottom)), content \(Int(geo.contentSize.height))"
+        return now
+    }
+}
+
 struct Line: Identifiable {
     enum Kind {
         case time(Date)
@@ -86,6 +148,16 @@ struct Conversation: View {
     var answer: (AskView) -> Void = { _ in }
     var sendBack: (ReviewView) -> Void = { _ in }
     @Environment(AppModel.self) private var model
+    @State private var isPast = false
+
+    private func correct(_ proxy: ScrollViewProxy) {
+        Probe.corrections += 1
+        if Probe.way & 2 == 0 {
+            position.scrollTo(edge: .bottom)
+        } else {
+            proxy.scrollTo("bottom", anchor: .bottom)
+        }
+    }
 
     private var solo: Bool {
         room.placeView(room.place).map { $0.kind == "dm" && $0.withMe } ?? false
@@ -143,9 +215,21 @@ struct Conversation: View {
                 if near { follow.unseen = 0 }
             }
             .onScrollGeometryChange(for: Bool.self) { geo in
-                geo.contentSize.height > 0 && geo.visibleRect.minY + geo.contentInsets.top > geo.contentSize.height - 24
+                Probe.past(geo, geo.contentSize.height > 0 && geo.visibleRect.minY + geo.contentInsets.top > geo.contentSize.height - 24)
             } action: { _, past in
-                if past { position.scrollTo(edge: .bottom) }
+                if Probe.way & 1 == 0 {
+                    if past { correct(proxy) }
+                } else {
+                    isPast = past
+                }
+            }
+            .task(id: isPast) {
+                guard isPast else { return }
+                for _ in 0..<10 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
+                    correct(proxy)
+                }
             }
             .onChange(of: model.pending["\(room.code)|\(room.place)"]?.count ?? 0) { old, now in
                 guard now > old else { return }

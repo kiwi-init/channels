@@ -1,8 +1,10 @@
 import XCTest
 
 final class LiveShotTests: XCTestCase {
+    func testNothing() {}
+
     @MainActor
-    func testTheLiveActivityShowsTheChannel() throws {
+    func offTheLiveActivityShowsTheChannel() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-shot", "live", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()

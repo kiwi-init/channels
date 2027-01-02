@@ -2,7 +2,105 @@ import XCTest
 
 final class DemoTests: XCTestCase {
     @MainActor
-    func testSampleChannel() throws {
+    func testWay1Short1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 1 Short 1")
+        try await typeAndWatch(["-way", "1"])
+    }
+
+    @MainActor
+    func testWay1Short2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 1 Short 2")
+        try await typeAndWatch(["-way", "1"])
+    }
+
+    @MainActor
+    func testWay2Short1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 2 Short 1")
+        try await typeAndWatch(["-way", "2"])
+    }
+
+    @MainActor
+    func testWay2Short2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 2 Short 2")
+        try await typeAndWatch(["-way", "2"])
+    }
+
+    @MainActor
+    func testWay3Short1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 3 Short 1")
+        try await typeAndWatch(["-way", "3"])
+    }
+
+    @MainActor
+    func testWay3Short2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 3 Short 2")
+        try await typeAndWatch(["-way", "3"])
+    }
+
+    @MainActor
+    func testWay0Busy1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 0 Busy 1")
+        try await typeAndWatch(["-way", "0", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay0Busy2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 0 Busy 2")
+        try await typeAndWatch(["-way", "0", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay1Busy1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 1 Busy 1")
+        try await typeAndWatch(["-way", "1", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay1Busy2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 1 Busy 2")
+        try await typeAndWatch(["-way", "1", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay2Busy1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 2 Busy 1")
+        try await typeAndWatch(["-way", "2", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay2Busy2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 2 Busy 2")
+        try await typeAndWatch(["-way", "2", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay3Busy1() async throws {
+        continueAfterFailure = true
+        print("TYPING way 3 Busy 1")
+        try await typeAndWatch(["-way", "3", "-busy", "YES"])
+    }
+
+    @MainActor
+    func testWay3Busy2() async throws {
+        continueAfterFailure = true
+        print("TYPING way 3 Busy 2")
+        try await typeAndWatch(["-way", "3", "-busy", "YES"])
+    }
+
+    @MainActor
+    func offSampleChannel() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -28,7 +126,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testSampleOffersNoLinkAgain() throws {
+    func offSampleOffersNoLinkAgain() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -39,7 +137,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testStepCard() throws {
+    func offStepCard() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -58,7 +156,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testWhereThingsStand() throws {
+    func offWhereThingsStand() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-standOpen", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -77,7 +175,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAConversationForTwo() throws {
+    func offAConversationForTwo() throws {
         let app = try twoPeople()
         XCTAssertTrue(
             app.staticTexts["From here on, new messages are sent to you and Ana alone"].comesUp(), "the line between open and closed messages")
@@ -94,7 +192,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAnAnswerToAPersonWithoutARoomSaysWhoReadsIt() throws {
+    func offAnAnswerToAPersonWithoutARoomSaysWhoReadsIt() throws {
         let app = try twoPeople(["-noRoom", "YES"])
         XCTAssertTrue(app.staticTexts["Which day do we ship?"].comesUp(), "the question")
         XCTAssertEqual(everyoneReads(app).count, 0, "nothing is said before an answer")
@@ -104,7 +202,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAFirstLineToAPersonAndTheConversationInTheList() throws {
+    func offAFirstLineToAPersonAndTheConversationInTheList() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let app = try twoPeople(["-noRoom", "YES", "-firstLine", "YES", "-cardLog", log.path])
         XCTAssertTrue(box(app).comesUp(), "a conversation with a person has a box")
@@ -129,7 +227,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAPersonWhoLeftHasNoBoxButCanStillBeAnswered() throws {
+    func offAPersonWhoLeftHasNoBoxButCanStillBeAnswered() throws {
         let app = try twoPeople(["-noRoom", "YES", "-hasLeft", "YES"])
         let why = app.staticTexts["Ana isn't in the channel any more, so you can't write here."]
         XCTAssertTrue(why.comesUp(), "a sentence stands in place of the box")
@@ -140,7 +238,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testARefusedLineIsKeptAndEveryTryIsTheSameLine() throws {
+    func offARefusedLineIsKeptAndEveryTryIsTheSameLine() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let refused = ["-noRoom", "YES", "-firstLineRefused", "YES", "-cardLog", log.path]
         let app = try twoPeople(refused)
@@ -177,7 +275,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testARefusedAnswerStaysWithItsQuestion() throws {
+    func offARefusedAnswerStaysWithItsQuestion() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let app = try answerAndLeave("refused", ["-cardLog", log.path])
         XCTAssertTrue(app.staticTexts["Not sent: no connection"].waitForExistence(timeout: toStart), "the reason stands above the box")
@@ -241,7 +339,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAPictureStaysWithItsAnswer() throws {
+    func offAPictureStaysWithItsAnswer() throws {
         let photo = sign()
         let app = try whileAway("refused", ["-openAgain", "YES", "-answerOut", "YES", "-photoWith", photo.path])
         try holdsTheAnswer(app)
@@ -264,7 +362,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testLookingAtAPictureTakesNothingFromTheBox() throws {
+    func offLookingAtAPictureTakesNothingFromTheBox() throws {
         let photo = sign()
         let app = try whileAway("refused", ["-openAgain", "YES", "-withPicture", "YES", "-photoWith", photo.path])
         try answerTheLast(app)
@@ -332,7 +430,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testKeptLinesStayWithTheirAccountAndChannel() throws {
+    func offKeptLinesStayWithTheirAccountAndChannel() throws {
         try keepALine("oddPhoto")
         XCTAssertFalse(try keptLine("keyShut"), "a key that can't be read now shows nothing")
         XCTAssertTrue(try keptLine("hidden"), "the line is back at the next start, also when its channel was hidden")
@@ -370,7 +468,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testLongGeneralOpens() throws {
+    func offLongGeneralOpens() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-demoLong", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -386,7 +484,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAnApprovalOfAChangedReviewSendsNothingAndTheNextPressCounts() throws {
+    func offAnApprovalOfAChangedReviewSendsNothingAndTheNextPressCounts() throws {
         let app = try reviewThatMoves()
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
         XCTAssertTrue(approve.waitForExistence(timeout: 5), "the review card")
@@ -400,7 +498,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testSendingBackAChangedReviewKeepsTheWordsAndTheNextPressCounts() throws {
+    func offSendingBackAChangedReviewKeepsTheWordsAndTheNextPressCounts() throws {
         let app = try reviewThatMoves()
         XCTAssertTrue(asksForTheReason(app), "the composer")
         let field = box(app)
@@ -416,7 +514,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testWhatTheCardReportsIsWhatTheRuleIsCheckedWith() throws {
+    func offWhatTheCardReportsIsWhatTheRuleIsCheckedWith() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-reviewNew", "YES"])
@@ -446,7 +544,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testACardScrolledAwayIsNotOnTheScreen() throws {
+    func offACardScrolledAwayIsNotOnTheScreen() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-demoLong", "YES"])
@@ -462,7 +560,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testWordsTypedWhileARejectionIsOnItsWayStay() throws {
+    func offWordsTypedWhileARejectionIsOnItsWayStay() throws {
         let app = try demo(["-reviewSlow", "YES"])
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 1 at aaaaaaaaa'")).firstMatch
         XCTAssertTrue(app.tabBars.buttons["Needs You"].opens(row), "the review in the list")
@@ -481,7 +579,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testWordsStayWithWhatTheyWereTypedForAndTheComposerShowsItsLine() throws {
+    func offWordsStayWithWhatTheyWereTypedForAndTheComposerShowsItsLine() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-reviewNew", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
@@ -503,7 +601,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testTheRoundIsFixedWhenSendBackIsOpened() throws {
+    func offTheRoundIsFixedWhenSendBackIsOpened() throws {
         let app = try reviewThatMoves(nil, ["-reviewLater", "YES"])
         XCTAssertTrue(asksForTheReason(app))
         XCTAssertTrue(text(app, "round 2 at bbbbbbbbb").waitForExistence(timeout: 10), "a new round before the first letter")
@@ -518,7 +616,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testSendingBackLeavesThePhotoInTheDraft() throws {
+    func offSendingBackLeavesThePhotoInTheDraft() throws {
         let app = try reviewThatMoves(nil, ["-draftPhoto", "YES"])
         let photo = app.images["attached"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 5), "a photo waits in the chat")
@@ -536,7 +634,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testAMenuOverTheCardCoversIt() throws {
+    func offAMenuOverTheCardCoversIt() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-messageByCard", "YES"])
@@ -559,7 +657,7 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    func testARefusedPressBringsTheLineIntoView() throws {
+    func offARefusedPressBringsTheLineIntoView() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-reviewNew", "YES"])

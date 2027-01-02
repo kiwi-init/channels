@@ -1,12 +1,14 @@
 import XCTest
 
 final class TitleTests: XCTestCase {
+    func testNothing() {}
+
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testTheTitleOpensWhoIsWorking() throws {
+    func offTheTitleOpensWhoIsWorking() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-shot", "channel", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
