@@ -14,10 +14,12 @@ const roster = [
   seat("ana", of("u-ana", "ana")),
   seat("ana-2", of("u-ana", "ana")),
   seat("ana-old", { ...of("u-ana", "ana"), ...gone }),
-  seat("bo", { ...of("u-bo", "bo"), ...gone }),
+  seat("bo", { ...of("u-bo", "bo"), ...gone, answersDecisions: true }),
   seat("bo-2", of("u-bo", "bo")),
   seat("eve", { ...of("u-eve", "eve"), ...gone }),
   seat("cal"),
+  seat("kit", { ...of("u-bo", "bo"), ...gone, pk: "kit-before" }),
+  seat("kit", of("u-kit", "kit")),
   seat("bot", { kind: "agent", ...of("u-jon", "jon") }),
   seat("ana-bot", { kind: "agent", ...of("u-ana", "ana") }),
 ];
@@ -46,6 +48,15 @@ const lines: WakeSend[] = [
   { kind: "ask", esc: true, to: ["ana"] },
   { kind: "event", to: ["ana"] },
   { kind: "msg", ev: { op: "msg.edit" }, to: ["ana"] },
+  { kind: "ask", to: ["bo", "cal"] },
+  { kind: "ask", to: ["ana-old"] },
+  { kind: "ask", to: ["eve"] },
+  { kind: "ask", to: ["kit"] },
+  { kind: "msg", to: ["bo"] },
+  { kind: "ask", esc: true, to: ["bo"] },
+  { kind: "ask", esc: true, to: ["eve", "ana-old"] },
+  { kind: "ask", esc: true, to: ["kit"] },
+  { kind: "ask", esc: true, to: ["bo"], step: { holds: ["T7"] } },
 ];
 const cases = ["jon", "ana-2", "cal", "bot"].flatMap((me) =>
   places.flatMap((at) =>

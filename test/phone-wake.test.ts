@@ -95,6 +95,21 @@ describe("whose phones a message wakes", () => {
     expect(woken("bot", undefined, "ask", "ana")).toEqual([]);
   });
 
+  test("a name says which person is meant, also when that device is gone", () => {
+    const woken = (me: string, room: string | undefined, to: string, esc: boolean) =>
+      v.cases.find((c) => c.me === me && c.send.room === room && c.send.kind === "ask" && !("step" in c.send) && "esc" in c.send === esc && c.send.to?.[0] === to)?.want;
+    expect(woken("jon", undefined, "bo", false)).toEqual(["bo-2", "cal"]);
+    expect(woken("jon", "plans", "bo", false)).toEqual(["cal"]);
+    expect(woken("jon", undefined, "ana-old", false)).toEqual(["ana", "ana-2"]);
+    expect(woken("jon", undefined, "eve", false)).toEqual([]);
+    expect(woken("jon", undefined, "kit", false)).toEqual(["kit"]);
+    expect(woken("bot", undefined, "bo", true)).toEqual(["bo-2"]);
+    expect(woken("bot", "plans", "bo", true)).toEqual([]);
+    expect(woken("bot", undefined, "eve", true)).toEqual(["ana", "ana-2"]);
+    expect(woken("bot", undefined, "kit", true)).toEqual(["kit"]);
+    expect(woken("bot", undefined, "ana", true)).toEqual(["ana", "ana-2"]);
+  });
+
   test("someone who left isn't woken, and the list stops at MAX_WAKE", () => {
     expect(wakeList(channel([seat("gone", { active: false })]), "atlas", { kind: "ask", esc: true, to: ["gone"], step: {} })).toEqual([]);
     const crowd = Array.from({ length: MAX_WAKE + 5 }, (_, i) => seat(`p${i}`));

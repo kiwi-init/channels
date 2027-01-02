@@ -47,7 +47,7 @@ export function wakeList(state: WakeState, me: string, s: WakeSend): string[] {
   const people = new Set<string>();
   for (const name of named) {
     const seat = members.get(name);
-    if (seat?.active && isPerson(seat)) people.add(personOf(seat, seats));
+    if (seat && isPerson(seat)) people.add(personOf(seat, seats));
   }
   if (mine) people.delete(personOf(mine, seats));
   return seats

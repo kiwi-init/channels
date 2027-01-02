@@ -37,6 +37,7 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   let phone: { id: Identity };
   let bea: { id: Identity; ch: Channel };
   let cal: { id: Identity; ch: Channel };
+  let calPerson: Identity;
   let me = "";
   let old = 0;
   let theirs = "";
@@ -89,7 +90,8 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     tia = await joinPerson(s, "tia", person);
     phone = await joinDevice(s, person, "tia");
     bea = await joinPerson(s, "bea", await generateIdentity("bea-person"));
-    cal = await joinPerson(s, "cal", await generateIdentity("cal-person"));
+    calPerson = await generateIdentity("cal-person");
+    cal = await joinPerson(s, "cal", calPerson);
     await homeOf("mine", [s.owner, bot.id]);
     await homeOf("hers", [tia.id]);
     await s.ownerCh.send("an old open line", { to: ["tia"], dm: true });
@@ -191,6 +193,15 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     expect([...where, dmRoomFor(now, "cal", tia.id.pk)]).toEqual([oldest.id, oldest.id, oldest.id]);
     const listed = await hers("rooms");
     expect([listed.code, between(now, "tia").filter((r) => listed.out.includes(r.id))]).toEqual([0, []]);
+  });
+
+  test("a question to somebody whose first device is gone wakes the one they have now (#4000)", async () => {
+    const now = await joinDevice(s, calPerson, "cal");
+    const seats = [now.id, cal.id].map((id) => ({ ...id, label: "cal", code: s.code, roomId: s.roomId, access: {} })) as never;
+    expect(await registerPush(s.relay, seats, "b".repeat(64), false)).toMatchObject([{ ok: true }, { ok: true }]);
+    await cal.ch.leave();
+    expect((await state()).members.get("cal")?.active).toBe(false);
+    expect(await wokenBy(() => mine("send", "--to", "cal,bot", "--ask", "who has time?"))).toEqual([now.id.pk]);
   });
 
   test("somebody who has left gets nothing, and the reason is told", async () => {

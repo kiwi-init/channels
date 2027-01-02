@@ -147,7 +147,6 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
     let mut people: Vec<String> = Vec::new();
     for name in &named {
         if let Some(seat) = members.get(name)
-            && seat.active
             && is_person(seat)
         {
             people.push(person_of(seat, &seats));
