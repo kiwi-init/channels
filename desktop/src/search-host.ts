@@ -93,10 +93,6 @@ export class SearchHost {
     return out ? out.hits : null;
   }
 
-  async dropRoom(code: string, room: string): Promise<void> {
-    await this.call(code, "dropRoom", { room });
-  }
-
   async forget(code: string): Promise<void> {
     if (this.worker) await this.send(code, "forget", {}).catch(() => null);
     this.files.delete(code);

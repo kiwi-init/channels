@@ -98,10 +98,6 @@ export class SearchIndex {
     else this.drop([seq]);
   }
 
-  dropRoom(room: string): void {
-    this.db.prepare("DELETE FROM hits WHERE room = ?").run(room);
-  }
-
   search(query: string, rooms: readonly string[], limit: number): IndexHit[] {
     const match = matchQuery(query);
     if (!match || !rooms.length) return [];

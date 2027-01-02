@@ -71,17 +71,12 @@ describe("the index (T977)", () => {
     expect(index.around(10, [], 3)).toEqual([]);
   });
 
-  test("an edit replaces the text, a delete and a room's removal drop it", () => {
+  test("an edit replaces the text, a delete drops it", () => {
     const index = SearchIndex.empty();
-    index.put([
-      { seq: 1, room: "general", from: "jow", text: "first draft", at: 0 },
-      { seq: 2, room: "r-x", from: "jow", text: "secret plan", at: 0 },
-    ]);
+    index.put([{ seq: 1, room: "general", from: "jow", text: "first draft", at: 0 }]);
     index.retext(1, "final wording");
     expect(index.search("draft", ["general"], 10)).toEqual([]);
     expect(index.search("wording", ["general"], 10).map((h) => h.seq)).toEqual([1]);
-    index.dropRoom("r-x");
-    expect(index.search("plan", ["r-x"], 10)).toEqual([]);
     index.drop([1]);
     expect(index.count()).toBe(0);
   });
@@ -169,19 +164,6 @@ describe("the worker's core (T977)", () => {
     expect(await c.handle({ id: 1, op: "open", code: "c", file, key: k, roomId: ROOM })).toEqual({ through: 400 });
     const found = await c.handle({ id: 2, op: "search", code: "c", query: "note", rooms: ["general"], limit: 500 });
     expect(found && "hits" in found ? found.hits.length : 0).toBe(400);
-  });
-
-  test("dropping a room seals the index at once", async () => {
-    const file = join(dir, "drop.idx");
-    const k = key();
-    const core = new SearchCore();
-    await core.handle({ id: 1, op: "open", code: "c", file, key: k, roomId: ROOM });
-    await core.handle({ id: 2, op: "feed", code: "c", messages: lines(1, 10), inputs, from: 1 });
-    await core.handle({ id: 3, op: "dropRoom", code: "c", room: "general" });
-    const back = new SearchCore();
-    await back.handle({ id: 1, op: "open", code: "c", file, key: k, roomId: ROOM });
-    const found = await back.handle({ id: 2, op: "search", code: "c", query: "note", rooms: ["general"], limit: 500 });
-    expect(found && "hits" in found ? found.hits : null).toEqual([]);
   });
 
   test("rows from below the index fold it again from there, so a later delete hides the older message", async () => {
