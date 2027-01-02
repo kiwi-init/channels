@@ -365,9 +365,10 @@ export async function answerJoin(code: string, id: string, yes: boolean, choice?
 export const exportHistory: Actions["exportHistory"] = async (code, kind) => {
   const run = plainly(() => need(code))
   const b = bridge()
-  const [{ checkedState, exportNote, logExport, logFileName, transcript }, history] = await Promise.all([import("@kiwi/app/log-export.ts"), run.ch.history(0)])
-  const log = logExport(history)
-  const state = await checkedState(history, run.foldFrom, () => run.ch.snapshot().catch(() => null), run.state)
+  const [{ checkedState, exportNote, logExport, logFileName, transcript, withoutDirect }, history] = await Promise.all([import("@kiwi/app/log-export.ts"), run.ch.history(0)])
+  const checked = await checkedState(history, run.foldFrom, () => run.ch.snapshot().catch(() => null), { state: run.state, places: run.savedPlaces })
+  const { state } = checked
+  const log = withoutDirect(logExport(history), checked, run.me)
   const at = new Date()
   const title = openedChannel(code)?.title
   const text = kind === "log" ? log.text : transcript({ title, log, state, nameOf: (from) => nameIn(state, from), at })

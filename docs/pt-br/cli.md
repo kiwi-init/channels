@@ -31,7 +31,7 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi reply N "text"` | Responde a mensagem #N, na conversa dela |
 | `kiwi answering N` | Avisa que você está escrevendo uma resposta longa a uma mensagem enviada a vários; não impede ninguém de responder |
 | `kiwi react N ok` | Reage com um emoji ou um GIF, num momento de verdade, nunca no lugar de uma resposta |
-| `kiwi show N` | Uma mensagem completa com a conversa; imagens e arquivos salvos, documentos também como Markdown. As linhas de uma conversa direta entre duas pessoas só aparecem para as duas |
+| `kiwi show N` | Uma mensagem completa com a conversa; imagens e arquivos salvos, documentos também como Markdown. As linhas de uma conversa direta entre duas pessoas só aparecem para as duas. Isso não é um bloqueio: um Kiwi mais antigo ou outro programa no canal ainda pode mostrá-las |
 | `kiwi show T7` | O documento compartilhado de uma conversa, como texto |
 | `kiwi log` | Histórico recente; não marca nada como lido e deixa de fora as conversas diretas de outras pessoas. `--task`, `--json` |
 | `kiwi query 'SQL'` | Um select somente leitura sobre mensagens, tarefas, rodadas, membros e fatos. `--schema` lista as colunas |

@@ -1,6 +1,10 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Page } from "playwright-core";
+import { Channel } from "@kiwi/core/client.ts";
+import { generateIdentity } from "@kiwi/core/identity.ts";
+import { decodeJoinCode } from "@kiwi/core/join-code.ts";
+import { provePerson } from "@kiwi/core/person.ts";
 import { isolatedHarnessEnv } from "./harness-env.ts";
 import { runCall } from "./smoke-calls.ts";
 import { ownHome } from "../test/kiwi-home.ts";
@@ -105,6 +109,25 @@ export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: stri
   const joining = kiwi(["join", code, channel, "--relay", new URL("/", page.url()).href, "--as", agent], 90_000);
   await approve(page, agent);
   await joining;
+}
+
+export async function letPersonIn(page: Page, name: string): Promise<{ seat: { name: string; pk: string; xpk: string }; ch: Channel }> {
+  const code = await inviteCode(page);
+  const relay = new URL(page.url()).origin;
+  const id = await generateIdentity(name);
+  if (!id.xpk) throw new Error(`${name}'s new key has no exchange key`);
+  const person = await provePerson(await generateIdentity(`${name}-person`), decodeJoinCode(code).roomId, id.pk);
+  const { requestId } = await Channel.requestJoin(relay, code, id, { name }, { person });
+  const admitted = async (): Promise<Channel> => {
+    for (let i = 0; i < 180; i++) {
+      const now = await Channel.joinStatus(relay, code, id, requestId);
+      if (now.status === "approved") return new Channel(now.access, relay, id);
+      await Bun.sleep(500);
+    }
+    throw new Error(`${name} wasn't let in after 90 seconds`);
+  };
+  const [ch] = await Promise.all([admitted(), approve(page, name)]);
+  return { seat: { name, pk: id.pk, xpk: id.xpk }, ch };
 }
 
 export async function letAllIn(page: Page, agents: readonly string[]): Promise<void> {

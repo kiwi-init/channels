@@ -165,7 +165,7 @@ export default {
   "chat.feed.notes.paused.by": "{name}이(가) 에이전트를 일시 중지했습니다",
   "chat.feed.notes.resume": "재개",
   "chat.feed.notes.start.room": "#{room}의 시작입니다.",
-  "chat.feed.notes.dm.alone": "이 메시지는 나와 {name}에게만 보내집니다. 채널의 누구나 열어 볼 수는 있습니다.",
+  "chat.feed.notes.dm.alone": "이 메시지는 나와 {name}에게만 보내집니다. 다른 사람에게는 Kiwi에서 보이지 않지만, 다른 도구를 쓰면 볼 수 있습니다.",
   "chat.feed.notes.dm.everyone": "채널의 모든 사람이 {name}와(과) 나눈 메시지를 읽을 수 있습니다.",
   "chat.feed.notes.start.between": "{names}의 시작입니다.",
   "chat.feed.notes.nothing.yet": "아직 아무것도 없습니다.",

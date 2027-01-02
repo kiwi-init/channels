@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { decodeJoinCode } from "@kiwi/core/join-code.ts";
-import { agentCli, agentEnv, composer, handLead, inviteCode, letIn, newChannel, ownName, say, SEND } from "./drive-app.ts";
+import { agentCli, agentEnv, composer, handLead, inviteCode, letIn, letPersonIn, newChannel, ownName, say, SEND } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 import { runCall } from "./smoke-calls.ts";
 
@@ -450,6 +450,39 @@ process.exit(0);`,
   await page.locator(".v2-main .msg:not(.is-pending)", { hasText: "after the refused one" }).waitFor({ timeout: 15000 });
   const heard = await kiwi(["-c", OLD, "--as", NEXT, "log", "-n", "20"]);
   if (!heard.includes("after the refused one") || heard.includes("nowhere to put this")) throw new Error(`the agent heard: ${heard}`);
+  step(at);
+
+  at = "both downloads in Channel settings leave out what two other people wrote to each other, and say how many lines";
+  const SHARED = "with-others";
+  const OPEN_WORD = "for everybody in here";
+  const DIRECT_WORD = "marmalade";
+  await newChannel(page, SHARED, data);
+  const tia = await letPersonIn(page, "tia");
+  const bea = await letPersonIn(page, "bea");
+  await tia.ch.send(OPEN_WORD);
+  const two = await tia.ch.makeDm(bea.seat);
+  await tia.ch.send(DIRECT_WORD, { room: two });
+  await bea.ch.history(0);
+  await bea.ch.send(`${DIRECT_WORD} too`, { room: two });
+  await sidebar.getByRole("button", { name: new RegExp(`^${SHARED}`) }).click();
+  await page.locator(".v2-bar-title", { hasText: SHARED }).waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await sheet.getByRole("button", { name: "General" }).click();
+  const downloads = sheet.getByRole("button", { name: "Download", exact: true });
+  await until(async () => (await downloads.count()) === 2);
+  const downloaded = async (which: number): Promise<string> => {
+    const [file] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), downloads.nth(which).click()]);
+    await until(async () => (await downloads.count()) === 2);
+    return readFileSync(await file.path(), "utf8");
+  };
+  const readable = await downloaded(0);
+  const signed = await downloaded(1);
+  if (!readable.includes(OPEN_WORD) || !signed.includes(OPEN_WORD)) throw new Error("a download lacks what everybody can read");
+  if (readable.includes(DIRECT_WORD) || signed.includes(DIRECT_WORD)) throw new Error("a download has the words of two other people's direct conversation");
+  if (!readable.includes("3 lines are left out: they belong to direct conversations you aren't part of.")) throw new Error(`the transcript doesn't say what is left out: ${readable.slice(0, 600)}`);
+  if (!signed.startsWith('{"leftOut":3,')) throw new Error(`the signed log starts with ${signed.slice(0, 200)}`);
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached", timeout: 5000 });
   step(at);
 
   at = "Home lists the channel";

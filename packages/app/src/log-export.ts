@@ -4,17 +4,25 @@ import { inlineText } from "@kiwi/core/names.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { asSent } from "@kiwi/core/protocol-checks.ts";
 import type { ChannelState, FoldBase } from "@kiwi/core/state.ts";
+import { leftOut as unplacedLines, outsideOf } from "@kiwi/core/state/outside.ts";
 
 export interface LogExport {
   text: string;
   messages: readonly Message[];
   missing: number[];
   dropped: number;
+  direct: number;
+  unplaced: number;
 }
 
 export interface Exported {
   log: LogExport;
   state: ChannelState;
+}
+
+export interface Checked {
+  state: ChannelState;
+  places: unknown;
 }
 
 export type ExportKind = "log" | "transcript";
@@ -23,16 +31,15 @@ export async function checkedState(
   history: { messages: readonly Message[]; first: number | null },
   foldFrom: (messages: Message[], base: FoldBase | null) => ChannelState,
   snapshot: () => Promise<FoldBase | null>,
-  app: ChannelState,
-): Promise<ChannelState> {
+  app: Checked,
+): Promise<Checked> {
   const first = history.first ?? history.messages[0]?.seq ?? 1;
-  if (first <= 1) return foldFrom([...history.messages], null);
+  if (first <= 1) return { state: foldFrom([...history.messages], null), places: undefined };
   const base = await snapshot();
-  if (base && base.n >= first - 1)
-    return foldFrom(
-      history.messages.filter((m) => m.seq > base.n),
-      base,
-    );
+  if (base && base.n >= first - 1) {
+    const after = history.messages.filter((m) => m.seq > base.n);
+    return { state: foldFrom(after, base), places: base.olderPlaces };
+  }
   return app;
 }
 
@@ -45,7 +52,20 @@ export function logExport({ head, messages, first }: { head: number; messages: r
   const from = first ?? head + 1;
   const missing: number[] = [];
   for (let seq = from; seq <= head; seq++) if (!kept.has(seq)) missing.push(seq);
-  return { text: logLines(messages), messages, missing, dropped: Math.max(0, Math.min(from, head + 1) - 1) };
+  return { text: logLines(messages), messages, missing, dropped: Math.max(0, Math.min(from, head + 1) - 1), direct: 0, unplaced: 0 };
+}
+
+export function withoutDirect(log: LogExport, { state, places }: Checked, me: string): LogExport {
+  const outside = outsideOf(state, places, me);
+  const messages = log.messages.filter((m) => !outside.hides(m));
+  const unplaced = log.messages.filter((m) => outside.unsure(m)).length;
+  const direct = log.messages.length - messages.length - unplaced;
+  const notes = [
+    { leftOut: direct, why: "lines of direct conversations you aren't part of" },
+    { leftOut: unplaced, why: "lines whose conversation Kiwi no longer knows: it may be a direct one you aren't part of" },
+  ].filter((note) => note.leftOut > 0);
+  if (!notes.length) return log;
+  return { ...log, messages, direct, unplaced, text: [...notes.map((note) => `${JSON.stringify(note)}\n`), logLines(messages)].join("") };
 }
 
 const dropped = (n: number): string => (n ? `The relay had already dropped the oldest ${n === 1 ? "message" : `${n} messages`} to stay under its storage cap.` : "");
@@ -87,6 +107,8 @@ const quoted = (text: string): string =>
 
 const plain = (s: string, max: number): string => inlineText(s, max).replace(/[[\]()<>`*_&\\]/g, "");
 
+const ofOthers = (n: number): string => (n ? `${n === 1 ? "1 line is" : `${n} lines are`} left out: ${n === 1 ? "it belongs" : "they belong"} to direct conversations you aren't part of.` : "");
+
 const leftOut = (n: number): string =>
   n ? `${n === 1 ? "1 message is" : `${n} messages are`} left out, as the app leaves them out: forged, or against what the owner allows (the signed log still has them, each with its signature).` : "";
 
@@ -101,6 +123,8 @@ export function transcript({ title, log, state, nameOf, at }: { title: string | 
   const gaps = [
     log.missing.length ? `${unread(log.missing).replace(/^./, (c) => c.toUpperCase())}.` : "",
     dropped(log.dropped),
+    ofOthers(log.direct),
+    unplacedLines(log.unplaced),
     leftOut(log.messages.length - shown.length - notChecked),
     unchecked(notChecked),
   ].filter(Boolean);

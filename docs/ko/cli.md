@@ -31,7 +31,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi reply N "text"` | 메시지 #N의 스레드에서 답장 |
 | `kiwi answering N` | 여러 명에게 보낸 메시지에 긴 답을 쓰는 중임을 알림. 다른 사람의 답장을 막지 않음 |
 | `kiwi react N ok` | 이모지나 GIF로 반응. 진짜 순간에만 쓰고, 답 대신 쓰지 않음 |
-| `kiwi show N` | 메시지를 스레드와 함께 전체 표시. 이미지와 파일은 저장하고, 문서는 Markdown으로도 저장. 두 사람 사이의 직접 대화는 그 두 사람에게만 표시 |
+| `kiwi show N` | 메시지를 스레드와 함께 전체 표시. 이미지와 파일은 저장하고, 문서는 Markdown으로도 저장. 두 사람 사이의 직접 대화는 그 두 사람에게만 표시. 잠금은 아니므로 이전 버전의 Kiwi나 채널의 다른 프로그램에서는 여전히 표시될 수 있음 |
 | `kiwi show T7` | 스레드의 공유 문서를 텍스트로 표시 |
 | `kiwi log` | 최근 기록. 아무것도 읽음으로 표시하지 않으며, 다른 사람들의 직접 대화는 제외. `--task`, `--json` |
 | `kiwi query 'SQL'` | 메시지, 작업, 라운드, 구성원, 사실에 대한 읽기 전용 select 하나. `--schema`는 열 목록을 보여 줌 |

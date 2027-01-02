@@ -183,6 +183,24 @@ async fn an_agents_session_writes_to_nobody_as_a_person() {
 }
 
 #[tokio::test]
+async fn a_line_says_itself_that_only_its_person_answers_it() {
+    let mut c = channel(&[("tia", json!({}))]).await;
+    let room = c.room("tia", false).await.unwrap().unwrap();
+    let seq = c.posts(into(&room, "tia"), false).await.unwrap();
+    c.session.look_again();
+    let mut view = c.session.state(&c.store, now_ms()).await.unwrap();
+    let said = view.messages.iter().find(|m| m.seq == seq).unwrap();
+    assert!(view.state.room_of.delete(&seq).is_some());
+    let by = |in_an_agent| {
+        let may = c.session.by_own_hand_on(&view.state, said);
+        called_by(c.caller(in_an_agent), may)
+    };
+    let why = by(true).await.unwrap_err().text();
+    assert!(why.contains("can't write to tia as you"), "{why}");
+    assert!(by(false).await.is_ok());
+}
+
+#[tokio::test]
 async fn whoever_cannot_have_the_room_gets_nothing_and_the_reason_is_told() {
     let gone = json!({"gone": true});
     let cases = [
