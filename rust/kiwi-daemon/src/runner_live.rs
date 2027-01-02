@@ -11,7 +11,7 @@ use kiwi_core::brief::Given;
 use kiwi_harness::AgentEvent;
 use kiwi_harness::Quiet;
 use kiwi_harness::spec::TurnUsage;
-use kiwi_harness::{Instructions, Reminder};
+use kiwi_harness::{Change, Instructions, Part, Reminder, Told};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -79,9 +79,11 @@ struct Live {
     tries: u32,
     nudged: Option<i64>,
     /// Whether its session has its instructions, and whether its program runs now.
-    told: bool,
+    told: Told,
     runs: bool,
     handed: Handed,
+    /// What the instructions that were handed over last say it is here for.
+    handed_part: Option<Part>,
     in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
@@ -181,6 +183,8 @@ pub struct Wanted {
     pub people: Vec<crate::said::Letter>,
     pub said: usize,
     pub offline: bool,
+    /// What it is here for now.
+    pub part: Option<Part>,
 }
 
 /// Per hosted agent (`<channel>/<agent>`), what its harness is doing.
@@ -563,22 +567,29 @@ impl Runners {
     }
 
     pub fn is_told(&self, id: &str) -> bool {
-        self.live.lock().unwrap().get(id).is_some_and(|l| l.told)
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| l.told.is_yes())
     }
 
-    /// Whether the next prompt for `id` needs nothing new to go in front of it.
-    pub(crate) fn needs(&self, id: &str) -> Needs {
+    /// Whether the next prompt for `id` needs nothing new to go in front of it. `now` is what it
+    /// is here for, when the channel could be read.
+    pub(crate) fn needs(&self, id: &str, now: Option<&Part>) -> Needs {
         let all = self.live.lock().unwrap();
+        let knows = |l: &Live| {
+            let told = matches!(&l.told, Told::Yes(part) if part.as_ref() == now);
+            now.is_none() || (told && l.handed_part.as_ref() == now)
+        };
         match all.get(id) {
-            Some(l) if l.told && l.runs => Needs::Nothing,
-            Some(l) if l.told || l.handed != Handed::None => Needs::ALook,
+            Some(l) if l.told.is_yes() && l.runs && knows(l) => Needs::Nothing,
+            Some(l) if l.told.is_yes() || l.handed != Handed::None => Needs::ALook,
             _ => Needs::Instructions,
         }
     }
 
-    pub(crate) fn handed(&self, id: &str, now: Handed) {
+    pub(crate) fn handed(&self, id: &str, now: Handed, part: Option<Part>) {
         if let Some(l) = self.live.lock().unwrap().get_mut(id) {
             l.handed = now;
+            l.handed_part = part;
         }
     }
 
@@ -594,7 +605,7 @@ impl Runners {
     }
 
     /// The session `id` is in now, and whether that one has its instructions.
-    pub fn in_session(&self, id: &str, session: Option<&str>, told: bool) {
+    pub fn in_session(&self, id: &str, session: Option<&str>, told: Told) {
         let mut all = self.live.lock().unwrap();
         let l = all.entry(id.to_string()).or_default();
         l.session = session.filter(|s| !s.is_empty()).map(str::to_owned);
@@ -746,6 +757,11 @@ impl Runners {
             unread: msgs.len() + usize::from(gone.is_some()),
             lead,
             latest: msgs.iter().map(|m| m.seq).chain(gone).max(),
+            part: Some(part_of(
+                shared_role(&shared, channel, agent),
+                &view.state,
+                agent,
+            )),
             lead_name,
             owner: kiwi_core::mover::channel_owner(&view.state),
             seqs: msgs.iter().map(|m| m.seq).chain(gone).collect(),
@@ -1326,9 +1342,30 @@ pub(crate) enum Needs {
 }
 
 pub(crate) fn instructions_of(brief: kiwi_core::brief::Briefing) -> Instructions {
+    let part = brief.purpose.as_ref().map(|purpose| match purpose.lead {
+        true => Part::Lead,
+        false => Part::Role(purpose.role.clone()),
+    });
+    let told = brief.purpose.unwrap_or_default();
     Instructions {
         text: brief.text,
         standing: brief.standing,
+        part,
+        change: Change {
+            role: told.role_changed,
+            anew: told.anew,
+        },
+    }
+}
+
+fn shared_role(shared: &Shared, channel: &str, agent: &str) -> Option<String> {
+    crate::cmds::spawn::role_here(&shared.home, channel, agent)
+}
+
+fn part_of(role: Option<String>, state: &kiwi_core::ChannelState, agent: &str) -> Part {
+    match state.lead.as_deref() == Some(agent) {
+        true => Part::Lead,
+        false => Part::Role(kiwi_core::brief::role_of(state, agent, role.as_deref())),
     }
 }
 

@@ -10,7 +10,7 @@ use crate::runner_live::{Carry, Handed, LostTrack, Needs, Start, Try, Wanted, in
 use crate::said::book::New;
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
-use kiwi_harness::{AgentEvent, HarnessKind, Instructions, Permission, Refused, SessionSpec};
+use kiwi_harness::{AgentEvent, HarnessKind, Part, Permission, Refused, SessionSpec, Told};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -318,21 +318,26 @@ impl Turns {
         if news && !gave && why == Start::Messages && now.as_ref().is_some_and(|w| w.unread == 0) {
             return Look::Done;
         }
+        let part = now.as_ref().and_then(|now| now.part.clone());
         let carry = self.runners.carry(id);
         let brief = ask.as_mut().and_then(|ask| {
             let standing = ask.standing.take()?;
             let first = !ask.why.is_empty() && !self.runners.is_told(id);
-            first.then(|| Instructions {
-                text: std::mem::take(&mut ask.why),
-                standing,
+            let purpose = ask.purpose.take();
+            first.then(|| {
+                instructions_of(kiwi_core::brief::Briefing {
+                    text: std::mem::take(&mut ask.why),
+                    standing,
+                    purpose,
+                })
             })
         });
         match brief {
             Some(brief) => {
-                self.runners.handed(id, Handed::First);
+                self.runners.handed(id, Handed::First, brief.part.clone());
                 self.sup.instructions(id, brief);
             }
-            None if headless && !self.hand_over(id, start, ask.as_ref()).await => {
+            None if headless && !self.hand_over(id, start, ask.as_ref(), part.as_ref()).await => {
                 return Look::Done;
             }
             None => {}
@@ -360,7 +365,7 @@ impl Turns {
             self.runners.renudged(id);
             text
         };
-        let text = match text.is_empty() && self.runners.needs(id) == Needs::Instructions {
+        let text = match text.is_empty() && self.runners.needs(id, None) == Needs::Instructions {
             true => format!("You're {agent} in \"{channel}\". Check `kiwi listen --now`."),
             false => text,
         };
@@ -417,6 +422,7 @@ impl Turns {
         let access = shared.access(channel, agent);
         let room = access.as_ref().map(|a| a.room.clone()).unwrap_or_default();
         let mut heard = Vec::new();
+        let part = now.as_ref().and_then(|now| now.part.clone());
         if let Some(now) = now {
             let mut read = Vec::new();
             for l in std::mem::take(&mut now.people) {
@@ -463,7 +469,7 @@ impl Turns {
             }
             None => self.runners.renudged(id),
         }
-        if !self.hand_over(id, start, ask).await {
+        if !self.hand_over(id, start, ask, part.as_ref()).await {
             return false;
         }
         let rights = crate::said::rights(&shared, channel, agent).await;
@@ -507,12 +513,18 @@ impl Turns {
     /// Without any, the message waits up to a minute, and then the saved ones have to do.
     /// A session that was told gets the saved ones too after a start, in case its program can't
     /// resume it and opens another. False when the agent was stopped or left meanwhile.
-    async fn hand_over(&self, id: &str, start: u64, ask: Option<&WakeAsk>) -> bool {
+    async fn hand_over(
+        &self,
+        id: &str,
+        start: u64,
+        ask: Option<&WakeAsk>,
+        now: Option<&Part>,
+    ) -> bool {
         let Some((channel, agent)) = split(id) else {
             return false;
         };
         let is_here = || self.added.is(id, start);
-        let needs = self.runners.needs(id);
+        let needs = self.runners.needs(id, now);
         let most = match needs {
             Needs::Nothing => return is_here(),
             Needs::ALook => Duration::ZERO,
@@ -554,7 +566,7 @@ impl Turns {
             (!self.runners.was_handed(id)).then(|| text.into())
         };
         if let Some(now) = now.or_else(|| saved().map(instructions_of)) {
-            self.runners.handed(id, Handed::Read);
+            self.runners.handed(id, Handed::Read, now.part.clone());
             self.sup.instructions(id, now);
         }
         true
@@ -1006,8 +1018,9 @@ impl Harness for Supervised {
         let id = agent_id(&ask.channel, &ask.agent);
         let first = self.added.add(&id);
         if first {
-            self.runners.in_session(&id, ask.session.as_deref(), false);
-            self.runners.handed(&id, Handed::None);
+            self.runners
+                .in_session(&id, ask.session.as_deref(), Told::No);
+            self.runners.handed(&id, Handed::None, None);
             if ask.why != UNREAD_MESSAGES {
                 self.active.lock().unwrap().insert(id.clone());
             }
@@ -1016,11 +1029,16 @@ impl Harness for Supervised {
                     let launch = Launch::Headless(spec);
                     self.sup.add(id.clone(), launch, ask.session.clone());
                     let store = self.runners.shared().map(|shared| shared.store.clone());
-                    let told = store.and_then(|s| s.told(&ask.channel, &ask.agent).ok()?);
+                    let told = store.as_ref();
+                    let told = told.and_then(|s| s.told(&ask.channel, &ask.agent).ok()?);
                     let again = ask.standing.is_some() && !ask.why.is_empty();
                     if let Some(told) = told.filter(|t| ask.session.as_ref() == Some(t) && !again) {
-                        self.runners.in_session(&id, Some(&told), true);
-                        self.sup.told(id.clone(), told);
+                        let part =
+                            store.and_then(|s| s.told_part(&ask.channel, &ask.agent).ok()?);
+                        let part = part.as_deref().and_then(Part::read);
+                        self.runners
+                            .in_session(&id, Some(&told), Told::Yes(part.clone()));
+                        self.sup.told(id.clone(), told, part);
                     }
                 }
                 Err(e) => {
@@ -1231,7 +1249,7 @@ async fn keep_sessions(
                 }
                 let first = r.has_its_first(&id);
                 if let Some(now) = now.filter(|_| !first) {
-                    r.handed(&id, Handed::Read);
+                    r.handed(&id, Handed::Read, now.part.clone());
                     sup.instructions(&id, now);
                 }
                 if let Some(mut reminder) = reminder {
@@ -1313,8 +1331,8 @@ async fn keep_sessions(
                 agent,
                 session,
                 told,
-            } => (agent, session.clone(), *told),
-            SupEvent::SessionDropped { agent, .. } => (agent, None, false),
+            } => (agent, session.clone(), told.clone()),
+            SupEvent::SessionDropped { agent, .. } => (agent, None, Told::No),
             SupEvent::Refused { agent, refused } => {
                 let (turns, id, refused) = (turns.clone(), agent.clone(), refused.clone());
                 tokio::spawn(async move { turns.look_whether_kept(&id, &refused).await });
@@ -1336,12 +1354,16 @@ async fn keep_sessions(
             }
             _ => continue,
         };
-        runners.in_session(id, session.as_deref(), told);
+        runners.in_session(id, session.as_deref(), told.clone());
         let Some((channel, agent)) = split(id) else {
             continue;
         };
-        let knows = session.as_deref().filter(|_| told).unwrap_or_default();
-        let _ = store.set_told(channel, agent, knows);
+        let knows = session.as_deref().filter(|_| told.is_yes());
+        let part = match &told {
+            Told::Yes(Some(part)) => Some(part.saved()),
+            _ => None,
+        };
+        let _ = store.set_told(channel, agent, knows.unwrap_or_default(), part.as_deref());
         sync_runner_session(&home, channel, agent, session.as_deref());
         if let Ok(rows) = store.agents() {
             if let Some(mut row) = rows

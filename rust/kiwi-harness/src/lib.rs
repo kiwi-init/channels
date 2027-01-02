@@ -44,7 +44,7 @@ pub use protocol::{Harness, Out};
 pub use quiet::Quiet;
 pub use spec::{AgentEvent, Capabilities, Image, Permission, Said, SessionSpec, TurnUsage};
 pub use supervisor::{Knobs, Reminder, Run, SupEvent, Supervisor};
-pub use telling::{Instructions, Refused};
+pub use telling::{Change, Instructions, Part, Refused, Told};
 
 /// The adapter for a spec's harness, for a session in a process of its own.
 pub fn adapter(spec: &SessionSpec) -> Box<dyn Harness> {
