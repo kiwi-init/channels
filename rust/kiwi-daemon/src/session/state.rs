@@ -458,6 +458,7 @@ impl Session {
         let opened = self.open_rows(cached);
         self.log = Some(self.pool.rows(opened));
         self.recall_unopened(loaded.unopened);
+        self.unopened.recall_skipped(loaded.skipped);
         Ok(())
     }
 
@@ -854,12 +855,16 @@ impl Session {
             };
             let (fresh_msgs, page_first, page_head) = page;
             self.took(&fresh_msgs, page_head);
-            if let Some(first) = page_first.filter(|f| *f > from + 1) {
+            let read_to = self.unopened.skipped_through(from);
+            let covered = self.unopened.skipped_through(floor);
+            if let Some(first) = page_first.filter(|f| *f > read_to + 1) {
                 self.partial = true;
                 self.base = None;
                 self.behind.rebuilt();
                 self.owed_changes.push(Owed::Drop { first });
-            } else if let Some(begins) = known.filter(|b| b.relay > floor + 1) {
+            } else if let Some(begins) =
+                known.filter(|b| start.is_some_and(|f| f.min(b.relay) > covered + 1))
+            {
                 self.partial = true;
                 if self.base.take().is_some() {
                     self.behind.rebuilt();
