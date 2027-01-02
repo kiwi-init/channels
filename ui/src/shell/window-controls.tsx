@@ -3,7 +3,7 @@ import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
 import { t } from "~/i18n/i18n"
 import { useWindowMaximized } from "~/live/window-state"
-import { onWindows } from "~/shell/windows-keys"
+import { onWindows } from "~/shell/on-windows"
 
 type Control = (action: "minimize" | "maximize" | "close") => void
 
@@ -53,7 +53,6 @@ export function WindowControls({ control }: { control: Control }) {
 
 export function WindowsFrame() {
   const maximized = useWindowMaximized()
-  if (!onWindows()) return null
   return (
     <>
       {!maximized && <div className="wm-top-edge" />}

@@ -1,9 +1,9 @@
 import { startGlass } from "~/kit/glass"
 import { quietNativeMenu } from "~/kit/native-menu"
-import { startWindowsKeys } from "~/shell/windows-keys"
+import { onWindows } from "~/shell/on-windows"
 
 export function bootDesktop(): void {
   quietNativeMenu()
   startGlass()
-  startWindowsKeys()
+  if (onWindows()) void import("~/shell/windows-keys").then((m) => m.startWindowsKeys())
 }

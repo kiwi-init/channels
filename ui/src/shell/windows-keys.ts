@@ -10,8 +10,6 @@ type WindowsKey = { command: UiCommand } | { text: TextStep } | { window: "minim
 
 const TEXT: Record<string, TextStep> = { "=": "bigger", "+": "bigger", "-": "smaller", "0": "reset" }
 
-export const onWindows = (): boolean => typeof document !== "undefined" && document.documentElement.dataset["os"] === "windows"
-
 export function windowsKey(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">): WindowsKey | null {
   if (e.altKey || e.metaKey) return null
   if (!e.ctrlKey) return e.shiftKey ? null : e.key === "F11" ? { window: "fullscreen" } : e.key === "F1" ? { help: true } : null
@@ -39,7 +37,6 @@ function run(key: WindowsKey): void {
 }
 
 export function startWindowsKeys(): void {
-  if (!onWindows()) return
   window.addEventListener("keydown", (e) => {
     const key = e.defaultPrevented ? null : windowsKey(e)
     if (!key) return

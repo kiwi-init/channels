@@ -12,11 +12,12 @@ import { useNav, useGo, useActions, useTiles, useAppPrefs, useOpenToType } from 
 import { openMenu } from "~/kit/menu-open"
 import { inOrder, keepOrder, railItems, type Aim, type DropTarget, type Moving, type RailItem, type Slot } from "~/shell/rail-items"
 import { useTabs } from "~/shell/top-layout"
-import { WindowControls } from "~/shell/window-controls"
+import { onWindows } from "~/shell/on-windows"
 import { t } from "~/i18n/i18n"
 import { useSidebarHidden } from "@kiwi/app/sidebar-hidden.ts"
 
 const FolderTile = later(() => import("~/shell/rail-folder").then((m) => m.default))
+const WindowControls = later(() => import("~/shell/window-controls").then((m) => m.WindowControls))
 const UsageMeter = later(() => import("~/usage/meter").then((m) => m.UsageMeter))
 const RailCards = later(() => import("~/shell/updates").then((m) => m.RailCards))
 
@@ -233,7 +234,14 @@ export function Rail() {
   )
   return (
     <nav ref={strip} className="rail" aria-label={t("shell.rail.channels")}>
-      {document.documentElement.dataset["wm"] === "floating" && document.documentElement.dataset["os"] !== "windows" && createPortal(<WindowControls control={actions.windowControl} />, document.body)}
+      {document.documentElement.dataset["wm"] === "floating" &&
+        !onWindows() &&
+        createPortal(
+          <Suspense fallback={null}>
+            <WindowControls control={actions.windowControl} />
+          </Suspense>,
+          document.body
+        )}
       <ul
         ref={list}
         className={cx("rail-list", moving && "is-moving", over === "rail" && "is-drop")}

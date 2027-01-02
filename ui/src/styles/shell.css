@@ -1169,6 +1169,10 @@
   border-radius: 0;
 }
 
+.onb .wm-controls.is-windows .wm-btn {
+  color: var(--white);
+}
+
 .wm-top-edge {
   position: fixed;
   top: 0;
