@@ -253,7 +253,7 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
     const back = bytes(backup);
     const sealed = [main, back].some((b) => b !== null && isSealed(b));
     const found = await lookup(key);
-    if (found.kind === "locked") return refuse("your keyring holds Channels' store key but stayed locked, so it didn't give it", "locked");
+    if (found.kind === "locked") return refuse("your keyring stayed locked, so it didn't give Channels its store key", "locked");
     if (found.kind === "failed" && (sealed || platform !== "linux")) return refuse(keychainWhy(found.why), "keychain");
     if (found.kind === "none" && sealed) return refuse(keychainWhy("it holds no store key"), "keyless");
     if (main === null && back === null) {

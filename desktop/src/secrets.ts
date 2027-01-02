@@ -11,7 +11,10 @@ export interface Secrets {
 
 export type LibsecretLookup = (application: string) => string | null | Promise<string | null>;
 
+export type KeyringSays = "held" | "not-held" | "no-answer" | "no-keyring";
+
 export interface KeyDeps {
   secrets: Secrets;
   libsecret: LibsecretLookup;
+  keyringSays: (item: SecretItem) => Promise<KeyringSays>;
 }

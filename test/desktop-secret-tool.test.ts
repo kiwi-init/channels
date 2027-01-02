@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { elKeySources } from "../desktop/src/keys-el.ts";
 import { secretTool, type SecretTool } from "../desktop/src/secret-tool.ts";
-import { keychainKey, openStore, STORE_FILE, type OpenStore } from "../desktop/src/store-v2.ts";
+import { keychainKey, openStore, seal, STORE_FILE, type OpenStore } from "../desktop/src/store-v2.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -98,5 +100,73 @@ describe.if(process.platform !== "win32")("a secret-tool that ends before it rea
       process.off("uncaughtException", caught);
     }
     expect(loose).toEqual([]);
+  });
+});
+
+const LOCKED_SEARCH = `printf '[/1]\\nlabel = \\nschema = org.freedesktop.Secret.Generic\\n'; echo "secret-tool: Cannot get secret of a locked object" >&2; exit 0`;
+const NO_KEYRING = `echo "secret-tool: The name org.freedesktop.secrets was not provided by any .service files" >&2; exit 1`;
+
+function answering(says: { lookup: string; store?: string; search: string }): { dir: string; open: () => Promise<OpenStore>; tool: SecretTool } {
+  const dir = mkdtempSync(join(tmpdir(), "kiwi-secret-tool-"));
+  dirs.push(dir);
+  const file = join(dir, "secret-tool");
+  writeFileSync(file, `#!/bin/sh\ncase "$1" in\n  lookup) ${says.lookup} ;;\n  store) cat > /dev/null; ${says.store ?? "exit 1"} ;;\n  search) ${says.search} ;;\nesac\n`);
+  chmodSync(file, 0o755);
+  const tool = secretTool(() => file, 300);
+  const keys = elKeySources("Channels Test", "linux", { secrets: tool.secrets, libsecret: () => null, keyringSays: tool.keyringSays });
+  return { dir, tool, open: () => openStore({ dir, key: keys.key, legacy: async () => ({ kind: "none" }), platform: "linux" }) };
+}
+
+describe.if(process.platform !== "win32")("what the app's own secret-tool says about the keyring decides what an empty answer means", () => {
+  const item = { service: "Channels Test", name: "store-key" };
+  const sealedIn = (dir: string): Buffer => {
+    const raw = seal("{}", randomBytes(32));
+    writeFileSync(join(dir, STORE_FILE), raw);
+    return raw;
+  };
+
+  test("a key that's there is held, also while locked; an empty list isn't; no answer and no keyring are told apart", async () => {
+    const says = (search: string) => answering({ lookup: "exit 1", search }).tool.keyringSays(item);
+    expect(await says(LOCKED_SEARCH)).toBe("held");
+    expect(await says("exit 0")).toBe("not-held");
+    expect(await says("exec sleep 20")).toBe("no-answer");
+    expect(await says(NO_KEYRING)).toBe("no-keyring");
+  });
+
+  test("a cancelled window on a sealed store is a locked keyring, and so is a keyring that doesn't answer; the store stays as it was", async () => {
+    for (const search of [LOCKED_SEARCH, "exec sleep 20"]) {
+      const k = answering({ lookup: "exit 1", search });
+      const raw = sealedIn(k.dir);
+      expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+      expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+    }
+  });
+
+  test("a sealed store whose key is nowhere is still the lost key", async () => {
+    const k = answering({ lookup: "exit 1", search: "exit 0" });
+    sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "keyless" });
+  });
+
+  test("a first start waits for the keyring and writes no store until it took the key", async () => {
+    const k = answering({ lookup: "exit 1", store: "exit 1", search: "exit 0" });
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(existsSync(join(k.dir, STORE_FILE))).toBe(false);
+  });
+
+  test("quitting a first start while the keyring's window is open writes no store", async () => {
+    const begun = join(tmpdir(), `kiwi-asked-${randomBytes(6).toString("hex")}`);
+    dirs.push(begun);
+    const k = answering({ lookup: `touch "${begun}"; exec sleep 20`, search: "exit 0" });
+    const opening = k.open();
+    while (!existsSync(begun)) await Bun.sleep(5);
+    await k.tool.end();
+    expect(await opening).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(existsSync(join(k.dir, STORE_FILE))).toBe(false);
+  });
+
+  test("a desktop with no keyring at all starts as it did", async () => {
+    const k = answering({ lookup: NO_KEYRING, store: NO_KEYRING, search: NO_KEYRING });
+    expect(await k.open()).toMatchObject({ kind: "open", sealed: false });
   });
 });

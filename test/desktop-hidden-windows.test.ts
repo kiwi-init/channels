@@ -14,8 +14,6 @@ const NO_WINDOWS_PROGRAM = [
   'legacy-keys.ts: execFile("dbus-send")',
   'menus-el.ts: execFile("dbus-send")',
   "open.ts: spawn passed on",
-  'secret-service.ts: execFile("gdbus")',
-  'secret-service.ts: execFile("gdbus")',
   "secret-tool.ts: execFile(file())",
   "signer.ts: execFile(cmd)",
   'updater.ts: spawn("/bin/sh")',
