@@ -574,9 +574,30 @@ fn unflagged(h: &str, env: &Map<String, Value>) -> bool {
     })
 }
 
+/// Whether the MiMoCode plugin or Pi extension is no text a kiwi wrote, so `migrate_extension`
+/// leaves it as it is.
+fn extension_changed(h: &str, env: &Map<String, Value>) -> bool {
+    let unchanged: fn(&str) -> bool = match h {
+        "mimo" => xh::mimo_unchanged,
+        "pi" => xh::pi_unchanged,
+        _ => return false,
+    };
+    harness_path(h, env)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|text| !unchanged(&text))
+}
+
 fn extra_hooks_status(h: &str, env: &Map<String, Value>) -> &'static str {
     if extra_installed(h, env) {
-        return "installed";
+        return match h {
+            "mimo" if extension_changed(h, env) => {
+                "installed (changed since kiwi wrote it, so kiwi no longer updates it; `kiwi hooks install mimo` replaces it)"
+            }
+            "pi" if extension_changed(h, env) => {
+                "installed (changed since kiwi wrote it, so kiwi no longer updates it; `kiwi hooks install pi` replaces it)"
+            }
+            _ => "installed",
+        };
     }
     if matches!(h, "codex" | "gemini" | "grok") && unflagged(h, env) {
         return "not installed (its hooks are from an older kiwi: kiwi hooks install)";
@@ -616,7 +637,7 @@ pub fn status(home: &Path, c: &CmdParams) -> Out {
             continue;
         }
         let raw_text = extra_hooks_status(h, &c.env);
-        let (state, text) = if raw_text == "installed" {
+        let (state, text) = if raw_text.starts_with("installed") {
             ("installed", raw_text)
         } else if raw_text != "not installed" {
             ("outdated", raw_text)
@@ -2268,6 +2289,16 @@ mod hooks_status_tests {
         assert!(plain.contains("gemini: not detected\n"));
         assert!(plain.contains("cursor: off\n"));
         assert!(plain.contains("agy: installed"));
+        for h in ["pi", "mimo"] {
+            assert!(plain.contains(&format!("{h}: installed (changed since kiwi wrote it")));
+            install_extra_at(&home, h, env.as_object().unwrap(), "/bin/kiwi").unwrap();
+            let args = json!({ "_": [h] });
+            let one = status(
+                &home,
+                &params(&["hooks", "status"], args, env.clone(), false),
+            );
+            assert_eq!(one.unwrap()["text"], format!("{h}: installed"));
+        }
 
         let one = status(
             &home,

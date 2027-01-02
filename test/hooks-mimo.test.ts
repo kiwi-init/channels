@@ -454,7 +454,12 @@ test("kiwi hook listen run from MiMoCode rewrites a plugin of Kiwi's from an old
   await kiwi(["hooks", "install", "mimo"]);
   const path = join(dir, "plugin", "kiwi.ts");
   const current = readFileSync(path, "utf8");
-  writeFileSync(path, current.replace("RETRY_MS = 30_000", "RETRY_MS = 60_000"));
+  const listen = /^const LISTEN = (".*");$/m.exec(current)?.[1] ?? "";
+  const earlier = readFileSync(join(import.meta.dir, "..", "rust", "kiwi-core", "src", "templates", "mimo-plugin-2.ts.in"), "utf8");
+  writeFileSync(
+    path,
+    earlier.replace("__LISTEN_JSON__", () => listen),
+  );
   await kiwi(["hook", "listen"], JSON.stringify({ session_id: "ses_hook", cwd: dir, hook_event_name: "listen", landed: null }));
   expect(readFileSync(path, "utf8")).toBe(current);
 }, 20_000);
