@@ -75,8 +75,7 @@ function rulesHold(view: BrowserView): Promise<boolean> {
   );
 }
 
-function iconFile(): string {
-  const bundled = path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico");
+function iconFile(bundled: string): string {
   try {
     return keptIcon(bundled, path.join(dataDir, "icons"));
   } catch (err) {
@@ -89,11 +88,12 @@ function iconFile(): string {
 async function identify(win: Pointer): Promise<void> {
   const id = ebHost.app.identifier();
   const launcher = path.join(path.dirname(process.execPath), "launcher.exe");
-  const icon = iconFile();
+  const bundled = path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico");
+  const icon = iconFile(bundled);
   await showIcon(win, icon).catch(logMainError);
   await identifyWindow(win, id, APP_NAME, launcher, icon).catch(logMainError);
   const shortcuts = process.env["APPDATA"] ? await shortcutsOf(process.env["APPDATA"], APP_NAME).catch((err): string[] => (logMainError(err), [])) : [];
-  for (const shortcut of shortcuts) await identifyShortcut(shortcut, id, launcher, icon).catch(logMainError);
+  for (const shortcut of shortcuts) await identifyShortcut(shortcut, id, launcher, icon, bundled).catch(logMainError);
 }
 
 export async function createWindow(keyring: KeyringState | null = null, unreadable: Unreadable | null = null): Promise<BrowserWindow | null> {

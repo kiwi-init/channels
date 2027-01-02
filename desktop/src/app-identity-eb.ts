@@ -31,6 +31,7 @@ const RELEASE = 2;
 const STORE = { getValue: 5, setValue: 6, commit: 7 };
 const LINK = { getPath: 3, getIconLocation: 16, setIconLocation: 17 };
 const HASH_LETTERS = 12;
+const KEPT_NAME = /^channels-[0-9a-f]{12}\.ico$/i;
 const FILE = { load: 5, save: 6 };
 
 const wide = (text: string): Buffer => Buffer.from(`${text}\0`, "utf16le");
@@ -59,11 +60,24 @@ export const pinnedFolder = (appData: string): string => path.win32.join(appData
 export function keptIcon(bundled: string, dir: string): string {
   const bytes = fs.readFileSync(bundled);
   const kept = path.join(dir, `channels-${createHash("sha256").update(bytes).digest("hex").slice(0, HASH_LETTERS)}.ico`);
-  if (!fs.existsSync(kept)) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(kept, bytes);
+  if (fs.existsSync(kept)) return kept;
+  fs.mkdirSync(dir, { recursive: true });
+  const partial = `${kept}.part`;
+  fs.writeFileSync(partial, bytes);
+  try {
+    fs.renameSync(partial, kept);
+  } catch (err) {
+    // another Channels starting at the same moment put the same file there first
+    if (!fs.existsSync(kept)) throw err;
   }
   return kept;
+}
+
+export function oursToChange(current: string, launcher: string, bundled: string, dir: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!current) return true;
+  const file = current.replace(/%([^%]+)%/g, (whole, name: string) => env[name] ?? whole);
+  if (samePath(file, launcher) || samePath(file, bundled)) return true;
+  return samePath(path.win32.dirname(file), dir) && KEPT_NAME.test(path.win32.basename(file));
 }
 
 async function shell() {
@@ -189,14 +203,15 @@ export async function shortcutsOf(appData: string, name: string): Promise<string
   return [startMenuShortcut(appData, name), path.win32.join(desktop(), `${name}.lnk`), ...held.map((file) => path.win32.join(pinned, file))];
 }
 
-export async function identifyShortcut(shortcut: string, appId: string, launcher: string, icon: string): Promise<void> {
+export async function identifyShortcut(shortcut: string, appId: string, launcher: string, icon: string, bundled: string): Promise<void> {
   if (!fs.existsSync(shortcut)) return;
   const { openLink, readText, write } = await shell();
   const link = openLink(shortcut);
   try {
     if (!samePath(link.target(), launcher)) return;
     const named = readText(link.store, "appId") === appId;
-    const drawn = samePath(link.icon(), icon);
+    const has = link.icon();
+    const drawn = samePath(has, icon) || !oursToChange(has, launcher, bundled, path.win32.dirname(icon));
     if (named && drawn) return;
     if (!named) write(link.store, { appId });
     if (!drawn) link.setIcon(icon);

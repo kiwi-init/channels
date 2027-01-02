@@ -152,23 +152,88 @@ function Test-Taskbar($Screen, [string]$File) {
   $picture.Dispose()
   , $found
 }
-$screen = $null
-if ($win) {
-  $shown = Join-Path $PSScriptRoot "../build/icons-windows/24x24.png"
+function Wait-Taskbar([string]$File, [double]$Within) {
   for ($i = 0; $i -lt 20; $i++) {
-    if ($screen) { $screen.Dispose() }
-    $screen = Get-Screen
-    $found = Test-Taskbar $screen $shown
-    if ($found[0] -le 3) { break }
+    if ($script:screen) { $script:screen.Dispose() }
+    $script:screen = Get-Screen
+    $found = Test-Taskbar $script:screen $File
+    if ($found[0] -le $Within) { break }
     Start-Sleep -Milliseconds 500
   }
+  , $found
+}
+function New-PlainIcon([string]$File, [string]$Picture) {
+  $sizes = 16, 32, 48, 256
+  $plain = { param($size)
+    $bitmap = New-Object System.Drawing.Bitmap $size, $size
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.Clear([System.Drawing.Color]::Magenta)
+    $graphics.Dispose()
+    $bitmap
+  }
+  $images = @($sizes | ForEach-Object {
+    $bitmap = & $plain $_
+    $bytes = New-Object System.IO.MemoryStream
+    $bitmap.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Dispose()
+    , $bytes.ToArray()
+  })
+  $out = New-Object System.IO.MemoryStream
+  $writer = New-Object System.IO.BinaryWriter $out
+  $writer.Write([uint16]0); $writer.Write([uint16]1); $writer.Write([uint16]$sizes.Count)
+  $at = 6 + 16 * $sizes.Count
+  for ($i = 0; $i -lt $sizes.Count; $i++) {
+    $writer.Write([byte]($sizes[$i] % 256)); $writer.Write([byte]($sizes[$i] % 256)); $writer.Write([byte]0); $writer.Write([byte]0)
+    $writer.Write([uint16]1); $writer.Write([uint16]32); $writer.Write([uint32]$images[$i].Length); $writer.Write([uint32]$at)
+    $at += $images[$i].Length
+  }
+  foreach ($image in $images) { $writer.Write([byte[]]$image) }
+  $writer.Flush()
+  [System.IO.File]::WriteAllBytes($File, $out.ToArray())
+  $small = & $plain 24
+  $small.Save($Picture, [System.Drawing.Imaging.ImageFormat]::Png)
+  $small.Dispose()
+}
+function Open-With([string]$Icon) {
+  & $ours | Stop-Process -Force -ErrorAction SilentlyContinue
+  for ($i = 0; $i -lt 40 -and (& $ours); $i++) { Start-Sleep -Milliseconds 250 }
+  Copy-Item -LiteralPath $Icon -Destination $bundled -Force
+  Start-Process -FilePath $launcher -WorkingDirectory (Split-Path $launcher) | Out-Null
+  $window = $null
+  for ($i = 0; $i -lt 90 -and -not $window; $i++) { Start-Sleep -Milliseconds 500; $window = & $find }
+  $window
+}
+$script:screen = $null
+$found = $null
+$shown = Join-Path $PSScriptRoot "../build/icons-windows/24x24.png"
+if ($win) {
+  $found = Wait-Taskbar $shown 3
   Write-Output ("icon: the taskbar, 24 pixels at {0},{1}, differs from the original reduced to 24 by {2:n1} of 255" -f $found[1], $found[2], $found[0])
   if ($found[0] -gt 3) { $problems += ("the taskbar doesn't show the Channels icon as the original reduced to 24 pixels: its nearest 24 pixels differ by {0:n1} of 255" -f $found[0]) }
 }
 if ($Shot) {
-  if (-not $screen) { $screen = Get-Screen }
-  $screen.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
+  if (-not $script:screen) { $script:screen = Get-Screen }
+  $script:screen.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
   Write-Output "screenshot: $Shot"
+}
+if ($found -and $found[0] -le 3 -and $icon) {
+  $other = Join-Path $stage "other.ico"
+  $otherShown = Join-Path $stage "other-24.png"
+  $kept = Join-Path $stage "channels.ico"
+  New-PlainIcon $other $otherShown
+  Copy-Item -LiteralPath $bundled -Destination $kept
+  $win = Open-With $other
+  $before = Wait-Taskbar $otherShown 8
+  Write-Output ("icon: as a version with another icon, the taskbar shows that icon within {0:n1} of 255" -f $before[0])
+  if (-not $win) { $problems += "no window titled Channels within 45 s of opening a version with another icon" }
+  elseif ($before[0] -gt 8) { $problems += ("a version with another icon didn't get it onto the taskbar: the nearest 24 pixels differ from it by {0:n1} of 255" -f $before[0]) }
+  $win = Open-With $kept
+  $after = Wait-Taskbar $shown 3
+  Write-Output ("icon: after the update to this version, the taskbar differs from the original reduced to 24 by {0:n1} of 255" -f $after[0])
+  if (-not $win) { $problems += "no window titled Channels within 45 s of opening the app after the update" }
+  elseif ($after[0] -gt 3) { $problems += ("after an update the taskbar kept the icon of the version before: its nearest 24 pixels differ from this version's by {0:n1} of 255" -f $after[0]) }
+  $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk"))
+  if ($link.IconLocation -ne "$icon,0") { $problems += "after the update the Start menu shortcut has the icon '$($link.IconLocation)', not $icon,0" }
 }
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output "process: $($_.ProcessName) pid $($_.Id) window $($_.MainWindowHandle) titled '$($_.MainWindowTitle)'" }
 $logs = @(@($root, (Join-Path $env:APPDATA "com.kiwiinit.channels"), (Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels")) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Include *.log -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)

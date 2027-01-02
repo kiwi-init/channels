@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { iconFile, iconGroup, iconImages } from "../desktop/scripts/eb-icon.ts";
-import { keptIcon, pinnedFolder, propertyKey, samePath, startMenuShortcut } from "../desktop/src/app-identity-eb.ts";
+import { keptIcon, oursToChange, pinnedFolder, propertyKey, samePath, startMenuShortcut } from "../desktop/src/app-identity-eb.ts";
 
 const images = iconImages(path.resolve(import.meta.dirname, "../desktop/build/icons-windows"));
 
@@ -55,6 +55,38 @@ test("the icon Windows is pointed at is kept under a name that changes when the 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an icon file left half written by a start that died is written again, whole", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-icon-"));
+  try {
+    const bundled = path.join(dir, "channels.ico");
+    fs.writeFileSync(bundled, iconFile(images));
+    const kept = keptIcon(bundled, path.join(dir, "icons"));
+    fs.rmSync(kept);
+    fs.writeFileSync(`${kept}.part`, fs.readFileSync(bundled).subarray(0, 100));
+    expect(keptIcon(bundled, path.join(dir, "icons"))).toBe(kept);
+    expect(fs.readFileSync(kept).equals(fs.readFileSync(bundled))).toBe(true);
+    expect(fs.readdirSync(path.join(dir, "icons"))).toEqual([path.basename(kept)]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a shortcut's icon is changed only when it is one Channels gave it, never one a person chose", () => {
+  const app = "C:\\Users\\me\\AppData\\Local\\com.kiwiinit.channels\\stable";
+  const launcher = `${app}\\app\\bin\\launcher.exe`;
+  const bundled = `${app}\\app\\Resources\\app\\assets\\channels.ico`;
+  const dir = `${app}\\icons`;
+  const ours = (current: string): boolean => oursToChange(current, launcher, bundled, dir, { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" });
+  expect(ours("")).toBe(true);
+  expect(ours(launcher.toUpperCase())).toBe(true);
+  expect(ours(bundled)).toBe(true);
+  expect(ours(`${dir}\\channels-0123456789ab.ico`)).toBe(true);
+  expect(ours("%LOCALAPPDATA%\\com.kiwiinit.channels\\stable\\icons\\channels-0123456789ab.ico")).toBe(true);
+  expect(ours(`${dir}\\mine.ico`)).toBe(false);
+  expect(ours("C:\\Users\\me\\Pictures\\channels-0123456789ab.ico")).toBe(false);
+  expect(ours("C:\\Windows\\System32\\shell32.dll")).toBe(false);
 });
 
 test("the shortcuts a person pinned to the taskbar are looked for where Windows keeps them", () => {
