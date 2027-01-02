@@ -6,6 +6,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import { MAX_WAKE } from "@kiwi/core/push.ts";
 import { handedOver, type ChannelState, type Member } from "@kiwi/core/state.ts";
 import type { Room } from "@kiwi/core/state/types.ts";
+import v from "../rust/kiwi-core/vectors/phone_wake.json";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
 import { Room as PhoneRoom } from "../ios/engine/room.ts";
@@ -77,6 +78,36 @@ describe("whose phones a message wakes", () => {
 
   test("a room the channel's state doesn't know yet wakes nobody", () => {
     expect(wakeList(state, "win", { kind: "ask", esc: true, to: ["jow"], room: "not-known-yet" })).toEqual([]);
+  });
+
+  test("a line in a room for two and a person's question wake whom they are for, as the Rust command's cases say", () => {
+    const state = { members: new Map(v.members as never), rooms: new Map(v.rooms as never) } as Pick<ChannelState, "members" | "rooms">;
+    for (const { me, send, want } of v.cases) expect([me, send, wakeList(state, me, send as never)]).toEqual([me, send, want]);
+    const woken = (me: string, room: string | undefined, kind: string | undefined, to?: string) =>
+      v.cases.find((c) => c.me === me && c.send.room === room && c.send.kind === kind && !("esc" in c.send) && !("ev" in c.send) && c.send.to?.[0] === to)?.want;
+    expect(woken("jon", "with-ana", undefined)).toEqual(["ana", "ana-2"]);
+    expect(woken("ana-2", "with-ana", undefined)).toEqual(["jon", "jon-2"]);
+    expect(woken("cal", "with-ana", undefined)).toEqual([]);
+    expect(woken("jon", "with-bo", undefined)).toEqual(["bo-2"]);
+    expect(woken("jon", undefined, "ask", "ana")).toEqual(["ana", "ana-2"]);
+    expect(woken("jon", "plans", "ask", "ana")).toEqual([]);
+    expect(woken("jon", undefined, "msg", "ana")).toEqual([]);
+    expect(woken("bot", undefined, "ask", "ana")).toEqual([]);
+  });
+
+  test("a name says which person is meant, also when that device is gone", () => {
+    const woken = (me: string, room: string | undefined, to: string, esc: boolean) =>
+      v.cases.find((c) => c.me === me && c.send.room === room && c.send.kind === "ask" && !("step" in c.send) && "esc" in c.send === esc && c.send.to?.[0] === to)?.want;
+    expect(woken("jon", undefined, "bo", false)).toEqual(["bo-2", "cal"]);
+    expect(woken("jon", "plans", "bo", false)).toEqual(["cal"]);
+    expect(woken("jon", undefined, "ana-old", false)).toEqual(["ana", "ana-2"]);
+    expect(woken("jon", undefined, "eve", false)).toEqual([]);
+    expect(woken("jon", undefined, "kit", false)).toEqual(["kit"]);
+    expect(woken("bot", undefined, "bo", true)).toEqual(["bo-2"]);
+    expect(woken("bot", "plans", "bo", true)).toEqual([]);
+    expect(woken("bot", undefined, "eve", true)).toEqual(["ana", "ana-2"]);
+    expect(woken("bot", undefined, "kit", true)).toEqual(["kit"]);
+    expect(woken("bot", undefined, "ana", true)).toEqual(["ana", "ana-2"]);
   });
 
   test("someone who left isn't woken, and the list stops at MAX_WAKE", () => {

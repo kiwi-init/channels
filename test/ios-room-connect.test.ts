@@ -209,7 +209,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
     hears(older, made);
     tells({ _tag: "Synced", head: 3 });
     await toAna(room);
-    expect(sent).toEqual([["yes", { kind: "msg", room: "dm000001", wake: [] }]]);
+    expect(sent).toEqual([["yes", { kind: "msg", room: "dm000001", wake: ["pk-ana"] }]]);
     room.stop();
   });
 
@@ -238,6 +238,7 @@ describe("a phone writes to a person in the room for the two of them (#3756)", (
       ["> `can you come?`\n\nyes", "dm000009", undefined, undefined, undefined],
       ["yes", undefined, undefined, ["bot"], true],
     ]);
+    expect(sent.map(([, o]) => o.wake)).toEqual([["pk-ana"], []]);
     room.stop();
   });
 
