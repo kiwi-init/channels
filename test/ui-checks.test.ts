@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { running } from "../scripts/ci-owned.ts";
 import { asCommands, ELSEWHERE, partNamed, PARTS, scriptOf } from "../scripts/ui-checks.ts";
 import { spawnOwned } from "./owned.ts";
 
@@ -48,6 +49,31 @@ describe("the lists of UI checks that CI runs", () => {
     expect(log).toContain("started echo quick\n");
     expect(log).toContain("started sleep 20\n");
     expect(log).not.toContain("] sleep 20");
+  });
+
+  const ran = async (checks: string[], ...args: string[]) => {
+    const run = spawnOwned(["bun", "scripts/ci-parallel.ts", "-j", "2", ...args], { cwd: root, stdin: new Blob([checks.join("\n")]), stdout: "pipe", stderr: "pipe" });
+    const [log, errors, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return { log, errors, code, left: [...`${log}${errors}`.matchAll(/^left (\d+)$/gm)].map((found) => Number(found[1])) };
+  };
+
+  test("a check over its time is stopped with all it started, by name and with what it said, and the others still run", async () => {
+    const long = "setsid sleep 51 & echo left $!; sleep 52";
+    const { log, errors, code, left } = await ran([long, "echo quick", "echo last"], "--limit-s", "1");
+    expect(code).toBe(1);
+    expect(errors).toMatch(/✗ \[\d\.\ds\] \(stopped after 1 s\) setsid sleep 51/);
+    expect(errors).toContain(`1 failed:\n  stopped after 1 s: ${long}`);
+    expect(log).toContain("2/3 passed");
+    expect(left.length).toBe(1);
+    expect(left.filter(running)).toEqual([]);
+  });
+
+  test("what a check leaves running is stopped when it ends, and doesn't hold the run up", async () => {
+    const { log, code, left } = await ran(["setsid sleep 53 & echo left $!"]);
+    expect(code).toBe(0);
+    expect(log).toContain("1/1 passed");
+    expect(left.length).toBe(1);
+    expect(left.filter(running)).toEqual([]);
   });
 
   test("a list is handed on one command a line, as it stands", () => {
