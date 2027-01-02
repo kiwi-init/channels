@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { iconFile, iconGroup, iconImages } from "../desktop/scripts/eb-icon.ts";
 
-const images = iconImages(path.resolve(import.meta.dirname, "../desktop/build/icons"));
+const images = iconImages(path.resolve(import.meta.dirname, "../desktop/build/icons-dark"));
 
 test("the Windows icon file holds every size's picture where its entry says", () => {
   const file = iconFile(images);
