@@ -188,6 +188,17 @@ fn each_shell_has_its_own_file_and_an_unknown_one_only_sees_the_line() {
         "{told}"
     );
     assert_eq!(p.text("xdg/fish/conf.d/kiwi.fish"), fish);
+    let o = p
+        .command("setup")
+        .env("SHELL", "/usr/bin/fish")
+        .env("XDG_CONFIG_HOME", "~/.config")
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        told.contains("~/.config/fish/conf.d/kiwi.fish already names"),
+        "{told}"
+    );
     let told = run("SHELL", Path::new("/usr/bin/nu"));
     assert!(
         told.contains(&line()) && !told.contains("Add it?"),

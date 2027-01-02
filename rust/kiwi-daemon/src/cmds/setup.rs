@@ -160,6 +160,7 @@ fn names(line: &str, folder: &str) -> bool {
 
 pub(super) fn fish_dir(env: &Env, home: &Path) -> PathBuf {
     said(env, "XDG_CONFIG_HOME")
+        .filter(|dir| Path::new(dir).is_absolute())
         .map_or_else(|| home.join(".config"), PathBuf::from)
         .join("fish")
 }
