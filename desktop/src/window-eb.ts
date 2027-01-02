@@ -24,13 +24,14 @@ import { snapshot, store } from "./store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { ownAppImage, startsAgain } from "./update-asset.ts";
 import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
-import { showWithin } from "./show-guard.ts";
+import { showFrom, showWithin } from "./show-guard.ts";
 import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
 import { showIcon } from "./window-icon-eb.ts";
 import { minWindowWidth } from "./window-size.ts";
 
 const APP_NAME = "Channels";
 const SHOW_WITHIN_MS = 8_000;
+const TASKBAR_CATCHES_UP_MS = 3_000;
 
 const rgb = (hex: string): number => Number.parseInt(hex.slice(1), 16);
 
@@ -85,7 +86,7 @@ function iconFile(bundled: string): string {
   }
 }
 
-async function identify(win: Pointer): Promise<void> {
+async function identify(win: Pointer): Promise<number> {
   const id = ebHost.app.identifier();
   const launcher = path.join(path.dirname(process.execPath), "launcher.exe");
   const bundled = path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico");
@@ -93,7 +94,9 @@ async function identify(win: Pointer): Promise<void> {
   await showIcon(win, icon).catch(logMainError);
   await identifyWindow(win, id, APP_NAME, launcher, icon).catch(logMainError);
   const shortcuts = process.env["APPDATA"] ? await shortcutsOf(process.env["APPDATA"], APP_NAME).catch((err): string[] => (logMainError(err), [])) : [];
-  for (const shortcut of shortcuts) await identifyShortcut(shortcut, id, launcher, icon, bundled).catch(logMainError);
+  let written = 0;
+  for (const shortcut of shortcuts) if (await identifyShortcut(shortcut, id, launcher, icon, bundled).catch((err): boolean => (logMainError(err), false))) written = Date.now();
+  return written ? written + TASKBAR_CATCHES_UP_MS : 0;
 }
 
 export async function createWindow(keyring: KeyringState | null = null, unreadable: Unreadable | null = null): Promise<BrowserWindow | null> {
@@ -136,7 +139,7 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
     rpc: bridge,
     ...(uiFromChannel ? { viewsRoot: uiViewsRoot() } : {}),
   });
-  if (process.platform === "win32" && win.ptr) await identify(win.ptr);
+  const taskbarReadyAt = process.platform === "win32" && win.ptr ? await identify(win.ptr) : 0;
   mark("webview");
   const webview = win.webview;
   view = webview;
@@ -225,7 +228,9 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
     quiet = false;
     if (closing || stayHidden || win.isVisible()) return;
     shown = true;
-    win.show();
+    showFrom(taskbarReadyAt, Date.now(), () => {
+      if (!closing && !win.isVisible()) win.show();
+    });
   });
   const guard = showWithin(SHOW_WITHIN_MS, {
     shown: () => shown || closing,

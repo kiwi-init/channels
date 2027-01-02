@@ -882,7 +882,7 @@ jobs:
           retention-days: 7
           path: |
             desktop/release-eb/artifacts/*
-            ${{ runner.temp }}/windows-start.png
+            ${{ runner.temp }}/windows-start*.png
           if-no-files-found: warn
 
   ios:

@@ -26,6 +26,7 @@ const CLSCTX_INPROC_SERVER = 1;
 const STGM_READWRITE = 2;
 const SHCNE_UPDATEITEM = 0x2000;
 const SHCNF_PATHW = 5;
+const SHCNF_FLUSH = 0x1000;
 const QUERY_INTERFACE = 0;
 const RELEASE = 2;
 const STORE = { getValue: 5, setValue: 6, commit: 7 };
@@ -177,7 +178,7 @@ async function shell() {
       },
       save(): void {
         check(CFunction({ ptr: method(persisted, FILE.save), args: ["ptr", "ptr", "i32"], returns: "i32" })(persisted, null, 1), `to save ${file}`);
-        shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, wide(file), null);
+        shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSH, wide(file), null);
       },
       close: () => [store, persisted, link].forEach(release),
     };
@@ -203,19 +204,20 @@ export async function shortcutsOf(appData: string, name: string): Promise<string
   return [startMenuShortcut(appData, name), path.win32.join(desktop(), `${name}.lnk`), ...held.map((file) => path.win32.join(pinned, file))];
 }
 
-export async function identifyShortcut(shortcut: string, appId: string, launcher: string, icon: string, bundled: string): Promise<void> {
-  if (!fs.existsSync(shortcut)) return;
+export async function identifyShortcut(shortcut: string, appId: string, launcher: string, icon: string, bundled: string): Promise<boolean> {
+  if (!fs.existsSync(shortcut)) return false;
   const { openLink, readText, write } = await shell();
   const link = openLink(shortcut);
   try {
-    if (!samePath(link.target(), launcher)) return;
+    if (!samePath(link.target(), launcher)) return false;
     const named = readText(link.store, "appId") === appId;
     const has = link.icon();
     const drawn = samePath(has, icon) || !oursToChange(has, launcher, bundled, path.win32.dirname(icon));
-    if (named && drawn) return;
+    if (named && drawn) return false;
     if (!named) write(link.store, { appId });
     if (!drawn) link.setIcon(icon);
     link.save();
+    return !drawn;
   } finally {
     link.close();
   }
