@@ -20,6 +20,12 @@ const MARK: &str = "# kiwi";
 /// The MiMoCode plugin, with `__LISTEN_JSON__` standing for the JSON string of its listen command.
 /// Generated from `mimoPluginSource` in src/hooks/install/mimo.ts, so the bytes match TS.
 const MIMO_TEMPLATE: &str = include_str!("templates/mimo-plugin.ts.in");
+/// What released kiwis before this template wrote as the MiMoCode plugin (v0.20.3 and v0.20.5), as
+/// `PI_EARLIER` is for Pi.
+const MIMO_EARLIER: [&str; 2] = [
+    include_str!("templates/mimo-plugin-1.ts.in"),
+    include_str!("templates/mimo-plugin-2.ts.in"),
+];
 /// The Pi extension, with `__HOOKS_JSON__` standing for its hook commands object. Generated from
 /// `piExtensionSource` in src/hooks/install/pi.ts.
 const PI_TEMPLATE: &str = include_str!("templates/pi-extension.ts.in");
@@ -505,16 +511,20 @@ fn pi_filled(template: &str, commands: [&str; 4]) -> String {
         .replace("__HOOKS_JSON__", &block)
 }
 
-/// Whether a Pi extension file is, to the letter, what an earlier kiwi wrote.
-pub fn pi_outdated(text: &str) -> bool {
+/// The program in a listen command that is, to the letter, one Kiwi writes.
+fn listening_program(command: &str) -> Option<String> {
+    let program = command.strip_suffix(&format!(" hook listen {MARK}"))?;
+    let bare = program.strip_prefix('\'')?.strip_suffix('\'')?;
+    let bin = bare.replace("'\\''", "'");
+    (hook_command(&bin, None, "listen") == command).then_some(bin)
+}
+
+fn pi_written_from(text: &str, templates: &[&str]) -> bool {
     let commands = || {
         let (_, rest) = text.split_once("const HOOKS: Record<Hook, string> = ")?;
         let (block, _) = rest.split_once(";\n")?;
         let all: Map<String, Value> = serde_json::from_str(block).ok()?;
-        let tail = format!(" hook listen {MARK}");
-        let program = all.get("listen")?.as_str()?.strip_suffix(&tail)?;
-        let bare = program.strip_prefix('\'')?.strip_suffix('\'')?;
-        let bin = bare.replace("'\\''", "'");
+        let bin = listening_program(all.get("listen")?.as_str()?)?;
         Some(
             ["session-start", "prompt", "stop", "listen"]
                 .map(|hook| hook_command(&bin, None, hook)),
@@ -522,21 +532,39 @@ pub fn pi_outdated(text: &str) -> bool {
     };
     commands().is_some_and(|c| {
         let c = c.each_ref().map(String::as_str);
-        PI_EARLIER.iter().any(|was| pi_filled(was, c) == text)
+        templates.iter().any(|t| pi_filled(t, c) == text)
     })
 }
 
-/// Whether a MiMoCode plugin file is one an earlier kiwi wrote.
-pub fn mimo_outdated(text: &str) -> bool {
+/// Whether a Pi extension file is, to the letter, what an earlier kiwi wrote.
+pub fn pi_outdated(text: &str) -> bool {
+    pi_written_from(text, &PI_EARLIER)
+}
+
+/// Whether a Pi extension file is, to the letter, what this kiwi or an earlier one wrote.
+pub fn pi_unchanged(text: &str) -> bool {
+    pi_written_from(text, &[PI_TEMPLATE]) || pi_outdated(text)
+}
+
+fn mimo_written_from(text: &str, templates: &[&str]) -> bool {
     let listen = text
         .lines()
         .find_map(|l| l.strip_prefix("const LISTEN = ")?.strip_suffix(';'))
         .and_then(|j| serde_json::from_str::<String>(j).ok());
     listen.is_some_and(|listen| {
-        text.contains(MIMO_MARK_LINE)
-            && is_ours(&listen, "listen", None)
-            && text != mimo_source(&listen)
+        listening_program(&listen).is_some()
+            && templates.iter().any(|t| mimo_filled(t, &listen) == text)
     })
+}
+
+/// Whether a MiMoCode plugin file is, to the letter, what an earlier kiwi wrote.
+pub fn mimo_outdated(text: &str) -> bool {
+    mimo_written_from(text, &MIMO_EARLIER)
+}
+
+/// Whether a MiMoCode plugin file is, to the letter, what this kiwi or an earlier one wrote.
+pub fn mimo_unchanged(text: &str) -> bool {
+    mimo_written_from(text, &[MIMO_TEMPLATE]) || mimo_outdated(text)
 }
 
 /// Whether a Pi extension file is one Kiwi wrote (TS piExtensionOurs).
@@ -546,8 +574,14 @@ pub fn pi_ours(text: &str) -> bool {
 
 /// The MiMoCode plugin source that runs `listen_command` (TS mimoPluginSource).
 pub fn mimo_source(listen_command: &str) -> String {
+    mimo_filled(MIMO_TEMPLATE, listen_command)
+}
+
+fn mimo_filled(template: &str, listen_command: &str) -> String {
     let listen = serde_json::to_string(listen_command).expect("a string serialises");
-    MIMO_TEMPLATE.replace("__LISTEN_JSON__", &listen)
+    template
+        .replace("\r\n", "\n")
+        .replace("__LISTEN_JSON__", &listen)
 }
 
 #[cfg(test)]
@@ -660,6 +694,34 @@ mod tests {
         assert!(src.contains(MIMO_MARK_LINE));
         assert!(!src.contains("__LISTEN_JSON__"));
     }
+
+    #[test]
+    fn a_mimo_plugin_is_outdated_only_as_an_earlier_kiwi_wrote_it() {
+        let listen = hook_command("/x/kiwi", None, "listen");
+        let now = mimo_source(&listen);
+        assert!(!mimo_outdated(&now) && mimo_unchanged(&now));
+        for earlier in MIMO_EARLIER {
+            let was = mimo_filled(earlier, &listen);
+            assert!(mimo_outdated(&was) && mimo_unchanged(&was) && was != now);
+            let odd = hook_command("/x's/kiwi", None, "listen");
+            assert!(mimo_outdated(&mimo_filled(earlier, &odd)));
+        }
+        for text in MIMO_EARLIER
+            .map(|t| mimo_filled(t, &listen))
+            .iter()
+            .chain([&now])
+        {
+            for theirs in [
+                text.replace("RETRY_MS = 30_000", "RETRY_MS = 5_000"),
+                text.replace("'/x/kiwi'", "nice '/x/kiwi'"),
+                format!("{text}// mine\n"),
+            ] {
+                assert!(&theirs != text);
+                assert!(!mimo_outdated(&theirs) && !mimo_unchanged(&theirs));
+            }
+        }
+        assert!(!mimo_outdated("export const Mine = async () => ({});\n"));
+    }
 }
 
 #[cfg(test)]
@@ -689,7 +751,8 @@ mod pi_codex_gemini_tests {
             .map(|hook| hook_command("/x/kiwi", None, hook));
         let commands = commands.each_ref().map(String::as_str);
         let now = pi_source(commands);
-        assert!(!pi_outdated(&now));
+        assert!(!pi_outdated(&now) && pi_unchanged(&now));
+        assert!(!pi_unchanged(&format!("{now}// mine\n")));
         for earlier in PI_EARLIER {
             let was = pi_filled(earlier, commands);
             assert!(pi_outdated(&was) && was != now);

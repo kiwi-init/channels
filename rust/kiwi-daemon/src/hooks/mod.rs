@@ -1326,6 +1326,47 @@ mod tests {
     }
 
     #[test]
+    fn a_listening_mimo_has_its_older_plugin_rewritten_and_one_a_person_changed_left_alone() {
+        use kiwi_core::extra_hooks::{mimo_outdated, mimo_unchanged};
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("plugin/kiwi.ts");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let after = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            let listens = HookParams {
+                event: LISTEN.into(),
+                harness: None,
+                input: json!({ "session_id": "s1", "cwd": home.path(), "landed": null }),
+                cwd: home.path().into(),
+                env: obj(json!({
+                    "MIMOCODE": "1",
+                    "MIMOCODE_SESSION_ID": "s1",
+                    "KIWI_MIMO_DIR": home.path(),
+                })),
+            };
+            run(home.path(), listens, None, vec![]);
+            std::fs::read_to_string(&file).unwrap()
+        };
+        for earlier in [
+            include_str!("../../../kiwi-core/src/templates/mimo-plugin-1.ts.in"),
+            include_str!("../../../kiwi-core/src/templates/mimo-plugin-2.ts.in"),
+        ] {
+            let old = earlier
+                .replace("\r\n", "\n")
+                .replace("__LISTEN_JSON__", "\"'/old/kiwi' hook listen # kiwi\"");
+            let now = after(&old);
+            assert!(mimo_unchanged(&now) && !mimo_outdated(&now));
+            assert!(!now.contains("/old/kiwi"));
+            assert_eq!(after(&now), now);
+            for text in [&old, &now] {
+                let theirs = text.replace("RETRY_MS = 30_000", "RETRY_MS = 5_000");
+                assert_ne!(&theirs, text);
+                assert_eq!(after(&theirs), theirs);
+            }
+        }
+    }
+
+    #[test]
     fn a_pi_that_confirms_its_wakes_is_still_woken_when_another_session_took_its_seat() {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join("extensions/kiwi.ts");
