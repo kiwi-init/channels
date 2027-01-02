@@ -126,8 +126,13 @@ fn status(low: &str, codes: &[&str]) -> bool {
     })
 }
 
+fn too_many(low: &str) -> bool {
+    status(low, &["429"]) || says(low, &["(429)"])
+}
+
 fn spent(low: &str) -> bool {
-    says(low, SPENT) && !says(low, &["disk quota"])
+    (says(low, SPENT) && !says(low, &["disk quota"]))
+        || (says(low, &["limit exhausted"]) && too_many(low))
 }
 
 fn until(text: &str, now: i64) -> Option<String> {
@@ -305,7 +310,7 @@ pub(crate) fn why_failed(error: Option<&str>, now: i64) -> (Reason, bool) {
         return (Reason::OwnTurn, true);
     }
     let spent = spent(&low);
-    let reason = if spent || says(&low, RATE) || status(&low, &["429"]) {
+    let reason = if spent || says(&low, RATE) || too_many(&low) {
         Reason::Limit {
             until: until(text, now),
         }
@@ -358,6 +363,12 @@ mod tests {
             ("error: insufficient_quota", &limit, true),
             ("Credit balance is too low", &limit, true),
             ("last status: 429 Too Many Requests", &limit, false),
+            (
+                "API Error: Request rejected (429) \u{b7} [1310][Weekly/Monthly Limit Exhausted. Your limit will reset at 2027-01-07 22:15:03][0]",
+                &limit,
+                true,
+            ),
+            ("API Error: Request rejected (429)", &limit, false),
             ("Your prompt was flagged as a risk", &Reason::Content, false),
             ("It goes against our Usage Policy", &Reason::Content, false),
             ("initialize: not signed in", &Reason::SignedOut, false),
@@ -374,6 +385,8 @@ mod tests {
             ("max turns", &Reason::Unknown, false),
             ("disk quota exceeded", &Reason::Unknown, false),
             ("read 429 lines", &Reason::Unknown, false),
+            ("retry limit exhausted", &Reason::Unknown, false),
+            ("heap exhausted", &Reason::Unknown, false),
         ] {
             assert_eq!(
                 why_failed(Some(text), NOW),
@@ -419,6 +432,14 @@ mod tests {
                     "2027-01-01T23:10:57Z",
                     "2027-01-02T07:10:57Z",
                     "2027-01-02T10:10:57Z",
+                ],
+            ),
+            (
+                "API Error: Request rejected (429) \u{b7} [1310][Weekly/Monthly Limit Exhausted. Your limit will reset at 2027-01-07 22:15:03][0]",
+                vec![
+                    "2027-01-07T14:15:03Z",
+                    "2027-01-07T22:15:03Z",
+                    "2027-01-08T01:15:03Z",
                 ],
             ),
             ("resets 2027-01-01 20:10:57", vec!["2027-01-01T23:10:57Z"]),
