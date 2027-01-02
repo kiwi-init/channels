@@ -110,7 +110,8 @@ async function shell() {
       const value = Buffer.alloc(VARIANT_BYTES);
       value.writeUInt16LE(VT_LPWSTR, 0);
       value.writeBigUInt64LE(BigInt(ptr(held)), POINTER_BYTES);
-      check(setValue(store, propertyKey(key), value), `to set ${key}`);
+      const result = setValue(store, propertyKey(key), value);
+      check(result, `to set ${key} in ${held.length} bytes`);
     }
     check(CFunction({ ptr: method(store, STORE.commit), args: ["ptr"], returns: "i32" })(store), "to keep the properties");
   };

@@ -44,7 +44,7 @@ function Get-Drawn([scriptblock]$Draw, [int]$Size) {
 function Test-Icon([string]$What, $Icon) {
   if (-not $Icon) { return "$What has no icon" }
   $size = $Icon.Width
-  $file = Join-Path $PSScriptRoot "../build/icons-dark/${size}x${size}.png"
+  $file = Join-Path $PSScriptRoot "../build/icons-windows/${size}x${size}.png"
   if (-not (Test-Path -LiteralPath $file)) { return "$What has an icon of $size pixels, and there is no $file to compare it with" }
   $picture = [System.Drawing.Image]::FromFile((Resolve-Path $file))
   $area = New-Object System.Drawing.Rectangle 0, 0, $size, $size

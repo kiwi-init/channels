@@ -86,7 +86,7 @@ if (os === "win") {
   const swapped = [...mismatches(root, pins), ...unpinned(root, "bin", pins).map((f) => `${f}: nobody pinned it`)];
   if (swapped.length) throw new Error(`eb-post-build: the ${key} app's Electrobun files aren't Livewire ${PINS.electrobun}'s pinned ones (desktop/electrobun-pins.json): ${swapped.join("; ")}`);
   console.log(`eb-post-build: the ${key} app's ${Object.keys(pins).length} Electrobun files match Livewire ${PINS.electrobun}'s pins`);
-  const images = iconImages(path.join(desktop, "build", "icons-dark"));
+  const images = iconImages(path.join(desktop, "build", "icons-windows"));
   fs.writeFileSync(path.join(app, "assets", "channels.ico"), iconFile(images));
   await setExeIcon(path.join(root, "bin", "launcher.exe"), images);
   console.log("eb-post-build: bin/launcher.exe and the app's window have the Channels icon; bin/bun.exe stays as signed");
