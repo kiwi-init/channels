@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import path from "node:path";
 
 import { iconFile, iconGroup, iconImages } from "../desktop/scripts/eb-icon.ts";
+import { propertyKey, samePath, startMenuShortcut } from "../desktop/src/app-identity-eb.ts";
 
 const images = iconImages(path.resolve(import.meta.dirname, "../desktop/build/icons-dark"));
 
@@ -24,4 +25,14 @@ test("the icon group of an executable names its pictures by number", () => {
   expect(group.length).toBe(6 + 14 * images.length);
   expect(images.map((_, i) => group.readUInt16LE(6 + 14 * i + 12))).toEqual(images.map((_, i) => i + 1));
   expect(images.map((_, i) => group.readUInt32LE(6 + 14 * i + 8))).toEqual(images.map((m) => m.png.length));
+});
+
+test("the taskbar identity is written under Windows' own property key", () => {
+  expect(propertyKey("appId").toString("hex")).toBe("55284c9f799f394ba8d0e1d42de1d5f305000000");
+});
+
+test("only the Start menu shortcut that opens this copy of the app gets its identity", () => {
+  expect(startMenuShortcut("C:\\Users\\me\\AppData\\Roaming", "Channels")).toBe("C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Channels.lnk");
+  expect(samePath("C:\\Apps\\bin\\launcher.exe", "c:\\apps\\bin\\Launcher.exe")).toBe(true);
+  expect(samePath("C:\\Apps\\bin\\launcher.exe", "C:\\Other\\bin\\launcher.exe")).toBe(false);
 });

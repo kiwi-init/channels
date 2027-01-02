@@ -1,7 +1,9 @@
+import type { Pointer } from "bun:ffi";
 import fs from "node:fs";
 import path from "node:path";
 import Electrobun, { BrowserWindow, PATHS, Utils, type BrowserView } from "electrobun/main";
 
+import { identifyShortcut, identifyWindow, startMenuShortcut } from "./app-identity-eb.ts";
 import { onOurPage, preloadSource, toPageScript } from "./eb-bridge.ts";
 import { glassWindow, lookMarks } from "./frost-eb.ts";
 import { keys, keysToPage } from "./keys-start-eb.ts";
@@ -27,6 +29,7 @@ import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
 import { showIcon } from "./window-icon-eb.ts";
 import { minWindowWidth } from "./window-size.ts";
 
+const APP_NAME = "Channels";
 const SHOW_WITHIN_MS = 8_000;
 
 const rgb = (hex: string): number => Number.parseInt(hex.slice(1), 16);
@@ -72,6 +75,14 @@ function rulesHold(view: BrowserView): Promise<boolean> {
   );
 }
 
+async function identify(win: Pointer): Promise<void> {
+  const id = ebHost.app.identifier();
+  const launcher = path.join(path.dirname(process.execPath), "launcher.exe");
+  await showIcon(win, path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico")).catch(logMainError);
+  await identifyWindow(win, id, APP_NAME, launcher).catch(logMainError);
+  if (process.env["APPDATA"]) await identifyShortcut(startMenuShortcut(process.env["APPDATA"], APP_NAME), id, launcher).catch(logMainError);
+}
+
 export async function createWindow(keyring: KeyringState | null = null, unreadable: Unreadable | null = null): Promise<BrowserWindow | null> {
   const index = fs.readFileSync(path.join(PATHS.VIEWS_FOLDER, "..", PAGE_TEMPLATE), "utf8");
   let current = index;
@@ -112,7 +123,7 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
     rpc: bridge,
     ...(uiFromChannel ? { viewsRoot: uiViewsRoot() } : {}),
   });
-  if (process.platform === "win32" && win.ptr) await showIcon(win.ptr, path.join(PATHS.VIEWS_FOLDER, "..", "assets", "channels.ico"), ebHost.app.identifier()).catch(logMainError);
+  if (process.platform === "win32" && win.ptr) await identify(win.ptr);
   mark("webview");
   const webview = win.webview;
   view = webview;
