@@ -89,6 +89,13 @@ describe("APNs wakes", () => {
     expect(sent[1]!.headers.authorization).toBe(first!.headers.authorization);
   });
 
+  test("wakes for one phone in one channel replace each other, another channel's or phone's don't (#4032)", async () => {
+    const { fetch: f, sent } = fakeFetch(() => new Response(null, { status: 200 }));
+    const other = { token: "b2".repeat(32), tag: "t".repeat(64) };
+    await (await pusher(f)).send([wake(), wake({ seq: 8 }), wake({ tag: "tag-67890", seq: 9 }), wake(other)]);
+    expect(sent.map((s) => s.headers["apns-collapse-id"])).toEqual(["tag-12345", "tag-12345", "tag-67890", other.tag]);
+  });
+
   test("the provider token is signed again after 40 minutes", async () => {
     let t = 1_800_000_000_000;
     const { fetch: f, sent } = fakeFetch(() => new Response(null, { status: 200 }));
