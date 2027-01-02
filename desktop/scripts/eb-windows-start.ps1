@@ -6,7 +6,9 @@ $root = Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels\stable"
 $launcher = Join-Path $root "app\bin\launcher.exe"
 $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = "1"
 $port = 9333
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+$flags = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+New-Item -Path $flags -Force | Out-Null
+New-ItemProperty -Path $flags -Name "*" -Value "--remote-debugging-port=$port" -Force | Out-Null
 $setupExe = Join-Path $stage "Channels-Setup.exe"
 $installer = Start-Process -FilePath $setupExe -WorkingDirectory $stage -PassThru
 $problems = @()
@@ -231,7 +233,11 @@ if ($Shot) {
     Save-Shot ($Shot -replace "\.png$", "-maximized.png")
   }
 }
-function Ask-Page([string]$Expression) { (bun (Join-Path $PSScriptRoot "eb-windows-page.ts") $port $Expression) -join "" }
+function Ask-Page([string]$Expression) {
+  $said = (bun (Join-Path $PSScriptRoot "eb-windows-page.ts") $port $Expression) -join ""
+  if ($LASTEXITCODE) { throw "the app's page didn't answer: $Expression" }
+  $said
+}
 function Stop-App {
   Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
   for ($n = 0; $n -lt 40 -and (& $ours); $n++) { Start-Sleep -Milliseconds 250 }
@@ -254,8 +260,10 @@ function Test-Buttons([string]$When) {
 if ($win) {
   $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) })
   Ask-Page "localStorage.setItem('ui.onboarded', '1')" | Out-Null
+  Ask-Page "globalThis.beforeReload = true" | Out-Null
   Ask-Page "reload" | Out-Null
   Start-Sleep -Seconds 5
+  if ((Ask-Page "String(globalThis.beforeReload)") -ne "undefined") { $problems += "the page didn't reload" }
   $problems += @(Test-Buttons "after the page reloads")
   Open-Again
   $problems += @(Test-Hand "Ctrl+N" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 1); [Kiwi.Hands]::Press(0x11, 0x4E) } { (Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -eq "true" })
@@ -263,9 +271,7 @@ if ($win) {
   $problems += @(Test-Buttons "with a dialog open")
   if ((Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -ne "true") { $problems += "the dialog closed while the window's buttons were tried" }
   Stop-App
-  $data = $root
-  New-Item -ItemType Directory -Force $data | Out-Null
-  Set-Content -LiteralPath (Join-Path $data "kiwi-store-v2.bin") -Value "not a store"
+  foreach ($copy in "kiwi-store-v2.bin", "kiwi-store-v2.bin.bak") { Set-Content -LiteralPath (Join-Path $root $copy) -Value "not a store" }
   Open-Again
   if ((Ask-Page "String(!!document.querySelector('main[role=alert]'))") -ne "true") { $problems += "no warning page for a store Channels can't read" }
   if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-warning.png") }

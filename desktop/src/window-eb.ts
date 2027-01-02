@@ -244,7 +244,9 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
   if (mac) win.setWindowButtonPosition(TRAFFIC_LIGHTS.x, TRAFFIC_LIGHTS.y);
   Electrobun.events.on(`new-window-open-${webview.id}`, (e: { data?: { detail?: unknown } }) => {
     const url = openedUrl(e.data?.detail);
-    if (url) openOutside(url);
+    const action = windowActionOf(url);
+    if (action) ebHost.windowControl(action);
+    else if (url) openOutside(url);
     else logMainError(new Error("a new-window request had no readable URL"));
   });
   return win;
