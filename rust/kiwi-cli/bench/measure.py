@@ -4,16 +4,16 @@ command and one hook, against a stand-in daemon (so the numbers are the client's
 own, not the daemon's).
 
     python3 rust/kiwi-cli/bench/measure.py target/release/channels [--runs 200]
-        [--budget-mb 2] [--json out.json]
+        [--budget-mb 2] [--mac-budget-mb 4] [--json out.json]
 
 Linux: the binary prints its VmHWM and its file pages when CHANNELS_MEASURE is set,
 so it works for glibc and musl builds alike. macOS: /usr/bin/time -l. "Own memory" is
 the peak without the pages of the program file, which differ from machine to machine.
 Wall time is from spawn to exit, measured here; the /bin/true row is the floor that
 spawning alone costs on the machine. Prints a Markdown table (for a PR or a job
-summary) and exits 1 when --budget-mb is given and any row's own memory is over it
-(Linux only: the Mac's numbers are shown and held to no limit), and 2 when the binary
-doesn't say what it used.
+summary) and exits 1 when any row's own memory is over --budget-mb, or over
+--mac-budget-mb on a Mac, where the system counts more as a program's own, and 2 when
+there is no number for what it used.
 """
 
 import shutil
@@ -94,6 +94,7 @@ def main() -> int:
     ap.add_argument("binary")
     ap.add_argument("--runs", type=int, default=200)
     ap.add_argument("--budget-mb", type=float)
+    ap.add_argument("--mac-budget-mb", type=float)
     ap.add_argument("--json")
     a = ap.parse_args()
     binary = os.path.abspath(a.binary)
@@ -119,7 +120,7 @@ def main() -> int:
         walls = sorted(run_once(argv, env, stdin)[0] for _ in range(a.runs))
         runs = [used_kb(argv, env, stdin) for _ in range(15)] if ours else []
         used = [u for u in runs if u]
-        if len(used) < len(runs) and platform.system() == "Linux":
+        if len(used) < len(runs):
             print(f"{name} doesn't say how much memory it used: the binary is older than "
                   "this script, or the system gives no numbers", file=sys.stderr)
             return 2
@@ -140,10 +141,11 @@ def main() -> int:
     if a.json:
         with open(a.json, "w") as f:
             json.dump({"binary_bytes": size, "os": platform.system(), "arch": platform.machine(), "rows": rows}, f, indent=2)
-    if a.budget_mb is not None and platform.system() == "Linux":
-        over = [r for r in rows if r["own_kb"] and r["own_kb"] > a.budget_mb * 1024]
+    budget_mb = a.mac_budget_mb if platform.system() == "Darwin" else a.budget_mb
+    if budget_mb is not None:
+        over = [r for r in rows if r["own_kb"] and r["own_kb"] > budget_mb * 1024]
         if over:
-            print(f"\nover {a.budget_mb} MB of its own: " + ", ".join(r["case"] for r in over), file=sys.stderr)
+            print(f"\nover {budget_mb} MB of its own: " + ", ".join(r["case"] for r in over), file=sys.stderr)
             return 1
     return 0
 
