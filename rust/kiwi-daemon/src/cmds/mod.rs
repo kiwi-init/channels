@@ -20,6 +20,7 @@ pub mod context_line;
 pub mod join;
 pub mod leases;
 pub mod login;
+mod names;
 mod old_private;
 pub mod ops;
 pub mod people;

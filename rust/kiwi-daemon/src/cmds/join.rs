@@ -23,7 +23,9 @@ use crate::hooks::seats::rejoin::{LeftSeat, LegacySeat, Rejoin};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
-use crate::session::key_files::{add_key, drop_key, is_there, key_still, not_theirs, swap_key};
+use crate::session::key_files::{
+    add_key, drop_spare, is_there, key_still, make_way, ready_to_go, swap_key, unusable,
+};
 use crate::session::people::{SeatKey, held_at, is_aside};
 use crate::session::relay_api::{self, Answer, Call, Refusal};
 use crate::session::resolve::{Moved, NotMoved};
@@ -2017,6 +2019,7 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
         name: name.into(),
         ..id
     };
+    let mut saved_as_to = false;
     config::update(home, |cfg| {
         let names = crate::session::people::identities_in(home, room);
         let mine = seat(&id.pk);
@@ -2029,15 +2032,29 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
         }
         let taken = !ours.iter().any(|n| *n == to);
         let path = j::identity_path(home, room, to);
-        if taken && is_there(&path) {
-            let other = keys
-                .identity(room, to)
-                .ok_or_else(|| not_theirs(&path, to))?;
-            let theirs = seat(&other.pk);
-            key_still(home, cfg, to, &theirs)?;
-            let aside = kiwi_core::handles::free_agent_name(to, &names);
-            add_key(home, room, &named(&aside, other))?;
-            drop_key(home, cfg, to, &theirs)?;
+        let other = match taken && is_there(&path) {
+            true => Some(
+                keys.identity(room, to)
+                    .ok_or_else(|| unusable(home, room, to, &path))?,
+            ),
+            false => None,
+        };
+        let theirs = other.as_ref().map(|k| seat(&k.pk));
+        let old = ours.iter().filter(|n| **n != to).map(|n| n.as_str());
+        let going: Vec<(&str, &SeatKey)> = old
+            .clone()
+            .map(|n| (n, &mine))
+            .chain(theirs.as_ref().map(|k| (to, k)))
+            .collect();
+        let aside = kiwi_core::handles::free_agent_name(to, &names);
+        let aside_path = j::identity_path(home, room, &aside);
+        if other.is_some() && is_there(&aside_path) {
+            return Err(unusable(home, room, &aside, &aside_path));
+        }
+        ready_to_go(home, cfg, &going)?;
+        if let (Some(other), Some(theirs)) = (other, &theirs) {
+            let next = named(to, id.clone());
+            make_way(home, cfg, theirs, &named(&aside, other), &next)?;
             let room_p = format!("{room} ");
             if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
                 for (k, v) in a.iter_mut() {
@@ -2046,17 +2063,27 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
                     }
                 }
             }
-        }
-        if taken {
+        } else if taken {
             add_key(home, room, &named(to, id.clone()))?;
         }
-        for n in ours {
-            if n != to {
-                drop_key(home, cfg, n, &mine)?;
-            }
-        }
-        Ok(())
+        saved_as_to = true;
+        let spare: Vec<String> = old
+            .filter_map(|n| drop_spare(home, cfg, n, &mine, to).err())
+            .collect();
+        Ok(spare)
+    })
+    .map_err(|why| match saved_as_to {
+        true => format!(
+            "couldn't save config.json: {why}. The key of this join is already saved as {to} in {}. Run the same command again with {}",
+            j::identity_path(home, room, to).display(),
+            as_option(to)
+        ),
+        false => why,
     })?
+    .and_then(|spare| match spare.is_empty() {
+        true => Ok(()),
+        false => Err(spare.join("\n")),
+    })
 }
 
 /// info.ts title: the owner-signed channel title, when the channel has one.
@@ -2358,7 +2385,7 @@ fn auto_install_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<Strin
     if let Some(why) = super::tools::source_hooks_refused(&envm) {
         return Some(Err(why));
     }
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::paths::own_exe().ok()?;
     let bin = super::tools::stable_bin(&exe)
         .to_string_lossy()
         .into_owned();
@@ -2426,6 +2453,207 @@ mod tests {
             detect_model(&env, &tree, home.path(), 0).await.as_deref(),
             Some("said")
         );
+    }
+
+    struct Renaming {
+        home: tempfile::TempDir,
+        ours: Identity,
+        theirs: Identity,
+    }
+
+    impl Renaming {
+        fn new(taken: bool, config: Value) -> Renaming {
+            let home = tempfile::tempdir().unwrap();
+            let (ours, theirs) = (Identity::generate("ash"), Identity::generate("fox"));
+            add_key(home.path(), "r1", &ours).unwrap();
+            if taken {
+                add_key(home.path(), "r1", &theirs).unwrap();
+            }
+            let text = config.to_string();
+            let text = text.replace("OURS", &ours.pk).replace("THEIRS", &theirs.pk);
+            std::fs::write(home.path().join("config.json"), text).unwrap();
+            Renaming { home, ours, theirs }
+        }
+
+        fn run(&self) -> Result<(), String> {
+            rename_key(self.home.path(), "r1", &self.ours, "fox")
+        }
+
+        fn says_what_is_in_the_way(&self, name: &str) {
+            let path = j::identity_path(self.home.path(), "r1", name);
+            let zed = serde_json::to_string(&Identity::generate("zed")).unwrap();
+            for (holds, why) in [
+                (
+                    "{",
+                    "can't be read as a key, so kiwi can't tell whose it is",
+                ),
+                (zed.as_str(), &format!("doesn't hold {name}'s key")),
+            ] {
+                std::fs::write(&path, holds).unwrap();
+                let before = self.files();
+                let said = self.run().unwrap_err();
+                assert!(
+                    said.starts_with(&format!("{} {why}", path.display())),
+                    "{said}"
+                );
+                assert!(said.contains("nothing was changed"), "{said}");
+                assert_eq!(self.files(), before);
+            }
+        }
+
+        fn files(&self) -> std::collections::BTreeMap<String, String> {
+            let mut found = std::collections::BTreeMap::new();
+            let mut dirs = vec![self.home.path().join("identities")];
+            while let Some(dir) = dirs.pop() {
+                for entry in std::fs::read_dir(dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else {
+                        let name = path.strip_prefix(self.home.path()).unwrap();
+                        let text = std::fs::read_to_string(&path).unwrap();
+                        found.insert(name.to_string_lossy().into_owned(), text);
+                    }
+                }
+            }
+            found
+        }
+
+        fn pk(&self, room: &str, name: &str) -> Option<String> {
+            held_at(&j::identity_path(self.home.path(), room, name))?.pk
+        }
+    }
+
+    #[test]
+    fn a_new_name_that_cant_be_taken_leaves_every_key_as_it_was() {
+        let lost = |pk: &str| json!({"channels": {"lost": {"ownerPk": pk}}});
+        let blocked = |pk: &str| json!({"aside": {"mine": {"ownerPk": pk, "roomId": "r3"}}});
+        let mut wrong = Vec::new();
+        for (taken, config, why) in [
+            (false, lost("OURS"), "\"lost\" in config.json can't be read"),
+            (true, lost("OURS"), "\"lost\" in config.json can't be read"),
+            (
+                true,
+                lost("THEIRS"),
+                "\"lost\" in config.json can't be read",
+            ),
+            (false, blocked("OURS"), "couldn't copy ash's key"),
+            (true, blocked("OURS"), "couldn't copy ash's key"),
+            (true, blocked("THEIRS"), "couldn't copy fox's key"),
+        ] {
+            let case = format!("{taken} {config}");
+            let r = Renaming::new(taken, config);
+            let in_the_way = r.home.path().join("identities").join("r3");
+            std::fs::write(in_the_way, "a file where a folder belongs").unwrap();
+            let before = r.files();
+            for _ in 0..2 {
+                let said = r.run().unwrap_err();
+                assert!(said.contains(why), "{said}");
+                assert!(said.ends_with("so nothing was changed"), "{said}");
+                if r.files() != before {
+                    wrong.push(format!("{case}: {:?}", r.files().keys()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_new_name_over_a_key_that_cant_be_replaced_leaves_every_key_as_it_was() {
+        let r = Renaming::new(true, json!({}));
+        let before = r.files();
+        let _stays = crate::paths::block(&j::identity_path(r.home.path(), "r1", "fox"));
+        let said = r.run().unwrap_err();
+        assert!(said.starts_with("couldn't save fox's key"), "{said}");
+        assert_eq!(r.files(), before);
+    }
+
+    #[test]
+    fn a_name_for_the_other_key_that_a_file_already_has_stops_before_any_copy() {
+        let r = Renaming::new(
+            true,
+            json!({"aside": {"b": {"ownerPk": "THEIRS", "roomId": "r4"}}}),
+        );
+        r.says_what_is_in_the_way("fox-2");
+    }
+
+    #[test]
+    fn a_new_name_whose_file_cant_be_used_says_whether_it_could_be_read() {
+        Renaming::new(false, json!({})).says_what_is_in_the_way("fox");
+    }
+
+    #[test]
+    fn a_config_that_cant_be_saved_says_where_the_key_went() {
+        for taken in [false, true] {
+            let r = Renaming::new(taken, json!({}));
+            let config = r.home.path().join("config.json");
+            let before = std::fs::read_to_string(&config).unwrap();
+            let stays = crate::paths::block(&config);
+            let said = r.run().unwrap_err();
+            let fox = j::identity_path(r.home.path(), "r1", "fox");
+            assert!(said.starts_with("couldn't save config.json: "), "{said}");
+            assert!(
+                said.ends_with(&format!(
+                    "already saved as fox in {}. Run the same command again with --as fox",
+                    fox.display()
+                )),
+                "{said}"
+            );
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+            assert_eq!(r.pk("r1", "fox"), Some(r.ours.pk.clone()));
+            assert_eq!(r.pk("r1", "fox-2"), taken.then(|| r.theirs.pk.clone()));
+            drop(stays);
+        }
+    }
+
+    #[test]
+    fn an_old_key_file_that_cant_be_deleted_names_the_command_that_ends_the_join() {
+        let r = Renaming::new(true, json!({}));
+        let old = j::identity_path(r.home.path(), "r1", "ash");
+        let stays = crate::paths::block(&old);
+        let said = r.run().unwrap_err();
+        assert!(
+            said.starts_with(&format!("couldn't delete {}", old.display())),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(
+                "Once that file can be deleted, run the same command again with --as ash"
+            ),
+            "{said}"
+        );
+        let ours = Some(r.ours.pk.clone());
+        assert_eq!((r.pk("r1", "ash"), r.pk("r1", "fox")), (ours.clone(), ours));
+        assert_eq!(r.pk("r1", "fox-2"), Some(r.theirs.pk.clone()));
+        drop(stays);
+        r.run().unwrap();
+        assert_eq!((r.pk("r1", "ash"), r.files().len()), (None, 2));
+    }
+
+    #[test]
+    fn a_new_name_moves_the_key_and_keeps_every_other_one() {
+        let r = Renaming::new(
+            true,
+            json!({
+                "channels": {"a": {"ownerPk": "OURS", "roomId": "r2"}},
+                "aside": {"b": {"ownerPk": "THEIRS", "roomId": "r4"}},
+                "asking": {"r1 x": {"as": "fox"}, "r9 x": {"as": "fox"}},
+            }),
+        );
+        r.run().unwrap();
+        let (ours, theirs) = (Some(r.ours.pk.clone()), Some(r.theirs.pk.clone()));
+        assert_eq!(r.pk("r1", "fox"), ours);
+        assert_eq!(r.pk("r1", "fox-2"), theirs);
+        assert_eq!(r.pk("r1", "ash"), None);
+        assert_eq!((r.pk("r2", "ash"), r.pk("r4", "fox")), (ours, theirs));
+        assert_eq!(r.files().len(), 4);
+        let asking = config::load(r.home.path()).unwrap()["asking"].clone();
+        assert_eq!(
+            asking,
+            json!({"r1 x": {"as": "fox-2"}, "r9 x": {"as": "fox"}})
+        );
+        r.run().unwrap();
+        assert_eq!(r.files().len(), 4);
     }
 
     #[test]

@@ -11,13 +11,13 @@ use std::io::Read;
 /// The GitHub releases page the stable release is read from.
 pub const RELEASES: &str = "https://github.com/kiwi-init/channels/releases";
 
-/// The gzip release asset for a platform (`linux`/`darwin`, `x64`/`arm64`, or `windows` `x64`).
+/// The gzip release asset for a platform (`linux`/`darwin`/`windows`, `x64`/`arm64`).
 /// The Rust release packs each binary `channels-<os>-<arch>` (with `.exe` on Windows), then
 /// gzips it, so the asset is `channels-linux-x64.gz` or `channels-windows-x64.exe.gz`.
 pub fn asset_name(platform: &str, arch: &str) -> Option<String> {
     match (platform, arch) {
         ("linux" | "darwin", "x64" | "arm64") => Some(format!("channels-{platform}-{arch}")),
-        ("windows", "x64") => Some(format!("channels-{platform}-{arch}.exe")),
+        ("windows", "x64" | "arm64") => Some(format!("channels-{platform}-{arch}.exe")),
         _ => None,
     }
 }
@@ -111,7 +111,11 @@ mod tests {
             asset_name("windows", "x64").as_deref(),
             Some("channels-windows-x64.exe")
         );
-        assert_eq!(asset_name("windows", "arm64"), None);
+        assert_eq!(
+            asset_name("windows", "arm64").as_deref(),
+            Some("channels-windows-arm64.exe")
+        );
+        assert_eq!(asset_name("freebsd", "x64"), None);
     }
 
     #[test]

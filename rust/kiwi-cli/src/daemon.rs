@@ -399,7 +399,7 @@ fn didnt_start(home: &Path) -> Error {
 }
 
 fn spawn(home: &Path, on: Option<&Path>) -> Result<Child, Error> {
-    let exe = std::env::current_exe().map_err(|e| Error::Io(e.to_string()))?;
+    let exe = kiwi_ipc::own_exe().map_err(|e| Error::Io(e.to_string()))?;
     let mut cmd = Command::new(stable_exe(&exe));
     cmd.args(["daemon", "run"])
         .stdin(Stdio::null())

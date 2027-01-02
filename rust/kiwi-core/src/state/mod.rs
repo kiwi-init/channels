@@ -23,6 +23,7 @@ pub mod lead;
 pub mod leases;
 pub mod mentions;
 pub mod older_edits;
+pub mod outside;
 pub mod people;
 pub mod places;
 pub mod repos;

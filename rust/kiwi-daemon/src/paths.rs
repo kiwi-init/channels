@@ -57,6 +57,8 @@ pub fn write_note(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o600), false)
 }
 
+pub use kiwi_ipc::own_exe;
+
 pub fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_beside(path, data, Rights::Mode(0o755), true)
 }
@@ -135,9 +137,7 @@ fn write_beside_if(
         std::fs::create_dir_all(dir)?;
     }
     #[cfg(test)]
-    if BLOCKED.lock().unwrap().iter().any(|p| p == path) {
-        return Err(std::io::Error::other("blocked by a test"));
-    }
+    unblocked(path)?;
     let (tmp, file) = new_beside(path, &rights)?;
     let written = fill(file, data, rights, sync).and_then(|()| match still() {
         true => std::fs::rename(&tmp, path).map(|()| true),
@@ -147,6 +147,12 @@ fn write_beside_if(
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+pub(crate) fn delete(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    unblocked(path)?;
+    std::fs::remove_file(path)
 }
 
 /// Whether a file in `dir` can be made and deleted, which replacing one there needs.
@@ -191,6 +197,14 @@ fn fill(mut file: File, data: &[u8], rights: Rights, sync: bool) -> std::io::Res
 
 #[cfg(test)]
 static BLOCKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn unblocked(path: &Path) -> std::io::Result<()> {
+    match BLOCKED.lock().unwrap().iter().any(|p| p == path) {
+        true => Err(std::io::Error::other("blocked by a test")),
+        false => Ok(()),
+    }
+}
 
 #[cfg(test)]
 pub(crate) struct Blocked(PathBuf);
@@ -243,6 +257,19 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_program_whose_file_was_replaced_is_what_is_there_by_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let kiwi = dir.path().join("kiwi");
+        let gone = dir.path().join("kiwi (deleted)");
+        assert_eq!(kiwi_ipc::there_by_now(&gone), None);
+        std::fs::write(&kiwi, "").unwrap();
+        assert_eq!(kiwi_ipc::there_by_now(&gone), Some(kiwi.clone()));
+        assert_eq!(kiwi_ipc::there_by_now(&kiwi), None);
+        std::fs::write(&gone, "").unwrap();
+        assert_eq!(kiwi_ipc::there_by_now(&gone), None);
     }
 
     #[test]

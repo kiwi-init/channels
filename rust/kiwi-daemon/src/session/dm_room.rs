@@ -1,14 +1,18 @@
-use super::holds::agent_calls;
+use super::holds::{Caller, agent_calls, caller};
+use super::relay_api::Refusal;
 use super::send::{Post, SendError};
-use super::state::Session;
+use super::state::{Session, View};
 use crate::store::{Store, now_ms};
 use kiwi_core::ChannelState;
+use kiwi_core::agent_state::{Delivery, wants_with};
 use kiwi_core::dm_plan::{DmPlan, Hold, between_people, dm_members, dm_plan};
 use kiwi_core::member_record::RecordMember;
 use kiwi_core::room_rules::{is_person, root_of};
+use kiwi_core::serde_util::OMap;
 use kiwi_core::state::asks::AskLookup;
-use kiwi_core::state::places::EVERYONE_READS;
-use kiwi_core::wire::RoomMember;
+use kiwi_core::state::outside::{Outside, elsewhere, unplaced, without_direct};
+use kiwi_core::state::places::Whereabouts;
+use kiwi_core::wire::{Message, RoomMember};
 use serde_json::json;
 
 fn rejected(t: String) -> SendError {
@@ -44,10 +48,29 @@ pub fn other_in(state: &ChannelState, me: &str, room: &str) -> Option<String> {
         .find(|root| *root != mine)
 }
 
-pub fn everyone_reads(state: &ChannelState, me: &str, room: &str) -> Option<&'static str> {
+pub const TWO_READ: &str = "Kiwi shows this only to the two of you. It isn't locked: an older Kiwi or another program of somebody else in the channel could still show it.";
+
+pub const WAITS: &str = "A direct conversation has something new. An agent's session doesn't show it, so it stays unread: read it in a plain terminal or in the app.";
+
+pub fn two_read(state: &ChannelState, me: &str, room: &str) -> Option<&'static str> {
     other_in(state, me, room)
         .filter(|_| !state.secret.contains_key(room))
-        .map(|_| EVERYONE_READS)
+        .map(|_| TWO_READ)
+}
+
+pub(super) fn kept_from_agent(
+    me: &str,
+    m: &Message,
+    state: &ChannelState,
+    d: &Delivery,
+    older: &OMap<i64, Whereabouts>,
+) -> bool {
+    let wants = |d| wants_with(me, m, Some(state), d, Some(older));
+    let person = Delivery {
+        by_agent: false,
+        ..d.clone()
+    };
+    d.by_agent && m.kind != "event" && !wants(d) && wants(&person)
 }
 
 impl Session {
@@ -69,11 +92,62 @@ impl Session {
     pub(super) async fn by_own_hand_on(
         &self,
         state: &ChannelState,
-        seq: i64,
+        m: &Message,
     ) -> Result<(), SendError> {
         let older = self.saved_places();
-        let room = AskLookup::over(state, &older).room_at(seq).cloned();
+        let look = AskLookup::over(state, &older);
+        let room = look.room_at(m.seq).cloned();
+        if let Some(why) = Outside::of(state, look, Some(self.me())).why_hidden(m) {
+            return Err(rejected(format!("{why}: nothing was sent")));
+        }
         self.by_own_hand(state, room.as_deref()).await
+    }
+
+    pub(super) async fn read_by_an_agent(&self, state: &ChannelState) -> bool {
+        let person = state.members.get(self.me()).is_some_and(is_person);
+        person && (matches!(caller(), Some(Caller::Hook { .. })) || agent_calls().await)
+    }
+
+    pub async fn view_to_show(&mut self, store: &Store, now: i64) -> Result<View, Refusal> {
+        let view = self.state_to_read(store, now).await?;
+        Ok(self.for_caller(view).await)
+    }
+
+    pub async fn for_caller(&self, mut view: View) -> View {
+        if Box::pin(self.read_by_an_agent(&view.state)).await {
+            without_direct(&mut view.state);
+        }
+        view
+    }
+
+    pub fn direct_waits(&mut self, first: Option<i64>) -> Option<&'static str> {
+        let told = std::mem::replace(&mut self.direct_told, first);
+        first.filter(|_| told != first).map(|_| WAITS)
+    }
+
+    pub async fn not_here(&self, state: &ChannelState, what: &str) -> String {
+        match self.read_by_an_agent(state).await {
+            true => format!(
+                "{what} is in a direct conversation, which an agent's session doesn't show: read it in a plain terminal or in the app"
+            ),
+            false => elsewhere(what),
+        }
+    }
+
+    pub async fn no_longer_placed(&self, state: &ChannelState, what: &str) -> String {
+        match self.read_by_an_agent(state).await {
+            true => format!(
+                "Kiwi no longer knows which conversation {what} belongs to. It may be a direct one, which an agent's session doesn't show: read it in a plain terminal or in the app"
+            ),
+            false => unplaced(what),
+        }
+    }
+
+    pub(super) fn places_by_direct_rooms(&self, state: &ChannelState) -> OMap<i64, Whereabouts> {
+        match state.rooms.values().any(|r| r.dm) {
+            true => self.saved_places(),
+            false => OMap::default(),
+        }
     }
 
     pub async fn room_for_two(

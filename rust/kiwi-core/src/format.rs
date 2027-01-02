@@ -13,6 +13,7 @@ use crate::finished::end_words;
 use crate::js;
 use crate::membership::inline_text;
 use crate::scopes::{Preset, describe_scopes, preset_of, read_scopes, scope_label};
+use crate::state::outside::answering;
 use crate::state::specs::{changed_after_approval, spec_title_of};
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Task};
@@ -707,12 +708,6 @@ fn power_key(p: Power) -> &'static str {
     }
 }
 
-/// `/^answering #\d+$/`
-fn answering_key(key: &str) -> bool {
-    key.strip_prefix("answering #")
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// The one-line meaning of a coordination event. Pass `state` to name tasks by title as
 /// well as id. `None` where the TS returns `undefined` (an op it doesn't describe).
 pub fn describe_event(m: &Message, state: Option<&ChannelState>) -> Option<String> {
@@ -1106,7 +1101,7 @@ pub fn describe_event_with(
         },
         "fact.set" => {
             let key = str_of(ev, "key").unwrap_or("");
-            if answering_key(key) && str_of(ev, "value") == Some(m.from.as_str()) {
+            if answering(key).is_some() && str_of(ev, "value") == Some(m.from.as_str()) {
                 say("answering", &[("seq", &key[11..])])
             } else {
                 say("fact.set", &[("key", &s("key")), ("value", &s("value"))])

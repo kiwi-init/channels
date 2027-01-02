@@ -3,8 +3,11 @@
 // cache/<room>.jsonl and .base); the Rust daemon (parity runs, KIWI_PARITY_BIN) keeps them in
 // kiwi.db's cursors, seen, log and log_base tables, after importing those files once.
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { fromWire, toWire } from "@kiwi/core/base-wire.ts";
+import type { FoldBase } from "@kiwi/core/state.ts";
 
 import { safe } from "../src/config/paths.ts";
 
@@ -65,6 +68,22 @@ export function cachedLog(home: string, roomId: string, file: string): { lines: 
     const lines = (db.query("SELECT COUNT(*) AS n FROM log WHERE room = ?1").get(roomId) as { n: number }).n;
     const base = !!db.query("SELECT 1 FROM log_base WHERE room = ?1").get(roomId);
     return { lines, base };
+  } finally {
+    db.close();
+  }
+}
+
+/** The kept base of a room, as `change` leaves it. The home's daemon has to be stopped. */
+export function changeBase(home: string, roomId: string, change: (base: FoldBase) => FoldBase): void {
+  if (!process.env["KIWI_PARITY_BIN"]) {
+    const file = join(home, "cache", `${roomId}.jsonl.base`);
+    writeFileSync(file, JSON.stringify(change(JSON.parse(readFileSync(file, "utf8")) as FoldBase)));
+    return;
+  }
+  const db = new Database(join(home, "kiwi.db"));
+  try {
+    const { base } = db.query("SELECT base FROM log_base WHERE room = ?1").get(roomId) as { base: string };
+    db.query("UPDATE log_base SET base = ?2 WHERE room = ?1").run(roomId, JSON.stringify(toWire(change(fromWire(JSON.parse(base))))));
   } finally {
     db.close();
   }

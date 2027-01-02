@@ -1,10 +1,17 @@
 use super::history::Access;
 use super::holds::{Caller, called_by};
+use super::kept_tests::said;
 use super::state::Session;
 use super::state::tests::relay_with;
 use crate::store::{Store, now_ms};
 use kiwi_core::ChannelState;
+use kiwi_core::agent_state::Delivery;
 use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
+use kiwi_core::state::asks::AskLookup;
+use kiwi_core::state::outside::Outside;
+use kiwi_core::state::places::{RoomThen, Whereabouts, pack_places};
+use kiwi_core::state::types::Place;
 use kiwi_proto::Identity;
 use serde_json::{Value, json};
 
@@ -193,4 +200,87 @@ async fn whoever_cannot_have_the_room_gets_nothing_and_the_reason_is_told() {
         assert!(why.contains("nothing was sent"), "{why}");
         assert_eq!(c.state().await.head, 0);
     }
+}
+
+const SENT: i64 = 850;
+const FIRST: i64 = 5;
+const OPEN: i64 = 6;
+const EDITS: i64 = SENT - 3;
+const REACTS: i64 = SENT - 2;
+const EDITS_OPEN: i64 = SENT - 1;
+
+#[tokio::test]
+async fn somebody_outside_hears_nothing_of_a_direct_line_whose_place_is_set_aside_or_lost() {
+    let [jon, ana, bot] = ["jon", "ana", "bot"].map(Identity::generate);
+    let key = kiwi_proto::crypto::new_channel_key();
+    let members = json!([
+        record(&jon, &key, &jon, json!({"owner": true})),
+        record(&jon, &key, &ana, json!({})),
+        record(&jon, &key, &bot, json!({"kind": "agent"})),
+    ]);
+    let two = json!([{"name": "jon", "pk": jon.pk}, {"name": "ana", "pk": ana.pk}]);
+    let event = |ev: Value| json!({"kind": "event", "body": "", "ev": ev});
+    let edit = |seq: i64| event(json!({"op": "msg.edit", "seq": seq, "body": "marmalade"}));
+    let envs = (1..=SENT).map(|seq| {
+        let more = match seq {
+            1 => event(
+                json!({"op": "room.create", "id": "two", "name": "", "members": two, "dm": true}),
+            ),
+            FIRST => json!({"room": "two"}),
+            EDITS => edit(FIRST),
+            REACTS => event(json!({"op": "react", "seq": FIRST, "emoji": "+1"})),
+            EDITS_OPEN => edit(OPEN),
+            _ => json!({}),
+        };
+        said(&jon, &key, seq, more)
+    });
+    let (relay, server) = relay_with(envs.collect(), members).await;
+    for place in ["kept", "set aside", "lost"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: relay.clone(),
+            room: "ROOM".into(),
+            owner_pk: jon.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: bot.clone(),
+        };
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
+        s.state(&store, 5_000).await.unwrap();
+        let base = std::sync::Arc::make_mut(s.base.as_mut().unwrap());
+        assert!(base.n < EDITS);
+        if place != "kept" {
+            base.place_of.retain(|(seq, _)| *seq > OPEN);
+            base.room_of.retain(|(seq, _)| *seq > OPEN);
+            let at = |room| Whereabouts {
+                place: Place::Main,
+                room,
+                root: None,
+            };
+            let mut older = OMap::from_iter([(OPEN, at(RoomThen::None))]);
+            if place == "set aside" {
+                older.insert(FIRST, at(RoomThen::Known("two".into())));
+            }
+            base.older_places = Some(serde_json::to_value(pack_places(&older)).unwrap());
+        }
+        s.look_again();
+        store
+            .cursor_write(dir.path(), "ch", "bot", EDITS - 2)
+            .unwrap();
+        let all = Delivery {
+            all: true,
+            ..Delivery::default()
+        };
+        let heard = s.unread(&store, 5_000, &all).await.unwrap();
+        let seqs: Vec<i64> = heard.messages.iter().map(|m| m.seq).collect();
+        assert_eq!(seqs, [EDITS - 1, EDITS_OPEN, SENT], "{place}");
+
+        let state = heard.state;
+        let first = s.message(FIRST, &[], &state).await.unwrap().unwrap();
+        let places = s.saved_places();
+        let outside = Outside::of(&state, AskLookup::over(&state, &places), Some("bot"));
+        assert!(outside.hides(&first), "{place}");
+    }
+    server.abort();
 }

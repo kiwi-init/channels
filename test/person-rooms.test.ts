@@ -20,6 +20,7 @@ const AGENT = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "11111111-2222-4333-844
 const HARNESS = /^(CLAUDE|CODEX_|GEMINI_|CURSOR_|OPENCODE|GROK_|AI_AGENT|(KIWI|CHANNELS)_(AS|CHANNEL|SEAT_TOKEN|HARNESS|LOOP)$)/;
 const plain = Object.fromEntries(Object.entries(process.env).filter(([k]) => !HARNESS.test(k)));
 const OPEN = "Everyone in the channel can read this.";
+const TWO = "Kiwi shows this only to the two of you. It isn't locked: an older Kiwi or another program of somebody else in the channel could still show it.";
 
 interface Ran {
   code: number;
@@ -110,7 +111,7 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     const phoneSeat = { ...phone.id, label: "tia", code: s.code, roomId: s.roomId, access: {} } as never;
     expect(await registerPush(s.relay, [phoneSeat], "a".repeat(64), false)).toMatchObject([{ ok: true }]);
     const first = await mine("send", "--dm", "tia", "hello in the room");
-    expect(first).toMatchObject({ code: 0, err: OPEN });
+    expect(first).toMatchObject({ code: 0, err: TWO });
     await Bun.sleep(100);
     expect(woken).toEqual([phone.id.pk]);
     expect(first.out).toContain("to tia, in the room for the two of you");
@@ -121,24 +122,24 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     expect([one.body, room?.dm, room?.members?.map((m) => m.name).sort()]).toEqual(["hello in the room", true, [me, "tia", phone.id.name].sort()]);
     expect([dmRoomFor(now, me, tia.id.pk), dmRoomFor(now, "tia", s.owner.pk)]).toEqual([theirs, theirs]);
 
-    expect(await mine("send", "--to", "@tia", "--json", "again")).toMatchObject({ code: 0, err: OPEN });
+    expect(await mine("send", "--to", "@tia", "--json", "again")).toMatchObject({ code: 0, err: TWO });
     expect((await last()).room).toBe(theirs);
     expect(between(await state(), "tia")).toHaveLength(1);
   });
 
   test("answers stay where their message is, in the room or in the open thread, and a question goes into the room", async () => {
-    expect(await hers("reply", String((await last()).seq), "and back")).toMatchObject({ code: 0, err: OPEN });
+    expect(await hers("reply", String((await last()).seq), "and back")).toMatchObject({ code: 0, err: TWO });
     const inside = await last();
     expect([inside.body, inside.room]).toEqual(["and back", theirs]);
     const answer = await mine("send", "--re", String(inside.seq), "an answer there");
-    expect(answer).toMatchObject({ code: 0, err: OPEN });
+    expect(answer).toMatchObject({ code: 0, err: TWO });
     expect(answer.out).toContain("to tia, in the room for the two of you");
     expect((await last()).room).toBe(theirs);
 
     expect(await mine("send", "--dm", "tia", "--re", String(old), "to the old line")).toMatchObject({ code: 0, err: OPEN });
     expect(await last()).toMatchObject({ room: "general", place: "dm" });
 
-    expect(await mine("send", "--dm", "tia", "--ask", "lunch?")).toMatchObject({ code: 0, err: OPEN });
+    expect(await mine("send", "--dm", "tia", "--ask", "lunch?")).toMatchObject({ code: 0, err: TWO });
     expect(await last()).toMatchObject({ kind: "ask", to: ["tia"], room: theirs });
   });
 

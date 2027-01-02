@@ -5,6 +5,7 @@
 
 use super::behind::{Behind, Handed, Older, Range};
 use super::cache::{Change, contradicts};
+use super::dm_room::kept_from_agent;
 use super::folds::{Inputs, Shared};
 use super::history::{self, Access};
 use super::http;
@@ -19,7 +20,9 @@ use kiwi_core::ChannelState;
 use kiwi_core::agent_state::Delivery;
 use kiwi_core::public_base::{covers_sealed, public_board};
 use kiwi_core::room_rules::public_view;
+use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::fold::fold_with_base;
+use kiwi_core::state::outside::Outside;
 use kiwi_core::state::types::{FoldBase, GuardFloor, MemberKind, Role, RoomsFloor, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
@@ -139,6 +142,7 @@ pub struct Session {
     pub(super) kept: Option<Shared>,
     ended: Option<Reading>,
     told: Option<(tokio::time::Instant, i64)>,
+    pub(super) direct_told: Option<i64>,
     used: tokio::time::Instant,
     waits_from: Option<tokio::time::Instant>,
     pub(super) person: bool,
@@ -166,6 +170,7 @@ pub struct Unread {
     held: Option<i64>,
     pub gone: Option<Range>,
     pub open: bool,
+    pub direct: Option<i64>,
     delivery: Delivery,
 }
 
@@ -241,6 +246,7 @@ impl Session {
             kept: None,
             ended: None,
             told: None,
+            direct_told: None,
             used: tokio::time::Instant::now(),
             waits_from: None,
         }
@@ -1293,16 +1299,23 @@ impl Session {
         d: &Delivery,
         fetches: bool,
     ) -> Result<Unread, Refusal> {
-        use kiwi_core::agent_state::{narrows, wants};
+        use kiwi_core::agent_state::{narrows, wants_with};
         let since = self.cursor(store).await?;
         let View { messages, state } = self.state_to_read(store, now).await?;
+        let d = &Delivery {
+            by_agent: Box::pin(self.read_by_an_agent(&state)).await,
+            ..d.clone()
+        };
         let Older {
             messages: older,
             held: held_below,
+            direct,
             gone,
             open,
         } = self.older(store, &state, since, d, fetches);
         let me = self.me().to_string();
+        let places = self.places_by_direct_rooms(&state);
+        let wants = |m: &Message, d| wants_with(&me, m, Some(&state), d, Some(&places));
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
@@ -1310,7 +1323,7 @@ impl Session {
         let here = messages
             .iter()
             .filter(fresh)
-            .filter(|m| wants(&me, m, Some(&state), d))
+            .filter(|m| wants(m, d))
             .cloned();
         let unread: Vec<Message> = older
             .into_iter()
@@ -1322,18 +1335,27 @@ impl Session {
             messages
                 .iter()
                 .filter(fresh)
-                .find(|m| wants(&me, m, Some(&state), &all) && !wants(&me, m, Some(&state), d))
+                .find(|m| wants(m, &all) && !wants(m, d))
                 .map(|m| m.seq)
         } else {
             None
         };
-        let linked = match fetches {
+        let direct = direct.or_else(|| {
+            let kept = |m: &&Message| kept_from_agent(&me, m, &state, d, &places);
+            messages.iter().filter(fresh).find(kept).map(|m| m.seq)
+        });
+        let mut linked = match fetches {
             true => self.linked_messages(&unread, &messages, &state).await,
             false => Vec::new(),
         };
+        if d.by_agent {
+            let outside = Outside::of(&state, AskLookup::over(&state, &places), None);
+            linked.retain(|m| !outside.hides(m));
+        }
         Ok(Unread {
             messages: unread,
             linked,
+            direct,
             state,
             since,
             held: held_below
@@ -1367,7 +1389,8 @@ impl Session {
             .iter()
             .filter(|m| shown_to.is_none_or(|t| m.seq <= t))
             .collect();
-        let last = shown.last().map(|m| m.seq);
+        let kept = u.direct.map_or(i64::MAX, |first| first - 1);
+        let last = shown.last().map(|m| m.seq.min(kept));
         let reach = shown_to.unwrap_or(u.state.head);
         let up_to = u.since.max(match u.held {
             Some(h) => reach.min(h - 1),
