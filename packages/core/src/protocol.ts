@@ -4,6 +4,7 @@
 // and AES-GCM ciphertext. Everything meaningful (sender, recipients, body,
 // coordination events, signatures) lives inside the encrypted payload.
 
+import { cutText } from "./whole-text.ts";
 import type { CheckArtifact, CheckAsk } from "./checks.ts";
 import type { StepEdit, StepLanded, StepSpec } from "./steps.ts";
 import type { DeviceLink } from "./devices.ts";
@@ -482,13 +483,7 @@ export interface Card {
 /** Most tools a card lists. */
 export const MAX_TAGS = 40;
 
-export const cleanLine = (v: unknown, max: number) =>
-  typeof v === "string"
-    ? v
-        .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
-        .trim()
-        .slice(0, max)
-    : "";
+export const cleanLine = (v: unknown, max: number) => (typeof v === "string" ? cutText(v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim(), max) : "");
 
 /** Longest charter, in characters: it shares the sealed settings (about 16KB at the relay) with the room list. */
 export const MAX_CHARTER = 2000;

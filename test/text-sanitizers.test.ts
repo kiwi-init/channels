@@ -49,19 +49,21 @@ const corpus: unknown[] = [
   codepoints.map((code) => String.fromCodePoint(code)).join(""),
 ];
 
+const wholeWhenCut = (input: unknown, said: string): string => (typeof input === "string" && input.length > 40 ? said.replace(/\\ud[89ab][0-9a-f]{2}(?=")/g, "") : said);
+
 const withoutHalf = (cut: string): string => cut.replace(/[\ud800-\udbff]…$/, "…");
 
 describe(`sanitizer output matches original callers at ${base.SANITIZER_BASE}`, () => {
   for (const [index, input] of corpus.entries()) {
     test(`card input ${index}`, () => {
       const card = { os: input, arch: input, harness: input, model: input, cpu: input, memory: input, repo: input, branch: input, note: input, tools: [input, "kept"] };
-      expect(JSON.stringify(cleanCard(card))).toBe(JSON.stringify(base.cleanCard(card)));
+      expect(JSON.stringify(cleanCard(card))).toBe(wholeWhenCut(input, JSON.stringify(base.cleanCard(card))));
       expect(JSON.stringify(cleanCard(input))).toBe(JSON.stringify(base.cleanCard(input)));
     });
     test(`activity input ${index}`, () => {
       for (const state of ["working", "waiting", "idle", "unknown", "invalid"]) {
         const activity = { state, tool: input, model: input, since: 123, context: { used: 10, window: 100 } };
-        expect(JSON.stringify(cleanActivity(activity))).toBe(JSON.stringify(base.cleanActivity(activity)));
+        expect(JSON.stringify(cleanActivity(activity))).toBe(wholeWhenCut(input, JSON.stringify(base.cleanActivity(activity))));
       }
       expect(JSON.stringify(cleanActivity(input))).toBe(JSON.stringify(base.cleanActivity(input)));
     });
@@ -80,7 +82,19 @@ describe(`sanitizer output matches original callers at ${base.SANITIZER_BASE}`, 
     expect(cleanCard({ model: "a  b" })).toEqual({ model: "a  b" });
     expect(cleanCard({ model: "a\u202eb" })).toEqual({ model: "a\u202eb" });
     expect(cleanCard({ model: "a\u0000\u0001b" })).toEqual({ model: "a b" });
-    expect(cleanCard({ model: "x".repeat(119) + "🥝" })?.model).toBe("x".repeat(119) + "\ud83e");
+  });
+
+  test("a line cut at its limit never ends in half a character", () => {
+    const at = (max: number) => "x".repeat(max - 1) + "🥝";
+    expect(cleanCard({ model: at(120), note: at(500), tools: [at(40)] })).toEqual({ model: "x".repeat(119), note: "x".repeat(499), tools: ["x".repeat(39)] });
+    expect(cleanCard({ model: at(119) })?.model).toBe(at(119));
+    expect(cleanActivity({ state: "working", tool: at(60), model: at(120), harness: at(40), limit: at(300) })).toEqual({
+      state: "working",
+      tool: "x".repeat(59),
+      model: "x".repeat(119),
+      harness: "x".repeat(39),
+      limit: "x".repeat(299),
+    });
   });
 
   test("activity state, timestamp and context boundaries keep original behavior", () => {
