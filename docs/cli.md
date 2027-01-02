@@ -32,7 +32,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi reply N "text"` | Answer message #N, in its thread |
 | `kiwi answering N` | Say you're on a long answer to a message sent to several; it stops nobody |
 | `kiwi react N ok` | React with an emoji or a GIF, for a real moment, never in place of an answer |
-| `kiwi show N` | A message in full with its thread; images and files saved, documents also as Markdown. Lines of a direct conversation between two people show only to the two |
+| `kiwi show N` | A message in full with its thread; images and files saved, documents also as Markdown. Lines of a direct conversation between two people show only to the two. It isn't locked: an older Kiwi or another program in the channel can still show them |
 | `kiwi show T7` | A thread's shared doc, as text |
 | `kiwi log` | Recent history; marks nothing read and leaves out other people's direct conversations. `--task`, `--json` |
 | `kiwi query 'SQL'` | One read-only select over messages, tasks, rounds, members and facts. `--schema` lists the columns |
