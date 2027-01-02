@@ -305,9 +305,9 @@ fn msg_prints_as_many_messages_as_asked() {
     assert_eq!(seat.ok(&["msg", "-n", "2"]).lines().count(), 2);
 }
 
-#[test]
-fn an_old_edited_message_shows_its_new_words() {
-    const NEW: &str = "new words (edited)";
+const NEW: &str = "new words (edited)";
+
+fn saved_state_far_ahead() -> Seat {
     let edit = |line: usize| json!({ "kind": "event", "body": "", "ev": { "op": "msg.edit", "seq": line, "body": "new words" } });
     let old = (1..=400).map(|n| 20 + n * 16);
     let spread = (1..=20).chain(old).chain(6_421..=6_920);
@@ -316,12 +316,22 @@ fn an_old_edited_message_shows_its_new_words() {
         |seq| match seq {
             12 => edit(11),
             340 => edit(3),
+            6_600 => edit(5),
+            6_700 => {
+                json!({ "kind": "event", "body": "", "ev": { "op": "msg.delete", "seq": 7 } })
+            }
             _ => plain(seq),
         },
         &[],
     );
     seat.ok(&["msg", "-n", "1"]);
     seat.ok(&["daemon", "stop"]);
+    seat
+}
+
+#[test]
+fn an_old_edited_message_shows_its_new_words() {
+    let seat = saved_state_far_ahead();
     for line in ["3", "11"] {
         let shown = seat.ok(&["msg", "show", line]);
         let first = shown.lines().next().unwrap();
@@ -335,6 +345,43 @@ fn an_old_edited_message_shows_its_new_words() {
             .unwrap();
         assert!(line.ends_with(words), "{line}");
     }
+}
+
+#[test]
+fn only_a_line_shown_as_first_written_is_said_to_be() {
+    let seat = saved_state_far_ahead();
+    let db = rusqlite::Connection::open(seat.home().join("kiwi.db")).unwrap();
+    let forget = "UPDATE log_base SET base = json_remove(base, '$.olderEdits') \
+                  WHERE json_type(base, '$.olderEdits') = 'array'";
+    assert_eq!(db.execute(forget, []).unwrap(), 1);
+    drop(db);
+    let both = |args: &[&str]| {
+        let o = seat.output(args);
+        assert!(o.status.success(), "{}", said(&o));
+        [o.stdout, o.stderr].map(|out| String::from_utf8(out).unwrap())
+    };
+    let mut wrong = Vec::new();
+    for (seq, words, note) in [
+        ("3", "message 3", "channels: #3 is shown as first written"),
+        ("5", NEW, ""),
+        ("7", "[deleted]", ""),
+    ] {
+        let [shown, notes] = both(&["msg", "show", seq]);
+        assert!(shown.contains(words), "{shown}");
+        if !notes.starts_with(note) || notes.is_empty() != note.is_empty() {
+            wrong.push(format!("show {seq}: {notes}"));
+        }
+    }
+    let [_, notes] = both(&["msg", "-n", "920"]);
+    let note = "channels: 108 of these messages, up to #1492, are shown as first written";
+    if !notes.starts_with(note) {
+        wrong.push(format!("the whole list: {notes}"));
+    }
+    let [_, notes] = both(&["msg", "-n", "300"]);
+    if !notes.is_empty() {
+        wrong.push(format!("the newest lines: {notes}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

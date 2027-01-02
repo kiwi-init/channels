@@ -25,6 +25,7 @@ clap.workspace = true
 kiwi-proto.workspace = true
 tempfile = "3"
 kiwi-core.workspace = true
+rusqlite.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "0.38", default-features = false, features = ["std", "pty"] }

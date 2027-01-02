@@ -456,7 +456,11 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .missing
         .into_iter()
         .chain(unread)
-        .chain(first_words(&s, &view.state, std::slice::from_ref(&said)))
+        .chain(first_words(
+            s.edits_unknown(),
+            &view.state,
+            std::slice::from_ref(&said),
+        ))
         .map(|w| format!("channels: {w}\n"))
         .collect();
     if !notes.is_empty() {
@@ -2169,22 +2173,27 @@ fn finished_agents(
 const LOG_MESSAGES: usize = 30;
 
 fn first_words(
-    s: &crate::session::state::Session,
+    edits_unknown: bool,
     state: &ChannelState,
     shown: &[kiwi_core::wire::Message],
 ) -> Option<String> {
-    let last = shown
+    let doubtful: Vec<i64> = shown
         .iter()
-        .filter(|m| m.kind != "event" && !state.trust.contains_key(&m.seq))
+        .filter(|m| edits_unknown && m.kind != "event")
         .map(|m| m.seq)
-        .max()
-        .filter(|_| s.edits_unknown())?;
-    Some(match shown {
-        [_] => format!(
+        .filter(|seq| {
+            !state.trust.contains_key(seq)
+                && !state.edits.contains_key(seq)
+                && !state.deleted.contains_key(seq)
+        })
+        .collect();
+    let last = doubtful.last()?;
+    Some(match doubtful.len() {
+        1 => format!(
             "#{last} is shown as first written: whether it was edited since isn't known here"
         ),
-        _ => format!(
-            "messages up to #{last} are shown as first written: whether they were edited since isn't known here"
+        n => format!(
+            "{n} of these messages, up to #{last}, are shown as first written: whether they were edited since isn't known here"
         ),
     })
 }
@@ -2299,13 +2308,6 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .collect();
     let start = shown.len().saturating_sub(count);
     let last = &shown[start..];
-    if let Some(note) = first_words(&s, state, last) {
-        let note = format!("channels: {note}");
-        out["stderr"] = Value::String(match out.get("stderr").and_then(Value::as_str) {
-            Some(said) => format!("{said}\n{note}"),
-            None => note,
-        });
-    }
     let known = s
         .edits_for(last.iter().map(|m| m.seq), read.messages, state)
         .await;
@@ -2314,6 +2316,13 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         edits,
         ..view.state
     };
+    if let Some(note) = first_words(s.edits_unknown(), state, last) {
+        let note = format!("channels: {note}");
+        out["stderr"] = Value::String(match out.get("stderr").and_then(Value::as_str) {
+            Some(said) => format!("{said}\n{note}"),
+            None => note,
+        });
+    }
     let text = last
         .iter()
         .map(|m| {
@@ -2547,6 +2556,29 @@ mod tests {
             );
             assert_eq!(out.get("data"), None);
         }
+    }
+
+    #[test]
+    fn the_note_about_first_words_counts_only_lines_shown_so() {
+        let mut state = ChannelState::default();
+        let edit = json!({ "body": "new", "at": 1, "seq": 900 });
+        state.edits.insert(5, serde_json::from_value(edit).unwrap());
+        state.deleted.insert(7, 1);
+        state.trust.insert(800, kiwi_core::wire::Trust::Verified);
+        let said = |seq: i64| -> Message {
+            serde_json::from_value(json!({ "v": 1, "id": "a", "from": "jon", "kind": "msg",
+                "body": "first", "ts": 0, "seq": seq, "sigOk": true }))
+            .unwrap()
+        };
+        let note = |seqs: &[i64]| {
+            let shown: Vec<Message> = seqs.iter().map(|seq| said(*seq)).collect();
+            first_words(true, &state, &shown)
+        };
+        assert_eq!(note(&[5, 7, 800]), None);
+        assert!(note(&[3, 5, 7, 800]).unwrap().starts_with("#3 is shown"));
+        let two = note(&[3, 4, 5, 7, 800]).unwrap();
+        assert!(two.starts_with("2 of these messages, up to #4, are shown"));
+        assert_eq!(first_words(false, &state, &[said(3)]), None);
     }
 
     #[test]
