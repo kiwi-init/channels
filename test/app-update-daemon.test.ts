@@ -1,6 +1,7 @@
+import { packKiwi } from "./fake-host.ts";
 import { spawnOwnedSync } from "./owned.ts";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,11 +14,8 @@ function launch(running: string, install: "works" | "blocked", stubborn = false)
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-up-")));
   dirs.push(dir);
   const marker = join(dir, "spawned");
-  mkdirSync(join(dir, "resources"));
   mkdirSync(join(dir, "home"));
-  const bundled = join(dir, "resources", "kiwi");
-  writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo "$0" > ${JSON.stringify(marker)}; else echo "kiwi 9.9.9"; fi\n`);
-  chmodSync(bundled, 0o755);
+  packKiwi(join(dir, "resources"), `#!/bin/sh\nif [ "$1" = daemon ]; then echo "$0" > ${JSON.stringify(marker)}; else echo "kiwi 9.9.9"; fi\n`);
   if (install === "blocked") writeFileSync(join(dir, "blocked"), "");
   const script = join(dir, "run.ts");
   const root = join(import.meta.dir, "..");
@@ -72,7 +70,7 @@ process.exit(0);
       SHELL: "/bin/zsh",
       TMPDIR: process.env["TMPDIR"] ?? "/tmp",
       KIWI_HOME: join(dir, "home"),
-      KIWI_INSTALL: install === "blocked" ? join(dir, "blocked", "bin") : join(dir, "install"),
+      KIWI_INSTALL: install === "blocked" ? join(dir, "blocked") : join(dir, "install"),
       HOMEBREW_PREFIX: join(dir, "nobrew"),
     },
   });
@@ -90,7 +88,7 @@ describe.skipIf(process.platform === "win32")("an updated app replaces the daemo
   test("an older daemon gives way to the app's own copy when the CLI can't be kept", () => {
     const seen = launch("1.0.0", "blocked");
     expect(seen.stops).toBe(1);
-    expect(seen.spawned).toBe(join(seen.dir, "resources", "kiwi"));
+    expect(seen.spawned).toBe(join(seen.dir, "versions", "9.9.9", "kiwi"));
   }, 30_000);
 
   test("an older daemon that says it will stop and keeps answering is not taken for the new one, and the daemon log says so (T1770)", () => {
@@ -112,11 +110,8 @@ describe.skipIf(process.platform === "win32")("the app starts one daemon however
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-one-")));
     dirs.push(dir);
     const marker = join(dir, "spawns");
-    mkdirSync(join(dir, "resources"));
     mkdirSync(join(dir, "home"));
-    const bundled = join(dir, "resources", "kiwi");
-    writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo spawned >> ${JSON.stringify(marker)}; else echo "kiwi 9.9.9"; fi\n`);
-    chmodSync(bundled, 0o755);
+    packKiwi(join(dir, "resources"), `#!/bin/sh\nif [ "$1" = daemon ]; then echo spawned >> ${JSON.stringify(marker)}; else echo "kiwi 9.9.9"; fi\n`);
     const root = join(import.meta.dir, "..");
     const script = join(dir, "run.ts");
     writeFileSync(
@@ -170,11 +165,8 @@ process.exit(0);
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-adopt-")));
     dirs.push(dir);
     const marker = join(dir, "spawned");
-    mkdirSync(join(dir, "resources"));
     mkdirSync(join(dir, "home"));
-    const bundled = join(dir, "resources", "kiwi");
-    writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo "$0" >> ${JSON.stringify(marker)}; else sleep 1; echo "kiwi 9.9.9"; fi\n`);
-    chmodSync(bundled, 0o755);
+    packKiwi(join(dir, "resources"), `#!/bin/sh\nif [ "$1" = daemon ]; then echo "$0" >> ${JSON.stringify(marker)}; else sleep 1; echo "kiwi 9.9.9"; fi\n`);
     const root = join(import.meta.dir, "..");
     const script = join(dir, "run.ts");
     writeFileSync(

@@ -228,5 +228,5 @@ test("test files start processes only through the owned helpers, so every child 
   const files = [...new Bun.Glob("test/**/*.ts").scanSync({ cwd: ROOT })].filter((f) => f !== "test/owned.ts" && !f.startsWith("test/fixtures/"));
   expect(files.length).toBeGreaterThan(50);
   expect(files.filter((f) => rawSpawns(f) > 0)).toEqual([]);
-  expect(rawSpawns("test/fixtures/place-quit.ts")).toBe(1);
+  expect(rawSpawns("test/owned.ts")).toBeGreaterThan(0);
 });

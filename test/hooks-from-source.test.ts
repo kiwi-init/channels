@@ -167,14 +167,10 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
     }
   });
 
-  test("the installed kiwi and the app's launcher still write hooks; only a source run without the opt-in is refused", () => {
-    expect([
-      sourceHooksRefused({}, "/home/someone/.kiwi/bin/kiwi", null),
-      sourceHooksRefused({}, MAIN, "/Applications/Kiwi Channels.app/Contents/MacOS/kiwi"),
-      sourceHooksRefused({ [SOURCE_HOOKS_ENV]: "1" }, MAIN, null),
-    ]).toEqual([null, null, null]);
-    expect(["", "0", "false", "yes", " 1"].map((value) => sourceHooksRefused({ [SOURCE_HOOKS_ENV]: value }, MAIN, null))).toEqual(Array(5).fill(expect.stringContaining(REFUSED)));
-    expect(sourceHooksRefused({}, MAIN, null)).toContain(REFUSED);
+  test("the installed kiwi still writes hooks; only a source run without the opt-in is refused", () => {
+    expect([sourceHooksRefused({}, "/home/someone/.kiwi/bin/kiwi"), sourceHooksRefused({ [SOURCE_HOOKS_ENV]: "1" }, MAIN)]).toEqual([null, null]);
+    expect(["", "0", "false", "yes", " 1"].map((value) => sourceHooksRefused({ [SOURCE_HOOKS_ENV]: value }, MAIN))).toEqual(Array(5).fill(expect.stringContaining(REFUSED)));
+    expect(sourceHooksRefused({}, MAIN)).toContain(REFUSED);
   });
 
   test("the smoke's environment, given caller overrides at sentinel files, joins from source and leaves them byte-identical and absent ones absent", async () => {

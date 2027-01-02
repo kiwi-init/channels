@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { packKiwi } from "./fake-host.ts";
 import { spawnOwnedSync } from "./owned.ts";
 
 const root = join(import.meta.dir, "..");
@@ -15,11 +16,8 @@ function app(versionScript: string, body: string, installed?: string): { dir: st
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-beside-")));
   dirs.push(dir);
   const at = (...p: string[]) => JSON.stringify(join(dir, ...p));
-  mkdirSync(join(dir, "resources"));
   mkdirSync(join(dir, "home"));
-  const bundled = join(dir, "resources", "kiwi");
-  writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo spawned >> ${at("spawned")}; else ${versionScript}; fi\n`);
-  chmodSync(bundled, 0o755);
+  packKiwi(join(dir, "resources"), `#!/bin/sh\nif [ "$1" = daemon ]; then echo spawned >> ${at("spawned")}; else ${versionScript}; fi\n`);
   if (installed) {
     mkdirSync(join(dir, "install"));
     writeFileSync(join(dir, "install", "kiwi"), installed, { mode: 0o755 });
@@ -91,7 +89,7 @@ test.skipIf(process.platform === "win32")(
   "an installed CLI that never answers and ignores being stopped holds no command up for good",
   () => {
     const { dir, seen } = app(VERSION, `void startOwnCli(); print(await kiwiCli());`, "#!/bin/sh\ntrap '' TERM\nsleep 20\nsleep 20\n");
-    expect(seen).toBe(join(dir, "resources", "kiwi"));
+    expect(seen).toBe(join(dir, "versions", "9.9.9", "kiwi"));
   },
   30_000,
 );
