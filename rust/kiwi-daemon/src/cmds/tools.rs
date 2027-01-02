@@ -869,33 +869,34 @@ pub(crate) fn install_extra_at(
             xh::install_claude_shaped(&mut s, bin, "grok", &xh::GROK_EVENTS);
             write_settings(&path, &s)?;
         }
-        "pi" => write_text(
-            &path,
-            &xh::pi_source([
-                &xh::hook_command(bin, None, "session-start"),
-                &xh::hook_command(bin, None, "prompt"),
-                &xh::hook_command(bin, None, "stop"),
-                &xh::hook_command(bin, None, "listen"),
-            ]),
-        )?,
+        "pi" => write_text(&path, &pi_text(bin))?,
         "kimi" => edit_kimi(&path, bin, true)?,
         "zcode" => install_zcode(home, &path, bin)?,
         "agy" => install_agy(&path, bin)?,
-        "mimo" => write_text(
-            &path,
-            &xh::mimo_source(&xh::hook_command(bin, None, "listen")),
-        )?,
+        "mimo" => write_text(&path, &mimo_text(bin))?,
         _ => return Err(format!("hooks for {h} aren't in the Rust daemon yet")),
     }
     Ok(path)
 }
 
+type Extension = (fn(&str) -> bool, fn(&str) -> String);
+
+fn pi_text(bin: &str) -> String {
+    let commands = ["session-start", "prompt", "stop", "listen"];
+    let commands = commands.map(|hook| xh::hook_command(bin, None, hook));
+    xh::pi_source(commands.each_ref().map(String::as_str))
+}
+
+fn mimo_text(bin: &str) -> String {
+    xh::mimo_source(&xh::hook_command(bin, None, "listen"))
+}
+
 /// TS migrateMimo: the MiMoCode plugin or Pi extension of an older kiwi is rewritten to this kiwi's
 /// text before that program's listen hook runs, unless hooks are off for it (src/hooks/run.ts).
 pub(crate) fn migrate_extension(h: &str, home: &Path, env: &Map<String, Value>) {
-    let outdated = match h {
-        "mimo" => xh::mimo_outdated,
-        "pi" => xh::pi_outdated,
+    let (outdated, text_now): Extension = match h {
+        "mimo" => (xh::mimo_outdated, mimo_text),
+        "pi" => (xh::pi_outdated, pi_text),
         _ => return,
     };
     if env_str(env, "KIWI_NO_HOOKS").is_some() {
@@ -922,7 +923,8 @@ pub(crate) fn migrate_extension(h: &str, home: &Path, env: &Map<String, Value>) 
     }
     if let Ok(bin) = self_bin() {
         // The rewrite is best effort, as TS's migrated(): a failure is not the hook's to report.
-        let _ = install_extra_at(home, h, env, &bin);
+        let now = text_now(&bin);
+        let _ = crate::paths::replace_unchanged(&path, text.as_bytes(), now.as_bytes());
     }
 }
 

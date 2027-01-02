@@ -751,23 +751,16 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             .iter()
             .map(|w| w.block.clone())
             .collect();
-        if tok.is_none() {
-            let _ = wakes.tell(&shown_docs);
-            words.took(&shared.store);
-        }
-        crate::session::resolve::note_heard(
-            &shared.home,
-            plan.who.session.as_deref(),
-            &seat.alias,
-            &seat.agent,
-            &shown,
-        );
-        let shown_to = if count == u.messages.len() {
-            None
-        } else {
-            shown.last().copied()
+        let shown_to = match count {
+            _ if count == u.messages.len() => None,
+            0 => Some(0),
+            _ => shown.last().copied(),
         };
         if let Some(tok) = &tok {
+            if hand.count == 0 && words.taken.is_empty() && u.gone.is_none() {
+                // Its share holds nothing: it has its turn once the others have had theirs.
+                continue;
+            }
             // Acked: delivered once the extension says this wake landed.
             let upto = u.reach(shown_to);
             let file = pending_file(&shared.home, &seat.alias, &seat.agent, &session, tok);
@@ -778,9 +771,37 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
                 .chain(shown_docs.iter().cloned())
                 .collect();
             let writing = super::prune::writing();
-            let _ = crate::paths::write_note(&file, body.join("\n").as_bytes());
+            let noted = crate::paths::write_note(&file, body.join("\n").as_bytes());
             drop(writing);
-        } else if shown_to.is_some() || count == u.messages.len() {
+            if let Err(e) = noted {
+                let why = format!("the wake couldn't be noted, so it wasn't given: {e}");
+                crate::wake_log::append(
+                    &shared.home,
+                    &crate::wake_log::WakeRow {
+                        at: now,
+                        alias: &seat.alias,
+                        agent: &seat.agent,
+                        via,
+                        unread: shown.len() as i64,
+                        result: "failed",
+                        why: Some(&why),
+                        cursor: u.since(),
+                    },
+                );
+                continue;
+            }
+        } else {
+            let _ = wakes.tell(&shown_docs);
+            words.took(&shared.store);
+        }
+        crate::session::resolve::note_heard(
+            &shared.home,
+            plan.who.session.as_deref(),
+            &seat.alias,
+            &seat.agent,
+            &shown,
+        );
+        if tok.is_none() && (count > 0 || u.messages.is_empty()) {
             s.commit(&shared.store, &u, shown_to).await;
         }
         if via != "hooks" {

@@ -1690,11 +1690,15 @@ impl World {
     }
 
     async fn keeps(&self, name: &str) {
+        self.keeps_words(name, &waits(name)).await;
+    }
+
+    async fn keeps_words(&self, name: &str, words: &str) {
         let (when, _) = daily_in(1);
         let value = format!("{when} | count the {name}");
         self.sets(&self.owner, 1, &format!("schedule.{name}"), Some(&value))
             .await;
-        let kept = self.plans(name, "today", "a-claim-of-this-run", &waits(name));
+        let kept = self.plans(name, "today", "a-claim-of-this-run", words);
         self.shared().store.scheduled_waits(kept.n).unwrap();
     }
 
@@ -1898,6 +1902,54 @@ async fn a_wake_confirmed_with_a_prompt_or_the_end_of_a_turn_is_not_shown_there_
             assert_eq!((in_it(&said), w.kept()), (shown, 0), "{event}: {said}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_confirmed_wake_counts_only_what_it_showed() {
+    for harness in ["pi", "mimo"] {
+        let w = World::start_with("none").await;
+        w.keeps_words("sheep", &"count them all ".repeat(900)).await;
+        let said = json!({ "kind": "msg", "body": "are the sheep in", "id": "from-ant-to-bee", "to": ["bee"] });
+        w.over_relay(&w.ant, said).await;
+        let first = w.wakes(&w.hook(harness, Some(None))).await.unwrap();
+        let text = first.stderr.unwrap();
+        assert!(text.contains("count them all") && !text.contains("are the sheep in"));
+        let second = w.wakes(&w.hook(harness, Some(first.stdout))).await;
+        let second = second.expect("the message is gone");
+        let text = second.stderr.unwrap();
+        assert!(text.contains("are the sheep in") && !text.contains("count them all"));
+        let third = w.wakes(&w.hook(harness, Some(second.stdout))).await;
+        let third = third.and_then(|r| r.stderr).unwrap_or_default();
+        assert!(!third.contains("are the sheep in"), "{third}");
+    }
+}
+
+#[tokio::test]
+async fn a_wake_that_cant_be_noted_is_not_given_and_comes_once_it_can() {
+    let (w, in_it) = with_all_that_wakes_pi().await;
+    let notes = w.home.path().join("listen-hooks");
+    let _ = std::fs::remove_dir_all(&notes);
+    std::fs::write(&notes, "in the way").unwrap();
+    let none = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!((none.exit, none.stderr, none.stdout), (None, None, None));
+    assert_eq!(w.kept(), 1);
+    std::fs::remove_file(&notes).unwrap();
+    let woken = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&woken.stderr.unwrap()), 3);
+}
+
+#[tokio::test]
+async fn a_wake_with_no_room_for_anything_is_not_given() {
+    let (w, in_it) = with_all_that_wakes_pi().await;
+    let first = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&first.stderr.unwrap()), 3);
+    let mut full = w.hook("pi", Some(None));
+    let head = crate::hooks::listen::listen_head("ch", "", 9_498, true);
+    full.seats[0].mc = "k".repeat(9_498 - 2 - head.len());
+    let none = w.wakes(&full).await.unwrap();
+    assert_eq!((none.exit, none.stderr), (None, None));
+    let again = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&again.stderr.unwrap()), 3);
 }
 
 #[tokio::test]

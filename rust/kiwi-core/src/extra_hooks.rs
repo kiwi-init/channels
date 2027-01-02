@@ -511,16 +511,14 @@ pub fn pi_outdated(text: &str) -> bool {
         let (_, rest) = text.split_once("const HOOKS: Record<Hook, string> = ")?;
         let (block, _) = rest.split_once(";\n")?;
         let all: Map<String, Value> = serde_json::from_str(block).ok()?;
-        let ours = |hook: &str| {
-            let command = all.get(hook)?.as_str()?;
-            is_ours(command, hook, None).then(|| command.to_owned())
-        };
-        Some([
-            ours("session-start")?,
-            ours("prompt")?,
-            ours("stop")?,
-            ours("listen")?,
-        ])
+        let tail = format!(" hook listen {MARK}");
+        let program = all.get("listen")?.as_str()?.strip_suffix(&tail)?;
+        let bare = program.strip_prefix('\'')?.strip_suffix('\'')?;
+        let bin = bare.replace("'\\''", "'");
+        Some(
+            ["session-start", "prompt", "stop", "listen"]
+                .map(|hook| hook_command(&bin, None, hook)),
+        )
     };
     commands().is_some_and(|c| {
         let c = c.each_ref().map(String::as_str);
@@ -700,6 +698,15 @@ mod pi_codex_gemini_tests {
             ));
             assert!(!pi_outdated(&format!("{was}// mine\n")));
             assert!(!pi_outdated(&was.replace("hook stop # kiwi", "hook stop")));
+            for hook in ["session-start", "prompt", "stop", "listen"] {
+                let ours = format!("'/x/kiwi' hook {hook}");
+                let theirs = format!("'/y/kiwi' hook {hook}");
+                assert!(!pi_outdated(&was.replace(&ours, &theirs)), "{hook}");
+            }
+            assert!(!pi_outdated(&was.replace("'/x/kiwi'", "nice '/x/kiwi'")));
+            let odd = commands.map(|c| c.replace("/x/", "/x's/").replace("x's", "x'\\''s"));
+            let odd = odd.each_ref().map(String::as_str);
+            assert!(pi_outdated(&pi_filled(earlier, odd)));
         }
         assert!(!pi_outdated("export default function other() {}"));
     }
