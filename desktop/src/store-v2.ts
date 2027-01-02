@@ -279,7 +279,10 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
     const found: Lookup = looked.kind !== "useless" ? looked : needsKey ? { kind: "failed", why: looked.why } : { kind: "none" };
     if (found.kind === "silent" || found.kind === "library") return refuse(`Channels couldn't ask your keyring: ${found.why}`, found.kind);
     if (found.kind === "locked") return refuse("your keyring stayed locked, so it didn't give Channels its store key", "locked");
-    if (found.kind === "failed" && (sealed || platform !== "linux")) return refuse(keychainWhy(found.why), (await key.keyring?.())?.kind === "no-library" ? "library" : "keychain");
+    if (found.kind === "failed" && (sealed || platform !== "linux")) {
+      const says = await key.keyring?.();
+      return refuse(keychainWhy(found.why), says ? unasked(says) : "keychain");
+    }
     if (found.kind === "none" && sealed) return refuse(keychainWhy("it holds no store key"), "keyless");
     if (main === null && back === null) {
       if (found.kind === "key") {
