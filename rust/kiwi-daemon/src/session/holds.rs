@@ -12,6 +12,8 @@ use crate::hooks::seats;
 use crate::hooks::snapshot;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
+use kiwi_core::room_rules::is_person;
+use kiwi_core::state::asks::put_to;
 use kiwi_core::state::assignments::{
     PAST_ASSIGNMENTS_KEPT, assignment_of, decides, ends, landing_step, seen_by,
 };
@@ -585,6 +587,12 @@ pub(super) async fn agent_calls() -> bool {
         .unwrap_or(true)
 }
 
+fn by_hand_only(me: &str, what: &str) -> SendError {
+    rejected(format!(
+        "an agent runs this command, and only {me} {what} here, so nothing was sent: {me} does it in their own terminal or in the app"
+    ))
+}
+
 async fn who_calls(home: &Path, alias: &str, me: &str) -> (Who, Option<PathBuf>) {
     let (env, cwd) = match CALLER.try_with(Clone::clone) {
         Ok(Caller::Command { env, cwd, .. }) => (env, cwd),
@@ -692,9 +700,7 @@ impl Session {
                 return Ok(ev);
             }
             if agent_calls().await {
-                return Err(rejected(format!(
-                    "an agent runs this command, and only {me} decides here, so nothing was sent: {me} does it in their own terminal or in the app"
-                )));
+                return Err(by_hand_only(&me, "decides"));
             }
             return self.person_decides(store, &view.state, numbered, task, ev);
         }
@@ -758,6 +764,25 @@ impl Session {
         };
         ev["on"] = json!(on);
         Ok(ev)
+    }
+
+    pub async fn ends_by_hand(&self, state: &ChannelState, what: &str) -> Result<(), SendError> {
+        let me = self.me();
+        if state.members.get(me).is_some_and(is_person) && agent_calls().await {
+            return Err(by_hand_only(me, what));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn answers_by_hand(
+        &self,
+        state: &ChannelState,
+        re: &[i64],
+    ) -> Result<(), SendError> {
+        match put_to(state, self.me(), re) {
+            Some(ask) => self.ends_by_hand(state, &format!("answers #{ask}")).await,
+            None => Ok(()),
+        }
     }
 
     pub(super) async fn calling_session(&self) -> Option<String> {

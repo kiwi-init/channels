@@ -154,6 +154,51 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     expect((await mine("react", String(seq), "👍")).code).toBe(0);
   });
 
+  test("an agent's session closes and answers no question as the person, in the room or in the open, and ends no spec", async () => {
+    const byHand = (what: string) => `an agent runs this command, and only ${me} ${what} here, so nothing was sent: ${me} does it in their own terminal or in the app`;
+    const asAgent = (...args: string[]) => run("mine", me, args, AGENT);
+    const question = async (send: () => Promise<Ran>): Promise<number> => {
+      expect(await send()).toMatchObject({ code: 0 });
+      return (await last()).seq;
+    };
+    const open = async (seq: number) => (await state()).openAsks.some((a) => a.seq === seq);
+
+    const own = await question(() => mine("send", "--dm", "tia", "--ask", "dinner?"));
+    const told = await question(() => mine("send", "--to", "bot", "--ask", "which colour?"));
+    for (const seq of [own, told]) await refused(byHand(`closes #${seq}`), () => asAgent("send", "--human", "--close", String(seq), "settled"));
+
+    const inRoom = await question(() => hers("send", "--dm", me, "--ask", "at eight?"));
+    await refused("This is an agent's session, so it can't write to tia as you.", () => asAgent("reply", String(inRoom), "yes"));
+    const inOpen = await question(() => run("mine", "bot", ["send", "--to", me, "--ask", "ship it?"], AGENT));
+    const toPeople = await question(() => run("mine", "bot", ["send", "--human", "ship that?"], AGENT));
+    for (const seq of [inOpen, toPeople]) {
+      await refused(byHand(`answers #${seq}`), () => asAgent("reply", String(seq), "yes"));
+      await refused(byHand(`answers #${seq}`), () => asAgent("send", "--re", String(seq), "yes"));
+      expect(await open(seq)).toBe(true);
+      expect((await mine("reply", String(seq), "yes")).code).toBe(0);
+      expect(await open(seq)).toBe(false);
+    }
+
+    expect((await asAgent("reply", String(inOpen), "a plain line")).code).toBe(0);
+    const toTia = await question(() => run("mine", "bot", ["send", "--to", "tia", "--ask", "and you?"], AGENT));
+    expect((await asAgent("reply", String(toTia), "a line beside it")).code).toBe(0);
+    const bots = await question(() => run("mine", "bot", ["send", "--human", "mine to close"], AGENT));
+    expect((await run("mine", "bot", ["send", "--human", "--close", String(bots), "done"], AGENT)).code).toBe(0);
+
+    expect((await mine("send", "--human", "--close", String(told), "settled")).code).toBe(0);
+    expect(await open(told)).toBe(false);
+
+    const request = await question(() => mine("send", "--main", "a small page, please"));
+    const spec = "# A page\n\n- [ ] it opens\n";
+    await Bun.write(join(scratch, "mine", "spec.md"), spec);
+    expect(await mine("spec", "write", String(request), "--file", "spec.md")).toMatchObject({ code: 0 });
+    for (const way of [["close"], ["cancel", "no need"], ["delete", "no need"]]) {
+      const [sub, ...why] = way;
+      await refused(byHand(`ends #${request}'s spec`), () => asAgent("spec", sub!, String(request), ...why));
+    }
+    expect((await mine("spec", "cancel", String(request), "no need")).code).toBe(0);
+  });
+
   test("two first lines at once end up in one room, and an empty second room is never used or listed", async () => {
     const twice = await Promise.all([mine("send", "--dm", "bea", "one"), mine("send", "--dm", "bea", "two")]);
     expect(twice.map((r) => r.code)).toEqual([0, 0]);
