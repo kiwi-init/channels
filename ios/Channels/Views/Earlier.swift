@@ -7,7 +7,7 @@ struct Earlier: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            if older?.unsure == true {
+            if more, older?.unsure == true {
                 note(Text("Some messages aren't shown here, because this phone can't tell for sure which conversation they belong to"))
             }
             if !more {

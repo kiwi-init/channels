@@ -379,9 +379,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 }
                 val at = "${room.code}|${room.place}"
                 follow(at, feeds[at]?.messages.orEmpty(), room.messages)
-                if (before?.sideKey != room.sideKey) {
-                    for (key in listOfNotNull(before?.sideKey, room.sideKey)) older.remove("${room.code}|$key")
-                } else if (room.sideKey != null) {
+                if (room.sideKey != null) {
                     follow("${room.code}|${room.sideKey}", Feed(before?.side.orEmpty(), false).with(room.changed).messages, room.side.orEmpty())
                 }
                 for (id in olderIn(room.code)) if (isRoomKey(id.substringAfter('|')) && room.placeView(id.substringAfter('|')) == null) older.remove(id)
@@ -457,7 +455,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         val held = older[id] ?: Older(room.messages.minOfOrNull { it.seq } ?: (room.head + 1))
         if (held.loading || room.whole || held.end == OlderEnd.Gone) return
         val load = ++loads
-        fun mine() = older[id]?.takeIf { it.isIn(load) }
+        fun mine() = older[id]
         older[id] = held.starts(load)
         try {
             while (true) {

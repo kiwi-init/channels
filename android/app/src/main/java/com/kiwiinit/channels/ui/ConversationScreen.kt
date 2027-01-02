@@ -153,7 +153,6 @@ fun ConversationScreen(
         model.visit(spot)
         model.open(spot)
     }
-    DisposableEffect(Unit) { onDispose { if (!model.lock.locked) model.leaves(spot) } }
 
     LaunchedEffect(spot) {
         if (answering == null && spot !in model.sendingBack) ask(model.refused(spot).firstOrNull()?.answer?.ask)

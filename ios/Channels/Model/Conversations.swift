@@ -88,7 +88,7 @@ struct Feed {
 
     func with(_ changed: [ChangeView]) -> Feed {
         guard !changed.isEmpty else { return self }
-        let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { $1 })
+        let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
         return Feed(
             messages: messages.map { m in
                 var next = m.with(now[m.seq])

@@ -170,10 +170,15 @@ sealed interface Line {
             var lastAt: MessageView? = null
             val held: List<Pair<Double, Line>> = asks.map { it.at to Ask("a${it.seq}", it) } + reviews.map { it.at to Review("r${it.task}", it) } + needs.map { it.at to Need("n${it.kind}-${it.id}", it) }
             val waiting = ArrayDeque(held.sortedBy { it.first })
-            val answers = messages.mapNotNull { it.chosen }.associate { it.seq to it.choice }
+            val answers = mutableMapOf<String, ArrayDeque<Int>>()
+            for (m in messages) m.chosen?.let { answers.getOrPut("${it.by}|${it.choice}") { ArrayDeque() } += m.seq }
             for (m in messages) {
                 if (m.event) continue
-                if (m.choices.isEmpty() && answers[m.seq] == m.body) continue
+                val polls = answers["${m.from}|${m.body}"]
+                if (m.choices.isEmpty() && polls != null && polls.isNotEmpty() && polls.first() < m.seq) {
+                    polls.removeFirst()
+                    continue
+                }
                 while (waiting.isNotEmpty() && waiting.first().first < m.at) {
                     out += waiting.removeFirst().second
                     prev = null

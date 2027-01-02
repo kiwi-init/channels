@@ -25,9 +25,16 @@ struct Line: Identifiable {
             asks.map { (at: $0.at, line: Line(id: "a\($0.seq)", kind: .ask($0))) } + reviews.map { (at: $0.at, line: Line(id: "r\($0.task)", kind: .review($0))) }
             + needs.map { (at: $0.at, line: Line(id: "n\($0.id)", kind: .need($0))) }
         var waiting = held.sorted { $0.at < $1.at }[...]
-        let answers = Dictionary(messages.compactMap(\.chosen).map { ($0.seq, $0.choice) }, uniquingKeysWith: { $1 })
+        var answers: [String: [Int]] = [:]
+        for m in messages {
+            if let c = m.chosen { answers["\(c.by)|\(c.choice)", default: []].append(m.seq) }
+        }
         for m in messages where !m.event {
-            if m.choices.isEmpty, answers[m.seq] == m.body { continue }
+            let key = "\(m.from)|\(m.body)"
+            if m.choices.isEmpty, let poll = answers[key]?.firstIndex(where: { $0 < m.seq }) {
+                answers[key]?.remove(at: poll)
+                continue
+            }
             while let next = waiting.first, next.at < m.at {
                 out.append(next.line)
                 waiting.removeFirst()

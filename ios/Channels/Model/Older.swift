@@ -20,13 +20,11 @@ struct Older {
     mutating func starts(_ load: UUID) {
         self.load = load
         error = nil
-        heard = []
     }
 
     mutating func ends(_ error: String? = nil) {
         load = nil
         self.error = error ?? self.error
-        heard = []
     }
 
     mutating func hears(_ changed: [ChangeView]) {
@@ -85,7 +83,7 @@ extension AppModel {
         let load = UUID()
         held.starts(load)
         older[spot.id] = held
-        func mine() -> Bool { older[spot.id]?.isIn(load) ?? false }
+        func mine() -> Bool { older[spot.id] != nil }
         defer { if mine() { older[spot.id]?.ends() } }
         do {
             while mine(), let before = older[spot.id]?.before {
@@ -118,10 +116,7 @@ extension AppModel {
         for id in mine { older[id]?.hears(changed) }
         let at = "\(room.code)|\(room.place)"
         follow(at, feeds[at]?.messages ?? [], room.messages)
-        let before = rooms[room.code]?.sideKey
-        if before != room.sideKey {
-            for key in [before, room.sideKey].compactMap({ $0 }) { older["\(room.code)|\(key)"] = nil }
-        } else if let key = room.sideKey {
+        if let key = room.sideKey {
             follow("\(room.code)|\(key)", Feed(messages: rooms[room.code]?.side ?? [], whole: false).with(changed).messages, room.side ?? [])
         }
         for id in mine {

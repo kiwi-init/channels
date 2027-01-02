@@ -20,9 +20,9 @@ data class Older(
 
     fun isIn(load: Int): Boolean = this.load == load
 
-    fun starts(load: Int): Older = copy(load = load, error = null, heard = emptyList())
+    fun starts(load: Int): Older = copy(load = load, error = null)
 
-    fun ends(error: String? = this.error): Older = copy(load = 0, error = error, heard = emptyList())
+    fun ends(error: String? = this.error): Older = copy(load = 0, error = error)
 
     fun with(changed: List<ChangeView>): Older =
         if (changed.isEmpty()) this else copy(messages = messages.with(changed), heard = if (loading) heard + changed else heard)
