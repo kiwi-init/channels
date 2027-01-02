@@ -32,6 +32,7 @@ import { GlyphIcon, Icon } from "~/kit/icons"
 import { clock } from "~/kit/time"
 import type { Person, Upload } from "~/model"
 import { useAct } from "~/nav"
+import { WindowsFrame } from "~/shell/windows-frame"
 
 type Face = Pick<Person, "name" | "kind" | "harness" | "presence" | "color">
 
@@ -413,6 +414,7 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
       }}
       onClose={onClose}
     >
+      <WindowsFrame />
       <header className="annot-head">
         <div className="annot-who">
           {sender !== undefined && <Avatar person={face} size="sm" />}

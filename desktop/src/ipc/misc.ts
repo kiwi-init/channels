@@ -91,7 +91,7 @@ export function miscCalls(
       return host.saveDownload(savedName(String(name)), text);
     },
     windowControl: (action: string) => {
-      if (action !== "minimize" && action !== "maximize" && action !== "close") throw new Error("a window control is minimize, maximize or close");
+      if (action !== "minimize" && action !== "maximize" && action !== "close" && action !== "fullscreen") throw new Error("a window control is minimize, maximize, close or fullscreen");
       host.windowControl(action);
     },
     windowMaximized: () => host.windowMaximized(),

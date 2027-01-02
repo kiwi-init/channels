@@ -5,6 +5,10 @@ Expand-Archive -LiteralPath $Setup -DestinationPath $stage
 $root = Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels\stable"
 $launcher = Join-Path $root "app\bin\launcher.exe"
 $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = "1"
+$port = 9333
+$flags = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+New-Item -Path $flags -Force | Out-Null
+New-ItemProperty -Path $flags -Name "*" -Value "--remote-debugging-port=$port" -Force | Out-Null
 $setupExe = Join-Path $stage "Channels-Setup.exe"
 $installer = Start-Process -FilePath $setupExe -WorkingDirectory $stage -PassThru
 $problems = @()
@@ -30,7 +34,7 @@ for ($i = 0; $i -lt 60 -and ($i -lt 16 -or ($win -and -not $startup)); $i++) {
   $startup = Select-String -LiteralPath $mainLog -Pattern "startup, ms since Bun started" -ErrorAction SilentlyContinue | Select-Object -Last 1
 }
 if ($win -and -not (Get-Process -Id $win.Id -ErrorAction SilentlyContinue)) { $problems += "the window's process quit within $([math]::Round($i / 2)) s" }
-if ($startup) { Write-Output $startup.Line } else { Write-Output "no startup line in $mainLog yet" }
+if ($startup) { Write-Output $startup.Line; if ($startup.Line -notmatch "uiReady") { $problems += "the page never reached the app: no uiReady in the startup line" } } else { Write-Output "no startup line in $mainLog yet" }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Kiwi -Name Icons -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);'
 function Get-Drawn([scriptblock]$Draw, [int]$Size) {
@@ -105,6 +109,113 @@ if ($win) {
   Write-Output "the Start menu shortcut opens $($link.TargetPath) with the icon $($link.IconLocation)"
   if ($link.TargetPath -ne $launcher) { $problems += "the Start menu shortcut opens '$($link.TargetPath)', not $launcher" }
   if ($link.IconLocation -ne "$icon,0") { $problems += "the Start menu shortcut has the icon '$($link.IconLocation)', not $icon,0: the taskbar draws the shortcut's icon, and keeps an old one until its file has another name" }
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+namespace Kiwi {
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct Spot { public int X, Y; }
+  public static class Hands {
+    [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetStyle(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Spot p);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+    [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Box r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    public static string Page(IntPtr h) {
+      string found = "";
+      EnumChildWindows(h, (c, l) => {
+        var name = new StringBuilder(64); GetClassNameW(c, name, 64);
+        if (found == "" && name.ToString().StartsWith("Chrome_WidgetWin")) { var r = Rect(c); found = (r.Right - r.Left) + "x" + (r.Bottom - r.Top); }
+        return true;
+      }, IntPtr.Zero);
+      return found;
+    }
+    public static string Client(IntPtr h) { Box r; GetClientRect(h, out r); return r.Right + "x" + r.Bottom; }
+    public static Box Rect(IntPtr h) { Box r; GetWindowRect(h, out r); return r; }
+    public static int PageTop(IntPtr h) { var p = new Spot(); ClientToScreen(h, ref p); return p.Y; }
+    public static bool MenuOpen() { var h = FindWindowW("#32768", null); return h != IntPtr.Zero && IsWindowVisible(h); }
+    static void Button(uint f) { mouse_event(f, 0, 0, 0, UIntPtr.Zero); }
+    public static void Click(int x, int y, int times) {
+      SetCursorPos(x, y); Thread.Sleep(150);
+      for (int i = 0; i < times; i++) { Button(2); Thread.Sleep(30); Button(4); Thread.Sleep(60); }
+    }
+    public static void Drag(int x, int y, int dx, int dy) {
+      SetCursorPos(x, y); Thread.Sleep(150); Button(2); Thread.Sleep(300);
+      for (int i = 1; i <= 10; i++) { SetCursorPos(x + dx * i / 10, y + dy * i / 10); Thread.Sleep(40); }
+      Thread.Sleep(150); Button(4);
+    }
+    public static void Press(params byte[] keys) {
+      foreach (var k in keys) { keybd_event(k, 0, 0, UIntPtr.Zero); Thread.Sleep(40); }
+      for (int i = keys.Length - 1; i >= 0; i--) { keybd_event(keys[i], 0, 2, UIntPtr.Zero); Thread.Sleep(40); }
+    }
+  }
+}
+'@
+function Wait-For([scriptblock]$Ok, [int]$Tries = 20) {
+  for ($n = 0; $n -lt $Tries; $n++) { if (& $Ok) { return $true }; Start-Sleep -Milliseconds 150 }
+  $false
+}
+function Test-Hand([string]$What, [scriptblock]$Do, [scriptblock]$Ok) {
+  for ($try = 1; $try -le 3; $try++) {
+    [Kiwi.Hands]::ShowWindow($h, 9) | Out-Null
+    [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-1), 60, 80, 860, 560, 0x40) | Out-Null
+    [Kiwi.Hands]::SetForegroundWindow($h) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $script:was = [Kiwi.Hands]::Rect($h)
+    & $Do
+    if (Wait-For $Ok) { Write-Host "hand: $What works (try $try)"; return }
+  }
+  $r = [Kiwi.Hands]::Rect($h)
+  Write-Host "hand: $What does NOT work; the window went from $($was.Left),$($was.Top),$($was.Right),$($was.Bottom) to $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)"
+  "$What doesn't work"
+}
+if ($win) {
+  $h = $win.MainWindowHandle
+  if ([Kiwi.Hands]::GetMenu($h) -ne [IntPtr]::Zero) { $problems += "the window has a menu bar" } else { Write-Output "the window has no menu bar" }
+  $style = [Kiwi.Hands]::GetStyle($h, -16).ToInt64()
+  Write-Output ("the window's style: 0x{0:X8}" -f $style)
+  foreach ($box in @(@("maximize", 0x10000), @("minimize", 0x20000), @("system menu", 0x80000))) { if (-not ($style -band $box[1])) { $problems += "the window lacks the $($box[0]) style" } }
+  $problems += @(Test-Hand "the page starting at the window's top" {} { [Kiwi.Hands]::PageTop($h) -eq [Kiwi.Hands]::Rect($h).Top })
+  foreach ($size in @(@(700, 500), @(900, 620))) {
+    $problems += @(Test-Hand "the page filling a window of $($size[0])x$($size[1])" { [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-1), 60, 80, $size[0], $size[1], 0x40) | Out-Null } { [Kiwi.Hands]::Page($h) -eq [Kiwi.Hands]::Client($h) })
+    Write-Output "the page is $([Kiwi.Hands]::Page($h)) in a client area of $([Kiwi.Hands]::Client($h))"
+  }
+  $problems += @(Test-Hand "dragging the top" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
+  $problems += @(Test-Hand "a double click on the top" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 2) } { [Kiwi.Hands]::IsZoomed($h) })
+  $problems += @(Test-Hand "dragging the top edge" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
+  $problems += @(Test-Hand "the maximize button" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) })
+  $problems += @(Test-Hand "the minimize button" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) })
+  $maximize = { [Kiwi.Hands]::ShowWindow($h, 3) | Out-Null; Start-Sleep -Milliseconds 800; $script:full = [Kiwi.Hands]::Rect($h) }
+  $normal = { -not [Kiwi.Hands]::IsZoomed($h) -and -not [Kiwi.Hands]::IsIconic($h) }
+  $problems += @(Test-Hand "a double click on the top of a maximized window" { & $maximize; [Kiwi.Hands]::Click(300, $full.Top + 30, 2) } $normal)
+  $problems += @(Test-Hand "the restore button of a maximized window" { & $maximize; [Kiwi.Hands]::Click($full.Right - 69 - 8, $full.Top + 28, 1) } $normal)
+  $problems += @(Test-Hand "dragging the top of a maximized window" { & $maximize; [Kiwi.Hands]::Drag(300, $full.Top + 30, 60, 120) } $normal)
+  $problems += @(Test-Hand "Ctrl+M" { [Kiwi.Hands]::Click($was.Left + 100, $was.Bottom - 60, 1); [Kiwi.Hands]::Press(0x11, 0x4D) } { [Kiwi.Hands]::IsIconic($h) })
+  $problems += @(Test-Hand "Alt+Space" { [Kiwi.Hands]::Press(0x12, 0x20) } { [Kiwi.Hands]::MenuOpen() })
+  [Kiwi.Hands]::Press(0x1B)
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $problems += @(Test-Hand "F11" { [Kiwi.Hands]::Click($was.Left + 100, $was.Bottom - 60, 1); [Kiwi.Hands]::Press(0x7A) } { $r = [Kiwi.Hands]::Rect($h); $r.Top -le 0 -and $r.Bottom -ge $screen.Height })
+  [Kiwi.Hands]::Press(0x7A)
+  Start-Sleep -Seconds 1
+  if ([Kiwi.Hands]::GetMenu($h) -ne [IntPtr]::Zero) { $problems += "the menu bar came back" }
+  [Kiwi.Hands]::SetWindowPos($h, [IntPtr](-2), 40, 40, 940, 640, 0x40) | Out-Null
+  Start-Sleep -Milliseconds 800
 }
 $signature = (Get-AuthenticodeSignature -LiteralPath (Join-Path $root "app\bin\bun.exe")).Status
 Write-Output "bun.exe's signature: $signature"
@@ -203,6 +314,12 @@ function Open-With([string]$Icon) {
   for ($i = 0; $i -lt 90 -and -not $window; $i++) { Start-Sleep -Milliseconds 500; $window = & $find }
   $window
 }
+function Save-Shot([string]$To) {
+  $bmp = Get-Screen
+  $bmp.Save($To, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  Write-Output "screenshot: $To"
+}
 $script:screen = $null
 $found = $null
 $shown = Join-Path $PSScriptRoot "../build/icons-windows/24x24.png"
@@ -212,17 +329,59 @@ if ($win) {
   if ($found[0] -gt 3) { $problems += ("the taskbar doesn't show the Channels icon as the original reduced to 24 pixels: its nearest 24 pixels differ by {0:n1} of 255" -f $found[0]) }
 }
 if ($Shot) {
-  if (-not $script:screen) { $script:screen = Get-Screen }
-  $script:screen.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
-  Write-Output "screenshot: $Shot"
+  Start-Sleep -Seconds 3
+  Save-Shot $Shot
+  if ($win) {
+    [Kiwi.Hands]::ShowWindow($h, 3) | Out-Null
+    Start-Sleep -Seconds 4
+    Save-Shot ($Shot -replace "\.png$", "-maximized.png")
+  }
+}
+function Ask-Page([string]$Expression) {
+  $said = (bun (Join-Path $PSScriptRoot "eb-windows-page.ts") $port $Expression) -join ""
+  if ($LASTEXITCODE) { throw "the app's page didn't answer: $Expression" }
+  $said
+}
+function Stop-App {
+  Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+  for ($n = 0; $n -lt 40 -and (& $ours); $n++) { Start-Sleep -Milliseconds 250 }
+  Start-Sleep -Seconds 2
+}
+function Open-Again {
+  Stop-App
+  Start-Process -FilePath $launcher -WorkingDirectory (Split-Path $launcher) | Out-Null
+  $again = $null
+  for ($n = 0; $n -lt 90 -and -not $again; $n++) { Start-Sleep -Milliseconds 500; $again = & $find }
+  if (-not $again) { throw "Channels didn't open again" }
+  $script:h = $again.MainWindowHandle
+  Start-Sleep -Seconds 6
+}
+function Test-Buttons([string]$When) {
+  Test-Hand "the minimize button $When" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) }
+  Test-Hand "the maximize button $When" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) }
+  Test-Hand "the close button $When" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) }
+}
+if ($win) {
+  $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) })
+  Ask-Page "localStorage.setItem('ui.onboarded', '1')" | Out-Null
+  Ask-Page "globalThis.beforeReload = true" | Out-Null
+  Ask-Page "window.kiwi.setRelayUrl(window.kiwi.relayUrl); 1" | Out-Null
+  Start-Sleep -Seconds 4
+  if ((Ask-Page "String(globalThis.beforeReload)") -ne "undefined") { $problems += "the page didn't reload" }
+  $problems += @(Test-Buttons "after the page reloads")
+  Open-Again
+  if ((Ask-Page "String(!!document.querySelector('.onb'))") -ne "false") { $problems += "the welcome screen came back" }
+  $problems += @(Test-Hand "dragging the space before the channels" { [Kiwi.Hands]::Drag($was.Left + 220, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
+  if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-sign-in.png") }
+  $problems += @(Test-Buttons "on the sign-in screen")
+  Stop-App
+  foreach ($copy in "kiwi-store-v2.bin", "kiwi-store-v2.bin.bak") { Set-Content -LiteralPath (Join-Path $root $copy) -Value "not a store" }
+  Open-Again
+  if ((Ask-Page "String(!!document.querySelector('main[role=alert]'))") -ne "true") { $problems += "no warning page for a store Channels can't read" }
+  if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-warning.png") }
+  $problems += @(Test-Buttons "on a warning page")
 }
 function Get-LinkIcon { (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk")).IconLocation }
-function Save-Shot([string]$Named) {
-  if (-not $Shot -or -not $script:screen) { return }
-  $file = Join-Path (Split-Path $Shot) ([System.IO.Path]::GetFileNameWithoutExtension($Shot) + "-$Named.png")
-  $script:screen.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
-  Write-Output "screenshot: $file"
-}
 if ($found -and $found[0] -le 3 -and $icon) {
   $kept = Join-Path $stage "channels.ico"
   Copy-Item -LiteralPath $bundled -Destination $kept
@@ -233,13 +392,13 @@ if ($found -and $found[0] -le 3 -and $icon) {
     $win = Open-With $other
     $before = Wait-Taskbar $otherShown 8
     Write-Output ("icon: as a version with a $tint icon, the taskbar shows that icon within {0:n1} of 255; the Start menu shortcut has the icon {1}" -f $before[0], (Get-LinkIcon))
-    Save-Shot "as-$tint"
+    if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-as-$tint.png") }
     if (-not $win) { $problems += "no window titled Channels within 45 s of opening a version with a $tint icon" }
     elseif ($before[0] -gt 8) { $problems += ("a version with a $tint icon didn't get it onto the taskbar: the nearest 24 pixels differ from it by {0:n1} of 255" -f $before[0]) }
     $win = Open-With $kept
     $after = Wait-Taskbar $shown 3
     Write-Output ("icon: after the update from the $tint version to this one, the taskbar differs from the original reduced to 24 by {0:n1} of 255; the Start menu shortcut has the icon {1}" -f $after[0], (Get-LinkIcon))
-    Save-Shot "after-$tint"
+    if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-after-$tint.png") }
     if (-not $win) { $problems += "no window titled Channels within 45 s of opening the app after the update from the $tint version" }
     elseif ($after[0] -gt 3) { $problems += ("after an update the taskbar kept the icon of the $tint version before: its nearest 24 pixels differ from this version's by {0:n1} of 255" -f $after[0]) }
     if ((Get-LinkIcon) -ne "$icon,0") { $problems += "after the update from the $tint version the Start menu shortcut has the icon '$(Get-LinkIcon)', not $icon,0" }

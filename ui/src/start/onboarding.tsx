@@ -8,6 +8,7 @@ import { Settle, useStill } from "~/meadow/settle"
 import { cx } from "~/kit/bits"
 import { rememberOnboarded } from "~/start/onboarded"
 import type { Key } from "~/i18n/en"
+import { WindowsFrame } from "~/shell/windows-frame"
 import { t } from "~/i18n/i18n"
 
 const WORD = "Channels"
@@ -124,6 +125,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       onAnimationEnd={ended}
     >
       <div className="onb-drag" />
+      <WindowsFrame />
       <div ref={stage} className={cx("onb-back", ready && "is-in")} aria-hidden="true" />
       {ready && <div className="onb-shade" aria-hidden="true" />}
       {!ready ? null : step === "intro" ? (

@@ -14,6 +14,7 @@ import { storedThemePrefs } from "~/live/prefs"
 import { navigate, startNav, useKeepPlace, type Go, type Nav } from "~/nav"
 import { Root } from "~/shell/root"
 import { bootSideWidth } from "~/shell/side-width"
+import { WindowsFrame } from "~/shell/windows-frame"
 import { bootTheme } from "~/theme/apply"
 import { loadRex } from "~/theme/rex"
 import { wantsRex, type ThemePrefs } from "~/theme/themes"
@@ -90,6 +91,7 @@ const render = (app: ReactNode) => {
     createRoot(root).render(
       <StrictMode>
         <Boundary whole>{app}</Boundary>
+        <WindowsFrame />
       </StrictMode>
     )
 }

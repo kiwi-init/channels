@@ -2,7 +2,7 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
-import type { UiCommand } from "./ui-command.ts";
+import type { UiCommand, WindowAction } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
@@ -457,7 +457,7 @@ export interface KiwiBridge {
   /** Saves the person's TypeSafe key after one test call to TypeSafe, or removes it with null. */
   setTypesafeKey(key: string | null): Promise<SetTypesafeKey>;
   wallpaperBackdrop(dark: boolean): Promise<string | null>;
-  windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
+  windowControl(action: WindowAction): Promise<void>;
   windowMaximized(): Promise<boolean>;
   onMaximized(cb: (maximized: boolean) => void): () => void;
   getUpdate(): Promise<UpdateView | null>;

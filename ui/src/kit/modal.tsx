@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx, IconButton } from "~/kit/bits"
+import { WindowsFrame } from "~/shell/windows-frame"
 
 type ModalSize = "narrow" | "wide"
 
@@ -79,7 +80,7 @@ export function Modal({
       }}
       onKeyDown={(e) => {
         if (e.key !== "Tab" || e.defaultPrevented) return
-        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement)
+        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && (el.offsetParent !== null || el === document.activeElement))
         if (!stops.length) return
         e.preventDefault()
         const at = stops.indexOf(document.activeElement as HTMLElement)
@@ -89,6 +90,7 @@ export function Modal({
     >
       {open && (
         <>
+          <WindowsFrame />
           <header className={cx("modal-head", !!lead && "has-lead")}>
             {lead && <span className="modal-lead">{lead}</span>}
             <div className="modal-title">

@@ -1152,6 +1152,45 @@
   -webkit-app-region: no-drag;
 }
 
+:root[data-os="windows"] {
+  --wm-w: calc(3 * 46px);
+}
+
+.wm-controls.is-windows {
+  top: 0;
+  right: 0;
+  gap: 0;
+  height: var(--top-h);
+}
+
+.wm-controls.is-windows .wm-btn {
+  width: 46px;
+  height: 100%;
+  border-radius: 0;
+}
+
+.onb .wm-controls.is-windows .wm-btn {
+  color: var(--white);
+}
+
+:root[data-os="windows"] .annot-head {
+  padding-right: calc(var(--wm-w) + 8px);
+}
+
+:root[data-os="windows"] .modal[open] {
+  animation-name: fade;
+}
+
+.wm-top-edge {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 12;
+  height: 5px;
+  -webkit-app-region: drag;
+}
+
 .side,
 .app .set-nav {
   grid-row: 3;

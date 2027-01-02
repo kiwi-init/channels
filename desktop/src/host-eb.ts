@@ -98,6 +98,7 @@ export const ebHost: Host = {
     if (!win) return;
     if (action === "minimize") win.minimize();
     else if (action === "close") win.requestClose();
+    else if (action === "fullscreen") win.setFullScreen(!win.isFullScreen());
     else if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   },

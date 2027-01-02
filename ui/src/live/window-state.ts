@@ -30,5 +30,9 @@ function subscribe(l: Listener): () => void {
 }
 
 export function useWindowMaximized(): boolean {
-  return useSyncExternalStore(subscribe, () => maximized)
+  return useSyncExternalStore(
+    subscribe,
+    () => maximized,
+    () => false
+  )
 }
