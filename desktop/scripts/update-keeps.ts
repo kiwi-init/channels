@@ -109,6 +109,7 @@ interface Seen {
   kind: "button" | "field" | "other";
   name: string;
   value: string;
+  on: boolean;
   x: number;
   y: number;
   w: number;
@@ -150,6 +151,18 @@ class Hands {
     await this.ask({ do: "click", x: Math.round(at.x + at.w / 2), y: Math.round(at.y + at.h / 2) });
     await later(700);
   }
+
+  async choose(name: string): Promise<void> {
+    for (let left = 4; left >= 0; left--) {
+      await this.press("button", new RegExp(`^${name}$`));
+      const taken = await until(name, 2000, async () => ((await this.takes(name)) ? true : null)).catch(() => false);
+      if (taken) return;
+      if (left) say(`the released app did not take the setting ${name}, pressing it again`);
+    }
+    throw new Error(`the released app did not take the setting ${name}`);
+  }
+
+  takes = async (name: string): Promise<boolean> => (await this.look()).some((s) => s.kind === "button" && s.name === name && s.on);
 
   async write(name: RegExp, text: string): Promise<void> {
     await this.press("field", name);
@@ -371,8 +384,9 @@ async function liveInTheOldApp(hands: Hands): Promise<string> {
   await hands.press("button", /^Settings$/);
   const key = FINGERPRINT.exec((await hands.find("button", FINGERPRINT)).name)?.[1] ?? "";
   await hands.press("button", /^Appearance$/);
-  for (const name of CHOSEN) await hands.press("button", new RegExp(`^${name}$`));
+  for (const name of CHOSEN) await hands.choose(name);
   await hands.shot("1-released-settings");
+  for (const name of CHOSEN) if (!(await hands.takes(name))) throw new Error(`the released app did not keep the setting ${name} while the others were chosen`);
   await hands.press("button", new RegExp(`^${CHANNEL}$`));
   await hands.write(/^Message$/, DRAFT);
   await hands.ask({ do: "copy", file: pictureFile });

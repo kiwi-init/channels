@@ -7,6 +7,7 @@ $any = [System.Windows.Automation.Condition]::TrueCondition
 $scope = [System.Windows.Automation.TreeScope]
 $control = [System.Windows.Automation.ControlType]
 $valuePattern = [System.Windows.Automation.ValuePattern]::Pattern
+$togglePattern = [System.Windows.Automation.TogglePattern]::Pattern
 $keys = @{ enter = "{ENTER}"; paste = "^v" }
 
 function Get-Seen {
@@ -23,7 +24,9 @@ function Get-Seen {
         $value = ""
         $pattern = $null
         if ($kind -eq "field" -and $e.TryGetCurrentPattern($valuePattern, [ref]$pattern)) { $value = $pattern.Current.Value }
-        $out.Add(@{ kind = $kind; name = $c.Name; value = $value; x = [int]$b.X; y = [int]$b.Y; w = [int]$b.Width; h = [int]$b.Height })
+        $toggle = $null
+        $on = $kind -eq "button" -and $e.TryGetCurrentPattern($togglePattern, [ref]$toggle) -and $toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+        $out.Add(@{ kind = $kind; name = $c.Name; value = $value; on = $on; x = [int]$b.X; y = [int]$b.Y; w = [int]$b.Width; h = [int]$b.Height })
       } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
     }
   }
