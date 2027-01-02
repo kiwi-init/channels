@@ -6,7 +6,7 @@ export interface IconImage {
   png: Buffer;
 }
 
-const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+export const SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
 const RT_ICON = 3n;
 const RT_GROUP_ICON = 14n;
 const GROUP_ID = 1n;

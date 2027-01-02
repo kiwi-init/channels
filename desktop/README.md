@@ -109,7 +109,10 @@ bun run typecheck:eb                                  # fetches the devkit into 
   it with `CFBundleIconName`), the fallback `build/icon.icns` for older macOS and
   `build/icons-windows/NxN.png` for Windows (the dark tile with a larger prism, no Mac margin),
   `build/icons/NxN.png` for Linux and the window (the Default look, inset to the Mac icon
-  grid), the macOS tray template PNGs (`@2x`, drawn at 16 points), and Linux's
+  grid), `build/icons-windows/NxN.png` for Windows (the Dark look, filling the square; the
+  Windows taskbar reads the 32 and makes its 24 from three of every four pixels, so the sizes
+  it reads are made for what it shows to be the original reduced straight to that size:
+  `scripts/icon-pixels.ts`), the macOS tray template PNGs (`@2x`, drawn at 16 points), and Linux's
   `assets/channels-tray-symbolic.svg`. On Linux,
   `native/linux/kiwi-shell.c` names the program `channels-desktop`, so Wayland matches the
   window's app_id to `channels-desktop.desktop` and finds its icon.
