@@ -188,7 +188,7 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
       if (settled !== null && refused && via) appendWakeRow(home(), { at: Date.now(), alias: b.alias, agent: b.as, via, unread: 0, result: "failed", why: refusedWhy(refused), cursor: settled });
     }
   if (who.harness === "pi" ? !piInstalled() : who.harness === "mimo" ? !mimoInstalled() : !hooksListen()) return 0;
-  if (handoff.kind === "at-once" || who.harness === "pi") {
+  if (handoff.kind === "at-once") {
     const lost = takenText(
       claimTaken(
         who.session,

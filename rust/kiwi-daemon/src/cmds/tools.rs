@@ -892,14 +892,15 @@ fn mimo_text(bin: &str) -> String {
 }
 
 /// TS migrateMimo: the MiMoCode plugin or Pi extension of an older kiwi is rewritten to this kiwi's
-/// text before that program's listen hook runs, unless hooks are off for it (src/hooks/run.ts).
+/// text before that program's listen hook runs, unless hooks are off for it (src/hooks/run.ts) or
+/// this kiwi runs from source (self.ts writeHooks).
 pub(crate) fn migrate_extension(h: &str, home: &Path, env: &Map<String, Value>) {
     let (outdated, text_now): Extension = match h {
         "mimo" => (xh::mimo_outdated, mimo_text),
         "pi" => (xh::pi_outdated, pi_text),
         _ => return,
     };
-    if env_str(env, "KIWI_NO_HOOKS").is_some() {
+    if env_str(env, "KIWI_NO_HOOKS").is_some() || source_hooks_refused(env).is_some() {
         return;
     }
     let off = crate::hooks::config::load(home).ok().and_then(|cfg| {
