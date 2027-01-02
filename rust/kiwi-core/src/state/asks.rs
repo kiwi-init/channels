@@ -124,7 +124,7 @@ impl<'a> AskLookup<'a> {
         Self::with(state, Some(older))
     }
 
-    fn with(state: &'a ChannelState, older: Option<&'a OMap<i64, Whereabouts>>) -> Self {
+    pub fn with(state: &'a ChannelState, older: Option<&'a OMap<i64, Whereabouts>>) -> Self {
         AskLookup {
             ask_heads: &state.ask_heads,
             thread_of: &state.thread_of,

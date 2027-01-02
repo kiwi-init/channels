@@ -23,7 +23,7 @@ use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::ChannelState;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::older_edits::edits_among;
-use kiwi_core::state::outside::Outside;
+use kiwi_core::state::outside::{Outside, left_out};
 use kiwi_core::state::places::{
     Answered, Outgoing, ThreadAsk, choose_thread, open_direct, replied_at, went_to,
 };
@@ -349,7 +349,11 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let look = AskLookup::over(&view.state, &older);
     let outside = Outside::of(&view.state, look, Some(&me));
     if outside.hides(&said) {
-        let why = s.not_here(&view.state, &format!("#{seq}")).await;
+        let what = format!("#{seq}");
+        let why = match outside.unsure(&said) {
+            true => s.no_longer_placed(&view.state, &what).await,
+            false => s.not_here(&view.state, &what).await,
+        };
         return Err(fail(why));
     }
     // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
@@ -1958,7 +1962,7 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
-    let tables: Tables = {
+    let (tables, unplaced): (Tables, usize) = {
         let mut s = seat.lock().await;
         s.look_again();
         let view = s
@@ -1973,11 +1977,26 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .collect();
         let older = s.saved_places();
         let outside = Outside::of(state, AskLookup::over(state, &older), Some(s.me()));
-        query_tables(state, &kept, s.me(), &outside)
+        let unplaced = kept
+            .iter()
+            .filter(|m| !ignored(state.trust.get(&m.seq).copied()) && outside.unsure(m));
+        let unplaced = unplaced.count();
+        (query_tables(state, &kept, s.me(), &outside), unplaced)
     };
-    tokio::task::spawn_blocking(move || run_query(&sql, &tables))
+    let mut out = tokio::task::spawn_blocking(move || run_query(&sql, &tables))
         .await
-        .map_err(|e| fail(e.to_string()))?
+        .map_err(|e| fail(e.to_string()))??;
+    if let Some(note) = left_out(unplaced) {
+        out["stderr"] = json!(format!("query: {note}"));
+    }
+    Ok(out)
+}
+
+fn beside(out: &mut Value, note: &str) {
+    out["stderr"] = json!(match out.get("stderr").and_then(Value::as_str) {
+        Some(said) => format!("{said}\n{note}"),
+        None => note.to_owned(),
+    });
 }
 
 pub fn run_query(sql: &str, tables: &Tables) -> Out {
@@ -2286,7 +2305,6 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         m.seq > since
             && (all || !is_quiet(m))
             && !ignored(state.trust.get(&m.seq).copied())
-            && !outside.hides(m)
             && room.as_deref().is_none_or(|r| {
                 m.kind != "event"
                     && state
@@ -2297,7 +2315,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                         == r
             })
     };
-    let visible = |m: &kiwi_core::wire::Message| fits(m) && in_task(m);
+    let visible = |m: &kiwi_core::wire::Message| fits(m) && !outside.hides(m) && in_task(m);
     let aged = task.filter(|t| kiwi_core::request::thread_forgotten(state, *t));
     let (wanted, floor) = aged.map_or((count, since), |t| (usize::MAX, t - 1));
     let read = s
@@ -2305,27 +2323,41 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await;
     match read.stopped {
         Some(e @ crate::session::relay_api::Refusal::Unreachable(_)) => {
-            let note = format!("channels: older messages are missing here: {}", e.text());
-            out["stderr"] = Value::String(match out.get("stderr").and_then(Value::as_str) {
-                Some(said) => format!("{said}\n{note}"),
-                None => note,
-            });
+            beside(
+                &mut out,
+                &format!("channels: older messages are missing here: {}", e.text()),
+            );
         }
         Some(e) => return Err(fail(e.text())),
         None => {}
     }
     let thread = aged.map(|t| kiwi_core::request::in_thread(state, t, &read.messages));
-    let shown: Vec<kiwi_core::wire::Message> = read
+    let (hidden, shown): (Vec<_>, Vec<_>) = read
         .messages
         .iter()
-        .filter(|m| match &thread {
-            Some(thread) => fits(m) && thread.contains(&m.seq),
-            None => visible(m),
+        .filter(|m| {
+            fits(m)
+                && match &thread {
+                    Some(thread) => thread.contains(&m.seq),
+                    None => in_task(m),
+                }
         })
+        .partition(|m| outside.hides(m));
+    let shown: Vec<kiwi_core::wire::Message> = shown
+        .into_iter()
         .map(|m| as_kept(m.clone(), state))
         .collect();
     let start = shown.len().saturating_sub(count);
     let last = &shown[start..];
+    let from = match last.first() {
+        Some(m) if last.len() == count => m.seq,
+        None if count == 0 => i64::MAX,
+        _ => 0,
+    };
+    let unplaced = hidden.iter().filter(|m| m.seq > from && outside.unsure(m));
+    if let Some(note) = left_out(unplaced.count()) {
+        beside(&mut out, &format!("channels: {note}"));
+    }
     let known = s
         .edits_for(last.iter().map(|m| m.seq), read.messages, state)
         .await;
@@ -2335,11 +2367,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ..view.state
     };
     if let Some(note) = first_words(s.edits_unknown(), state, last) {
-        let note = format!("channels: {note}");
-        out["stderr"] = Value::String(match out.get("stderr").and_then(Value::as_str) {
-            Some(said) => format!("{said}\n{note}"),
-            None => note,
-        });
+        beside(&mut out, &format!("channels: {note}"));
     }
     let text = last
         .iter()

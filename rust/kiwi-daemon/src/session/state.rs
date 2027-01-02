@@ -1299,7 +1299,7 @@ impl Session {
         d: &Delivery,
         fetches: bool,
     ) -> Result<Unread, Refusal> {
-        use kiwi_core::agent_state::{narrows, wants};
+        use kiwi_core::agent_state::{narrows, wants_with};
         let since = self.cursor(store).await?;
         let View { messages, state } = self.state_to_read(store, now).await?;
         let d = &Delivery {
@@ -1314,6 +1314,8 @@ impl Session {
             open,
         } = self.older(store, &state, since, d, fetches);
         let me = self.me().to_string();
+        let places = self.places_by_direct_rooms(&state);
+        let wants = |m: &Message, d| wants_with(&me, m, Some(&state), d, Some(&places));
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
@@ -1321,7 +1323,7 @@ impl Session {
         let here = messages
             .iter()
             .filter(fresh)
-            .filter(|m| wants(&me, m, Some(&state), d))
+            .filter(|m| wants(m, d))
             .cloned();
         let unread: Vec<Message> = older
             .into_iter()
@@ -1333,13 +1335,13 @@ impl Session {
             messages
                 .iter()
                 .filter(fresh)
-                .find(|m| wants(&me, m, Some(&state), &all) && !wants(&me, m, Some(&state), d))
+                .find(|m| wants(m, &all) && !wants(m, d))
                 .map(|m| m.seq)
         } else {
             None
         };
         let direct = direct.or_else(|| {
-            let kept = |m: &&Message| kept_from_agent(&me, m, &state, d);
+            let kept = |m: &&Message| kept_from_agent(&me, m, &state, d, &places);
             messages.iter().filter(fresh).find(kept).map(|m| m.seq)
         });
         let mut linked = match fetches {
@@ -1347,8 +1349,7 @@ impl Session {
             false => Vec::new(),
         };
         if d.by_agent {
-            let older = self.saved_places();
-            let outside = Outside::of(&state, AskLookup::over(&state, &older), None);
+            let outside = Outside::of(&state, AskLookup::over(&state, &places), None);
             linked.retain(|m| !outside.hides(m));
         }
         Ok(Unread {

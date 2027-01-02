@@ -4,7 +4,7 @@ use super::relay_api::Refusal;
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::ChannelState;
-use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants};
+use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants_with};
 use kiwi_core::wire::{Message, ignored};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -333,12 +333,14 @@ impl Session {
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
         self.unsaved.seen(&seen);
+        let places = self.places_by_direct_rooms(state);
+        let wants = |m: &Message| wants_with(&me, m, Some(state), d, Some(&places));
         let Some(scan) = self.behind.scan(d) else {
             return Older::default();
         };
         scan.looked = Instant::now();
         scan.found
-            .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(&me, m, Some(state), d));
+            .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(m));
         scan.gone = scan.gone.filter(|(_, last)| *last > since);
         self.take_unsaved(state, d, end);
         let Some(scan) = self.behind.scan(d) else {
@@ -470,12 +472,14 @@ impl Session {
             .filter(|m| self.shown_by(state, m))
             .collect();
         let all = Delivery::default();
+        let places = self.places_by_direct_rooms(state);
+        let wants = |m: &Message, d| wants_with(&me, m, Some(state), d, Some(&places));
         let Some(scan) = self.behind.scan(d) else {
             return;
         };
         let mut to = got.to;
         for m in read {
-            if wants(&me, &m, Some(state), d) {
+            if wants(&m, d) {
                 if scan.found.len() == got.most {
                     to = m.seq - 1;
                     break;
@@ -483,10 +487,10 @@ impl Session {
                 scan.found.push(m);
                 continue;
             }
-            if scan.direct.is_none() && kept_from_agent(&me, &m, state, d) {
+            if scan.direct.is_none() && kept_from_agent(&me, &m, state, d, &places) {
                 scan.direct = Some(m.seq);
             }
-            if scan.held.is_none() && narrows(d) && wants(&me, &m, Some(state), &all) {
+            if scan.held.is_none() && narrows(d) && wants(&m, &all) {
                 scan.held = Some(m.seq);
             }
         }

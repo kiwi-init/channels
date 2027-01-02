@@ -50,15 +50,15 @@ function specComment(me: string, m: Message, state: ChannelState): boolean {
   return !!spec && hearsAboutSpec(state, spec.ask, me);
 }
 
-export function wants(me: string, m: Message, state: ChannelState | null, d: Delivery = {}): boolean {
+export function wants(me: string, m: Message, state: ChannelState | null, d: Delivery = {}, saved?: unknown): boolean {
   if (m.from === me) return false;
   if (ignored(state?.trust.get(m.seq))) return false;
   if (m.kind === "event" && !d.all && state?.rejected.has(m.seq)) return false;
   if (m.kind === "event" && (m.ev?.op === "room.create" || m.ev?.op === "room.members") && m.ev.members && state && !sentTo(m.ev, me, state.members)) return false;
-  if (m.kind === "event" && state && outsideOf(state, undefined, me).surelyHides(m)) return false;
+  if (state && outsideOf(state, saved, me).surelyHides(m)) return false;
   if (m.kind !== "event" && state && !messageSentTo(state, m, me)) return false;
   if (d.room !== undefined && m.kind !== "event" && (state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM) !== d.room) return false;
-  if (d.all) return true;
+  if (d.all) return !state || !outsideOf(state, saved, me).unsure(m) || wants(me, m, state, { ...d, all: false }, saved);
   if (d.thread !== undefined) return m.kind !== "event" && (state?.threadOf.get(m.seq) ?? m.seq) === (state?.threadOf.get(d.thread) ?? d.thread);
   if (d.loop && m.kind === "event" && m.ev?.op === "task.update" && endsMyWait(me, m.seq, state?.tasks.get(m.ev.task))) return true;
   const waiting = d.loop && state ? waitingTask(state, me) : undefined;

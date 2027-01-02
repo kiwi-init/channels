@@ -58,7 +58,7 @@ import { args, opt, optionsInOrder, unexpectedOptions } from "../args.ts";
 import { blankPlace, parseWhere, repeatedPlace, replyNumbers } from "../where.ts";
 import { docPlaceOf, goesToGeneral } from "../../agent/docs.ts";
 import { NOT_DIRECT_ASK } from "../../agent/messaging.ts";
-import { elsewhere } from "@kiwi/core/state/outside.ts";
+import { elsewhere, leftOut } from "@kiwi/core/state/outside.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, err, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
@@ -327,7 +327,8 @@ export const messageCommands: Record<string, Command> = {
       const found = yield* s.message(seq, messages, folded);
       const said = found && !ignored(folded.trust.get(seq)) ? asKept(found, folded) : yield* die(notShown(seq));
       const outside = s.outside(folded);
-      if (outside.hides(said)) return yield* die(elsewhere(`#${seq}`));
+      const hidden = outside.whyHidden(said);
+      if (hidden) return yield* die(hidden);
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
         yield* noteRead(s);
@@ -379,13 +380,13 @@ export const messageCommands: Record<string, Command> = {
         const compacted = `(history compacted through #${since}: kiwi compact shows the summary, kiwi log --all everything)`;
         if (since && opt.json) process.stderr.write(`${compacted}\n`);
         else if (since) out(compacted);
-        const visible = (m: Message, here = inTask(m)) =>
+        const fits = (m: Message, here = inTask(m)) =>
           m.seq > since &&
           (opt.all || !isQuiet(m)) &&
           !ignored(state.trust.get(m.seq)) &&
-          !outside.hides(m) &&
           (room === undefined || (m.kind !== "event" && state.roomOf.get(m.seq) === room)) &&
           (task === undefined || here);
+        const visible = (m: Message, here?: boolean) => fits(m, here) && !outside.hides(m);
         const n = Number(opt.n ?? 30);
         if (!Number.isInteger(n) || n < 0) return yield* die(`-n takes a number of messages, like -n 30`);
         if (n === 0) return;
@@ -402,6 +403,9 @@ export const messageCommands: Record<string, Command> = {
           ),
         );
         for (const m of last) out(render(asKept(m, state), edited));
+        const from = last.length < n ? 0 : last[0]!.seq;
+        const unplaced = leftOut(read.filter((m) => m.seq > from && fits(m, thread?.has(m.seq)) && outside.unsure(m)).length);
+        if (unplaced) process.stderr.write(`kiwi: ${unplaced}\n`);
         const at = room === undefined || room === GENERAL_ROOM ? docPlaceOf(state, task === undefined ? {} : { task }) : null;
         if (!at || opt.json) return;
         const doc = yield* s.docText(at, LOG_DOC_MS, true).pipe(Effect.orElseSucceed(() => null));

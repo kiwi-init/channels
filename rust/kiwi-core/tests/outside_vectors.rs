@@ -1,3 +1,4 @@
+use kiwi_core::agent_state::{Delivery, wants_with};
 use kiwi_core::base_wire::base_from_wire;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::fold::fold_with_base;
@@ -33,12 +34,21 @@ fn which_lines_are_in_a_direct_conversation_of_others() {
             .into_iter()
             .filter(|k| outside.hides_fact(k))
             .collect();
+        let all = Delivery {
+            all: true,
+            ..Delivery::default()
+        };
+        let hears = |m: &Message| {
+            let heard = |me| wants_with(me, m, Some(&state), &all, Some(&older));
+            outside.hides(m) && c["me"].as_str().is_some_and(heard)
+        };
         let found = json!({
             "base": c["base"],
             "me": c["me"],
             "hidden": of(&|m| outside.surely_hides(m)),
             "unsure": of(&|m| outside.hides(m) && !outside.surely_hides(m)),
             "facts": facts,
+            "heard": of(&hears),
         });
         assert_eq!(&found, c);
         let rooms = ["two", "three"].map(|id| outside.hides_room(id));

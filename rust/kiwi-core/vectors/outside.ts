@@ -48,17 +48,17 @@ for (const seq of [1, 2, 3, 12, 23, 24, 25]) places.delete(seq);
 const lost = { ...old, olderPlaces: packPlaces(places) };
 
 const room = [10, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-const outside = { hidden: room, unsure: [28], facts: ["answering #15"] };
-const inside = { hidden: [], unsure: [], facts: [] };
+const outside = { hidden: room, unsure: [28], facts: ["answering #15"], heard: [] };
+const inside = { hidden: [], unsure: [], facts: [], heard: [] };
 const cases = [
-  ...[null, "old"].flatMap((base) => [
-    ...["jow", "ana", "ana-2"].map((me) => ({ base, me, ...inside })),
-    ...["bo", "dev", null].map((me) => ({ base, me, ...outside })),
-  ]),
-  ...["bo", "dev"].map((me) => ({ base: "lost", me, hidden: [10, 12, 13, 14, 15, 18, 19, 20], unsure: [16, 17, 23, 24, 25, 26, 28], facts: ["answering #15"] })),
+  ...[null, "old"].flatMap((base) => [...["jow", "ana", "ana-2"].map((me) => ({ base, me, ...inside })), ...["bo", "dev", null].map((me) => ({ base, me, ...outside }))]),
+  ...["bo", "dev"].map((me) => ({ base: "lost", me, hidden: [10, 12, 13, 14, 15, 18, 19, 20], unsure: [16, 17, 23, 24, 25, 26, 28], facts: ["answering #15"], heard: me === "dev" ? [23] : [23, 24] })),
   { base: "lost", me: "ana", ...inside },
 ];
 
 const part = (name: string, all: object[]): string => ` "${name}": [\n  ${all.map((x) => JSON.stringify(x)).join(",\n  ")}\n ]`;
 const bases = ` "bases": {\n  "old": ${JSON.stringify(toWire(old))},\n  "lost": ${JSON.stringify(toWire(lost))}\n }`;
-writeFileSync(join(import.meta.dir, "outside.json"), `{\n "now": ${now},\n${[part("roster", [...(roster as unknown as object[])]), part("messages", messages), bases, part("cases", cases)].join(",\n")}\n}\n`);
+writeFileSync(
+  join(import.meta.dir, "outside.json"),
+  `{\n "now": ${now},\n${[part("roster", [...(roster as unknown as object[])]), part("messages", messages), bases, part("cases", cases)].join(",\n")}\n}\n`,
+);

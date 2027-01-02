@@ -734,7 +734,7 @@ export class SessionState {
   });
 
   wants(m: Message, state: ChannelState | null, d: Delivery = {}): boolean {
-    return wants(this.me, m, state, d);
+    return wants(this.me, m, state, d, this.savedPlaces);
   }
 
   readonly unread = Effect.fn("AgentSession.unread")({ self: this }, function* (this: SessionState, d: Delivery = {}) {

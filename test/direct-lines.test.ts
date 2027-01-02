@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
+import { daemonSock, stopDaemon } from "../src/daemon.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { changeBase } from "./home-state.ts";
 import { ownHome } from "./kiwi-home.ts";
 import { spawnOwned } from "./owned.ts";
 import { joinAgent, joinDevice, joinPerson, kiwiCmd, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
@@ -233,5 +235,35 @@ describe("the lines of a direct conversation, from outside and from inside (#364
         expect((await run(home, as, ["show", String(seq)])).out).toContain(WORD);
       }
     }
+  }, 300_000);
+
+  test("lines whose place is lost stay hidden from the outside, and every command says so", async () => {
+    const late = await s.ownerCh.send("a late answer", { re: [old] });
+    await s.ownerCh.send("edited a message", { kind: "event", ev: { op: "msg.edit", seq: at.first, body: `${WORD} at last` } });
+    const home = join(scratch, "bot");
+    await stopDaemon(daemonSock(home)).catch(() => {});
+    const lost = new Set([old, at.first]);
+    const kept = <T>(rows: [number, T][]) => rows.filter(([seq]) => !lost.has(seq));
+    changeBase(home, s.roomId, (b) => ({ ...b, placeOf: kept(b.placeOf), roomOf: kept(b.roomOf), threadOf: kept(b.threadOf) }));
+    const heard = await run("bot", "bot", ["listen", "--now", "--all"]);
+    expect([heard.out.includes(WORD), heard.out.includes("edited")]).toEqual([false, false]);
+
+    const why = "Kiwi no longer knows which conversation they belong to. It may be a direct one you aren't part of.";
+    const whole = ["log", "--all", "-n", String(2 * AFTER)];
+    const all = await run("bot", "bot", whole);
+    expect([all.out.includes(WORD), all.out.includes("an open line"), all.out.includes("a late answer"), all.out.includes("line 0")]).toEqual([false, false, false, true]);
+    expect(all.err).toContain(`5 lines are left out: ${why}`);
+    const json = await run("bot", "bot", [...whole, "--json"]);
+    expect(json.err).toContain(`5 lines are left out: ${why}`);
+    for (const line of json.out.split("\n")) expect(line).toStartWith("{");
+    expect((await run("bot", "bot", ["log", "-n", "1"])).err).toContain("1 line is left out: Kiwi no longer knows which conversation it belongs to.");
+    const rows = await run("bot", "bot", [...QUERY, "select seq from messages"]);
+    expect([rows.out.includes(`"seq":${late}}`), rows.err.includes(`2 lines are left out: ${why}`)]).toEqual([false, true]);
+    for (const seq of [open, late]) {
+      const shown = await run("bot", "bot", ["show", String(seq)]);
+      expect([shown.code, shown.out]).toEqual([1, ""]);
+      expect(shown.err).toContain(`Kiwi no longer knows which conversation #${seq} belongs to. It may be a direct one you aren't part of, so it isn't shown here`);
+    }
+    expect((await run("bea", "bea", ["log", "-n", "1"])).err).toBe("");
   });
 });

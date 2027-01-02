@@ -68,7 +68,6 @@ import {
   wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { elsewhere } from "@kiwi/core/state/outside.ts";
 import type { Filed } from "@kiwi/core/state/places.ts";
 import { partnerIn, shutOut, straysTo, threadRoute, type Unsent, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
@@ -462,7 +461,8 @@ export class SessionMessaging extends SessionListen {
       const { messages, state } = yield* this.state();
       const said = yield* this.message(seq, messages, state);
       if (!said || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
-      if (this.outside(state).hides(said)) return yield* new Rejected(`${elsewhere(`#${seq}`)}: nothing was sent`);
+      const hidden = this.outside(state).whyHidden(said);
+      if (hidden) return yield* new Rejected(`${hidden}: nothing was sent`);
       const sent = yield* this.event({ op: "fact.set", key: answeringKey(seq), value: this.me, ttl: ANSWERING_TTL / 1000 }, `answering #${seq}`, undefined, undefined, {
         slot: { name: `re:${seq}`, ttl: ANSWERING_TTL },
       }).pipe(this.taken((who) => `${who} is already answering #${seq}; a reply of yours still goes out, under theirs`));
@@ -530,7 +530,8 @@ export class SessionMessaging extends SessionListen {
       const { messages, state } = yield* this.state();
       const said = state.placeOf.has(seq) && !ignored(state.trust.get(seq)) ? yield* this.message(seq, messages, state) : null;
       if (!said) return yield* new Rejected(`no message #${seq} to react to`);
-      if (this.outside(state).hides(said)) return yield* new Rejected(`${elsewhere(`#${seq}`)}: nothing was sent`);
+      const hidden = this.outside(state).whyHidden(said);
+      if (hidden) return yield* new Rejected(`${hidden}: nothing was sent`);
       return yield* this.confirm(yield* this.event({ op: "react", seq, emoji }, "reaction"));
     },
     oneLook,

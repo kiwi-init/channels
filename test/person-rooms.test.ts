@@ -20,7 +20,7 @@ const AGENT = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "11111111-2222-4333-844
 const HARNESS = /^(CLAUDE|CODEX_|GEMINI_|CURSOR_|OPENCODE|GROK_|AI_AGENT|(KIWI|CHANNELS)_(AS|CHANNEL|SEAT_TOKEN|HARNESS|LOOP)$)/;
 const plain = Object.fromEntries(Object.entries(process.env).filter(([k]) => !HARNESS.test(k)));
 const OPEN = "Everyone in the channel can read this.";
-const TWO = "Kiwi shows this only to the two of you. It isn't locked: a program of somebody else in the channel could still read it.";
+const TWO = "Kiwi shows this only to the two of you. It isn't locked: an older Kiwi or another program of somebody else in the channel could still show it.";
 
 interface Ran {
   code: number;

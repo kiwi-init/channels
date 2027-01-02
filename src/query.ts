@@ -8,7 +8,7 @@ import { ignored, type Message } from "@kiwi/core/protocol.ts";
 import { reviewBody } from "@kiwi/core/format.ts";
 import { asKept } from "./agent/shared.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
-import { outsideOf } from "@kiwi/core/state/outside.ts";
+import { leftOut, outsideOf } from "@kiwi/core/state/outside.ts";
 
 type Cell = string | number | null;
 export type Tables = Record<string, { columns: string[]; rows: Cell[][] }>;
@@ -249,5 +249,8 @@ export const sessionQuery = Effect.fn("query.sessionQuery")(function* (s: AgentS
   const { messages, state } = yield* s.state();
   yield* s.unheld;
   const tables = queryTables({ me: s.me, messages: messages.map((m) => asKept(m, state)), state, places: s.savedPlaces });
-  return yield* Effect.promise(() => queryIsolated(checked.sql, tables));
+  const outside = s.outside(state);
+  const unplaced = leftOut(messages.filter((m) => !ignored(state.trust.get(m.seq)) && outside.unsure(m)).length);
+  const ran = yield* Effect.promise(() => queryIsolated(checked.sql, tables));
+  return unplaced && ran.exitCode === 0 ? { ...ran, stderr: `${ran.stderr}query: ${unplaced}\n` } : ran;
 });

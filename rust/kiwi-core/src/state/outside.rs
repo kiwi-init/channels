@@ -24,6 +24,23 @@ pub fn elsewhere(what: &str) -> String {
     format!("{what} is in a direct conversation you aren't part of, so it isn't shown here")
 }
 
+pub fn unplaced(what: &str) -> String {
+    format!(
+        "Kiwi no longer knows which conversation {what} belongs to. It may be a direct one you aren't part of, so it isn't shown here"
+    )
+}
+
+pub fn left_out(lines: usize) -> Option<String> {
+    let (are, belong) = match lines {
+        0 => return None,
+        1 => ("1 line is".to_owned(), "it belongs"),
+        n => (format!("{n} lines are"), "they belong"),
+    };
+    Some(format!(
+        "{are} left out: Kiwi no longer knows which conversation {belong} to. It may be a direct one you aren't part of."
+    ))
+}
+
 pub fn answering(key: &str) -> Option<i64> {
     let digits = key.strip_prefix("answering #")?;
     let number = digits.bytes().all(|b| b.is_ascii_digit());
@@ -95,6 +112,19 @@ impl<'a> Outside<'a> {
 
     pub fn surely_hides(&self, m: &Message) -> bool {
         self.sees(m) == Seen::Hidden
+    }
+
+    pub fn unsure(&self, m: &Message) -> bool {
+        self.sees(m) == Seen::Unsure
+    }
+
+    pub fn why_hidden(&self, m: &Message) -> Option<String> {
+        let what = format!("#{}", m.seq);
+        match self.sees(m) {
+            Seen::Shown => None,
+            Seen::Hidden => Some(elsewhere(&what)),
+            Seen::Unsure => Some(unplaced(&what)),
+        }
     }
 
     pub fn hides_fact(&self, key: &str) -> bool {

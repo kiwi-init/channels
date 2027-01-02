@@ -4,6 +4,13 @@ import { filedIn, surelyIn } from "./places.ts";
 import type { ChannelState } from "./types.ts";
 
 export const elsewhere = (what: string): string => `${what} is in a direct conversation you aren't part of, so it isn't shown here`;
+const unplaced = (what: string): string => `Kiwi no longer knows which conversation ${what} belongs to. It may be a direct one you aren't part of, so it isn't shown here`;
+
+export function leftOut(lines: number): string {
+  if (!lines) return "";
+  const [are, belong] = lines === 1 ? ["1 line is", "it belongs"] : [`${lines} lines are`, "they belong"];
+  return `${are} left out: Kiwi no longer knows which conversation ${belong} to. It may be a direct one you aren't part of.`;
+}
 
 const answering = (key: string): number | undefined => {
   const digits = /^answering #(\d+)$/.exec(key)?.[1];
@@ -14,6 +21,8 @@ export interface Outside {
   hidesRoom: (id: string) => boolean;
   hides: (m: Message) => boolean;
   surelyHides: (m: Message) => boolean;
+  unsure: (m: Message) => boolean;
+  whyHidden: (m: Message) => string | null;
   hidesFact: (key: string) => boolean;
 }
 
@@ -61,6 +70,12 @@ export function outsideOf(state: ChannelState, saved: unknown, me: string): Outs
     hidesRoom: (id) => shut.has(id),
     hides: (m) => sees(m) !== "shown",
     surelyHides: (m) => sees(m) === "hidden",
+    unsure: (m) => sees(m) === "unsure",
+    whyHidden: (m) => {
+      const what = `#${m.seq}`;
+      const seen = sees(m);
+      return seen === "shown" ? null : seen === "hidden" ? elsewhere(what) : unplaced(what);
+    },
     hidesFact: (key) => {
       const seq = answering(key);
       return seq !== undefined && shut.has(at(seq) ?? "");

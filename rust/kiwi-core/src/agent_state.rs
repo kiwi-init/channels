@@ -14,12 +14,12 @@ use crate::duty::{names_off_duty_lead, off_duty_leads};
 use crate::js;
 use crate::personality::persona_answers;
 use crate::room_rules::{root_of, sent_here, sent_to};
-use crate::serde_util::is_false;
+use crate::serde_util::{OMap, is_false};
 use crate::state::asks::AskLookup;
 use crate::state::asks::lead_answer_of;
 use crate::state::outside::Outside;
 use crate::state::people::is_person;
-use crate::state::places::thread_members;
+use crate::state::places::{Whereabouts, thread_members};
 use crate::state::rooms::message_sent_to;
 use crate::state::specs::{
     changed_after_approval, free_agents, hears_about_spec, on_spec, spec_of_comment,
@@ -310,6 +310,17 @@ fn room_of<'a>(state: Option<&'a ChannelState>, m: &'a Message) -> &'a str {
 /// `wants(me, m, state, d)`: whether message `m` should reach seat `me`, given the folded
 /// channel (`None` before there is one) and how the seat reads it.
 pub fn wants(me: &str, m: &Message, state: Option<&ChannelState>, d: &Delivery) -> bool {
+    wants_with(me, m, state, d, None)
+}
+
+/// `wants` with the places of older lines that a saved state keeps.
+pub fn wants_with(
+    me: &str,
+    m: &Message,
+    state: Option<&ChannelState>,
+    d: &Delivery,
+    older: Option<&OMap<i64, Whereabouts>>,
+) -> bool {
     let event = m.kind == "event";
     if m.from == me {
         return false;
@@ -328,8 +339,8 @@ pub fn wants(me: &str, m: &Message, state: Option<&ChannelState>, d: &Delivery) 
         }
     }
     if let Some(s) = state {
-        let outside = |who| Outside::of(s, AskLookup::of(s), who);
-        if (event && outside(Some(me)).surely_hides(m)) || (d.by_agent && outside(None).hides(m)) {
+        let outside = |who| Outside::of(s, AskLookup::with(s, older), who);
+        if outside(Some(me)).surely_hides(m) || (d.by_agent && outside(None).hides(m)) {
             return false;
         }
     }
@@ -346,7 +357,13 @@ pub fn wants(me: &str, m: &Message, state: Option<&ChannelState>, d: &Delivery) 
         }
     }
     if d.all {
-        return true;
+        let plain = || Delivery {
+            all: false,
+            ..d.clone()
+        };
+        let look = |s| Outside::of(s, AskLookup::with(s, older), Some(me));
+        return !state.is_some_and(|s| look(s).unsure(m))
+            || wants_with(me, m, state, &plain(), older);
     }
     if let Some(thread) = d.thread {
         let root = |seq: i64| {
