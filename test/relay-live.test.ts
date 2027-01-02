@@ -107,6 +107,7 @@ describe("APNs Live Activity pushes", () => {
     expect(sent[0]!.url).toBe(`${APNS_SANDBOX_HOST}/3/device/${START}`);
     expect(sent[0]!.headers["apns-topic"]).toBe("com.kiwiinit.channels.push-type.liveactivity");
     expect(sent[0]!.headers["apns-push-type"]).toBe("liveactivity");
+    expect(sent[0]!.headers["apns-collapse-id"]).toBeUndefined();
     expect(sent[0]!.headers["apns-priority"]).toBe("10");
     expect(JSON.parse(sent[0]!.body)).toEqual({
       aps: {

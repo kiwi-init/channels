@@ -69,11 +69,6 @@
   background: var(--bg-3);
 }
 
-.spec-card.is-delivered .spec-card-main,
-.spec-card.is-changed .spec-card-main {
-  border-color: var(--decide);
-}
-
 .spec-card-kind {
   color: var(--ink-3);
   font: var(--t-stamp) var(--mono);
@@ -598,6 +593,21 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.spec-need {
+  display: grid;
+  gap: 12px;
+}
+
+.pg-card.spec-need > .needs-foot {
+  padding-left: 32px;
+}
+
+@media (max-width: 760px) {
+  .pg-card.spec-need > .needs-foot {
+    padding-left: 0;
+  }
 }
 
 .spec-need-title {

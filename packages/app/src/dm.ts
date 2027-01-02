@@ -1,5 +1,6 @@
 import { isPerson, personOf, rootOf } from "@kiwi/core/room-rules.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
+import type { WakeState } from "@kiwi/core/phone-wake.ts";
 import { MAIN, type ChannelState } from "@kiwi/core/state.ts";
 import { openToAll, roomOfMessage } from "@kiwi/core/state/rooms.ts";
 
@@ -38,6 +39,9 @@ export function dmRoomFor(state: Pick<ChannelState, "rooms" | "members">, seat: 
   }
   return undefined;
 }
+
+export const withRoomForTwo = (state: WakeState, room: string, me: string, other: string): WakeState =>
+  state.rooms.has(room) ? state : { members: state.members, rooms: new Map([...state.rooms, [room, { members: [{ name: me }, { name: other }], dm: true }]]) };
 
 export function besideTheirRoom(state: ChannelState, seat: string, asker: string, m: Pick<Message, "seq" | "room">): boolean {
   const who = aimAt(state, asker);

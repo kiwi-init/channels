@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::js;
 use crate::personality::asks_people;
-use crate::room_rules::sent_here;
+use crate::room_rules::{root_of, sent_here};
 use crate::serde_util::OMap;
 use crate::state::authors::{Authors, pack_authors, unpack_authors};
 use crate::state::people::{answers_ask, is_person};
@@ -359,6 +359,20 @@ pub fn held_by(state: &ChannelState, task: Option<i64>, holds: Option<&[i64]>) -
 
 fn held_by_message(state: &ChannelState, m: &Message) -> Vec<i64> {
     held_by(state, m.task, m.holds.as_deref())
+}
+
+pub fn put_to(state: &ChannelState, me: &str, re: &[i64]) -> Option<i64> {
+    let mine = root_of(me, &state.members);
+    let theirs = |a: &&Message| {
+        let named = a.to.iter().flatten();
+        root_of(&a.from, &state.members) != mine
+            && (named
+                .into_iter()
+                .any(|n| root_of(n, &state.members) == mine)
+                || a.is_esc() && answers_ask(&state.members, a, me))
+    };
+    let mut open = state.open_asks.iter().filter(|a| re.contains(&a.seq));
+    open.find(theirs).map(|a| a.seq)
 }
 
 pub fn asked_of_people_by_others<'a>(state: &'a ChannelState, me: &str) -> Vec<&'a Message> {

@@ -6,6 +6,7 @@ use kiwi_core::public_base::public_board;
 use kiwi_core::state::asks::unpack_asks;
 use kiwi_core::state::authors::unpack_authors;
 use kiwi_core::state::fold::fold_with_base;
+use kiwi_core::state::older_edits::unpack_edits;
 use kiwi_core::state::specs::with_title_only;
 use kiwi_core::state::types::{DutyNote, FoldBase, Roster, SecretRoom, Spec};
 use kiwi_core::wire::Message;
@@ -732,5 +733,87 @@ fn an_edit_changes_the_words_of_a_request_and_of_an_answer_quoted_to_the_lead() 
                 assert_eq!(view(&state), view(&whole), "{name} at {cut} and {then}");
             }
         }
+    }
+}
+
+fn all_edits(s: &ChannelState) -> Vec<(i64, i64)> {
+    let late = s.edits.iter().map(|(line, e)| (*line, e.seq));
+    let older = s.older_edits.iter().map(|(line, seq)| (*line, *seq));
+    let mut all: Vec<(i64, i64)> = older.chain(late).collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn which_edits_were_accepted_stays_known_for_old_messages() {
+    let file: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let late = &file["late"];
+    let saved = saved();
+    let inside: Vec<Message> = serde_json::from_value(late["inside"].clone()).unwrap();
+    let edits: Vec<(i64, i64)> = serde_json::from_value(late["edits"].clone()).unwrap();
+    let cuts: Vec<i64> = inside.iter().map(|m| m.seq).collect();
+    let (whole, base) = saved.on(&inside, None, i64::MAX);
+    let refused: Vec<i64> = whole.rejected.keys().copied().collect();
+    assert_eq!(json!(refused), late["refused"]);
+    assert_eq!(all_edits(&whole), edits);
+    assert_eq!(json!(base.older_edits), late["packed"]["inside"]);
+    for (i, a) in cuts.iter().enumerate() {
+        let (_, first) = saved.on(&inside, None, *a);
+        for (j, b) in cuts.iter().enumerate().skip(i) {
+            let (_, second) = saved.on(&inside, Some(&first), *b);
+            for c in cuts[j..].iter().filter(|seq| **seq > 19) {
+                let (_, third) = saved.on(&inside, Some(&second), *c);
+                let (state, last) = saved.on(&inside, Some(&third), i64::MAX);
+                assert_eq!(all_edits(&state), edits, "{a}, {b} and {c}");
+                assert_eq!(last.older_edits, base.older_edits, "{a}, {b} and {c}");
+            }
+        }
+    }
+    let (_, mut first) = saved.on(&inside, None, 11_500);
+    first.older_edits = None;
+    let (state, next) = saved.on(&inside, Some(&first), i64::MAX);
+    assert_eq!(next.older_edits, None);
+    assert_eq!(all_edits(&state), [(6, 11_501), (7, 11_502)]);
+}
+
+#[test]
+fn who_is_not_in_a_members_only_room_learns_of_no_edit_there() {
+    let file: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let late = &file["late"];
+    let saved = saved();
+    let list = |who: &str| -> Vec<Message> { serde_json::from_value(late[who].clone()).unwrap() };
+    let (inside, outside) = (list("inside"), list("outside"));
+    let cuts: Vec<i64> = inside.iter().map(|m| m.seq).collect();
+    for (i, a) in cuts.iter().enumerate() {
+        let (_, mine) = saved.on(&inside, None, *a);
+        let (_, theirs) = saved.on(&outside, None, *a);
+        assert_eq!(public_board(&mine).older_edits, theirs.older_edits, "{a}");
+        for b in &cuts[i..] {
+            let (_, mine) = saved.on(&inside, Some(&mine), *b);
+            let (_, theirs) = saved.on(&outside, Some(&theirs), *b);
+            let told = public_board(&mine).older_edits;
+            assert_eq!(told, theirs.older_edits, "{a} and {b}");
+        }
+    }
+    let (_, last) = saved.on(&inside, None, i64::MAX);
+    let told = json!(public_board(&last).older_edits);
+    assert_eq!(told, late["packed"]["outside"]);
+}
+
+#[test]
+fn a_list_of_old_edits_is_read_or_refused_as_recorded() {
+    type List = (String, Value, bool, Option<Vec<(i64, i64)>>);
+    let file: Value = serde_json::from_str(include_str!("../vectors/rules_40.json")).unwrap();
+    let lists: Vec<List> = serde_json::from_value(file["late"]["lists"].clone()).unwrap();
+    let inside: Vec<Message> = serde_json::from_value(file["late"]["inside"].clone()).unwrap();
+    let (_, base) = saved().on(&inside, None, i64::MAX);
+    for (name, packed, kept, read) in lists {
+        let mut wire = to_wire(&base);
+        wire["olderEdits"] = packed;
+        let back = base_from_wire(&wire);
+        assert_eq!(back.is_some(), kept, "{name}");
+        let got = back.and_then(|b| unpack_edits(b.older_edits.as_ref()));
+        let got = got.map(|of| of.into_iter().collect::<Vec<_>>());
+        assert_eq!(got, read, "{name}");
     }
 }

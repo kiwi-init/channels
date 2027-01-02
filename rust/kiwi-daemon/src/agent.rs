@@ -100,6 +100,9 @@ pub struct WakeAsk {
     pub why: String,
     #[serde(skip)]
     pub standing: Option<String>,
+    /// What `why` says the agent is here for, when it is its first brief.
+    #[serde(skip)]
+    pub purpose: Option<kiwi_core::brief::Purpose>,
     #[serde(skip)]
     pub token: Option<String>,
     #[serde(skip)]
@@ -641,8 +644,8 @@ async fn run(
                 }
             },
             c = ctl.recv() => match c {
-                Some(Ctl::Brief(brief)) => pending.now.push((brief.text, Some(brief.standing))),
-                Some(Ctl::Said) => pending.now.push((SAID.into(), None)),
+                Some(Ctl::Brief(brief)) => pending.now.push(Due::brief(brief)),
+                Some(Ctl::Said) => pending.now.push(Due::only(SAID)),
                 Some(Ctl::DocWake) => {
                     let due = tokio::time::Instant::now() + WAKE_DELAY;
                     let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
@@ -729,7 +732,7 @@ async fn run(
             },
             _ = sleep => {
                 last_wake = Some(tokio::time::Instant::now());
-                for (why, standing) in pending.due(h.spec.headless) {
+                for Due { why, standing, purpose } in pending.due(h.spec.headless) {
                     let unread = h.state.lock().unwrap().unread;
                     let ask = WakeAsk {
                         channel: h.spec.channel.clone(),
@@ -743,6 +746,7 @@ async fn run(
                         unread,
                         why,
                         standing,
+                        purpose,
                         token: h.spec.token.clone(),
                         path: h.spec.path.clone(),
                         bin: found_bin.clone(),
@@ -785,10 +789,34 @@ async fn run(
 
 #[derive(Default)]
 struct Pending {
-    now: Vec<(String, Option<String>)>,
+    now: Vec<Due>,
     messages: Option<tokio::time::Instant>,
     doc: Option<tokio::time::Instant>,
     finding: Option<(Vec<WakeAsk>, BinLookup)>,
+}
+
+struct Due {
+    why: String,
+    standing: Option<String>,
+    purpose: Option<kiwi_core::brief::Purpose>,
+}
+
+impl Due {
+    fn only(why: &str) -> Due {
+        Due {
+            why: why.to_owned(),
+            standing: None,
+            purpose: None,
+        }
+    }
+
+    fn brief(brief: kiwi_core::brief::Briefing) -> Due {
+        Due {
+            why: brief.text,
+            standing: Some(brief.standing),
+            purpose: brief.purpose,
+        }
+    }
 }
 
 impl Pending {
@@ -803,7 +831,7 @@ impl Pending {
         self.messages = Some(self.messages.map_or(at, |t| t.min(at)));
     }
 
-    fn due(&mut self, apart: bool) -> Vec<(String, Option<String>)> {
+    fn due(&mut self, apart: bool) -> Vec<Due> {
         let now = tokio::time::Instant::now();
         if !apart && self.messages.is_some() && self.doc.is_some() {
             self.messages = self.messages.min(self.doc.take());
@@ -814,7 +842,7 @@ impl Pending {
             (&mut self.doc, DOC_LINE),
         ] {
             if at.take_if(|t| *t <= now).is_some() {
-                all.push((why.into(), None));
+                all.push(Due::only(why));
             }
         }
         all
@@ -1632,7 +1660,7 @@ mod tests {
             ..Pending::default()
         };
         let whys = |p: &mut Pending, apart| -> Vec<String> {
-            p.due(apart).into_iter().map(|(why, _)| why).collect()
+            p.due(apart).into_iter().map(|due| due.why).collect()
         };
         let mut joined = both();
         assert_eq!(whys(&mut joined, false), [UNREAD_MESSAGES]);

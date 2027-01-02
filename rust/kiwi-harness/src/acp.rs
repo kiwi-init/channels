@@ -990,7 +990,7 @@ mod tests {
             };
             out.telling.instructions(crate::Instructions {
                 text: "INSTRUCTIONS".into(),
-                standing: String::new(),
+                ..crate::Instructions::default()
             });
             a.send("look at #12", &mut out);
             let sent: Value = serde_json::from_str(&out.writes[0]).unwrap();
@@ -1010,7 +1010,7 @@ mod tests {
                 BUSY_TOO_LONG
             };
             assert_eq!(out.events.last(), Some(&AgentEvent::turn_failed(why)));
-            assert!(!out.telling.state().1);
+            assert!(!out.telling.state().1.is_yes());
             assert!(out.telling.is_due());
         }
     }

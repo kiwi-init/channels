@@ -745,9 +745,7 @@ fn claude_dir(env: &Env) -> PathBuf {
     match var(env, "CLAUDE_CONFIG_DIR") {
         Some(d) => PathBuf::from(d),
         None => PathBuf::from(
-            var(env, "HOME")
-                .map(str::to_string)
-                .or_else(|| std::env::var("HOME").ok())
+            crate::loops::files::home_or_ours(|k| var(env, k).map(str::to_owned))
                 .unwrap_or_default(),
         )
         .join(".claude"),

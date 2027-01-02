@@ -40,13 +40,6 @@ export class SearchCore {
         const o = this.need(ask.code);
         return { hits: o.index.around(ask.seq, ask.rooms, ask.span), through: o.fed.through };
       }
-      case "dropRoom": {
-        const o = this.need(ask.code);
-        o.index.dropRoom(ask.room);
-        o.dirty = true;
-        await this.save(o);
-        return { through: o.fed.through };
-      }
       case "save": {
         const o = this.open.get(ask.code);
         if (o) await this.save(o);

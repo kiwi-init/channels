@@ -8,6 +8,7 @@ import { newRoomId } from "@kiwi/core/crypto.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { fold, rosterOf, type ChannelState } from "@kiwi/core/state.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
+import { registerPush } from "../ios/engine/push.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { ownHome } from "./kiwi-home.ts";
 import { spawnOwned } from "./owned.ts";
@@ -36,9 +37,17 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   let phone: { id: Identity };
   let bea: { id: Identity; ch: Channel };
   let cal: { id: Identity; ch: Channel };
+  let calPerson: Identity;
   let me = "";
   let old = 0;
   let theirs = "";
+  let woken: string[] = [];
+  const wokenBy = async (send: () => Promise<Ran>) => {
+    woken = [];
+    expect(await send()).toMatchObject({ code: 0 });
+    await Bun.sleep(100);
+    return woken;
+  };
 
   const homeOf = async (name: string, ids: Identity[]): Promise<void> => {
     const home = join(scratch, name);
@@ -72,7 +81,8 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   };
 
   beforeAll(async () => {
-    server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(scratch, "relay") });
+    const pusher = { send: async (wakes: readonly { pk: string }[]) => (woken.push(...wakes.map((w) => w.pk)), []) };
+    server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(scratch, "relay"), pusher });
     s = await setupChannel(server.url.origin);
     me = s.owner.name;
     bot = await joinAgent(s, "bot", await pairComputer(s.person));
@@ -80,7 +90,8 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     tia = await joinPerson(s, "tia", person);
     phone = await joinDevice(s, person, "tia");
     bea = await joinPerson(s, "bea", await generateIdentity("bea-person"));
-    cal = await joinPerson(s, "cal", await generateIdentity("cal-person"));
+    calPerson = await generateIdentity("cal-person");
+    cal = await joinPerson(s, "cal", calPerson);
     await homeOf("mine", [s.owner, bot.id]);
     await homeOf("hers", [tia.id]);
     await s.ownerCh.send("an old open line", { to: ["tia"], dm: true });
@@ -96,8 +107,12 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   });
 
   test("the first line makes the room for the two, with every device of both, where the app looks too", async () => {
+    const phoneSeat = { ...phone.id, label: "tia", code: s.code, roomId: s.roomId, access: {} } as never;
+    expect(await registerPush(s.relay, [phoneSeat], "a".repeat(64), false)).toMatchObject([{ ok: true }]);
     const first = await mine("send", "--dm", "tia", "hello in the room");
     expect(first).toMatchObject({ code: 0, err: OPEN });
+    await Bun.sleep(100);
+    expect(woken).toEqual([phone.id.pk]);
     expect(first.out).toContain("to tia, in the room for the two of you");
     const one = await last();
     theirs = one.room;
@@ -137,6 +152,14 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     await refused("say one place", () => mine("send", "--to", "@tia", "--task", "T1", "x"));
   });
 
+  test("a line to a person and a question wake their phone, and an agent in a person's name doesn't (#4000)", async () => {
+    expect(await wokenBy(() => mine("send", "--dm", "tia", "one more"))).toEqual([phone.id.pk]);
+    expect(await wokenBy(() => mine("send", "--to", "tia,bot", "--ask", "who has time?"))).toEqual([phone.id.pk]);
+    expect(await wokenBy(() => run("mine", me, ["send", "--to", "tia,bot", "--ask", "who has time?"], AGENT))).toEqual([]);
+    expect(await wokenBy(() => mine("send", "--to", "tia,bot", "to two"))).toEqual([]);
+    expect(await wokenBy(() => hers("send", "--dm", me, "mine to them"))).toEqual([]);
+  });
+
   test("an agent's session can't write there as the person, by any way", async () => {
     expect((await mine("send", "--dm", "tia", "mine")).code).toBe(0);
     const { seq, room } = await last();
@@ -152,6 +175,51 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     for (const way of ways) await refused("This is an agent's session, so it can't write to tia as you. Nothing was sent. Run it in a plain terminal.", () => run("mine", me, way, AGENT));
     expect((await run("mine", me, ["react", String(old), "👍"], AGENT)).code).toBe(0);
     expect((await mine("react", String(seq), "👍")).code).toBe(0);
+  });
+
+  test("an agent's session closes and answers no question as the person, in the room or in the open, and ends no spec", async () => {
+    const byHand = (what: string) => `an agent runs this command, and only ${me} ${what} here, so nothing was sent: ${me} does it in their own terminal or in the app`;
+    const asAgent = (...args: string[]) => run("mine", me, args, AGENT);
+    const question = async (send: () => Promise<Ran>): Promise<number> => {
+      expect(await send()).toMatchObject({ code: 0 });
+      return (await last()).seq;
+    };
+    const open = async (seq: number) => (await state()).openAsks.some((a) => a.seq === seq);
+
+    const own = await question(() => mine("send", "--dm", "tia", "--ask", "dinner?"));
+    const told = await question(() => mine("send", "--to", "bot", "--ask", "which colour?"));
+    for (const seq of [own, told]) await refused(byHand(`closes #${seq}`), () => asAgent("send", "--human", "--close", String(seq), "settled"));
+
+    const inRoom = await question(() => hers("send", "--dm", me, "--ask", "at eight?"));
+    await refused("This is an agent's session, so it can't write to tia as you.", () => asAgent("reply", String(inRoom), "yes"));
+    const inOpen = await question(() => run("mine", "bot", ["send", "--to", me, "--ask", "ship it?"], AGENT));
+    const toPeople = await question(() => run("mine", "bot", ["send", "--human", "ship that?"], AGENT));
+    for (const seq of [inOpen, toPeople]) {
+      await refused(byHand(`answers #${seq}`), () => asAgent("reply", String(seq), "yes"));
+      await refused(byHand(`answers #${seq}`), () => asAgent("send", "--re", String(seq), "yes"));
+      expect(await open(seq)).toBe(true);
+      expect((await mine("reply", String(seq), "yes")).code).toBe(0);
+      expect(await open(seq)).toBe(false);
+    }
+
+    expect((await asAgent("reply", String(inOpen), "a plain line")).code).toBe(0);
+    const toTia = await question(() => run("mine", "bot", ["send", "--to", "tia", "--ask", "and you?"], AGENT));
+    expect((await asAgent("reply", String(toTia), "a line beside it")).code).toBe(0);
+    const bots = await question(() => run("mine", "bot", ["send", "--human", "mine to close"], AGENT));
+    expect((await run("mine", "bot", ["send", "--human", "--close", String(bots), "done"], AGENT)).code).toBe(0);
+
+    expect((await mine("send", "--human", "--close", String(told), "settled")).code).toBe(0);
+    expect(await open(told)).toBe(false);
+
+    const request = await question(() => mine("send", "--main", "a small page, please"));
+    const spec = "# A page\n\n- [ ] it opens\n";
+    await Bun.write(join(scratch, "mine", "spec.md"), spec);
+    expect(await mine("spec", "write", String(request), "--file", "spec.md")).toMatchObject({ code: 0 });
+    for (const way of [["close"], ["cancel", "no need"], ["delete", "no need"]]) {
+      const [sub, ...why] = way;
+      await refused(byHand(`ends #${request}'s spec`), () => asAgent("spec", sub!, String(request), ...why));
+    }
+    expect((await mine("spec", "cancel", String(request), "no need")).code).toBe(0);
   });
 
   test("two first lines at once end up in one room, and an empty second room is never used or listed", async () => {
@@ -170,6 +238,16 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     expect([...where, dmRoomFor(now, "cal", tia.id.pk)]).toEqual([oldest.id, oldest.id, oldest.id]);
     const listed = await hers("rooms");
     expect([listed.code, between(now, "tia").filter((r) => listed.out.includes(r.id))]).toEqual([0, []]);
+  });
+
+  test("a question to somebody whose first device is gone wakes the one they have now (#4000)", async () => {
+    const now = await joinDevice(s, calPerson, "cal");
+    const registers = (id: Identity, token: string) => registerPush(s.relay, [{ ...id, label: "cal", code: s.code, roomId: s.roomId, access: {} }] as never, token, false);
+    expect(await registers(now.id, "b".repeat(64))).toMatchObject([{ ok: true }]);
+    expect(await registers(cal.id, "c".repeat(64))).toMatchObject([{ ok: true }]);
+    await cal.ch.leave();
+    expect((await state()).members.get("cal")?.active).toBe(false);
+    expect(await wokenBy(() => mine("send", "--to", "cal,bot", "--ask", "who has time?"))).toEqual([now.id.pk]);
   });
 
   test("somebody who has left gets nothing, and the reason is told", async () => {

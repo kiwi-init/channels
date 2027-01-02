@@ -30,13 +30,7 @@ pub(crate) fn claude_dir(env: &BTreeMap<String, String>) -> PathBuf {
     if let Some(d) = env.get("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
-    let home = env
-        .get("HOME")
-        .filter(|h| !h.is_empty())
-        .cloned()
-        .or_else(|| std::env::var("HOME").ok())
-        .unwrap_or_default();
-    Path::new(&home).join(".claude")
+    super::files::home_of(env).join(".claude")
 }
 
 impl Recipe for Claude {
@@ -124,6 +118,12 @@ impl Recipe for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_codes_folder_is_in_the_windows_home_when_home_is_not_set() {
+        let env = BTreeMap::from([("USERPROFILE".to_owned(), "me".to_owned())]);
+        assert_eq!(claude_dir(&env), Path::new("me").join(".claude"));
+    }
 
     #[test]
     fn argv_follows_the_typescript_recipe() {

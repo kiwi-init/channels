@@ -40,7 +40,7 @@ export const REFUSAL_ADVICE: Record<Refusal, string> = {
   locked: "Unlock your keyring, then ask again.",
   keyless: "Its key is no longer in your keychain. Restore your keychain from a backup, then reopen Channels.",
   deleted:
-    "Your keychain still holds its key, but both copies of the store are gone. Put the store back from a backup, or pick another way on in Channels' window: it won't start over by itself, so a deleted store can't be replaced without you noticing.",
+    "Your keychain still holds the key of a store, but there's none here. Put it back from a backup, or pick another way on in Channels' window: it won't start over by itself, so a store can't be replaced without you noticing.",
   legacy: "Nothing was changed: that file stays as it is. Unlock your keychain (KDE's wallet, or GNOME Keyring), then quit and reopen Channels.",
   "legacy-keyless":
     "Nothing was changed: that file stays as it is. If your keychain (KDE's wallet, or GNOME Keyring) is locked or wasn't running, unlock or start it, then quit and reopen Channels. Only if its key is gone for good, from a reinstalled system or a deleted wallet, move that file out of its folder to start without those keys.",
@@ -69,5 +69,5 @@ export function plainNote(opened: OpenStore): string | null {
 
 export function unmarkedNote(opened: OpenStore): string | null {
   if (opened.kind !== "open" || opened.unmarked === null) return null;
-  return `Your keychain didn't keep the mark that says your store key's first save finished (${opened.unmarked}). Your keys are saved, but until the keychain keeps that mark, Channels can't tell a deleted store from a first start.`;
+  return `Your keychain didn't keep the mark that says your store key's first save finished (${opened.unmarked}). Your keys are saved, but until the keychain keeps that mark, Channels can't tell a missing store from a first start.`;
 }

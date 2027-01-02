@@ -446,7 +446,7 @@ pub fn plan(ctx: &Ctx, env: &Env, input: &Map<String, Value>) -> Option<Ask> {
             .and_then(|p| p.trim().parse().ok())
             .filter(|p| *p > 0),
         wait_ms: permission_wait_ms(env),
-        home_dir: env.get("HOME").cloned(),
+        home_dir: crate::loops::files::home_named(|k| env.get(k).cloned()),
     })
 }
 

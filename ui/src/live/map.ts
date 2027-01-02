@@ -14,6 +14,7 @@ import { moverOf, type Mover } from "@kiwi/core/mover.ts"
 import { currentStep, stepMove, type LandingStep } from "@kiwi/core/steps.ts"
 import { runSight } from "@kiwi/core/state/landing-steps.ts"
 import { sharedWith } from "@kiwi/core/state/reset.ts"
+import { editsAmong } from "@kiwi/core/state/older-edits.ts"
 import { surelyIn } from "@kiwi/core/state/places.ts"
 import { openToAll } from "@kiwi/core/state/rooms.ts"
 import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
@@ -54,6 +55,7 @@ import {
   type ChannelState,
   type Task as CoreTask,
 } from "@kiwi/core/state.ts"
+import type { Edit } from "@kiwi/core/state/types.ts"
 import type { GithubCheck, GithubIssue, GithubPr } from "@kiwi/core/state/github.ts"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
 import { handoffLabel } from "@kiwi/app/handoff.ts"
@@ -630,6 +632,7 @@ interface KeptRow {
   thread: Thread | undefined
   ask: string | undefined
   aside: string | undefined
+  changed: Frozen<Edit> | undefined
 }
 
 type Seats = ChannelState["members"]
@@ -712,6 +715,7 @@ export function messagesOf(
     threads.set(root, t)
   }
   const asideOf = asideIn(state, messages)
+  const edits = editsAmong(state, messages)
   const out: Message[] = []
   for (const m of messages) {
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
@@ -724,6 +728,7 @@ export function messagesOf(
     const thread = event ? undefined : threads.get(m.seq)
     const ask = event ? undefined : askOf.get(m.seq)
     const aside = asideOf(m)
+    const changed = edits.get(m.seq)
     const was = cache.rows.get(m.seq)
     if (
       was &&
@@ -734,15 +739,16 @@ export function messagesOf(
       sameThread(was.thread, thread) &&
       was.ask === ask &&
       was.aside === aside &&
+      was.changed?.seq === changed?.seq &&
       unchanged(state, was.reads)
     ) {
       out.push(was.row)
       continue
     }
     const reads: Reads = []
-    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, aside)
+    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, aside, changed)
     const kept = was && shownSame(built, was.row) ? was.row : built
-    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, aside })
+    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, aside, changed })
     out.push(kept)
   }
   function row(
@@ -753,10 +759,10 @@ export function messagesOf(
     quotedEvent: boolean,
     thread: Thread | undefined,
     ask: string | undefined,
-    aside: string | undefined
+    aside: string | undefined,
+    changed: Frozen<Edit> | undefined
   ): Message {
     const gone = seen.deleted.has(m.seq)
-    const changed = seen.edits.get(m.seq)
     const text = gone ? "" : (changed?.body ?? m.body)
     const where = whereOf(seen, m, me)
     const reactions = reactionsOf(seen, m.seq)

@@ -20,7 +20,7 @@ use kiwi_core::agent_state::Delivery;
 use kiwi_core::public_base::{covers_sealed, public_board};
 use kiwi_core::room_rules::public_view;
 use kiwi_core::state::fold::fold_with_base;
-use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
+use kiwi_core::state::types::{FoldBase, GuardFloor, MemberKind, Role, RoomsFloor, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -1001,6 +1001,15 @@ impl Session {
             .any(|r| r.name == m.from && Some(r.pk.as_str()) == m.pk.as_deref())
     }
 
+    pub(crate) fn is_lead_by_record(&self) -> bool {
+        self.roster.iter().flatten().any(|r| {
+            r.pk == self.access.id.pk
+                && r.active
+                && r.kind == Some(MemberKind::Agent)
+                && r.persona.as_ref().is_some_and(|p| p.role == Role::Lead)
+        })
+    }
+
     fn is_owner(&self) -> bool {
         !self.access.owner_pk.is_empty() && self.access.id.pk == self.access.owner_pk
     }
@@ -1429,6 +1438,7 @@ pub(super) fn to_values(ms: &[Message]) -> Vec<Value> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::session::http::stopped_clock_stands_still;
     use serde_json::json;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
@@ -1452,10 +1462,22 @@ pub(crate) mod tests {
         key: &str,
         who: &kiwi_proto::Identity,
     ) -> Value {
+        record_with(owner, key, who, json!({}))
+    }
+
+    pub(crate) fn record_with(
+        owner: &kiwi_proto::Identity,
+        key: &str,
+        who: &kiwi_proto::Identity,
+        more: Value,
+    ) -> Value {
         let mut rec = json!({"room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": "agent", "at": 1});
         if who.pk == owner.pk {
             rec["owner"] = json!(true);
             rec["kind"] = json!("human");
+        }
+        for (k, v) in more.as_object().unwrap() {
+            rec[k] = v.clone();
         }
         let signed = Value::Object(owner.sign(rec.as_object().unwrap()).unwrap()).to_string();
         let sealed = kiwi_proto::crypto::seal_with(
@@ -1490,7 +1512,7 @@ pub(crate) mod tests {
     ) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let mut envs = envs;
+        let (mut envs, mut members) = (envs, members);
         let mut blobs: std::collections::HashMap<String, Vec<u8>> = Default::default();
         let mut cids: std::collections::HashMap<String, i64> = Default::default();
         let h = tokio::spawn(async move {
@@ -1551,7 +1573,10 @@ pub(crate) mod tests {
                     let _ = s.write_all(&bytes).await;
                     continue;
                 }
-                let body = if req.starts_with("GET /v1/rooms/ROOM/info") {
+                let body = if req.starts_with("PUT /v1/rooms/ROOM/members") {
+                    members = serde_json::from_slice(&buf[head_end..]).unwrap();
+                    "{}".to_string()
+                } else if req.starts_with("GET /v1/rooms/ROOM/info") {
                     json!({"blobs": true, "files": true}).to_string()
                 } else if let Some(at) = req
                     .strip_prefix("POST /v1/rooms/ROOM/messages/after/")
@@ -2178,8 +2203,18 @@ pub(crate) mod tests {
         server.abort();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
+    #[test]
+    fn sessions_trim_beside_the_daemons_thread_and_one_at_a_time() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .max_blocking_threads(1)
+            .build()
+            .unwrap()
+            .block_on(trims_beside_the_daemons_thread_and_one_at_a_time());
+    }
+
+    async fn trims_beside_the_daemons_thread_and_one_at_a_time() {
         let id = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
         let dir = tempfile::tempdir().unwrap();
@@ -2195,12 +2230,14 @@ pub(crate) mod tests {
         };
         let log: Vec<Message> = (1..=1_000).map(message).collect();
         let nobody = Roster::default();
+        let other_thread_is_busy = stopped_clock_stands_still();
         let mut trims = Box::pin(crew[0].trim(&store, &log, &nobody, 0, 5_000));
         let waits =
             std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
         assert!(waits.await, "the daemon's thread did the work");
         let another = pool.turns.trims.try_lock();
         assert!(another.is_err(), "two could trim at once");
+        drop(other_thread_is_busy);
         let _ = trims.await;
 
         let another = pool.turns.trims.lock().await;
@@ -2210,11 +2247,13 @@ pub(crate) mod tests {
         assert_eq!(began.elapsed(), WAITS);
         drop(another);
         let began = tokio::time::Instant::now();
+        let other_thread_is_busy = stopped_clock_stands_still();
         let mut trims = Box::pin(crew[1].trim(&store, &log, &nobody, 0, 5_000));
         let waits =
             std::future::poll_fn(|cx| std::task::Poll::Ready(trims.as_mut().poll(cx).is_pending()));
         assert!(waits.await, "it doesn't trim");
         assert!(pool.turns.trims.try_lock().is_err(), "it doesn't trim");
+        drop(other_thread_is_busy);
         let _ = trims.await;
         assert_eq!(began.elapsed(), Duration::ZERO);
     }

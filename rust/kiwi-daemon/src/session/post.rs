@@ -5,6 +5,7 @@
 
 use super::dm_room::everyone_reads;
 use super::doc_write::{DocLine, DocPlace, LineEnd, doc_place_of, goes_to_general};
+use super::holds::agent_calls;
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
@@ -19,7 +20,7 @@ use kiwi_core::send::SendOptions;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::people::answers_decisions;
 use kiwi_core::state::places::{Answered, Outgoing, open_direct};
-use kiwi_core::state::types::{Member, Place};
+use kiwi_core::state::types::{Member, Place, Room};
 use kiwi_core::wire::{GENERAL_ROOM, Message, ignored};
 use serde_json::json;
 
@@ -101,29 +102,51 @@ pub fn room_id(state: &ChannelState, name_or_id: Option<&str>) -> Result<String,
     }
 }
 
-/// phone-wake.ts wakeList: the people an escalation wakes on their phones (their seats'
+fn called_by(state: &ChannelState, me: &str, s: &SendOptions, room: Option<&Room>) -> Vec<String> {
+    let members = &state.members;
+    let mut named = s.to.clone().unwrap_or_default();
+    if s.esc {
+        if s.handoff.is_none() && s.permission.is_none() && s.step.is_none() {
+            named.extend(
+                members
+                    .keys()
+                    .filter(|name| answers_decisions(members, name))
+                    .cloned(),
+            );
+        }
+        return named;
+    }
+    if !members.get(me).is_some_and(is_person) {
+        return Vec::new();
+    }
+    if room.is_some_and(|r| r.dm) {
+        return members
+            .keys()
+            .filter(|name| sent_to(room, me, members) && sent_to(room, name, members))
+            .cloned()
+            .collect();
+    }
+    if s.kind.as_deref() != Some("ask") {
+        named.clear();
+    }
+    named
+}
+
+/// phone-wake.ts wakeList: the people a message wakes on their phones (their seats'
 /// keys) when they are sent what its room holds, never the sender's own person, at most
 /// [`MAX_WAKE`].
 pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String> {
-    if !s.esc || s.kind.as_deref() == Some("event") || s.ev.is_some() {
+    if s.kind.as_deref() == Some("event") || s.ev.is_some() {
         return Vec::new();
     }
     let members = &state.members;
-    let mut named: Vec<String> = s.to.clone().unwrap_or_default();
-    if s.handoff.is_none() && s.permission.is_none() && s.step.is_none() {
-        for m in members.values() {
-            if answers_decisions(members, &m.name) && !named.contains(&m.name) {
-                named.push(m.name.clone());
-            }
-        }
-    }
     let named_room = s.room.as_deref().unwrap_or(GENERAL_ROOM);
     let room = state.rooms.get(named_room);
+    let named = called_by(state, me, s, room);
     let seats: Vec<&Member> = members.values().collect();
     let mut people: Vec<String> = Vec::new();
     for name in &named {
         if let Some(seat) = members.get(name)
-            && seat.active
             && is_person(seat)
         {
             people.push(person_of(seat, &seats));
@@ -146,6 +169,14 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
         .map(|x| x.pk.clone())
         .take(MAX_WAKE)
         .collect()
+}
+
+async fn woken_by(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String> {
+    let woken = wake_list(state, me, s);
+    if !s.esc && !woken.is_empty() && agent_calls().await {
+        return Vec::new();
+    }
+    woken
 }
 
 /// Where a reply went: its seq, and the answer it went under when someone else's answer
@@ -443,12 +474,14 @@ impl Session {
         if sending.ev.is_none() {
             open_to(&state, &look, &me, &sending)?;
             Box::pin(self.by_own_hand(&state, sending.room.as_deref())).await?;
+            let re = sending.re.as_deref().unwrap_or(&[]);
+            Box::pin(self.answers_by_hand(&state, re)).await?;
         }
         let to = sending.to.as_deref().unwrap_or(&[]);
         if let Some(why) = kiwi_core::send::may_i(&state, &me, &kind, sending.ev.as_ref(), to) {
             return Err(rejected(why));
         }
-        sending.wake = Some(wake_list(&state, &me, &sending));
+        sending.wake = Some(woken_by(&state, &me, &sending).await);
         Ok(Cleared {
             state,
             parent,
@@ -536,6 +569,7 @@ impl Session {
         parent.stays_there(&state, &look, &me, &replying, None)?;
         open_to(&state, &look, &me, &replying)?;
         Box::pin(self.by_own_hand(&state, replying.room.as_deref())).await?;
+        Box::pin(self.answers_by_hand(&state, &[seq])).await?;
         let to = replying.to.as_deref().unwrap_or(&[]);
         if let Some(why) = kiwi_core::send::may_i(&state, &me, kind, None, to) {
             return Err(rejected(why));
@@ -587,7 +621,7 @@ impl Session {
             DocLine::new(at, body, agent)
         });
         replying.block = line.as_ref().map(DocLine::block).or(replying.block);
-        replying.wake = Some(wake_list(&state, &me, &replying));
+        replying.wake = Some(woken_by(&state, &me, &replying).await);
         let seat = state.members.get(&me);
         let to_only_me = orig
             .to
@@ -1008,6 +1042,23 @@ mod tests {
         let esc = SendOptions { esc: true, ..plain };
         assert_eq!(wake_list(&s, "ash", &esc), vec!["pjo".to_string()]);
         assert!(wake_list(&s, "jo", &esc).is_empty());
+    }
+
+    #[test]
+    fn a_line_wakes_the_same_phones_as_in_the_app() {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../../../kiwi-core/vectors/phone_wake.json"))
+                .unwrap();
+        let mut s = state_with(&[]);
+        s.members = serde_json::from_value(v["members"].clone()).unwrap();
+        s.rooms = serde_json::from_value(v["rooms"].clone()).unwrap();
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() > 300);
+        for c in cases {
+            let sent: SendOptions = serde_json::from_value(c["send"].clone()).unwrap();
+            let me = c["me"].as_str().unwrap();
+            assert_eq!(json!(wake_list(&s, me, &sent)), c["want"], "{c}");
+        }
     }
 
     #[test]

@@ -42,7 +42,7 @@ const PANEL: Screen = { name: "panel", query: "shot=task-numbered", root: (page)
 const NEEDS: Screen = {
   name: "Needs you",
   query: "shot=needs-numbered",
-  root: (page) => page.locator(".needs-card, .needs-item, article").filter({ hasText: "Redraw the channel icons" }).first(),
+  root: (page) => page.locator(".spec-need, .needs-item, article").filter({ hasText: "Redraw the channel icons" }).first(),
 };
 const PALETTE: Screen = {
   name: "palette",

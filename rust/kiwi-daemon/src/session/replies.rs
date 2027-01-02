@@ -42,6 +42,7 @@ impl Session {
             .members
             .get(&me)
             .is_some_and(kiwi_core::state::people::is_person);
+        Box::pin(self.ends_by_hand(&state, &format!("closes #{ask}"))).await?;
         let from = kiwi_core::state::tasks::FromWho {
             person,
             lead: leads_now(&state, &me),

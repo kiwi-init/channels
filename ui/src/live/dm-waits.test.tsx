@@ -202,6 +202,7 @@ for (const how of ["the open channel", "a channel you just left"] as const)
       await open(how, { makeDm: async () => "d2" })
       expect(await post(toAna)).toBe(9)
       expect(ways()).toEqual([["d2", undefined, undefined]])
+      expect(sent[0]?.wake).toEqual(["pk-ana"])
     })
 
     test("keeps the room it was written for, also when that room isn't loaded later", async () => {

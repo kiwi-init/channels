@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::{DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
 use crate::session::history::Access;
 use crate::session::state::Session;
-use crate::session::state::tests::{record, relay_counting, relay_with};
+use crate::session::state::tests::{record, record_with, relay_counting, relay_with};
 use crate::store::Store;
 use crate::supervised::Supervised;
 use kiwi_core::wire::Message;
@@ -466,10 +466,14 @@ impl Channel {
 
     async fn send(&mut self, from: &Identity, payload: Value) {
         let body = self.seal(from, payload).to_string();
+        self.asks("POST /v1/rooms/ROOM/messages", &body).await;
+    }
+
+    async fn asks(&self, what: &str, body: &str) {
         let host = self.url.strip_prefix("http://").unwrap();
         let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
         let req = format!(
-            "POST /v1/rooms/ROOM/messages HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n{body}",
+            "{what} HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n{body}",
             body.len()
         );
         s.write_all(req.as_bytes()).await.unwrap();
@@ -786,11 +790,20 @@ impl Scene {
     }
 
     async fn start_with(said: &str, first_ms: u64, knobs: kiwi_harness::Knobs) -> Scene {
+        Scene::start_as(said, first_ms, knobs, json!({})).await
+    }
+
+    async fn start_as(
+        said: &str,
+        first_ms: u64,
+        knobs: kiwi_harness::Knobs,
+        wrens_record: Value,
+    ) -> Scene {
         let [ash, wren, bee, owl] = ["ash", "wren", "bee", "owl"].map(Identity::generate);
         let key = kiwi_proto::crypto::new_channel_key();
         let members = json!([
             record(&ash, &key, &ash),
-            record(&ash, &key, &wren),
+            record_with(&ash, &key, &wren, wrens_record),
             record(&ash, &key, &bee),
             record(&ash, &key, &owl)
         ]);
@@ -1551,7 +1564,7 @@ async fn a_first_brief_that_is_never_answered_is_given_again_with_the_role_as_it
         let given = kiwi_core::brief::Given {
             first: Some("THE WORK"),
             role: Some("security"),
-            messages: None,
+            ..Default::default()
         };
         let brief = kiwi_core::brief::briefing(&state, "wren", "ch", 1, "kiwi", given);
         assert_eq!(brief.text.matches(ROLE).count(), 1);
@@ -2608,7 +2621,8 @@ impl Scene {
     fn was_told_in(&mut self, session: &str) {
         self.was_saved_in(session);
         let store = &self.daemon.shared.store;
-        store.set_told("ch", "wren", session).unwrap();
+        let part = Part::Role(ROLE.into()).saved();
+        store.set_told("ch", "wren", session, Some(&part)).unwrap();
     }
 
     fn was_saved_in(&mut self, session: &str) {
@@ -2770,7 +2784,7 @@ async fn an_agent_that_is_stopped_while_it_waits_for_its_instructions_is_told_no
     assert!(waits(), "{}", s.agent_log());
     s.sup.park("ch", "wren");
     pause(7_500).await;
-    assert_eq!(s.runners.needs("ch/wren"), Needs::Instructions);
+    assert_eq!(s.runners.needs("ch/wren", None), Needs::Instructions);
 
     s.line(Line::Open);
     s.mark("free");
@@ -2948,4 +2962,329 @@ async fn instructions_that_claude_kept_from_a_refused_prompt_are_not_repeated() 
         assert_eq!(s.runners.is_told("ch/wren"), keeps);
         s.stop();
     }
+}
+
+const CHANGED: &str = "about your role has changed. This replaces";
+
+impl Scene {
+    async fn in_a_role(harness: &str, script: Option<&str>) -> Scene {
+        let mut s = unbriefed(60_000).await;
+        if let Some(script) = script {
+            let asked = "printf '%s\\n' \"$line\" >> DIR/asked";
+            let script = match script.contains("DIR/asked") {
+                true => script.to_owned(),
+                false => script.replace(
+                    "echo x >> DIR/turns",
+                    &format!("{asked}; echo x >> DIR/turns"),
+                ),
+            };
+            s.runs(harness, &script);
+        }
+        s.is_saved();
+        s.read_all().await;
+        s
+    }
+
+    async fn says_of_roles(&mut self, facts: &[(&str, Option<&str>)]) {
+        let ash = self.ash.clone();
+        for (key, value) in facts {
+            let ev = match value {
+                Some(value) => json!({ "op": "fact.set", "key": key, "value": value }),
+                None => json!({ "op": "fact.del", "key": key }),
+            };
+            self.ch.event(&ash, ev).await;
+        }
+    }
+
+    async fn leads(&mut self, name: &str) {
+        let ash = self.ash.clone();
+        let lead = json!({ "op": "role.set", "member": name, "role": "lead" });
+        self.ch.event(&ash, lead).await;
+    }
+
+    async fn signs_wren_as_the_lead(&mut self) {
+        let (ash, key) = (self.ash.clone(), self.ch.key.clone());
+        let seat = self.daemon.shared.session("ch", "wren").unwrap();
+        let wren = seat.lock().await.access.id.clone();
+        let named = json!({
+            "op": "scope.set", "member": "wren", "pk": wren.pk, "scopes": null,
+            "lead": true, "wasLead": false,
+        });
+        self.ch.event(&ash, named).await;
+        let members = json!([
+            record(&ash, &key, &ash),
+            record_with(&ash, &key, &wren, signed_lead()),
+            record(&ash, &key, &self.bee),
+        ]);
+        let what = "PUT /v1/rooms/ROOM/members";
+        self.ch.asks(what, &members.to_string()).await;
+        let here = json!([{ "name": "ash", "pk": ash.pk }]);
+        let moved = json!({ "op": "room.members", "id": "r1", "name": "ops", "members": here });
+        self.ch.event(&ash, moved).await;
+    }
+
+    /// The whole prompt its next wake brought.
+    async fn reads_next(&mut self) -> String {
+        let nth = self.asks().len() + 1;
+        self.wake_for(&format!("step {nth}")).await;
+        self.until_asked(nth).await;
+        self.until_turn_over(nth).await;
+        let asked = self.last_ask();
+        assert!(asked.contains(&format!("step {nth}")), "{asked}");
+        asked
+    }
+
+    async fn reads_nothing_new(&mut self) {
+        let asked = self.reads_next().await;
+        for word in [TOLD, "This replaces", "security", "orchestrator"] {
+            assert!(!asked.contains(word), "{word}: {asked}");
+        }
+    }
+}
+
+async fn a_changed_role_reaches(harness: &str, script: Option<&str>) {
+    let mut s = Scene::in_a_role(harness, script).await;
+    let first = s.reads_next().await;
+    assert!(first.contains(TOLD) && first.contains("finds holes in payments"));
+    s.reads_nothing_new().await;
+
+    s.says_of_roles(&[("brief.security", Some("reads every login"))])
+        .await;
+    let asked = s.reads_next().await;
+    assert!(asked.contains(CHANGED) && asked.contains("reads every login"));
+    assert!(asked.contains("src/auth"), "{asked}");
+    assert!(!asked.contains(TOLD) && !asked.contains("finds holes"));
+    s.reads_nothing_new().await;
+
+    s.says_of_roles(&[
+        ("areas.security", Some("src/keys")),
+        ("areas.security", Some("src/auth src/payments")),
+    ])
+    .await;
+    s.reads_nothing_new().await;
+
+    s.says_of_roles(&[
+        ("areas.security", Some("src/keys")),
+        ("brief.security", Some("counts the keys")),
+    ])
+    .await;
+    s.kiwi_restarts(60_000);
+    let asked = s.reads_next().await;
+    assert!(asked.contains("counts the keys") && asked.contains("src/keys"));
+    assert_eq!(asked.matches("This replaces").count(), 1, "{asked}");
+    assert!(!asked.contains(TOLD) && !asked.contains("reads every login"));
+    s.kiwi_restarts(60_000);
+    s.reads_nothing_new().await;
+
+    s.says_of_roles(&[
+        ("brief.security", None),
+        ("areas.security", None),
+        ("brief.guard", Some("counts the keys")),
+    ])
+    .await;
+    let asked = s.reads_next().await;
+    assert!(asked.contains("said about your role is gone"), "{asked}");
+    assert!(!asked.contains("counts the keys"), "{asked}");
+    s.reads_nothing_new().await;
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_changed_role_reaches_a_running_claude_once() {
+    a_changed_role_reaches("claude", None).await;
+}
+
+#[tokio::test]
+async fn a_changed_role_reaches_a_running_codex_once() {
+    a_changed_role_reaches("codex", Some(CODEX)).await;
+}
+
+#[tokio::test]
+async fn a_changed_role_reaches_a_running_acp_program_once() {
+    a_changed_role_reaches("kimi", Some(KIMI)).await;
+}
+
+async fn a_new_lead_reaches(harness: &str, script: Option<&str>) {
+    let mut s = Scene::in_a_role(harness, script).await;
+    s.reads_next().await;
+    s.leads("wren").await;
+    let asked = s.reads_next().await;
+    assert!(asked.contains("You're this project's orchestrator now. This replaces"));
+    assert!(asked.contains("kiwi spawn --role coder"), "{asked}");
+    assert!(!asked.contains(TOLD), "{asked}");
+    s.says_of_roles(&[("brief.security", Some("reads every login"))])
+        .await;
+    s.reads_nothing_new().await;
+
+    s.leads("bee").await;
+    let asked = s.reads_next().await;
+    let gone = "You're not this project's orchestrator: @bee is. This replaces";
+    assert!(asked.contains(gone) && asked.contains("reads every login"));
+    assert!(!asked.contains("kiwi spawn --role coder"), "{asked}");
+    s.reads_nothing_new().await;
+    s.stop();
+}
+
+const COMPUTERS: &str = "This person's other computers: Studio, Mini.";
+
+fn signed_lead() -> Value {
+    json!({ "at": 2, "persona": {
+        "name": "Wren", "instructions": "", "role": "lead", "capabilities": [], "areas": [],
+    } })
+}
+
+async fn with_computers(wrens_record: Value, labels: &[&str]) -> Scene {
+    let knobs = kiwi_harness::Knobs::default();
+    let mut s = Scene::start_as("", 60_000, knobs, wrens_record).await;
+    s.mend();
+    s.is_saved();
+    s.read_all().await;
+    crate::remote_ask::tests::knows_computers(s.home.path(), labels);
+    s
+}
+
+#[tokio::test]
+async fn a_lead_by_its_signed_record_reads_once_which_other_computers_there_are() {
+    for restarts in [false, true] {
+        let mut s = with_computers(json!({}), &["Studio", "Mini"]).await;
+        let first = s.reads_next().await;
+        assert!(!first.contains("other computers"), "{first}");
+        s.signs_wren_as_the_lead().await;
+        if restarts {
+            s.kiwi_restarts(60_000);
+        }
+        let asked = s.reads_next().await;
+        assert!(asked.contains("You're this project's orchestrator now."));
+        assert_eq!(asked.matches(COMPUTERS).count(), 1, "{asked}");
+        assert!(asked.contains("kiwi spawn --role coder --on NAME"));
+        assert!(!s.reads_next().await.contains("other computers"));
+        s.stop();
+    }
+    let mut s = with_computers(signed_lead(), &["Studio", "Mini"]).await;
+    assert_eq!(s.reads_next().await.matches(COMPUTERS).count(), 1);
+    assert!(!s.reads_next().await.contains("other computers"));
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_lead_without_a_signed_record_or_without_other_computers_reads_nothing_of_them() {
+    for (record, labels) in [(json!({}), vec!["Studio"]), (signed_lead(), vec![])] {
+        let mut s = with_computers(record, &labels).await;
+        s.leads("wren").await;
+        let asked = s.reads_next().await;
+        assert!(asked.contains("kiwi spawn --role coder"), "{asked}");
+        assert!(!asked.contains("other computers"), "{asked}");
+        s.stop();
+    }
+}
+
+#[tokio::test]
+async fn a_claude_that_becomes_the_lead_and_stops_being_it_is_told_both_once() {
+    a_new_lead_reaches("claude", None).await;
+}
+
+#[tokio::test]
+async fn a_codex_that_becomes_the_lead_and_stops_being_it_is_told_both_once() {
+    a_new_lead_reaches("codex", Some(CODEX)).await;
+}
+
+#[tokio::test]
+async fn an_acp_program_that_becomes_the_lead_and_stops_being_it_is_told_both_once() {
+    a_new_lead_reaches("kimi", Some(KIMI)).await;
+}
+
+#[tokio::test]
+async fn a_role_that_changes_during_the_first_turn_or_in_a_failed_one_is_told_with_the_next() {
+    let mut s = Scene::in_steps(60_000).await;
+    s.read_all().await;
+    s.wake_for("step 1").await;
+    s.until_asked(1).await;
+    s.says_of_roles(&[("brief.security", Some("reads every login"))])
+        .await;
+    s.says(1, "");
+    s.until_turn_over(1).await;
+    s.says(2, "no answer");
+    s.wake_for("step 2").await;
+    s.until_turn_over(2).await;
+    s.mark("free");
+    s.wake_for("step 3").await;
+    s.until_answered(2).await;
+    let asks = s.asks();
+    let changed = |n: usize| asks[n].contains(CHANGED) && asks[n].contains("reads every login");
+    assert!(asks[0].contains("finds holes") && !changed(0));
+    assert!(changed(1) && changed(2), "{asks:#?}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_change_that_cant_be_read_holds_nothing_up_and_comes_with_a_later_prompt() {
+    let mut s = Scene::in_a_role("claude", None).await;
+    s.reads_next().await;
+    s.says_of_roles(&[("brief.security", Some("reads every login"))])
+        .await;
+    s.line(Line::Cut);
+    s.reads_nothing_new().await;
+    s.line(Line::Open);
+    assert!(s.reads_next().await.contains("reads every login"));
+    s.reads_nothing_new().await;
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_first_brief_counts_as_what_it_said_when_it_was_written() {
+    let mut s = Scene::in_a_role("claude", None).await;
+    let now = crate::store::now_ms();
+    s.watcher.session.look_again();
+    let view = s.watcher.session.state(&s.watcher.store, now).await;
+    let given = kiwi_core::brief::Given {
+        role: Some("security"),
+        ..Default::default()
+    };
+    let brief = kiwi_core::brief::hosted_briefing(&view.unwrap().state, "wren", "ch", 1, given);
+    s.says_of_roles(&[("brief.security", Some("reads every login"))])
+        .await;
+    let ask = WakeAsk {
+        why: brief.text,
+        unread: 0,
+        standing: Some(brief.standing),
+        purpose: brief.purpose,
+        ..s.ask.clone()
+    };
+    s.sup.wake(ask).unwrap();
+    s.until_asked(1).await;
+    s.until_turn_over(1).await;
+    assert!(s.last_ask().contains("finds holes in payments"));
+    let asked = s.reads_next().await;
+    assert!(asked.contains(CHANGED) && asked.contains("reads every login"));
+    s.reads_nothing_new().await;
+    s.stop();
+}
+
+#[test]
+fn a_part_handed_over_and_taken_back_is_looked_up_again_before_the_next_prompt() {
+    let runners = Runners::default();
+    let id = "ch/wren";
+    let [a, b] = ["a", "b"].map(|words| Part::Role(words.into()));
+    runners.in_session(id, Some("s1"), Told::Yes(Some(a.clone())));
+    runners.live.lock().unwrap().get_mut(id).unwrap().runs = true;
+    runners.handed(id, Handed::Read, Some(a.clone()));
+    assert_eq!(runners.needs(id, Some(&a)), Needs::Nothing);
+    assert_eq!(runners.needs(id, None), Needs::Nothing);
+    assert_eq!(runners.needs(id, Some(&b)), Needs::ALook);
+    runners.handed(id, Handed::Read, Some(b.clone()));
+    assert_eq!(runners.needs(id, Some(&a)), Needs::ALook);
+    assert_eq!(runners.needs(id, Some(&b)), Needs::ALook);
+}
+
+#[tokio::test]
+async fn a_told_session_nobody_noted_a_part_for_reads_what_it_is_here_for_once_more() {
+    let mut s = Scene::in_a_role("claude", None).await;
+    s.was_told_in("s1");
+    let store = &s.daemon.shared.store;
+    store.set_told("ch", "wren", "s1", None).unwrap();
+    let asked = s.reads_next().await;
+    assert!(asked.contains("@bee is. This replaces") && asked.contains("finds holes"));
+    assert!(!asked.contains(TOLD), "{asked}");
+    s.reads_nothing_new().await;
+    s.stop();
 }

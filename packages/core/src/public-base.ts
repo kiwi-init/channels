@@ -2,6 +2,7 @@ import { omit } from "./omit.ts";
 import { GENERAL_ROOM, PLACES_RULES, type Message } from "./protocol.ts";
 import { publicView, SHUT } from "./room-rules.ts";
 import { packAsks, unpackAsks } from "./state/asks.ts";
+import { packEdits, unpackEdits } from "./state/older-edits.ts";
 import { packAuthors, unpackAuthors, type Authors } from "./state/authors.ts";
 import type { DutyNote, Place } from "./state/types.ts";
 import { MAIN, packPlaces, placeKey, unpackPlaces, type Whereabouts } from "./state/places.ts";
@@ -78,12 +79,13 @@ export function publicBoard(base: FoldBase): FoldBase {
   const askHeads = base.askHeads?.filter((h) => !closed.has(h.id) && (h.room === undefined || !sealed.has(h.room)));
   const olderAsks = unpackAsks(base.olderAsks).filter((h) => !closed.has(h.id) && h.room !== undefined && !sealed.has(h.room));
   const toldPlaces = new Map([...places].filter(([seq]) => !closed.has(seq)));
+  const olderEdits = unpackEdits(base.olderEdits);
   const askedBy = new Map(told(unpackAuthors(base.askedBy) ?? []));
   const refused = new Set(recent.flatMap(([seq, trust]) => (trust === "refused" ? [seq] : [])));
   const openRoots = new Set(base.threadOf.filter(([seq]) => !inside.has(seq)).map(([, root]) => root));
   const insideRoots = new Set(base.threadOf.filter(([seq]) => inside.has(seq)).map(([, root]) => root));
   const board: FoldBase = {
-    ...omit(base, "askedBy", "olderAsks", "olderPlaces"),
+    ...omit(base, "askedBy", "olderAsks", "olderEdits", "olderPlaces"),
     asks: base.asks.filter((m) => !closed.has(m.seq)).map(numbered),
     answered: told(base.answered),
     ...(askHeads ? { askHeads: askHeads.map((h) => ({ ...h, words: `#${h.id}` })) } : {}),
@@ -104,6 +106,7 @@ export function publicBoard(base: FoldBase): FoldBase {
     tasks: base.tasks.map((t) => (t.ask !== undefined && closed.has(t.ask) ? omit(t, "ask") : t)),
     ...(base.specs ? { specs: base.specs.filter((sp) => !closed.has(sp.ask)) } : {}),
     edits: [],
+    ...(olderEdits ? { olderEdits: packEdits(new Map(told([...olderEdits]))) } : {}),
     deleted: told(base.deleted),
     trust: told(base.trust),
     rejected: told(base.rejected).filter(([, why]) => namesNone(why)),
@@ -138,7 +141,7 @@ export function publicBoard(base: FoldBase): FoldBase {
   return board;
 }
 
-export const withoutPlaces = (base: FoldBase): FoldBase => ({ ...omit(base, "olderPlaces"), rules: Math.min(base.rules ?? 0, PLACES_RULES - 1) });
+export const withoutPlaces = (base: FoldBase): FoldBase => ({ ...omit(base, "olderEdits", "olderPlaces"), rules: Math.min(base.rules ?? 0, PLACES_RULES - 1) });
 
 function openPlaces(base: FoldBase, unverifiedTo: number): FoldBase {
   if (!base.olderPlaces) return base;

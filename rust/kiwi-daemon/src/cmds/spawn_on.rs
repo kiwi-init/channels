@@ -2,8 +2,9 @@ use super::spawn::{
     Ending, Installed, KeptOn, NAME_TRIES, change_spawned, forget_spawned, is_record_of,
     names_taken, note_spawned, pick_model_for, random_index,
 };
+use super::stream::Frames;
 use super::{Failure, arg, fail};
-use crate::remote_ask::{Asking, Lost, knows, link};
+use crate::remote_ask::{ASKED_FOR, Asking, Lost, knows, link};
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::roles::{RolePref, role_models};
@@ -54,7 +55,7 @@ fn refusal(why: &str, label: &str) -> String {
     }
 }
 
-pub(crate) fn answered(said: Value, label: &str) -> Result<Value, String> {
+fn answered(said: Value, label: &str) -> Result<Value, String> {
     if said.get("ok") == Some(&Value::Bool(true)) {
         return Ok(said);
     }
@@ -72,7 +73,7 @@ fn left_of(said: &Value) -> Option<String> {
     Some(plain.take(400).collect())
 }
 
-pub(crate) fn words(said: &Value, key: &str) -> Vec<String> {
+fn words(said: &Value, key: &str) -> Vec<String> {
     let all = said.get(key).and_then(Value::as_array);
     all.into_iter()
         .flatten()
@@ -132,9 +133,16 @@ pub(super) async fn start(
     shared: &Arc<Shared>,
     c: &CmdParams,
     w: Want<'_>,
+    f: Option<&Frames>,
 ) -> Result<Started, Failure> {
     let there = link(shared, w.on).await.map_err(fail)?;
     let label = there.to.label.replace(char::is_control, " ");
+    if let Some(f) = f {
+        f.err(&format!(
+            "asking {label} to start it; if it doesn't answer, this ends after about {} seconds",
+            ASKED_FOR.as_secs()
+        ));
+    }
     let ask = |verb: &'static str, args: Value| Asking {
         lead: w.lead,
         room: w.room,
@@ -360,6 +368,51 @@ mod tests {
         assert!(matches!(failed, Err(Lost::Never(_))));
         let taken = said(json!({ "ok": false, "why": "taken" }));
         assert!(matches!(taken, Err(Lost::Taken(_))));
+    }
+
+    #[tokio::test]
+    async fn the_caller_reads_at_once_that_the_other_computer_is_asked_and_for_how_long() {
+        let home = tempfile::tempdir().unwrap();
+        crate::remote_ask::tests::knows_computers(home.path(), &["Studio"]);
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let lead = Identity::generate("wren");
+        let said = async |on: &str| {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            let (_hang_up, gone) = tokio::sync::watch::channel(false);
+            let f = Frames {
+                out: crate::sock::Out::to(tx),
+                id: 1,
+                conn: 1,
+                gone,
+                ticket: None,
+            };
+            let want = Want {
+                on,
+                alias: "ch",
+                me: "wren",
+                lead: &lead,
+                code: "CODE",
+                room: "ROOM",
+                role: None,
+                nick: None,
+                pref: &kiwi_core::roles::read_role_pref("claude").unwrap(),
+                state: &ChannelState::default(),
+            };
+            let ended = start(&d.shared, &CmdParams::default(), want, Some(&f)).await;
+            (rx.try_recv().ok(), ended.err().unwrap().error)
+        };
+        let (line, why) = said("studio").await;
+        let line = line.unwrap();
+        assert!(line.contains("asking Studio to start it"), "{line}");
+        assert!(line.contains("after about 70 seconds"), "{line}");
+        assert!(why.contains("couldn't reach the relay"), "{why}");
+        let (line, why) = said("attic").await;
+        assert_eq!(line, None);
+        assert!(why.contains("there is Studio"), "{why}");
+        d.shared.stop();
+        d.wait().await;
     }
 
     #[tokio::test]

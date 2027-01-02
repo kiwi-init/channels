@@ -598,21 +598,21 @@ mod tests {
         };
         out.telling.instructions(crate::Instructions {
             text: "INSTRUCTIONS".into(),
-            standing: String::new(),
+            ..crate::Instructions::default()
         });
         claude.line(&init.to_string(), &mut out);
         claude.send("paint it", &mut out);
         assert!(out.writes[0].contains("INSTRUCTIONS"));
         claude.line(&work.to_string(), &mut out);
-        assert!(!out.telling.state().1);
+        assert!(!out.telling.state().1.is_yes());
         claude.line(&end.to_string(), &mut out);
-        assert!(!out.telling.state().1);
+        assert!(!out.telling.state().1.is_yes());
         claude.line(&init.to_string(), &mut out);
         claude.line(&work.to_string(), &mut out);
-        assert!(!out.telling.state().1);
+        assert!(!out.telling.state().1.is_yes());
         let end = json!({ "type": "result", "is_error": true, "errors": ["limit"] });
         claude.line(&end.to_string(), &mut out);
-        assert!(out.telling.state().1);
+        assert!(out.telling.state().1.is_yes());
     }
 
     #[test]
