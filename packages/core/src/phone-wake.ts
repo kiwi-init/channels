@@ -1,6 +1,6 @@
 import { GENERAL_ROOM } from "./protocol.ts";
 import { MAX_WAKE } from "./push.ts";
-import { isPerson, personOf, sentTo } from "./room-rules.ts";
+import { isPerson, personOf, sentTo, type RoomMember } from "./room-rules.ts";
 import { answersDecisions } from "./state/people.ts";
 import type { ChannelState } from "./state/types.ts";
 
@@ -15,13 +15,33 @@ export interface WakeSend {
   step?: unknown;
 }
 
-export function wakeList(state: Pick<ChannelState, "members" | "rooms">, me: string, s: WakeSend): string[] {
-  if (!s.esc || s.kind === "event" || s.ev !== undefined) return [];
+interface WakeRoom {
+  readonly members?: readonly Pick<RoomMember, "name">[];
+  readonly dm?: true;
+}
+
+export interface WakeState {
+  readonly members: ChannelState["members"];
+  readonly rooms: ReadonlyMap<string, WakeRoom>;
+}
+
+function calledBy({ members }: WakeState, me: string, s: WakeSend, room: WakeRoom | undefined): readonly string[] {
+  if (s.esc) {
+    const decide = s.handoff || s.permission || s.step ? [] : [...members.keys()].filter((name) => answersDecisions(members, name));
+    return [...(s.to ?? []), ...decide];
+  }
+  const mine = members.get(me);
+  if (!mine || !isPerson(mine)) return [];
+  if (room?.dm) return sentTo(room, me, members) ? [...members.keys()].filter((name) => sentTo(room, name, members)) : [];
+  return s.kind === "ask" ? (s.to ?? []) : [];
+}
+
+export function wakeList(state: WakeState, me: string, s: WakeSend): string[] {
+  if (s.kind === "event" || s.ev !== undefined) return [];
   const { members } = state;
-  const named = new Set<string>(s.to ?? []);
-  if (!s.handoff && !s.permission && !s.step) for (const m of members.values()) if (answersDecisions(members, m.name)) named.add(m.name);
   const open = (s.room ?? GENERAL_ROOM) === GENERAL_ROOM;
   const room = state.rooms.get(s.room ?? GENERAL_ROOM);
+  const named = new Set(calledBy(state, me, s, room));
   const seats = [...members.values()];
   const mine = members.get(me);
   const people = new Set<string>();

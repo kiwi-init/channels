@@ -111,7 +111,7 @@ export function withSeats<P extends { name: string; pk: string }, S extends Seat
   return [...out.values()];
 }
 
-export const sentTo = (room: { members?: readonly RoomMember[] } | undefined, name: string, members: ReadonlyMap<string, Seat>): boolean =>
+export const sentTo = (room: { members?: readonly Pick<RoomMember, "name">[] } | undefined, name: string, members: ReadonlyMap<string, Seat>): boolean =>
   !!room && (!room.members || room.members.some((m) => m.name === name || rootOf(m.name, members) === rootOf(name, members)));
 
 export const sentHere = (state: { rooms: ReadonlyMap<string, { members?: readonly RoomMember[] }>; members: ReadonlyMap<string, Seat> }, room: string, name: string): boolean =>

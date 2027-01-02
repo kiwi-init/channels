@@ -2,7 +2,7 @@ import { rootOf } from "@kiwi/core/room-rules.ts"
 import { docThread } from "@kiwi/core/doc/threads.ts"
 import { dmPlace, type ChannelState } from "@kiwi/core/state.ts"
 
-export { aimAt, dmOther, dmRoomFor, dmRoomWith } from "@kiwi/app/dm.ts"
+export { aimAt, dmOther, dmRoomFor, dmRoomWith, withRoomForTwo } from "@kiwi/app/dm.ts"
 
 export function dmRoomOf(state: Pick<ChannelState, "rooms" | "members">, seat: string, other: string): string | undefined {
   const mine = rootOf(seat, state.members)

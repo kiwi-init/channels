@@ -8,6 +8,7 @@ import { newRoomId } from "@kiwi/core/crypto.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { fold, rosterOf, type ChannelState } from "@kiwi/core/state.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
+import { registerPush } from "../ios/engine/push.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { ownHome } from "./kiwi-home.ts";
 import { spawnOwned } from "./owned.ts";
@@ -39,6 +40,13 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   let me = "";
   let old = 0;
   let theirs = "";
+  let woken: string[] = [];
+  const wokenBy = async (send: () => Promise<Ran>) => {
+    woken = [];
+    expect(await send()).toMatchObject({ code: 0 });
+    await Bun.sleep(100);
+    return woken;
+  };
 
   const homeOf = async (name: string, ids: Identity[]): Promise<void> => {
     const home = join(scratch, name);
@@ -72,7 +80,8 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   };
 
   beforeAll(async () => {
-    server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(scratch, "relay") });
+    const pusher = { send: async (wakes: readonly { pk: string }[]) => (woken.push(...wakes.map((w) => w.pk)), []) };
+    server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: join(scratch, "relay"), pusher });
     s = await setupChannel(server.url.origin);
     me = s.owner.name;
     bot = await joinAgent(s, "bot", await pairComputer(s.person));
@@ -96,8 +105,12 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
   });
 
   test("the first line makes the room for the two, with every device of both, where the app looks too", async () => {
+    const phoneSeat = { ...phone.id, label: "tia", code: s.code, roomId: s.roomId, access: {} } as never;
+    expect(await registerPush(s.relay, [phoneSeat], "a".repeat(64), false)).toMatchObject([{ ok: true }]);
     const first = await mine("send", "--dm", "tia", "hello in the room");
     expect(first).toMatchObject({ code: 0, err: OPEN });
+    await Bun.sleep(100);
+    expect(woken).toEqual([phone.id.pk]);
     expect(first.out).toContain("to tia, in the room for the two of you");
     const one = await last();
     theirs = one.room;
@@ -135,6 +148,14 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
     expect((await mine("send", "--to", "tia,bot", "to two")).code).toBe(0);
     expect(await last()).toMatchObject({ body: "to two", room: "general", place: "main" });
     await refused("say one place", () => mine("send", "--to", "@tia", "--task", "T1", "x"));
+  });
+
+  test("a line to a person and a question wake their phone, and an agent in a person's name doesn't (#4000)", async () => {
+    expect(await wokenBy(() => mine("send", "--dm", "tia", "one more"))).toEqual([phone.id.pk]);
+    expect(await wokenBy(() => mine("send", "--to", "tia,bot", "--ask", "who has time?"))).toEqual([phone.id.pk]);
+    expect(await wokenBy(() => run("mine", me, ["send", "--to", "tia,bot", "--ask", "who has time?"], AGENT))).toEqual([]);
+    expect(await wokenBy(() => mine("send", "--to", "tia,bot", "to two"))).toEqual([]);
+    expect(await wokenBy(() => hers("send", "--dm", me, "mine to them"))).toEqual([]);
   });
 
   test("an agent's session can't write there as the person, by any way", async () => {

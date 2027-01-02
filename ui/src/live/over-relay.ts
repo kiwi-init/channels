@@ -1,5 +1,6 @@
 import type { StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import { wakeList } from "@kiwi/core/phone-wake.ts"
 import { isRasterMime } from "@kiwi/core/protocol.ts"
 
 import { takeOutBlock } from "~/chat/doc/give-back"
@@ -7,7 +8,7 @@ import { arrived, backWords, boxIsFree, giveBackAs, isBack } from "~/chat/drafts
 import { meantBy } from "~/chat/returned"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { aimAt, type dmsOnce } from "~/live/dm"
+import { aimAt, withRoomForTwo, type dmsOnce } from "~/live/dm"
 import { lineToBox, refusedBack } from "~/live/back-to-box"
 import type { BackFrom } from "~/live/line-back"
 import type { Pending } from "~/live/map"
@@ -87,7 +88,8 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
   }
   const [words, goes] = await insideOnly(room, inRoom(room, id, opts))
   const sending = await whole(goes)
-  return toRoom(from, room, () => from.send(words, sending))
+  const wake = other === null || from.state.rooms.has(room) ? {} : { wake: wakeList(withRoomForTwo(from.state, room, from.me, other), from.me, sending) }
+  return toRoom(from, room, () => from.send(words, { ...sending, ...wake }))
 }
 
 async function keepNumber(block: string, seq: number): Promise<void> {

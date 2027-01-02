@@ -5,7 +5,7 @@ import type { JoinRequest, Member } from "@kiwi/core/membership.ts";
 import { olderRules, type ChannelIcon, type Message, type StepReply } from "@kiwi/core/protocol.ts";
 import { stepReplyText } from "@kiwi/app/step-reply.ts";
 import { permissionReply } from "@kiwi/core/permission-answers.ts";
-import { wakeList } from "@kiwi/core/phone-wake.ts";
+import { wakeList, type WakeState } from "@kiwi/core/phone-wake.ts";
 import { isPerson, rootOf } from "@kiwi/core/room-rules.ts";
 import { messageSentTo, openToAll, roomOfMessage } from "@kiwi/core/state/rooms.ts";
 import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor } from "@kiwi/core/state.ts";
@@ -21,7 +21,7 @@ import { approveTask, sendBackTask } from "@kiwi/channel/task-sends.ts";
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
-import type { Aim } from "@kiwi/app/dm.ts";
+import { withRoomForTwo, type Aim } from "@kiwi/app/dm.ts";
 import { dmPlan } from "@kiwi/app/dm-plan.ts";
 import { READ_FLOOR } from "@kiwi/app/read-floor.ts";
 import { downWhy } from "@kiwi/core/client/relay.ts";
@@ -458,7 +458,7 @@ export class Room {
     }
     if (room === undefined || !this.state) return this.sendWoken(body, { kind: "msg", to: [name], dm: true, ...(re !== null ? { re: [re] } : {}), ...more });
     const { words, ...link } = this.inside(this.state, room, body, re);
-    return this.sendWoken(words, { kind: "msg", room, ...link, ...more });
+    return this.sendWoken(words, { kind: "msg", room, ...link, ...more }, undefined, withRoomForTwo(this.state, room, this.me, name));
   }
 
   private stillMeant(name: string, to: Aim | null): void {
@@ -660,14 +660,14 @@ export class Room {
     return !!this.state && !openToAll(this.state, roomOfMessage(this.state, ask));
   }
 
-  private async sendWoken(body: string, opts: SendOptions, answered?: Answered): Promise<number> {
+  private async sendWoken(body: string, opts: SendOptions, answered?: Answered, known?: WakeState): Promise<number> {
     const open = opts.room === undefined && (opts.dm || (answered && !this.staysInRoom(answered.ask)));
     for (const name of open ? (opts.to ?? []) : []) {
       const room = this.provenRoom(name);
       if (answered?.to && name === answered.ask.from) this.stillMeant(name, answered.to);
       if (answered ? room !== undefined && !answered.saidOpen : !this.namesAgent(name)) throw this.notYet(name);
     }
-    const state = this.state;
+    const state = known ?? this.state;
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);
   }
 
