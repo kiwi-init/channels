@@ -399,7 +399,7 @@ export function roomView(r: RoomInput): RoomView {
     gone: r.gone,
     error: r.error,
     head: r.head,
-    whole: r.whole,
+    whole: r.whole && shown.length === visible.length && sideShown.length === sideAll.length,
     hold: state.hold ? (state.hold.note ?? "") : null,
     charter: state.charter?.text ?? null,
     lead: state.lead,

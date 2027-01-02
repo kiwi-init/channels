@@ -115,6 +115,17 @@ describe("the phone's room view", () => {
     expect(compacted.map((p) => p.key)).toEqual(["main", "dm:jow~lead"]);
   });
 
+  test("a conversation longer than the phone gets in one piece isn't shown as its beginning (#3918)", async () => {
+    const many = (from: string, more: Partial<Draft> = {}) => Array.from({ length: 301 }, (_, i) => say(from, `line ${i}`, more));
+    const whole = async (drafts: Draft[]) => {
+      const room = view(await signedLog(drafts), "jow");
+      return [room.whole, room.messages.length, room.side?.length];
+    };
+    expect(await whole(many("dev").slice(1))).toEqual([true, 300, 0]);
+    expect(await whole(many("dev"))).toEqual([false, 300, 0]);
+    expect(await whole(many("lead", { to: ["jow"], dm: true }))).toEqual([false, 0, 300]);
+  });
+
   test("with nothing past #general, the latest line is #general's", async () => {
     const room = view(await signedLog([say("lead", "Board is up."), say("jow", "thanks")]), "jow");
     expect(room.latest?.body).toBe("thanks");
