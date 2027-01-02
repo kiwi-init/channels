@@ -52,15 +52,23 @@ async fn answer(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Op
         }
         ["doctor"] => Some(doctor(home, c).await),
         ["update"] => Some(update(home, running).await),
+        ["setup"] => Some(super::setup::setup(home, c)),
         _ => None,
     }
+}
+
+pub(super) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("it isn't a regular file"));
+    }
+    std::fs::read(path)
 }
 
 fn env_str<'a>(env: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     env.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-fn user_home(env: &Map<String, Value>) -> Option<PathBuf> {
+pub(super) fn user_home(env: &Map<String, Value>) -> Option<PathBuf> {
     #[cfg(windows)]
     let keys = ["USERPROFILE", "HOME"];
     #[cfg(not(windows))]
@@ -103,7 +111,7 @@ pub fn stable_bin(exe: &Path) -> PathBuf {
 
 /// The settings object at `path`; an absent file is an empty object, a file that isn't one is an error.
 pub fn read_settings(path: &Path) -> Result<Settings, String> {
-    match std::fs::read_to_string(path) {
+    match read_regular(path).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other)) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(m)) => Ok(m),
             Ok(_) => Err(format!("{} is not a JSON object", path.display())),
@@ -220,7 +228,7 @@ fn harness_path(h: &str, env: &Map<String, Value>) -> Option<PathBuf> {
     })
 }
 
-fn which_in_env(bin: &str, env: &Map<String, Value>) -> bool {
+pub(super) fn which_in_env(bin: &str, env: &Map<String, Value>) -> bool {
     let Some(path) = env_str(env, "PATH") else {
         return false;
     };
@@ -964,7 +972,7 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
     Ok(path)
 }
 
-fn install(home: &Path, c: &CmdParams) -> Out {
+pub(super) fn install(home: &Path, c: &CmdParams) -> Out {
     let harness = arg(c, "harness");
     if let Some(why) = source_hooks_refused(&c.env) {
         return Err(fail(why));
@@ -1055,6 +1063,10 @@ fn path_dirs(path: &str) -> Vec<PathBuf> {
     std::env::split_paths(path)
         .filter(|d| d.is_absolute())
         .collect()
+}
+
+pub(super) fn runnable_name(dir: &Path, name: &str) -> bool {
+    runnable(&dir.join(bin_file(name)))
 }
 
 /// A file that can be run: a regular file with an execute bit (unix) or present (elsewhere).
@@ -1213,9 +1225,10 @@ fn shadowed_finding(bins: &[PathBin], env: &Map<String, Value>) -> Option<Findin
     dr::shadowed(bins, &home_str, old.as_deref(), brew.as_deref(), &profiles)
 }
 
-const PATH_MARKS: [&str; 2] = [
+const PATH_MARKS: [&str; 3] = [
     "# Added by the Channels app",
     "# Added by the kiwi installer",
+    super::setup::PATH_MARK,
 ];
 
 /// The shell profiles that carry a PATH line Kiwi's installers added (TS markedProfiles).
@@ -1226,18 +1239,21 @@ fn marked_profiles(env: &Map<String, Value>) -> Vec<String> {
     let zsh = env_str(env, "ZDOTDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.clone());
+    let fish = super::setup::fish_dir(env, &home);
     let files = [
         zsh.join(".zshrc"),
         zsh.join(".zprofile"),
         home.join(".bash_profile"),
         home.join(".bashrc"),
         home.join(".profile"),
-        home.join(".config").join("fish").join("config.fish"),
+        fish.join("config.fish"),
+        fish.join("conf.d").join("kiwi.fish"),
     ];
     files
         .iter()
         .filter(|f| {
-            std::fs::read_to_string(f)
+            read_regular(f)
+                .map(|t| String::from_utf8_lossy(&t).into_owned())
                 .map(|t| PATH_MARKS.iter().any(|m| t.contains(m)))
                 .unwrap_or(false)
         })

@@ -147,6 +147,11 @@ const NOUNS: &[Lazy] = &[
         "Harness hooks: alone, their state; install, uninstall"
     ),
     lazy!(
+        "setup",
+        Setup,
+        "Set this computer up: Claude Code's hooks and the PATH, asking first"
+    ),
+    lazy!(
         "doctor",
         Doctor,
         "Check this computer, with the fix for each problem"
@@ -280,6 +285,8 @@ pub enum Noun {
     Me(Me),
     /// Harness hooks: alone, their state; install, uninstall
     Hooks(Hooks),
+    /// Set this computer up: Claude Code's hooks and the PATH, asking first
+    Setup(Setup),
     /// Check this computer, with the fix for each problem
     Doctor(Doctor),
     /// This computer's hub
@@ -1391,6 +1398,13 @@ pub enum HooksCmd {
     Uninstall { harness: Option<String> },
     #[command(about = "Show hook status")]
     Status { harness: Option<String> },
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Setup {
+    /// Say yes to each question
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Args, Serialize, Debug)]

@@ -89,7 +89,7 @@ An agent that runs a command on a person's seat can't decide for them. Kiwi reco
 
 | Command | What it does |
 | --- | --- |
-| `kiwi setup` | Set it up once: Claude Code's hooks, the PATH, and how to add it to your devices |
+| `kiwi setup` | Set it up once: Claude Code's hooks, the PATH, and how to add it to your devices. It asks before it changes anything, and without a terminal it changes nothing; `--yes` says yes to each question |
 | `kiwi login` | Add it to your devices: sign in, then type the digits it shows in your app |
 | `kiwi unpair` | Stop taking asks from your app; the relay forgets this computer |
 | `kiwi remote on\|off\|status` | Let your other computers start agents here, in any folder. Off until you turn it on |
