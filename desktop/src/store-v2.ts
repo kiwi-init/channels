@@ -30,7 +30,7 @@ export const keychainKey = (service: string = "Channels", name: string = "store-
   const held = async (item: string): Promise<string | null> => (await secrets.get({ service, name: item })) || null;
   let made: string | null = null;
   return {
-    get: () => held(name),
+    get: () => secrets.get({ service, name }),
     set: async (value) => {
       await secrets.set({ service, name, value });
       made = value;
@@ -111,6 +111,7 @@ async function lookup(source: StoreKey): Promise<Lookup> {
   } catch (e) {
     return { kind: "failed", why: reason(e) };
   }
+  if (value === "") return { kind: "none" };
   if (value === null) return (await source.locked?.().catch(() => false)) ? { kind: "locked" } : { kind: "none" };
   const key = Buffer.from(value, "base64");
   return key.length === KEY_BYTES && key.toString("base64") === value ? { kind: "key", key } : { kind: "failed", why: "the key it holds isn't 32 bytes in base64" };

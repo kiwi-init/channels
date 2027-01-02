@@ -110,7 +110,7 @@ function answering(says: { lookup: string; store?: string; search: string }): { 
   const dir = mkdtempSync(join(tmpdir(), "kiwi-secret-tool-"));
   dirs.push(dir);
   const file = join(dir, "secret-tool");
-  writeFileSync(file, `#!/bin/sh\ncase "$1" in\n  lookup) ${says.lookup} ;;\n  store) cat > /dev/null; ${says.store ?? "exit 1"} ;;\n  search) ${says.search} ;;\nesac\n`);
+  writeFileSync(file, `#!/bin/sh\ncase "$1" in\n  lookup) ${says.lookup} ;;\n  store) ${says.store ?? "exit 1"} ;;\n  search) ${says.search} ;;\nesac\n`);
   chmodSync(file, 0o755);
   const tool = secretTool(() => file, 300);
   const keys = elKeySources("Channels Test", "linux", { secrets: tool.secrets, libsecret: () => null, keyringSays: tool.keyringSays });
@@ -146,6 +146,22 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
     const k = answering({ lookup: "exit 1", search: "exit 0" });
     sealedIn(k.dir);
     expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "keyless" });
+  });
+
+  test("an item a failed save left empty holds no key: a first start makes one in its place, and a sealed store's key is lost, not locked", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiwi-empty-item-"));
+    dirs.push(dir);
+    const item = (name: string) => `"${join(dir, name)}"`;
+    const last = 'while [ "$1" != account ]; do shift; done';
+    const keyring = { lookup: `${last}; [ -e ${item("$2")} ] || exit 1; cat ${item("$2")}`, store: `${last}; cat > ${item("$2")}`, search: LOCKED_SEARCH };
+    writeFileSync(join(dir, "store-key"), "");
+    const first = answering(keyring);
+    expect(await first.open()).toMatchObject({ kind: "open", sealed: true });
+    expect(readFileSync(join(dir, "store-key"), "utf8")).toHaveLength(44);
+    writeFileSync(join(dir, "store-key"), "");
+    const raw = readFileSync(join(first.dir, STORE_FILE));
+    expect(await first.open()).toMatchObject({ kind: "unreadable", cause: "keyless" });
+    expect(readFileSync(join(first.dir, STORE_FILE)).equals(raw)).toBe(true);
   });
 
   test("a first start waits for the keyring and writes no store until it took the key", async () => {
