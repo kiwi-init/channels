@@ -1165,6 +1165,27 @@ async fn a_persons_message_is_tried_at_once_while_one_from_the_lead_still_waits(
 }
 
 #[tokio::test]
+async fn a_person_who_names_nobody_wakes_a_blocked_lead_and_no_other_agent() {
+    let mut s = Scene::start("Claude usage limit reached", 1_000).await;
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    let ash = s.ash.clone();
+    let words = json!({ "kind": "msg", "body": "I raised the limit" });
+    s.ch.send(&ash, words).await;
+    s.wake();
+    pause(500).await;
+    assert_eq!(s.turns(), 1, "not meant for an ordinary agent");
+
+    let lead = json!({ "op": "role.set", "member": "wren", "role": "lead" });
+    s.ch.event(&ash, lead).await;
+    let from = Instant::now();
+    s.wake();
+    s.until_turn_over(2).await;
+    assert!(from.elapsed() < Duration::from_secs(10), "20 s without it");
+    s.stop();
+}
+
+#[tokio::test]
 async fn another_agents_work_wakes_a_blocked_one_that_sleeps() {
     let mut s = Scene::start("Claude usage limit reached", 400).await;
     s.wake();
