@@ -326,40 +326,43 @@ describe("store v2", () => {
     }
   });
 
-  test("a Mac whose keychain still holds the store key but whose two copies are gone refuses it as a deleted store, and imports nothing", async () => {
-    const dir = folder();
-    const k = keychain();
-    opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "darwin" })).save('{"person":{"sk":"real-sk"}}');
-    rmSync(join(dir, STORE_FILE));
-    rmSync(join(dir, `${STORE_FILE}.bak`));
-    let asked = 0;
-    const encryptedByTheOldApp = async (): Promise<LegacyRead> => {
-      asked++;
-      return { kind: "ok", json: { person: { sk: "planted" } }, file: "/old/kiwi-store.bin", encrypted: true };
-    };
-    const s = await openStore({ dir, key: k.key, legacy: encryptedByTheOldApp, platform: "darwin" });
-    expect(s.kind === "unreadable" && s.why).toContain("deleted");
-    expect(asked).toBe(0);
-    expect(readdirSync(dir)).toEqual([]);
-    expect(k.sets()).toBe(1);
-  });
+  test.each(["darwin", "linux", "win32"] as const)(
+    "%s: a keychain that still holds the store key while both copies are gone is a missing store: refused, and nothing is imported",
+    async (platform) => {
+      const dir = folder();
+      const k = keychain();
+      opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform })).save('{"person":{"sk":"real-sk"}}');
+      rmSync(join(dir, STORE_FILE));
+      rmSync(join(dir, `${STORE_FILE}.bak`));
+      let asked = 0;
+      const encryptedByTheOldApp = async (): Promise<LegacyRead> => {
+        asked++;
+        return { kind: "ok", json: { person: { sk: "planted" } }, file: "/old/kiwi-store.bin", encrypted: true };
+      };
+      const s = await openStore({ dir, key: k.key, legacy: encryptedByTheOldApp, platform });
+      expect(s).toMatchObject({ kind: "unreadable", cause: "deleted" });
+      expect(asked).toBe(0);
+      expect(readdirSync(dir)).toEqual([]);
+      expect(k.sets()).toBe(1);
+    },
+  );
 
-  describe("a deleted store has a way out that the person picks", () => {
+  describe.each(["darwin", "linux"] as const)("%s: a missing store has a way out that the person picks", (platform) => {
     const PREV = `${STORE_FILE}.prev`;
     const OLD = async (): Promise<LegacyRead> => ({ kind: "ok", json: STORE, file: "/old/kiwi-store.bin", encrypted: true });
 
     async function deleted(legacy = NO_LEGACY, legacyAt: string | null = null): Promise<{ dir: string; k: Keychain; start: () => Promise<OpenStore>; ways: () => Promise<Ways> }> {
       const dir = folder();
       const k = keychain();
-      const start = (): Promise<OpenStore> => openStore({ dir, key: k.key, legacy, legacyAt: () => legacyAt, platform: "darwin" });
-      const s = opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "darwin" }));
+      const start = (): Promise<OpenStore> => openStore({ dir, key: k.key, legacy, legacyAt: () => legacyAt, platform });
+      const s = opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform }));
       s.save('{"n":1}');
       s.save('{"n":2}');
       rmSync(join(dir, STORE_FILE));
       rmSync(join(dir, `${STORE_FILE}.bak`));
       const ways = async (): Promise<Ways> => {
         const refused = await start();
-        if (refused.kind !== "unreadable" || !refused.ways) throw new Error("expected a deleted store with ways back");
+        if (refused.kind !== "unreadable" || !refused.ways) throw new Error("expected a missing store with ways back");
         return refused.ways;
       };
       return { dir, k, start, ways };
@@ -411,8 +414,38 @@ describe("store v2", () => {
       }
     });
 
-    test("old keys in plain text or unreadable aren't imported, and the choices stay", async () => {
-      const refusals: LegacyRead[] = [{ kind: "ok", json: STORE, file: "/old/kiwi-store.bin", encrypted: false }, { kind: "unreadable", file: "/old/kiwi-store.bin", why: "locked" }, { kind: "none" }];
+    test("old keys in plain text come in only on Linux, where the old app kept them so without a keyring", async () => {
+      const { dir, k, start, ways } = await deleted(async () => ({ kind: "ok", json: STORE, file: "/old/kiwi-store.bin", encrypted: false }), "/old/kiwi-store.bin");
+      const failed = await (await ways()).take("legacy");
+      if (platform === "linux") {
+        expect(failed).toBeNull();
+        expect(opened(await start())).toMatchObject({ json: STORE, sealed: true });
+        expect(k.sets()).toBe(1);
+      } else {
+        expect(failed).toContain("plain text");
+        expect(existsSync(join(dir, STORE_FILE))).toBe(false);
+      }
+    });
+
+    test("two apps with one key and a folder each: whatever is chosen in one, the other's store and the key stay as they were", async () => {
+      for (const way of ["previous", "legacy", "fresh"] as const) {
+        const { dir, k, start, ways } = await deleted(OLD, "/old/kiwi-store.bin");
+        const other = folder();
+        const open = (): Promise<OpenStore> => openStore({ dir: other, key: k.key, legacy: NO_LEGACY, platform });
+        put(other, STORE_FILE, seal(JSON.stringify(STORE), keyOf(k)));
+        opened(await open());
+        const before = { key: k.value(), files: readdirSync(other), raw: read(other) };
+        expect(await (await ways()).take(way)).toBeNull();
+        opened(await start()).save('{"later":1}');
+        expect({ key: k.value(), files: readdirSync(other), raw: read(other) }).toEqual(before);
+        expect(k.ready()).toBe(true);
+        expect(opened(await open()).json).toEqual(STORE);
+        expect(existsSync(join(dir, STORE_FILE))).toBe(true);
+      }
+    });
+
+    test("old keys that can't be read aren't imported, and the choices stay", async () => {
+      const refusals: LegacyRead[] = [{ kind: "unreadable", file: "/old/kiwi-store.bin", why: "locked" }, { kind: "none" }];
       for (const old of refusals) {
         const { dir, ways } = await deleted(async () => old, "/old/kiwi-store.bin");
         expect(await (await ways()).take("legacy")).not.toBeNull();
@@ -492,7 +525,7 @@ describe("store v2", () => {
     expect(isSealed(read(dir))).toBe(false);
   });
 
-  test("a first run saves an empty sealed store at once, so a quick quit isn't taken for a deleted store next time", async () => {
+  test("a first run saves an empty sealed store at once, so a quick quit isn't taken for a missing store next time", async () => {
     const dir = folder();
     const k = keychain();
     expect(opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "darwin" })).json).toBeNull();
@@ -537,7 +570,7 @@ describe("store v2", () => {
     expect(opened(await openStore({ dir, key: keychain(k.value()).key, legacy: NO_LEGACY, platform: "darwin" }))).toMatchObject({ json: {}, unmarked: null });
   });
 
-  test("Linux, where the Secret Service gives no app its own key, starts over when both copies are gone", async () => {
+  test("Linux: a key whose first save never finished is still a first start", async () => {
     const dir = folder();
     const k = keychain(randomBytes(32).toString("base64"));
     const s = opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "linux" }));
