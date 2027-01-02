@@ -8,8 +8,11 @@ runs:
   using: composite
   steps:
     - shell: bash
+      working-directory: rust
       run: |
-        rustup toolchain install stable --profile minimal --target "${{ inputs.target }}" && rustup default stable
+        rustup toolchain install
+        rustup target add "${{ inputs.target }}"
+        rustc --version
         if [ "${{ runner.os }}" = Linux ]; then
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.17.1 cargo-zigbuild==0.25.0
