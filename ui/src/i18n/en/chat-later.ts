@@ -96,7 +96,7 @@ const words = {
   "chat.feed.notes.paused.by": "{name} paused the agents",
   "chat.feed.notes.resume": "Resume",
   "chat.feed.notes.start.room": "This is the start of #{room}.",
-  "chat.feed.notes.dm.alone": "These are sent to you and {name} alone. Kiwi shows them to nobody else, but they aren't locked.",
+  "chat.feed.notes.dm.alone": "These are sent to you and {name} alone. Others don't see them in Kiwi, but with other tools they still can.",
   "chat.feed.notes.dm.everyone": "Everyone in the channel can read your messages with {name}.",
   "chat.feed.notes.start.between": "This is the start of {names}.",
   "chat.feed.notes.nothing.yet": "Nothing here yet.",

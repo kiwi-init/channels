@@ -165,7 +165,7 @@ export default {
   "chat.feed.notes.paused.by": "{name} がエージェントを一時停止しました",
   "chat.feed.notes.resume": "再開",
   "chat.feed.notes.start.room": "#{room} の始まりです。",
-  "chat.feed.notes.dm.alone": "これらはあなたと {name} だけに送られます。Kiwi は他の人には表示しませんが、ロックされているわけではありません。",
+  "chat.feed.notes.dm.alone": "これらはあなたと {name} だけに送られます。他の人には Kiwi では表示されませんが、別のツールを使えば見ることができます。",
   "chat.feed.notes.dm.everyone": "チャンネルの全員が、{name} とのメッセージを読めます。",
   "chat.feed.notes.start.between": "{names} の始まりです。",
   "chat.feed.notes.nothing.yet": "まだ何もありません。",
