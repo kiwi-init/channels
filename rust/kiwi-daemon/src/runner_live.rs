@@ -6,7 +6,7 @@
 use crate::Shared;
 use crate::session::relay_api::Refusal;
 use crate::session::send::{Post, SendError};
-use crate::turn_reason::{Reason, limit_in_answer, why_failed};
+use crate::turn_reason::{Reason, limit_ends, limit_in_answer, why_failed};
 use kiwi_core::brief::Given;
 use kiwi_harness::AgentEvent;
 use kiwi_harness::Quiet;
@@ -59,9 +59,18 @@ struct Live {
     missed: bool,
     /// The newest waiting message its turn was told about.
     named: Option<i64>,
+    /// The next try of a blocked agent, and the one its pauses alone would bring.
     retry_at: Option<Instant>,
+    planned_at: Option<Instant>,
     retries: u32,
+    limited: bool,
+    limit_ends: Vec<i64>,
+    /// When another agent's work last brought it a try, until a turn of its own ends well.
+    sign_at: Option<Instant>,
+    sooner: Arc<tokio::sync::Notify>,
     person_tried: Heard,
+    lead_tried: i64,
+    lead_at: Option<Instant>,
     held_doc: bool,
     held: Vec<String>,
     given: Vec<String>,
@@ -98,6 +107,7 @@ const BLOCKED_AFTER: u32 = 3;
 const BLOCKED_WAITS: u64 = 20;
 const BLOCKED_WAITS_MAX: u64 = 120;
 const PERSON_WAITS: u64 = 2;
+const LEAD_WAITS: u64 = 10;
 const SETTLE: Duration = Duration::from_secs(30);
 const NEWS_WAIT: Duration = Duration::from_secs(2);
 const NEWS_WAIT_MAX: Duration = Duration::from_secs(5 * 60);
@@ -172,6 +182,8 @@ pub struct Wanted {
     /// The newest of those unread, and the newest message and doc line a person wrote to it.
     pub latest: Option<i64>,
     pub person: Heard,
+    /// The newest message to it from a lead that is an agent.
+    pub led: i64,
     pub docs: usize,
     pub owes: Vec<String>,
     /// Who leads the channel, and who owns it.
@@ -725,16 +737,19 @@ impl Runners {
                 .get(name)
                 .is_some_and(kiwi_core::state::people::is_person)
         };
-        let message = msgs
-            .iter()
-            .filter(|m| {
-                let named =
-                    m.to.as_ref()
-                        .is_some_and(|to| to.iter().any(|n| n == agent));
-                (named || kiwi_core::agent_state::mentions_me(m, agent)) && by_person(&m.from)
-            })
-            .map(|m| m.seq)
-            .max();
+        let newest_from = |is: &dyn Fn(&str) -> bool| {
+            msgs.iter()
+                .filter(|m| {
+                    let named =
+                        m.to.as_ref()
+                            .is_some_and(|to| to.iter().any(|n| n == agent));
+                    (named || kiwi_core::agent_state::mentions_me(m, agent)) && is(&m.from)
+                })
+                .map(|m| m.seq)
+                .max()
+        };
+        let message = newest_from(&by_person);
+        let led = newest_from(&|from| lead_name.as_deref() == Some(from));
         let docs = crate::doc_wakes::DocWakes::new(&shared.home, channel, agent).pending();
         let doc = docs
             .iter()
@@ -752,6 +767,7 @@ impl Runners {
             offline: false,
             ended,
             person,
+            led: led.unwrap_or(0),
             docs: docs.len(),
             owes,
             unread: msgs.len() + usize::from(gone.is_some()),
@@ -839,19 +855,19 @@ impl Runners {
         home: PathBuf,
         begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let (generation, blocked) = {
+        let (generation, planned) = {
             let mut all = self.live.lock().unwrap();
             let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
                 return;
             };
-            let blocked = l.blocked.is_some();
-            if blocked {
-                let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
-                l.retry_at = Some(Instant::now() + wait);
-            }
-            (l.generation, blocked)
+            let planned = l.blocked.is_some().then(|| {
+                l.plan(first_ms, Instant::now(), crate::store::now_ms());
+                activity(l, if l.runs { "idle" } else { "unknown" }, None)
+            });
+            (l.generation, planned)
         };
-        if blocked {
+        if let Some(act) = planned {
+            self.report(id, act);
             return begin(Start::Retry(generation));
         }
         let (this, id) = (self.clone(), id.to_string());
@@ -864,6 +880,44 @@ impl Runners {
                 begin(Start::Again(generation));
             }
         });
+    }
+
+    pub(crate) fn sooner(&self, id: &str) -> Arc<tokio::sync::Notify> {
+        let all = self.live.lock().unwrap();
+        all.get(id).map(|l| l.sooner.clone()).unwrap_or_default()
+    }
+
+    /// `id` did something that shows it works: the one longest blocked by a limit with the same
+    /// program and model gets a try, and the next one only when that one had a good turn or after
+    /// five minutes.
+    pub(crate) fn works(&self, id: &str, e: &AgentEvent, first_ms: u64, now: Instant) {
+        let shows = matches!(
+            e,
+            AgentEvent::Tool { .. } | AgentEvent::TurnEnd { ok: true, .. }
+        );
+        if !shows {
+            return;
+        }
+        let (other, act) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all
+                .get(id)
+                .filter(|l| l.blocked.is_none() && l.fails == 0 && !l.provider.is_empty())
+            else {
+                return;
+            };
+            let like = (l.provider.clone(), l.seat_model.clone());
+            let Some((other, l)) = next_by_sign(&mut all, id, &like, first_ms, now) else {
+                return;
+            };
+            l.sign_at = Some(now);
+            l.try_by(now + Duration::from_millis(first_ms));
+            (
+                other,
+                activity(l, if l.runs { "idle" } else { "unknown" }, None),
+            )
+        };
+        self.report(&other, act);
     }
 
     async fn wanted_while(&self, id: &str, generation: u64, first_ms: u64) -> Option<Wanted> {
@@ -1088,7 +1142,54 @@ fn owed(state: &kiwi_core::state::types::ChannelState, agent: &str, now: i64) ->
         .collect()
 }
 
+fn next_by_sign<'a>(
+    all: &'a mut HashMap<String, Live>,
+    id: &str,
+    like: &(String, Option<String>),
+    first_ms: u64,
+    now: Instant,
+) -> Option<(String, &'a mut Live)> {
+    let gap = Duration::from_millis(first_ms.saturating_mul(LEAD_WAITS));
+    let mut same: Vec<(&String, &mut Live)> = all
+        .iter_mut()
+        .filter(|(other, l)| *other != id && (&l.provider, &l.seat_model) == (&like.0, &like.1))
+        .collect();
+    let waits = |l: &Live| l.sign_at.is_some_and(|at| now < at + gap);
+    if same.iter().any(|(_, l)| waits(l)) {
+        return None;
+    }
+    same.retain(|(_, l)| l.limited && !l.busy && l.retry_at.is_some());
+    same.sort_by_key(|(other, l)| (l.sign_at, l.planned_at, (*other).clone()));
+    let (other, l) = same.into_iter().next()?;
+    Some((other.clone(), l))
+}
+
 impl Live {
+    fn plan(&mut self, first_ms: u64, at: Instant, now: i64) {
+        let planned = self.planned_at.filter(|planned| *planned > at);
+        let wait = Duration::from_millis(blocked_delay(self.retries, first_ms));
+        let planned = planned.unwrap_or(at + wait);
+        self.planned_at = Some(planned);
+        let soonest = Duration::from_millis(first_ms.saturating_mul(LEAD_WAITS));
+        let after = Duration::from_millis(first_ms.saturating_mul(PERSON_WAITS));
+        let ends = self.limit_ends.iter().map(|end| {
+            let ahead = u64::try_from(end - now).unwrap_or(0);
+            at + (Duration::from_millis(ahead) + after).max(soonest)
+        });
+        self.retry_at = Some(ends.fold(planned, Instant::min));
+    }
+
+    fn try_by(&mut self, at: Instant) {
+        self.retry_at = self.retry_at.map(|due| due.min(at));
+        self.sooner.notify_one();
+    }
+
+    fn counts_try(&mut self, at: Instant) {
+        if self.planned_at.is_none_or(|planned| planned <= at) {
+            self.retries += 1;
+        }
+    }
+
     fn wants_a_turn(&self, now: &Wanted) -> bool {
         now.unread > 0
             || now.said > 0
@@ -1106,7 +1207,10 @@ impl Live {
                 return Try::Now;
             }
             Start::Messages if self.knows_of(now) => Try::Later,
-            Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
+            Start::Messages | Start::Doc | Start::Due(_) => {
+                let led = now.map_or(0, |w| w.led);
+                self.may_try(person, led, first_ms, at)
+            }
             Start::Again(generation) => match now {
                 None if self.idle_since(*generation) && self.blocked.is_none() => {
                     Try::After(Duration::from_millis(first_ms))
@@ -1131,7 +1235,7 @@ impl Live {
                 } else if now.is_none() {
                     Try::After(Duration::from_millis(first_ms))
                 } else {
-                    self.retries += 1;
+                    self.counts_try(at);
                     self.claim();
                     Try::Now
                 }
@@ -1150,6 +1254,7 @@ impl Live {
         }
         if when == Try::Now {
             self.person_tried = self.person_tried.with(person);
+            self.lead_tried = self.lead_tried.max(now.map_or(0, |w| w.led));
             self.nudged = now.and_then(|w| w.latest);
         }
         when
@@ -1160,26 +1265,35 @@ impl Live {
         self.busy && self.blocked.is_none() && latest.is_some() && latest <= self.nudged
     }
 
-    fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {
-        let new = person.beyond(self.person_tried);
+    fn may_try(&mut self, person: Heard, led: i64, first_ms: u64, now: Instant) -> Try {
+        let by_person = person.beyond(self.person_tried);
+        let by_lead = led > self.lead_tried;
         if self.blocked.is_some() {
-            if !new {
+            if !by_person && !by_lead {
                 if self.busy || self.retry_at.is_some_and(|at| at > now) {
                     return Try::Later;
                 }
-                self.retries += 1;
+                self.counts_try(now);
                 self.claim();
                 return Try::Now;
             }
             let gap = Duration::from_millis(first_ms.saturating_mul(PERSON_WAITS));
-            let due = self.person_at.map_or(now, |at| at + gap);
+            let lead_gap = Duration::from_millis(first_ms.saturating_mul(LEAD_WAITS));
+            let due = match by_person {
+                true => self.person_at.map(|at| at + gap),
+                false => self.person_at.max(self.lead_at).map(|at| at + lead_gap),
+            };
+            let due = due.unwrap_or(now);
             if due > now {
-                return Try::After(due - now);
+                return Try::After((due - now).min(gap));
             }
             if self.busy {
                 return Try::After(gap);
             }
-            self.person_at = Some(now);
+            match by_person {
+                true => self.person_at = Some(now),
+                false => self.lead_at = Some(now),
+            }
             self.claim();
         }
         Try::Now
@@ -1221,6 +1335,10 @@ impl Live {
             let fails = std::mem::take(&mut self.fails);
             self.retries = 0;
             self.retry_at = None;
+            self.planned_at = None;
+            self.limited = false;
+            self.sign_at = None;
+            self.limit_ends.clear();
             self.blocked.take()?;
             return Some(News::Works { fails });
         }
@@ -1236,6 +1354,14 @@ impl Live {
             return None;
         }
         let why = reason.words(agent);
+        self.limited = matches!(reason, Reason::Limit { .. });
+        self.limit_ends = match self.limited {
+            true => {
+                let text = [error, self.said.as_deref()].map(Option::unwrap_or_default);
+                limit_ends(&text.join("\n"), now, &jiff::tz::TimeZone::system())
+            }
+            false => vec![],
+        };
         self.retry_at = Some(Instant::now() + SETTLE);
         if self.blocked.replace(why.clone()).is_some() {
             return None;
@@ -1253,6 +1379,15 @@ fn long(t: Duration) -> String {
         m => (m, "minute"),
     };
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+fn with_next_try(why: &str, next: Option<Instant>) -> String {
+    let Some(next) = next else {
+        return why.to_string();
+    };
+    let wait = next.saturating_duration_since(Instant::now());
+    let at = jiff::Timestamp::now() + wait;
+    format!("{why} \u{b7} next try {}", at.strftime("%H:%M UTC"))
 }
 
 fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
@@ -1284,7 +1419,8 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
         a.insert("model".into(), json!(m));
     }
     if let Some(why) = &l.blocked {
-        a.insert("limit".into(), json!(why));
+        let next = l.planned_at.and(l.retry_at).filter(|_| !l.busy);
+        a.insert("limit".into(), json!(with_next_try(why, next)));
     }
     Value::Object(a)
 }

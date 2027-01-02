@@ -1,4 +1,6 @@
-use jiff::Timestamp;
+use jiff::civil::{Date, Time};
+use jiff::tz::{TimeZone, offset};
+use jiff::{Timestamp, ToSpan};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Reason {
@@ -129,6 +131,10 @@ fn spent(low: &str) -> bool {
 }
 
 fn until(text: &str, now: i64) -> Option<String> {
+    zoned(text, now).map(|at| at.strftime("%Y-%m-%d %H:%M UTC").to_string())
+}
+
+fn zoned(text: &str, now: i64) -> Option<Timestamp> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || "-:.+".contains(c)))
         .map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
         .find_map(|word| {
@@ -137,10 +143,135 @@ fn until(text: &str, now: i64) -> Option<String> {
             } else {
                 word.parse::<Timestamp>().ok()?
             };
-            let ahead = at.as_millisecond() - now;
-            (ahead > 0 && ahead <= UNTIL_MAX_MS)
-                .then(|| at.strftime("%Y-%m-%d %H:%M UTC").to_string())
+            is_ahead(at.as_millisecond(), now).then_some(at)
         })
+}
+
+fn is_ahead(at: i64, now: i64) -> bool {
+    at > now && at - now <= UNTIL_MAX_MS
+}
+
+pub(crate) fn limit_ends(text: &str, now: i64, here: &TimeZone) -> Vec<i64> {
+    if let Some(at) = zoned(text, now) {
+        return vec![at.as_millisecond()];
+    }
+    let words: Vec<&str> = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "-:./+_".contains(c)))
+        .map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut places = words.iter().filter(|word| word.contains('/'));
+    let named = places.find_map(|word| TimeZone::get(word).ok());
+    let here = named.as_ref().unwrap_or(here);
+    let mut ends = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let (before, after) = (&words[..i], &words[i + 1..]);
+        if let Some((day, time)) = day_and_time(word, after) {
+            let utc = after.get(1).is_some_and(|w| matches!(*w, "UTC" | "GMT"));
+            let zones = match (utc, &named) {
+                (true, _) => vec![TimeZone::UTC],
+                (false, Some(zone)) => vec![zone.clone()],
+                (false, None) => vec![here.clone(), TimeZone::UTC, TimeZone::fixed(offset(8))],
+            };
+            ends.extend(zones.iter().filter_map(|zone| moment(day, time, zone)));
+        } else if let Some(time) = clock(word, after) {
+            ends.extend(match day_in_words(before) {
+                Some(day) => moment(day, time, here),
+                None => next_time(time, now, here),
+            });
+        } else if word.eq_ignore_ascii_case("in") {
+            ends.extend(span(after).map(|ms| now.saturating_add(ms)));
+        }
+    }
+    ends.retain(|at| is_ahead(*at, now));
+    ends.sort_unstable();
+    ends.dedup();
+    ends
+}
+
+fn moment(day: Date, time: Time, zone: &TimeZone) -> Option<i64> {
+    let at = day.to_datetime(time).to_zoned(zone.clone()).ok()?;
+    Some(at.timestamp().as_millisecond())
+}
+
+fn next_time(time: Time, now: i64, here: &TimeZone) -> Option<i64> {
+    let today = Timestamp::from_millisecond(now)
+        .ok()?
+        .to_zoned(here.clone())
+        .date();
+    let days = [today, today.checked_add(1.day()).ok()?];
+    days.iter()
+        .filter_map(|day| moment(*day, time, here))
+        .find(|at| *at > now)
+}
+
+fn day_and_time(word: &str, after: &[&str]) -> Option<(Date, Time)> {
+    (word.len() == 10).then_some(())?;
+    let time = after.first().filter(|w| w.contains(':'))?;
+    Some((word.parse().ok()?, time.parse().ok()?))
+}
+
+fn clock(word: &str, after: &[&str]) -> Option<Time> {
+    let word = word.to_ascii_lowercase();
+    let next = after
+        .first()
+        .map(|w| w.to_ascii_lowercase())
+        .unwrap_or_default();
+    let (digits, pm) = match (word.strip_suffix("am"), word.strip_suffix("pm")) {
+        (Some(digits), _) => (digits, false),
+        (_, Some(digits)) => (digits, true),
+        _ => (word.as_str(), matches!(next.as_str(), "pm" | "p.m")),
+    };
+    let marked = digits.len() < word.len() || matches!(next.as_str(), "am" | "pm" | "a.m" | "p.m");
+    let (hour, minute) = digits.split_once(':').unwrap_or((digits, "0"));
+    let (hour, minute): (i8, i8) = (hour.parse().ok()?, minute.parse().ok()?);
+    (marked && (1..=12).contains(&hour)).then_some(())?;
+    Time::new(hour % 12 + if pm { 12 } else { 0 }, minute, 0, 0).ok()
+}
+
+fn day_in_words(before: &[&str]) -> Option<Date> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let [.., month, day, year] = before else {
+        return None;
+    };
+    let month = month.to_ascii_lowercase();
+    let month = MONTHS.iter().position(|m| month.starts_with(m))? + 1;
+    let day = day.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    Date::new(
+        year.parse().ok()?,
+        i8::try_from(month).ok()?,
+        day.parse().ok()?,
+    )
+    .ok()
+}
+
+fn span(after: &[&str]) -> Option<i64> {
+    let mut ms: Option<i64> = None;
+    let mut words = after.iter();
+    while let Some(word) = words.next() {
+        let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+        let Ok(n) = word[..digits].parse::<i64>() else {
+            break;
+        };
+        let unit = match &word[digits..] {
+            "" => words.next().copied().unwrap_or_default(),
+            unit => unit,
+        };
+        let seconds = match unit.to_ascii_lowercase().as_str() {
+            "d" | "day" | "days" => 86_400,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            _ => break,
+        };
+        ms = Some(
+            ms.unwrap_or(0)
+                .saturating_add(n.saturating_mul(seconds * 1_000)),
+        );
+    }
+    ms
 }
 
 fn notice(said: &str) -> bool {
@@ -270,6 +401,74 @@ mod tests {
             "in 72h",
         ] {
             assert_eq!(ends(&format!("usage limit, {none}")), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn every_way_to_name_the_end_of_a_limit_gives_its_moments() {
+        let here = TimeZone::fixed(offset(-3));
+        let at = |text: &str| {
+            let at: Timestamp = text.parse().unwrap();
+            at.as_millisecond()
+        };
+        let now = at("2027-01-01T22:12:00Z");
+        for (text, ends) in [
+            (
+                "Your limit will reset at 2027-01-02 07:10:57",
+                vec![
+                    "2027-01-01T23:10:57Z",
+                    "2027-01-02T07:10:57Z",
+                    "2027-01-02T10:10:57Z",
+                ],
+            ),
+            ("resets 2027-01-01 20:10:57", vec!["2027-01-01T23:10:57Z"]),
+            (
+                "resets at 2027-01-02 07:10:57 UTC.",
+                vec!["2027-01-02T07:10:57Z"],
+            ),
+            (
+                "usage limit, resets 2027-01-02T07:10:57+08:00",
+                vec!["2027-01-01T23:10:57Z"],
+            ),
+            (
+                "You've hit your session limit \u{b7} resets 8:15pm",
+                vec!["2027-01-01T23:15:00Z"],
+            ),
+            (
+                "You've hit your weekly limit \u{b7} resets 5pm (America/Sao_Paulo)",
+                vec!["2027-01-02T20:00:00Z"],
+            ),
+            ("resets 12am (Asia/Shanghai)", vec!["2027-01-02T16:00:00Z"]),
+            ("Try again at 7:30 PM.", vec!["2027-01-01T22:30:00Z"]),
+            (
+                "try again at Jan 7th, 2027 12:35 AM.",
+                vec!["2027-01-07T03:35:00Z"],
+            ),
+            (
+                "Try again in 1 day 23 hours 37 minutes.",
+                vec!["2027-01-03T21:49:00Z"],
+            ),
+            (
+                "Individual quota reached. Resets in 2h.",
+                vec!["2027-01-02T00:12:00Z"],
+            ),
+            (
+                "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends.",
+                vec![],
+            ),
+            ("resets 2026-12-31 07:10:57", vec![]),
+            ("resets 2027-09-01 07:10:57", vec![]),
+            ("Try again in 400 days", vec![]),
+            ("Try again in 99999999999999999 days", vec![]),
+            (
+                "used 5 pm in a row at 13:99pm",
+                vec!["2027-01-02T20:00:00Z"],
+            ),
+            ("in", vec![]),
+            ("", vec![]),
+        ] {
+            let ends: Vec<i64> = ends.into_iter().map(at).collect();
+            assert_eq!(limit_ends(text, now, &here), ends, "{text}");
         }
     }
 

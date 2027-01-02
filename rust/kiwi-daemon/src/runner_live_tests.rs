@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const SAID: &str = "Stopped by the content policy, see https://help.example.com/policy";
 const SHOWN: &str = "refused by the provider's content rules";
+const NEXT_TRY: &str = " \u{b7} next try ";
 
 #[test]
 fn a_blocked_agent_is_tried_less_and_less_often_up_to_an_hour() {
@@ -128,6 +129,235 @@ fn only_a_new_message_from_a_person_tries_a_blocked_agent_early_and_once_a_minut
     assert_eq!(asks(8, false, 760), Try::Now);
     assert_eq!(asks(8, false, 761), Try::Now);
     assert_eq!((l.retries, l.busy), (1, true));
+}
+
+#[test]
+fn a_message_from_the_lead_tries_a_blocked_agent_early_and_once_in_five_minutes() {
+    let start = Instant::now();
+    let at = |secs: u64| start + Duration::from_secs(secs);
+    let mut l = Live {
+        blocked: Some("no".into()),
+        retry_at: Some(at(2_400)),
+        planned_at: Some(at(2_400)),
+        lead_tried: 5,
+        ..Live::default()
+    };
+    let mut asks = |led, person, secs| {
+        l.busy = false;
+        let now = Wanted {
+            led,
+            person: message(person),
+            ..Wanted::default()
+        };
+        l.start(&Start::Messages, Some(&now), RENUDGE_MS, at(secs))
+    };
+    let minute = Duration::from_secs(60);
+    assert_eq!(asks(5, 0, 0), Try::Later);
+    assert_eq!(asks(6, 0, 0), Try::Now);
+    assert_eq!(asks(6, 0, 400), Try::Later);
+    assert_eq!(asks(7, 0, 400), Try::Now);
+    assert_eq!(asks(8, 0, 410), Try::After(minute));
+    assert_eq!(asks(9, 0, 690), Try::After(Duration::from_secs(10)));
+    assert_eq!(asks(9, 0, 700), Try::Now);
+    assert_eq!(
+        asks(9, 11, 710),
+        Try::Now,
+        "a person never waits for the lead"
+    );
+    assert_eq!(asks(10, 11, 770), Try::After(minute));
+    assert_eq!(asks(10, 12, 770), Try::Now, "a person waits a minute");
+    assert_eq!(l.retries, 0);
+}
+
+#[test]
+fn the_end_of_a_limit_only_ever_brings_a_try_earlier() {
+    let start = Instant::now();
+    let at = |mins: u64| start + Duration::from_secs(mins * 60);
+    let now = 1_798_841_520_000;
+    let end = |mins: i64| now + mins * 60_000;
+    let plan = |retries, ends: Vec<i64>| {
+        let mut l = Live {
+            blocked: Some("usage limit reached".into()),
+            retries,
+            limit_ends: ends,
+            ..Live::default()
+        };
+        l.plan(RENUDGE_MS, start, now);
+        l
+    };
+    let next = |retries, ends| plan(retries, ends).retry_at.unwrap();
+    assert_eq!(next(2, vec![]), at(40));
+    assert_eq!(next(2, vec![end(14)]), at(15));
+    assert_eq!(next(2, vec![end(300), end(14)]), at(15));
+    assert_eq!(next(2, vec![end(1)]), at(5), "never right after a refusal");
+    assert_eq!(next(2, vec![end(60 * 24)]), at(40));
+    assert_eq!(next(9, vec![end(60 * 24)]), at(60));
+
+    let mut l = plan(2, vec![end(14)]);
+    let wanted = Wanted::default();
+    let retry = |l: &mut Live, mins| {
+        let again = Start::Retry(l.generation);
+        l.start(&again, Some(&wanted), RENUDGE_MS, at(mins))
+    };
+    assert_eq!(
+        retry(&mut l, 5),
+        Try::After(Duration::from_secs(10 * 60)),
+        "it waits for the end"
+    );
+    assert_eq!(retry(&mut l, 15), Try::Now);
+    l.busy = false;
+    l.limit_ends.clear();
+    l.plan(RENUDGE_MS, at(16), end(16));
+    assert_eq!((l.retry_at, l.retries), (Some(at(40)), 2));
+    assert_eq!(retry(&mut l, 40), Try::Now);
+    l.busy = false;
+    l.plan(RENUDGE_MS, at(41), end(41));
+    assert_eq!((l.retry_at, l.retries), (Some(at(101)), 3));
+}
+
+#[test]
+fn a_limit_keeps_its_end_and_a_good_turn_forgets_it() {
+    let mut l = Live::default();
+    let soon = jiff::Timestamp::now().as_second() + 600;
+    let text = format!("Claude usage limit reached|{soon}");
+    l.judge("wren", false, Some(&text));
+    assert!(l.limited && l.limit_ends == [soon * 1_000]);
+    l.judge("wren", false, Some("not signed in"));
+    assert!(!l.limited && l.limit_ends.is_empty());
+    l.judge("wren", false, Some(&text));
+    l.judge("wren", true, None);
+    assert!(!l.limited && l.limit_ends.is_empty() && l.planned_at.is_none());
+    l.said = Some(text);
+    l.judge("wren", true, None);
+    assert!(l.limited && l.limit_ends == [soon * 1_000]);
+}
+
+#[test]
+fn one_agent_that_works_again_brings_the_others_back_one_after_another() {
+    let runners = Runners::default();
+    let model = |name: &str| Some(name.to_string());
+    let add = |id: &str, model: Option<String>, limited: bool, planned: u64| {
+        let at = Instant::now() + Duration::from_secs(planned);
+        let l = Live {
+            provider: "claude".into(),
+            seat_model: model,
+            blocked: (planned > 0).then(|| "no".into()),
+            limited,
+            retry_at: (planned > 0).then_some(at),
+            planned_at: (planned > 0).then_some(at),
+            ..Live::default()
+        };
+        runners.live.lock().unwrap().insert(id.into(), l);
+    };
+    add("ch/wren", model("glm"), false, 0);
+    add("ch/one", model("glm"), true, 1_000);
+    add("ch/two", model("glm"), true, 2_000);
+    add("ch/signed-out", model("glm"), false, 900);
+    add("ch/other-model", model("kimi"), true, 900);
+    let sooner = || {
+        let all = runners.live.lock().unwrap();
+        let soon = Instant::now() + Duration::from_secs(60);
+        let mut ids: Vec<String> = all
+            .iter()
+            .filter(|(_, l)| l.retry_at.is_some_and(|at| at < soon))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let ok = AgentEvent::turn_ok();
+    let works = |id: &str| runners.works(id, &ok, RENUDGE_MS, Instant::now());
+    works("ch/wren");
+    works("ch/wren");
+    assert_eq!(sooner(), ["ch/one"], "the others wait for the first");
+
+    let set = |id: &str, change: &dyn Fn(&mut Live)| {
+        change(runners.live.lock().unwrap().get_mut(id).unwrap())
+    };
+    let ago = Instant::now().checked_sub(Duration::from_secs(301));
+    set("ch/one", &|l| {
+        l.retry_at = l.planned_at;
+        l.sign_at = ago;
+    });
+    works("ch/wren");
+    assert_eq!(sooner(), ["ch/two"], "then it is the next one's turn");
+
+    set("ch/two", &|l| {
+        l.judge("two", true, None);
+    });
+    works("ch/two");
+    assert_eq!(sooner(), ["ch/one"], "one that works brings the next");
+
+    let two = runners.live.lock().unwrap().remove("ch/two");
+    assert!(two.is_some_and(|l| l.sign_at.is_none()));
+    add("ch/three", model("glm"), true, 3_000);
+    set("ch/one", &|l| {
+        l.limited = false;
+        l.sign_at = Some(Instant::now());
+    });
+    works("ch/wren");
+    assert!(!sooner().contains(&"ch/three".to_string()));
+
+    set("ch/one", &|l| l.sign_at = None);
+    works("ch/one");
+    assert!(!sooner().contains(&"ch/three".to_string()));
+}
+
+#[test]
+fn a_group_that_stays_blocked_is_tried_twelve_times_an_hour_and_no_more() {
+    let tries = |blocked: usize| {
+        let runners = Runners::default();
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let names: Vec<String> = (0..blocked).map(|n| format!("ch/blocked-{n}")).collect();
+        for id in &names {
+            let l = Live {
+                provider: "claude".into(),
+                blocked: Some("usage limit reached".into()),
+                limited: true,
+                fails: 1,
+                retry_at: Some(at(7_200)),
+                planned_at: Some(at(7_200)),
+                ..Live::default()
+            };
+            runners.live.lock().unwrap().insert(id.clone(), l);
+        }
+        let works = Live {
+            provider: "claude".into(),
+            ..Live::default()
+        };
+        runners.live.lock().unwrap().insert("ch/wren".into(), works);
+        let tool = AgentEvent::Tool {
+            id: "1".into(),
+            name: "Bash".into(),
+            summary: "ls".into(),
+        };
+        let mut tries = 0;
+        for secs in (0..3_600).step_by(10) {
+            runners.works("ch/wren", &tool, RENUDGE_MS, at(secs));
+            for id in &names {
+                let again = Start::Retry(runners.live.lock().unwrap()[id].generation);
+                let wanted = Wanted::default();
+                let when = {
+                    let mut all = runners.live.lock().unwrap();
+                    let l = all.get_mut(id).unwrap();
+                    l.start(&again, Some(&wanted), RENUDGE_MS, at(secs))
+                };
+                if when != Try::Now {
+                    continue;
+                }
+                tries += 1;
+                runners.works(id, &tool, RENUDGE_MS, at(secs));
+                let mut all = runners.live.lock().unwrap();
+                let l = all.get_mut(id).unwrap();
+                l.busy = false;
+                l.judge("one", false, Some("Claude usage limit reached"));
+                l.plan(RENUDGE_MS, at(secs), crate::store::now_ms());
+            }
+        }
+        tries
+    };
+    assert_eq!((tries(1), tries(10)), (12, 12));
 }
 
 fn next_start(why: Option<&Start>) -> Option<Start> {
@@ -540,6 +770,7 @@ struct Scene {
     ch: Channel,
     ash: Identity,
     bee: Identity,
+    owl: Identity,
     daemon: crate::Daemon,
     sup: Supervised,
     runners: Runners,
@@ -568,12 +799,13 @@ impl Scene {
         knobs: kiwi_harness::Knobs,
         wrens_record: Value,
     ) -> Scene {
-        let [ash, wren, bee] = ["ash", "wren", "bee"].map(Identity::generate);
+        let [ash, wren, bee, owl] = ["ash", "wren", "bee", "owl"].map(Identity::generate);
         let key = kiwi_proto::crypto::new_channel_key();
         let members = json!([
             record(&ash, &key, &ash),
             record_with(&ash, &key, &wren, wrens_record),
-            record(&ash, &key, &bee)
+            record(&ash, &key, &bee),
+            record(&ash, &key, &owl)
         ]);
         let (url, server) = relay_with(vec![], members).await;
         let (wire, line, wires) = wire_to(&url).await;
@@ -641,6 +873,7 @@ impl Scene {
             ch,
             ash,
             bee,
+            owl,
             daemon,
             sup,
             runners,
@@ -739,7 +972,15 @@ impl Scene {
 
     fn limit(&self) -> Option<Value> {
         let s = self.hosted.state.lock().unwrap();
-        s.activity.as_ref().and_then(|a| a.get("limit").cloned())
+        let limit = s.activity.as_ref()?.get("limit")?.as_str()?;
+        let (why, _) = limit.split_once(NEXT_TRY).unwrap_or((limit, ""));
+        Some(json!(why))
+    }
+
+    fn next_try(&self) -> Option<String> {
+        let s = self.hosted.state.lock().unwrap();
+        let limit = s.activity.as_ref()?.get("limit")?.as_str()?;
+        Some(limit.split_once(NEXT_TRY)?.1.to_string())
     }
 
     fn command(&self) -> Option<Value> {
@@ -844,8 +1085,10 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
     assert_eq!(s.limit(), Some(json!(SHOWN)));
     assert_eq!(s.turns(), 3);
 
-    let (ash, bee) = (s.ash.clone(), s.bee.clone());
-    s.ch.tell_wren(&bee, "and this").await;
+    assert!(s.next_try().unwrap().ends_with(" UTC"));
+
+    let (ash, owl) = (s.ash.clone(), s.owl.clone());
+    s.ch.tell_wren(&owl, "and this").await;
     s.wake();
     pause(200).await;
     assert_eq!(s.turns(), 3, "an agent's message waits for the next try");
@@ -883,6 +1126,73 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
 }
 
 #[tokio::test]
+async fn a_blocked_agent_gets_back_to_work_when_the_lead_writes_to_it() {
+    let mut s = Scene::start("Claude usage limit reached", 1_000).await;
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    assert_eq!(s.turns(), 1);
+    s.mend();
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "your limit is over").await;
+    let from = Instant::now();
+    s.wake();
+    s.watcher.until("works again.**").await;
+    assert!(from.elapsed() < Duration::from_secs(10), "20 s without it");
+    assert_eq!((s.turns(), s.limit(), s.next_try()), (2, None, None));
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_persons_message_is_tried_at_once_while_one_from_the_lead_still_waits() {
+    let mut s = Scene::start("Claude usage limit reached", 3_000).await;
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    let (ash, bee) = (s.ash.clone(), s.bee.clone());
+    s.ch.tell_wren(&bee, "your limit is over").await;
+    s.wake();
+    s.until_turn_over(2).await;
+    s.ch.tell_wren(&bee, "and now?").await;
+    s.wake();
+    pause(500).await;
+    assert_eq!(s.turns(), 2, "the lead's second one waits");
+
+    s.ch.tell_wren(&ash, "I raised the limit").await;
+    let from = Instant::now();
+    s.wake();
+    s.until_turn_over(3).await;
+    assert!(from.elapsed() < Duration::from_secs(4), "6 s without it");
+    s.stop();
+}
+
+#[tokio::test]
+async fn another_agents_work_wakes_a_blocked_one_that_sleeps() {
+    let mut s = Scene::start("Claude usage limit reached", 400).await;
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    s.until_turn_over(1).await;
+    s.mend();
+    let like = {
+        let all = s.runners.live.lock().unwrap();
+        let wren = &all["ch/wren"];
+        (wren.provider.clone(), wren.seat_model.clone())
+    };
+    let other = Live {
+        provider: like.0,
+        seat_model: like.1,
+        ..Live::default()
+    };
+    let owl = "ch/owl".to_string();
+    s.runners.live.lock().unwrap().insert(owl.clone(), other);
+    let from = Instant::now();
+    s.runners
+        .works(&owl, &AgentEvent::turn_ok(), 400, Instant::now());
+    s.watcher.until("works again.**").await;
+    assert!(from.elapsed() < Duration::from_secs(5), "8 s without it");
+    assert_eq!(s.turns(), 2);
+    s.stop();
+}
+
+#[tokio::test]
 async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_again() {
     let ends = crate::store::now_ms() / 1000 + 86_400;
     let mut s = Scene::start(&format!("Claude usage limit reached|{ends}"), 250).await;
@@ -892,8 +1202,8 @@ async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_agai
     assert!(blocked.body.contains("usage limit reached until 20"));
     assert_eq!(s.turns(), 1);
 
-    let bee = s.bee.clone();
-    s.ch.tell_wren(&bee, "and this").await;
+    let owl = s.owl.clone();
+    s.ch.tell_wren(&owl, "and this").await;
     s.wake();
     pause(300).await;
     assert_eq!(s.turns(), 1, "the hold outlives the work it read");
@@ -909,13 +1219,13 @@ async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_agai
 #[tokio::test]
 async fn a_persons_message_the_first_turn_already_had_gives_no_early_try() {
     let mut s = Scene::start("Claude usage limit reached", 1_000).await;
-    let (ash, bee) = (s.ash.clone(), s.bee.clone());
+    let (ash, owl) = (s.ash.clone(), s.owl.clone());
     s.ch.tell_wren(&ash, "start with the tray").await;
     s.wake();
     s.watcher.until("can't work right now").await;
     assert_eq!(s.turns(), 1);
 
-    s.ch.tell_wren(&bee, "and this").await;
+    s.ch.tell_wren(&owl, "and this").await;
     s.wake();
     pause(500).await;
     assert_eq!(s.turns(), 1, "only the agent's message is new, so it waits");
@@ -1054,8 +1364,8 @@ async fn a_blocked_agent_that_is_killed_stays_blocked_and_is_tried_once_for_it()
     s.mark("slow");
     s.kill_agent();
     s.until_asked(2).await;
-    let bee = s.bee.clone();
-    s.ch.tell_wren(&bee, "and this").await;
+    let owl = s.owl.clone();
+    s.ch.tell_wren(&owl, "and this").await;
     s.wake();
     pause(3_500).await;
     assert_eq!(s.turns(), 2, "an agent's message still waits");
