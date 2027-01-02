@@ -9,3 +9,15 @@ export type Glass = "material" | "blur" | "image";
 
 export const glassOf = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform, macFrost: boolean): Glass | null =>
   platform === "darwin" ? (macFrost ? "material" : null) : blursBehind(env, platform) ? "blur" : platform === "linux" ? "image" : null;
+
+export const WINDOWS_MARK = `{
+  const mark = () => {
+    const root = document.documentElement;
+    if (!root) return false;
+    root.dataset.wm = "floating";
+    root.dataset.os = "windows";
+    return true;
+  };
+  if (!mark()) new MutationObserver((_, seen) => mark() && seen.disconnect()).observe(document, { childList: true });
+}
+`;

@@ -883,6 +883,7 @@ jobs:
           path: |
             desktop/release-eb/artifacts/*
             ${{ runner.temp }}/windows-start.png
+            ${{ runner.temp }}/windows-start-maximized.png
           if-no-files-found: warn
 
   ios:

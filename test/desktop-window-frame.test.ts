@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 
+import { WINDOWS_MARK } from "../desktop/src/compositor.ts";
 import { notePage, windowActionOf } from "../desktop/src/note-page.ts";
 import { withWindowBoxes } from "../desktop/src/window-frame-eb.ts";
 
 const INDEX = '<link rel="stylesheet" href="./assets/index.css">';
-const source = (file: string): string => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 
 describe("the window's top on Windows", () => {
   test("gains the maximize, minimize and system menu styles and keeps the rest", () => {
@@ -27,7 +26,27 @@ describe("the window's top on Windows", () => {
     for (const url of [null, "", "views://internal/kiwi-window-", "views://internal/kiwi-window-quit", "https://example.com/kiwi-window-close"]) expect(windowActionOf(url)).toBeNull();
   });
 
-  test("an older interface still finds the mark that shows its buttons", () => {
-    expect(source("desktop/src/frost-eb.ts")).toContain('dataset.wm = "floating";\\ndocument.documentElement.dataset.os = "windows"');
+  test("the mark that shows the buttons waits for a page that has no root element yet", () => {
+    const run = (document: object, observer: unknown): void => void new Function("document", "MutationObserver", WINDOWS_MARK)(document, observer);
+    const page: { documentElement: { dataset: Record<string, string> } | null } = { documentElement: null };
+    let changed: (() => void) | null = null;
+    let watching = false;
+    class Observer {
+      constructor(cb: (records: unknown[], self: Observer) => void) {
+        changed = () => cb([], this);
+      }
+      observe(): void {
+        watching = true;
+      }
+      disconnect(): void {
+        watching = false;
+      }
+    }
+    run(page, Observer);
+    expect(watching).toBe(true);
+    page.documentElement = { dataset: {} };
+    (changed as (() => void) | null)?.();
+    expect(page.documentElement.dataset).toEqual({ wm: "floating", os: "windows" });
+    expect(watching).toBe(false);
   });
 });
