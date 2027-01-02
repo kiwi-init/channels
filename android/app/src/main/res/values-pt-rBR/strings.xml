@@ -33,7 +33,11 @@
     <string name="decided">Decidida</string>
     <string name="delete">Excluir</string>
     <string name="draft_line">Rascunho: %1$s</string>
-    <string name="earlier_not_here">As mensagens anteriores não estão neste celular</string>
+    <string name="show_earlier">Mostrar mensagens anteriores</string>
+    <string name="loading_earlier">Carregando mensagens anteriores…</string>
+    <string name="earlier_gone">As mensagens anteriores a estas não estão mais no servidor</string>
+    <string name="earlier_unsure">Algumas mensagens não aparecem aqui, porque este celular não sabe ao certo a qual conversa elas pertencem</string>
+    <string name="earlier_failed">Não foi possível carregar as mensagens anteriores: %1$s</string>
     <string name="engine_didnt_start">O motor não iniciou.</string>
     <string name="engine_missing">Falta o motor do app. Reinstale o Channels.</string>
     <string name="engine_stopped">O motor parou.</string>

@@ -33,7 +33,11 @@
     <string name="decided">決定済み</string>
     <string name="delete">削除</string>
     <string name="draft_line">下書き: %1$s</string>
-    <string name="earlier_not_here">以前のメッセージはこのスマートフォンにありません</string>
+    <string name="show_earlier">以前のメッセージを表示</string>
+    <string name="loading_earlier">以前のメッセージを読み込み中…</string>
+    <string name="earlier_gone">これより前のメッセージはサーバーに残っていません</string>
+    <string name="earlier_unsure">どの会話のものか、このスマートフォンでは確かめられないメッセージは表示していません</string>
+    <string name="earlier_failed">以前のメッセージを読み込めませんでした: %1$s</string>
     <string name="engine_didnt_start">エンジンが起動しませんでした。</string>
     <string name="engine_missing">アプリにエンジンがありません。Channels を再インストールしてください。</string>
     <string name="engine_stopped">エンジンが停止しました。</string>

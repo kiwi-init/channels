@@ -33,7 +33,11 @@
     <string name="decided">Decided</string>
     <string name="delete">Delete</string>
     <string name="draft_line">Draft: %1$s</string>
-    <string name="earlier_not_here">Earlier messages aren\'t on this phone</string>
+    <string name="show_earlier">Show earlier messages</string>
+    <string name="loading_earlier">Loading earlier messages…</string>
+    <string name="earlier_gone">Messages from before this are no longer on the server</string>
+    <string name="earlier_unsure">Some messages aren\'t shown here, because this phone can\'t tell for sure which conversation they belong to</string>
+    <string name="earlier_failed">Couldn\'t load earlier messages: %1$s</string>
     <string name="engine_didnt_start">The engine didn\'t start.</string>
     <string name="engine_missing">The app is missing its engine. Reinstall Channels.</string>
     <string name="engine_stopped">The engine stopped.</string>

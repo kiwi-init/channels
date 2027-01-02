@@ -236,6 +236,23 @@ enum class Shut {
 }
 
 @Serializable
+enum class OlderEnd {
+    @SerialName("more") More,
+    @SerialName("start") Start,
+    @SerialName("gone") Gone,
+}
+
+@Serializable
+data class OlderView(
+    val messages: List<MessageView> = emptyList(),
+    val before: Int,
+    val end: OlderEnd,
+    val left: Int = 0,
+    val wait: Long = 0,
+    val error: String? = null,
+)
+
+@Serializable
 data class PlaceView(
     val key: String,
     val kind: String,
