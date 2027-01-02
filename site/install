@@ -273,19 +273,31 @@ echo "Installed kiwi $("$DIR/kiwi" --version) at $DIR/kiwi (checksum verified)"
 case ":$PATH:" in
   *":$DIR:"*) ;;
   *)
-    rest=${DIR#"$HOME"}
-    if [ "$rest" != "$DIR" ]; then shown="\$HOME$rest"; else shown="$DIR"; fi
-    line="export PATH=\"$shown:\$PATH\""
+    in_sh() { printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'; }
+    in_fish() { printf '%s' "$1" | sed 's/[\\"$]/\\&/g'; }
+    names() {
+      for spelled in "$2" "$(in_sh "$2")" "$(in_fish "$2")"; do
+        if grep -qF -e "$1$spelled" "$rc"; then return 0; fi
+      done
+      return 1
+    }
+    rest=${DIR#"$HOME"/}
+    if [ "$rest" != "$DIR" ]; then under="\$HOME/"; else under=""; fi
+    line="export PATH=\"$under$(in_sh "$rest"):\$PATH\""
     case "$(basename "${SHELL:-sh}")" in
       zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
       bash) if [ "$os" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
-      fish) rc="$HOME/.config/fish/conf.d/kiwi.fish"; line="fish_add_path -g \"$shown\"" ;;
+      fish)
+        case "${XDG_CONFIG_HOME:-}" in /*) rc="$XDG_CONFIG_HOME" ;; *) rc="$HOME/.config" ;; esac
+        rc="$rc/fish/conf.d/kiwi.fish"
+        line="fish_add_path -g \"$under$(in_fish "$rest")\""
+        ;;
       *) rc="$HOME/.profile" ;;
     esac
-    if [ -f "$rc" ] && { grep -qF -e "$DIR" "$rc" || { [ "$rest" != "$DIR" ] && grep -qF -e "\$HOME$rest" -e "\${HOME}$rest" -e "~$rest" "$rc"; }; }; then
+    if [ -f "$rc" ] && { names "" "$DIR" || { [ -n "$under" ] && { names "\$HOME/" "$rest" || names "\${HOME}/" "$rest" || names "~/" "$rest"; }; }; }; then
       echo "$rc already puts $DIR on your PATH: open a new terminal to type plain kiwi."
     elif [ -n "${KIWI_NO_MODIFY_PATH:-}" ]; then
-      echo "To type plain kiwi, add this to $rc: $line"
+      printf '%s\n' "To type plain kiwi, add this to $rc: $line"
     elif {
       mkdir -p "$(dirname "$rc")" &&
         { [ ! -s "$rc" ] || [ -z "$(tail -c 1 "$rc")" ] || echo >>"$rc"; } &&
@@ -293,7 +305,7 @@ case ":$PATH:" in
     } 2>/dev/null; then
       echo "Added $DIR to your PATH in $rc: open a new terminal to type plain kiwi."
     else
-      echo "Couldn't write $rc. To type plain kiwi, add this to your shell profile: $line"
+      printf '%s\n' "Couldn't write $rc. To type plain kiwi, add this to your shell profile: $line"
     fi
     ;;
 esac
