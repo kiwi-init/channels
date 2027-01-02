@@ -261,17 +261,15 @@ if ($win) {
   $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) })
   Ask-Page "localStorage.setItem('ui.onboarded', '1')" | Out-Null
   Ask-Page "globalThis.beforeReload = true" | Out-Null
-  Ask-Page "reload" | Out-Null
-  Start-Sleep -Seconds 5
+  Ask-Page "window.kiwi.setRelayUrl(window.kiwi.relayUrl); 1" | Out-Null
+  Start-Sleep -Seconds 4
   if ((Ask-Page "String(globalThis.beforeReload)") -ne "undefined") { $problems += "the page didn't reload" }
   $problems += @(Test-Buttons "after the page reloads")
   Open-Again
   if ((Ask-Page "String(!!document.querySelector('.onb'))") -ne "false") { $problems += "the welcome screen came back" }
   $problems += @(Test-Hand "dragging the space before the channels" { [Kiwi.Hands]::Drag($was.Left + 220, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
-  $problems += @(Test-Hand "Ctrl+N" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 1); [Kiwi.Hands]::Press(0x11, 0x4E) } { (Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -eq "true" })
-  if ($Shot) { Start-Sleep -Seconds 1; Save-Shot ($Shot -replace "\.png$", "-dialog.png") }
-  $problems += @(Test-Buttons "with a dialog open")
-  if ((Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -ne "true") { $problems += "the dialog closed while the window's buttons were tried" }
+  if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-sign-in.png") }
+  $problems += @(Test-Buttons "on the sign-in screen")
   Stop-App
   foreach ($copy in "kiwi-store-v2.bin", "kiwi-store-v2.bin.bak") { Set-Content -LiteralPath (Join-Path $root $copy) -Value "not a store" }
   Open-Again

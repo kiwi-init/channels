@@ -12,7 +12,7 @@ const answer = await new Promise<string>((done, fail) => {
   setTimeout(() => fail(new Error("the page didn't answer within 10 s")), 10_000);
   socket.onerror = () => fail(new Error("the page's debugger refused the connection"));
   socket.onmessage = (e) => done(String(e.data));
-  socket.onopen = () => socket.send(JSON.stringify(expression === "reload" ? { id: 1, method: "Page.reload" } : { id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+  socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
 });
 socket.close();
 const { result } = JSON.parse(answer) as { result?: { result?: { value?: unknown } } };
