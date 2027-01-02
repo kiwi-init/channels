@@ -443,6 +443,8 @@ impl Session {
         if sending.ev.is_none() {
             open_to(&state, &look, &me, &sending)?;
             Box::pin(self.by_own_hand(&state, sending.room.as_deref())).await?;
+            let re = sending.re.as_deref().unwrap_or(&[]);
+            Box::pin(self.answers_by_hand(&state, re)).await?;
         }
         let to = sending.to.as_deref().unwrap_or(&[]);
         if let Some(why) = kiwi_core::send::may_i(&state, &me, &kind, sending.ev.as_ref(), to) {
@@ -536,6 +538,7 @@ impl Session {
         parent.stays_there(&state, &look, &me, &replying, None)?;
         open_to(&state, &look, &me, &replying)?;
         Box::pin(self.by_own_hand(&state, replying.room.as_deref())).await?;
+        Box::pin(self.answers_by_hand(&state, &[seq])).await?;
         let to = replying.to.as_deref().unwrap_or(&[]);
         if let Some(why) = kiwi_core::send::may_i(&state, &me, kind, None, to) {
             return Err(rejected(why));

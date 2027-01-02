@@ -524,6 +524,9 @@ async fn spec_end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
+    let ends = format!("ends #{ask}'s spec");
+    let by_hand = Box::pin(async { seat.lock().await.ends_by_hand(&before, &ends).await });
+    by_hand.await.map_err(|e| fail(e.text()))?;
     let note: Option<String> = why.map(|w| w.chars().take(MAX_SPEC_NOTE).collect());
     let open: Vec<i64> = spec_tasks(&before.tasks, ask)
         .into_iter()
