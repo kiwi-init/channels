@@ -1,6 +1,6 @@
 use super::tools::{
-    install, read_settings, runnable_name, self_bin, settings_path, user_home, version_of,
-    which_in_env,
+    install, read_regular, read_settings, runnable_name, self_bin, settings_path, user_home,
+    version_of, which_in_env,
 };
 use super::{Out, arg, done, fail};
 use crate::hooks::config;
@@ -29,7 +29,7 @@ fn look(home: &Path, env: &Env) -> Out {
     let mut steps = vec![json!({
         "id": "home",
         "text": format!(
-            "What is kept: your agents' keys and the channels they're in, in {}. Only your account can read them.",
+            "What is kept: your agents' keys and the channels they're in, in {}, readable only by you.",
             shown(home, env)
         ),
     })];
@@ -118,15 +118,50 @@ fn said<'a>(env: &'a Env, k: &str) -> Option<&'a str> {
     env.get(k).and_then(Value::as_str).filter(|v| !v.is_empty())
 }
 
-fn export_line(home: &Path, dir: &Path) -> String {
-    format!("export PATH=\"{}:$PATH\"", from_home(home, dir))
+const IN_POSIX_QUOTES: &str = "\\\"$`";
+const IN_FISH_QUOTES: &str = "\\\"$";
+
+fn export_line(home: Option<&Path>, dir: &Path) -> String {
+    format!(
+        "export PATH=\"{}:$PATH\"",
+        from_home(home, dir, IN_POSIX_QUOTES)
+    )
 }
 
-fn from_home(home: &Path, dir: &Path) -> String {
-    match dir.strip_prefix(home) {
-        Ok(rest) => format!("$HOME/{}", rest.display()),
-        Err(_) => dir.display().to_string(),
+fn from_home(home: Option<&Path>, dir: &Path, special: &str) -> String {
+    match home.and_then(|home| dir.strip_prefix(home).ok()) {
+        Some(rest) => format!("$HOME/{}", escaped(rest, special)),
+        None => escaped(dir, special),
     }
+}
+
+fn escaped(path: &Path, special: &str) -> String {
+    let mut out = String::new();
+    for c in path.to_string_lossy().chars() {
+        if special.contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn names(line: &str, folder: &str) -> bool {
+    line.match_indices(folder).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + folder.len()..]
+            .trim_start_matches('/')
+            .chars()
+            .next();
+        before.is_none_or(|c| !c.is_alphanumeric() && !"._-/~}".contains(c))
+            && after.is_none_or(|c| c.is_whitespace() || ":;,\"')}&|".contains(c))
+    })
+}
+
+pub(super) fn fish_dir(env: &Env, home: &Path) -> PathBuf {
+    said(env, "XDG_CONFIG_HOME")
+        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .join("fish")
 }
 
 fn bash_file(home: &Path, mac: bool) -> PathBuf {
@@ -142,7 +177,7 @@ fn bash_file(home: &Path, mac: bool) -> PathBuf {
 
 fn profile(env: &Env, home: &Path, dir: PathBuf, name: &'static str) -> Option<Profile> {
     let shell = Path::new(said(env, "SHELL")?).file_name()?.to_str()?;
-    let export = export_line(home, &dir);
+    let export = export_line(Some(home), &dir);
     let (file, line) = match shell {
         "zsh" => {
             let at = said(env, "ZDOTDIR").map_or(home, Path::new);
@@ -150,8 +185,11 @@ fn profile(env: &Env, home: &Path, dir: PathBuf, name: &'static str) -> Option<P
         }
         "bash" => (bash_file(home, cfg!(target_os = "macos")), export),
         "fish" => (
-            home.join(".config/fish/conf.d/kiwi.fish"),
-            format!("fish_add_path -g \"{}\"", from_home(home, &dir)),
+            fish_dir(env, home).join("conf.d/kiwi.fish"),
+            format!(
+                "fish_add_path -g \"{}\"",
+                from_home(Some(home), &dir, IN_FISH_QUOTES)
+            ),
         ),
         _ => return None,
     };
@@ -165,7 +203,7 @@ fn profile(env: &Env, home: &Path, dir: PathBuf, name: &'static str) -> Option<P
 
 impl Profile {
     fn text(&self) -> Result<String, String> {
-        match std::fs::read(&self.file) {
+        match read_regular(&self.file) {
             Ok(text) => Ok(String::from_utf8_lossy(&text).into_owned()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
             Err(e) => Err(e.to_string()),
@@ -178,15 +216,19 @@ impl Profile {
             .iter()
             .map(|name| home.join(name).join("bin"))
             .filter(|dir| real.is_some() && std::fs::canonicalize(dir).ok() == real);
-        std::iter::once(self.dir.clone()).chain(same).any(|dir| {
-            let whole = text.contains(dir.to_string_lossy().as_ref());
-            whole
-                || dir.strip_prefix(home).is_ok_and(|rest| {
-                    ["$HOME/", "${HOME}/", "~/"]
-                        .iter()
-                        .any(|at| text.contains(&format!("{at}{}", rest.display())))
-                })
-        })
+        let mut spelled = Vec::new();
+        for dir in std::iter::once(self.dir.clone()).chain(same) {
+            for special in ["", IN_POSIX_QUOTES, IN_FISH_QUOTES] {
+                spelled.push(escaped(&dir, special));
+                if let Ok(rest) = dir.strip_prefix(home) {
+                    let rest = escaped(rest, special);
+                    spelled.extend(["$HOME/", "${HOME}/", "~/"].map(|at| format!("{at}{rest}")));
+                }
+            }
+        }
+        text.lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .any(|line| spelled.iter().any(|folder| names(line, folder)))
     }
 
     fn add(&self, text: &str) -> std::io::Result<()> {
@@ -243,11 +285,14 @@ fn way(env: &Env) -> Result<Way, crate::Failure> {
             dir.display()
         )));
     }
-    let home = user_home(env).ok_or_else(|| fail("no HOME to find your shell's settings"))?;
-    let Some(p) = profile(env, &home, dir.clone(), name) else {
+    let home = user_home(env);
+    let found = home
+        .as_deref()
+        .and_then(|home| Some((home, profile(env, home, dir.clone(), name)?)));
+    let Some((home, p)) = found else {
         return Ok(Way::Tell(format!(
             "{missing} Channels doesn't know where your shell keeps its settings.\nIn most shells this line does it:\n{}",
-            export_line(&home, &dir)
+            export_line(home.as_deref(), &dir)
         )));
     };
     if in_temp(&p.dir) && !in_temp(&p.file) {
@@ -259,9 +304,10 @@ fn way(env: &Env) -> Result<Way, crate::Failure> {
             "{missing} {file} can't be read ({why}), so add this line to it yourself:\n{}",
             p.line
         )),
-        Ok(text) if p.named_in(&text, &home) => Way::Tell(format!(
-            "PATH: {file} already names {}. Open a new terminal to type {name}.",
-            shown(&p.dir, env)
+        Ok(text) if p.named_in(&text, home) => Way::Tell(format!(
+            "PATH: {file} already names {}. Open a new terminal to type {name}.\nIf it isn't found there, this line does it:\n{}",
+            shown(&p.dir, env),
+            p.line
         )),
         Ok(_) => Way::Offer(p),
     })
@@ -349,5 +395,81 @@ mod tests {
         assert!(p.named_in(old, home.path()), "the same folder");
         assert!(p.named_in("PATH=~/.channels/bin:$PATH", home.path()));
         assert!(!p.named_in("PATH=$HOME/bin:$PATH", home.path()));
+    }
+
+    #[test]
+    fn only_a_line_that_runs_and_means_this_folder_names_it() {
+        let home = tempfile::tempdir().unwrap();
+        let env = Map::from_iter([("SHELL".to_string(), json!("/bin/zsh"))]);
+        let dir = home.path().join(".kiwi/bin");
+        let whole = dir.display().to_string();
+        let p = profile(&env, home.path(), dir, "channels").unwrap();
+        for line in [
+            "path=(~/.kiwi/bin $path)",
+            "export PATH=$PATH:$HOME/.kiwi/bin",
+            "export PATH=\"${HOME}/.kiwi/bin/:$PATH\"",
+            "\tfish_add_path '$HOME/.kiwi/bin'",
+            &format!("PATH={whole}:$PATH"),
+        ] {
+            assert!(p.named_in(&format!("# x\n{line}\n"), home.path()), "{line}");
+        }
+        for line in [
+            "# export PATH=\"$HOME/.kiwi/bin:$PATH\"",
+            "  # ~/.kiwi/bin",
+            "PATH=$HOME/.kiwi/bin-old:$PATH",
+            "PATH=$HOME/.kiwi/bin/old:$PATH",
+            "PATH=$HOME/.kiwi/binary:$PATH",
+            &format!("PATH=/mnt{whole}:$PATH"),
+        ] {
+            assert!(!p.named_in(line, home.path()), "{line}");
+        }
+    }
+
+    #[test]
+    fn each_shell_finds_it_in_a_folder_with_special_characters() {
+        use std::os::unix::fs::PermissionsExt;
+        let outside = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        for (shell, script) in [
+            ("bash", ". \"$1\"; command -v channels"),
+            ("zsh", ". \"$1\"; command -v channels"),
+            ("fish", "source $argv[2]; command -s channels"),
+        ] {
+            let there = std::process::Command::new(shell).arg("--version").output();
+            if there.is_err() {
+                eprintln!("{shell} isn't on this computer");
+                continue;
+            }
+            for name in ["a$b", "a\"b", "a`b", "a\\b", "a 'b"] {
+                for root in [outside.path(), home.path()] {
+                    let dir = root.join(name).join("bin");
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let bin = dir.join("channels");
+                    std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+                    std::fs::set_permissions(&bin, PermissionsExt::from_mode(0o755)).unwrap();
+                    let env = Map::from_iter([("SHELL".to_string(), json!(shell))]);
+                    let p = profile(&env, home.path(), dir, "channels").unwrap();
+                    let _ = std::fs::remove_file(&p.file);
+                    p.add("").unwrap();
+                    assert!(p.named_in(&p.text().unwrap(), home.path()), "{}", p.line);
+                    let o = std::process::Command::new(shell)
+                        .args(["-c", script, "_"])
+                        .arg(&p.file)
+                        .env("HOME", home.path())
+                        .env_remove("XDG_CONFIG_HOME")
+                        .env_remove("ZDOTDIR")
+                        .output()
+                        .unwrap();
+                    let found = String::from_utf8_lossy(&o.stdout);
+                    assert_eq!(
+                        found.trim_end(),
+                        bin.to_string_lossy(),
+                        "{shell}: {}\n{}",
+                        p.line,
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                }
+            }
+        }
     }
 }

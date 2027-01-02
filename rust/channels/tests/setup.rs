@@ -32,7 +32,8 @@ impl Place {
         c.env("PATH", "/nowhere")
             .env("SHELL", "/bin/zsh")
             .env("KIWI_SOURCE_HOOKS", "1")
-            .env_remove("ZDOTDIR");
+            .env_remove("ZDOTDIR")
+            .env_remove("XDG_CONFIG_HOME");
         c
     }
 
@@ -175,6 +176,18 @@ fn each_shell_has_its_own_file_and_an_unknown_one_only_sees_the_line() {
     let fish = p.text(".config/fish/conf.d/kiwi.fish");
     assert!(fish.contains("\nfish_add_path -g \"/"), "{fish}");
     assert!(!fish.contains("export"), "{fish}");
+    let o = p
+        .command("setup --yes")
+        .env("SHELL", "/usr/bin/fish")
+        .env("XDG_CONFIG_HOME", p.at("xdg"))
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        told.contains("Added to ~/xdg/fish/conf.d/kiwi.fish."),
+        "{told}"
+    );
+    assert_eq!(p.text("xdg/fish/conf.d/kiwi.fish"), fish);
     let told = run("SHELL", Path::new("/usr/bin/nu"));
     assert!(
         told.contains(&line()) && !told.contains("Add it?"),
@@ -240,6 +253,54 @@ fn a_file_it_cannot_use_stays_and_the_next_question_still_comes() {
         "{told}"
     );
     assert!(told.contains("channels me login"), "{told}");
+}
+
+#[test]
+fn a_profile_that_names_the_folder_only_in_a_comment_gets_the_line() {
+    let p = Place::new();
+    write(&p.at(".zshrc"), &format!("# {}\n", line()));
+    assert!(p.says("setup").contains("Add it?"));
+    p.says("setup --yes");
+    assert!(p.text(".zshrc").ends_with(&format!("\n{}\n", line())));
+    let again = p.says("setup");
+    assert!(
+        again.contains("already names") && again.contains(&line()),
+        "{again}"
+    );
+}
+
+#[test]
+fn a_pipe_in_place_of_a_file_is_not_waited_for() {
+    let p = Place::new();
+    for name in [".zshrc", ".claude/settings.json"] {
+        let made = Command::new("mkfifo").arg(p.at(name)).status().unwrap();
+        assert!(made.success());
+    }
+    let said = p.says("setup --yes");
+    assert!(said.contains("settings can't be read"), "{said}");
+    assert!(said.contains("~/.zshrc can't be read"), "{said}");
+    assert!(
+        said.contains(&line()) && said.contains("channels me login"),
+        "{said}"
+    );
+}
+
+#[test]
+fn without_a_home_the_other_steps_still_come() {
+    let p = Place::new();
+    let o = p
+        .command("setup")
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .env("CLAUDE_CONFIG_DIR", p.at(".claude"))
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{}", said(&o));
+    for part in ["Add them?", &line(), "channels me login"] {
+        assert!(told.contains(part), "{told}");
+    }
+    p.untouched();
 }
 
 #[test]

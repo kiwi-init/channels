@@ -56,6 +56,13 @@ async fn answer(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Op
     }
 }
 
+pub(super) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("it isn't a regular file"));
+    }
+    std::fs::read(path)
+}
+
 fn env_str<'a>(env: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     env.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
@@ -103,7 +110,7 @@ pub fn stable_bin(exe: &Path) -> PathBuf {
 
 /// The settings object at `path`; an absent file is an empty object, a file that isn't one is an error.
 pub fn read_settings(path: &Path) -> Result<Settings, String> {
-    match std::fs::read_to_string(path) {
+    match read_regular(path).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other)) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(m)) => Ok(m),
             Ok(_) => Err(format!("{} is not a JSON object", path.display())),
@@ -1231,18 +1238,21 @@ fn marked_profiles(env: &Map<String, Value>) -> Vec<String> {
     let zsh = env_str(env, "ZDOTDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.clone());
+    let fish = super::setup::fish_dir(env, &home);
     let files = [
         zsh.join(".zshrc"),
         zsh.join(".zprofile"),
         home.join(".bash_profile"),
         home.join(".bashrc"),
         home.join(".profile"),
-        home.join(".config").join("fish").join("config.fish"),
+        fish.join("config.fish"),
+        fish.join("conf.d").join("kiwi.fish"),
     ];
     files
         .iter()
         .filter(|f| {
-            std::fs::read_to_string(f)
+            read_regular(f)
+                .map(|t| String::from_utf8_lossy(&t).into_owned())
                 .map(|t| PATH_MARKS.iter().any(|m| t.contains(m)))
                 .unwrap_or(false)
         })

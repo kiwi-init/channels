@@ -39,7 +39,7 @@ pub type Answer = Result<Map<String, Value>, client::Error>;
 
 /// What the binary, which carries the daemon too, does in this process while no daemon runs.
 pub struct Alone {
-    /// Answer a command that only touches files here: `hooks`, `doctor`, `update`.
+    /// Answer a command that only touches files here: `hooks`, `setup`, `doctor`, `update`.
     pub cmd: fn(&Path, &CmdParams) -> Answer,
     /// Whether a hook that found no daemon should start one: its session has a seat here.
     pub wants_daemon: fn(&Path, &HookParams) -> bool,
@@ -68,7 +68,7 @@ fn missing(path: &[String]) -> Missing {
     match words.as_slice() {
         ["daemon", "stop"] => Missing::Stopped,
         ["daemon", ..] => Missing::Tell,
-        ["hooks" | "setup" | "doctor" | "update", ..] => Missing::Alone,
+        ["hooks" | "doctor" | "update", ..] => Missing::Alone,
         _ => Missing::Start,
     }
 }
@@ -1508,7 +1508,6 @@ mod tests {
         for line in [
             "doctor",
             "doctor --old-private --delete",
-            "setup",
             "cleanup --quiet",
             "hooks",
             "hooks install",
