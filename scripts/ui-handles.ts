@@ -43,7 +43,7 @@ const SHOTS: Record<string, Screen> = {
   "spec-draft": { ready: ".spec-page" },
   "spec-inside": { ready: ".spec-page" },
   "spec-result": { ready: ".spec-box" },
-  "specs-needs": { ready: ".needs-card" },
+  "specs-needs": { ready: ".spec-need" },
   agent: { ready: ".person-name-text", mentions: true },
   "agent-working": { ready: ".person-name-text", mentions: true },
   "agent-offline": { ready: ".person-name-text", mentions: true },

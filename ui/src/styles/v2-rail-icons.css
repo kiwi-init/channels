@@ -61,7 +61,7 @@
   outline: 2px solid var(--frame);
   background: var(--frame);
   color: var(--ink-2);
-  font: 500 0.625rem / 0.9375rem var(--ui);
+  font: 500 var(--t-stamp) / 0.9375rem var(--ui);
   text-align: center;
 }
 
@@ -102,7 +102,7 @@
   height: 0.8125rem;
   background: var(--decide);
   color: var(--ground);
-  font: 700 0.625rem / 1 var(--ui);
+  font: 600 var(--t-stamp) / 1 var(--ui);
 }
 
 .v2-icons .pip {

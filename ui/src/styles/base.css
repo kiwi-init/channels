@@ -187,7 +187,6 @@ kbd {
 .btn.is-primary {
   background: var(--ink);
   color: var(--on-ink);
-  font-weight: 600;
 }
 
 .btn.is-primary:hover:not(:disabled) {
