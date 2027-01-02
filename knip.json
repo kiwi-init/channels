@@ -9,7 +9,6 @@
     "dbus-send",
     "dbus-daemon",
     "gnome-keyring-daemon",
-    "gdbus",
     "xdotool",
     "xwininfo",
     "secret-tool"

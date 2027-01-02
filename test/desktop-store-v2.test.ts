@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createCipheriv, pbkdf2Sync, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { legacyPassword } from "../desktop/src/legacy-keys.ts";
 import { readLegacyStore, type LegacyRead } from "../desktop/src/legacy-store.ts";
+import type { KeyringSays } from "../desktop/src/secrets.ts";
 import { isSealed, keychainKey, openStore, readyMark, seal, STORE_FILE, unseal, type OpenStore, type StoreKey, type Ways } from "../desktop/src/store-v2.ts";
 
 const dirs: string[] = [];
@@ -717,18 +718,14 @@ describe("the keychain item", () => {
 });
 
 describe("a keyring that's there but cancelled or locked never costs the keys their sealing (T1566)", () => {
-  const withKeyring = (k: Keychain, keyring: { locked?: boolean; running?: boolean }): StoreKey => ({
-    ...k.key,
-    locked: async () => keyring.locked ?? false,
-    running: async () => keyring.running ?? false,
-  });
+  const withKeyring = (k: Keychain, says: KeyringSays): StoreKey => ({ ...k.key, keyring: async () => says });
 
   test("a sealed store whose key the keyring holds but kept locked is refused as locked, not as a lost key", async () => {
     const dir = folder();
     const raw = seal(JSON.stringify(STORE), randomBytes(32));
     put(dir, STORE_FILE, raw);
     const k = keychain();
-    const s = await openStore({ dir, key: withKeyring(k, { locked: true, running: true }), legacy: NO_LEGACY, platform: "linux" });
+    const s = await openStore({ dir, key: withKeyring(k, { kind: "held" }), legacy: NO_LEGACY, platform: "linux" });
     expect(s.kind === "unreadable" && s.cause).toBe("locked");
     expect(k.sets()).toBe(0);
     expect(read(dir).equals(raw)).toBe(true);
@@ -737,14 +734,14 @@ describe("a keyring that's there but cancelled or locked never costs the keys th
   test("a sealed store with no key anywhere is still the lost-key refusal", async () => {
     const dir = folder();
     put(dir, STORE_FILE, seal(JSON.stringify(STORE), randomBytes(32)));
-    const s = await openStore({ dir, key: withKeyring(keychain(), { locked: false, running: true }), legacy: NO_LEGACY, platform: "linux" });
+    const s = await openStore({ dir, key: withKeyring(keychain(), { kind: "not-held" }), legacy: NO_LEGACY, platform: "linux" });
     expect(s.kind === "unreadable" && s.cause).toBe("keyless");
   });
 
   test("a first run whose new key a running keyring refused is refused as locked, and writes no store", async () => {
     const dir = folder();
     const k = keychain(null, { set: "the prompt was dismissed" });
-    const s = await openStore({ dir, key: withKeyring(k, { running: true }), legacy: NO_LEGACY, platform: "linux" });
+    const s = await openStore({ dir, key: withKeyring(k, { kind: "not-held" }), legacy: NO_LEGACY, platform: "linux" });
     expect(s.kind === "unreadable" && s.cause).toBe("locked");
     expect(existsSync(join(dir, STORE_FILE))).toBe(false);
   });
@@ -752,9 +749,58 @@ describe("a keyring that's there but cancelled or locked never costs the keys th
   test("a first run with no keyring running keeps the unencrypted store it always did, and says so", async () => {
     const dir = folder();
     const k = keychain(null, { get: "no secret service", set: "no secret service" });
-    const s = opened(await openStore({ dir, key: withKeyring(k, { running: false }), legacy: NO_LEGACY, platform: "linux" }));
+    const s = opened(await openStore({ dir, key: withKeyring(k, { kind: "no-keyring" }), legacy: NO_LEGACY, platform: "linux" }));
     expect(s.sealed).toBe(false);
     expect(s.noKeychain).toBe("no secret service");
+  });
+});
+
+describe("an item that holds no usable key (#4051)", () => {
+  const answers = (k: Keychain, first: string[]): StoreKey => ({ ...k.key, get: async () => first.shift() ?? k.key.get() });
+  const KEY = randomBytes(32);
+  const kept = (dir: string): string[] => readdirSync(dir).map((name) => `${name} ${read(dir, name).toString("base64")}`);
+
+  test("is asked for a second time, and the key it gives then is used, not replaced", async () => {
+    for (const first of ["", "garbled"]) {
+      const dir = folder();
+      put(dir, STORE_FILE, seal(JSON.stringify(STORE), KEY));
+      const k = keychain(KEY.toString("base64"));
+      expect(opened(await openStore({ dir, key: answers(k, [first]), legacy: NO_LEGACY, platform: "linux" })).json).toEqual(STORE);
+      const fresh = keychain(KEY.toString("base64"));
+      await openStore({ dir: folder(), key: answers(fresh, [first]), legacy: NO_LEGACY, platform: "linux" });
+      expect([k.sets(), fresh.sets()]).toEqual([0, 0]);
+    }
+  });
+
+  test("is never written over while any sealed copy is there, whichever it is", async () => {
+    for (const name of [STORE_FILE, `${STORE_FILE}.bak`, `${STORE_FILE}.prev`, `${STORE_FILE}.prev-1798857482000`])
+      for (const value of ["", "garbled"]) {
+        const dir = folder();
+        put(dir, name, seal(JSON.stringify(STORE), KEY));
+        const before = kept(dir);
+        const k = keychain(value);
+        const s = await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "linux" });
+        expect(s).toMatchObject({ kind: "unreadable", cause: "keyless", file: join(dir, name) });
+        expect(k.sets()).toBe(0);
+        expect(kept(dir)).toEqual(before);
+      }
+  });
+
+  test("doesn't keep somebody out whose store isn't sealed, and isn't written over there either while a sealed copy is kept", async () => {
+    const dir = folder();
+    put(dir, STORE_FILE, JSON.stringify(STORE));
+    put(dir, `${STORE_FILE}.prev`, seal("{}", KEY));
+    const k = keychain("");
+    expect(opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "linux" }))).toMatchObject({ json: STORE, sealed: false });
+    expect(k.sets()).toBe(0);
+  });
+
+  test("is replaced on a first start, where no copy needs it", async () => {
+    for (const value of ["", "garbled"]) {
+      const k = keychain(value);
+      expect(opened(await openStore({ dir: folder(), key: k.key, legacy: NO_LEGACY, platform: "linux" })).sealed).toBe(true);
+      expect(k.sets()).toBe(1);
+    }
   });
 });
 

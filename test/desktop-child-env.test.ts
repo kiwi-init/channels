@@ -7,7 +7,7 @@ import { childEnv, sessionEnv } from "../desktop/src/child-env.ts";
 type Node = { type: string; start: number; end: number } & Record<string, unknown>;
 
 const SPAWNERS = new Set(["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]);
-const ENV_BUILDERS = new Set(["childEnv", "daemonEnv", "CHILD_ENV", "browserEnv", "unpackedStart"]);
+const ENV_BUILDERS = new Set(["childEnv", "daemonEnv", "CHILD_ENV", "browserEnv", "unpackedStart", "libraryPath"]);
 const PASSED_ON = ["desktop/src/open.ts"];
 const CHILD_PROCESS = new Set(["child_process", "node:child_process"]);
 

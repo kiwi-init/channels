@@ -38,6 +38,8 @@ export const waysBack = (opened: OpenStore | null): Ways | null => (opened?.kind
 export const REFUSAL_ADVICE: Record<Refusal, string> = {
   keychain: "Unlock your keychain, then quit and reopen Channels.",
   locked: "Unlock your keyring, then ask again.",
+  silent: "Your keyring service doesn't answer. Check that it's running, then ask again.",
+  library: "The library that reads your keyring isn't installed. Install libsecret (libsecret-1-0 on Ubuntu and Debian), then ask again.",
   keyless: "Its key is no longer in your keychain. Restore your keychain from a backup, then reopen Channels.",
   deleted:
     "Your keychain still holds the key of a store, but there's none here. Put it back from a backup, or pick another way on in Channels' window: it won't start over by itself, so a store can't be replaced without you noticing.",

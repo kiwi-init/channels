@@ -161,7 +161,7 @@ test("the broken-store dialog says what to do for its cause, not 'unlock your ke
   expect(message).not.toContain("Unlock your keychain");
   openStoreFile({ where: () => "/old/kiwi-store.bin", load: () => ({ ok: false, why: "the keyring is locked" }), save: () => {} });
   expect(brokenStore()?.message).toContain("Unlock your keychain, then quit and reopen Channels.");
-  expect(Object.keys(REFUSAL_ADVICE).sort()).toEqual(["copy", "deleted", "keychain", "keyless", "legacy", "legacy-keyless", "legacy-plain", "locked", "save"]);
+  expect(Object.keys(REFUSAL_ADVICE).sort()).toEqual(["copy", "deleted", "keychain", "keyless", "legacy", "legacy-keyless", "legacy-plain", "library", "locked", "save", "silent"]);
   const keyless = REFUSAL_ADVICE["legacy-keyless"];
   expect(keyless).toStartWith("Nothing was changed: that file stays as it is.");
   expect(keyless.indexOf("unlock or start it")).toBeLessThan(keyless.indexOf("move that file out of its folder"));
