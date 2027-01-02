@@ -14,6 +14,8 @@ enum Holder {
     /// This program, or a link to a version of ours that isn't there any more.
     Ours,
     Version(String),
+    /// A link to a copy of Kiwi kept somewhere else, which a person set.
+    LinkToOwnCopy(PathBuf),
     SomebodyElse,
     Unknown,
 }
@@ -31,6 +33,9 @@ fn stays(name: &Path, holder: &Holder) -> String {
     let name = name.display();
     match holder {
         Holder::Version(v) => format!("{name} is the newer {v}, so it stays as it is"),
+        Holder::LinkToOwnCopy(to) => {
+            format!("{name} is a link to {}, so it stays as it is", to.display())
+        }
         Holder::SomebodyElse => format!("{name} isn't Kiwi's, so it stays as it is"),
         _ => format!("I don't know what {name} is, so it stays as it is"),
     }
@@ -106,10 +111,11 @@ impl Place {
         if let Some(v) = self.version_at(&leads_to) {
             return Holder::Version(v);
         }
-        if !meta.is_file() {
+        if !leads_to.is_file() {
             return Holder::SomebodyElse;
         }
         match ask(name) {
+            Says::Version(_) if meta.is_symlink() => Holder::LinkToOwnCopy(leads_to),
             Says::Version(v) => Holder::Version(v),
             Says::SomethingElse => Holder::SomebodyElse,
             Says::Nothing => Holder::Unknown,
@@ -154,7 +160,11 @@ impl Place {
         let changed = free.iter().any(|n| real(&self.name(n)) != to);
         point_links(staged, &self.bin, &free)?;
         let _ = crate::paths::write_private(&self.bin.join(".current"), version.as_bytes());
-        Ok(Pointed { left, changed })
+        Ok(Pointed {
+            taken: free,
+            left,
+            changed,
+        })
     }
 
     /// The versions the names lead to now.
@@ -176,9 +186,21 @@ fn newest(held: &[(&str, Holder)], than: &str) -> Option<String> {
 }
 
 pub(super) struct Pointed {
+    /// The names that lead to the version now.
+    taken: Vec<&'static str>,
     /// Why each name that wasn't taken stays as it is.
     pub left: Vec<String>,
     pub changed: bool,
+}
+
+impl Pointed {
+    /// Where the version is found, and what to type to run it.
+    pub fn reached_by(&self, bin: &Path, staged: &Path) -> (PathBuf, String) {
+        match self.taken.first() {
+            Some(name) => (bin.join(bin_file(name)), name.to_string()),
+            None => (staged.to_path_buf(), staged.display().to_string()),
+        }
+    }
 }
 
 /// Ask a program in `bin` what it is. A script is never Kiwi's, so somebody's own isn't run.
@@ -330,7 +352,12 @@ mod tests {
         assert_eq!(is("dead", unasked()), Holder::Ours);
         assert_eq!(is("dead-relative", unasked()), Holder::Ours);
         assert_eq!(is("dead-elsewhere", unasked()), Holder::Unknown);
-        assert_eq!(is("theirs", unasked()), Holder::SomebodyElse);
+        let copy = s.at("other/tool");
+        let line = stays(Path::new("chn"), &is("theirs", unasked()));
+        let says = format!("chn is a link to {}, so it stays as it is", copy.display());
+        assert_eq!(line, says);
+        assert_eq!(is("theirs", Says::SomethingElse), Holder::SomebodyElse);
+        assert_eq!(is("theirs", Says::Nothing), Holder::Unknown);
         assert_eq!(is("folder", unasked()), Holder::SomebodyElse);
         assert_eq!(is("plain", unasked()), Holder::Version("9.9.9".into()));
         assert_eq!(is("plain", Says::SomethingElse), Holder::SomebodyElse);
@@ -375,6 +402,14 @@ mod tests {
 
         let first = place.point(&staged, "2.0.0", &exe).unwrap();
         assert!(first.changed);
+        let reached = first.reached_by(&place.bin, &staged);
+        assert_eq!(reached, (place.bin.join("kiwi"), "kiwi".into()));
+        let none = Pointed {
+            taken: Vec::new(),
+            ..first
+        };
+        assert_eq!(none.reached_by(&place.bin, &staged).0, staged);
+        let first = none;
         assert_eq!(first.left.len(), 2, "{:?}", first.left);
         assert!(first.left[0].contains("is the newer 3.0.0"));
         assert!(first.left[1].contains("isn't Kiwi's"));

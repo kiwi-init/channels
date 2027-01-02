@@ -117,6 +117,18 @@ describe.skipIf(!rust)("the TypeScript command's own upgrade takes the Rust one 
     for (const name of NAMES) expect(readlinkSync(join(at.bin, name))).toBe(join(at.home, "versions", version, "channels"));
   });
 
+  test("a link that a person set to a copy of Kiwi's own stays, and the line says where it leads", async () => {
+    const at = installed("in its version's folder");
+    const copy = join(at.home, "tools", "my-channels");
+    mkdirSync(join(at.home, "tools"));
+    copyFileSync(rust!, copy);
+    symlinkSync(copy, join(at.bin, "chn"));
+    const lines = await upgraded(at);
+    expect(lines).toContain(`${join(at.bin, "chn")} is a link to ${copy}, so it stays as it is`);
+    expect(lines).not.toContain("isn't Kiwi's");
+    expect(readlinkSync(join(at.bin, "chn"))).toBe(copy);
+  });
+
   test("a link that leads nowhere we know stays, and the line says just that", async () => {
     const at = installed("in its version's folder");
     symlinkSync(join(at.home, "nowhere"), join(at.bin, "chn"));

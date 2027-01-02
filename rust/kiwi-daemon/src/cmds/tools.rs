@@ -1962,17 +1962,14 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
         .iter()
         .map(|why| format!("\nnote: {why}"))
         .collect();
+    let (at, name) = pointed.reached_by(bin, &staged);
     done(
         format!(
-            "upgraded channels {installed} → {version} at {}. The daemon restarts on the next channels command.{notes}",
-            link_path(bin).display()
+            "upgraded channels {installed} → {version} at {}. The daemon restarts on the next {name} command.{notes}",
+            at.display()
         ),
         json!({ "from": installed, "to": version, "updated": true, "pruned": pruned, "restart": true }),
     )
-}
-
-fn link_path(bin: &Path) -> PathBuf {
-    bin.join(bin_file("channels"))
 }
 
 #[cfg(unix)]
