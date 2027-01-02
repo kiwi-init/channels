@@ -186,6 +186,47 @@ pub async fn request(
     }
 }
 
+const MOST_REDIRECTS: usize = 5;
+
+pub(crate) fn is_https(url: &str) -> bool {
+    Url::parse(url).is_some_and(|u| u.tls)
+}
+
+/// One GET that goes where its answers send it, as long as `may` allows the address. `timeout`
+/// is for all of it together.
+pub(crate) async fn follow(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+    may: fn(&str) -> bool,
+) -> Result<Response, Unreachable> {
+    let fail = |why: String| Unreachable {
+        origin: Url::parse(url).map_or_else(|| url.to_string(), |u| u.origin()),
+        why,
+        broken: false,
+    };
+    let all = async {
+        let mut at = url.to_string();
+        for _ in 0..=MOST_REDIRECTS {
+            let got = request(&at, "GET", headers, None, timeout).await?;
+            let next = match got.status {
+                301 | 302 | 303 | 307 | 308 => got.header("location").map(str::to_string),
+                _ => None,
+            };
+            let Some(next) = next else { return Ok(got) };
+            if !may(&next) {
+                let to = Url::parse(&next).map_or("no web address".into(), |u| u.origin());
+                return Err(fail(format!("redirected to {to}, only https is followed")));
+            }
+            at = next;
+        }
+        Err(fail(format!("more than {MOST_REDIRECTS} redirects")))
+    };
+    tokio::time::timeout(timeout, all)
+        .await
+        .unwrap_or_else(|_| Err(fail(format!("no answer in {}s", timeout.as_secs()))))
+}
+
 const READ_BYTES: usize = 8192;
 
 #[cfg(test)]
@@ -493,6 +534,94 @@ mod tests {
             s.write_all(answer).await.unwrap();
         });
         at
+    }
+
+    type Asked = Arc<std::sync::Mutex<Vec<String>>>;
+
+    async fn serve(answer: impl Fn(&str, &str) -> String + Send + 'static) -> (String, Asked) {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let asked = Asked::default();
+        let (here, heard) = (at.clone(), asked.clone());
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut got = Vec::new();
+                while find(&got, b"\r\n\r\n").is_none() {
+                    assert!(s.read_buf(&mut got).await.unwrap() > 0);
+                }
+                let head = String::from_utf8(got).unwrap();
+                let path = head.split(' ').nth(1).unwrap().to_string();
+                if path == "/slow" {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
+                let said = answer(&here, &path);
+                heard.lock().unwrap().push(path);
+                let _ = s.write_all(said.as_bytes()).await;
+            }
+        });
+        (at, asked)
+    }
+
+    fn sent_on(to: &str) -> String {
+        format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\n\r\n")
+    }
+
+    const FILE: &str = "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nfile";
+
+    #[tokio::test]
+    async fn a_download_is_followed_to_where_the_file_is() {
+        let t = Duration::from_secs(5);
+        let (store, asked) = serve(|_, _| FILE.into()).await;
+        let (at, _) = serve(move |_, path| match path {
+            "/sums" => sent_on(&format!("{store}/file?sig=a%2Fb")),
+            "/gone" => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".into(),
+            _ => "HTTP/1.1 302 Found\r\ncontent-length: 0\r\n\r\n".into(),
+        })
+        .await;
+        let get = async |path: &str| {
+            let url = format!("{at}{path}");
+            follow(&url, &[], t, |_| true).await.unwrap()
+        };
+        let file = get("/sums").await;
+        assert_eq!((file.status, file.body.as_slice()), (200, &b"file"[..]));
+        assert_eq!(*asked.lock().unwrap(), ["/file?sig=a%2Fb"]);
+        assert_eq!(get("/gone").await.status, 404);
+        assert_eq!(get("/nowhere").await.status, 302);
+    }
+
+    #[tokio::test]
+    async fn a_download_is_not_followed_to_an_address_without_https() {
+        let t = Duration::from_secs(5);
+        let (store, asked) = serve(|_, _| FILE.into()).await;
+        let to = store.clone();
+        let (at, _) = serve(move |_, path| match path {
+            "/plain" => sent_on(&format!("{to}/file?sig=secret")),
+            _ => sent_on("file:///etc/passwd"),
+        })
+        .await;
+        let why = async |path: &str| {
+            let url = format!("{at}{path}");
+            follow(&url, &[], t, is_https).await.unwrap_err().why
+        };
+        let plain = format!("redirected to {store}, only https is followed");
+        assert_eq!(why("/plain").await, plain);
+        let none = "redirected to no web address, only https is followed";
+        assert_eq!(why("/file").await, none);
+        assert!(asked.lock().unwrap().is_empty());
+        assert!(is_https("https://example.test/a"));
+    }
+
+    #[tokio::test]
+    async fn a_download_that_goes_in_a_circle_ends_and_has_one_time_limit() {
+        let (at, asked) = serve(|here, path| sent_on(&format!("{here}{path}"))).await;
+        let why = async |path: &str, secs: u64| {
+            let (url, t) = (format!("{at}{path}"), Duration::from_secs(secs));
+            follow(&url, &[], t, |_| true).await.unwrap_err().why
+        };
+        assert_eq!(why("/round", 5).await, "more than 5 redirects");
+        assert_eq!(asked.lock().unwrap().len(), 6);
+        assert_eq!(why("/slow", 1).await, "no answer in 1s");
     }
 
     #[tokio::test(start_paused = true)]

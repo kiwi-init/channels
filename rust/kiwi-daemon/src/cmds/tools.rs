@@ -1874,7 +1874,7 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
     }
 
     let base = format!("{}/download/v{version}", kiwi_core::update::RELEASES);
-    let sums = kiwi_daemon_http_request(&format!("{base}/SHA256SUMS"), 120)
+    let sums = download(&format!("{base}/SHA256SUMS"))
         .await
         .map_err(|e| fail(format!("could not download SHA256SUMS ({})", e.why)))?;
     if !(200..300).contains(&sums.status) {
@@ -1883,7 +1883,7 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
             sums.status
         )));
     }
-    let sig = kiwi_daemon_http_request(&format!("{base}/SHA256SUMS.minisig"), 120)
+    let sig = download(&format!("{base}/SHA256SUMS.minisig"))
         .await
         .map_err(|_| {
             fail("the release carries no SHA256SUMS.minisig; your installed channels was kept")
@@ -1908,7 +1908,7 @@ async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
             "SHA256SUMS does not contain one valid checksum for {gz_name}"
         ))
     })?;
-    let packed = kiwi_daemon_http_request(&format!("{base}/{gz_name}"), 120)
+    let packed = download(&format!("{base}/{gz_name}"))
         .await
         .map_err(|e| fail(format!("could not download {gz_name} ({})", e.why)))?;
     if !(200..300).contains(&packed.status) {
@@ -1993,6 +1993,14 @@ async fn kiwi_daemon_http_request(
         std::time::Duration::from_secs(secs),
     )
     .await
+}
+
+/// One file of a release. GitHub answers with a redirect to where the file is.
+async fn download(
+    url: &str,
+) -> Result<crate::session::http::Response, crate::session::http::Unreachable> {
+    use crate::session::http::{follow, is_https};
+    follow(url, &HEADERS, std::time::Duration::from_secs(120), is_https).await
 }
 
 /// The file a channels name is linked as: `channels` on unix, `channels.exe` on Windows.

@@ -91,6 +91,17 @@ pub fn connect() -> Result<Conn, Error> {
     }
 }
 
+/// For what puts this command's names in place: an older daemon counts from its own version, and
+/// would put an older one there. So that one counts as none.
+pub(crate) fn connect_unless_older() -> Result<Conn, Error> {
+    match look()? {
+        Found::Current(c) => Ok(c),
+        Found::Older(..) | Found::Nothing => {
+            Err(Error::NoDaemon(kiwi_ipc::socket_path(&client::home())))
+        }
+    }
+}
+
 pub(crate) fn that_checks_seen(mut c: Conn) -> Result<Conn, Error> {
     let said = c.call("hello", &Map::new())?;
     if said.get(kiwi_ipc::CHECKS_SEEN) == Some(&Value::Bool(true)) {

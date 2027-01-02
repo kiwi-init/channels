@@ -295,6 +295,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     }
     let sock = kiwi_ipc::socket_path(&client::home());
     let without = missing(&params.path);
+    let updates = params.path.as_slice() == ["update"];
     let ask = |body: &Map<String, Value>| {
         // Only the first connection starts a daemon: a listener that lost its own waits for it to
         // come back, so `daemon stop` holds.
@@ -304,6 +305,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
             || {
                 let conn = match std::mem::take(&mut first) {
                     true if without == Missing::Start => daemon::open(),
+                    true if updates => daemon::connect_unless_older(),
                     true => daemon::connect(),
                     false => client::Conn::open(None),
                 }?;
