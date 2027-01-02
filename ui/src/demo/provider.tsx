@@ -24,7 +24,7 @@ import { withDepartedDms } from "./departed-dms.ts"
 import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
 import { numberedDemo, withNumbered } from "~/demo/numbered"
-import { reasonKey, reasonTaken } from "~/tasks/drafts"
+import { answerTaken, reasonKey, reasonTaken, stepAnswered } from "~/tasks/drafts"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
@@ -60,7 +60,7 @@ import { wordsRaw, wrote } from "~/words"
 import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
-import { demoSave, playedBySomeone, withFact } from "~/demo/someone"
+import { changedBySomeone, demoSave, playedBySomeone, withFact } from "~/demo/someone"
 import { forgetKeptWords } from "~/v2/kept-words"
 
 const demoStart = () => ({ id: "demo-start", label: "studio-laptop", os: "Linux", at: Date.now() - 86_400_000, ends: Date.now() + 6 * 86_400_000 })
@@ -1034,8 +1034,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => {
           const c = s.channels.get(part.code)
           if (!c) return s
-          const next = part.kind === "fact" ? withFact(c, part.key, part.value, part.by) : { ...c, goal: part.text || undefined }
-          return { ...s, channels: new Map(s.channels).set(part.code, next), seq: s.seq + 1 }
+          return { ...s, channels: new Map(s.channels).set(part.code, changedBySomeone(c, part)), seq: s.seq + 1 }
         })
       ),
     []
@@ -1138,7 +1137,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             return { ...m, reactions }
           }),
         })),
-      editMessage: (code, seq, text) => edit(code, (c) => ({ ...c, messages: c.messages.map((m) => (m.seq === seq ? { ...m, text: wrote(text), edited: Date.now() } : m)) })),
+      editMessage: (code, seq, text) => demoSave(() => edit(code, (c) => ({ ...c, messages: c.messages.map((m) => (m.seq === seq ? { ...m, text: wrote(text), edited: Date.now() } : m)) }))),
       deleteMessage: (code, seq) =>
         edit(code, (c) => ({
           ...c,
@@ -1154,23 +1153,28 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           asks: c.asks.map((a) => (a.kind === "permission" && a.id === id ? { ...a, answer: { allow, by: c.you, at: Date.now() } } : a)),
           tasks: c.tasks.map((t) => (c.asks.some((a) => a.kind === "permission" && a.id === id && a.task === t.id) ? { ...t, status: allow ? "doing" : "todo" } : t)),
         })),
-      answerStep: (code, id, reply) =>
+      answerStep: (code, id, reply) => {
+        answerTaken(code, id, stepAnswered(reply))
         edit(code, (c) => ({
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(stepReplyText(reply)), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
-        })),
+        }))
+      },
       answerQuestion: async (code, id, text) => {
+        answerTaken(code, id, { ask: text })
         edit(code, (c) => ({
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(text), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
         }))
         return true
       },
-      overrule: (code, id, text) =>
+      overrule: (code, id, text) => {
+        answerTaken(code, id, { overrule: text })
         edit(code, (c) => ({
           ...c,
           ...(c.settled ? { settled: c.settled.map((s) => (s.id === id ? { ...s, overruled: { text: wrote(text), at: Date.now() } } : s)) } : {}),
-        })),
+        }))
+      },
       answerJoin: (code, id, letIn, choice) =>
         edit(code, (c) => {
           const ask = c.asks.find((a) => a.kind === "join" && a.id === id)
@@ -1266,12 +1270,14 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       finishTask: (code, id) => went(editTask(code, id, (t) => ({ ...t, status: "done", updatedAt: Date.now() }))),
       reopenTask: (code, id) => editTask(code, id, (t) => ({ ...t, status: "todo", updatedAt: Date.now() })),
       editTask: (code, id, change) =>
-        editTask(code, id, (t) => ({
-          ...t,
-          ...(change.title?.trim() ? { title: wrote(change.title.trim()) } : {}),
-          ...(change.detail !== undefined ? { detail: change.detail.trim() ? wrote(change.detail.trim()) : undefined } : {}),
-          updatedAt: Date.now(),
-        })),
+        demoSave(() =>
+          editTask(code, id, (t) => ({
+            ...t,
+            ...(change.title?.trim() ? { title: wrote(change.title.trim()) } : {}),
+            ...(change.detail !== undefined ? { detail: change.detail.trim() ? wrote(change.detail.trim()) : undefined } : {}),
+            updatedAt: Date.now(),
+          }))
+        ),
       deleteTask: (code, id) => went(edit(code, (c) => ({ ...c, tasks: c.tasks.filter((t) => t.id !== id) }))),
       cancelTask: (code, id, why) => {
         reasonTaken(reasonKey(code, id, "cancel"), why)

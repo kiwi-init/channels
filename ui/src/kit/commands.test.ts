@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { channelOf, keyRan, onCommand, runCommand } from "~/kit/commands"
+import { channelOf, closeAsked, keyRan, onCloseFront, onCommand, runCommand } from "~/kit/commands"
 
 describe("a menu item runs what its shortcut runs, once (T1851)", () => {
   test("a command reaches whoever listens, until they stop", () => {
@@ -27,5 +27,47 @@ describe("a menu item runs what its shortcut runs, once (T1851)", () => {
     expect(channelOf("channel-1")).toBe(1)
     expect(channelOf("channel-9")).toBe(9)
     expect(channelOf("settings")).toBeNull()
+  })
+})
+
+describe("Close, asked by the app", () => {
+  const window = { what: "window", close: () => void closed.push("window") }
+  const panel = { what: {}, close: () => void closed.push("panel") }
+  const closed: string[] = []
+
+  test("what is in front closes only when the app says the request is still open", async () => {
+    closed.length = 0
+    const stop = onCloseFront(() => panel)
+    await closeAsked(1, async (request) => request === 1)
+    expect(closed).toEqual(["panel"])
+    await closeAsked(2, async () => false)
+    await closeAsked(3, () => Promise.reject(new Error("gone")))
+    expect(closed).toEqual(["panel"])
+    stop()
+  })
+
+  test("what went away while the app answered takes nothing else with it, and what came up meanwhile stays", async () => {
+    closed.length = 0
+    let front: { what: unknown; close: () => void } = panel
+    const stop = onCloseFront(() => front)
+    for (const [before, after] of [
+      [panel, window],
+      [window, panel],
+      [panel, { ...panel, what: {} }],
+    ] as const) {
+      front = before
+      await closeAsked(1, async () => {
+        front = after
+        return true
+      })
+    }
+    expect(closed).toEqual([])
+    stop()
+  })
+
+  test("a page that can't close anything yet doesn't take the request, so the app closes the window", async () => {
+    const asked: number[] = []
+    await closeAsked(4, async (request) => asked.push(request) > 0)
+    expect(asked).toEqual([])
   })
 })

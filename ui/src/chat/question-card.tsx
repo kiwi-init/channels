@@ -24,6 +24,7 @@ import { useAct } from "~/nav"
 import { nickname } from "~/names"
 import { viewImage } from "~/chat/image-view"
 import { earlierAnswer, oneLine } from "~/chat/earlier"
+import { answerKey, useBox } from "~/tasks/drafts"
 import { heldKey } from "~/v2/held"
 
 type Handoff = NonNullable<QuestionAsk["handoff"]>
@@ -92,7 +93,7 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
   const { actions } = useAct()
   const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const free = !ask.step && !ask.handoff && ask.options.length === 0
-  const [other, setOther] = useState<string | null>(free ? "" : null)
+  const { text: other, type: setOther, open: openOther, cancel: cancelOther } = useBox(answerKey(channel.code, ask.id, "ask"), free)
   const now = useNow(ask.answer ? undefined : ask.handoff?.expiresAt)
   const asker = nickname(channel, ask.from)
   const tasks = useMemo(() => new Set(channel.tasks.map((t) => t.id)), [channel.tasks])
@@ -142,13 +143,13 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
             <button type="button" className="btn is-quiet is-small" disabled={busy} onClick={() => actions.answerQuestion(channel.code, ask.id, HANDOFF_FAILED)}>
               {t("chat.question.card.couldnt")}
             </button>
-            <button type="button" className="btn is-quiet is-small" onClick={() => setOther("")}>
+            <button type="button" className="btn is-quiet is-small" onClick={openOther}>
               {t("chat.question.card.something.else")}
             </button>
           </div>
         )}
         {ask.step && <StepHow step={ask.step} you={[channel.you, nickname(channel, channel.you)]} text={(s) => <InlineText text={s} channel={channel} before={Number(ask.id)} />} />}
-        {ask.step && other === null && <StepAnswer busy={busy} onAnswer={(reply) => actions.answerStep(channel.code, ask.id, reply)} onElse={() => setOther("")} />}
+        {ask.step && other === null && <StepAnswer code={channel.code} id={ask.id} busy={busy} onAnswer={(reply) => actions.answerStep(channel.code, ask.id, reply)} onElse={openOther} />}
         {ask.options.length > 0 && (
           <ol className="ask-options">
             {ask.options.map((o, i) => (
@@ -163,7 +164,7 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
           </ol>
         )}
         {(ask.step || (ask.handoff && ask.handoff.expiresAt > now)) && other === null ? null : other === null ? (
-          <button type="button" className={choice ? "ask-option is-else" : "btn is-quiet is-small"} onClick={() => setOther("")}>
+          <button type="button" className={choice ? "ask-option is-else" : "btn is-quiet is-small"} onClick={openOther}>
             {t("chat.question.card.something.else")}
           </button>
         ) : (
@@ -189,7 +190,7 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
                     if (e.key === "Enter") e.preventDefault()
                     return
                   }
-                  if (e.key === "Escape" && !free) setOther(null)
+                  if (e.key === "Escape" && !free) cancelOther()
                 }}
               />
               <button type="submit" className="btn is-primary is-small" disabled={busy || !other.trim()}>

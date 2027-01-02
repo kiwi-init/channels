@@ -40,6 +40,7 @@ import { answerOnce, forgetAnswers, overruleOnce } from "~/live/answering"
 import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
+import { stepAnswered } from "~/tasks/drafts"
 
 const manage = () => import("~/live/manage")
 const rare = () => import("~/live/rare")
@@ -233,14 +234,14 @@ export function makeActions(): Actions {
         const mine = run.state.reactions.get(seq)?.get(run.me)?.emoji === emoji
         await event(run, "reaction", { op: "react", seq, emoji: mine ? null : emoji })
       }),
-    editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
+    editMessage: (code, seq, text) => new Promise((done) => void worked(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text, () => done(true))).then(done)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
     correctLine: async (code, seq, edited, line, refusedAfter) => (await rare()).correctLine(code, seq, edited, line, refusedAfter),
     isDeleted: (code, seq) => openedRun(code)?.state.deleted.has(seq) ?? false,
-    answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
+    answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, {}, async () => (await rare()).answerPermission(code, id, allow))),
     answerQuestion: async (code, id, text) =>
       (await tried(t("live.actions.not.answered"), () =>
-        answerOnce(code, id, async () => {
+        answerOnce(code, id, { ask: text }, async () => {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
@@ -249,7 +250,7 @@ export function makeActions(): Actions {
       )) ?? false,
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), () =>
-        overruleOnce(code, id, async () => {
+        overruleOnce(code, id, text, async () => {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
@@ -257,9 +258,9 @@ export function makeActions(): Actions {
           return sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
         })
       ),
-    answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
+    answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, stepAnswered(reply), async () => (await rare()).answerStep(code, id, reply))),
     answerJoin: (code, id, yes, choice) =>
-      attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
+      attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, {}, async () => (await manage()).answerJoin(code, id, yes, choice))),
     endStep: (code, id, step, on) => decide(code, id, on, t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step, on)),
     approveTask: (code, id, approve, on, why) =>
       decide(code, id, on, t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, on, why)),
@@ -276,7 +277,7 @@ export function makeActions(): Actions {
     finishTask: (code, id, on) => decide(code, id, on, t("live.actions.status.not.changed"), async () => (await rare()).finishTask(code, id, on)),
     reopenTask: (code, id) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).reopenTask(code, id)),
     cancelTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why, on)),
-    editTask: (code, id, change) => attempt(t("live.actions.not.saved"), async () => (await rare()).editTask(code, id, change)),
+    editTask: (code, id, change) => worked(t("live.actions.not.saved"), async () => (await rare()).editTask(code, id, change)),
     deleteTask: (code, id, on) => decide(code, id, on, t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id, on)),
     assignTask: (code, id, to, why) =>
       attempt(t("live.actions.not.assigned"), async () => {

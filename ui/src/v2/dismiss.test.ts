@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { closeAsked, onCloseFront } from "~/kit/commands"
 import { openMenu } from "~/kit/menu-open"
-import { closeTopLayer, pushLayer, scrimDismiss, shouldDismissTarget } from "~/v2/dismiss"
+import { navigate, startNav } from "~/nav"
+import { inFront, pushLayer, scrimDismiss, shouldDismissTarget } from "~/v2/dismiss"
 import { pushTrap } from "~/v2/trap"
 
 type AnyListener = (e: Event) => void
@@ -240,7 +242,7 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, "getComputedStyle")
 })
 
-describe("v2 layer Escape and closeTopLayer stack", () => {
+describe("v2 layer Escape and inFront stack", () => {
   test("modal layers outrank non-modal layers and unwind in LIFO order", () => {
     const dom = makeDom()
     const closed: string[] = []
@@ -268,7 +270,7 @@ describe("v2 layer Escape and closeTopLayer stack", () => {
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
   })
 
-  test("native dialog or open popover suppresses Escape while closeTopLayer closes them one layer at a time", () => {
+  test("native dialog or open popover suppresses Escape while inFront closes them one layer at a time", () => {
     const dom = makeDom()
     const events: string[] = []
 
@@ -301,26 +303,26 @@ describe("v2 layer Escape and closeTopLayer stack", () => {
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
     expect(events).toEqual([])
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover"])
 
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover", "dialog"])
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(openMenu.get()).toBeNull()
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover", "dialog", "sheet"])
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["popover", "dialog", "sheet", "drawer"])
 
-    expect(closeTopLayer()).toBe(false)
+    expect(inFront()).toBeNull()
   })
 
-  test("closeTopLayer falls back to cancel event + close() when requestClose is absent", () => {
+  test("inFront falls back to cancel event + close() when requestClose is absent", () => {
     const dom = makeDom()
     const events: string[] = []
     const dialog = dom.createEl(["dialog[open]"])
@@ -333,23 +335,59 @@ describe("v2 layer Escape and closeTopLayer stack", () => {
       dialog.matchesSet.delete("dialog[open]")
     }
 
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(events).toEqual(["cancel", "close"])
   })
 
-  test("non-modal Escape and closeTopLayer are suppressed while an aria-modal dialog is open", () => {
+  test("non-modal Escape and inFront are suppressed while an aria-modal dialog is open", () => {
     const dom = makeDom()
     const modal = dom.createEl(["[aria-modal='true']:not(dialog)"])
     const closed: string[] = []
     track(pushLayer(() => closed.push("drawer"), false))
 
     expect(dom.dispatch("keydown", { key: "Escape" }).prevented).toBe(false)
-    expect(closeTopLayer()).toBe(false)
+    expect(inFront()).toBeNull()
     expect(closed).toEqual([])
 
     modal.isConnected = false
-    expect(closeTopLayer()).toBe(true)
+    inFront()?.close()
     expect(closed).toEqual(["drawer"])
+  })
+})
+
+describe("Close asks the app first, and the panel can show something else by then", () => {
+  const during = async (...meanwhile: Parameters<typeof navigate>[1][]) => {
+    makeDom()
+    let nav = navigate(startNav("c"), { to: "task", task: 12 })
+    const shut = () => void (nav = navigate(nav, { to: "panel", panel: null }))
+    const column = () => pushLayer(shut, false, () => JSON.stringify([nav.channel, nav.panel]))
+    let drop = column()
+    track(() => drop())
+    track(onCloseFront(() => inFront() ?? { what: "window", close: () => {} }))
+    await closeAsked(1, async () => {
+      for (const go of meanwhile) {
+        const had = nav.panel
+        nav = navigate(nav, go)
+        if (had && !nav.panel) drop()
+        else if (!had && nav.panel) drop = column()
+      }
+      return true
+    })
+    return nav.panel
+  }
+
+  test("another task in the same column stays, the task that was there closes", async () => {
+    expect(await during({ to: "task", task: 14 })).toEqual({ kind: "task", task: 14 })
+    expect(await during()).toBeNull()
+  })
+
+  test("the same task, closed and opened again meanwhile, stays", async () => {
+    expect(await during({ to: "task", task: 12 }, { to: "task", task: 12 })).toEqual({ kind: "task", task: 12 })
+  })
+
+  test("the column says what it shows", () => {
+    const shell = readFileSync(join(import.meta.dir, "shell.tsx"), "utf8")
+    expect(shell).toContain("useDismiss(over, shut, root, { shows })\n  useEscape(!over, shut, { shows })")
   })
 })
 

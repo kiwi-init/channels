@@ -1,10 +1,13 @@
 import "~/i18n/en/chat-later"
+import "~/i18n/en/v2"
 import PencilSimpleGlyph from "@phosphor-icons/core/light/pencil-simple-light.svg"
 import TrashGlyph from "@phosphor-icons/core/light/trash-light.svg"
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef } from "react"
 import { createPortal } from "react-dom"
 
 import { tooLong } from "~/chat/drafts"
+import { DraftMoved } from "~/v2/draft-moved"
+import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
 import { askDelete, EditHere, startEditing, stopAskingDelete, stopEditing, useAskingDelete } from "~/chat/editing"
 import { mentionNames } from "~/chat/linked"
 import { composing } from "~/chat/send-keys"
@@ -79,7 +82,18 @@ function Whole({ channel, m }: { channel: Channel; m: Message }) {
 
 function Editor({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
-  const [text, setText] = useState(wordsRaw(m.text))
+  const { code } = channel
+  const field = `edit/${m.seq}`
+  const now = wordsRaw(m.text)
+  const kept = drafts.useIn(code).get(field)
+  const text = wordsIn(kept, now)
+  const draft = unsaved(kept, now)
+  const moved = draft ? movedOn(draft, now) : null
+  const busy = !!kept?.saving
+  const stop = () => {
+    drafts.drop(code, field)
+    stopEditing()
+  }
   const area = useRef<HTMLTextAreaElement>(null)
   const mentions = useMemo(() => mentionNames(onePerPerson(channel.people), channel.former), [channel.people, channel.former])
   useEffect(() => {
@@ -90,32 +104,33 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
     el.setSelectionRange(el.value.length, el.value.length)
   }, [])
   const save = () => {
-    const next = text.trim()
-    if (next && next !== wordsRaw(m.text).trim()) {
-      const sent = mentions.sent(next)
-      const long = tooLong(sent)
-      if (long) {
-        announce(long, "error")
-        return
-      }
-      actions.editMessage(channel.code, m.seq, sent)
-    }
+    if (busy) return
+    if (!draft || !text.trim()) return stop()
+    const sent = mentions.sent(text.trim())
+    const long = tooLong(sent)
+    if (long) return announce(long, "error")
     stopEditing()
+    void saveDraft(code, field, draft, () => actions.editMessage(code, m.seq, sent))
   }
   return (
     <div className="msg-edit">
+      {moved && <DraftMoved how={moved} now={now} onDrop={() => drafts.drop(code, field)} />}
       <textarea
         ref={area}
         className="input msg-edit-text"
         aria-label={t("chat.changes.edit.message")}
         rows={Math.min(8, Math.max(2, text.split("\n").length))}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          const next = typedOver(kept, now, e.target.value)
+          if (next) drafts.keep(code, field, next)
+          else drafts.drop(code, field)
+        }}
         onKeyDown={(e) => {
           if (composing(e)) return
           if (e.key === "Escape") {
             e.preventDefault()
-            stopEditing()
+            stop()
           } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault()
             save()
@@ -124,11 +139,11 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
       />
       <p className="msg-edit-foot">
         <span className="dim">{t("chat.changes.edit.keys")}</span>
-        <button type="button" className="btn is-quiet is-small" onClick={stopEditing}>
+        <button type="button" className="btn is-quiet is-small" onClick={stop}>
           {t("chat.changes.cancel")}
         </button>
-        <button type="button" className="btn is-primary is-small" disabled={!text.trim()} onClick={save}>
-          {t("chat.changes.save")}
+        <button type="button" className="btn is-primary is-small" disabled={busy || !text.trim()} onClick={save}>
+          {t(moved ? "v2.kept.save.mine" : "chat.changes.save")}
         </button>
       </p>
     </div>

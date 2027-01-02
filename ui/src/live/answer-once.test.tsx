@@ -17,6 +17,7 @@ import { publish, publishHome, type Run } from "~/live/store"
 import type { Ask, Channel } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { keptDrafts } from "~/chat/drafts"
+import { answerKey, reasonNow, setReason } from "~/tasks/drafts"
 import { Deck, sendHeld } from "~/v2/deck"
 
 const solo: Roster = [
@@ -148,6 +149,133 @@ describe("one pick sends one answer", () => {
     await settled()
     expect(r.card()).toContain("You chose <b>A: yes</b>")
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
+  })
+
+  test("words typed for a question stay when the answer isn't sent, and go once it is in the channel", async () => {
+    const typed = answerKey("c", "1", "ask")
+    const other = answerKey("c", "2", "ask")
+    setReason(typed, "maybe later")
+    setReason(other, "for another question")
+    const r = opened(choice)
+    actions.answerQuestion("c", "1", "maybe later")
+    await settled()
+    r.sent[0]?.fail(new Error("503"))
+    await settled()
+    expect(reasonNow(typed)).toBe("maybe later")
+    actions.answerQuestion("c", "1", "maybe later")
+    await settled()
+    r.sent[1]?.ok(2)
+    await settled()
+    expect(reasonNow(typed)).toBe("maybe later")
+    r.land(reply(2, "maybe later"))
+    await settled()
+    expect([reasonNow(typed), reasonNow(other)]).toEqual(["", "for another question"])
+    setReason(other, "")
+  })
+
+  test("only the words that were sent go: what was typed since stays, and so does what another answer left unsent", async () => {
+    const typed = answerKey("c", "1", "ask")
+    waits.land = 15
+    try {
+      const r = opened(choice)
+      setReason(typed, "first")
+      actions.answerQuestion("c", "1", "first")
+      await settled()
+      r.sent[0]?.ok(2)
+      setReason(typed, "second")
+      await new Promise((done) => setTimeout(done, 40))
+      expect(reasonNow(typed)).toBe("second")
+      r.land(reply(2, "first"))
+      await settled()
+      expect(reasonNow(typed)).toBe("second")
+    } finally {
+      waits.land = 30_000
+      setReason(typed, "")
+    }
+  })
+
+  test("words that were sent stay while the channel doesn't show the answer, and go when it does, however late", async () => {
+    const typed = answerKey("c", "1", "ask")
+    waits.land = 15
+    try {
+      const r = opened(choice)
+      setReason(typed, "first")
+      actions.answerQuestion("c", "1", "first")
+      await settled()
+      r.sent[0]?.ok(2)
+      await new Promise((done) => setTimeout(done, 40))
+      expect(reasonNow(typed)).toBe("first")
+      publish(null)
+      await settled()
+      r.show()
+      expect(reasonNow(typed)).toBe("first")
+      r.land(reply(2, "first"))
+      expect(reasonNow(typed)).toBe("")
+    } finally {
+      waits.land = 30_000
+      setReason(typed, "")
+    }
+  })
+
+  test("a step's way and reason go together or not at all, so a newer reason stays in sight", async () => {
+    const [reason, how] = (["step/reason", "step/how"] as const).map((box) => answerKey("c", "1", box))
+    for (const [changed, to] of [
+      [reason!, "second"],
+      [how!, "not-needed"],
+    ] as const) {
+      waits.land = 15
+      const r = opened(step)
+      try {
+        setReason(reason!, "first")
+        setReason(how!, "cant")
+        actions.answerStep("c", "1", { outcome: "cant", reason: "first" })
+        await settled()
+        await settled()
+        r.sent[0]?.ok(2)
+        await settled()
+        setReason(changed, to)
+        const kept = [reasonNow(reason!), reasonNow(how!)]
+        await new Promise((done) => setTimeout(done, 40))
+        expect(r.card()).toContain(`value="${kept[0]}"`)
+        r.land(reply(2, "first"))
+        await settled()
+        expect([reasonNow(reason!), reasonNow(how!)]).toEqual(kept)
+      } finally {
+        waits.land = 30_000
+        setReason(reason!, "")
+        setReason(how!, "")
+        forgetAnswers("c")
+      }
+    }
+  })
+
+  test("a step: the sent reason goes, the output typed beside it stays", async () => {
+    const [output, reason, how] = (["step/output", "step/reason", "step/how"] as const).map((box) => answerKey("c", "1", box))
+    const r = opened(step)
+    setReason(output!, "half a log")
+    setReason(reason!, "no login here")
+    setReason(how!, "cant")
+    actions.answerStep("c", "1", { outcome: "cant", reason: "no login here" })
+    await settled()
+    await settled()
+    r.sent[0]?.ok(2)
+    r.land(reply(2, "no login here"))
+    await settled()
+    expect([output, reason, how].map((k) => reasonNow(k!))).toEqual(["half a log", "", ""])
+    setReason(output!, "")
+  })
+
+  test("a message's edit says whether it was sent", async () => {
+    const r = opened(wire(1, "jow", { body: "said before" }))
+    for (const ok of [false, true]) {
+      const saved = actions.editMessage("c", 1, "other words")
+      await settled()
+      await settled()
+      const last = r.sent.at(-1)
+      if (ok) last?.ok(2)
+      else last?.fail(new Error("503"))
+      expect(await saved).toBe(ok)
+    }
   })
 
   test("an answer still held somewhere else isn't sent after yours has landed", async () => {

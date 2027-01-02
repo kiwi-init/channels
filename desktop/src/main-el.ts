@@ -4,12 +4,13 @@ import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, utilityProcess, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
-import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
+import { appMenu, heldClose, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { childGoneError, KEYS_SERVICE } from "./child-gone.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
 import { closesTo } from "./close-action.ts";
+import { closeFront } from "./close-front.ts";
 import { JOIN_SCHEME, opensChannel, queueDeepLink } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
@@ -19,7 +20,7 @@ import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearc
 import { firstShow } from "./first-show.ts";
 import { errorText, externalUrl, normalizeRelay } from "./guard.ts";
 import { followPower } from "./power-el.ts";
-import { attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
+import { attachClose, attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
 import { keysController, type KeysFrame, type KeysWorker } from "./keys-controller.ts";
@@ -308,6 +309,20 @@ function listen(): void {
   };
 }
 
+const front = closeFront({
+  tell: (request) => {
+    if (!page?.current || page.wc.isDestroyed()) return false;
+    host.push("close", request);
+    return true;
+  },
+  close: () => liveWindow()?.close(),
+  later: (work, ms) => {
+    const timer = setTimeout(work, ms);
+    return () => clearTimeout(timer);
+  },
+});
+attachClose(front.taken);
+
 function act(a: MenuAction): void {
   const step = textStepOf(a);
   if (step) return host.push("textStep", step);
@@ -323,7 +338,7 @@ function act(a: MenuAction): void {
   else if (a === "reload") host.reload();
   else if (a === "help") openOutside(HELP_URL);
   else if (a === "devtools") win?.webContents.toggleDevTools();
-  else if (a === "close") win?.close();
+  else if (a === "close") front.ask();
   else if (a === "fullscreen") win?.setFullScreen(!win.isFullScreen());
 }
 
@@ -380,13 +395,13 @@ function createWindow(): BrowserWindow {
   });
   followPower(wc);
   showTextMenu(win, () => shownLang);
-  if (!mac)
-    wc.on("before-input-event", (e, input) => {
-      const a = keyShortcut(input);
-      if (!a) return;
-      e.preventDefault();
-      act(a);
-    });
+  wc.on("before-input-event", (e, input) => {
+    if (heldClose(input, process.platform)) return e.preventDefault();
+    const a = mac ? null : keyShortcut(input);
+    if (!a) return;
+    e.preventDefault();
+    act(a);
+  });
   win.on("maximize", () => host.push("maximized", true));
   win.on("unmaximize", () => host.push("maximized", false));
   const first = firstShow({

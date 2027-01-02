@@ -8,13 +8,13 @@ import { later } from "~/kit/later"
 import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
 import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, withoutGone } from "~/nav"
-import { keyRan, onCommand } from "~/kit/commands"
+import { keyRan, onCloseFront, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
 import { useLimitHit } from "~/usage/store"
 import { showMode } from "~/theme/mode"
-import { closeTopLayer } from "~/v2/dismiss"
+import { inFront } from "~/v2/dismiss"
 import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/palette-call"
 import { useSaveOnLeave } from "~/v2/kept-words"
 import { useOnePlace } from "~/v2/one-place"
@@ -90,10 +90,11 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
           if (!document.querySelector("dialog[open]")) togglePalette()
         } else if (c === "back" || c === "forward") {
           if (historyFree(sheet)) go({ to: "history", step: c })
-        } else if (c === "close-pane" && !closeTopLayer()) app.actions.windowControl("close")
+        }
       }),
-    [go, sheet, app.actions]
+    [go, sheet]
   )
+  useEffect(() => onCloseFront(() => inFront() ?? { what: "window", close: () => app.actions.windowControl("close") }), [app.actions])
   useHistoryKeys(go, sheet)
   useTheme(app)
 

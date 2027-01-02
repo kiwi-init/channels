@@ -21,7 +21,7 @@ import { Root } from "~/shell/root"
 import { markWindowManager } from "~/shell/window-manager"
 import type { Prefs } from "~/model"
 import { showMode } from "~/theme/mode"
-import { runCommand } from "~/kit/commands"
+import { closeAsked, runCommand } from "~/kit/commands"
 import { watchUndo } from "~/kit/undo"
 import { migrateChannelsToStore } from "@kiwi/channel/store.ts"
 import { ops } from "@kiwi/channel/channel-ops.ts"
@@ -79,6 +79,7 @@ if (!demo) {
   applyStoredAppearance()
   bridge()?.onTextStep(stepTextSize)
   bridge()?.onCommand((c) => runCommand(c))
+  bridge()?.onClose((request) => void closeAsked(request, async (r) => (await bridge()?.closeTaken(r)) ?? false))
   void migrateChannelsToStore().catch(() => {})
   nudgeOnWake(() => ops().nudge())
   watchRejections()

@@ -1,9 +1,9 @@
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { chromium, type Locator, type Page } from "playwright-core";
 import { agentCli } from "../../scripts/drive-app.ts";
 import { startLocalRelay } from "../../scripts/local-relay.ts";
@@ -24,7 +24,7 @@ if (missing.length) {
   console.error(`not installed: ${missing.join(", ")}\n${USAGE}`);
   process.exit(2);
 }
-const exe = resolve(given);
+let exe = resolve(given);
 const out = resolve(kept);
 for (const theirs of ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]) delete process.env[theirs];
 
@@ -37,6 +37,7 @@ const MESSAGE = "Error";
 const SCALE = 2;
 const SAID = `typed on a keyboard ${LINK}`;
 const FAR = 40;
+const HANG_ANSWER_MS = 1_500;
 const STEP_MS = 120_000;
 
 type Point = { x: number; y: number };
@@ -131,6 +132,36 @@ function prepare(): void {
   chmodSync(join(bin, "xdg-open"), 0o755);
 }
 
+const LAUNCHER_BYTES = 4_096;
+
+function imageIn(file: string): string | null {
+  if (file.endsWith(".AppImage")) return file;
+  return statSync(file).size > LAUNCHER_BYTES ? null : (/"([^"]+\.AppImage)"/.exec(readFileSync(file, "utf8"))?.[1] ?? null);
+}
+
+const installs = [join(root, "app"), join(root, "home", "Applications"), join(root, "home", ".local", "share", "Channels")];
+const fileAt = (file: string): string => {
+  const { ino, size, mtimeMs } = statSync(file);
+  return `${ino} ${size} ${mtimeMs}`;
+};
+let packed = "";
+
+function whereNoUpdateGoes(): void {
+  const image = imageIn(exe);
+  if (image) {
+    for (const dir of installs) mkdirSync(dir, { recursive: true });
+    exe = join(installs[0]!, basename(image));
+    cpSync(image, exe);
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1";
+    for (const dir of installs) chmodSync(dir, 0o555);
+  }
+  packed = fileAt(exe);
+}
+
+function sameApp(): void {
+  if (fileAt(exe) !== packed) throw new Error(`${exe} is no longer the app this check was given: something replaced it, perhaps the app's own update`);
+}
+
 const ANY_HOST = 0xffff;
 
 function cookieForAnyScreen(): Buffer {
@@ -165,6 +196,7 @@ let app: ChildProcess;
 let debugPort = 0;
 
 const start = (...links: string[]): ChildProcess => {
+  sameApp();
   const started = launch("dbus-run-session", ["--", exe, "--no-sandbox", `--remote-debugging-port=${debugPort}`, ...links], ["ignore", "pipe", "pipe"]);
   for (const from of [started.stdout, started.stderr]) from?.on("data", (chunk: Buffer) => appendFileSync(appLog, chunk));
   return started;
@@ -424,6 +456,7 @@ async function endAll(graceMs: number): Promise<string[]> {
   }
   signal("SIGTERM", ours());
   if (!(await gone(ours, 2_000)) && !(await kill(ours))) wrong.push(`still running: ${ours().join(", ")}`);
+  for (const dir of installs) if (existsSync(dir)) chmodSync(dir, 0o755);
   rmSync(root, { recursive: true, force: true });
   return wrong;
 }
@@ -446,6 +479,7 @@ let failed = false;
 
 try {
   prepare();
+  whereNoUpdateGoes();
   await step("a screen of its own, with a window manager", ownScreen);
   await step("a relay of its own", async () => {
     const { port } = await startLocalRelay(join(root, "relay"), null, { rateLimits: false });
@@ -562,6 +596,58 @@ try {
     await stillHere();
   });
 
+  const away = (): boolean => !shown().includes(win) || iconic(win);
+  const back = async (): Promise<void> => {
+    const second = start();
+    await until("the window is on the screen again", 30_000, () => !away());
+    await until("the second start ended by itself", 30_000, () => !running(second));
+    await until("the window has the keyboard", 10_000, () => focused(win));
+  };
+  const form = p.getByRole("dialog", { name: "New channel" });
+  const openForm = async (): Promise<Locator> => {
+    await press(win, side.getByRole("button", { name: "New channel" }));
+    return form.getByRole("textbox").first();
+  };
+  const HALF = "half a name";
+  await step("Ctrl+W, held, closes only the dialog in front and keeps what was typed; pressed again it closes the window", async () => {
+    await write(win, p, await openForm(), HALF);
+    xdo("keydown", "ctrl", "keydown", "w", "sleep", "1.5", "keyup", "w", "keyup", "ctrl");
+    await form.waitFor({ state: "detached" });
+    await Bun.sleep(HANG_ANSWER_MS);
+    if (away()) throw new Error("holding Ctrl+W took the window away behind the dialog");
+    const name = await openForm();
+    await until("the typed name is there again", 10_000, async () => (await name.inputValue()) === HALF);
+    xdo("key", "ctrl+w");
+    await form.waitFor({ state: "detached" });
+    xdo("key", "ctrl+w");
+    await until("the window is out of the way", 10_000, away);
+    if (!running(app)) throw new Error("Ctrl+W ended the app");
+    await back();
+  });
+
+  const hang = async (ms: number): Promise<void> => {
+    await p.evaluate((busy) => {
+      setTimeout(() => {
+        const end = Date.now() + busy;
+        while (Date.now() < end);
+      });
+    }, ms);
+    await Bun.sleep(200);
+  };
+  await step("while the page hangs, Ctrl+W still closes the window, and the page closes nothing when it wakes", async () => {
+    await openForm();
+    await form.waitFor();
+    await hang(6_000);
+    xdo("key", "ctrl+w");
+    await until("the window is out of the way while its page hangs", 4_000, away);
+    await p.evaluate(() => document.readyState);
+    await Bun.sleep(HANG_ANSWER_MS);
+    await back();
+    if (!(await form.isVisible())) throw new Error("the page closed the dialog for a Ctrl+W the app had already answered");
+    xdo("key", "ctrl+w");
+    await form.waitFor({ state: "detached" });
+  });
+
   await step("a join link shows the hidden window and asks about its invite", async () => {
     await press(win, control("Close window"));
     await until("the window is out of the way", 10_000, () => !shown().includes(win) || iconic(win));
@@ -571,8 +657,13 @@ try {
     await until("the second start ended by itself", 30_000, () => !running(second));
   });
 
+  await step("Ctrl+Q ends the app while its page hangs", async () => {
+    await hang(60_000);
+    xdo("key", "ctrl+q");
+    await until("the app and all it started have ended", 20_000, () => !groupRuns(app));
+  });
+
   await step("a join link starts the app and asks about its invite", async () => {
-    await quit(app);
     await startAlone(`kiwi://join/${COLD}`);
     await asksAbout((page = await openPage()), COLD);
     await quit(app);
@@ -593,6 +684,8 @@ try {
     await until("the app ended", 20_000, () => !running(app));
     if (app.exitCode !== 1) throw new Error(`the app ended with ${app.exitCode ?? app.signalCode}, not 1`);
   });
+
+  await step("the app is still the file this check was given", async () => sameApp());
 } catch (e) {
   failed = true;
   if (!stopped) {

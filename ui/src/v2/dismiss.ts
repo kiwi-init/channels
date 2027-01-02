@@ -1,14 +1,16 @@
 import { type RefObject, useEffect, useEffectEvent } from "react"
 
+import type { Front } from "~/kit/commands"
 import { dialogOpen } from "~/kit/keys"
 import { openMenu } from "~/kit/menu-open"
 
 const NATIVE_OVERLAY = "dialog[open], [popover]:popover-open"
 const FLOATING_OVERLAY = ".rail-menu, .menu, .v2-scrim, .toasts, dialog, [popover]:popover-open"
 
-type Layer = { close: () => void; modal: boolean }
+type Layer = { close: () => void; modal: boolean; shows: () => string | undefined }
 
 const layers: Layer[] = []
+const asks: { ask: () => void; over: Layer | null }[] = []
 
 function topLayer(): Layer | null {
   for (let i = layers.length - 1; i >= 0; i--) {
@@ -37,30 +39,23 @@ export function scrimDismiss(e: { target: EventTarget | null; currentTarget: Eve
   close()
 }
 
-export function closeTopLayer(): boolean {
+const closing = (dialog: HTMLDialogElement): void => {
+  if (typeof dialog.requestClose === "function") return dialog.requestClose()
+  const ev = typeof Event === "function" ? new Event("cancel", { cancelable: true }) : null
+  if (!ev || dialog.dispatchEvent(ev)) dialog.close?.()
+}
+
+export function inFront(): Front | null {
   const popover = [...document.querySelectorAll<HTMLElement>("[popover]:popover-open")].at(-1)
-  if (popover) {
-    popover.hidePopover?.()
-    return true
-  }
+  if (popover) return { what: popover, close: () => popover.hidePopover?.() }
   const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1)
-  if (dialog) {
-    if (typeof dialog.requestClose === "function") dialog.requestClose()
-    else {
-      const ev = typeof Event === "function" ? new Event("cancel", { cancelable: true }) : null
-      if (!ev || dialog.dispatchEvent(ev)) dialog.close?.()
-    }
-    return true
-  }
-  if (openMenu.get()) {
-    openMenu.set(null)
-    return true
-  }
+  if (dialog) return { what: dialog, close: () => closing(dialog) }
+  const menu = openMenu.get()
+  if (menu) return { what: menu, close: () => openMenu.set(null) }
   const top = topLayer()
-  if (!top) return false
-  if (!top.modal && dialogOpen()) return false
-  top.close()
-  return true
+  const first = asks.at(-1)
+  if (first && first.over === top) return { what: first, close: first.ask }
+  return top && (top.modal || !dialogOpen()) ? { what: top, shows: top.shows(), close: top.close } : null
 }
 
 function escapeTop(e: KeyboardEvent) {
@@ -72,8 +67,8 @@ function escapeTop(e: KeyboardEvent) {
   top.close()
 }
 
-export function pushLayer(close: () => void, modal = false): () => void {
-  const layer: Layer = { close, modal }
+export function pushLayer(close: () => void, modal = false, shows: Layer["shows"] = () => undefined): () => void {
+  const layer: Layer = { close, modal, shows }
   layers.push(layer)
   if (layers.length === 1) window.addEventListener("keydown", escapeTop)
   return () => {
@@ -93,17 +88,32 @@ export function shouldDismissTarget(target: EventTarget | null, root: HTMLElemen
   return true
 }
 
-export function useEscape(open: boolean, close: () => void, options?: { modal?: boolean }) {
+export function useAskFirst(changed: boolean, ask: () => void) {
+  const onAsk = useEffectEvent(ask)
+  useEffect(() => {
+    if (!changed) return
+    const mine = { ask: () => onAsk(), over: topLayer() }
+    asks.push(mine)
+    return () => void asks.splice(asks.indexOf(mine), 1)
+  }, [changed])
+}
+
+export function useEscape(open: boolean, close: () => void, options?: { modal?: boolean; shows?: string }) {
   const modal = !!options?.modal
   const onClose = useEffectEvent(close)
+  const shows = useEffectEvent(() => options?.shows)
   useEffect(() => {
     if (!open) return
-    return pushLayer(() => onClose(), modal)
+    return pushLayer(
+      () => onClose(),
+      modal,
+      () => shows()
+    )
   }, [open, modal])
 }
 
-export function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>, ignore?: string) {
-  useEscape(open, close)
+export function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>, { ignore, shows }: { ignore?: string; shows?: string } = {}) {
+  useEscape(open, close, shows === undefined ? {} : { shows })
   const onClose = useEffectEvent(close)
   useEffect(() => {
     if (!open) return

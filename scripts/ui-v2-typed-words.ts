@@ -10,7 +10,7 @@ const flag = (name: string): string | undefined => {
 
 if (process.argv.includes("--help")) {
   console.log(`Types into the sheets of the demo (no relay) with real keys, leaves by every way out (Escape, the close button, a click beside
-the sheet, another section, Close from the desktop menu, the palette, an invite link) and checks that the words are there when
+the sheet, another section, Close from the desktop menu or its key, the palette, an invite link) and checks that the words are there when
 the sheet opens again, that Save and Cancel leave none behind, that a refused save keeps them, and that somebody else's change to
 the same words is shown before anything is replaced.
 
@@ -41,12 +41,12 @@ const expect = (ok: boolean, what: string) => {
 const SHEET = ".v2-sheet";
 const WORDS = "words typed and not saved";
 
-async function open(browser: Browser, shot: string): Promise<Page> {
+async function open(browser: Browser, shot: string, until = ".v2-scrim"): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(5000);
   await pageErrors(page, (e) => fails.push(`${shot} threw: ${e}`));
   await page.goto(`${url ?? `http://127.0.0.1:${server.port}`}/?shot=${shot}`);
-  await page.locator(".v2-scrim").waitFor({ timeout: 15000 });
+  await page.locator(until).first().waitFor({ timeout: 15000 });
   return page;
 }
 
@@ -543,10 +543,168 @@ async function joining(browser: Browser) {
   await page.close();
 }
 
+const DRAWER = ".v2-needs-drawer";
+
+async function drawer(browser: Browser, shot: string): Promise<[Page, () => Promise<unknown>]> {
+  const page = await open(browser, shot, "[data-needs-opener]");
+  const show = async () => {
+    await page.locator("[data-needs-opener]").first().click();
+    await page.locator(DRAWER).waitFor();
+  };
+  await show();
+  return [page, show];
+}
+
+async function answering(browser: Browser) {
+  const [ask, askAgain] = await drawer(browser, "channel");
+  const answer = ask.locator(`${DRAWER} .ask-other input`).first();
+  await ask.locator(DRAWER).getByRole("button", { name: "Something else" }).first().click();
+  await ask.keyboard.type(WORDS);
+  await closeFromMenu(ask);
+  expect(await gone(ask, DRAWER), "an answer: Close from the desktop menu closes the list of questions");
+  await askAgain();
+  expect((await answer.inputValue({ timeout: 2000 }).catch(() => "")) === WORDS, "an answer: its words are back");
+  await answer.press("Enter");
+  await answer.waitFor({ state: "detached" });
+  await ask.close();
+}
+
+async function sameQuestionTwice(browser: Browser) {
+  const [page, show] = await drawer(browser, "channel");
+  const inList = page.locator(`${DRAWER} .ask`).filter({ hasText: "Only on Livewire" }).first();
+  const inChat = page.locator(".v2-main .ask").filter({ hasText: "Only on Livewire" }).first();
+  await inList.locator(".is-else").click();
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  await gone(page, DRAWER);
+  await inChat.locator(".is-else").click();
+  const box = inChat.locator(".ask-other input");
+  expect((await box.inputValue()) === WORDS, "a question shown twice: its card in the chat opens with the words typed in the list");
+  await box.press("Escape");
+  await show();
+  await inList.locator(".is-else").click();
+  expect((await inList.locator(".ask-other input").inputValue()) === "", "a question shown twice: Cancel clears them in both");
+  await page.close();
+}
+
+async function stepping(browser: Browser) {
+  const [step, stepAgain] = await drawer(browser, "step-card");
+  const output = step.locator(`${DRAWER} .ask-step-answer textarea`).first();
+  const why = step.locator(`${DRAWER} .ask-step-answer .ask-other input`).first();
+  await output.fill(WORDS);
+  await step.locator(DRAWER).getByRole("button", { name: "Can't do it" }).first().click();
+  await step.keyboard.type("no login here");
+  await closeFromMenu(step);
+  await gone(step, DRAWER);
+  await stepAgain();
+  expect((await output.inputValue()) === WORDS && (await why.inputValue({ timeout: 2000 }).catch(() => "")) === "no login here", "a step: its output and the reason are back");
+  await step.close();
+}
+
+async function editingTask(browser: Browser) {
+  const page = await open(browser, "task", ".panel");
+  const edit = async () => {
+    await page.locator(".panel").getByRole("button", { name: /T12/ }).and(page.locator("[aria-haspopup=menu]")).first().click();
+    await page.getByRole("menuitem", { name: "Edit" }).first().click();
+    await page.locator("form.task-edit").waitFor();
+  };
+  const detail = page.locator("form.task-edit textarea");
+  await edit();
+  const was = await detail.inputValue();
+  await detail.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  expect(await gone(page, "form.task-edit"), "a task: Close from the desktop menu closes its form first");
+  expect(await page.locator(".panel").isVisible(), "a task: and the panel behind it stays");
+  await edit();
+  expect((await detail.inputValue()).endsWith(WORDS), "a task: its words are back");
+  await someone(page, { kind: "task", code: "kiwi", task: 12, detail: "what maya wrote" });
+  const moved = page.locator("form.task-edit .v2-moved");
+  await moved.waitFor();
+  expect(
+    (await moved.innerText()).includes("what maya wrote") && (await page.locator("form.task-edit button.is-primary").innerText()) === "Save mine instead",
+    "a task: somebody else's change is shown before mine replaces it",
+  );
+  await someone(page, { kind: "task", code: "kiwi", task: 12, detail: was });
+  await page.locator("form.task-edit button.is-quiet").click();
+  await edit();
+  expect((await detail.inputValue()) === was, "a task: Cancel drops the words");
+  const save = page.locator("form.task-edit button.is-primary");
+  const long = "x".repeat(10_001);
+  await detail.fill(long);
+  await save.click();
+  await page.getByText("at most 10000 characters").first().waitFor();
+  expect((await detail.inputValue()) === long, "a task: a text that is too long is said in the form, which stays open");
+  await detail.fill(WORDS);
+  await refuseSaves(page, true);
+  await save.click();
+  await gone(page, "form.task-edit");
+  await edit();
+  expect((await detail.inputValue()) === WORDS, "a task: a refused save keeps the words for the next time");
+  await refuseSaves(page, false);
+  await save.click();
+  await gone(page, "form.task-edit");
+  await someone(page, { kind: "task", code: "kiwi", task: 12, detail: "what maya wrote" });
+  await edit();
+  expect((await detail.inputValue()) === "what maya wrote", "a task: a saved one leaves none behind");
+  await page.close();
+}
+
+async function editingMessage(browser: Browser) {
+  const page = await open(browser, "task", ".panel .composer textarea");
+  const box = page.locator(".panel .composer textarea").first();
+  const text = page.locator(".panel textarea.msg-edit-text");
+  await box.click();
+  await page.keyboard.type("said before");
+  await page.keyboard.press("Control+Enter");
+  await page.locator(".panel .msg", { hasText: "said before" }).first().waitFor();
+  await box.click();
+  await page.keyboard.press("ArrowUp");
+  await text.waitFor();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(` ${WORDS}`);
+  await closeFromMenu(page);
+  expect(await gone(page, ".panel"), "a message being edited: Close from the desktop menu closes the panel");
+  await page.getByText("Add a dark mode toggle").first().click();
+  await page.locator(".panel .composer textarea").first().waitFor();
+  expect((await text.inputValue({ timeout: 2000 }).catch(() => "")) === `said before ${WORDS}`, "a message being edited: its words are back");
+  await someone(page, { kind: "message", code: "kiwi", was: "said before", text: "said on the phone" });
+  const moved = page.locator(".panel .msg-edit .v2-moved");
+  await moved.waitFor();
+  expect((await moved.innerText()).includes("said on the phone") && (await text.inputValue()).endsWith(WORDS), "a message being edited: what the phone made of it is shown next to the words");
+  await moved.locator("button").click();
+  expect((await text.inputValue()) === "said on the phone", "a message being edited: Drop mine shows what it says now");
+  await text.fill(WORDS);
+  await refuseSaves(page, true);
+  await text.press("Enter");
+  await gone(page, ".panel textarea.msg-edit-text");
+  await page.locator(".panel .composer textarea").first().click();
+  await page.keyboard.press("ArrowUp");
+  await text.waitFor();
+  expect((await text.inputValue()) === WORDS, "a message being edited: a refused save keeps the words for the next time");
+  await refuseSaves(page, false);
+  await text.press("Enter");
+  await page.locator(".panel .msg", { hasText: WORDS }).first().waitFor();
+  expect(await gone(page, ".panel textarea.msg-edit-text"), "a message being edited: the next save goes through");
+  await page.close();
+}
+
+async function personality(browser: Browser) {
+  const persona = await open(browser, "personality-editor", "form.persona-editor");
+  const name = persona.locator("form.persona-editor input[maxlength]").first();
+  await name.fill(WORDS);
+  await closeFromMenu(persona);
+  expect(await persona.locator(".discard-ask").isVisible(), "a personality: Close from the desktop menu asks first, as Escape does");
+  await closeFromMenu(persona);
+  expect((await persona.locator(".discard-ask").count()) === 0 && (await name.inputValue()) === WORDS, "a personality: pressed again, it goes on with the words there");
+  await persona.close();
+}
+
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 try {
   await Promise.all(
-    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining].map((run) =>
+    [editedNote, otherWords, somebodyElse, scheduling, newRole, joining, answering, sameQuestionTwice, stepping, editingTask, editingMessage, personality].map((run) =>
       run(browser).catch((e: unknown) => {
         fails.push(`${run.name} stopped: ${String(e).split("\n").slice(0, 4).join(" ")}`);
       }),
