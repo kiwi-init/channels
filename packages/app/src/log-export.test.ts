@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
+import { packPlaces, unpackPlaces } from "@kiwi/core/state/places.ts";
 import { checkedState, exportNote, localStamp, logExport, logFileName, logLines, transcript, withoutDirect, type LogExport } from "./log-export";
 
 const message = (seq: number, body: string): Message => ({
@@ -29,7 +30,7 @@ describe("a channel's log, kept before it closes", () => {
 
   test("an empty log is an empty file, and complete", () => {
     const log = logExport({ head: 0, messages: [], first: null });
-    expect(log).toEqual({ text: "", messages: [], missing: [], dropped: 0, direct: 0 });
+    expect(log).toEqual({ text: "", messages: [], missing: [], dropped: 0, direct: 0, unplaced: 0 });
     expect(exportNote(log)).toEqual({ text: "Downloaded.", complete: true });
   });
 
@@ -355,6 +356,24 @@ describe("a download leaves out the direct conversations of others and says how 
     expect(md).toContain(": 2 messages, each with");
     expect(md).toContain("4 lines are left out: they belong to direct conversations you aren't part of.");
     expect(md).toContain("the last one");
+    for (const text of [md, log.text]) expect(text).not.toContain("marmalade");
+  });
+
+  test("lines whose conversation nobody knows any more are left out too, and counted apart", () => {
+    const kept: { base?: FoldBase } = {};
+    const later = { ...said(12_000, "bo", "much later") };
+    fold([...messages, later], roster, T + 100, null, null, null, (b) => void (kept.base = b));
+    const base = { ...kept.base!, olderPlaces: packPlaces(new Map([...unpackPlaces(kept.base!.olderPlaces)].filter(([seq]) => seq !== 3))) };
+    const trimmed = fold([], roster, T + 100, null, null, base);
+    const log = withoutDirect(whole, { state: trimmed, places: base.olderPlaces }, "bo");
+    const notes = log.text.split("\n").slice(0, 2);
+    expect(notes.map((line) => JSON.parse(line) as unknown)).toEqual([
+      { leftOut: 3, why: "lines of direct conversations you aren't part of" },
+      { leftOut: 1, why: "lines whose conversation Kiwi no longer knows: it may be a direct one you aren't part of" },
+    ]);
+    const md = transcript({ title: "Relay", log, state: trimmed, nameOf: (n) => n, at });
+    expect(md).toContain("3 lines are left out: they belong to direct conversations you aren't part of.");
+    expect(md).toContain("1 line is left out: Kiwi no longer knows which conversation it belongs to. It may be a direct one you aren't part of.");
     for (const text of [md, log.text]) expect(text).not.toContain("marmalade");
   });
 

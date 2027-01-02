@@ -4,7 +4,7 @@ import { inlineText } from "@kiwi/core/names.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { asSent } from "@kiwi/core/protocol-checks.ts";
 import type { ChannelState, FoldBase } from "@kiwi/core/state.ts";
-import { outsideOf } from "@kiwi/core/state/outside.ts";
+import { leftOut as unplacedLines, outsideOf } from "@kiwi/core/state/outside.ts";
 
 export interface LogExport {
   text: string;
@@ -12,6 +12,7 @@ export interface LogExport {
   missing: number[];
   dropped: number;
   direct: number;
+  unplaced: number;
 }
 
 export interface Exported {
@@ -51,16 +52,20 @@ export function logExport({ head, messages, first }: { head: number; messages: r
   const from = first ?? head + 1;
   const missing: number[] = [];
   for (let seq = from; seq <= head; seq++) if (!kept.has(seq)) missing.push(seq);
-  return { text: logLines(messages), messages, missing, dropped: Math.max(0, Math.min(from, head + 1) - 1), direct: 0 };
+  return { text: logLines(messages), messages, missing, dropped: Math.max(0, Math.min(from, head + 1) - 1), direct: 0, unplaced: 0 };
 }
 
 export function withoutDirect(log: LogExport, { state, places }: Checked, me: string): LogExport {
   const outside = outsideOf(state, places, me);
   const messages = log.messages.filter((m) => !outside.hides(m));
-  const direct = log.messages.length - messages.length;
-  if (!direct) return log;
-  const note = { leftOut: direct, why: "lines of direct conversations you aren't part of" };
-  return { ...log, messages, direct, text: `${JSON.stringify(note)}\n${logLines(messages)}` };
+  const unplaced = log.messages.filter((m) => outside.unsure(m)).length;
+  const direct = log.messages.length - messages.length - unplaced;
+  const notes = [
+    { leftOut: direct, why: "lines of direct conversations you aren't part of" },
+    { leftOut: unplaced, why: "lines whose conversation Kiwi no longer knows: it may be a direct one you aren't part of" },
+  ].filter((note) => note.leftOut > 0);
+  if (!notes.length) return log;
+  return { ...log, messages, direct, unplaced, text: [...notes.map((note) => `${JSON.stringify(note)}\n`), logLines(messages)].join("") };
 }
 
 const dropped = (n: number): string => (n ? `The relay had already dropped the oldest ${n === 1 ? "message" : `${n} messages`} to stay under its storage cap.` : "");
@@ -119,6 +124,7 @@ export function transcript({ title, log, state, nameOf, at }: { title: string | 
     log.missing.length ? `${unread(log.missing).replace(/^./, (c) => c.toUpperCase())}.` : "",
     dropped(log.dropped),
     ofOthers(log.direct),
+    unplacedLines(log.unplaced),
     leftOut(log.messages.length - shown.length - notChecked),
     unchecked(notChecked),
   ].filter(Boolean);
