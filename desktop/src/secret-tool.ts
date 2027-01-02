@@ -43,7 +43,10 @@ export function secretTool(file: () => string = secretToolPath): SecretTool {
         else resolve({ code, out, err: stderr });
       });
       if (args[0] === "lookup") reads.add(child);
-      child.stdin?.end(input ?? "");
+      child.stdin?.on("error", () => {
+        // The tool ended before it read its input: its exit code and its words say why.
+      });
+      child.stdin?.end(input);
     });
 
   async function run(args: readonly string[], input?: string): Promise<Ran> {
