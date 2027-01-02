@@ -3,6 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
+use super::dm_room::everyone_reads;
 use super::doc_write::{DocLine, DocPlace, LineEnd, doc_place_of, goes_to_general};
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
@@ -12,11 +13,12 @@ use super::where_is::{Whereabouts, open_to};
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
+use kiwi_core::dm_plan::strays_from_direct;
 use kiwi_core::room_rules::{is_person, person_of, root_of, sent_to};
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::people::answers_decisions;
-use kiwi_core::state::places::{Answered, Outgoing, not_direct, open_direct};
+use kiwi_core::state::places::{Answered, Outgoing, open_direct};
 use kiwi_core::state::types::{Member, Place};
 use kiwi_core::wire::{GENERAL_ROOM, Message, ignored};
 use serde_json::json;
@@ -210,6 +212,7 @@ impl Session {
         if !trusted || self.message(seq, &messages, &state).await?.is_none() {
             return Err(SendError::Rejected(not_shown(seq)));
         }
+        Box::pin(self.by_own_hand_on(&state, seq)).await?;
         let key = format!("answering #{seq}");
         let ev = json!({ "op": "fact.set", "key": key, "value": self.me(), "ttl": ANSWERING_TTL / 1000 });
         let post = Post {
@@ -395,7 +398,7 @@ impl Session {
                     task: opts.task,
                     dm: opts.dm,
                 };
-                not_direct(&state, &look, &me, name, &out)
+                strays_from_direct(&state, &look, &me, name, &out)
             };
             if let Some(why) = why {
                 return Err(rejected(why));
@@ -439,6 +442,7 @@ impl Session {
         }
         if sending.ev.is_none() {
             open_to(&state, &look, &me, &sending)?;
+            Box::pin(self.by_own_hand(&state, sending.room.as_deref())).await?;
         }
         let to = sending.to.as_deref().unwrap_or(&[]);
         if let Some(why) = kiwi_core::send::may_i(&state, &me, &kind, sending.ev.as_ref(), to) {
@@ -531,6 +535,7 @@ impl Session {
         parent.stay(&state, &me, &mut replying)?;
         parent.stays_there(&state, &look, &me, &replying, None)?;
         open_to(&state, &look, &me, &replying)?;
+        Box::pin(self.by_own_hand(&state, replying.room.as_deref())).await?;
         let to = replying.to.as_deref().unwrap_or(&[]);
         if let Some(why) = kiwi_core::send::may_i(&state, &me, kind, None, to) {
             return Err(rejected(why));
@@ -572,7 +577,8 @@ impl Session {
                 re: &[seq],
             }),
             None,
-        );
+        )
+        .or_else(|| everyone_reads(&state, &me, replying.room.as_deref()?));
         let at = (into_doc && kind == "msg")
             .then(|| doc_place_of(&state, None, false, None, Some(&parent)))
             .flatten();

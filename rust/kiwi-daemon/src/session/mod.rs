@@ -7,6 +7,9 @@ pub mod behind;
 pub mod blobs;
 pub mod cache;
 pub mod card;
+pub mod dm_room;
+#[cfg(test)]
+mod dm_room_tests;
 pub mod doc_write;
 #[cfg(test)]
 mod doc_write_tests;

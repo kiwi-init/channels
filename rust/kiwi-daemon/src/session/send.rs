@@ -370,6 +370,7 @@ impl Session {
                 "no message #{seq} to react to"
             )));
         }
+        Box::pin(self.by_own_hand_on(&view.state, seq)).await?;
         let ev = json!({ "op": "react", "seq": seq, "emoji": emoji });
         let at = self
             .event(store, ev, "reaction", &[], None, &Post::default())

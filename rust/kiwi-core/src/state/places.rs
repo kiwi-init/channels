@@ -691,6 +691,8 @@ pub struct Answered<'a> {
     pub re: &'a [i64],
 }
 
+pub const EVERYONE_READS: &str = "Everyone in the channel can read this.";
+
 pub fn open_direct(
     state: &ChannelState,
     look: &AskLookup,
@@ -716,7 +718,7 @@ pub fn open_direct(
         .filter(|name| **name != mine)
         .filter_map(|name| state.members.get(name))
         .any(super::people::is_person)
-        .then_some("Everyone in the channel can read this.")
+        .then_some(EVERYONE_READS)
 }
 
 pub fn long_for_general(state: &ChannelState, me: &str, body: &str) -> Option<String> {

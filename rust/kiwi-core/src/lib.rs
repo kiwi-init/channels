@@ -19,6 +19,7 @@ pub mod cleanup;
 pub mod client;
 pub mod clock;
 pub mod delegation;
+pub mod dm_plan;
 pub mod doctor;
 pub mod duration;
 pub mod duty;
