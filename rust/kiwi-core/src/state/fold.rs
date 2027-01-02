@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::checks::{CheckAsk, choice_in};
 use crate::js;
-use crate::membership::{inline_text, inline_value};
+use crate::membership::inline_value;
 use crate::permission::permission_answer_in;
 use crate::personality::carried_persona;
 use crate::prs::{pr_links, tasks_named_by};
@@ -22,8 +22,8 @@ use crate::room_rules::{in_room, root_of, shut_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{
-    AskLookup, ask_head_of, ask_of_message, file_task, file_unfiled, gone_heads, mark_issues,
-    pack_asks, read_handed_over, unpack_asks, with_room,
+    AskLookup, ask_head_of, ask_of_message, ask_words_in, file_task, file_unfiled, gone_heads,
+    mark_issues, pack_asks, read_handed_over, unpack_asks, with_room,
 };
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
@@ -34,9 +34,7 @@ use crate::state::clocks::{
     ClockView, Mark, Nudge, NudgeWho, QUIET_MS, TickMark, Wake, nudge, rolled, ticked, timed_step,
     wait_ended_by, wake_got,
 };
-use crate::state::duty_notes::{
-    DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
-};
+use crate::state::duty_notes::{DELETED, kept_off_duty, newly_ticked, said_in, said_now};
 use crate::state::github::{
     link_safe, merged_before_from, merged_before_of, pr_key, releases_from, repo_key, run_key,
 };
@@ -1189,7 +1187,7 @@ impl Cursor {
             };
             c.edits = f.edits.iter().cloned().collect();
             c.deleted = f.deleted.iter().cloned().collect();
-            without_deleted(&mut c.duty_notes, &c.deleted);
+            said_now(&mut c.duty_notes, &c.deleted, &c.edits);
             c.skipped = f.skipped == Some(true);
             c.trust = f.trust.iter().cloned().collect();
             c.rejected = f.rejected.iter().cloned().collect();
@@ -1305,6 +1303,8 @@ impl Cursor {
                 .map(|mut h| {
                     if c.deleted.contains_key(&h.id) {
                         h.words = Some(DELETED.to_owned());
+                    } else if let Some(edit) = c.edits.get(&h.id) {
+                        h.words = Some(ask_words_in(&edit.body));
                     }
                     (h.id, with_room(h, &c.room_of, &c.tasks))
                 })
@@ -2516,7 +2516,7 @@ impl Cursor {
                 ask: r,
                 by: m.from.clone(),
                 seq: m.seq,
-                said: inline_text(&m.body, DUTY_SAID_MAX as i64),
+                said: said_in(&m.body),
                 room: room.clone(),
             };
             if let Some(handed) = self.lead_asks.get(&r).cloned() {
@@ -2696,17 +2696,22 @@ impl Cursor {
                     let t = target.unwrap();
                     if self.deleted.contains_key(&t) {
                         self.reject(seq, format!("#{shown} is already deleted"));
-                    } else if op == "msg.edit" {
-                        let body = ev.str("body").unwrap_or("").to_owned();
-                        self.edits.insert(t, Edit { body, at, seq });
                     } else {
-                        self.deleted.insert(t, at);
-                        self.edits.delete(&t);
+                        let words = if op == "msg.edit" {
+                            let body = ev.str("body").unwrap_or("").to_owned();
+                            let words = ask_words_in(&body);
+                            self.edits.insert(t, Edit { body, at, seq });
+                            words
+                        } else {
+                            self.deleted.insert(t, at);
+                            self.edits.delete(&t);
+                            DELETED.to_owned()
+                        };
                         if let Some(mut head) = self.ask_heads.get(&t).cloned() {
-                            head.words = Some(DELETED.to_owned());
+                            head.words = Some(words);
                             self.ask_heads.insert(t, head);
                         }
-                        without_deleted(&mut self.duty_notes, &self.deleted);
+                        said_now(&mut self.duty_notes, &self.deleted, &self.edits);
                     }
                 }
             }

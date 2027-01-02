@@ -3,8 +3,9 @@
 use indexmap::IndexSet;
 
 use crate::js;
+use crate::membership::inline_text;
 use crate::serde_util::OMap;
-use crate::state::types::{DutyNote, OffDuty};
+use crate::state::types::{DutyNote, Edit, OffDuty};
 
 pub const DUTY_SAID_MAX: usize = 160;
 pub const DELETED: &str = "[deleted]";
@@ -42,12 +43,19 @@ fn note_seq(n: &DutyNote) -> i64 {
     }
 }
 
-pub fn without_deleted(notes: &mut [DutyNote], deleted: &OMap<i64, i64>) {
+pub fn said_in(body: &str) -> String {
+    inline_text(body, DUTY_SAID_MAX as i64)
+}
+
+pub fn said_now(notes: &mut [DutyNote], deleted: &OMap<i64, i64>, edits: &OMap<i64, Edit>) {
     for note in notes {
-        if let DutyNote::Answer { seq, said, .. } = note
-            && deleted.contains_key(seq)
-        {
+        let DutyNote::Answer { seq, said, .. } = note else {
+            continue;
+        };
+        if deleted.contains_key(seq) {
             *said = DELETED.to_owned();
+        } else if let Some(edit) = edits.get(seq) {
+            *said = said_in(&edit.body);
         }
     }
 }

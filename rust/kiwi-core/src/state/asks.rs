@@ -18,6 +18,10 @@ use crate::wire::{GENERAL_ROOM, Message, Step, ignored, is_decision_kind, well_f
 
 const ASK_WORDS_MAX: usize = 200;
 
+pub fn ask_words_in(body: &str) -> String {
+    js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned()
+}
+
 pub fn ask_head_of(
     seq: i64,
     from: &str,
@@ -31,7 +35,7 @@ pub fn ask_head_of(
         by: from.to_owned(),
         pk: Some(pk.to_owned()),
         on_issue: false,
-        words: Some(js::slice_to(js::trim(body), ASK_WORDS_MAX).to_owned()),
+        words: Some(ask_words_in(body)),
         at: Some(at),
         room: room.cloned(),
         goal: None,

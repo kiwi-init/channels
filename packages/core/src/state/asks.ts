@@ -21,12 +21,14 @@ export type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Wherea
 
 type Filing = Pick<ChannelStateDraft, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
+export const askWordsIn = (body: string): string => cutText(body.trim(), ASK_WORDS_MAX);
+
 export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, pk: string, at: number, room: string | undefined): AskHead {
   return {
     id: m.seq,
     by: m.from,
     pk,
-    words: cutText(String(m.body ?? "").trim(), ASK_WORDS_MAX),
+    words: askWordsIn(String(m.body ?? "")),
     at,
     ...(room !== undefined ? { room } : {}),
   };
@@ -61,7 +63,7 @@ export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: F
   return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? (head.words ?? null) : null;
 }
 
-export const withNewWords = (head: AskHead, body: string): AskHead => (head.words === undefined ? head : { ...head, words: cutText(body.trim(), ASK_WORDS_MAX) });
+export const withNewWords = (head: AskHead, body: string): AskHead => (head.words === undefined ? head : { ...head, words: askWordsIn(body) });
 
 export const wordsGone = (state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): boolean =>
   head.words === undefined && askWords(state, { ...head, words: "" }, me) !== null;

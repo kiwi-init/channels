@@ -1,12 +1,11 @@
 import { asKept, DELETED } from "@kiwi/core/as-kept.ts";
 import { choiceIn } from "@kiwi/core/checks.ts";
 import { received } from "@kiwi/core/client/history.ts";
-import { inlineText } from "@kiwi/core/names.ts";
 import { asSent, wellFormed } from "@kiwi/core/protocol-checks.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState, FoldBase } from "@kiwi/core/state.ts";
 import { withNewWords } from "@kiwi/core/state/asks.ts";
-import { DUTY_SAID_MAX } from "@kiwi/core/state/duty-notes.ts";
+import { saidIn } from "@kiwi/core/state/duty-notes.ts";
 
 type Changes = Pick<ChannelState, "edits" | "deleted">;
 
@@ -50,9 +49,7 @@ export function baseWithoutOldWords(base: FoldBase, state: Changes): FoldBase {
     ...base,
     edits: base.edits.filter(([seq, edit]) => state.edits.get(seq)?.seq === edit.seq),
     ...(base.askHeads ? { askHeads: base.askHeads.map((h) => (isChanged(state, h.id) ? withNewWords(h, now(h.id)) : h)) } : {}),
-    ...(base.offDuty
-      ? { offDuty: { ...base.offDuty, notes: base.offDuty.notes.map((n) => (n.kind === "answer" && isChanged(state, n.seq) ? { ...n, said: inlineText(now(n.seq), DUTY_SAID_MAX) } : n)) } }
-      : {}),
+    ...(base.offDuty ? { offDuty: { ...base.offDuty, notes: base.offDuty.notes.map((n) => (n.kind === "answer" && isChanged(state, n.seq) ? { ...n, said: saidIn(now(n.seq)) } : n)) } } : {}),
   };
 }
 
