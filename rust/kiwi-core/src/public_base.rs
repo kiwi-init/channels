@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::room_rules::Shut;
 use crate::serde_util::OMap;
 use crate::state::asks::{pack_asks, unpack_asks};
 use crate::state::authors::{pack_authors, unpack_authors};
+use crate::state::older_edits::{pack_edits, unpack_edits};
 use crate::state::places::{MAIN, RoomThen, Whereabouts, pack_places, place_key, unpack_places};
 use crate::state::types::{DutyNote, FoldBase, Place};
 use crate::wire::{Message, Trust};
@@ -200,6 +201,10 @@ pub fn public_board(base: &FoldBase) -> FoldBase {
         false => serde_json::to_value(pack_places(&places)).ok(),
     };
     out.edits = Vec::new();
+    out.older_edits = unpack_edits(base.older_edits.as_ref()).map(|mut of| {
+        of.retain(|seq, _| told(seq));
+        json!(pack_edits(&of))
+    });
     out.deleted.retain(|(seq, _)| told(seq));
     out.trust.retain(|(seq, _)| told(seq));
     out.passed_asks = None;

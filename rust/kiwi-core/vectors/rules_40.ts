@@ -545,6 +545,63 @@ const edited = {
   ],
 };
 
+const lateIn: Raw[] = [
+  ev(1, "jow", hutSeal, { opened: { name: "hut", members: seats("jow", "ana", "ana-phone", "lead") }, proven: true }),
+  say(2, "ana"),
+  say(3, "ana"),
+  say(4, "rui"),
+  say(5, "ana", shut),
+  say(6, "ana"),
+  say(7, "ana"),
+  say(8, "ana"),
+  say(9, "ana", shut),
+  edit(10, "ana", 2, "second words"),
+  edit(11, "ana-phone", 2, "third words"),
+  edit(12, "ana", 3, "second words"),
+  ev(13, "ana", { op: "msg.delete", seq: 3 }),
+  edit(14, "ana", 4, "not mine"),
+  ev(15, "ana", { op: "msg.edit", seq: 5, body: "second words" }, shut),
+  edit(16, "ana", 7, "second words"),
+  edit(17, "ana", 8, "second words"),
+  { ...edit(18, "ana", 2, "a copy"), id: "m10" },
+  ev(19, "ana", { op: "msg.edit", seq: 9, body: "second words" }, shut),
+  say(6000, "dev"),
+  edit(6001, "dev", 6000, "second words"),
+  say(11_500, "dev"),
+  edit(11_501, "ana", 6, "second words"),
+  edit(11_502, "ana", 7, "third words"),
+  ev(11_503, "ana", { op: "msg.delete", seq: 8 }),
+  ev(11_504, "ana", { op: "msg.delete", seq: 9 }, shut),
+  say(17_000, "dev"),
+];
+const late = {
+  inside: lateIn,
+  outside: lateIn.map(unopened),
+  refused: [14, 18],
+  edits: [
+    [2, 11],
+    [5, 15],
+    [6, 11_501],
+    [7, 11_502],
+    [6000, 6001],
+  ],
+  hidden: [5, 9],
+  packed: { inside: [2, 9, 3, 10, 1, 11_495, 1, 11_495, 5993, 1], outside: [2, 9, 4, 11_495, 1, 11_495, 5993, 1] },
+  lists: [
+    ["no edit", [], true, []],
+    ["an edit that is the last message", [2, 16_998], true, [[2, 17_000]]],
+    ["an edit after the last message", [2, 16_999], false, null],
+    ["a line after the last message", [17_001, 1], false, null],
+    ["a line without its edit", [2], true, null],
+    ["an edit of itself", [2, 0], true, null],
+    ["a step back", [5, 1, -2, 1], true, null],
+    ["a half step", [2, 1.5], true, null],
+    ["a step as text", ["2", 1], true, null],
+    ["a step of 2^53", [2 ** 53, 1], true, null],
+    ["no list", "2,9", true, null],
+  ],
+};
+
 const far = 2 ** 53;
 const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["empty", [], true],
@@ -573,4 +630,4 @@ const lists: [name: string, runs: unknown[], kept: boolean][] = [
   ["two parts", [1, 1], true],
 ];
 
-writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, noisy, copies, edited, lists })}\n`);
+writeFileSync(join(import.meta.dir, "rules_40.json"), `${JSON.stringify({ now, roster, cases, filtered, answers, sealed, noisy, copies, edited, late, lists })}\n`);

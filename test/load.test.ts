@@ -67,6 +67,7 @@ const board = (tasks: Task[]): ChannelState =>
     merges: "agents",
     reactions: new Map(),
     edits: new Map(),
+    olderEdits: new Map(),
     chatBy: new Map(),
     deleted: new Map(),
     head: 0,

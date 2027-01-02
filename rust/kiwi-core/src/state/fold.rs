@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::checks::{CheckAsk, choice_in};
 use crate::js;
@@ -44,6 +44,7 @@ use crate::state::landing_steps::{
 };
 use crate::state::lead::handover_checkpoint_refusal;
 use crate::state::leases::settle;
+use crate::state::older_edits::{pack_edits, unpack_edits};
 use crate::state::people::{
     AskShape, LEAD, MAIN_LEAD_ONLY, ON_HOLD, allowed_on_hold, answers_ask, answers_lead_ask,
     answers_lead_owned, answers_shape, escalation_targets, is_lead_role, is_person, same_author,
@@ -537,6 +538,8 @@ pub struct Cursor {
     pub(crate) react_seqs: OSet<i64>,
     pub(crate) chat_by: OMap<i64, String>,
     pub(crate) edits: OMap<i64, Edit>,
+    pub(crate) older_edits: OMap<i64, i64>,
+    edits_then: bool,
     pub(crate) deleted: OMap<i64, i64>,
     pub(crate) skipped: bool,
     pub(crate) trust: OMap<i64, Trust>,
@@ -974,6 +977,8 @@ impl Cursor {
             react_seqs: OSet::default(),
             chat_by: OMap::new(),
             edits: OMap::new(),
+            older_edits: OMap::new(),
+            edits_then: true,
             deleted: OMap::new(),
             skipped: false,
             trust: OMap::new(),
@@ -1186,6 +1191,9 @@ impl Cursor {
                 None => f.chat_by.iter().cloned().collect(),
             };
             c.edits = f.edits.iter().cloned().collect();
+            let then = unpack_edits(f.older_edits.as_ref());
+            c.edits_then = then.is_some();
+            c.older_edits = then.unwrap_or_default();
             c.deleted = f.deleted.iter().cloned().collect();
             said_now(&mut c.duty_notes, &c.deleted, &c.edits);
             c.skipped = f.skipped == Some(true);
@@ -2697,6 +2705,7 @@ impl Cursor {
                     if self.deleted.contains_key(&t) {
                         self.reject(seq, format!("#{shown} is already deleted"));
                     } else {
+                        self.older_edits.delete(&t);
                         let words = if op == "msg.edit" {
                             let body = ev.str("body").unwrap_or("").to_owned();
                             let words = ask_words_in(&body);
@@ -3352,6 +3361,7 @@ impl Cursor {
             compact_proposal: self.compact_proposal.clone(),
             reactions: self.reactions.clone(),
             edits: self.edits.clone(),
+            older_edits: self.older_edits.clone(),
             chat_by: self.chat_by.clone(),
             deleted: self.deleted.clone(),
             head: self.head,
@@ -3569,6 +3579,12 @@ impl Cursor {
         let older_places = Some(older)
             .filter(|o| !o.is_empty())
             .and_then(|o| serde_json::to_value(pack_places(&o)).ok());
+        let older_edits = self.edits_then.then(|| {
+            let mut of = self.older_edits.clone();
+            let late = self.edits.iter().filter(|(seq, _)| **seq <= cut);
+            of.extend(late.map(|(seq, edit)| (*seq, edit.seq)));
+            json!(pack_edits(&of))
+        });
         FoldBase {
             n: head,
             members: self
@@ -3857,6 +3873,7 @@ impl Cursor {
                 .collect(),
             room_unknown: Some(kept_unknown).filter(|k| !k.is_empty()),
             older_places,
+            older_edits,
             place_of: self
                 .place_of
                 .iter()
