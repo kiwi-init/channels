@@ -1247,7 +1247,7 @@ fn marked_profiles(env: &Map<String, Value>) -> Vec<String> {
 }
 
 fn home_dir(env: &Map<String, Value>) -> Option<PathBuf> {
-    env_str(env, "HOME").map(PathBuf::from)
+    user_home(env)
 }
 
 /// TS checkHooks: Claude Code's hooks, unless there is no Claude Code here.

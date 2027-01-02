@@ -834,6 +834,29 @@ mod tests {
         assert_eq!(see(&no_pid, &env, &live()), None);
     }
 
+    #[test]
+    fn a_daemon_without_home_or_claudes_folder_in_its_environment_finds_the_session() {
+        const INSIDE: &str = "KIWI_TEST_WITHOUT_HOME";
+        if std::env::var_os(INSIDE).is_some() {
+            let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+            claude_says(&home.join(".claude"), "busy", "s41");
+            let seen = state(&claude_seat(), &Env::new(), &live());
+            assert_eq!(seen.as_deref(), Some("working"));
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "joined_activity::tests::a_daemon_without_home_or_claudes_folder_in_its_environment_finds_the_session"])
+            .env_remove("HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("USERPROFILE", tmp.path())
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn on_windows_a_session_is_known_by_the_start_time_claude_code_writes() {

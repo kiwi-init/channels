@@ -228,10 +228,7 @@ fn home_dir(ctx: &Ctx) -> Option<String> {
 }
 
 fn home_in(env: &Env) -> Option<String> {
-    var(env, "HOME")
-        .or_else(|| var(env, "USERPROFILE"))
-        .map(str::to_string)
-        .or_else(|| std::env::var("HOME").ok())
+    crate::loops::files::home_or_ours(|k| env.get(k).cloned())
 }
 
 /// The home folder and the filesystem root are too broad to bind.
