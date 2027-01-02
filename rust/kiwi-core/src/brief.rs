@@ -426,6 +426,16 @@ pub fn roles_line(state: &ChannelState, mc: &str) -> String {
     out.join("\n")
 }
 
+fn computers_line(names: &[String], mc: &str) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "This person's other computers: {}. `{mc} spawn --role coder --on NAME` starts an agent on one, in the folder this project may use there; if there are several, it lists them. `{mc} end` ends it from here too.",
+        names.join(", ")
+    )
+}
+
 fn schedules_line(state: &ChannelState, mc: &str) -> String {
     let all: Vec<_> = schedules_of(&peoples_facts(state))
         .into_iter()
@@ -510,15 +520,9 @@ pub fn role_of(state: &ChannelState, me: &str, role: Option<&str>) -> String {
     }
 }
 
-fn purpose(
-    state: &ChannelState,
-    me: &str,
-    role: Option<&str>,
-    standing: &str,
-    mc: &str,
-) -> Purpose {
+fn purpose(state: &ChannelState, me: &str, given: Given, standing: &str, mc: &str) -> Purpose {
     let lead = state.lead.as_deref() == Some(me);
-    let role = role_of(state, me, role);
+    let role = role_of(state, me, given.role);
     let role_changed = match role.is_empty() {
         true => "What people had said about your role is gone: what it's for, and the folders it takes. Don't go by that any more. Go by your tasks and by what people tell you.".to_owned(),
         false => format!(
@@ -543,11 +547,16 @@ fn purpose(
         true => line(state, mc),
         false => String::new(),
     };
+    let computers = match lead {
+        true => computers_line(given.computers, mc),
+        false => String::new(),
+    };
     let mut parts = vec![
         now,
         ways(lead, state, mc),
         of_lead(roles_line),
         of_lead(schedules_line),
+        computers,
         standing.to_owned(),
     ];
     parts.retain(|p| !p.is_empty());
@@ -580,6 +589,7 @@ pub struct Given<'a> {
     pub first: Option<&'a str>,
     pub role: Option<&'a str>,
     pub messages: Option<&'a [Message]>,
+    pub computers: &'a [String],
 }
 
 pub fn brief_text(
@@ -606,7 +616,7 @@ pub fn hosted_briefing(
     if state.lead.as_deref() == Some(me) {
         brief.text = format!("{TALK}\n\n{}", brief.text);
     }
-    brief.purpose = Some(purpose(state, me, given.role, &brief.standing, "kiwi"));
+    brief.purpose = Some(purpose(state, me, given, &brief.standing, "kiwi"));
     brief
 }
 
@@ -622,6 +632,7 @@ pub fn briefing(
         first,
         role,
         messages,
+        computers,
     } = given;
     let lead = state.lead.as_deref() == Some(me);
     let open_work = reentry_text(state, me, now, REENTRY_MAX, mc, messages).unwrap_or_default();
@@ -643,6 +654,11 @@ pub fn briefing(
         },
         if lead {
             schedules_line(state, mc)
+        } else {
+            String::new()
+        },
+        if lead {
+            computers_line(computers, mc)
         } else {
             String::new()
         },
@@ -725,6 +741,32 @@ mod tests {
         let text = |me| hosted_briefing(&state, me, "c", 1, Given::default()).text;
         assert!(text("boss").starts_with(TALK));
         assert!(!text("wren").contains(TALK));
+    }
+
+    #[test]
+    fn only_a_lead_reads_which_other_computers_there_are() {
+        let mut state = with_facts(&[]);
+        for name in ["boss", "wren"] {
+            let (name, m) = member(name, MemberKind::Agent, false);
+            state.members.insert(name, m);
+        }
+        state.lead = Some("boss".into());
+        let two = ["Studio".to_owned(), "Mini".to_owned()];
+        let told = |me, computers| {
+            let given = Given {
+                computers,
+                ..Given::default()
+            };
+            let brief = hosted_briefing(&state, me, "c", 1, given);
+            [brief.text, brief.purpose.unwrap().anew]
+        };
+        for text in told("boss", &two) {
+            assert_eq!(text.matches("other computers: Studio, Mini.").count(), 1);
+            assert!(text.contains("`kiwi spawn --role coder --on NAME`"));
+        }
+        for text in [told("wren", &two), told("boss", &[])].concat() {
+            assert!(!text.contains("other computers"), "{text}");
+        }
     }
 
     #[test]

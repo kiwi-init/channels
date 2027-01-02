@@ -101,6 +101,7 @@ pub fn streams(c: &CmdParams) -> bool {
         || super::people::streams(c)
         || super::review::streams(c)
         || super::runner::streams(c)
+        || super::spawn::streams(c)
         || crate::loops::streams(c)
 }
 
@@ -126,6 +127,9 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
         return Some(r);
     }
     if let Some(r) = super::runner::cmd(shared, f, c).await {
+        return Some(r);
+    }
+    if let Some(r) = super::spawn::stream_cmd(shared, f, c).await {
         return Some(r);
     }
     if let Some(r) = crate::loops::stream_cmd(shared, f, c).await {

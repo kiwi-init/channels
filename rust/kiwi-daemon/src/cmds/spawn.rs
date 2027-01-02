@@ -2,6 +2,7 @@ use super::join::{
     canonical_harness, channel_title, channels_of, env_of, join_slack_ms, joined_alias_for,
     room_of, var,
 };
+use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
@@ -11,6 +12,7 @@ use crate::hooks::procs::Env;
 use crate::hooks::seats;
 use crate::session::card::Detected;
 use crate::session::join as j;
+use crate::session::relay_api::noting_gone;
 use crate::store::{AgentRow, now_ms};
 use kiwi_core::finished::is_ended;
 use kiwi_core::fork_names::fork_branch;
@@ -982,7 +984,9 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                     let messages = s.start_messages(&view.messages, &view.state).await;
                     let state = view.state;
                     let lead = state.lead.as_deref() == Some(task.handle.as_str());
-                    let mut brief = kiwi_core::brief::hosted_briefing(
+                    let computers =
+                        Box::pin(crate::remote_ask::computers_of(&shared, &s, &state)).await;
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &task.handle,
                         &alias,
@@ -991,15 +995,9 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                             first: None,
                             role: task.role.as_deref(),
                             messages: Some(&messages),
+                            computers: &computers,
                         },
                     );
-                    Box::pin(crate::remote_ask::tell_lead(
-                        &shared,
-                        &alias,
-                        lead.then_some(&s.access),
-                        &mut brief.text,
-                    ))
-                    .await;
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }
@@ -1426,7 +1424,7 @@ fn nick_of(c: &CmdParams, role: Option<&str>) -> Option<String> {
     })
 }
 
-async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+async fn from_seat(shared: &Arc<Shared>, c: &CmdParams, f: Option<&Frames>) -> Out {
     if let Some(r) = arg(c, "role") {
         if !is_role_name(r) {
             return Err(fail(format!(
@@ -1552,7 +1550,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             pref: &pref,
             state: &state,
         };
-        let started = Box::pin(super::spawn_on::start(shared, c, want)).await?;
+        let started = Box::pin(super::spawn_on::start(shared, c, want, f)).await?;
         let first = [
             area_line,
             route_line(role.as_deref().unwrap_or(""), &routed),
@@ -2042,7 +2040,25 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if let Some(code) = c.args.get("code").and_then(Value::as_str) {
         return from_app(shared, c, code, None).await;
     }
-    from_seat(shared, c).await
+    from_seat(shared, c, None).await
+}
+
+pub fn streams(c: &CmdParams) -> bool {
+    c.path == ["agent", "spawn"]
+        && arg(c, "on").is_some()
+        && !c.args.contains_key("code")
+        && pos(c, 0).is_none()
+}
+
+pub async fn stream_cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out> {
+    if !streams(c) {
+        return None;
+    }
+    if let Some(e) = crate::sock::held_away_refusal(shared.home.clone(), c).await {
+        return Some(Err(fail(e)));
+    }
+    let ran = noting_gone(Box::pin(from_seat(shared, c, Some(f)))).await;
+    Some(crate::sock::gone_text(shared, c, ran).await)
 }
 
 const END_USAGE: &str =

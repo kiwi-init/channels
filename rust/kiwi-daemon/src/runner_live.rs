@@ -805,10 +805,12 @@ impl Runners {
         };
         let messages = s.start_messages(&view.messages, &view.state).await;
         let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+        let computers = Box::pin(crate::remote_ask::computers_of(&shared, &s, &view.state)).await;
         let given = Given {
             first: None,
             role: role.as_deref(),
             messages: Some(&messages),
+            computers: &computers,
         };
         let brief = kiwi_core::brief::hosted_briefing(&view.state, agent, channel, now, given);
         let reminder = lost.and_then(|lost| reminder_of(&view.state, agent, given, lost, now));

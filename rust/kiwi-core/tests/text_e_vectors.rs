@@ -478,7 +478,7 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
             Given {
                 first: Some("First."),
                 role: Some("coder"),
-                messages: None,
+                ..Given::default()
             },
         ));
     }
