@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::{DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
 use crate::session::history::Access;
 use crate::session::state::Session;
-use crate::session::state::tests::{record, relay_counting, relay_with};
+use crate::session::state::tests::{record, record_with, relay_counting, relay_with};
 use crate::store::Store;
 use crate::supervised::Supervised;
 use kiwi_core::wire::Message;
@@ -236,10 +236,14 @@ impl Channel {
 
     async fn send(&mut self, from: &Identity, payload: Value) {
         let body = self.seal(from, payload).to_string();
+        self.asks("POST /v1/rooms/ROOM/messages", &body).await;
+    }
+
+    async fn asks(&self, what: &str, body: &str) {
         let host = self.url.strip_prefix("http://").unwrap();
         let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
         let req = format!(
-            "POST /v1/rooms/ROOM/messages HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n{body}",
+            "{what} HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n{body}",
             body.len()
         );
         s.write_all(req.as_bytes()).await.unwrap();
@@ -555,11 +559,20 @@ impl Scene {
     }
 
     async fn start_with(said: &str, first_ms: u64, knobs: kiwi_harness::Knobs) -> Scene {
+        Scene::start_as(said, first_ms, knobs, json!({})).await
+    }
+
+    async fn start_as(
+        said: &str,
+        first_ms: u64,
+        knobs: kiwi_harness::Knobs,
+        wrens_record: Value,
+    ) -> Scene {
         let [ash, wren, bee] = ["ash", "wren", "bee"].map(Identity::generate);
         let key = kiwi_proto::crypto::new_channel_key();
         let members = json!([
             record(&ash, &key, &ash),
-            record(&ash, &key, &wren),
+            record_with(&ash, &key, &wren, wrens_record),
             record(&ash, &key, &bee)
         ]);
         let (url, server) = relay_with(vec![], members).await;
@@ -1241,7 +1254,7 @@ async fn a_first_brief_that_is_never_answered_is_given_again_with_the_role_as_it
         let given = kiwi_core::brief::Given {
             first: Some("THE WORK"),
             role: Some("security"),
-            messages: None,
+            ..Default::default()
         };
         let brief = kiwi_core::brief::briefing(&state, "wren", "ch", 1, "kiwi", given);
         assert_eq!(brief.text.matches(ROLE).count(), 1);
@@ -2679,6 +2692,27 @@ impl Scene {
         self.ch.event(&ash, lead).await;
     }
 
+    async fn signs_wren_as_the_lead(&mut self) {
+        let (ash, key) = (self.ash.clone(), self.ch.key.clone());
+        let seat = self.daemon.shared.session("ch", "wren").unwrap();
+        let wren = seat.lock().await.access.id.clone();
+        let named = json!({
+            "op": "scope.set", "member": "wren", "pk": wren.pk, "scopes": null,
+            "lead": true, "wasLead": false,
+        });
+        self.ch.event(&ash, named).await;
+        let members = json!([
+            record(&ash, &key, &ash),
+            record_with(&ash, &key, &wren, signed_lead()),
+            record(&ash, &key, &self.bee),
+        ]);
+        let what = "PUT /v1/rooms/ROOM/members";
+        self.ch.asks(what, &members.to_string()).await;
+        let here = json!([{ "name": "ash", "pk": ash.pk }]);
+        let moved = json!({ "op": "room.members", "id": "r1", "name": "ops", "members": here });
+        self.ch.event(&ash, moved).await;
+    }
+
     /// The whole prompt its next wake brought.
     async fn reads_next(&mut self) -> String {
         let nth = self.asks().len() + 1;
@@ -2779,6 +2813,59 @@ async fn a_new_lead_reaches(harness: &str, script: Option<&str>) {
     assert!(!asked.contains("kiwi spawn --role coder"), "{asked}");
     s.reads_nothing_new().await;
     s.stop();
+}
+
+const COMPUTERS: &str = "This person's other computers: Studio, Mini.";
+
+fn signed_lead() -> Value {
+    json!({ "at": 2, "persona": {
+        "name": "Wren", "instructions": "", "role": "lead", "capabilities": [], "areas": [],
+    } })
+}
+
+async fn with_computers(wrens_record: Value, labels: &[&str]) -> Scene {
+    let knobs = kiwi_harness::Knobs::default();
+    let mut s = Scene::start_as("", 60_000, knobs, wrens_record).await;
+    s.mend();
+    s.is_saved();
+    s.read_all().await;
+    crate::remote_ask::tests::knows_computers(s.home.path(), labels);
+    s
+}
+
+#[tokio::test]
+async fn a_lead_by_its_signed_record_reads_once_which_other_computers_there_are() {
+    for restarts in [false, true] {
+        let mut s = with_computers(json!({}), &["Studio", "Mini"]).await;
+        let first = s.reads_next().await;
+        assert!(!first.contains("other computers"), "{first}");
+        s.signs_wren_as_the_lead().await;
+        if restarts {
+            s.kiwi_restarts(60_000);
+        }
+        let asked = s.reads_next().await;
+        assert!(asked.contains("You're this project's orchestrator now."));
+        assert_eq!(asked.matches(COMPUTERS).count(), 1, "{asked}");
+        assert!(asked.contains("kiwi spawn --role coder --on NAME"));
+        assert!(!s.reads_next().await.contains("other computers"));
+        s.stop();
+    }
+    let mut s = with_computers(signed_lead(), &["Studio", "Mini"]).await;
+    assert_eq!(s.reads_next().await.matches(COMPUTERS).count(), 1);
+    assert!(!s.reads_next().await.contains("other computers"));
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_lead_without_a_signed_record_or_without_other_computers_reads_nothing_of_them() {
+    for (record, labels) in [(json!({}), vec!["Studio"]), (signed_lead(), vec![])] {
+        let mut s = with_computers(record, &labels).await;
+        s.leads("wren").await;
+        let asked = s.reads_next().await;
+        assert!(asked.contains("kiwi spawn --role coder"), "{asked}");
+        assert!(!asked.contains("other computers"), "{asked}");
+        s.stop();
+    }
 }
 
 #[tokio::test]
