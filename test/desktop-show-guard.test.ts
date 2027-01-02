@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { showWithin } from "../desktop/src/show-guard.ts";
+import { showFrom, showWithin } from "../desktop/src/show-guard.ts";
 
 test("a window whose page never gets ready is shown anyway after the wait, and main.log hears why (T1764)", async () => {
   const seen: string[] = [];
@@ -23,4 +23,14 @@ test("a cancelled guard never shows", async () => {
   guard.cancel();
   await new Promise((r) => setTimeout(r, 30));
   expect(seen).toEqual([]);
+});
+
+test("a window shows at once unless the taskbar still needs time to read a changed icon, and then only what is left of it", () => {
+  const seen: string[] = [];
+  const later = (ms: number, act: () => void): void => void (seen.push(`wait ${ms}`), act());
+  showFrom(0, 5_000, () => void seen.push("show"), later);
+  showFrom(4_000, 5_000, () => void seen.push("show"), later);
+  expect(seen).toEqual(["show", "show"]);
+  showFrom(8_000, 5_000, () => void seen.push("show"), later);
+  expect(seen).toEqual(["show", "show", "wait 3000", "show"]);
 });

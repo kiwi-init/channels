@@ -273,12 +273,12 @@ function Wait-Taskbar([string]$File, [double]$Within) {
   }
   , $found
 }
-function New-PlainIcon([string]$File, [string]$Picture) {
+function New-PlainIcon([string]$File, [string]$Picture, [System.Drawing.Color]$Tint) {
   $sizes = 16, 32, 48, 256
   $plain = { param($size)
     $bitmap = New-Object System.Drawing.Bitmap $size, $size
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    $graphics.Clear([System.Drawing.Color]::Magenta)
+    $graphics.Clear($Tint)
     $graphics.Dispose()
     $bitmap
   }
@@ -381,24 +381,28 @@ if ($win) {
   if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-warning.png") }
   $problems += @(Test-Buttons "on a warning page")
 }
+function Get-LinkIcon { (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk")).IconLocation }
 if ($found -and $found[0] -le 3 -and $icon) {
-  $other = Join-Path $stage "other.ico"
-  $otherShown = Join-Path $stage "other-24.png"
   $kept = Join-Path $stage "channels.ico"
-  New-PlainIcon $other $otherShown
   Copy-Item -LiteralPath $bundled -Destination $kept
-  $win = Open-With $other
-  $before = Wait-Taskbar $otherShown 8
-  Write-Output ("icon: as a version with another icon, the taskbar shows that icon within {0:n1} of 255" -f $before[0])
-  if (-not $win) { $problems += "no window titled Channels within 45 s of opening a version with another icon" }
-  elseif ($before[0] -gt 8) { $problems += ("a version with another icon didn't get it onto the taskbar: the nearest 24 pixels differ from it by {0:n1} of 255" -f $before[0]) }
-  $win = Open-With $kept
-  $after = Wait-Taskbar $shown 3
-  Write-Output ("icon: after the update to this version, the taskbar differs from the original reduced to 24 by {0:n1} of 255" -f $after[0])
-  if (-not $win) { $problems += "no window titled Channels within 45 s of opening the app after the update" }
-  elseif ($after[0] -gt 3) { $problems += ("after an update the taskbar kept the icon of the version before: its nearest 24 pixels differ from this version's by {0:n1} of 255" -f $after[0]) }
-  $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Programs")) "Channels.lnk"))
-  if ($link.IconLocation -ne "$icon,0") { $problems += "after the update the Start menu shortcut has the icon '$($link.IconLocation)', not $icon,0" }
+  foreach ($tint in "Magenta", "Cyan", "Orange") {
+    $other = Join-Path $stage "$tint.ico"
+    $otherShown = Join-Path $stage "$tint-24.png"
+    New-PlainIcon $other $otherShown ([System.Drawing.Color]::$tint)
+    $win = Open-With $other
+    $before = Wait-Taskbar $otherShown 8
+    Write-Output ("icon: as a version with a $tint icon, the taskbar shows that icon within {0:n1} of 255; the Start menu shortcut has the icon {1}" -f $before[0], (Get-LinkIcon))
+    if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-as-$tint.png") }
+    if (-not $win) { $problems += "no window titled Channels within 45 s of opening a version with a $tint icon" }
+    elseif ($before[0] -gt 8) { $problems += ("a version with a $tint icon didn't get it onto the taskbar: the nearest 24 pixels differ from it by {0:n1} of 255" -f $before[0]) }
+    $win = Open-With $kept
+    $after = Wait-Taskbar $shown 3
+    Write-Output ("icon: after the update from the $tint version to this one, the taskbar differs from the original reduced to 24 by {0:n1} of 255; the Start menu shortcut has the icon {1}" -f $after[0], (Get-LinkIcon))
+    if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-after-$tint.png") }
+    if (-not $win) { $problems += "no window titled Channels within 45 s of opening the app after the update from the $tint version" }
+    elseif ($after[0] -gt 3) { $problems += ("after an update the taskbar kept the icon of the $tint version before: its nearest 24 pixels differ from this version's by {0:n1} of 255" -f $after[0]) }
+    if ((Get-LinkIcon) -ne "$icon,0") { $problems += "after the update from the $tint version the Start menu shortcut has the icon '$(Get-LinkIcon)', not $icon,0" }
+  }
 }
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output "process: $($_.ProcessName) pid $($_.Id) window $($_.MainWindowHandle) titled '$($_.MainWindowTitle)'" }
 $logs = @(@($root, (Join-Path $env:APPDATA "com.kiwiinit.channels"), (Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels")) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Include *.log -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)
