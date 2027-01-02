@@ -19,7 +19,8 @@ pub const SCHEDULE_PROMPT_MAX: usize = 4_000;
 const DAY_MS: i64 = 86_400_000;
 const HOUR_MS: i64 = 3_600_000;
 const HOURS_AROUND: i64 = 3;
-const LATE_MS: i64 = 6 * HOUR_MS;
+/// How late a run may still start.
+pub const LATE_MS: i64 = 6 * HOUR_MS;
 
 /// What a schedule needs from a channel fact.
 pub trait FactLike {

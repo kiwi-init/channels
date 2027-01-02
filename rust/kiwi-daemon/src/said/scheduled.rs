@@ -1,8 +1,10 @@
 //! Scheduled tasks: when one is due, the computer that runs the orchestrator claims the run in
 //! the channel (`schedule-ran.NAME`) and gives its words to the orchestrator as it gives a
 //! person's. The words are on disk before the claim is sent and count only once it is there.
+//! An orchestrator started in a terminal is given them by its hooks (`terminal.rs`).
 
 use super::book::{Said, Scheduled};
+use super::terminal;
 use crate::Shared;
 use crate::agent::{AgentHandle, Ctl};
 use crate::live::Probe;
@@ -27,26 +29,40 @@ const OFF_CLOCK: &str = "this computer's clock and the relay's differ by more th
 #[derive(Clone, PartialEq)]
 pub(crate) struct Look {
     heard: Option<Probe>,
-    here: Vec<String>,
+    here: Vec<(String, bool)>,
     next: i64,
     pub(super) failed: Option<String>,
 }
 
-/// Runs what is due at `now` in every channel whose orchestrator Kiwi runs here.
+/// An agent here, and whether it can be given words now: Kiwi runs it, or a session of it
+/// listens. Nothing is claimed for one that can't.
+struct Here {
+    h: AgentHandle,
+    hears: bool,
+}
+
+/// Runs what is due at `now` in every channel whose orchestrator Kiwi runs here, or has a
+/// session in a terminal that listens.
 pub(crate) async fn run_due(shared: &Arc<Shared>, now: i64) {
-    let mut rooms: BTreeMap<String, Vec<AgentHandle>> = BTreeMap::new();
-    for h in shared.agents.lock().unwrap().values() {
-        if h.spec.headless
+    let mut rooms: BTreeMap<String, Vec<Here>> = BTreeMap::new();
+    let listened = terminal::listened(shared);
+    let waiting = shared.store.scheduled_seats().unwrap_or_default();
+    for (seat_here, h) in shared.agents.lock().unwrap().iter() {
+        let hears = h.spec.headless || listened.contains(seat_here);
+        if (hears || waiting.contains(seat_here))
             && let Some(seat) = &h.spec.seat
         {
-            rooms.entry(seat.room.clone()).or_default().push(h.clone());
+            let h = h.clone();
+            let room = rooms.entry(seat.room.clone()).or_default();
+            room.push(Here { h, hears });
         }
     }
     let looks = |room: &str| shared.schedule_looks.lock().unwrap().get(room).cloned();
     for (room, hosted) in rooms {
         let before = looks(&room);
-        let here: Vec<String> = hosted.iter().map(|h| h.spec.agent.clone()).collect();
-        let heard = hosted.iter().find_map(|h| h.wire.heard());
+        let here = hosted.iter().map(|a| (a.h.spec.agent.clone(), a.hears));
+        let here: Vec<(String, bool)> = here.collect();
+        let heard = hosted.iter().find_map(|a| a.h.wire.heard());
         let quiet = before.as_ref().is_some_and(|b| {
             b.failed.is_none()
                 && now < b.next
@@ -64,7 +80,7 @@ pub(crate) async fn run_due(shared: &Arc<Shared>, now: i64) {
         if let Some(why) = &failed
             && before.and_then(|b| b.failed).as_ref() != Some(why)
         {
-            let channel = &hosted[0].spec.channel;
+            let channel = &hosted[0].h.spec.channel;
             crate::log(format!(
                 "{channel}: scheduled tasks couldn't all run, trying again: {why}"
             ));
@@ -82,31 +98,43 @@ pub(crate) async fn run_due(shared: &Arc<Shared>, now: i64) {
 /// Returns when the next one is due, and what couldn't be done now.
 async fn run_in(
     shared: &Arc<Shared>,
-    hosted: &[AgentHandle],
+    hosted: &[Here],
     now: i64,
 ) -> Result<(i64, Vec<String>), String> {
     let Some(any) = hosted.first() else {
         return Ok((i64::MAX, Vec::new()));
     };
-    let Some((lead, next)) = lead_of(shared, any, now).await? else {
+    let Some((lead, mut next)) = lead_of(shared, &any.h, now).await? else {
         return Ok((i64::MAX, Vec::new()));
     };
     let mut done = Done::default();
-    for h in hosted {
+    for Here { h, hears } in hosted {
         let (channel, agent) = (h.spec.channel.as_str(), h.spec.agent.as_str());
+        let room = h.spec.seat.as_ref().map_or("", |seat| seat.room.as_str());
+        let words = || shared.store.words_due(room, agent);
+        let due = words().map_err(|e| e.to_string())?;
+        if h.spec.headless {
+            for s in &due {
+                let run = shared.store.said_set(s.n, "due", "waiting", None);
+                run.map_err(|e| e.to_string())?;
+            }
+        } else if let Err(why) = terminal::drop_late(shared, h, &due, now).await {
+            done.failed.push(why);
+        }
         let kept = shared
             .store
             .scheduled(channel, agent)
             .map_err(|e| e.to_string())?;
-        if agent != lead && kept.is_empty() {
+        if lead.as_deref() != Some(agent) && kept.is_empty() && due.is_empty() {
             continue;
         }
         let Some(seat) = shared.session(channel, agent) else {
             continue;
         };
-        done.ready = false;
-        let ran = run_as(shared, &mut *seat.lock().await, h, now, &mut done).await;
+        done.ready = h.spec.headless && !due.is_empty();
+        let ran = run_as(shared, &mut *seat.lock().await, h, *hears, now, &mut done).await;
         done.failed.extend(ran.err());
+        next = next.min(terminal::ends(&words().map_err(|e| e.to_string())?));
         if done.ready {
             h.tell(Ctl::Said);
             shared.said.ring();
@@ -126,7 +154,7 @@ async fn lead_of(
     shared: &Arc<Shared>,
     h: &AgentHandle,
     now: i64,
-) -> Result<Option<(String, i64)>, String> {
+) -> Result<Option<(Option<String>, i64)>, String> {
     let Some(seat) = shared.session(&h.spec.channel, &h.spec.agent) else {
         return Ok(None);
     };
@@ -136,10 +164,10 @@ async fn lead_of(
     let on = all.iter().filter(|x| !x.off);
     let next = on.filter_map(|x| next_run(&x.when, now)).map(|r| r.due);
     let next = next.min().unwrap_or(i64::MAX);
-    Ok(state.lead.map(|lead| (lead, next)))
+    Ok(Some((state.lead, next)))
 }
 
-async fn look(shared: &Shared, s: &mut Session) -> Result<View, String> {
+pub(super) async fn look(shared: &Shared, s: &mut Session) -> Result<View, String> {
     s.look_again();
     s.state(&shared.store, crate::store::now_ms())
         .await
@@ -157,7 +185,7 @@ fn run_id(due: &DueSchedule) -> String {
     format!("schedule:{}@{}", due.schedule.name, due.run.id)
 }
 
-fn run_of(id: &str) -> Option<(&str, &str)> {
+pub(super) fn run_of(id: &str) -> Option<(&str, &str)> {
     id.strip_prefix("schedule:")?.split_once('@')
 }
 
@@ -201,12 +229,17 @@ async fn run_as(
     shared: &Arc<Shared>,
     s: &mut Session,
     h: &AgentHandle,
+    hears: bool,
     now: i64,
     done: &mut Done,
 ) -> Result<(), String> {
     let store = &shared.store;
     let (channel, agent) = (h.spec.channel.as_str(), h.spec.agent.as_str());
     let unsaved = |e: rusqlite::Error| e.to_string();
+    let counts = |n: i64| match h.spec.headless {
+        true => store.scheduled_counts(n).map(|()| true).map_err(unsaved),
+        false => store.scheduled_waits(n).map(|()| false).map_err(unsaved),
+    };
     let mut passed: HashSet<String> = HashSet::new();
     let mut moved = 0;
     loop {
@@ -218,8 +251,7 @@ async fn run_as(
             }
             match claim_on(s, &view, &kept).await {
                 Ok(Claim::Ours) => {
-                    store.scheduled_counts(kept.n).map_err(unsaved)?;
-                    done.ready = true;
+                    done.ready |= counts(kept.n)?;
                 }
                 Ok(Claim::Nobodys) if due.iter().any(|d| run_id(d) == kept.id) => {}
                 Ok(Claim::Theirs | Claim::Nobodys) => {
@@ -231,7 +263,8 @@ async fn run_as(
                 }
             }
         }
-        let Some(due) = due.into_iter().find(|d| !passed.contains(&run_id(d))) else {
+        let mut open = due.into_iter().filter(|_| hears);
+        let Some(due) = open.find(|d| !passed.contains(&run_id(d))) else {
             return Ok(());
         };
         let by = setter_of(&view.state, &due);
@@ -246,6 +279,7 @@ async fn run_as(
                 id: &id,
                 claim: &uuid(),
                 words: &words,
+                due: due.run.due,
             })
             .map_err(unsaved)?;
         if kept.state != "planned" {
@@ -255,8 +289,8 @@ async fn run_as(
         let claim = claim_of(&kept).to_owned();
         match send_claim(shared, s, &due, &claim, view.state.head).await {
             Ok(()) => {
-                store.scheduled_counts(kept.n).map_err(unsaved)?;
-                (done.ready, moved) = (true, 0);
+                done.ready |= counts(kept.n)?;
+                moved = 0;
                 passed.insert(id);
             }
             Err(e) if tagged(&e, "MovedOn") && moved < LOOKS => moved += 1,

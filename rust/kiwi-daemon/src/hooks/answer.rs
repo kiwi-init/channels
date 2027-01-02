@@ -4,6 +4,7 @@
 
 use super::marks::{Marks, context_used};
 use crate::doc_wakes::DocWakes;
+use crate::said::terminal;
 use crate::session::state::{Session, View};
 use crate::store::Store;
 use kiwi_core::agent_brief::{Brief, brief_text};
@@ -26,8 +27,8 @@ pub struct UnreadText {
 }
 
 /// answer.ts unreadText: this seat's unread messages as delivered lines, within `max`.
-/// Its pending doc wakes follow the messages. What was shown is committed (the cursor
-/// moves past it, the doc wakes are told) before returning.
+/// The words of a scheduled task that is due come first, its pending doc wakes last. What was
+/// shown is committed (the cursor moves past it, the doc wakes are told) before returning.
 pub async fn unread_text(
     s: &mut Session,
     store: &Store,
@@ -55,7 +56,11 @@ pub async fn unread_text(
         now,
         mc,
     };
+    let words = terminal::ready(store, s, &u.state, now);
+    let words = terminal::fit(&words, mc, max);
+    let max = words.room_under(max).max(0);
     let t = text::unread_text(&u.messages, &u.linked, &docs, &to, max);
+    words.took(store);
     if t.messages == u.messages.len() {
         s.commit(store, &u, None).await;
     } else if let Some(last) = u.messages.get(t.messages.wrapping_sub(1)) {
@@ -66,7 +71,7 @@ pub async fn unread_text(
     let shown: Vec<String> = docs[..t.docs].iter().map(|w| w.block.clone()).collect();
     let _ = wakes.tell(&shown);
     Ok(UnreadText {
-        text: joined_lines(gone, t.text),
+        text: joined_lines(gone, words.above(&t.text)),
         messages: t.messages,
     })
 }
