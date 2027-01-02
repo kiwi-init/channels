@@ -266,6 +266,8 @@ if ($win) {
   if ((Ask-Page "String(globalThis.beforeReload)") -ne "undefined") { $problems += "the page didn't reload" }
   $problems += @(Test-Buttons "after the page reloads")
   Open-Again
+  if ((Ask-Page "String(!!document.querySelector('.onb'))") -ne "false") { $problems += "the welcome screen came back" }
+  $problems += @(Test-Hand "dragging the space before the channels" { [Kiwi.Hands]::Drag($was.Left + 220, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
   $problems += @(Test-Hand "Ctrl+N" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 1); [Kiwi.Hands]::Press(0x11, 0x4E) } { (Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -eq "true" })
   if ($Shot) { Start-Sleep -Seconds 1; Save-Shot ($Shot -replace "\.png$", "-dialog.png") }
   $problems += @(Test-Buttons "with a dialog open")
