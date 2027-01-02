@@ -3289,7 +3289,7 @@ button.v2-step-line:hover,
   padding: 0;
   border: 0;
   color: var(--ink);
-  font: 400 1.25rem / 1.5 var(--display);
+  font: 400 var(--t-title) / 1.5 var(--display);
   text-wrap: pretty;
 }
 
@@ -5261,7 +5261,7 @@ button.v2-step-line:hover,
 
 .v2-size-track:focus-visible {
   outline: 2px solid var(--ink);
-  outline-offset: 4px;
+  outline-offset: 2px;
   border-radius: var(--r-row);
 }
 
@@ -6475,7 +6475,7 @@ button.v2-step-line:hover,
 .v2-ov-big {
   margin-top: 8px;
   color: var(--ink);
-  font: 600 1.75rem / 1.1 var(--ui);
+  font: 500 var(--t-display) / 1.1 var(--ui);
   letter-spacing: -0.02em;
 }
 
@@ -6652,7 +6652,7 @@ button.v2-step-line:hover,
   border: 0;
   background: none;
   color: var(--ink);
-  font: 600 var(--t-ui) var(--display);
+  font: 500 var(--t-ui) var(--ui);
   text-align: start;
   cursor: pointer;
 }
@@ -6710,7 +6710,7 @@ button.v2-step-line:hover,
   border-radius: var(--r-tag);
   background: var(--g-tile);
   color: var(--ink);
-  font: 600 var(--t-ui) var(--display);
+  font: 500 var(--t-ui) var(--ui);
 }
 
 .v2-hand-rename[aria-invalid="true"] {
@@ -6729,7 +6729,7 @@ button.v2-step-line:hover,
   border: 0;
   background: none;
   color: var(--ink);
-  font: 600 var(--t-ui) var(--display);
+  font: 500 var(--t-ui) var(--ui);
   text-decoration: underline dashed var(--ink-3);
   text-underline-offset: 3px;
   cursor: text;

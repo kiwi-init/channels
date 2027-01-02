@@ -492,7 +492,7 @@ html .day.is-members {
 }
 
 .md-sort:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
   border-radius: var(--r-tick);
 }
@@ -531,8 +531,8 @@ html .day.is-members {
 }
 
 .md code[data-copy]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 .md pre.code-more {
@@ -620,8 +620,8 @@ html .day.is-members {
 }
 
 .md-mermaid-tools button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 .md-mermaid-error {

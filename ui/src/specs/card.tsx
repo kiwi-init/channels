@@ -89,7 +89,7 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
     else void run()
   }
   return (
-    <article className="needs-card is-open spec-need" aria-label={t("specs.card.need.label", { who: nickname(channel, by), verb: t(NEED_VERB[ask.why]) })}>
+    <article className="pg-card spec-need" aria-label={t("specs.card.need.label", { who: nickname(channel, by), verb: t(NEED_VERB[ask.why]) })}>
       <header className="needs-head">
         <Avatar person={faceOf(channel, by)} size="sm" />
         <button type="button" className="needs-name" onClick={() => go(personGo(channel, by))}>
