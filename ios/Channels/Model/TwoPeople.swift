@@ -47,6 +47,7 @@
             if UserDefaults.standard.bool(forKey: "firstLineRefused") { refuse(model, engine, room, place) }
             if UserDefaults.standard.bool(forKey: "firstLine") { write(model, engine) }
             if away != nil { leave(model, engine, Spot(code: room.code, place: place)) }
+            if UserDefaults.standard.bool(forKey: "manyLines") { ManyLines.start(model, engine, Spot(code: room.code, place: place)) }
         }
 
         private static func write(_ model: AppModel, _ engine: Engine) {

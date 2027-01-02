@@ -86,20 +86,24 @@ struct Conversation: View {
     var answer: (AskView) -> Void = { _ in }
     var sendBack: (ReviewView) -> Void = { _ in }
     @Environment(AppModel.self) private var model
+    @State private var asked = 0
 
     private var solo: Bool {
         room.placeView(room.place).map { $0.kind == "dm" && $0.withMe } ?? false
+    }
+
+    private var spot: Spot { Spot(code: room.code, place: room.place) }
+
+    private func lineID(_ seq: Int) -> String {
+        model.sentAs[room.code]?[seq].map { "p\($0)" } ?? "b\(seq)"
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if !room.whole && !room.messages.isEmpty {
-                        Text("Earlier messages aren't on this phone")
-                            .type(.meta)
-                            .foregroundStyle(Tone.ink3)
-                            .padding(.vertical, 14)
+                    if room.mayHaveEarlier {
+                        Earlier(older: model.older[spot.id]) { asked += 1 }
                     }
                     if room.whole || (room.messages.isEmpty && room.connection == .live) {
                         Intro(room: room)
@@ -113,8 +117,7 @@ struct Conversation: View {
                             replyTo = m
                             typing.wrappedValue = true
                         } jump: { seq in
-                            let id = model.sentAs[room.code]?[seq].map { "p\($0)" } ?? "b\(seq)"
-                            withAnimation(Motion.ease) { position.scrollTo(id: id, anchor: .center) }
+                            withAnimation(Motion.ease) { position.scrollTo(id: lineID(seq), anchor: .center) }
                         } answer: { seq in
                             if let ask = room.asks.first(where: { $0.seq == seq }) { answer(ask) }
                         } sendBack: { review in
@@ -163,6 +166,10 @@ struct Conversation: View {
                 guard !room.messages.isEmpty else { return }
                 try? await Task.sleep(for: .milliseconds(120))
                 proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .task(id: asked) {
+                guard asked > 0 else { return }
+                await model.earlier(spot) { first in position.scrollTo(id: lineID(first), anchor: .bottom) }
             }
             .onChange(of: follow.jumps) {
                 withAnimation(Motion.ease) { proxy.scrollTo("bottom", anchor: .bottom) }

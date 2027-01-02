@@ -187,7 +187,7 @@ struct ConversationScreen: View {
         .onChange(of: lock.locked) { _, _ in seen() }
         .task(id: spot) {
             follow = Follow()
-            await model.open(spot.code, place: spot.place == model.rooms[spot.code]?.sideKey ? "main" : spot.place)
+            await model.open(spot)
         }
     }
 

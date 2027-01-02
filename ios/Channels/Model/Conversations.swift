@@ -387,8 +387,13 @@ extension AppModel {
 
     func shown(_ spot: Spot) -> RoomView? {
         guard let room = rooms[spot.code] else { return nil }
-        if spot.place == room.sideKey { return room.showing(spot.place, Feed(messages: room.side ?? [], whole: room.whole)) }
-        return room.place == spot.place ? room : room.showing(spot.place, feeds[spot.id])
+        let held =
+            if spot.place == room.sideKey {
+                room.showing(spot.place, Feed(messages: room.side ?? [], whole: room.whole))
+            } else {
+                room.place == spot.place ? room : room.showing(spot.place, feeds[spot.id])
+            }
+        return held.with(older[spot.id])
     }
 
     func post(_ spot: Spot, _ body: String, re: Int?, attached: [Attached] = []) {

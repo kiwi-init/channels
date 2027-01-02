@@ -85,6 +85,7 @@ final class AppModel {
     var reasons: [String: Reason] = [:]
     let covers = Covers()
     var feeds: [String: Feed] = [:]
+    var older: [String: Older] = [:]
     #if DEBUG
         var demoSends = false
     #else
@@ -139,6 +140,11 @@ final class AppModel {
     func write(_ text: String, _ task: Int, on: ShownView, in code: String) {
         let key = reasonKey(code, task)
         reasons[key] = text.isEmpty ? nil : Reason(text: text, on: reasons[key]?.on ?? on)
+    }
+
+    func open(_ spot: Spot) async {
+        older = older.filter { $0.key == spot.id }
+        await open(spot.code, place: spot.place == rooms[spot.code]?.sideKey ? "main" : spot.place)
     }
 
     func open(_ code: String, place: String) async {
@@ -313,6 +319,7 @@ final class AppModel {
                 for reply in replies.allObjects where reply.code == room.code { reply.hears(changed) }
                 if changed.contains(where: \.deleted) { pictures.removeAllObjects() }
             }
+            follow(room, room.changed ?? [])
             feeds["\(room.code)|\(room.place)"] = Feed(messages: room.messages, whole: room.whole)
             defer { settle(room.code) }
             let grew = (room.messages.last?.seq ?? 0) > (rooms[room.code]?.messages.last?.seq ?? Int.max)
@@ -329,6 +336,7 @@ final class AppModel {
             if !demo { live.follow(rooms) }
         case .gone(let code):
             rooms[code] = nil
+            older = older.filter { !$0.key.hasPrefix("\(code)|") }
             picks.removeAll { $0.spot.code == code }
             Kept.drop(code)
             pushSoon()
@@ -784,6 +792,7 @@ final class AppModel {
         demo = false
         rooms = [:]
         feeds = [:]
+        older = [:]
         pending = [:]
         path = []
         tab = .chats
@@ -810,6 +819,7 @@ final class AppModel {
         unsaved = nil
         rooms = [:]
         feeds = [:]
+        older = [:]
         drafts = [:]
         answers = [:]
         picks = []

@@ -341,6 +341,19 @@ enum Shut: String, Codable, Sendable {
     }
 }
 
+enum OlderEnd: String, Codable, Sendable {
+    case more, start, gone
+}
+
+struct OlderView: Codable, Sendable {
+    let messages: [MessageView]
+    let before: Int
+    let end: OlderEnd
+    let left: Int
+    let wait: Double
+    let error: String?
+}
+
 struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     let key: String
     let kind: String
