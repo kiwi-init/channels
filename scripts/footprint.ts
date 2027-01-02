@@ -13,6 +13,7 @@ import { appDataBytes, appDataDirs } from "./footprint-app-data.ts";
 import { VERSION } from "../src/version.ts";
 import { setupChannel } from "../test/owner.ts";
 import { logFiles } from "./footprint-logs.ts";
+import { ownSession } from "./footprint-session.ts";
 import { NO_HOME } from "../test/kiwi-home.ts";
 
 export interface Budget {
@@ -878,6 +879,7 @@ async function main(): Promise<void> {
   const relayUrl = relay.url.origin;
   const kiwiHome = path.join(home, ".kiwi");
   const kiwiBin = path.join(kiwiHome, "bin", process.platform === "win32" ? "kiwi.exe" : "kiwi");
+  const session = process.platform === "linux" ? await ownSession(path.join(root, "session")) : null;
   const userEnv: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,
@@ -902,7 +904,7 @@ async function main(): Promise<void> {
     KIWI_NO_HOOKS: "1",
     KIWI_RELAY: relayUrl,
     KIWI_EL_RELAY: relayUrl,
-    ...(process.env["DBUS_SESSION_BUS_ADDRESS"] ? { DBUS_SESSION_BUS_ADDRESS: process.env["DBUS_SESSION_BUS_ADDRESS"] } : {}),
+    ...(session ? { DBUS_SESSION_BUS_ADDRESS: session.address } : {}),
   };
   const proxy = process.platform === "linux" ? refusingProxy() : null;
   const proxyEnv: Record<string, string> = proxy
@@ -910,6 +912,7 @@ async function main(): Promise<void> {
     : {};
   const measured: Record<string, number> = {};
   const notes: string[] = [];
+  if (session?.without.length) notes.push(`The app ran without a keyring, so it kept its keys unencrypted: ${session.without.join(", ")} not installed.`);
   const sections: string[] = [];
   const skip = [project];
   if (process.platform === "darwin") {
@@ -1338,6 +1341,7 @@ async function main(): Promise<void> {
   } finally {
     proxy?.stop();
     await cleanup();
+    session?.stop();
   }
 
   const findings = judge(measured, budgets);
