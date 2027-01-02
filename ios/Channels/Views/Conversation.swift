@@ -25,16 +25,9 @@ struct Line: Identifiable {
             asks.map { (at: $0.at, line: Line(id: "a\($0.seq)", kind: .ask($0))) } + reviews.map { (at: $0.at, line: Line(id: "r\($0.task)", kind: .review($0))) }
             + needs.map { (at: $0.at, line: Line(id: "n\($0.id)", kind: .need($0))) }
         var waiting = held.sorted { $0.at < $1.at }[...]
-        var answers: [String: [Int]] = [:]
-        for m in messages {
-            if let c = m.chosen { answers["\(c.by)|\(c.choice)", default: []].append(m.seq) }
-        }
+        let answers = Dictionary(messages.compactMap(\.chosen).map { ($0.seq, $0.choice) }, uniquingKeysWith: { $1 })
         for m in messages where !m.event {
-            let key = "\(m.from)|\(m.body)"
-            if m.choices.isEmpty, let poll = answers[key]?.firstIndex(where: { $0 < m.seq }) {
-                answers[key]?.remove(at: poll)
-                continue
-            }
+            if m.choices.isEmpty, answers[m.seq] == m.body { continue }
             while let next = waiting.first, next.at < m.at {
                 out.append(next.line)
                 waiting.removeFirst()
@@ -86,20 +79,24 @@ struct Conversation: View {
     var answer: (AskView) -> Void = { _ in }
     var sendBack: (ReviewView) -> Void = { _ in }
     @Environment(AppModel.self) private var model
+    @State private var asked = 0
 
     private var solo: Bool {
         room.placeView(room.place).map { $0.kind == "dm" && $0.withMe } ?? false
+    }
+
+    private var spot: Spot { Spot(code: room.code, place: room.place) }
+
+    private func lineID(_ seq: Int) -> String {
+        model.sentAs[room.code]?[seq].map { "p\($0)" } ?? "b\(seq)"
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if !room.whole && !room.messages.isEmpty {
-                        Text("Earlier messages aren't on this phone")
-                            .type(.meta)
-                            .foregroundStyle(Tone.ink3)
-                            .padding(.vertical, 14)
+                    if model.mayHaveEarlier(spot) || model.older[spot.id]?.unsure == true {
+                        Earlier(older: model.older[spot.id], more: model.mayHaveEarlier(spot)) { asked += 1 }
                     }
                     if room.whole || (room.messages.isEmpty && room.connection == .live) {
                         Intro(room: room)
@@ -113,8 +110,7 @@ struct Conversation: View {
                             replyTo = m
                             typing.wrappedValue = true
                         } jump: { seq in
-                            let id = model.sentAs[room.code]?[seq].map { "p\($0)" } ?? "b\(seq)"
-                            withAnimation(Motion.ease) { position.scrollTo(id: id, anchor: .center) }
+                            withAnimation(Motion.ease) { position.scrollTo(id: lineID(seq), anchor: .center) }
                         } answer: { seq in
                             if let ask = room.asks.first(where: { $0.seq == seq }) { answer(ask) }
                         } sendBack: { review in
@@ -163,6 +159,10 @@ struct Conversation: View {
                 guard !room.messages.isEmpty else { return }
                 try? await Task.sleep(for: .milliseconds(120))
                 proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .task(id: asked) {
+                guard asked > 0 else { return }
+                await model.earlier(spot) { first in position.scrollTo(id: lineID(first), anchor: .bottom) }
             }
             .onChange(of: follow.jumps) {
                 withAnimation(Motion.ease) { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -250,24 +250,25 @@ struct Intro: View {
         person.map { room.display($0) } ?? room.spotTitle(room.place)
     }
 
+    private func start(_ words: String) -> [String] {
+        guard room.whole else { return [] }
+        return [room.messages.isEmpty ? spoken("No messages yet") : words]
+    }
+
     private var lines: [String] {
-        let empty = room.messages.isEmpty
         if room.place == "main" {
             let names = othersOf(room.members, me: room.me).map(\.display)
-            return [spoken("You, \(names.joined(separator: ", "))"), empty ? spoken("No messages yet") : spoken("The start of #general")]
+            return [spoken("You, \(names.joined(separator: ", "))")] + start(spoken("The start of #general"))
         }
         if let task {
             let who = task.owner.map { "\(room.display($0)) · " } ?? ""
-            return [
-                spoken("\(who)\(task.state.capitalized) in \(room.title)"),
-                empty ? spoken("No messages yet") : spoken("The start of this task's thread"),
-            ]
+            return [spoken("\(who)\(task.state.capitalized) in \(room.title)")] + start(spoken("The start of this task's thread"))
         }
-        guard let person else { return [empty ? spoken("No messages yet") : spoken("The start of this thread")] }
+        guard let person else { return start(spoken("The start of this thread")) }
         let member = room.member(person)
         let now: String? = member?.working == true ? (member?.doing.first.map { spoken("Working on \(taskLabel($0))") } ?? spoken("Working")) : nil
         let role = person == room.lead ? spoken("Lead of \(room.title)") : spoken("In \(room.title)")
-        return [role, now ?? (empty && member?.isPerson != true ? spoken("Everyone in the channel can read this") : nil)].compactMap { $0 }
+        return [role, now ?? (room.messages.isEmpty && member?.isPerson != true ? spoken("Everyone in the channel can read this") : nil)].compactMap { $0 }
     }
 }
 

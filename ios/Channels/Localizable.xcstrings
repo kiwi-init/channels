@@ -1813,6 +1813,34 @@
         }
       }
     },
+    "Couldn't load earlier messages: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のメッセージを読み込めませんでした: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 메시지를 불러오지 못했습니다: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível carregar as mensagens anteriores: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载更早的消息：%@"
+          }
+        }
+      }
+    },
     "Couldn't send · Try again" : {
       "localizations" : {
         "ja" : {
@@ -2033,34 +2061,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "草稿：%@"
-          }
-        }
-      }
-    },
-    "Earlier messages aren't on this phone" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以前のメッセージはこのスマートフォンにありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이전 메시지는 이 휴대폰에 없습니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "As mensagens anteriores não estão neste celular"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更早的消息不在这部手机上"
           }
         }
       }
@@ -2995,6 +2995,34 @@
         }
       }
     },
+    "Loading earlier messages…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のメッセージを読み込み中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 메시지를 불러오는 중…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carregando mensagens anteriores…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在加载更早的消息…"
+          }
+        }
+      }
+    },
     "Loading photo" : {
       "localizations" : {
         "ja" : {
@@ -3299,6 +3327,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "消息已删除"
+          }
+        }
+      }
+    },
+    "Messages from before this are no longer on the server" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これより前のメッセージはサーバーに残っていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이보다 앞선 메시지는 더 이상 서버에 없습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As mensagens anteriores a estas não estão mais no servidor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更早的消息已不在服务器上"
           }
         }
       }
@@ -4989,6 +5045,34 @@
         }
       }
     },
+    "Show earlier messages" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のメッセージを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 메시지 보기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar mensagens anteriores"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更早的消息"
+          }
+        }
+      }
+    },
     "Shows who is working" : {
       "localizations" : {
         "ja" : {
@@ -5209,6 +5293,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "登录信息未保存"
+          }
+        }
+      }
+    },
+    "Some messages aren't shown here, because this phone can't tell for sure which conversation they belong to" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どの会話のものか、このスマートフォンでは確かめられないメッセージは表示していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어느 대화의 메시지인지 이 휴대폰에서 확실히 알 수 없는 일부 메시지는 표시하지 않습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algumas mensagens não aparecem aqui, porque este celular não sabe ao certo a qual conversa elas pertencem"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有些消息没有显示，因为这部手机无法确定它们属于哪个对话"
           }
         }
       }

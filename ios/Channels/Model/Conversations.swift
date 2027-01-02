@@ -88,7 +88,7 @@ struct Feed {
 
     func with(_ changed: [ChangeView]) -> Feed {
         guard !changed.isEmpty else { return self }
-        let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        let now = Dictionary(changed.map { ($0.seq, $0) }, uniquingKeysWith: { $1 })
         return Feed(
             messages: messages.map { m in
                 var next = m.with(now[m.seq])
@@ -191,7 +191,8 @@ extension RoomView {
         RoomView(
             code: code, title: title, icon: icon, me: me, isOwner: isOwner, connection: connection, gone: gone, error: error, head: head,
             whole: feed?.whole ?? false, hold: hold, charter: charter, lead: lead, members: members, messages: feed?.messages ?? [], changed: changed, side: side,
-            sideKey: sideKey, tasks: tasks, asks: asks, reviews: reviews, needs: needs, last: last, latest: latest, latestIn: latestIn, place: key, places: places)
+            sideKey: sideKey, sideWhole: sideWhole, tasks: tasks, asks: asks, reviews: reviews, needs: needs, last: last, latest: latest, latestIn: latestIn, place: key,
+            places: places)
     }
 
     func spotTitle(_ key: String) -> String {
@@ -387,8 +388,13 @@ extension AppModel {
 
     func shown(_ spot: Spot) -> RoomView? {
         guard let room = rooms[spot.code] else { return nil }
-        if spot.place == room.sideKey { return room.showing(spot.place, Feed(messages: room.side ?? [], whole: room.whole)) }
-        return room.place == spot.place ? room : room.showing(spot.place, feeds[spot.id])
+        let held =
+            if spot.place == room.sideKey {
+                room.showing(spot.place, Feed(messages: room.side ?? [], whole: room.sideWhole))
+            } else {
+                room.place == spot.place ? room : room.showing(spot.place, feeds[spot.id])
+            }
+        return held.with(older[spot.id])
     }
 
     func post(_ spot: Spot, _ body: String, re: Int?, attached: [Attached] = []) {

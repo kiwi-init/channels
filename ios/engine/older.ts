@@ -99,7 +99,6 @@ export class Older {
   private low = Infinity;
   private dropped = Infinity;
   private seen: Message[] = [];
-  private locked: number[] = [];
   private end: OlderView["end"] = "more";
   private walk = 0;
   private running: { key: string; done: Promise<OlderView> } | null = null;
@@ -114,7 +113,6 @@ export class Older {
     this.low = Infinity;
     this.dropped = Infinity;
     this.seen = [];
-    this.locked = [];
     this.end = "more";
     this.walk++;
   }
@@ -181,7 +179,6 @@ export class Older {
     if (!rows.length && !done) throw new Error("older messages can't be opened here yet");
     const opened = rows.length ? await this.from.open(rows) : [];
     this.keep(opened.filter((m): m is Message => !!m && !("unread" in m)));
-    for (const [i, m] of opened.entries()) if (!m || "unread" in m) this.locked.push(rows[i]!.seq);
     this.low = Math.max(1, top - PAGE);
     if (done) this.end = rows.some((r) => r.seq === 1) ? "start" : "gone";
   }
@@ -214,7 +211,7 @@ export class Older {
     const lines = all.length > ENOUGH + PAGE ? all.slice(-ENOUGH) : all;
     const more = lines.length < all.length;
     const next = more ? lines[0]!.seq : this.end === "more" ? this.floor() : 1;
-    const left = new Set([...unsure, ...this.locked].filter((seq) => seq >= next && seq < before));
-    return { messages: lines.map((m, i) => messageView(m, lines[i - 1])), before: next, end: more ? "more" : this.end, left: left.size, wait: 0, error: null };
+    const left = [...unsure].filter((seq) => seq >= next && seq < before);
+    return { messages: lines.map((m, i) => messageView(m, lines[i - 1])), before: next, end: more ? "more" : this.end, left: left.length, wait: 0, error: null };
   }
 }

@@ -39,7 +39,7 @@ function view(log: Message[], me: string, place = "main"): RoomView {
     gone: null,
     error: null,
     head: log.length,
-    whole: true,
+    first: 1,
     messages: log,
     state: fold(log, roster, T0 + log.length * 60_000),
     online: new Map(),

@@ -278,7 +278,7 @@ describe("what a phone keeps on its disk holds no deleted words (#3991)", () => 
       const next = phone(3);
       await next.start(held);
       next.room.stop();
-      expect(next.view().messages[0]?.chosen).toEqual({ choice: "Tuesday", by: "me" });
+      expect(next.view().messages[0]?.chosen).toEqual({ choice: "Tuesday", by: "me", seq: 2 });
       expect(next.view().messages).toEqual(first.view().messages);
       expect(next.state().openAsks).toEqual(first.state().openAsks);
     }

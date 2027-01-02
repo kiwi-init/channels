@@ -47,6 +47,7 @@ struct QuoteView: Codable, Sendable, Hashable {
 struct Chosen: Codable, Sendable, Hashable {
     let choice: String
     let by: String
+    let seq: Int
 }
 
 struct StepView: Codable, Sendable, Hashable {
@@ -341,6 +342,19 @@ enum Shut: String, Codable, Sendable {
     }
 }
 
+enum OlderEnd: String, Codable, Sendable {
+    case more, start, gone
+}
+
+struct OlderView: Codable, Sendable {
+    let messages: [MessageView]
+    let before: Int
+    let end: OlderEnd
+    let left: Int
+    let wait: Double
+    let error: String?
+}
+
 struct PlaceView: Codable, Sendable, Hashable, Identifiable {
     let key: String
     let kind: String
@@ -416,6 +430,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     var changed: [ChangeView]? = nil
     let side: [MessageView]?
     var sideKey: String?
+    let sideWhole: Bool
     let tasks: [TaskView]
     var asks: [AskView]
     var reviews: [ReviewView]

@@ -59,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +73,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -112,6 +115,7 @@ import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.NeedView
+import com.kiwiinit.channels.engine.OlderEnd
 import com.kiwiinit.channels.engine.QuoteView
 import com.kiwiinit.channels.engine.ReactionView
 import com.kiwiinit.channels.engine.ReviewView
@@ -119,9 +123,11 @@ import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Buzz
+import com.kiwiinit.channels.model.Older
 import com.kiwiinit.channels.model.Pending
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.dmWith
+import com.kiwiinit.channels.model.mayHaveEarlier
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.spotTitle
@@ -164,15 +170,10 @@ sealed interface Line {
             var lastAt: MessageView? = null
             val held: List<Pair<Double, Line>> = asks.map { it.at to Ask("a${it.seq}", it) } + reviews.map { it.at to Review("r${it.task}", it) } + needs.map { it.at to Need("n${it.kind}-${it.id}", it) }
             val waiting = ArrayDeque(held.sortedBy { it.first })
-            val answers = mutableMapOf<String, ArrayDeque<Int>>()
-            for (m in messages) m.chosen?.let { answers.getOrPut("${it.by}|${it.choice}") { ArrayDeque() } += m.seq }
+            val answers = messages.mapNotNull { it.chosen }.associate { it.seq to it.choice }
             for (m in messages) {
                 if (m.event) continue
-                val polls = answers["${m.from}|${m.body}"]
-                if (m.choices.isEmpty() && polls != null && polls.isNotEmpty() && polls.first() < m.seq) {
-                    polls.removeFirst()
-                    continue
-                }
+                if (m.choices.isEmpty() && answers[m.seq] == m.body) continue
                 while (waiting.isNotEmpty() && waiting.first().first < m.at) {
                     out += waiting.removeFirst().second
                     prev = null
@@ -239,6 +240,21 @@ fun Conversation(
     LaunchedEffect(atBottom) {
         follow.atBottom = atBottom
         if (atBottom) follow.unseen = 0
+    }
+    val older = model.older[spot.id]
+    val earlier by rememberUpdatedState(model.mayHaveEarlier(spot) && older?.error == null && older?.end != OlderEnd.Gone)
+    var scrolledUp by remember { mutableStateOf(false) }
+    LaunchedEffect(atBottom, state.isScrollInProgress) { if (state.isScrollInProgress && !atBottom) scrolledUp = true }
+    LaunchedEffect(spot) {
+        snapshotFlow {
+            val seen = state.layoutInfo.visibleItemsInfo
+            val near = seen.isNotEmpty() && seen.last().index + 2 * seen.size >= state.layoutInfo.totalItemsCount
+            if (scrolledUp && near && earlier) model.older[spot.id]?.messages?.size ?: 0 else null
+        }.collect { held ->
+            if (held == null) return@collect
+            model.earlier(spot)
+            repeat(2) { withFrameNanos {} }
+        }
     }
     val newest = room.messages.lastOrNull()
     var lastSeq by remember { mutableStateOf(newest?.seq) }
@@ -325,16 +341,42 @@ fun Conversation(
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val talk = room.messages.any { !it.event }
                 if (room.whole || (!talk && room.connection == Connection.Live)) Intro(room)
-                if (!room.whole && talk) {
-                    Text(
-                        stringResource(R.string.earlier_not_here),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Tone.current.ink3,
-                        modifier = Modifier.padding(vertical = 14.dp),
-                    )
-                }
+                if (older?.unsure == true) EarlierWords(stringResource(R.string.earlier_unsure))
+                if (model.mayHaveEarlier(spot)) Earlier(older) { scope.launch { model.earlier(spot) } }
             }
         }
+    }
+}
+
+@Composable
+private fun EarlierWords(words: String) {
+    Text(
+        words,
+        style = MaterialTheme.typography.labelMedium,
+        color = Tone.current.ink3,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+    )
+}
+
+@Composable
+private fun Earlier(older: Older?, load: () -> Unit) {
+    val error = older?.error
+    when {
+        older?.loading == true -> Row(
+            Modifier.heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(stringResource(R.string.loading_earlier), style = MaterialTheme.typography.labelMedium, color = Tone.current.ink3)
+        }
+        older?.end == OlderEnd.Gone -> EarlierWords(stringResource(R.string.earlier_gone))
+        error != null -> {
+            EarlierWords(stringResource(R.string.earlier_failed, error))
+            TextButton(onClick = load) { Text(stringResource(R.string.try_again)) }
+        }
+        else -> TextButton(onClick = load) { Text(stringResource(R.string.show_earlier)) }
     }
 }
 
@@ -372,19 +414,23 @@ fun Intro(room: RoomView) {
     val task = room.taskIn(room.place)?.let { id -> room.tasks.firstOrNull { it.id == id } }
     val empty = room.messages.isEmpty()
     val tone = Tone.current
+
+    @Composable
+    fun start(words: Int): String? = if (!room.whole) null else stringResource(if (empty) R.string.no_messages_yet else words)
+
     val lines: List<String> = when {
         room.place == "main" -> {
             val names = othersOf(room.members, room.me).map { it.display }
-            listOf(stringResource(R.string.you_and, names.joinToString(", ")), if (empty) stringResource(R.string.no_messages_yet) else stringResource(R.string.start_of_general))
+            listOfNotNull(stringResource(R.string.you_and, names.joinToString(", ")), start(R.string.start_of_general))
         }
         task != null -> {
             val state = TASK_STATES.firstOrNull { it.first == task.state }?.second?.let { stringResource(it) } ?: task.state
-            listOf(
+            listOfNotNull(
                 listOfNotNull(task.owner?.let { room.display(it) }, stringResource(R.string.state_in, state, room.title)).joinToString(" · "),
-                stringResource(R.string.start_of_task_thread),
+                if (room.whole) stringResource(R.string.start_of_task_thread) else null,
             )
         }
-        person == null -> listOf(if (empty) stringResource(R.string.no_messages_yet) else stringResource(R.string.start_of_thread))
+        person == null -> listOfNotNull(start(R.string.start_of_thread))
         else -> {
             val member = room.member(person)
             val now = if (member?.working == true) member.doing.firstOrNull()?.let { stringResource(R.string.working_on_cap, taskLabel(it)) } ?: stringResource(R.string.working_cap) else null

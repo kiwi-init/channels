@@ -101,7 +101,7 @@ const room = roomView({
   gone: null,
   error: null,
   head: log.length,
-  whole: true,
+  first: 1,
   messages: log,
   state: fold(log, roster, Date.now()),
   online: new Map(),

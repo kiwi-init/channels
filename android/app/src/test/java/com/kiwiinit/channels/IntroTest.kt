@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.kiwiinit.channels.engine.PlaceView
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.Feed
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
@@ -49,9 +50,17 @@ class IntroTest {
         compose.onNodeWithText("Lead of channels-dev").assertExists()
     }
 
-    private fun open(spot: Spot, keepMessages: Boolean = true) {
+    @Test
+    fun theStartIsSaidOnlyWhereItIsKnown() {
+        open(Spot(DEV, EMPTY_ROOM), whole = false)
+        compose.onNodeWithText("No messages yet").assertDoesNotExist()
+        compose.onNodeWithText("Show earlier messages").assertExists()
+    }
+
+    private fun open(spot: Spot, whole: Boolean = true, keepMessages: Boolean = true) {
         val model = sample(RuntimeEnvironment.getApplication())
         emptyRoom(model)
+        if (spot.place != LEAD_CHAT) model.feeds[spot.id] = Feed(emptyList(), whole)
         if (!keepMessages) model.rooms[DEV] = model.rooms.getValue(DEV).copy(side = emptyList())
         compose.setContent {
             ChannelsTheme {

@@ -32,6 +32,8 @@ import com.kiwiinit.channels.engine.EnrollDigits
 import com.kiwiinit.channels.engine.EnrollPerson
 import com.kiwiinit.channels.engine.EnrollStart
 import com.kiwiinit.channels.engine.MessageView
+import com.kiwiinit.channels.engine.OlderEnd
+import com.kiwiinit.channels.engine.OlderView
 import com.kiwiinit.channels.engine.PressView
 import com.kiwiinit.channels.engine.Push
 import com.kiwiinit.channels.engine.ReviewView
@@ -213,6 +215,8 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
     val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
+    val older = mutableStateMapOf<String, Older>()
+    private var loads = 0
     val replies = mutableSetOf<Replying>()
     val pending = mutableStateMapOf<String, List<Pending>>()
     val sentAs = mutableStateMapOf<String, Map<Int, String>>()
@@ -366,13 +370,22 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
                 }
                 if (room.changed.isNotEmpty()) {
                     for (id in feeds.keys.filter { it.startsWith("${room.code}|") }) feeds[id] = feeds.getValue(id).with(room.changed)
+                    for (id in olderIn(room.code)) older[id] = older.getValue(id).with(room.changed)
                     for (reply in replies) if (reply.code == room.code) reply.hears(room.changed)
                     if (room.changed.any { it.deleted }) {
                         pictures.evictAll()
                         File(app.cacheDir, "shared").deleteRecursively()
                     }
                 }
-                feeds["${room.code}|${room.place}"] = Feed(room.messages, room.whole)
+                val at = "${room.code}|${room.place}"
+                follow(at, feeds[at]?.messages.orEmpty(), room.messages)
+                if (before?.sideKey != room.sideKey) {
+                    for (key in listOfNotNull(before?.sideKey, room.sideKey)) older.remove("${room.code}|$key")
+                } else if (room.sideKey != null) {
+                    follow("${room.code}|${room.sideKey}", Feed(before?.side.orEmpty(), false).with(room.changed).messages, room.side.orEmpty())
+                }
+                for (id in olderIn(room.code)) if (isRoomKey(id.substringAfter('|')) && room.placeView(id.substringAfter('|')) == null) older.remove(id)
+                feeds[at] = Feed(room.messages, room.whole)
                 rooms[room.code] = room
                 settle(room.code)
                 if (room.connection == Connection.Live) pullOnce(room.code)
@@ -389,8 +402,17 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         }
     }
 
+    private fun olderIn(code: String): List<String> = older.keys.filter { it.startsWith("$code|") }
+
+    private fun follow(id: String, was: List<MessageView>, now: List<MessageView>) {
+        val held = older[id] ?: return
+        val next = held.follows(was, now)
+        if (next == null) older.remove(id) else older[id] = next
+    }
+
     fun gone(code: String) {
         rooms.remove(code)
+        for (id in olderIn(code)) older.remove(id)
         picks.removeAll { it.spot.code == code }
         if (late.remove(code) != null) saveLate()
     }
@@ -429,7 +451,46 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         sendingBack[spot] = review
     }
 
+    suspend fun earlier(spot: Spot) {
+        val id = spot.id
+        val room = shown(spot) ?: return
+        val held = older[id] ?: Older(room.messages.minOfOrNull { it.seq } ?: (room.head + 1))
+        if (held.loading || room.whole || held.end == OlderEnd.Gone) return
+        val load = ++loads
+        fun mine() = older[id]?.takeIf { it.isIn(load) }
+        older[id] = held.starts(load)
+        try {
+            while (true) {
+                val before = mine()?.before ?: return
+                val got = read(
+                    OlderView.serializer(),
+                    ask(
+                        buildJsonObject {
+                            put("op", "older")
+                            put("code", spot.code)
+                            put("place", spot.place)
+                            put("before", before)
+                        },
+                    ),
+                )
+                val now = mine()?.adding(got) ?: return
+                older[id] = now
+                if (got.messages.isNotEmpty() || got.end != OlderEnd.More || got.error != null) return
+                delay(got.wait)
+            }
+        } catch (e: EngineException) {
+            mine()?.let { older[id] = it.ends(e.message.orEmpty()) }
+        } finally {
+            mine()?.let { older[id] = it.ends() }
+        }
+    }
+
+    fun leaves(spot: Spot) {
+        older.remove(spot.id)
+    }
+
     fun open(spot: Spot) {
+        for (id in older.keys.filter { it != spot.id }) older.remove(id)
         scope.launch {
             try {
                 ask(
@@ -928,6 +989,7 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
         unsaved = null
         rooms.clear()
         feeds.clear()
+        older.clear()
         drafts.clear()
         answers.clear()
         picks.clear()
@@ -1026,8 +1088,12 @@ class AppModel(private val app: Application, private val unsent: Unsent = Unsent
 
     fun shown(spot: Spot): RoomView? {
         val room = rooms[spot.code] ?: return null
-        if (spot.place == room.sideKey) return room.showing(spot.place, Feed(room.side ?: emptyList(), room.whole))
-        return if (room.place == spot.place) room else room.showing(spot.place, feeds[spot.id])
+        val held = when (spot.place) {
+            room.sideKey -> room.showing(spot.place, Feed(room.side ?: emptyList(), room.sideWhole))
+            room.place -> room
+            else -> room.showing(spot.place, feeds[spot.id])
+        }
+        return held.with(older[spot.id])
     }
 
     fun visit(spot: Spot) {

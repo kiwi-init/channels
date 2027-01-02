@@ -49,7 +49,7 @@ data class MemberView(
 data class QuoteView(val seq: Int, val from: String, val words: String, val deleted: Boolean = false)
 
 @Serializable
-data class Chosen(val choice: String, val by: String)
+data class Chosen(val choice: String, val by: String, val seq: Int)
 
 @Serializable
 data class StepView(
@@ -236,6 +236,23 @@ enum class Shut {
 }
 
 @Serializable
+enum class OlderEnd {
+    @SerialName("more") More,
+    @SerialName("start") Start,
+    @SerialName("gone") Gone,
+}
+
+@Serializable
+data class OlderView(
+    val messages: List<MessageView> = emptyList(),
+    val before: Int,
+    val end: OlderEnd,
+    val left: Int = 0,
+    val wait: Long = 0,
+    val error: String? = null,
+)
+
+@Serializable
 data class PlaceView(
     val key: String,
     val kind: String,
@@ -280,6 +297,7 @@ data class RoomView(
     val messages: List<MessageView> = emptyList(),
     val side: List<MessageView>? = null,
     val sideKey: String? = null,
+    val sideWhole: Boolean = false,
     val tasks: List<TaskView> = emptyList(),
     val asks: List<AskView> = emptyList(),
     val reviews: List<ReviewView> = emptyList(),

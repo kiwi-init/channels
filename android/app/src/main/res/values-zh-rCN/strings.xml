@@ -33,7 +33,11 @@
     <string name="decided">已决定</string>
     <string name="delete">删除</string>
     <string name="draft_line">草稿：%1$s</string>
-    <string name="earlier_not_here">更早的消息不在这部手机上</string>
+    <string name="show_earlier">显示更早的消息</string>
+    <string name="loading_earlier">正在加载更早的消息…</string>
+    <string name="earlier_gone">更早的消息已不在服务器上</string>
+    <string name="earlier_unsure">有些消息没有显示，因为这部手机无法确定它们属于哪个对话</string>
+    <string name="earlier_failed">无法加载更早的消息：%1$s</string>
     <string name="engine_didnt_start">引擎未能启动。</string>
     <string name="engine_missing">应用缺少引擎。请重新安装 Channels。</string>
     <string name="engine_stopped">引擎已停止。</string>

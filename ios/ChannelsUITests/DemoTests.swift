@@ -94,6 +94,52 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testEarlierMessagesComeWithATapAndTheListStaysAtItsLine() throws {
+        let app = try twoPeople(["-manyLines", "YES"])
+        XCTAssertTrue(app.staticTexts["Take your time."].firstMatch.comesUp(), "the last message")
+        let show = app.buttons["Show earlier messages"].firstMatch
+        up(app, to: show)
+        add(shot(app, "earlier button"))
+        show.tap()
+        XCTAssertTrue(line(app, 861).exists)
+        add(shot(app, "earlier loading"))
+        XCTAssertFalse(show.exists, "no second tap while it loads")
+        XCTAssertTrue(line(app, 860).waitForExistence(timeout: 10), "the line above")
+        Thread.sleep(forTimeInterval: 1)
+        add(shot(app, "earlier loaded"))
+        let edge = box(app).frame.minY
+        let first = line(app, 861).frame
+        XCTAssertLessThanOrEqual(first.maxY, edge, "the line that was first is in view")
+        XCTAssertGreaterThan(first.maxY, edge - 200, "at the lower edge, with the older ones above it")
+
+        up(app, to: show)
+        show.tap()
+        let again = app.buttons["Try Again"].firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Couldn't load earlier messages: no connection"].exists)
+        add(shot(app, "earlier failed"))
+        again.tap()
+        XCTAssertTrue(line(app, 760).waitForExistence(timeout: 10))
+        up(app, to: line(app, 751))
+        app.swipeDown()
+        XCTAssertFalse(show.exists, "nothing earlier, no button")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Some messages aren't shown here")).firstMatch.exists, "the note stays at the beginning")
+        add(shot(app, "earlier beginning"))
+    }
+
+    @MainActor
+    private func line(_ app: XCUIApplication, _ seq: Int) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Line \(seq)'")).firstMatch
+    }
+
+    @MainActor
+    private func up(_ app: XCUIApplication, to what: XCUIElement) {
+        for _ in 0..<40 where !(what.exists && what.isHittable) { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(what.isHittable, "scrolled up to it")
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    @MainActor
     func testAnAnswerToAPersonWithoutARoomSaysWhoReadsIt() throws {
         let app = try twoPeople(["-noRoom", "YES"])
         XCTAssertTrue(app.staticTexts["Which day do we ship?"].comesUp(), "the question")
