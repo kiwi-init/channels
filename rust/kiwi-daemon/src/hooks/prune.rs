@@ -237,7 +237,7 @@ fn ours(folder: &str, name: &str, text: &str) -> bool {
         ("listen-hooks", "pending") => {
             named.len() >= 4
                 && named.last().is_some_and(|t| is_token(t))
-                && text.split('\n').next().is_some_and(is_seq)
+                && text.split('\n').next().is_some_and(is_number)
         }
         ("hook-state", "answering") => {
             named.len() >= 2 && named.last() == Some(&text) && is_number(text)
@@ -316,7 +316,7 @@ mod tests {
     const OLD: Duration = Duration::from_secs(7 * 24 * 3600 + 3600);
     const RECENT: Duration = Duration::from_secs(7 * 24 * 3600 - 3600);
 
-    const KINDS: [(&str, &str); 10] = [
+    const KINDS: [(&str, &str); 11] = [
         ("hook-state/SESSION.42.answering", "42"),
         ("hook-state/main.wren.SESSION.checkpoint-ask", "12:3,4:lead"),
         ("hook-state/main.wren.SESSION.listener-asks", "3"),
@@ -335,6 +335,10 @@ mod tests {
         (
             "listen-hooks/main.wren.SESSION.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b02.pending",
             "9\nblock",
+        ),
+        (
+            "listen-hooks/main.wren.SESSION.5d2c7e10-3b4f-4a86-8c1d-9e0f6a7b2c35.pending",
+            "0\n{}",
         ),
     ];
 

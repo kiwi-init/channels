@@ -4,11 +4,12 @@
 //! While it waits, the seat counts as listened to (a `listen` hold on the daemon), so the stop
 //! hook doesn't remind the agent to start a listener of its own.
 //!
-//! MiMo's plugin acks each wake: the hook prints a token to stdout, keeps what it handed as
-//! `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when the next listen says
-//! that token landed (listen.ts Handoff, delivered.ts settlePending). Otherwise (Claude Code, Pi)
-//! the daemon owns the cursor, so it moves it as it prints, and what it printed is lost if the
-//! program ends just then. The words of a scheduled task are handed over the same way.
+//! MiMo's plugin and Pi's extension ack each wake: the hook prints a token to stdout, keeps what
+//! it handed as `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when the next
+//! listen (from Pi, any next hook) says that token landed (listen.ts Handoff, delivered.ts
+//! settlePending). Otherwise (Claude Code, an older Pi extension) the daemon owns the cursor, so
+//! it moves it as it prints, and what it printed is lost if the program ends just then. The words
+//! of a scheduled task are handed over the same way.
 
 use super::config::Config;
 use super::here::Here;
@@ -17,11 +18,12 @@ use super::seats::Ctx;
 use super::{Binding, Plan, SeatPlan, alias, as_option, channel_option, mc_bin, s, taken_text};
 use crate::Shared;
 use crate::doc_wakes::DocWakes;
-use crate::said::terminal;
+use crate::said::{book::Said, terminal};
 use crate::session::behind::Handed;
 use kiwi_core::hook_text::answer::{
-    doc_unread, hand_over, message_unread, seat_budget, with_handed,
+    Fitted, doc_unread, hand_over, message_unread, seat_budget, with_handed,
 };
+use kiwi_core::hook_text::docs::DocWakeItem;
 use kiwi_core::js;
 use kiwi_ipc::HookResult;
 use serde_json::{Map, Value, json};
@@ -172,7 +174,8 @@ fn token() -> String {
 
 /// delivered.ts settlePending for each seat: the wake under `landed` reached the session, so
 /// what it handed is delivered (cursor, read mark, its doc wakes), and its refusals are logged.
-async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
+pub(super) async fn settle(shared: &Shared, plan: &Plan, acked: &Acked) {
+    let via = via_of(plan);
     let Some(landed) = acked.landed.as_deref() else {
         return;
     };
@@ -245,7 +248,7 @@ pub fn plan(
     }
     let mc = mc_bin(env, home);
     let acked = acked_from(input);
-    if acked.is_none() {
+    if acked.is_none() || who.harness.as_deref() == Some("pi") {
         let channels = cfg
             .get("channels")
             .and_then(Value::as_object)
@@ -451,6 +454,14 @@ impl Drop for Holds<'_> {
     }
 }
 
+fn via_of(plan: &Plan) -> &'static str {
+    match plan.who.harness.as_deref() {
+        Some("mimo") => "mimo-plugin",
+        Some("pi") => "pi-extension",
+        _ => "hooks",
+    }
+}
+
 /// Whether the session the hook serves (the harness's process, when it named one) and the
 /// hook process that asked (the socket's peer, when the socket names one) both still run.
 async fn session_up(who: &Here, peer: Option<u32>) -> bool {
@@ -467,13 +478,9 @@ async fn session_up(who: &Here, peer: Option<u32>) -> bool {
 
 /// Wait for news, then hand it over (exit 2), or end quietly when the session ends.
 pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookResult {
-    let via = match plan.who.harness.as_deref() {
-        Some("mimo") => "mimo-plugin",
-        Some("pi") => "pi-extension",
-        _ => "hooks",
-    };
+    let via = via_of(plan);
     if let Some(acked) = &plan.acked {
-        settle(shared, plan, acked, via).await;
+        settle(shared, plan, acked).await;
     }
     let mut listeners = super::daemon_listeners(shared);
     let home = plan.home.clone();
@@ -690,6 +697,67 @@ async fn wait_and_tell(
     told(shared, plan, armed, via).await
 }
 
+struct Found<'a> {
+    seat: &'a SeatPlan,
+    session: tokio::sync::OwnedMutexGuard<crate::session::state::Session>,
+    unread: crate::session::state::Unread,
+    wakes: DocWakes,
+    docs: Vec<DocWakeItem>,
+    words: Vec<Said>,
+}
+
+struct Fitting {
+    head: String,
+    words: terminal::Fits,
+    hand: Fitted,
+}
+
+impl Found<'_> {
+    fn fits(&self, share: i64, now: i64) -> Fitting {
+        let (u, me, mc) = (&self.unread, self.session.me(), self.seat.mc.as_str());
+        let head = listen_head(&self.seat.alias, mc, share, u.has_news());
+        let head = match u.gone {
+            Some(gone) => format!("{head}\n{}", crate::session::behind::gone_note(gone)),
+            None => head,
+        };
+        let waits = kiwi_core::format::handed_note(&u.state, me, mc, &[], now);
+        let to = kiwi_core::request::Reader {
+            state: &u.state,
+            me,
+            now,
+            mc,
+        };
+        let items: Vec<_> = u
+            .messages
+            .iter()
+            .map(|m| message_unread(m, &u.linked, &to, share))
+            .chain(self.docs.iter().map(|w| doc_unread(w, mc)))
+            .collect();
+        let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
+        let words = terminal::fit(&self.words, mc, room);
+        let hand = hand_over(&items, words.room_under(room).max(0), mc);
+        Fitting { head, words, hand }
+    }
+
+    fn shows_any(&self, share: i64, now: i64) -> bool {
+        let fit = self.fits(share, now);
+        fit.hand.count > 0 || !fit.words.taken.is_empty() || self.unread.gone.is_some()
+    }
+}
+
+/// The seats one confirmed wake speaks for: those whose share shows something. When no share
+/// does, one seat gets the whole room and the others come with the next wakes.
+fn in_this_wake(mut found: Vec<Found<'_>>, now: i64) -> (Vec<Found<'_>>, i64) {
+    let share = seat_budget(found.len().max(1) as i64);
+    if found.iter().any(|f| f.shows_any(share, now)) {
+        found.retain(|f| f.shows_any(share, now));
+        return (found, share);
+    }
+    let whole = seat_budget(1);
+    let alone = found.into_iter().find(|f| f.shows_any(whole, now));
+    (alone.into_iter().collect(), whole)
+}
+
 /// The unread lines of each seat with news, within its share; the cursor moves past what
 /// was shown.
 async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> HookResult {
@@ -710,56 +778,45 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
         let docs = wakes.pending();
         let words = terminal::ready(&shared.store, &guard, &u.state, now);
         if u.has_news() || !docs.is_empty() || !words.is_empty() {
-            found.push((*seat, guard, u, wakes, docs, words));
+            found.push(Found {
+                seat,
+                session: guard,
+                unread: u,
+                wakes,
+                docs,
+                words,
+            });
         }
     }
-    let share = seat_budget(found.len().max(1) as i64);
+    let (found, share) = if tok.is_some() {
+        in_this_wake(found, now)
+    } else {
+        let share = seat_budget(found.len().max(1) as i64);
+        (found, share)
+    };
     let mut blocks = vec![];
-    for (seat, mut s, u, wakes, docs, words) in found {
+    for f in found {
+        let Fitting { head, words, hand } = f.fits(share, now);
+        let Found {
+            seat,
+            session: mut s,
+            unread: u,
+            wakes,
+            docs,
+            ..
+        } = f;
         let me = s.me().to_string();
         let mc = seat.mc.as_str();
-        let head = listen_head(&seat.alias, mc, share, u.has_news());
-        let head = match u.gone {
-            Some(gone) => format!("{head}\n{}", crate::session::behind::gone_note(gone)),
-            None => head,
-        };
-        let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
-        let to = kiwi_core::request::Reader {
-            state: &u.state,
-            me: &me,
-            now,
-            mc,
-        };
-        let items: Vec<_> = u
-            .messages
-            .iter()
-            .map(|m| message_unread(m, &u.linked, &to, share))
-            .chain(docs.iter().map(|w| doc_unread(w, mc)))
-            .collect();
-        let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
-        let words = terminal::fit(&words, mc, room);
-        let hand = hand_over(&items, words.room_under(room).max(0), mc);
         let count = hand.count.min(u.messages.len());
         let shown: Vec<i64> = u.messages[..count].iter().map(|m| m.seq).collect();
         let shown_docs: Vec<String> = docs[..hand.count - count]
             .iter()
             .map(|w| w.block.clone())
             .collect();
-        if tok.is_none() {
-            let _ = wakes.tell(&shown_docs);
-            words.took(&shared.store);
-        }
-        crate::session::resolve::note_heard(
-            &shared.home,
-            plan.who.session.as_deref(),
-            &seat.alias,
-            &seat.agent,
-            &shown,
-        );
-        let shown_to = if count == u.messages.len() {
-            None
-        } else {
-            shown.last().copied()
+        let shown_to = match count {
+            _ if count == u.messages.len() => None,
+            0 => Some(0),
+            _ => shown.last().copied(),
         };
         if let Some(tok) = &tok {
             // Acked: delivered once the extension says this wake landed.
@@ -772,9 +829,37 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
                 .chain(shown_docs.iter().cloned())
                 .collect();
             let writing = super::prune::writing();
-            let _ = crate::paths::write_note(&file, body.join("\n").as_bytes());
+            let noted = crate::paths::write_note(&file, body.join("\n").as_bytes());
             drop(writing);
-        } else if shown_to.is_some() || count == u.messages.len() {
+            if let Err(e) = noted {
+                let why = format!("the wake couldn't be noted, so it wasn't given: {e}");
+                crate::wake_log::append(
+                    &shared.home,
+                    &crate::wake_log::WakeRow {
+                        at: now,
+                        alias: &seat.alias,
+                        agent: &seat.agent,
+                        via,
+                        unread: shown.len() as i64,
+                        result: "failed",
+                        why: Some(&why),
+                        cursor: u.since(),
+                    },
+                );
+                continue;
+            }
+        } else {
+            let _ = wakes.tell(&shown_docs);
+            words.took(&shared.store);
+        }
+        crate::session::resolve::note_heard(
+            &shared.home,
+            plan.who.session.as_deref(),
+            &seat.alias,
+            &seat.agent,
+            &shown,
+        );
+        if tok.is_none() && (count > 0 || u.messages.is_empty()) {
             s.commit(&shared.store, &u, shown_to).await;
         }
         if via != "hooks" {
@@ -990,7 +1075,7 @@ mod tests {
                 landed: Some(token),
                 refused: None,
             };
-            settle(&shared, &plan, &acked, "pi-extension").await;
+            settle(&shared, &plan, &acked).await;
             assert_eq!(cursor(), Some(at));
         }
         assert!(!has_news(&shared, &plan, &[&seat_plan()]).await);
@@ -1020,9 +1105,9 @@ mod tests {
         shared.store.cursor_write(h, "main", "wren", 0).unwrap();
         let seen = || shared.store.seen_read(h, "main", "wren").unwrap();
         let before = shared.store.cursor_read(h, "main", "wren").unwrap();
-        settle(&shared, &plan, &hand("someone-before"), "pi-extension").await;
+        settle(&shared, &plan, &hand("someone-before")).await;
         assert!(seen().is_empty());
-        settle(&shared, &plan, &hand(&ch.wren.pk), "pi-extension").await;
+        settle(&shared, &plan, &hand(&ch.wren.pk)).await;
         assert!(seen().contains(&2));
         assert_eq!(shared.store.cursor_read(h, "main", "wren").unwrap(), before);
         shared.stop();

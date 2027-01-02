@@ -1,18 +1,22 @@
 import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { readMarks } from "./home-state.ts";
 import { daemonListeners, daemonSock } from "../src/daemon.ts";
 import { hookOutput } from "../src/hooks.ts";
+import { piExtensionSource } from "../src/hooks/install/pi.ts";
+import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 import { HOOK_CONTEXT_MAX } from "../src/hooks/answer.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { seatsAt } from "../src/seats.ts";
 
 setDefaultTimeout(60_000);
+
+const RUST = process.env["KIWI_PARITY_BIN"] ?? "";
 
 const dataDir = mkdtempSync(join(tmpdir(), "kiwi-ms-relay-"));
 const claudeDir = mkdtempSync(join(tmpdir(), "kiwi-ms-claude-"));
@@ -456,6 +460,69 @@ describe("one Claude Code session that joined its second seat from another folde
     const other = { ...S, CLAUDE_CODE_SESSION_ID: "Y" };
     await ok(ownerB, ["send", "--to", "reviewer", "not for another session"], PERSON);
     expect((await run(h, ["hook", "prompt"], other, project, JSON.stringify({ session_id: "Y", cwd: project }))).out).not.toContain("not for another session");
+  });
+});
+
+describe.skipIf(!RUST)("a Pi whose extension the TypeScript command wrote, on the Rust command", () => {
+  const older = (bin: string) => {
+    const command = (hook: string) => `'${bin}' hook ${hook} # kiwi`;
+    return piExtensionSource({ "session-start": command("session-start"), prompt: command("prompt"), stop: command("stop"), listen: command("listen") });
+  };
+
+  function piFolder() {
+    const dir = scratch("pi-dir");
+    mkdirSync(join(dir, "extensions"));
+    const file = join(dir, "extensions", "kiwi.ts");
+    writeFileSync(file, older("/home/someone/.kiwi/bin/kiwi"));
+    return { dir, file };
+  }
+
+  const pi = (dir: string, session: string) => ({ CLAUDECODE: "", PI_CODING_AGENT: "true", KIWI_PI_DIR: dir, KIWI_PI_SESSION: session, KIWI_PI_PID: String(process.pid), [SOURCE_HOOKS_ENV]: "1" });
+
+  test("is updated once, still woken before Pi starts again, and confirms its wakes from then on", async () => {
+    const owner = scratch("own-pi");
+    const code = created(await ok(owner, ["create", "alpha", "--as", "boss"], PERSON));
+    const h = scratch("agent-pi");
+    const { dir, file } = piFolder();
+    const before = readFileSync(file, "utf8");
+    const env = pi(dir, "P");
+    const hook = (event: string, landed?: string | null) => run(h, ["hook", event], env, h, JSON.stringify({ session_id: "P", cwd: h, hook_event_name: event, landed }));
+    await joinAs(owner, h, code, "scout", { ...env, KIWI_NO_HOOKS: "1" });
+    expect(readFileSync(file, "utf8")).toBe(before);
+
+    await ok(owner, ["send", "--to", "scout", "the first one"], PERSON);
+    const first = await hook("listen");
+    expect([first.code, first.err]).toEqual([2, expect.stringContaining("the first one")]);
+    const updated = readFileSync(file, "utf8");
+    expect(updated).toContain("{ landed }");
+    expect(updated).not.toContain("/home/someone/");
+
+    await ok(owner, ["send", "--to", "scout", "the second one"], PERSON);
+    const second = await hook("listen", null);
+    expect([second.code, second.err]).toEqual([2, expect.stringContaining("the second one")]);
+    expect(second.err).not.toContain("the first one");
+    const again = await hook("listen", null);
+    expect([again.code, again.err]).toEqual([2, expect.stringContaining("the second one")]);
+
+    const token = again.out.trim();
+    expect(token).not.toBe("");
+    expect((await hook("prompt", token)).out).not.toContain("the second one");
+    await ok(owner, ["send", "--to", "scout", "the third one"], PERSON);
+    const third = await hook("listen", token);
+    expect([third.code, third.err]).toEqual([2, expect.stringContaining("the third one")]);
+    expect(third.err).not.toContain("the second one");
+    expect(readFileSync(file, "utf8")).toBe(updated);
+  });
+
+  test.skipIf(!RUST || !existsSync(join(dirname(RUST), "..", "CACHEDIR.TAG")))("keeps it when that command runs from source", async () => {
+    const h = scratch("agent-pi-source");
+    const { dir, file } = piFolder();
+    const before = readFileSync(file, "utf8");
+    const listen = (env: Env) => run(h, ["hook", "listen"], env, h, JSON.stringify({ session_id: "Q", cwd: h, hook_event_name: "listen" }));
+    expect((await listen({ ...pi(dir, "Q"), [SOURCE_HOOKS_ENV]: "" })).code).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect((await listen(pi(dir, "Q"))).code).toBe(0);
+    expect(readFileSync(file, "utf8")).not.toBe(before);
   });
 });
 

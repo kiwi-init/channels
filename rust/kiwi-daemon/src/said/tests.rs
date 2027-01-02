@@ -1690,11 +1690,15 @@ impl World {
     }
 
     async fn keeps(&self, name: &str) {
+        self.keeps_words(name, &waits(name)).await;
+    }
+
+    async fn keeps_words(&self, name: &str, words: &str) {
         let (when, _) = daily_in(1);
         let value = format!("{when} | count the {name}");
         self.sets(&self.owner, 1, &format!("schedule.{name}"), Some(&value))
             .await;
-        let kept = self.plans(name, "today", "a-claim-of-this-run", &waits(name));
+        let kept = self.plans(name, "today", "a-claim-of-this-run", words);
         self.shared().store.scheduled_waits(kept.n).unwrap();
     }
 
@@ -1835,8 +1839,176 @@ async fn a_wake_that_mimo_never_confirmed_is_given_again() {
     assert_eq!(w.kept(), 0);
 }
 
+/// A message, a line in a shared document and the words of a scheduled task wait for a Pi session.
+async fn with_all_that_wakes_pi() -> (World, impl Fn(&str) -> usize) {
+    let w = World::start_with("none").await;
+    w.keeps("sheep").await;
+    let line = kiwi_core::hook_text::docs::DocWakeItem {
+        key: "main".into(),
+        th: "th1".into(),
+        block: "b1".into(),
+        author: "ann".into(),
+        text: "@bee read my line".into(),
+        context: String::new(),
+        selection: None,
+        at: 5,
+        clock: None,
+    };
+    let wakes = crate::doc_wakes::DocWakes::new(w.home.path(), "ch", "bee");
+    assert!(wakes.add(&line).unwrap());
+    let said = json!({ "kind": "msg", "body": "are the sheep in", "id": "from-ant-to-bee", "to": ["bee"] });
+    w.over_relay(&w.ant, said).await;
+    let in_it = |text: &str| {
+        let all = [
+            waits("sheep"),
+            "read my line".into(),
+            "are the sheep in".into(),
+        ];
+        all.iter().filter(|part| text.contains(*part)).count()
+    };
+    (w, in_it)
+}
+
 #[tokio::test]
-async fn pi_which_confirms_no_wake_is_given_the_words_once() {
+async fn a_wake_that_pi_never_confirmed_comes_again_in_its_next_session() {
+    let (w, in_it) = with_all_that_wakes_pi().await;
+    let first = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&first.stderr.unwrap()), 3);
+    let next = |landed| {
+        let mut plan = w.hook("pi", Some(landed));
+        plan.who.session = Some("s2".into());
+        plan
+    };
+    let second = w.wakes(&next(first.stdout)).await.unwrap();
+    assert_eq!(in_it(&second.stderr.unwrap()), 3);
+    let landed = w.wakes(&next(second.stdout)).await;
+    let landed = landed.and_then(|r| r.stderr).unwrap_or_default();
+    assert_eq!((in_it(&landed), w.kept()), (0, 0), "{landed}");
+}
+
+#[tokio::test]
+async fn a_wake_confirmed_with_a_prompt_or_the_end_of_a_turn_is_not_shown_there_again() {
+    for event in ["prompt", "stop"] {
+        for confirmed in [true, false] {
+            let (w, in_it) = with_all_that_wakes_pi().await;
+            let woken = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+            assert_eq!(in_it(&woken.stderr.unwrap()), 3);
+            let mut plan = w.hook("pi", Some(woken.stdout.filter(|_| confirmed)));
+            plan.event = event.into();
+            plan.kind = event.into();
+            let answers = crate::hooks::read_answers(w.shared(), &plan).await;
+            let said: String = answers.into_iter().map(|a| a.text).collect();
+            let shown = if confirmed { 0 } else { 3 };
+            assert_eq!((in_it(&said), w.kept()), (shown, 0), "{event}: {said}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_wake_counts_only_what_it_showed() {
+    for harness in ["pi", "mimo"] {
+        let w = World::start_with("none").await;
+        w.keeps_words("sheep", &"count them all ".repeat(900)).await;
+        let said = json!({ "kind": "msg", "body": "are the sheep in", "id": "from-ant-to-bee", "to": ["bee"] });
+        w.over_relay(&w.ant, said).await;
+        let first = w.wakes(&w.hook(harness, Some(None))).await.unwrap();
+        let text = first.stderr.unwrap();
+        assert!(text.contains("count them all") && !text.contains("are the sheep in"));
+        let second = w.wakes(&w.hook(harness, Some(first.stdout))).await;
+        let second = second.expect("the message is gone");
+        let text = second.stderr.unwrap();
+        assert!(text.contains("are the sheep in") && !text.contains("count them all"));
+        let third = w.wakes(&w.hook(harness, Some(second.stdout))).await;
+        let third = third.and_then(|r| r.stderr).unwrap_or_default();
+        assert!(!third.contains("are the sheep in"), "{third}");
+    }
+}
+
+#[tokio::test]
+async fn seats_that_cant_all_be_told_at_once_have_their_turn_one_wake_after_another() {
+    for harness in ["pi", "mimo"] {
+        let [owner, ann, lead, ant] = ["jo", "ann", "bee", "ant"].map(Identity::generate);
+        let key = kiwi_proto::crypto::new_channel_key();
+        let names: Vec<String> = (0..10).map(|n| format!("seat{n}")).collect();
+        let seats: Vec<Identity> = names.iter().map(|n| Identity::generate(n)).collect();
+        let mut members = vec![person_record(&owner, &key, &ann)];
+        let agents = [&owner, &lead, &ant].into_iter().chain(&seats);
+        members.extend(agents.map(|who| record(&owner, &key, who)));
+        let (url, _) = relay_with(vec![], members.into()).await;
+        let w = World::on([owner, ann, lead, ant], key, url, "none").await;
+        let ids = w
+            .home
+            .path()
+            .join("identities")
+            .join(crate::keys::safe("ROOM"));
+        for seat in &seats {
+            let file = ids.join(format!("{}.json", seat.name));
+            std::fs::write(file, serde_json::to_string(seat).unwrap()).unwrap();
+            let store = &w.shared().store;
+            store
+                .cursor_write(w.home.path(), "ch", &seat.name, 1)
+                .unwrap();
+            let body = format!("only for {} {}", seat.name, "x".repeat(2_000));
+            let id = format!("from-ant-to-{}", seat.name);
+            let said = json!({ "kind": "msg", "body": body, "id": id, "to": [seat.name] });
+            w.over_relay(&w.ant, said).await;
+        }
+        let mut told = vec![];
+        let mut landed = None;
+        while told.len() < names.len() {
+            let mut plan = w.hook(harness, Some(landed.take()));
+            plan.who.session = Some(harness.into());
+            plan.seats = names
+                .iter()
+                .map(|name| {
+                    let mut seat = crate::hooks::listen::seat_plan();
+                    (seat.alias, seat.agent) = ("ch".into(), name.clone());
+                    seat
+                })
+                .collect();
+            let woken = w.wakes(&plan).await.expect("nobody was told");
+            let text = woken.stderr.expect("nobody was told");
+            let now: Vec<&String> = names
+                .iter()
+                .filter(|name| text.contains(&format!("only for {name} ")))
+                .collect();
+            assert!(!now.is_empty() && now.iter().all(|name| !told.contains(*name)));
+            told.extend(now.into_iter().cloned());
+            landed = woken.stdout;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_wake_that_cant_be_noted_is_not_given_and_comes_once_it_can() {
+    let (w, in_it) = with_all_that_wakes_pi().await;
+    let notes = w.home.path().join("listen-hooks");
+    let _ = std::fs::remove_dir_all(&notes);
+    std::fs::write(&notes, "in the way").unwrap();
+    let none = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!((none.exit, none.stderr, none.stdout), (None, None, None));
+    assert_eq!(w.kept(), 1);
+    std::fs::remove_file(&notes).unwrap();
+    let woken = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&woken.stderr.unwrap()), 3);
+}
+
+#[tokio::test]
+async fn a_wake_with_no_room_for_anything_is_not_given() {
+    let (w, in_it) = with_all_that_wakes_pi().await;
+    let first = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&first.stderr.unwrap()), 3);
+    let mut full = w.hook("pi", Some(None));
+    let head = crate::hooks::listen::listen_head("ch", "", 9_498, true);
+    full.seats[0].mc = "k".repeat(9_498 - 2 - head.len());
+    let none = w.wakes(&full).await.unwrap();
+    assert_eq!((none.exit, none.stderr), (None, None));
+    let again = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&again.stderr.unwrap()), 3);
+}
+
+#[tokio::test]
+async fn an_older_pi_extension_which_confirms_no_wake_is_given_the_words_once() {
     let w = World::start_with("none").await;
     w.keeps("sheep").await;
     let input = json!({ "session_id": "s1", "cwd": "/work", "hook_event_name": "listen" });

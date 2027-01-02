@@ -96,6 +96,14 @@ pub fn write_keeping_rights(path: &Path, data: &[u8]) -> std::io::Result<()> {
     )
 }
 
+/// Replaces a file that still says `was`. False when it says something else by now, which stays.
+pub(crate) fn replace_unchanged(path: &Path, was: &[u8], data: &[u8]) -> std::io::Result<bool> {
+    let path = &behind_links(path)?;
+    let rights = Rights::Before(std::fs::metadata(path)?.permissions());
+    let same = || std::fs::read(path).is_ok_and(|now| now == was);
+    write_beside_if(path, data, rights, true, &same)
+}
+
 #[cfg_attr(not(unix), allow(dead_code))]
 enum Rights {
     Mode(u32),
@@ -113,6 +121,16 @@ pub(crate) fn is_left_beside(name: &str) -> bool {
 }
 
 fn write_beside(path: &Path, data: &[u8], rights: Rights, sync: bool) -> std::io::Result<()> {
+    write_beside_if(path, data, rights, sync, &|| true).map(|_| ())
+}
+
+fn write_beside_if(
+    path: &Path,
+    data: &[u8],
+    rights: Rights,
+    sync: bool,
+    still: &dyn Fn() -> bool,
+) -> std::io::Result<bool> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -121,8 +139,11 @@ fn write_beside(path: &Path, data: &[u8], rights: Rights, sync: bool) -> std::io
         return Err(std::io::Error::other("blocked by a test"));
     }
     let (tmp, file) = new_beside(path, &rights)?;
-    let written = fill(file, data, rights, sync).and_then(|()| std::fs::rename(&tmp, path));
-    if written.is_err() {
+    let written = fill(file, data, rights, sync).and_then(|()| match still() {
+        true => std::fs::rename(&tmp, path).map(|()| true),
+        false => Ok(false),
+    });
+    if !matches!(written, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
     }
     written
@@ -190,6 +211,21 @@ impl Drop for Blocked {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_someone_saved_in_between_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("kiwi.ts");
+        std::fs::write(&file, "theirs").unwrap();
+        assert!(!replace_unchanged(&file, b"ours", b"new").unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+        assert!(replace_unchanged(&file, b"theirs", b"new").unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        std::fs::remove_file(&file).unwrap();
+        assert!(replace_unchanged(&file, b"new", b"again").is_err());
+        assert!(!file.exists());
+    }
     use std::io::Read;
 
     type Write = fn(&Path, &[u8]) -> std::io::Result<()>;
