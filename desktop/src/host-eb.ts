@@ -17,7 +17,6 @@ import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
 import { ebDataDir } from "./store-eb.ts";
 import { logMainError } from "./main-log.ts";
-import { resizeFromTop } from "./window-frame-eb.ts";
 
 declare const KIWI_EB_TEST: boolean;
 

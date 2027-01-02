@@ -9,9 +9,6 @@ const SWP_NOMOVE = 0x2;
 const SWP_NOZORDER = 0x4;
 const SWP_NOACTIVATE = 0x10;
 const SWP_FRAMECHANGED = 0x20;
-const WM_SYSCOMMAND = 0x112;
-const SC_SIZE = 0xf000n;
-const WMSZ_TOP = 3n;
 
 async function user32() {
   const { dlopen } = await import("bun:ffi");
@@ -20,7 +17,6 @@ async function user32() {
     SetWindowLongPtrW: { args: ["ptr", "i32", "i64"], returns: "i64" },
     SetWindowPos: { args: ["ptr", "ptr", "i32", "i32", "i32", "i32", "u32"], returns: "i32" },
     SetMenu: { args: ["ptr", "ptr"], returns: "i32" },
-    PostMessageW: { args: ["ptr", "u32", "u64", "u64"], returns: "i32" },
   }).symbols;
 }
 
@@ -34,8 +30,4 @@ export async function keepWindowBoxes(win: Pointer): Promise<void> {
 
 export async function dropMenuBar(win: Pointer): Promise<void> {
   if ((await user32()).SetMenu(win, null) === 0) throw new Error("Windows kept the menu bar on the window");
-}
-
-export async function resizeFromTop(win: Pointer): Promise<void> {
-  if ((await user32()).PostMessageW(win, WM_SYSCOMMAND, SC_SIZE | WMSZ_TOP, 0n) === 0) throw new Error("Windows refused to resize the window from its top edge");
 }

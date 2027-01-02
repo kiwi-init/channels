@@ -1176,8 +1176,7 @@
   left: 0;
   z-index: 12;
   height: 5px;
-  cursor: ns-resize;
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
 }
 
 .side,

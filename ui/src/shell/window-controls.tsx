@@ -7,7 +7,7 @@ import { onWindows } from "~/shell/windows-keys"
 
 type Control = (action: "minimize" | "maximize" | "close") => void
 
-const ask = (action: Parameters<Control>[0] | "resize-top") =>
+const ask = (action: Parameters<Control>[0]) =>
   void bridge()
     ?.windowControl(action)
     .catch(() => {})
@@ -56,7 +56,7 @@ export function WindowsFrame() {
   if (!onWindows()) return null
   return (
     <>
-      {!maximized && <div className="wm-top-edge" onPointerDown={(e) => e.button === 0 && ask("resize-top")} />}
+      {!maximized && <div className="wm-top-edge" />}
       <WindowControls control={ask} />
     </>
   )

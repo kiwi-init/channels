@@ -380,7 +380,7 @@ export interface MachineView {
 
 export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
 
-export type WindowAction = "minimize" | "maximize" | "close" | "fullscreen" | "resize-top";
+export type WindowAction = "minimize" | "maximize" | "close" | "fullscreen";
 
 export interface KiwiBridge {
   /** The relay URL injected at load (query param, else the default). */
