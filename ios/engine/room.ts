@@ -293,7 +293,7 @@ export class Room {
     this.failed.clear();
     this.base = null;
     this.since = Math.max(0, head - WINDOW);
-    this.first = head === 0 ? 1 : Infinity;
+    this.first = Infinity;
     this.last = this.since;
     this.upto = this.since;
     this.synced = false;
@@ -995,7 +995,7 @@ export class Room {
       gone: this.gone,
       error: this.error,
       head: this.head,
-      first: this.first,
+      first: this.head === 0 ? 1 : this.first,
       messages: this.messages,
       state,
       online: onlineByName(this.heard, keyOf, now),

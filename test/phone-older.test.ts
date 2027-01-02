@@ -421,6 +421,39 @@ describe("a conversation begins where the phone knows it does", () => {
   });
 });
 
+describe("an empty channel begins with its first line", () => {
+  const whole = (p: Phone) => p.view().whole;
+  const restarted = async (log: Message[], how: Parameters<typeof phone>[1] = {}) => {
+    const was = phone([]);
+    await was.start();
+    expect(whole(was)).toBe(true);
+    const kept = await was.room.held();
+    was.room.stop();
+    const again = phone(log, how);
+    await again.start(kept!);
+    return again;
+  };
+
+  test("also after a restart, and when the first line comes", async () => {
+    const again = await restarted([]);
+    expect(whole(again)).toBe(true);
+    again.hears(...channel(2, {}));
+    await wait(90);
+    expect([whole(again), seqs(again.view().messages)]).toEqual([true, [1, 2]]);
+    again.room.stop();
+  });
+
+  test("but not when its first lines were dropped while the phone was off", async () => {
+    const log = channel(300, {});
+    const again = await restarted(log, { first: 101 });
+    expect(whole(again)).toBe(false);
+    again.hears(...log.slice(100));
+    await wait(90);
+    expect(whole(again)).toBe(false);
+    again.room.stop();
+  });
+});
+
 describe("reading old pages never holds up what is new", () => {
   const limited = () => {
     throw new RelayError(429, "too many history reads; wait a minute", "TooMany", 40);
