@@ -42,6 +42,15 @@ echo "end $1" >> "${log}"
   return { dir, tool: () => secretTool(() => file), begins, key: () => readFileSync(join(dir, "held-store-key-test"), "utf8"), log: () => readFileSync(log, "utf8").trim().split("\n") };
 }
 
+function endsUnread(): SecretTool {
+  const dir = mkdtempSync(join(tmpdir(), "kiwi-secret-tool-"));
+  dirs.push(dir);
+  const file = join(dir, "secret-tool");
+  writeFileSync(file, `#!/bin/sh\necho "no session bus" >&2\nexit 1\n`);
+  chmodSync(file, 0o755);
+  return secretTool(() => file);
+}
+
 const opened = (dir: string, tool: SecretTool): Promise<OpenStore> =>
   openStore({ dir, key: keychainKey("Channels Test", "store-key-test", tool.secrets), legacy: async () => ({ kind: "none" }), platform: "linux" });
 
@@ -73,5 +82,21 @@ describe.if(process.platform !== "win32")("quitting while the keyring hasn't ans
     await opening;
     expect(k.log()).toEqual(["begin lookup"]);
     await expect(first.secrets.get({ service: "Channels Test", name: "store-key-test" })).rejects.toThrow("Channels is quitting");
+  });
+});
+
+describe.if(process.platform !== "win32")("a secret-tool that ends before it read its input", () => {
+  test("a save says what the tool said, and no error goes past it", async () => {
+    const loose: unknown[] = [];
+    const caught = (e: unknown) => void loose.push(e);
+    process.on("uncaughtException", caught);
+    try {
+      const saving = endsUnread().secrets.set({ service: "Channels Test", name: "store-key-test", value: "x".repeat(1_000_000) });
+      await expect(saving).rejects.toThrow("no session bus");
+      await Bun.sleep(20);
+    } finally {
+      process.off("uncaughtException", caught);
+    }
+    expect(loose).toEqual([]);
   });
 });
