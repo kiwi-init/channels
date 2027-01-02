@@ -2,10 +2,11 @@
 // written once, and never when the profile already names the folder.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureOnPath, inTempFolder, profileFor } from "@kiwi/core/node/shell-path.ts";
+import { found, ODD_NAMES, SHELLS } from "./shell-finds.ts";
 
 const MARK = "# Added by a test.";
 
@@ -28,6 +29,8 @@ describe("profileFor", () => {
     expect(at("/bin/bash").file).toBe("/home/ana/.bashrc");
     expect(at("/bin/bash", "darwin").file).toBe("/home/ana/.bash_profile");
     expect(at("/usr/bin/fish").file).toBe("/home/ana/.config/fish/conf.d/kiwi.fish");
+    expect(at("/usr/bin/fish", "linux", { XDG_CONFIG_HOME: "/home/ana/xdg" }).file).toBe("/home/ana/xdg/fish/conf.d/kiwi.fish");
+    for (const unusable of ["", "relative"]) expect(at("/usr/bin/fish", "linux", { XDG_CONFIG_HOME: unusable }).file).toBe("/home/ana/.config/fish/conf.d/kiwi.fish");
     expect(at("/bin/ksh").file).toBe("/home/ana/.profile");
     expect(at(undefined, "darwin").file).toBe("/home/ana/.zshrc");
   });
@@ -40,6 +43,25 @@ describe("profileFor", () => {
 });
 
 describe("ensureOnPath", () => {
+  for (const shell of SHELLS)
+    test.skipIf(process.platform === "win32" || !Bun.which(shell))(`${shell} finds kiwi in a folder with special characters, and the line comes once`, () =>
+      inHome((root) => {
+        const home = join(root, "home");
+        for (const name of ODD_NAMES)
+          for (const at of [home, join(root, "elsewhere")]) {
+            rmSync(home, { recursive: true, force: true });
+            const dir = join(at, name, "bin");
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, "kiwi"), "#!/bin/sh\n", { mode: 0o755 });
+            const o = { mark: MARK, home, dir, env: { SHELL: shell } };
+            const file = ensureOnPath(o);
+            expect(file).not.toBeNull();
+            expect(found(shell, file ?? "", home)).toBe(join(dir, "kiwi"));
+            expect(ensureOnPath(o)).toBeNull();
+          }
+      }),
+    );
+
   test("adds the marked line once, after a profile with no trailing newline", () =>
     inHome((home) => {
       const rc = join(home, ".zshrc");

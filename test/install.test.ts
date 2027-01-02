@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { joinCommand, kiwiJoin } from "@kiwi/app/join-line.ts";
+import { profileFor } from "@kiwi/core/node/shell-path.ts";
+import { found, ODD_NAMES, SHELLS } from "./shell-finds.ts";
 
 setDefaultTimeout(60_000);
 
@@ -52,7 +54,7 @@ function install(dir: string, args: string[], env: Record<string, string> = {}, 
   });
 }
 
-const BARE_TOOLS = ["awk", "basename", "chmod", "cp", "cut", "dirname", "grep", "ln", "mkdir", "mktemp", "mv", "readlink", "rm", "sha256sum", "tail", "uname"];
+const BARE_TOOLS = ["awk", "basename", "chmod", "cp", "cut", "dirname", "grep", "ln", "mkdir", "mktemp", "mv", "readlink", "rm", "sed", "sha256sum", "tail", "uname"];
 
 function bare(dir: string, args: string[], env: Record<string, string> = {}) {
   const toolbin = join(dir, "toolbin");
@@ -166,6 +168,45 @@ describe("the installer's PATH step", () => {
       install(dir, [], { SHELL: "/bin/ksh" });
       expect(readFileSync(join(dir, ".profile"), "utf8")).toContain(LINE);
     }));
+
+  test("fish gets its file in the folder XDG_CONFIG_HOME names, when that is a whole path", () =>
+    withSandbox((dir) => {
+      const xdg = join(dir, "xdg");
+      install(dir, [], { SHELL: "/usr/bin/fish", XDG_CONFIG_HOME: xdg });
+      expect(readFileSync(join(xdg, "fish", "conf.d", "kiwi.fish"), "utf8")).toContain('fish_add_path -g "$HOME/bin"');
+      expect(existsSync(join(dir, ".config"))).toBe(false);
+      install(dir, [], { SHELL: "/usr/bin/fish", XDG_CONFIG_HOME: "relative" });
+      expect(existsSync(join(dir, ".config", "fish", "conf.d", "kiwi.fish"))).toBe(true);
+    }));
+
+  test("a folder beside the home folder whose name starts the same is written whole", () =>
+    withSandbox((dir) => {
+      const home = join(dir, "an");
+      mkdirSync(home);
+      install(dir, [], { SHELL: "/bin/zsh", HOME: home, KIWI_INSTALL: join(dir, "ana", "bin") });
+      expect(readFileSync(join(home, ".zshrc"), "utf8")).toContain(`export PATH="${join(dir, "ana", "bin")}:$PATH"`);
+    }));
+
+  for (const shell of SHELLS)
+    test.skipIf(!Bun.which(shell))(`${shell} finds kiwi in a folder with special characters, and the line comes once`, () =>
+      withSandbox((dir) => {
+        const home = join(dir, "home");
+        for (const name of ODD_NAMES)
+          for (const root of [home, join(dir, "elsewhere")]) {
+            rmSync(home, { recursive: true, force: true });
+            mkdirSync(home);
+            const bin = join(root, name, "bin");
+            const env = { SHELL: `/bin/${shell}`, HOME: home, KIWI_INSTALL: bin };
+            const told = install(dir, [], { ...env, KIWI_NO_MODIFY_PATH: "1" }).stdout.toString();
+            expect(install(dir, [], env).stdout.toString()).toContain("to your PATH in");
+            const { file, line } = profileFor({ mark: "", dir: bin, home, env: { SHELL: shell } });
+            expect(told).toContain(`${file}: ${line}\n`);
+            expect(readFileSync(file, "utf8")).toContain(`\n${line}\n`);
+            expect(found(shell, file, home)).toBe(join(bin, "kiwi"));
+            expect(install(dir, [], env).stdout.toString()).toContain("already puts");
+          }
+      }),
+    );
 
   test("a profile that already names the folder, however it's spelled, is left alone", () =>
     withSandbox((dir) => {
