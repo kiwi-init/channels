@@ -242,8 +242,9 @@ describe.skipIf(!process.env["KIWI_PARITY_BIN"])("a person writes to a person fr
 
   test("a question to somebody whose first device is gone wakes the one they have now (#4000)", async () => {
     const now = await joinDevice(s, calPerson, "cal");
-    const seats = [now.id, cal.id].map((id) => ({ ...id, label: "cal", code: s.code, roomId: s.roomId, access: {} })) as never;
-    expect(await registerPush(s.relay, seats, "b".repeat(64), false)).toMatchObject([{ ok: true }, { ok: true }]);
+    const registers = (id: Identity, token: string) => registerPush(s.relay, [{ ...id, label: "cal", code: s.code, roomId: s.roomId, access: {} }] as never, token, false);
+    expect(await registers(now.id, "b".repeat(64))).toMatchObject([{ ok: true }]);
+    expect(await registers(cal.id, "c".repeat(64))).toMatchObject([{ ok: true }]);
     await cal.ch.leave();
     expect((await state()).members.get("cal")?.active).toBe(false);
     expect(await wokenBy(() => mine("send", "--to", "cal,bot", "--ask", "who has time?"))).toEqual([now.id.pk]);
