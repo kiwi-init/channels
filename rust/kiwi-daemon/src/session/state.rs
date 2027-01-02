@@ -862,7 +862,9 @@ impl Session {
                 self.base = None;
                 self.behind.rebuilt();
                 self.owed_changes.push(Owed::Drop { first });
-            } else if let Some(begins) = known.filter(|b| b.relay > covered + 1) {
+            } else if let Some(begins) =
+                known.filter(|b| start.is_some_and(|f| f.min(b.relay) > covered + 1))
+            {
                 self.partial = true;
                 if self.base.take().is_some() {
                     self.behind.rebuilt();

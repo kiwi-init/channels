@@ -1164,19 +1164,11 @@ mod tests {
         let mut wrong = Vec::new();
         for (first, unusable, then, stays) in cases {
             let told = format!("read {first:?}, unusable {unusable:?}, then {then:?}");
-            let ch = Channel::new().await;
-            ch.read(&mut ch.seat(&ch.access.id, true)).await;
-            let wire = kiwi_core::base_wire::to_wire(&base_at(3));
-            let trim = Change::Trim { base: &wire };
-            assert!(ch.store.log_change("ROOM", trim).unwrap());
-            let key = ch.access.keys["0"].as_str().unwrap().to_string();
+            let ch = with_a_state_at_3().await;
+            let key = ch.access.key(0).unwrap();
             let env = |seq: i64| match unusable.contains(&seq) {
-                true => {
-                    let words = json!("not a message");
-                    let s = kiwi_proto::crypto::seal(&key, "ROOM", &words, false).unwrap();
-                    json!({"seq": seq, "ts": 1, "iv": s.iv, "ct": s.ct})
-                }
-                false => envelope(&ch.ash, &key, seq, "@wren later"),
+                true => not_a_message(&ch, seq),
+                false => envelope(&ch.ash, key, seq, "@wren later"),
             };
             let later = first.iter().map(|seq| env(*seq));
             ch.served.lock().unwrap().envs.extend(later);
@@ -1195,6 +1187,105 @@ mod tests {
                 }
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    async fn with_a_state_at_3() -> Channel {
+        let ch = Channel::new().await;
+        ch.read(&mut ch.seat(&ch.access.id, true)).await;
+        let base = kiwi_core::base_wire::to_wire(&base_at(3));
+        let trim = Change::Trim { base: &base };
+        assert!(ch.store.log_change("ROOM", trim).unwrap());
+        ch
+    }
+
+    fn not_a_message(ch: &Channel, seq: i64) -> Value {
+        let key = ch.access.key(0).unwrap();
+        let s = kiwi_proto::crypto::seal(key, "ROOM", &json!("not a message"), false).unwrap();
+        json!({"seq": seq, "ts": 1, "iv": s.iv, "ct": s.ct})
+    }
+
+    async fn keeps_its_state_after_a_restart(ch: &Channel) -> (bool, bool) {
+        let mut s = ch.seat(&ch.access.id, true);
+        s.sync(&ch.store, 5_000).await.unwrap();
+        let on_disk = ch.store.base_read(ch.dir.path(), "ROOM").unwrap();
+        (s.base.is_some() && !s.partial(), on_disk.is_some())
+    }
+
+    const LAST: i64 = 6;
+
+    async fn walk(skips: u32, missing: Option<i64>) -> Vec<String> {
+        let ch = with_a_state_at_3().await;
+        let key = ch.access.key(0).unwrap();
+        let envs: Vec<Value> = (4..=LAST + 3)
+            .map(|seq| match seq <= LAST && skips & (1 << (seq - 4)) != 0 {
+                true => not_a_message(&ch, seq),
+                false => envelope(&ch.ash, key, seq, "later"),
+            })
+            .collect();
+        let relay_has = |from: i64, to: i64| {
+            let has = |e: &&Value| {
+                let seq = e["seq"].as_i64();
+                seq >= Some(from) && seq <= Some(to) && seq != missing
+            };
+            ch.served.lock().unwrap().envs = envs.iter().filter(has).cloned().collect();
+        };
+        relay_has(4, LAST);
+        let mut first = ch.seat(&ch.access.id, true);
+        first.sync(&ch.store, 5_000).await.unwrap();
+        drop(first);
+        let oldest = match missing {
+            Some(seq) => seq + 1..=seq + 1,
+            None => 5..=LAST + 1,
+        };
+        let mut wrong = Vec::new();
+        for from in oldest {
+            relay_has(from, from + 1);
+            let stays = missing.is_none();
+            let got = keeps_its_state_after_a_restart(&ch).await;
+            if got != (stays, stays) {
+                wrong.push(format!(
+                    "skips {skips:b}, missing {missing:?}, relay from {from}: {got:?}"
+                ));
+            }
+        }
+        wrong
+    }
+
+    #[test]
+    fn whatever_the_relay_drops_only_a_number_nobody_read_costs_the_saved_state() {
+        let patterns = 0..1 << (LAST - 3);
+        let whole = patterns.clone().map(|skips| (skips, None));
+        let before_the_first_row = (4..=LAST).flat_map(|seq| {
+            let below = (1 << (seq - 4)) - 1;
+            (0..1 << (LAST - seq)).map(move |above| (below | (above << (seq - 3)), Some(seq)))
+        });
+        let behind_the_last = patterns.map(|skips| (skips, Some(LAST + 1)));
+        let orders: Vec<(u32, Option<i64>)> = whole
+            .chain(before_the_first_row)
+            .chain(behind_the_last)
+            .collect();
+        let wrong: Vec<String> = std::thread::scope(|scope| {
+            let parts: Vec<_> = orders
+                .chunks(orders.len().div_ceil(4))
+                .map(|part| {
+                    scope.spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .unwrap();
+                        runtime.block_on(async {
+                            let mut wrong = Vec::new();
+                            for (skips, missing) in part {
+                                wrong.extend(walk(*skips, *missing).await);
+                            }
+                            wrong
+                        })
+                    })
+                })
+                .collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+        });
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
