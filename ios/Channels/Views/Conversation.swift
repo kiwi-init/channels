@@ -95,7 +95,9 @@ struct Conversation: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    Earlier(older: model.older[spot.id], more: model.mayHaveEarlier(spot)) { asked += 1 }
+                    if model.mayHaveEarlier(spot) || model.older[spot.id]?.unsure == true {
+                        Earlier(older: model.older[spot.id], more: model.mayHaveEarlier(spot)) { asked += 1 }
+                    }
                     if room.whole || (room.messages.isEmpty && room.connection == .live) {
                         Intro(room: room)
                     }
