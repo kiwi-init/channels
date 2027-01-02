@@ -96,6 +96,13 @@ fn version_line(exe: &Path) -> String {
 /// The full help (`help all`): the lines the TS CLI prints, kept in step with its help text.
 const HELP_ALL: &str = include_str!("help_all.txt");
 
+/// Whether a terminal finds `channels`, so that a line which names it is true.
+fn has_new_names() -> bool {
+    let file = format!("channels{}", std::env::consts::EXE_SUFFIX);
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(&file).is_file()))
+}
+
 /// Run one command line started under `name`. Returns the exit code.
 pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
@@ -161,7 +168,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
             );
         }
         argv = new;
-    } else if name == "kiwi" && std::io::stderr().is_terminal() {
+    } else if name == "kiwi" && std::io::stderr().is_terminal() && has_new_names() {
         // Run as the old name: one line, on a terminal only (never in hooks or pipes).
         let s = Style::stderr(no_color);
         let _ = writeln!(

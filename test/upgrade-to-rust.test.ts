@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -106,6 +106,53 @@ describe.skipIf(!rust)("the TypeScript command's own upgrade takes the Rust one 
     expect(said(join(at.bin, "channels"))).toBe("their own");
     expect(said(join(at.bin, "chn"))).toBe("another tool");
     expect(said(at.kiwi, "--version")).toBe(`channels ${version}`);
+  });
+
+  test("a copy of Kiwi's own and a link whose version is gone are ours: both are taken", async () => {
+    const at = installed("in its version's folder");
+    copyFileSync(rust!, join(at.bin, "channels"));
+    symlinkSync(join(at.home, "versions", "gone", "channels"), join(at.bin, "chn"));
+    const lines = await upgraded(at);
+    expect(lines).toContain("all three names are in");
+    for (const name of NAMES) expect(readlinkSync(join(at.bin, name))).toBe(join(at.home, "versions", version, "channels"));
+  });
+
+  test("a link that leads nowhere we know stays, and the line says just that", async () => {
+    const at = installed("in its version's folder");
+    symlinkSync(join(at.home, "nowhere"), join(at.bin, "chn"));
+    const lines = await upgraded(at);
+    expect(lines).toContain(`I don't know what ${join(at.bin, "chn")} is, so it stays as it is`);
+    expect(readlinkSync(join(at.bin, "chn"))).toBe(join(at.home, "nowhere"));
+  });
+
+  test.each(["bin", "versions", "the home"] as const)("with %s behind a link it takes all three names", async (part) => {
+    for (const placed of ["in its version's folder", "as a plain file"] as const) {
+      const at = installed(placed);
+      const real = `${at.home}-real`;
+      homes.push(real);
+      if (part === "the home") {
+        renameSync(at.home, real);
+        symlinkSync(real, at.home);
+      } else {
+        mkdirSync(real);
+        mkdirSync(join(at.home, part), { recursive: true });
+        renameSync(join(at.home, part), join(real, part));
+        symlinkSync(join(real, part), join(at.home, part));
+      }
+      expect(await upgraded(at)).toContain("all three names are in");
+      for (const name of NAMES) expect(realpathSync(join(at.bin, name))).toBe(realpathSync(join(at.home, "versions", version, "channels")));
+      expect(said(at.kiwi, "cleanup")).toBe("nothing to clean up");
+    }
+  });
+
+  test("with KIWI_HOME somewhere else the names are added where the command is", async () => {
+    const at = installed("in its version's folder");
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-elsewhere-")));
+    homes.push(elsewhere);
+    Object.assign(process.env, { KIWI_HOME: elsewhere, CHANNELS_HOME: elsewhere });
+    expect(await upgraded(at)).toContain(`all three names are in ${at.bin}`);
+    for (const name of NAMES) expect(said(join(at.bin, name), "--version")).toBe(`channels ${version}`);
+    expect(existsSync(join(elsewhere, "bin"))).toBe(false);
   });
 
   test("a newer command that the app installed is not replaced by an older one", async () => {
