@@ -265,6 +265,20 @@ fn a_command_that_starts_no_daemon_replaces_none() {
 }
 
 #[test]
+fn an_update_is_this_commands_own_beside_an_older_daemon() {
+    for (version, asks_it) in [(OLDER, 0), ("0.0.0", 1), (NEWER, 1)] {
+        let home = Home::new();
+        let fake = Fake::start(&home, version, true, |_, _| None);
+        let o = home.run("update");
+        assert_eq!(fake.asked("cmd"), asks_it, "{version}: {}", said(&o));
+        let own = said(&o).contains("update can't replace it");
+        assert_eq!(own, asks_it == 0, "{version}: {}", said(&o));
+        assert!(!fake.stopped());
+        assert_eq!(fake.asked("give-way"), 0);
+    }
+}
+
+#[test]
 fn a_loop_keeps_the_daemon_that_runs_it() {
     let home = Home::new();
     let fake = Fake::start(&home, OLDER, true, |r, _| rc7(r, "none", json!([])));
