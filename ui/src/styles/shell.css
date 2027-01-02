@@ -1177,6 +1177,10 @@
   padding-right: calc(var(--wm-w) + 8px);
 }
 
+:root[data-os="windows"] .modal[open] {
+  animation-name: fade;
+}
+
 .wm-top-edge {
   position: fixed;
   top: 0;

@@ -177,6 +177,53 @@ try {
   await page.keyboard.press("ControlOrMeta+Enter");
   await modal.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   expect((await modal.count()) === 0, "Cmd/Ctrl+Enter posts it");
+
+  const windows = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pageErrors(windows, (e) => fails.push(`page threw: ${e}`));
+  await windows.addInitScript(() => {
+    const mark = (): boolean => {
+      const root = document.documentElement as HTMLElement | null;
+      if (root) Object.assign(root.dataset, { wm: "floating", os: "windows" });
+      return !!root;
+    };
+    if (!mark()) new MutationObserver((_, self) => mark() && self.disconnect()).observe(document, { childList: true });
+  });
+  const reachable = () =>
+    windows.evaluate(() =>
+      [115, 69, 23].map((right) => {
+        const hit = document.elementFromPoint(window.innerWidth - right, 20)?.closest("button.wm-btn");
+        return !!hit && !hit.closest("[inert]") && hit.closest("dialog") === ([...document.querySelectorAll("dialog:modal")].at(-1) ?? null);
+      }),
+    );
+  for (const [what, shot, open] of [
+    ["the app", "general", null],
+    ["a modal", "new-channel", "dialog.modal"],
+    ["the palette", "palette", "dialog.palette"],
+    ["an image being marked up", "general", "dialog.annot"],
+  ] as const) {
+    await windows.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+    if (open === "dialog.annot") await windows.locator(".msg-images button:has(img)").first().click();
+    await windows
+      .locator(open ? `${open}[open] .wm-btn` : ".wm-btn")
+      .first()
+      .waitFor({ timeout: 10_000 })
+      .catch(() => {});
+    if (open) expect((await windows.locator(`${open}[open]`).count()) === 1, `on Windows, ${what} is open`);
+    const hits = await reachable();
+    expect(hits.length === 3 && hits.every(Boolean), `on Windows, minimize, maximize and close can be clicked over ${what}`);
+  }
+  await windows.goto(`http://127.0.0.1:${server.port}/?shot=add-agent`);
+  await windows
+    .locator("dialog.modal[open] .wm-btn")
+    .first()
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  let tabbed = false;
+  for (let i = 0; i < 20; i++) {
+    await windows.keyboard.press("Tab");
+    tabbed ||= await windows.evaluate(() => !!document.activeElement?.closest(".wm-controls"));
+  }
+  expect(!tabbed, "on Windows, Tab inside a modal skips the window's buttons");
 } finally {
   await browser.close();
   await server.stop(true);

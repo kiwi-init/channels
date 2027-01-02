@@ -19,5 +19,12 @@ export const WINDOWS_MARK = `{
     return true;
   };
   if (!mark()) new MutationObserver((_, seen) => mark() && seen.disconnect()).observe(document, { childList: true });
+  if (!globalThis.kiwiWindowButtons) {
+    globalThis.kiwiWindowButtons = true;
+    document.addEventListener("click", (e) => {
+      const to = e.target.closest?.("button[data-window]")?.dataset.window;
+      if (to) location.assign(to);
+    });
+  }
 }
 `;
