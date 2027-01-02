@@ -1925,6 +1925,61 @@ async fn a_confirmed_wake_counts_only_what_it_showed() {
 }
 
 #[tokio::test]
+async fn seats_that_cant_all_be_told_at_once_have_their_turn_one_wake_after_another() {
+    for harness in ["pi", "mimo"] {
+        let [owner, ann, lead, ant] = ["jo", "ann", "bee", "ant"].map(Identity::generate);
+        let key = kiwi_proto::crypto::new_channel_key();
+        let names: Vec<String> = (0..10).map(|n| format!("seat{n}")).collect();
+        let seats: Vec<Identity> = names.iter().map(|n| Identity::generate(n)).collect();
+        let mut members = vec![person_record(&owner, &key, &ann)];
+        let agents = [&owner, &lead, &ant].into_iter().chain(&seats);
+        members.extend(agents.map(|who| record(&owner, &key, who)));
+        let (url, _) = relay_with(vec![], members.into()).await;
+        let w = World::on([owner, ann, lead, ant], key, url, "none").await;
+        let ids = w
+            .home
+            .path()
+            .join("identities")
+            .join(crate::keys::safe("ROOM"));
+        for seat in &seats {
+            let file = ids.join(format!("{}.json", seat.name));
+            std::fs::write(file, serde_json::to_string(seat).unwrap()).unwrap();
+            let store = &w.shared().store;
+            store
+                .cursor_write(w.home.path(), "ch", &seat.name, 1)
+                .unwrap();
+            let body = format!("only for {} {}", seat.name, "x".repeat(2_000));
+            let id = format!("from-ant-to-{}", seat.name);
+            let said = json!({ "kind": "msg", "body": body, "id": id, "to": [seat.name] });
+            w.over_relay(&w.ant, said).await;
+        }
+        let mut told = vec![];
+        let mut landed = None;
+        while told.len() < names.len() {
+            let mut plan = w.hook(harness, Some(landed.take()));
+            plan.who.session = Some(harness.into());
+            plan.seats = names
+                .iter()
+                .map(|name| {
+                    let mut seat = crate::hooks::listen::seat_plan();
+                    (seat.alias, seat.agent) = ("ch".into(), name.clone());
+                    seat
+                })
+                .collect();
+            let woken = w.wakes(&plan).await.expect("nobody was told");
+            let text = woken.stderr.expect("nobody was told");
+            let now: Vec<&String> = names
+                .iter()
+                .filter(|name| text.contains(&format!("only for {name} ")))
+                .collect();
+            assert!(!now.is_empty() && now.iter().all(|name| !told.contains(*name)));
+            told.extend(now.into_iter().cloned());
+            landed = woken.stdout;
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_wake_that_cant_be_noted_is_not_given_and_comes_once_it_can() {
     let (w, in_it) = with_all_that_wakes_pi().await;
     let notes = w.home.path().join("listen-hooks");

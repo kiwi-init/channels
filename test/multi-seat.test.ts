@@ -485,6 +485,21 @@ describe("a Claude Code session whose seat another session took (#1676)", () => 
     expect((await run(h, ["hook", "listen"], lead, h, input)).code).toBe(0);
   });
 
+  test("a listener of Pi, which confirms its wakes, still says so", async () => {
+    const owner = scratch("own-taken-pi");
+    const code = created(await ok(owner, ["create", "alpha", "--as", "boss"], PERSON));
+    const h = scratch("agent-taken-pi");
+    const pi = (session: string, pid: number) => ({ CLAUDECODE: "", PI_CODING_AGENT: "true", KIWI_PI_SESSION: session, KIWI_PI_PID: String(pid) });
+    await joinAs(owner, h, code, "lead", pi("P", process.pid));
+    const sub = join(h, "web");
+    mkdirSync(sub);
+    expect((await run(h, ["hook", "prompt"], pi("T", process.pid), sub, JSON.stringify({ session_id: "T", cwd: sub, hook_event_name: "prompt" }))).code).toBe(0);
+    await ok(h, ["hooks", "install", "pi"], pi("P", process.ppid));
+    const told = await run(h, ["hook", "listen"], pi("P", process.ppid), h, JSON.stringify({ session_id: "P", cwd: h, hook_event_name: "listen", landed: null }));
+    expect(told.code).toBe(2);
+    expect(told.err).toContain("took your seat as lead in alpha");
+  });
+
   test("a listener that can't take its slot says why in the wake log instead of returning in silence", async () => {
     const owner = scratch("own-slot");
     const code = created(await ok(owner, ["create", "alpha", "--as", "boss"], PERSON));

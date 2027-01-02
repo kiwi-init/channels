@@ -18,11 +18,12 @@ use super::seats::Ctx;
 use super::{Binding, Plan, SeatPlan, alias, as_option, channel_option, mc_bin, s, taken_text};
 use crate::Shared;
 use crate::doc_wakes::DocWakes;
-use crate::said::terminal;
+use crate::said::{book::Said, terminal};
 use crate::session::behind::Handed;
 use kiwi_core::hook_text::answer::{
-    doc_unread, hand_over, message_unread, seat_budget, with_handed,
+    Fitted, doc_unread, hand_over, message_unread, seat_budget, with_handed,
 };
+use kiwi_core::hook_text::docs::DocWakeItem;
 use kiwi_core::js;
 use kiwi_ipc::HookResult;
 use serde_json::{Map, Value, json};
@@ -696,6 +697,67 @@ async fn wait_and_tell(
     told(shared, plan, armed, via).await
 }
 
+struct Found<'a> {
+    seat: &'a SeatPlan,
+    session: tokio::sync::OwnedMutexGuard<crate::session::state::Session>,
+    unread: crate::session::state::Unread,
+    wakes: DocWakes,
+    docs: Vec<DocWakeItem>,
+    words: Vec<Said>,
+}
+
+struct Fitting {
+    head: String,
+    words: terminal::Fits,
+    hand: Fitted,
+}
+
+impl Found<'_> {
+    fn fits(&self, share: i64, now: i64) -> Fitting {
+        let (u, me, mc) = (&self.unread, self.session.me(), self.seat.mc.as_str());
+        let head = listen_head(&self.seat.alias, mc, share, u.has_news());
+        let head = match u.gone {
+            Some(gone) => format!("{head}\n{}", crate::session::behind::gone_note(gone)),
+            None => head,
+        };
+        let waits = kiwi_core::format::handed_note(&u.state, me, mc, &[], now);
+        let to = kiwi_core::request::Reader {
+            state: &u.state,
+            me,
+            now,
+            mc,
+        };
+        let items: Vec<_> = u
+            .messages
+            .iter()
+            .map(|m| message_unread(m, &u.linked, &to, share))
+            .chain(self.docs.iter().map(|w| doc_unread(w, mc)))
+            .collect();
+        let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
+        let words = terminal::fit(&self.words, mc, room);
+        let hand = hand_over(&items, words.room_under(room).max(0), mc);
+        Fitting { head, words, hand }
+    }
+
+    fn shows_any(&self, share: i64, now: i64) -> bool {
+        let fit = self.fits(share, now);
+        fit.hand.count > 0 || !fit.words.taken.is_empty() || self.unread.gone.is_some()
+    }
+}
+
+/// The seats one confirmed wake speaks for: those whose share shows something. When no share
+/// does, one seat gets the whole room and the others come with the next wakes.
+fn in_this_wake(mut found: Vec<Found<'_>>, now: i64) -> (Vec<Found<'_>>, i64) {
+    let share = seat_budget(found.len().max(1) as i64);
+    if found.iter().any(|f| f.shows_any(share, now)) {
+        found.retain(|f| f.shows_any(share, now));
+        return (found, share);
+    }
+    let whole = seat_budget(1);
+    let alone = found.into_iter().find(|f| f.shows_any(whole, now));
+    (alone.into_iter().collect(), whole)
+}
+
 /// The unread lines of each seat with news, within its share; the cursor moves past what
 /// was shown.
 async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> HookResult {
@@ -716,35 +778,35 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
         let docs = wakes.pending();
         let words = terminal::ready(&shared.store, &guard, &u.state, now);
         if u.has_news() || !docs.is_empty() || !words.is_empty() {
-            found.push((*seat, guard, u, wakes, docs, words));
+            found.push(Found {
+                seat,
+                session: guard,
+                unread: u,
+                wakes,
+                docs,
+                words,
+            });
         }
     }
-    let share = seat_budget(found.len().max(1) as i64);
+    let (found, share) = if tok.is_some() {
+        in_this_wake(found, now)
+    } else {
+        let share = seat_budget(found.len().max(1) as i64);
+        (found, share)
+    };
     let mut blocks = vec![];
-    for (seat, mut s, u, wakes, docs, words) in found {
+    for f in found {
+        let Fitting { head, words, hand } = f.fits(share, now);
+        let Found {
+            seat,
+            session: mut s,
+            unread: u,
+            wakes,
+            docs,
+            ..
+        } = f;
         let me = s.me().to_string();
         let mc = seat.mc.as_str();
-        let head = listen_head(&seat.alias, mc, share, u.has_news());
-        let head = match u.gone {
-            Some(gone) => format!("{head}\n{}", crate::session::behind::gone_note(gone)),
-            None => head,
-        };
-        let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
-        let to = kiwi_core::request::Reader {
-            state: &u.state,
-            me: &me,
-            now,
-            mc,
-        };
-        let items: Vec<_> = u
-            .messages
-            .iter()
-            .map(|m| message_unread(m, &u.linked, &to, share))
-            .chain(docs.iter().map(|w| doc_unread(w, mc)))
-            .collect();
-        let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
-        let words = terminal::fit(&words, mc, room);
-        let hand = hand_over(&items, words.room_under(room).max(0), mc);
         let count = hand.count.min(u.messages.len());
         let shown: Vec<i64> = u.messages[..count].iter().map(|m| m.seq).collect();
         let shown_docs: Vec<String> = docs[..hand.count - count]
@@ -757,10 +819,6 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             _ => shown.last().copied(),
         };
         if let Some(tok) = &tok {
-            if hand.count == 0 && words.taken.is_empty() && u.gone.is_none() {
-                // Its share holds nothing: it has its turn once the others have had theirs.
-                continue;
-            }
             // Acked: delivered once the extension says this wake landed.
             let upto = u.reach(shown_to);
             let file = pending_file(&shared.home, &seat.alias, &seat.agent, &session, tok);
