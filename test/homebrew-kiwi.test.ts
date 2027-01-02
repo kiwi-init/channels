@@ -80,14 +80,17 @@ describe.skipIf(process.platform === "win32")("a kiwi from Homebrew is the one p
     writeFileSync(
       script,
       `import { rmSync } from "node:fs";
-import { installCli, kiwiCli } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
+import { kiwiCli, startOwnCli } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
 import { useHost } from ${JSON.stringify(join(root, "desktop/src/host.ts"))};
 import { fakeHost } from ${JSON.stringify(join(root, "test/fake-host.ts"))};
 useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources: ${JSON.stringify(resources)}, data: ${JSON.stringify(join(dir, "data"))} } }).host);
 const out = [];
 for (const step of process.argv.slice(2)) {
   if (step === "drop") rmSync(${JSON.stringify(join(dir, "brew"))}, { recursive: true, force: true });
-  else out.push({ cli: (await installCli()).path, daemon: await kiwiCli() });
+  else {
+    await startOwnCli();
+    out.push(await kiwiCli());
+  }
 }
 console.log(JSON.stringify(out));
 `,
@@ -98,18 +101,19 @@ console.log(JSON.stringify(out));
         env: { PATH: process.env["PATH"] ?? "", HOME: home, SHELL: "/bin/zsh", TMPDIR: process.env["TMPDIR"] ?? "/tmp", KIWI_INSTALL: join(dir, "install"), HOMEBREW_PREFIX: join(dir, "brew") },
       });
       expect(r.stderr.toString()).toBe("");
-      return JSON.parse(r.stdout.toString()) as { cli: string; daemon: string }[];
+      return JSON.parse(r.stdout.toString()) as string[];
     };
     const brew = join(dir, "brew", "bin", "kiwi");
     brewed(join(dir, "brew"), "9.9.10");
-    expect(run("install")).toEqual([{ cli: brew, daemon: brew }]);
+    expect(run("install")).toEqual([brew]);
     expect(existsSync(join(home, ".zshrc"))).toBe(false);
     expect(existsSync(join(dir, "install"))).toBe(false);
     rmSync(join(dir, "brew"), { recursive: true });
     brewed(join(dir, "brew"), "1.0.0");
-    expect(run("install")).toEqual([{ cli: brew, daemon: join(dir, "versions", "9.9.9", "kiwi") }]);
+    expect(run("install")).toEqual([join(dir, "versions", "9.9.9", "kiwi")]);
+    expect(existsSync(join(dir, "install"))).toBe(false);
     expect(existsSync(join(home, ".zshrc"))).toBe(false);
-    expect(run("drop", "install")).toEqual([{ cli: join(dir, "install", "kiwi"), daemon: join(dir, "install", "kiwi") }]);
+    expect(run("drop", "install")).toEqual([join(dir, "install", "kiwi")]);
     expect(readFileSync(join(home, ".zshrc"), "utf8")).toContain("/install:$PATH");
   });
 

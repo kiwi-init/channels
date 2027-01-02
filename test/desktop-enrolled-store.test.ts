@@ -37,7 +37,7 @@ test("an enrolled desktop shows its person and proves joins with a device claim,
 test("an enrolled desktop refuses what only the person key does, and still tells the keys process whose it is", async () => {
   const { person } = await enrolledStore();
   expect(() => requirePerson()).toThrow("signed in as one of your devices");
-  mutate((s) => (s.pending = []));
+  mutate((s) => (s.computers = []));
   expect(told.at(-1)).toMatchObject({ type: "seats", person: person.pk });
 });
 

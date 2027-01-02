@@ -11,7 +11,7 @@ let status: GithubStatus = { available: true, signIn: true, account: null }
 let deviceRows: { id: string; label: string; os: string; as: "desktop"; approve: boolean; until: number; thisOne: boolean }[] | null = []
 let enrollAskView: EnrollAskView | null = null
 const kiwi: Record<string, unknown> = {
-  getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+  getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], personalities: [] }),
   onStore: () => {},
   onGithubCode: () => () => {},
   githubStatus: async () => {

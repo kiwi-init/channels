@@ -8,7 +8,7 @@ g.window = {
   addEventListener: () => {},
   removeEventListener: () => {},
   kiwi: {
-    getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+    getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], personalities: [] }),
     onStore: () => {},
     relayUrl: "https://relay.example",
     keepAgents: (code: string) => keep(code),

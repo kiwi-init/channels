@@ -19,7 +19,7 @@ g.window = {
   addEventListener: () => {},
   kiwi: {
     relayUrl: "https://relay.example",
-    getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+    getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], personalities: [] }),
     onStore: () => {},
     getToken: async () => "ghu_kept",
   },

@@ -14,13 +14,13 @@ import { closeFront } from "./close-front.ts";
 import { JOIN_SCHEME, opensChannel, queueDeepLink } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
-import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
+import { answering, BOOT, CALL, CARRIED, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import { windowManager } from "./compositor.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
 import { firstShow } from "./first-show.ts";
 import { errorText, externalUrl, normalizeRelay } from "./guard.ts";
 import { followPower } from "./power-el.ts";
-import { attachClose, attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
+import { attachClose, attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
 import { keysController, type KeysFrame, type KeysWorker } from "./keys-controller.ts";
@@ -55,7 +55,6 @@ declare const KIWI_EL_CHANNEL: string;
 declare const KIWI_EL_TEST: boolean;
 
 const IDENTIFIER = KIWI_EL_IDENTIFIER;
-const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
 const MAC_VISIBILITY_FEATURES = ["NotifyCompositorOfWindowVisibilityOnMacOs"];
@@ -294,9 +293,6 @@ function listen(): void {
   });
   ipcMain.on(CARRIED, (e, raw: unknown) => {
     if (ours(e)) carriedOver(raw);
-  });
-  ipcMain.on(DROPPED, (e, paths: unknown) => {
-    if (ours(e)) setDropped(droppedPaths(paths, MAX_DROPPED));
   });
   ipcMain.on(LANGUAGE, (e, raw: unknown) => {
     const lang = textMenuLang(raw);

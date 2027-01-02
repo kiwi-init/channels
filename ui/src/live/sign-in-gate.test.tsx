@@ -24,7 +24,7 @@ const saved = { window: Reflect.get(globalThis, "window"), act: Reflect.get(glob
 const page = Object.assign(new EventTarget(), {
   HTMLIFrameElement: class {},
   kiwi: {
-    getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+    getSnapshot: () => ({ relayUrl: "", person: null, channels: [], computers: [], phones: [], personalities: [] }),
     githubCancel: async () => {},
     onStore: () => {},
     onGithubCode: () => () => {},

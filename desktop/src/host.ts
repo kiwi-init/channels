@@ -1,4 +1,3 @@
-import type { DroppedFile, PastedImage } from "./bridge.ts";
 import type { Push, Pushes } from "./calls.ts";
 import type { ExternalUrl } from "./guard.ts";
 import type { HostToKeys } from "./keys-server.ts";
@@ -20,8 +19,6 @@ export interface Host {
   push<P extends Push>(name: P, value: Pushes[P]): void;
   openExternal(url: ExternalUrl): Promise<void>;
   copyText(text: string): Promise<void>;
-  droppedFiles(): Promise<DroppedFile[]>;
-  pastedImage(): Promise<PastedImage | null>;
   badge(count: number): void;
   pageDrawn(): void;
   appearance(appearance: "system" | "light" | "dark"): void;

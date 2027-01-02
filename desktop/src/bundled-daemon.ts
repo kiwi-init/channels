@@ -156,10 +156,6 @@ async function keepOwnCli(): Promise<KeptCli> {
   return kept;
 }
 
-export async function installCli(): Promise<{ path: string }> {
-  return { path: (await keepOwnCli()).path };
-}
-
 const say = (line: string): void => {
   logMainLine(line);
   noteDaemon(line);

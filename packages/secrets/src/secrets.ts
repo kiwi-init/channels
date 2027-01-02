@@ -45,7 +45,6 @@ const publicOf = (l: Local): StoreSnapshot => ({
   aside: asideSeats(l.aside).map(publicChannel),
   computers: l.computers,
   phones: [],
-  pending: l.pending,
   personalities: l.personalities,
 });
 

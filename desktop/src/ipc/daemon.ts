@@ -1,5 +1,5 @@
 import type { DaemonStatus } from "../bridge.ts";
-import { adoptDaemon, installCli } from "../bundled-daemon.ts";
+import { adoptDaemon } from "../bundled-daemon.ts";
 import type { Serves } from "../calls.ts";
 import { daemonDoing, daemonSession, daemonState, type HelloResult } from "../daemon-client.ts";
 import type { DeviceHost } from "../devices.ts";
@@ -11,7 +11,7 @@ import { asker, otherMachine } from "./machines.ts";
 import { doingOnLine, sessionOnLine } from "../machine-line.ts";
 import { leadReach, leadSend, leadTurns, leadWithdraw } from "../lead-turns.ts";
 import { sessionAsk } from "@kiwi/core/agent-session.ts";
-import { turnAsk, turnSend, type TurnAsk } from "@kiwi/core/lead-turns.ts";
+import { turnAsk, turnPayload, turnSend, type TurnAsk } from "@kiwi/core/lead-turns.ts";
 import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "@kiwi/core/agent-start.ts";
 
 const COMPACT_MS = 120_000;
@@ -38,7 +38,6 @@ export function daemonCalls(
 ): Serves<
   | "daemonStatus"
   | "daemonAdopt"
-  | "installCli"
   | "doctor"
   | "oldPrivate"
   | "deleteOldPrivate"
@@ -69,7 +68,6 @@ export function daemonCalls(
       }
     },
     daemonAdopt: () => adoptDaemon((m) => devices.addComputer({ ...m, os: osName() })),
-    installCli: () => installCli(),
     doctor: async () => readDoctorFindings((await runKiwi(["doctor", "--json"])).stdout),
     oldPrivate: async () => readOldPrivate((await runKiwi(["doctor", "--old-private", "--json"])).stdout),
     deleteOldPrivate: async (mark) => {
@@ -128,8 +126,9 @@ export function daemonCalls(
       if (!send) throw new Error("a message needs its project, orchestrator, ID and words");
       return leadSend(send);
     },
-    leadWithdraw: async (given, payload) => {
-      if (typeof payload?.id !== "string" || !payload.id) throw new Error("name the message to take back");
+    leadWithdraw: async (given, sent) => {
+      const payload = turnPayload(sent);
+      if (!payload) throw new Error("name the message to take back");
       return leadWithdraw(whoIn(given), payload);
     },
     leadTurns: async (given, seen) => leadTurns(whoIn(given), typeof seen === "string" ? seen : undefined),

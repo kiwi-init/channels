@@ -5,7 +5,6 @@ import { app, clipboard, dialog, nativeTheme, shell, type BrowserWindow } from "
 
 import type { Push, Pushes } from "./calls.ts";
 import { childEnv } from "./child-env.ts";
-import { readDropped } from "./dropped.ts";
 import type { Host } from "./host.ts";
 import type { HostToKeys } from "./keys-server.ts";
 import { freePath } from "./save-file.ts";
@@ -13,8 +12,6 @@ import { unpackedStart } from "./unpacked.ts";
 import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
 import { windowBackground } from "./window-look.ts";
-
-const MAX_PASTED_BYTES = 25 * 1024 * 1024;
 
 interface Shown {
   win: BrowserWindow;
@@ -25,7 +22,6 @@ interface Shown {
 
 let shown: Shown | null = null;
 let keysTell: (m: HostToKeys) => void = () => {};
-let dropped: string[] = [];
 let trayUnread: (count: number) => void = () => {};
 let closeTaken: (request: number) => boolean = () => false;
 
@@ -42,8 +38,6 @@ export const attachKeys = (tell: (m: HostToKeys) => void): void => void (keysTel
 export const attachTrayUnread = (show: (count: number) => void): void => void (trayUnread = show);
 
 export const attachClose = (taken: (request: number) => boolean): void => void (closeTaken = taken);
-
-export const setDropped = (paths: string[]): void => void (dropped = paths);
 
 export function elHost(identifier: string, dataDir: string): Host {
   return {
@@ -64,17 +58,6 @@ export function elHost(identifier: string, dataDir: string): Host {
     copyText: async (text) => {
       await clipboard.writeText(text);
       if ((await clipboard.readText()) !== text) throw new Error("the system clipboard didn't take the text");
-    },
-    droppedFiles: () => {
-      const paths = dropped;
-      dropped = [];
-      return readDropped(paths);
-    },
-    pastedImage: async () => {
-      const item = (await clipboard.read()).find((i) => i.types.includes("image/png"));
-      if (!item) return null;
-      const png = await item.getType("image/png");
-      return png.size > MAX_PASTED_BYTES ? null : { type: "image/png", data: Buffer.from(await png.arrayBuffer()).toString("base64") };
     },
     pageDrawn: () => shownWindow()?.drawn(),
     badge: (count) => {

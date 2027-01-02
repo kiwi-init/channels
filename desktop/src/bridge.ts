@@ -22,9 +22,6 @@ import type { DeviceKeep, MemberPicture, Message, Presence, ReadMark } from "@ki
 import type { TextStep } from "./text-size.ts";
 import type { Wire } from "./wire.ts";
 
-export type DroppedFile = { name: string; type: string; data: string } | { name: string; refused: string };
-export type PastedImage = { type: string; data: string };
-
 export interface OldPrivateCopy {
   channel: string | null;
   messages: number;
@@ -303,14 +300,6 @@ export interface ComputerView {
   own?: boolean;
 }
 
-/** A join request waiting on the person; the renderer round-trips these. */
-export interface PendingItem {
-  id: string;
-  at: number;
-  title: string;
-  body: unknown;
-}
-
 /** Everything the renderer needs at load: one synchronous snapshot (see main). */
 export interface StoreSnapshot {
   relayUrl: string;
@@ -319,7 +308,6 @@ export interface StoreSnapshot {
   aside?: ChannelView[];
   computers: ComputerView[];
   phones: PhoneView[];
-  pending: PendingItem[];
   personalities: Personality[];
 }
 
@@ -450,7 +438,6 @@ export interface KiwiBridge {
   migrateChannels(entries: ChannelIdentityView[]): Promise<number>;
   readonly channels: KeysPort;
   forgetComputer(machinePk: string): Promise<void>;
-  setPending(pending: PendingItem[]): Promise<void>;
   /** GitHub sign-in (the device flow, in the system browser, polled in main), or { dev } for a dev relay. */
   signIn(): Promise<SignInResult>;
   /** A dev relay's sign-in: whoever they say (never a real github_<id>). */
@@ -504,8 +491,6 @@ export interface KiwiBridge {
   leadTurns(ask: TurnAsk, seen?: string): Promise<TurnsAnswer>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
-  /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */
-  installCli(): Promise<{ path: string }>;
   /** A newer proper release: being downloaded, ready to restart into, or only available. */
   keysAtRest(): Promise<KeysAtRest>;
   /** Search by meaning, with the person's own TypeSafe key: this computer asks Jev directly, best first. */
@@ -531,8 +516,6 @@ export interface KiwiBridge {
   saveFile(name: string, text: string): Promise<string>;
   /** The system folder picker, opened at start (the home folder when empty); null when the person cancels. */
   chooseFolder(start: string): Promise<string | null>;
-  takeDroppedFiles(): Promise<DroppedFile[]>;
-  takePastedImage(): Promise<PastedImage | null>;
   setBadge(count: number): Promise<void>;
   pageDrawn(): Promise<void>;
   setAppearance(appearance: "system" | "light" | "dark"): Promise<void>;

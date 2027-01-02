@@ -80,18 +80,18 @@ async function contextLine(args: string[]): Promise<"on" | "off" | null> {
 export function hooksCalls(): Serves<"contextLine" | "setContextLine" | "hooks" | "setHooks" | "wakeSeats" | "setWake" | "sharedSeats"> {
   return {
     contextLine: () => contextLine(["context-line", "status", "--json"]),
-    setContextLine: (to: unknown) => {
+    setContextLine: (to) => {
       if (!isSwitch(to)) throw new Error("setContextLine takes on or off");
       return contextLine(["context-line", to, "--json"]);
     },
     wakeSeats: async () => wakeSeatsOf(await must(["wake", "seats", "--json"])),
     sharedSeats: async () => sharedSeatsOf(await must(["seat", "shared", "--json"])),
-    setWake: async (room: unknown, agent: unknown, to: unknown) => {
+    setWake: async (room, agent, to) => {
       if (typeof room !== "string" || !ROOM_ID.test(room) || !isAgentName(agent) || !isSwitch(to)) throw new Error("setWake takes a room id, an agent's name, and on or off");
       return wakeSeatsOf(await must(["wake", "seat", room, agent, to, "--json"]));
     },
     hooks: () => hooks(),
-    setHooks: async (harness: unknown, to: unknown) => {
+    setHooks: async (harness, to) => {
       if (!isHooked(harness) || !isSwitch(to)) throw new Error("setHooks takes a harness with hooks, and on or off");
       const listen = harness === "claude" && to === "on" && (await claudeHere()) === "wakes";
       await must(["hooks", to === "on" ? "install" : "uninstall", harness, ...(listen ? ["--listen"] : [])]);

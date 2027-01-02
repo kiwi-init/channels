@@ -12,7 +12,7 @@ const disk = new Map<string, string>()
 const localStorage = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v), removeItem: (k: string) => void disk.delete(k) }
 const maya = { code: CODE, label: "maya", pk: "pk-maya", at: 1, access: { roomId: ROOM } } as unknown as ChannelView
 const sam = { ...maya, label: "sam", pk: "pk-sam" }
-const snapshot = { relayUrl: "", person: null, channels: [maya], aside: [], computers: [], phones: [], pending: [], personalities: [] } as unknown as StoreSnapshot
+const snapshot = { relayUrl: "", person: null, channels: [maya], aside: [], computers: [], phones: [], personalities: [] } as unknown as StoreSnapshot
 
 const was = (["window", "localStorage"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage })

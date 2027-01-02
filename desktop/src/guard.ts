@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ChannelIdentityView, ComputerView, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
+import type { ChannelIdentityView, ComputerView, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
 import { asideSeats } from "./public-channel.ts";
 import { publicChannel } from "./seats.ts";
 
@@ -16,7 +16,8 @@ export { acceptSeat, mergeChannels, mergePublicChannels, migrateEntries, movedRe
 /** `url`, if it may go to the system browser: http(s) only (never file:, javascript:, a custom scheme). */
 export type ExternalUrl = string & { readonly checked: "http(s)" };
 
-export function externalUrl(url: string): ExternalUrl | null {
+export function externalUrl(url: unknown): ExternalUrl | null {
+  if (typeof url !== "string") return null;
   try {
     const u = new URL(url);
     return u.protocol === "https:" || u.protocol === "http:" ? (u.href as ExternalUrl) : null;
@@ -26,7 +27,8 @@ export function externalUrl(url: string): ExternalUrl | null {
 }
 
 /** A relay the app may talk to: https anywhere, http only on this computer. Its origin, or null. */
-export function normalizeRelay(url: string): string | null {
+export function normalizeRelay(url: unknown): string | null {
+  if (typeof url !== "string") return null;
   try {
     const u = new URL(url.trim());
     if (!/^(?:[a-z0-9-]+\.)*[a-z0-9-]+\.?$|^\[[0-9a-f:.]+\]$/.test(u.hostname)) return null;
@@ -78,7 +80,6 @@ export interface StoredKeys {
   aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
-  pending: PendingItem[];
   personalities?: Personality[];
   enrolled?: PublicPerson;
 }
@@ -91,7 +92,6 @@ export function snapshotOf(s: StoredKeys): StoreSnapshot {
     aside: asideSeats(s.aside).map(publicChannel),
     computers: s.computers,
     phones: (s.phones ?? []).map((p) => ({ label: p.label, at: p.at, ...(p.channels ? { channels: p.channels } : {}) })),
-    pending: s.pending,
     personalities: cleanPersonalities(s.personalities),
   };
 }

@@ -197,7 +197,7 @@ describe("channel keys stay out of the window (T203 step 2)", () => {
     expect(await again.ops.call(code, "head")).toBeGreaterThan(0);
     expect((await again.ops.openRows(code, [row]))[0]).toMatchObject({ body: "hello from bo" });
 
-    const snap = snapshotOf({ relayUrl: relay, person: null, channels: [...a.store.seats, ...b.store.seats], computers: [], pending: [] });
+    const snap = snapshotOf({ relayUrl: relay, person: null, channels: [...a.store.seats, ...b.store.seats], computers: [] });
     for (const k of ["sk", "xsk", "keys"]) expect(keyNames(snap).has(k)).toBe(false);
 
     await again.ops.call(code, "close");

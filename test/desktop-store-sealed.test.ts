@@ -68,7 +68,7 @@ test("a first start opens a sealed store, marks its key, and saves what the app 
   expect(unmarkedNote(opened)).toBeNull();
   const vault = v2Vault(opened);
   expect(vault.load()).toEqual({ ok: true, file: null, resave: false });
-  vault.save({ relayUrl: "https://r.example", person: null, channels: [], computers: [], pending: [] });
+  vault.save({ relayUrl: "https://r.example", person: null, channels: [], computers: [] });
   expect(isSealed(readFileSync(join(dir, STORE_FILE)))).toBe(true);
   const again = await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" });
   expect(again).toMatchObject({ kind: "open", json: { relayUrl: "https://r.example" }, imported: null });

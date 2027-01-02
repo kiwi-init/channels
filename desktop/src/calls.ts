@@ -6,7 +6,8 @@ export type Call = { [K in keyof KiwiBridge]: KiwiBridge[K] extends (...args: ne
 export type CallArgs<K extends Call> = KiwiBridge[K] extends (...args: infer A) => Promise<unknown> ? A : never;
 export type CallValue<K extends Call> = KiwiBridge[K] extends (...args: never[]) => Promise<infer V> ? V : never;
 
-export type Handlers = { [K in Call]: (...args: CallArgs<K>) => CallValue<K> | Promise<CallValue<K>> };
+type Unchecked<A extends readonly unknown[]> = { [I in keyof A]: unknown };
+export type Handlers = { [K in Call]: (...args: Unchecked<CallArgs<K>>) => CallValue<K> | Promise<CallValue<K>> };
 export type Serves<K extends Call> = Pick<Handlers, K>;
 
 export interface Pushes {
@@ -42,7 +43,6 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     migrateChannels: (entries) => t.call("migrateChannels", entries),
     channels: t.channels,
     forgetComputer: (machinePk) => t.call("forgetComputer", machinePk),
-    setPending: (pending) => t.call("setPending", pending),
     signIn: () => t.call("signIn"),
     devSignIn: (name) => t.call("devSignIn", name),
     getToken: () => t.call("getToken"),
@@ -84,7 +84,6 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     leadWithdraw: (ask, payload) => t.call("leadWithdraw", ask, payload),
     leadTurns: (ask, seen) => t.call("leadTurns", ask, seen),
     daemonAdopt: () => t.call("daemonAdopt"),
-    installCli: () => t.call("installCli"),
     keysAtRest: () => t.call("keysAtRest"),
     searchMeaning: (ask) => t.call("searchMeaning", ask),
     typesafeKey: () => t.call("typesafeKey"),
@@ -105,8 +104,6 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     saveFile: (name, text) => t.call("saveFile", name, text),
     chooseFolder: (start) => t.call("chooseFolder", start),
     getDeepLink: () => t.call("getDeepLink"),
-    takeDroppedFiles: () => t.call("takeDroppedFiles"),
-    takePastedImage: () => t.call("takePastedImage"),
     setBadge: (count) => t.call("setBadge", count),
     pageDrawn: () => t.call("pageDrawn"),
     setAppearance: (appearance) => t.call("setAppearance", appearance),

@@ -1,13 +1,12 @@
 import type { Personality } from "@kiwi/core/personality.ts";
 
-import type { ChannelIdentityView, ComputerView, PendingItem, PersonView } from "../../../desktop/src/bridge.ts";
+import type { ChannelIdentityView, ComputerView, PersonView } from "../../../desktop/src/bridge.ts";
 
 export interface Local {
   person: PersonView | null;
   channels: ChannelIdentityView[];
   aside: unknown;
   computers: ComputerView[];
-  pending: PendingItem[];
   personalities: Personality[];
 }
 
@@ -35,7 +34,6 @@ export function readLocal(): Local {
     channels: v?.channels ?? [],
     aside: v?.aside,
     computers: v?.computers ?? [],
-    pending: v?.pending ?? [],
     personalities: Array.isArray(v?.personalities) ? v.personalities : [],
   };
 }

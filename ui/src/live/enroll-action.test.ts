@@ -5,7 +5,7 @@ const wasWindow = g.window
 const realFetch = globalThis.fetch
 let begin = async () => {}
 const kiwi: Record<string, unknown> = {
-  getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+  getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], personalities: [] }),
   onStore: () => {},
   relayUrl: "https://relay.example",
   enrollBegin: () => begin(),

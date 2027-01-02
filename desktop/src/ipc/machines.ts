@@ -68,16 +68,16 @@ export function machineCalls(): Serves<"harnesses" | "machines" | "settingsOn" |
   return {
     harnesses: (): Promise<HarnessRow[]> => daemonHarnesses(),
     machines: (): Promise<MachineView[]> => machines(),
-    settingsOn: (machinePk: unknown): Promise<FromMachine<ComputerSettings>> => there(machinePk, (m) => settingsOn(asker(), m)),
-    remoteHere: (on: unknown) => remoteHere(on),
-    placesOn: (machinePk: unknown) => there(machinePk, (m) => placesOn(asker(), m)),
-    foldersOn: (machinePk: unknown, folder: unknown) => there(machinePk, async (m) => (isRemoteFolder(folder) ? foldersOn(asker(), m, folder) : { ok: false, why: "folder", detail: "name a folder" })),
-    startAgentOn: (machinePk: unknown, given: unknown) =>
+    settingsOn: (machinePk): Promise<FromMachine<ComputerSettings>> => there(machinePk, (m) => settingsOn(asker(), m)),
+    remoteHere: (on) => remoteHere(on),
+    placesOn: (machinePk) => there(machinePk, (m) => placesOn(asker(), m)),
+    foldersOn: (machinePk, folder) => there(machinePk, async (m) => (isRemoteFolder(folder) ? foldersOn(asker(), m, folder) : { ok: false, why: "folder", detail: "name a folder" })),
+    startAgentOn: (machinePk, given) =>
       there(machinePk, async (m) => {
         const start = readAgentStart(given);
         return start ? startAgentOn(asker(), m, start) : { ok: false, why: "bad-args", detail: "starting an agent needs its project, handle, folder, invite and harness" };
       }),
-    stopAgentOn: (machinePk: unknown, given: unknown) =>
+    stopAgentOn: (machinePk, given) =>
       there(machinePk, async (m) => (stopArgs(given) ? stopAgentOn(asker(), m, given as AgentStop) : { ok: false, why: "bad-args", detail: "stopping an agent needs its project and handle" })),
   };
 }

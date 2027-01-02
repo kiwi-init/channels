@@ -6,7 +6,6 @@ export const CALL = "kiwi:call";
 export const KEYS = "kiwi:keys";
 export const PUSH = "kiwi:push";
 export const KEYS_PUSH = "kiwi:keys-push";
-export const DROPPED = "kiwi:dropped";
 export const CARRIED = "kiwi:carried";
 export const LANGUAGE = "kiwi:language";
 
@@ -49,5 +48,3 @@ export interface FrameLike {
 }
 
 export const fromOurPage = (frame: FrameLike | null | undefined, isPage: (url: string) => boolean): boolean => !!frame && frame.parent === null && isPage(frame.url);
-
-export const droppedPaths = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string" && p.length > 0 && p.length < 4096).slice(0, max) : []);

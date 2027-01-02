@@ -48,18 +48,18 @@ describe("the person key stays in main (T203)", () => {
   const person: PersonView = { name: "jow", pk: "PK", sk: "SK", xpk: "XPK", xsk: "XSK" };
 
   test("the renderer's snapshot has the person's public keys only", () => {
-    const snap = snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [], pending: [] });
+    const snap = snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [] });
     expect(snap.person).toEqual({ name: "jow", pk: "PK", xpk: "XPK" });
     expect(JSON.stringify(snap)).not.toContain('SK"');
-    expect(snapshotOf({ relayUrl: "https://r.example", person: null, channels: [], computers: [], pending: [] }).person).toBeNull();
+    expect(snapshotOf({ relayUrl: "https://r.example", person: null, channels: [], computers: [] }).person).toBeNull();
   });
 
   test("linked phones show a label, a time and the channels they were sent, never keys", () => {
-    const snap = snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [], phones: [{ label: "Ada's iPhone", at: 5 }], pending: [] });
+    const snap = snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [], phones: [{ label: "Ada's iPhone", at: 5 }] });
     expect(snap.phones).toEqual([{ label: "Ada's iPhone", at: 5 }]);
-    const held = snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [], phones: [{ label: "Ada's iPhone", at: 5, channels: ["kiwi", "landing"] }], pending: [] });
+    const held = snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [], phones: [{ label: "Ada's iPhone", at: 5, channels: ["kiwi", "landing"] }] });
     expect(held.phones).toEqual([{ label: "Ada's iPhone", at: 5, channels: ["kiwi", "landing"] }]);
-    expect(snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [], pending: [] }).phones).toEqual([]);
+    expect(snapshotOf({ relayUrl: "https://r.example", person, channels: [], computers: [] }).phones).toEqual([]);
   });
 });
 
