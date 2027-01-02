@@ -65,11 +65,12 @@ struct Live {
     retries: u32,
     limited: bool,
     limit_ends: Vec<i64>,
-    /// When another agent's work last brought it a try that has not worked out yet.
+    /// When another agent's work last brought it a try, until a turn of its own ends well.
     sign_at: Option<Instant>,
     sooner: Arc<tokio::sync::Notify>,
     person_tried: Heard,
     lead_tried: i64,
+    lead_at: Option<Instant>,
     held_doc: bool,
     held: Vec<String>,
     given: Vec<String>,
@@ -868,29 +869,26 @@ impl Runners {
         all.get(id).map(|l| l.sooner.clone()).unwrap_or_default()
     }
 
-    pub(crate) fn shows_work(&self, id: &str, e: &AgentEvent) -> bool {
-        match e {
-            AgentEvent::Tool { .. } => true,
-            AgentEvent::TurnEnd { ok: true, .. } => {
-                let all = self.live.lock().unwrap();
-                all.get(id).is_some_and(|l| l.fails == 0)
-            }
-            _ => false,
+    /// `id` did something that shows it works: the one longest blocked by a limit with the same
+    /// program and model gets a try, and the next one only when that one had a good turn or after
+    /// five minutes.
+    pub(crate) fn works(&self, id: &str, e: &AgentEvent, first_ms: u64, now: Instant) {
+        let shows = matches!(
+            e,
+            AgentEvent::Tool { .. } | AgentEvent::TurnEnd { ok: true, .. }
+        );
+        if !shows {
+            return;
         }
-    }
-
-    /// `id` works: the one longest blocked by a limit with the same program and model gets a
-    /// try, and the next one only when that one works too.
-    pub(crate) fn works(&self, id: &str, first_ms: u64) {
         let (other, act) = {
             let mut all = self.live.lock().unwrap();
-            let Some(l) = all.get_mut(id) else { return };
-            l.sign_at = None;
-            let like = (l.provider.clone(), l.seat_model.clone());
-            if like.0.is_empty() {
+            let Some(l) = all
+                .get(id)
+                .filter(|l| l.blocked.is_none() && l.fails == 0 && !l.provider.is_empty())
+            else {
                 return;
-            }
-            let now = Instant::now();
+            };
+            let like = (l.provider.clone(), l.seat_model.clone());
             let Some((other, l)) = next_by_sign(&mut all, id, &like, first_ms, now) else {
                 return;
             };
@@ -1136,15 +1134,13 @@ fn next_by_sign<'a>(
     let gap = Duration::from_millis(first_ms.saturating_mul(LEAD_WAITS));
     let mut same: Vec<(&String, &mut Live)> = all
         .iter_mut()
-        .filter(|(other, l)| {
-            *other != id && l.limited && (&l.provider, &l.seat_model) == (&like.0, &like.1)
-        })
+        .filter(|(other, l)| *other != id && (&l.provider, &l.seat_model) == (&like.0, &like.1))
         .collect();
     let waits = |l: &Live| l.sign_at.is_some_and(|at| now < at + gap);
     if same.iter().any(|(_, l)| waits(l)) {
         return None;
     }
-    same.retain(|(_, l)| !l.busy && l.retry_at.is_some());
+    same.retain(|(_, l)| l.limited && !l.busy && l.retry_at.is_some());
     same.sort_by_key(|(other, l)| (l.sign_at, l.planned_at, (*other).clone()));
     let (other, l) = same.into_iter().next()?;
     Some((other.clone(), l))
@@ -1264,16 +1260,22 @@ impl Live {
                 return Try::Now;
             }
             let gap = Duration::from_millis(first_ms.saturating_mul(PERSON_WAITS));
-            let waits = if by_person { PERSON_WAITS } else { LEAD_WAITS };
-            let apart = Duration::from_millis(first_ms.saturating_mul(waits));
-            let due = self.person_at.map_or(now, |at| at + apart);
+            let lead_gap = Duration::from_millis(first_ms.saturating_mul(LEAD_WAITS));
+            let due = match by_person {
+                true => self.person_at.map(|at| at + gap),
+                false => self.person_at.max(self.lead_at).map(|at| at + lead_gap),
+            };
+            let due = due.unwrap_or(now);
             if due > now {
                 return Try::After((due - now).min(gap));
             }
             if self.busy {
                 return Try::After(gap);
             }
-            self.person_at = Some(now);
+            match by_person {
+                true => self.person_at = Some(now),
+                false => self.lead_at = Some(now),
+            }
             self.claim();
         }
         Try::Now
@@ -1317,6 +1319,7 @@ impl Live {
             self.retry_at = None;
             self.planned_at = None;
             self.limited = false;
+            self.sign_at = None;
             self.limit_ends.clear();
             self.blocked.take()?;
             return Some(News::Works { fails });

@@ -154,7 +154,7 @@ enum Look {
 struct Looking {
     ask: Mutex<(u64, Option<WakeAsk>)>,
     again: AtomicBool,
-    bell: Notify,
+    bell: Arc<Notify>,
 }
 
 type Lookers = Arc<Mutex<HashMap<String, Arc<Looking>>>>;
@@ -214,7 +214,7 @@ impl Turns {
             let mine = Arc::new(Looking {
                 ask: Mutex::new((start, ask)),
                 again: AtomicBool::new(false),
-                bell: Notify::new(),
+                bell: Arc::default(),
             });
             all.insert(id.clone(), mine.clone());
             Looker {
@@ -258,6 +258,18 @@ impl Turns {
             });
     }
 
+    /// What ends a wait of this kind of start before its time.
+    fn bell(&self, id: &str, why: &Start) -> Arc<Notify> {
+        match why {
+            Start::Retry(_) => self.runners.sooner(id),
+            Start::Messages => {
+                let all = self.looking.lock().unwrap();
+                all.get(id).map(|l| l.bell.clone()).unwrap_or_default()
+            }
+            _ => Arc::default(),
+        }
+    }
+
     async fn when_it_may(
         &self,
         id: &str,
@@ -291,11 +303,10 @@ impl Turns {
                 Try::Now => break now,
                 Try::Later if self.runners.is_leaving(id) => {}
                 Try::Later => return Look::Done,
-                Try::After(wait) if matches!(why, Start::Retry(_)) => {
-                    let sooner = self.runners.sooner(id);
-                    let _ = tokio::time::timeout(wait, sooner.notified()).await;
+                Try::After(wait) => {
+                    let bell = self.bell(id, &why);
+                    let _ = tokio::time::timeout(wait, bell.notified()).await;
                 }
-                Try::After(wait) => tokio::time::sleep(wait).await,
             }
         };
         let in_order = self.runners.in_order(id);
@@ -1212,9 +1223,7 @@ async fn keep_sessions(
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
             tapes.event(agent, &runners.provider(agent), event);
-            if runners.shows_work(agent, event) {
-                runners.works(agent, turns.first_ms);
-            }
+            runners.works(agent, event, turns.first_ms, Instant::now());
             if matches!(event, AgentEvent::TurnEnd { .. }) {
                 turns.after(agent);
             }
