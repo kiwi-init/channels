@@ -2045,9 +2045,13 @@ fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), St
             .map(|n| (n, &mine))
             .chain(theirs.as_ref().map(|k| (to, k)))
             .collect();
+        let aside = kiwi_core::handles::free_agent_name(to, &names);
+        let aside_path = j::identity_path(home, room, &aside);
+        if other.is_some() && is_there(&aside_path) {
+            return Err(not_theirs(&aside_path, &aside));
+        }
         ready_to_go(home, cfg, &going)?;
         if let (Some(other), Some(theirs)) = (other, &theirs) {
-            let aside = kiwi_core::handles::free_agent_name(to, &names);
             let next = named(to, id.clone());
             make_way(home, cfg, theirs, &named(&aside, other), &next)?;
             let room_p = format!("{room} ");
@@ -2520,6 +2524,55 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_new_name_over_a_key_that_cant_be_replaced_leaves_every_key_as_it_was() {
+        let r = Renaming::new(true, json!({}));
+        let before = r.files();
+        let _stays = crate::paths::block(&j::identity_path(r.home.path(), "r1", "fox"));
+        let said = r.run().unwrap_err();
+        assert!(said.starts_with("couldn't save fox's key"), "{said}");
+        assert_eq!(r.files(), before);
+    }
+
+    #[test]
+    fn a_name_for_the_other_key_that_a_file_already_has_stops_before_any_copy() {
+        let r = Renaming::new(
+            true,
+            json!({"aside": {"b": {"ownerPk": "THEIRS", "roomId": "r4"}}}),
+        );
+        let in_the_way = j::identity_path(r.home.path(), "r1", "fox-2");
+        std::fs::write(&in_the_way, "{").unwrap();
+        let before = r.files();
+        let said = r.run().unwrap_err();
+        assert!(said.contains("fox-2.json"), "{said}");
+        assert!(said.ends_with("nothing was changed"), "{said}");
+        assert_eq!(r.files(), before);
+    }
+
+    #[test]
+    fn an_old_key_file_that_cant_be_deleted_names_the_command_that_ends_the_join() {
+        let r = Renaming::new(true, json!({}));
+        let old = j::identity_path(r.home.path(), "r1", "ash");
+        let stays = crate::paths::block(&old);
+        let said = r.run().unwrap_err();
+        assert!(
+            said.starts_with(&format!("couldn't delete {}", old.display())),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(
+                "Once that file can be deleted, run the same command again with --as ash"
+            ),
+            "{said}"
+        );
+        let ours = Some(r.ours.pk.clone());
+        assert_eq!((r.pk("r1", "ash"), r.pk("r1", "fox")), (ours.clone(), ours));
+        assert_eq!(r.pk("r1", "fox-2"), Some(r.theirs.pk.clone()));
+        drop(stays);
+        r.run().unwrap();
+        assert_eq!((r.pk("r1", "ash"), r.files().len()), (None, 2));
     }
 
     #[test]

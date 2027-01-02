@@ -4,6 +4,7 @@
 use super::people::{Held, SeatKey, has_left, held_at, held_at_dir, held_in, note_left};
 use crate::hooks::config::{Config, changed, last_look};
 use crate::keys::safe;
+use kiwi_core::wake::as_option;
 use kiwi_proto::Identity;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -354,7 +355,7 @@ fn holds(
 }
 
 fn remove(path: &Path) -> Result<(), String> {
-    std::fs::remove_file(path).map_err(|e| format!("couldn't delete {} ({e})", path.display()))
+    crate::paths::delete(path).map_err(|e| format!("couldn't delete {} ({e})", path.display()))
 }
 
 fn change(
@@ -442,9 +443,10 @@ pub fn drop_spare(
         return Ok(());
     };
     Err(format!(
-        "{}. The key is saved as {kept} in {}, and the same key is still in the old file too. Run the same command again once that file can be deleted",
+        "{}. The key is saved as {kept} in {}, and the same key is still in the old file too. Once that file can be deleted, run the same command again with {}",
         without_so(&why),
-        identity_path(home, &seat.room, kept).display()
+        identity_path(home, &seat.room, kept).display(),
+        as_option(name)
     ))
 }
 
