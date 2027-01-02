@@ -1,4 +1,5 @@
-import type { DroppedFile, PastedImage, WindowAction } from "./bridge.ts";
+import type { DroppedFile, PastedImage } from "./bridge.ts";
+import type { WindowAction } from "./ui-command.ts";
 import type { Push, Pushes } from "./calls.ts";
 import type { ExternalUrl } from "./guard.ts";
 import type { HostToKeys } from "./keys-server.ts";

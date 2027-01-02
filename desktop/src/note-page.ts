@@ -1,3 +1,5 @@
+import { windowUrl } from "./ui-command.ts";
+
 const STYLESHEET = /<link\b[^>]*\brel=["']?stylesheet\b[^>]*>/gi;
 
 export const escapeText = (s: string): string => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -7,18 +9,14 @@ export const againLink = (href: string, label: string): string => `<a class="aga
 const NOTE_ACTIONS = ["minimize", "maximize", "close"] as const;
 type NoteAction = (typeof NOTE_ACTIONS)[number];
 
-const actionUrl = (action: NoteAction): string => `views://internal/kiwi-window-${action}`;
-
 const NOTE_BUTTONS: Record<NoteAction, { label: string; glyph: string }> = {
   minimize: { label: "Minimize", glyph: "M0 5.5h10" },
   maximize: { label: "Maximize or restore", glyph: "M.5.5h9v9h-9z" },
   close: { label: "Close", glyph: "M0 0l10 10M10 0L0 10" },
 };
 
-export const windowActionOf = (url: string | null): NoteAction | null => NOTE_ACTIONS.find((action) => actionUrl(action) === url) ?? null;
-
 const windowButtons = (): string =>
-  `<nav class="wm">${NOTE_ACTIONS.map((a) => `<a class="wm-${a}" href="${actionUrl(a)}" draggable="false" aria-label="${NOTE_BUTTONS[a].label}" title="${NOTE_BUTTONS[a].label}"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" aria-hidden="true"><path d="${NOTE_BUTTONS[a].glyph}" /></svg></a>`).join("")}</nav>`;
+  `<nav class="wm">${NOTE_ACTIONS.map((a) => `<a class="wm-${a}" href="${windowUrl(a)}" draggable="false" aria-label="${NOTE_BUTTONS[a].label}" title="${NOTE_BUTTONS[a].label}"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" aria-hidden="true"><path d="${NOTE_BUTTONS[a].glyph}" /></svg></a>`).join("")}</nav>`;
 
 export function notePage(index: string, role: "status" | "alert", body: string, platform: NodeJS.Platform = process.platform): string {
   const sheets = (index.match(STYLESHEET) ?? []).join("");

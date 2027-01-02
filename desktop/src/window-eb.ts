@@ -27,7 +27,7 @@ import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
 import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
 import { showIcon } from "./window-icon-eb.ts";
-import { windowActionOf } from "./note-page.ts";
+import { windowActionOf } from "./ui-command.ts";
 import { keepWindowBoxes } from "./window-frame-eb.ts";
 import { minWindowWidth } from "./window-size.ts";
 

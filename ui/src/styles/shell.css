@@ -1173,6 +1173,14 @@
   color: var(--white);
 }
 
+:root[data-os="windows"] .annot-head {
+  padding-right: calc(var(--wm-w) + 8px);
+}
+
+:root[data-os="windows"][data-tabs] .app > .rail {
+  border-right: 40px solid transparent;
+}
+
 .wm-top-edge {
   position: fixed;
   top: 0;

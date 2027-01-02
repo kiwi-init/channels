@@ -5,6 +5,8 @@ Expand-Archive -LiteralPath $Setup -DestinationPath $stage
 $root = Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels\stable"
 $launcher = Join-Path $root "app\bin\launcher.exe"
 $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = "1"
+$port = 9333
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
 $setupExe = Join-Path $stage "Channels-Setup.exe"
 $installer = Start-Process -FilePath $setupExe -WorkingDirectory $stage -PassThru
 $problems = @()
@@ -193,6 +195,11 @@ if ($win) {
   $problems += @(Test-Hand "dragging the top edge" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
   $problems += @(Test-Hand "the maximize button" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) })
   $problems += @(Test-Hand "the minimize button" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) })
+  $maximize = { [Kiwi.Hands]::ShowWindow($h, 3) | Out-Null; Start-Sleep -Milliseconds 800; $script:full = [Kiwi.Hands]::Rect($h) }
+  $normal = { -not [Kiwi.Hands]::IsZoomed($h) -and -not [Kiwi.Hands]::IsIconic($h) }
+  $problems += @(Test-Hand "a double click on the top of a maximized window" { & $maximize; [Kiwi.Hands]::Click(300, $full.Top + 30, 2) } $normal)
+  $problems += @(Test-Hand "the restore button of a maximized window" { & $maximize; [Kiwi.Hands]::Click($full.Right - 69 - 8, $full.Top + 28, 1) } $normal)
+  $problems += @(Test-Hand "dragging the top of a maximized window" { & $maximize; [Kiwi.Hands]::Drag(300, $full.Top + 30, 60, 120) } $normal)
   $problems += @(Test-Hand "Ctrl+M" { [Kiwi.Hands]::Click($was.Left + 100, $was.Bottom - 60, 1); [Kiwi.Hands]::Press(0x11, 0x4D) } { [Kiwi.Hands]::IsIconic($h) })
   $problems += @(Test-Hand "Alt+Space" { [Kiwi.Hands]::Press(0x12, 0x20) } { [Kiwi.Hands]::MenuOpen() })
   [Kiwi.Hands]::Press(0x1B)
@@ -224,7 +231,46 @@ if ($Shot) {
     Save-Shot ($Shot -replace "\.png$", "-maximized.png")
   }
 }
-if ($win) { $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) }) }
+function Ask-Page([string]$Expression) { (bun (Join-Path $PSScriptRoot "eb-windows-page.ts") $port $Expression) -join "" }
+function Stop-App {
+  Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+  for ($n = 0; $n -lt 40 -and (& $ours); $n++) { Start-Sleep -Milliseconds 250 }
+  Start-Sleep -Seconds 2
+}
+function Open-Again {
+  Stop-App
+  Start-Process -FilePath $launcher -WorkingDirectory (Split-Path $launcher) | Out-Null
+  $again = $null
+  for ($n = 0; $n -lt 90 -and -not $again; $n++) { Start-Sleep -Milliseconds 500; $again = & $find }
+  if (-not $again) { throw "Channels didn't open again" }
+  $script:h = $again.MainWindowHandle
+  Start-Sleep -Seconds 6
+}
+function Test-Buttons([string]$When) {
+  Test-Hand "the minimize button $When" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) }
+  Test-Hand "the maximize button $When" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) }
+  Test-Hand "the close button $When" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) }
+}
+if ($win) {
+  $problems += @(Test-Hand "the close button" { [Kiwi.Hands]::Click($was.Right - 23 - 8, $was.Top + 20, 1) } { -not [Kiwi.Hands]::IsWindowVisible($h) })
+  Ask-Page "localStorage.setItem('ui.onboarded', '1')" | Out-Null
+  Ask-Page "reload" | Out-Null
+  Start-Sleep -Seconds 5
+  $problems += @(Test-Buttons "after the page reloads")
+  Open-Again
+  $problems += @(Test-Hand "Ctrl+N" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 1); [Kiwi.Hands]::Press(0x11, 0x4E) } { (Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -eq "true" })
+  if ($Shot) { Start-Sleep -Seconds 1; Save-Shot ($Shot -replace "\.png$", "-dialog.png") }
+  $problems += @(Test-Buttons "with a dialog open")
+  if ((Ask-Page "String(!!document.querySelector('dialog[open].modal'))") -ne "true") { $problems += "the dialog closed while the window's buttons were tried" }
+  Stop-App
+  $data = $root
+  New-Item -ItemType Directory -Force $data | Out-Null
+  Set-Content -LiteralPath (Join-Path $data "kiwi-store-v2.bin") -Value "not a store"
+  Open-Again
+  if ((Ask-Page "String(!!document.querySelector('main[role=alert]'))") -ne "true") { $problems += "no warning page for a store Channels can't read" }
+  if ($Shot) { Save-Shot ($Shot -replace "\.png$", "-warning.png") }
+  $problems += @(Test-Buttons "on a warning page")
+}
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output "process: $($_.ProcessName) pid $($_.Id) window $($_.MainWindowHandle) titled '$($_.MainWindowTitle)'" }
 $logs = @(@($root, (Join-Path $env:APPDATA "com.kiwiinit.channels"), (Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels")) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Include *.log -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)
 @($logs) + @(Get-ChildItem -LiteralPath $stage -Include app.out, app.err -Recurse -ErrorAction SilentlyContinue) | ForEach-Object { Write-Output "--- $($_.FullName)"; Get-Content $_.FullName -Tail 80 }

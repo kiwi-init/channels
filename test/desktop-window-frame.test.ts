@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { WINDOWS_MARK } from "../desktop/src/compositor.ts";
-import { notePage, windowActionOf } from "../desktop/src/note-page.ts";
+import { notePage } from "../desktop/src/note-page.ts";
+import { windowActionOf, windowUrl } from "../desktop/src/ui-command.ts";
 import { withWindowBoxes } from "../desktop/src/window-frame-eb.ts";
 
 const INDEX = '<link rel="stylesheet" href="./assets/index.css">';
@@ -20,6 +21,10 @@ describe("the window's top on Windows", () => {
 
   test("a warning page has no such buttons elsewhere", () => {
     for (const platform of ["darwin", "linux"] as const) expect(notePage(INDEX, "alert", "<h1>Problem</h1>", platform)).not.toContain("kiwi-window-");
+  });
+
+  test("every window button's address is one the app answers", () => {
+    for (const action of ["minimize", "maximize", "close", "fullscreen"] as const) expect(windowActionOf(windowUrl(action))).toBe(action);
   });
 
   test("no other address moves the window", () => {

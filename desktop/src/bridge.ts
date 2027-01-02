@@ -2,7 +2,7 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
-import type { UiCommand } from "./ui-command.ts";
+import type { UiCommand, WindowAction } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
@@ -379,8 +379,6 @@ export interface MachineView {
 }
 
 export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
-
-export type WindowAction = "minimize" | "maximize" | "close" | "fullscreen";
 
 export interface KiwiBridge {
   /** The relay URL injected at load (query param, else the default). */
