@@ -4,13 +4,16 @@ command and one hook, against a stand-in daemon (so the numbers are the client's
 own, not the daemon's).
 
     python3 rust/kiwi-cli/bench/measure.py target/release/channels [--runs 200]
-        [--budget-mb 4] [--json out.json]
+        [--budget-mb 2] [--json out.json]
 
-Linux: peak memory is the binary's own VmHWM (it prints it when CHANNELS_MEASURE
-is set), so it works for glibc and musl builds alike. macOS: /usr/bin/time -l.
+Linux: the binary prints its VmHWM and its file pages when CHANNELS_MEASURE is set,
+so it works for glibc and musl builds alike. macOS: /usr/bin/time -l. "Own memory" is
+the peak without the pages of the program file, which differ from machine to machine.
 Wall time is from spawn to exit, measured here; the /bin/true row is the floor that
 spawning alone costs on the machine. Prints a Markdown table (for a PR or a job
-summary) and exits 1 when --budget-mb is given and any row is over it.
+summary) and exits 1 when --budget-mb is given and any row's own memory is over it
+(Linux only: the Mac's numbers are shown and held to no limit), and 2 when the binary
+doesn't say what it used.
 """
 
 import shutil
@@ -71,14 +74,19 @@ def run_once(argv, env, stdin):
     return (time.perf_counter() - t0) * 1000, p.returncode, p.stderr.decode(errors="replace")
 
 
-def peak_kb(argv, env, stdin):
+def used_kb(argv, env, stdin):
     if platform.system() == "Darwin":
         _, _, err = run_once(["/usr/bin/time", "-l", *argv], env, stdin)
-        m = re.search(r"(\d+)\s+maximum resident set size", err)
-        return int(m.group(1)) // 1024 if m else None
+        peak = re.search(r"(\d+)\s+maximum resident set size", err)
+        own = re.search(r"(\d+)\s+peak memory footprint", err)
+        return (int(peak.group(1)) // 1024, int(own.group(1)) // 1024) if peak and own else None
     _, _, err = run_once(argv, dict(env, CHANNELS_MEASURE="1"), stdin)
-    m = re.search(r"channels-measure: peak_kb=(\d+)", err)
-    return int(m.group(1)) if m else None
+    m = re.search(r"channels-measure: peak_kb=(\d+) file_kb=(\d+)", err)
+    return (int(m.group(1)), int(m.group(1)) - int(m.group(2))) if m else None
+
+
+def mb(kb):
+    return "-" if kb is None else f"{kb / 1024:.1f} MB"
 
 
 def main() -> int:
@@ -109,28 +117,33 @@ def main() -> int:
         for _ in range(5):
             run_once(argv, env, stdin)
         walls = sorted(run_once(argv, env, stdin)[0] for _ in range(a.runs))
-        peaks = [p for p in (peak_kb(argv, env, stdin) for _ in range(15)) if p] if ours else []
+        runs = [used_kb(argv, env, stdin) for _ in range(15)] if ours else []
+        used = [u for u in runs if u]
+        if len(used) < len(runs) and platform.system() == "Linux":
+            print(f"{name} doesn't say how much memory it used: the binary is older than "
+                  "this script, or the system gives no numbers", file=sys.stderr)
+            return 2
         rows.append({
             "case": name,
             "wall_ms_median": round(statistics.median(walls), 2),
             "wall_ms_p95": round(walls[int(len(walls) * 0.95)], 2),
-            "peak_kb": int(statistics.median(peaks)) if peaks else None,
+            "peak_kb": int(statistics.median(peak for peak, _ in used)) if used else None,
+            "own_kb": int(statistics.median(own for _, own in used)) if used else None,
         })
 
     size = os.path.getsize(binary)
     print(f"channels {platform.system()} {platform.machine()}, binary {size / 1e6:.1f} MB, {a.runs} runs\n")
-    print("| | wall median | wall p95 | peak RSS |")
-    print("|---|---|---|---|")
+    print("| | wall median | wall p95 | peak RSS | own memory |")
+    print("|---|---|---|---|---|")
     for r in rows:
-        rss = f"{r['peak_kb'] / 1024:.1f} MB" if r["peak_kb"] else "-"
-        print(f"| {r['case']} | {r['wall_ms_median']} ms | {r['wall_ms_p95']} ms | {rss} |")
+        print(f"| {r['case']} | {r['wall_ms_median']} ms | {r['wall_ms_p95']} ms | {mb(r['peak_kb'])} | {mb(r['own_kb'])} |")
     if a.json:
         with open(a.json, "w") as f:
             json.dump({"binary_bytes": size, "os": platform.system(), "arch": platform.machine(), "rows": rows}, f, indent=2)
-    if a.budget_mb is not None:
-        over = [r for r in rows if r["peak_kb"] and r["peak_kb"] > a.budget_mb * 1024]
+    if a.budget_mb is not None and platform.system() == "Linux":
+        over = [r for r in rows if r["own_kb"] and r["own_kb"] > a.budget_mb * 1024]
         if over:
-            print(f"\nover {a.budget_mb} MB: " + ", ".join(r["case"] for r in over), file=sys.stderr)
+            print(f"\nover {a.budget_mb} MB of its own: " + ", ".join(r["case"] for r in over), file=sys.stderr)
             return 1
     return 0
 
