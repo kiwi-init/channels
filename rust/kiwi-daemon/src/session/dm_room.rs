@@ -11,7 +11,7 @@ use kiwi_core::room_rules::{is_person, root_of};
 use kiwi_core::serde_util::OMap;
 use kiwi_core::state::asks::AskLookup;
 use kiwi_core::state::outside::{Outside, elsewhere, unplaced, without_direct};
-use kiwi_core::state::places::Whereabouts;
+use kiwi_core::state::places::{Whereabouts, surely_in};
 use kiwi_core::wire::{Message, RoomMember};
 use serde_json::json;
 
@@ -96,7 +96,7 @@ impl Session {
     ) -> Result<(), SendError> {
         let older = self.saved_places();
         let look = AskLookup::over(state, &older);
-        let room = look.room_at(m.seq).cloned();
+        let room = surely_in(state, &look, m);
         if let Some(why) = Outside::of(state, look, Some(self.me())).why_hidden(m) {
             return Err(rejected(format!("{why}: nothing was sent")));
         }
