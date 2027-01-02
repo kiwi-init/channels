@@ -156,8 +156,7 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
         return Ok((id, true));
     }
     if let Some(path) = keys.identity_file(room, name) {
-        return Err(super::key_files::unreadable(home, room, name)
-            .unwrap_or_else(|| super::key_files::not_theirs(&path, name)));
+        return Err(super::key_files::unusable(home, room, name, &path));
     }
     let id = Identity::generate(name);
     let made = locked(home, || match keys.identity_file(room, name) {

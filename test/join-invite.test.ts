@@ -1,5 +1,5 @@
 import { spawnOwned } from "./owned.ts";
-import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -415,4 +415,37 @@ test("a new automatic handle never takes a name held by a key in the older share
     if (before === undefined) delete process.env.KIWI_HOME;
     else process.env.KIWI_HOME = before;
   }
+});
+
+describe("an old key file that stayed behind after the owner picked another name (#3977)", () => {
+  test.each(["--as", "no name", "an invite"])("the same command with --as OLD ends a join started with %s", async (kind) => {
+    const owner = await generateIdentity("boss");
+    const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+    const ownerCh = new Channel(access, relay, owner);
+    const home = scratch("home");
+    const work = scratch("work");
+    const start = { "--as": ["--as", "ash"], "no name": [], "an invite": ["--invite", await mintInvite(owner, access.roomId, { handle: "ash" })] }[kind]!;
+    const first = run(home, [code, ...start, "--timeout", "60s"], {}, work);
+    const budget = memoryBudget();
+    const end = Date.now() + 30_000;
+    let req = (await ownerCh.requests({ budget }))[0];
+    while (req?.check !== "ready") {
+      if (Date.now() > end) throw new Error("the request never got ready");
+      await Bun.sleep(100);
+      req = (await ownerCh.requests({ budget }))[0];
+    }
+    await ownerCh.approve(req, { name: "fox" });
+    expect((await first).exit).toBe(0);
+
+    const dir = join(home, "identities", access.roomId);
+    const key = JSON.parse(readFileSync(join(dir, "fox.json"), "utf8"));
+    writeFileSync(join(dir, `${req.name}.json`), JSON.stringify({ ...key, name: req.name }), { mode: 0o600 });
+    const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, channels: {}, bindings: {} }));
+
+    const named = kind === "--as" ? start : [...start, "--as", req.name];
+    const again = await run(home, [code, ...named, "--timeout", "20s"], {}, work);
+    expect([again.exit, again.err]).toEqual([0, expect.stringContaining("as fox")]);
+    expect(readdirSync(dir)).toEqual(["fox.json"]);
+  });
 });
