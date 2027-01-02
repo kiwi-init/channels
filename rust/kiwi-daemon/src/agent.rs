@@ -102,7 +102,7 @@ pub struct WakeAsk {
     pub standing: Option<String>,
     /// What `why` says the agent is here for, when it is its first brief.
     #[serde(skip)]
-    pub duty: Option<kiwi_core::brief::Duty>,
+    pub purpose: Option<kiwi_core::brief::Purpose>,
     #[serde(skip)]
     pub token: Option<String>,
     #[serde(skip)]
@@ -732,7 +732,7 @@ async fn run(
             },
             _ = sleep => {
                 last_wake = Some(tokio::time::Instant::now());
-                for Due { why, standing, duty } in pending.due(h.spec.headless) {
+                for Due { why, standing, purpose } in pending.due(h.spec.headless) {
                     let unread = h.state.lock().unwrap().unread;
                     let ask = WakeAsk {
                         channel: h.spec.channel.clone(),
@@ -746,7 +746,7 @@ async fn run(
                         unread,
                         why,
                         standing,
-                        duty,
+                        purpose,
                         token: h.spec.token.clone(),
                         path: h.spec.path.clone(),
                         bin: found_bin.clone(),
@@ -798,7 +798,7 @@ struct Pending {
 struct Due {
     why: String,
     standing: Option<String>,
-    duty: Option<kiwi_core::brief::Duty>,
+    purpose: Option<kiwi_core::brief::Purpose>,
 }
 
 impl Due {
@@ -806,7 +806,7 @@ impl Due {
         Due {
             why: why.to_owned(),
             standing: None,
-            duty: None,
+            purpose: None,
         }
     }
 
@@ -814,7 +814,7 @@ impl Due {
         Due {
             why: brief.text,
             standing: Some(brief.standing),
-            duty: brief.duty,
+            purpose: brief.purpose,
         }
     }
 }

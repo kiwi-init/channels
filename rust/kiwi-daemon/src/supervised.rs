@@ -323,12 +323,12 @@ impl Turns {
         let brief = ask.as_mut().and_then(|ask| {
             let standing = ask.standing.take()?;
             let first = !ask.why.is_empty() && !self.runners.is_told(id);
-            let duty = ask.duty.take();
+            let purpose = ask.purpose.take();
             first.then(|| {
                 instructions_of(kiwi_core::brief::Briefing {
                     text: std::mem::take(&mut ask.why),
                     standing,
-                    duty,
+                    purpose,
                 })
             })
         });

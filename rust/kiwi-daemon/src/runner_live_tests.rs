@@ -2850,7 +2850,7 @@ async fn a_first_brief_counts_as_what_it_said_when_it_was_written() {
         why: brief.text,
         unread: 0,
         standing: Some(brief.standing),
-        duty: brief.duty,
+        purpose: brief.purpose,
         ..s.ask.clone()
     };
     s.sup.wake(ask).unwrap();

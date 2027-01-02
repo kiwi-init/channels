@@ -1342,11 +1342,11 @@ pub(crate) enum Needs {
 }
 
 pub(crate) fn instructions_of(brief: kiwi_core::brief::Briefing) -> Instructions {
-    let part = brief.duty.as_ref().map(|duty| match duty.lead {
+    let part = brief.purpose.as_ref().map(|purpose| match purpose.lead {
         true => Part::Lead,
-        false => Part::Role(duty.role.clone()),
+        false => Part::Role(purpose.role.clone()),
     });
-    let told = brief.duty.unwrap_or_default();
+    let told = brief.purpose.unwrap_or_default();
     Instructions {
         text: brief.text,
         standing: brief.standing,

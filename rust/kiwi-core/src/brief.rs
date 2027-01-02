@@ -496,7 +496,7 @@ fn ways(lead: bool, state: &ChannelState, mc: &str) -> String {
 /// What an agent is here for, as its instructions put it, and how to say so to a session that
 /// was told something else before.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Duty {
+pub struct Purpose {
     pub lead: bool,
     pub role: String,
     pub role_changed: String,
@@ -510,7 +510,13 @@ pub fn role_of(state: &ChannelState, me: &str, role: Option<&str>) -> String {
     }
 }
 
-fn duty(state: &ChannelState, me: &str, role: Option<&str>, standing: &str, mc: &str) -> Duty {
+fn purpose(
+    state: &ChannelState,
+    me: &str,
+    role: Option<&str>,
+    standing: &str,
+    mc: &str,
+) -> Purpose {
     let lead = state.lead.as_deref() == Some(me);
     let role = role_of(state, me, role);
     let role_changed = match role.is_empty() {
@@ -545,7 +551,7 @@ fn duty(state: &ChannelState, me: &str, role: Option<&str>, standing: &str, mc: 
         standing.to_owned(),
     ];
     parts.retain(|p| !p.is_empty());
-    Duty {
+    Purpose {
         lead,
         role,
         role_changed,
@@ -557,7 +563,7 @@ fn duty(state: &ChannelState, me: &str, role: Option<&str>, standing: &str, mc: 
 pub struct Briefing {
     pub text: String,
     pub standing: String,
-    pub duty: Option<Duty>,
+    pub purpose: Option<Purpose>,
 }
 
 impl From<String> for Briefing {
@@ -600,7 +606,7 @@ pub fn hosted_briefing(
     if state.lead.as_deref() == Some(me) {
         brief.text = format!("{TALK}\n\n{}", brief.text);
     }
-    brief.duty = Some(duty(state, me, given.role, &brief.standing, "kiwi"));
+    brief.purpose = Some(purpose(state, me, given.role, &brief.standing, "kiwi"));
     brief
 }
 
@@ -651,7 +657,7 @@ pub fn briefing(
     Briefing {
         text,
         standing,
-        duty: None,
+        purpose: None,
     }
 }
 
@@ -864,7 +870,7 @@ mod tests {
                 role: Some(role),
                 ..Given::default()
             };
-            hosted_briefing(state, me, "c", 1, given).duty.unwrap()
+            hosted_briefing(state, me, "c", 1, given).purpose.unwrap()
         };
         let wren = of(&state, "wren", "security");
         assert!(!wren.lead && wren.role.contains("checks the logins"));
