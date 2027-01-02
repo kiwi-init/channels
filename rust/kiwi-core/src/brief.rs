@@ -479,17 +479,92 @@ pub fn with_role(state: &ChannelState, role: Option<&str>, text: String) -> Stri
     parts.join("\n\n")
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// How an orchestrator runs the project, or how another agent talks about its work.
+fn ways(lead: bool, state: &ChannelState, mc: &str) -> String {
+    if lead {
+        format!(
+            "You're the project's orchestrator. People talk to you in your chat, and only you and people post there. {} Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep your chat to what people need to read. A spec has no chat of its own: people ask for changes to it in your chat, and you rewrite it and mark it ready again.",
+            hands_out(state, mc)
+        )
+    } else {
+        format!(
+            "Talk about your work in its task's thread: `{mc} send \"…\"` while you're doing a task posts there, and the orchestrator reads it. Don't DM the orchestrator or other agents about the work. If the spec looks wrong, say so there: the orchestrator settles it with people."
+        )
+    }
+}
+
+/// What an agent is here for, as its instructions put it, and how to say so to a session that
+/// was told something else before.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Duty {
+    pub lead: bool,
+    pub role: String,
+    pub role_changed: String,
+    pub anew: String,
+}
+
+pub fn role_of(state: &ChannelState, me: &str, role: Option<&str>) -> String {
+    match state.lead.as_deref() == Some(me) {
+        true => String::new(),
+        false => role_brief(state, role),
+    }
+}
+
+fn duty(state: &ChannelState, me: &str, role: Option<&str>, standing: &str, mc: &str) -> Duty {
+    let lead = state.lead.as_deref() == Some(me);
+    let role = role_of(state, me, role);
+    let role_changed = match role.is_empty() {
+        true => "What people had said about your role is gone: what it's for, and the folders it takes. Don't go by that any more. Go by your tasks and by what people tell you.".to_owned(),
+        false => format!(
+            "What people say about your role has changed. This replaces what you were told about it before, so go only by this: {role}"
+        ),
+    };
+    let listen = listen_cmd(lead, mc);
+    let now = if lead {
+        format!(
+            "You're this project's orchestrator now. This replaces what you were told before about your role, about how to talk about your work and about who runs the board. From now on, `{listen}` reads your messages.\n\n{TALK}"
+        )
+    } else {
+        let who = match state.lead.as_deref() {
+            Some(name) => format!("@{name} is"),
+            None => "nobody is right now".to_owned(),
+        };
+        format!(
+            "You're not this project's orchestrator: {who}. This replaces everything you were told before about running the board, about your chat with people and about your role. From now on, `{listen}` reads what's for you."
+        )
+    };
+    let of_lead = |line: fn(&ChannelState, &str) -> String| match lead {
+        true => line(state, mc),
+        false => String::new(),
+    };
+    let mut parts = vec![
+        now,
+        ways(lead, state, mc),
+        of_lead(roles_line),
+        of_lead(schedules_line),
+        standing.to_owned(),
+    ];
+    parts.retain(|p| !p.is_empty());
+    Duty {
+        lead,
+        role,
+        role_changed,
+        anew: parts.join("\n\n"),
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Briefing {
     pub text: String,
     pub standing: String,
+    pub duty: Option<Duty>,
 }
 
 impl From<String> for Briefing {
     fn from(text: String) -> Briefing {
         Briefing {
             text,
-            standing: String::new(),
+            ..Briefing::default()
         }
     }
 }
@@ -525,6 +600,7 @@ pub fn hosted_briefing(
     if state.lead.as_deref() == Some(me) {
         brief.text = format!("{TALK}\n\n{}", brief.text);
     }
+    brief.duty = Some(duty(state, me, given.role, &brief.standing, "kiwi"));
     brief
 }
 
@@ -553,16 +629,7 @@ pub fn briefing(
             "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. Read and send this channel's messages with the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
             listen_cmd(lead, mc)
         ),
-        if lead {
-            format!(
-                "You're the project's orchestrator. People talk to you in your chat, and only you and people post there. {} Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep your chat to what people need to read. A spec has no chat of its own: people ask for changes to it in your chat, and you rewrite it and mark it ready again.",
-                hands_out(state, mc)
-            )
-        } else {
-            format!(
-                "Talk about your work in its task's thread: `{mc} send \"…\"` while you're doing a task posts there, and the orchestrator reads it. Don't DM the orchestrator or other agents about the work. If the spec looks wrong, say so there: the orchestrator settles it with people."
-            )
-        },
+        ways(lead, state, mc),
         if lead {
             roles_line(state, mc)
         } else {
@@ -581,7 +648,11 @@ pub fn briefing(
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    Briefing { text, standing }
+    Briefing {
+        text,
+        standing,
+        duty: None,
+    }
 }
 
 /// `RESTARTED(lead, mc)`
@@ -779,5 +850,46 @@ mod tests {
         );
         assert_eq!(work_name(&Work::Answering), "messages");
         assert_eq!(work_name(&Work::Planning { ask: 9 }), "#9's spec");
+    }
+
+    #[test]
+    fn what_an_agent_is_here_for_says_that_it_replaces_what_was_said_before() {
+        let mut state = with_facts(&[
+            ("role.security", "claude"),
+            ("brief.security", "checks the logins"),
+        ]);
+        state.lead = Some("boss".into());
+        let of = |state: &ChannelState, me: &str, role: &'static str| {
+            let given = Given {
+                role: Some(role),
+                ..Given::default()
+            };
+            hosted_briefing(state, me, "c", 1, given).duty.unwrap()
+        };
+        let wren = of(&state, "wren", "security");
+        assert!(!wren.lead && wren.role.contains("checks the logins"));
+        assert!(
+            wren.role_changed.contains("This replaces") && wren.role_changed.contains(&wren.role)
+        );
+        assert!(wren.anew.contains("orchestrator: @boss is. This replaces"));
+        assert!(wren.anew.contains("kiwi listen --now --for-me"));
+        assert_eq!(wren.anew.matches(&wren.role).count(), 1);
+        assert!(!wren.anew.contains(TALK));
+
+        let gone = of(&state, "wren", "docs");
+        assert!(gone.role.is_empty() && gone.role_changed.contains("is gone"));
+
+        let boss = of(&state, "boss", "security");
+        assert!(boss.lead && boss.role.is_empty());
+        assert!(
+            boss.anew
+                .starts_with("You're this project's orchestrator now. This replaces")
+        );
+        assert!(boss.anew.contains(TALK) && boss.anew.contains("kiwi spawn --role coder"));
+        assert!(boss.anew.contains("- security: \"checks the logins\""));
+        assert!(!boss.anew.contains("--for-me"));
+
+        state.lead = None;
+        assert!(of(&state, "wren", "").anew.contains("nobody is right now"));
     }
 }

@@ -19,7 +19,7 @@ use crate::mux::{CodexMux, Route};
 use crate::process::{Proc, ProcMsg};
 use crate::protocol::{Answered, Harness, Out};
 use crate::spec::{AgentEvent, Image, Said, SessionSpec};
-use crate::telling::{Instructions, Refused, Telling};
+use crate::telling::{Instructions, Part, Refused, Telling, Told};
 use crate::{HarnessKind, adapter, argv};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -123,7 +123,7 @@ pub enum SupEvent {
     Session {
         agent: AgentId,
         session: Option<String>,
-        told: bool,
+        told: Told,
     },
     Refused {
         agent: AgentId,
@@ -218,7 +218,7 @@ enum Cmd {
     Deliver(AgentId, String),
     Say(AgentId, Said, String),
     Instructions(AgentId, Instructions),
-    Told(AgentId, String),
+    Told(AgentId, String, Option<Part>),
     Looked(AgentId, String, SystemTime, bool),
     Remind(AgentId, Run, Reminder),
     Interrupt(AgentId),
@@ -276,9 +276,9 @@ impl Supervisor {
         let _ = self.tx.send(Cmd::Instructions(agent.into(), now));
     }
 
-    /// `session` has its instructions.
-    pub fn told(&self, agent: impl Into<AgentId>, session: impl Into<String>) {
-        let _ = self.tx.send(Cmd::Told(agent.into(), session.into()));
+    /// `session` has its instructions, with this part of them.
+    pub fn told(&self, agent: impl Into<AgentId>, session: impl Into<String>, part: Option<Part>) {
+        let _ = self.tx.send(Cmd::Told(agent.into(), session.into(), part));
     }
 
     /// Whether `session` kept the prompt that was refused at `at`. Claude Code and Codex are
@@ -369,7 +369,7 @@ struct Slot {
     cut: Vec<(String, Instant)>,
     reminder: Option<Reminder>,
     telling: Telling,
-    said_session: (Option<String>, bool),
+    said_session: (Option<String>, Told),
     /// It was restarted with its instructions, so a reminder after the restart says nothing new.
     told_all: bool,
     unanswered: bool,
@@ -558,7 +558,7 @@ impl Actor {
                 let slot = Slot {
                     launch: *launch,
                     telling: Telling::of(session.clone(), looks_back),
-                    said_session: (session.clone(), false),
+                    said_session: (session.clone(), Told::No),
                     session,
                     state: State::Parked,
                     owed: VecDeque::new(),
@@ -596,9 +596,9 @@ impl Actor {
                     slot.telling.instructions(now);
                 }
             }
-            Cmd::Told(agent, session) => {
+            Cmd::Told(agent, session, part) => {
                 if let Some(slot) = self.slots.get_mut(&agent) {
-                    slot.telling.told(&session);
+                    slot.telling.told(&session, part);
                 }
                 self.say_session(&agent);
             }
@@ -755,7 +755,7 @@ impl Actor {
             State::Parked => self.wake(agent, false),
             State::Stuck => {
                 let resume = slot.session.clone();
-                slot.told_all = slot.telling.is_due();
+                slot.told_all = slot.telling.brings_all();
                 let run = slot.run;
                 self.emit(SupEvent::Reviving {
                     agent: agent.clone(),
@@ -794,7 +794,7 @@ impl Actor {
             images: images.clone(),
             ids,
         });
-        let due = slot.telling.is_due();
+        let due = slot.telling.brings_all();
         let reminder = slot
             .reminder
             .clone()

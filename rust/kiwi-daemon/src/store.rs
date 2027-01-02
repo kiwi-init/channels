@@ -168,6 +168,7 @@ fn add_columns(db: &Connection) -> Result<()> {
         ("log", "form", "INTEGER NOT NULL DEFAULT 0"),
         ("log_base", "form", "INTEGER NOT NULL DEFAULT 0"),
         ("agents", "told", "TEXT"),
+        ("agents", "told_part", "TEXT"),
     ] {
         if has(table, name)? {
             continue;
@@ -429,10 +430,27 @@ impl Store {
         })
     }
 
-    pub fn set_told(&self, channel: &str, agent: &str, session: &str) -> Result<()> {
+    /// What the instructions of that session say the agent is here for.
+    pub fn told_part(&self, channel: &str, agent: &str) -> Result<Option<String>> {
         self.with(|db| {
-            let set = "UPDATE agents SET told = ?3 WHERE channel = ?1 AND agent = ?2";
-            db.execute(set, [channel, agent, session]).map(|_| ())
+            let part = "SELECT told_part FROM agents WHERE channel = ?1 AND agent = ?2";
+            let part = db.query_row(part, [channel, agent], |r| r.get(0));
+            Ok(part.optional()?.flatten())
+        })
+    }
+
+    pub fn set_told(
+        &self,
+        channel: &str,
+        agent: &str,
+        session: &str,
+        part: Option<&str>,
+    ) -> Result<()> {
+        self.with(|db| {
+            let set =
+                "UPDATE agents SET told = ?3, told_part = ?4 WHERE channel = ?1 AND agent = ?2";
+            db.execute(set, params![channel, agent, session, part])
+                .map(|_| ())
         })
     }
 

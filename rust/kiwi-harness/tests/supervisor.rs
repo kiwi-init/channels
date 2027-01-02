@@ -5,7 +5,8 @@ use kiwi_harness::env::agent_env;
 use kiwi_harness::process::alive;
 use kiwi_harness::supervisor::{AgentState, Launch};
 use kiwi_harness::{
-    AgentEvent, HarnessKind, Instructions, Knobs, Reminder, Run, SessionSpec, SupEvent, Supervisor,
+    AgentEvent, Change, HarnessKind, Instructions, Knobs, Part, Reminder, Run, SessionSpec,
+    SupEvent, Supervisor, Told,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -79,6 +80,7 @@ impl World {
         let now = Instructions {
             text: text.into(),
             standing: standing.into(),
+            ..Instructions::default()
         };
         self.sup.instructions("wren", now);
     }
@@ -638,7 +640,15 @@ async fn a_session_reads_its_instructions_until_a_turn_with_them_ends_well_and_n
         let told = told_in(&w);
         let once = [true, true, true, true, false, false, false, false];
         assert_eq!(told, once, "{kind:?}: {:#?}", inputs(&w));
-        let knows = |e: &&SupEvent| matches!(e, SupEvent::Session { told: true, .. });
+        let knows = |e: &&SupEvent| {
+            matches!(
+                e,
+                SupEvent::Session {
+                    told: Told::Yes(_),
+                    ..
+                }
+            )
+        };
         assert_eq!(w.seen.iter().filter(knows).count(), 1, "{kind:?}");
         w.sup.shutdown().await;
     }
@@ -671,7 +681,7 @@ async fn a_session_that_was_told_before_is_not_told_again_and_a_given_one_is() {
             let mut w = lane_world(&format!("came-back-{knows}"), kind, share);
             w.add(kind, "wren", Some("s-1"));
             if knows {
-                w.sup.told("wren", "s-1");
+                w.sup.told("wren", "s-1", None);
             }
             w.instructions("INSTRUCTIONS", "");
             for words in ["one", "two"] {
@@ -681,6 +691,47 @@ async fn a_session_that_was_told_before_is_not_told_again_and_a_given_one_is() {
             assert_eq!(told_in(&w), [!knows, false], "{kind:?}");
             w.sup.shutdown().await;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_that_changed_goes_in_front_of_the_next_prompt_only_also_after_a_crash() {
+    let role = |words: &str| Some(Part::Role(words.into()));
+    for (kind, share) in LANES {
+        let mut w = lane_world("role-changed", kind, share);
+        w.add(kind, "wren", Some("s-1"));
+        w.sup.told("wren", "s-1", role("a"));
+        let now = |words: &str| Instructions {
+            text: "INSTRUCTIONS".into(),
+            part: role(words),
+            change: Change {
+                role: format!("NOW {words}."),
+                anew: "ANEW".into(),
+            },
+            ..Instructions::default()
+        };
+        w.sup.instructions("wren", now("a"));
+        for (words, work) in [
+            ("a", "one"),
+            ("b", "two"),
+            ("b", "three"),
+            ("c", "four #crash"),
+            ("c", "five"),
+        ] {
+            w.sup.instructions("wren", now(words));
+            w.sup.deliver("wren", work);
+            assert!(ok(&w.answer("wren").await));
+        }
+        let inputs = inputs(&w);
+        let told: Vec<&str> = inputs
+            .iter()
+            .map(|t| t.split('.').next().unwrap())
+            .filter_map(|t| t.strip_prefix("NOW "))
+            .collect();
+        assert_eq!(told, ["b", "c", "c"], "{kind:?}: {inputs:#?}");
+        assert_eq!(inputs.len(), 6);
+        assert!(!inputs.concat().contains("INSTRUCTIONS"));
+        w.sup.shutdown().await;
     }
 }
 

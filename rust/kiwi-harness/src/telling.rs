@@ -10,6 +10,54 @@ use std::time::SystemTime;
 pub struct Instructions {
     pub text: String,
     pub standing: String,
+    /// What they say the agent is here for. Unknown for a text that was saved earlier.
+    pub part: Option<Part>,
+    pub change: Change,
+}
+
+/// What an agent is here for: it leads, or it has a role with these words about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Lead,
+    Role(String),
+}
+
+impl Part {
+    pub fn saved(&self) -> String {
+        match self {
+            Part::Lead => "lead".to_owned(),
+            Part::Role(words) => format!("role:{words}"),
+        }
+    }
+
+    pub fn read(saved: &str) -> Option<Part> {
+        match saved.strip_prefix("role:") {
+            Some(words) => Some(Part::Role(words.to_owned())),
+            None => (saved == "lead").then_some(Part::Lead),
+        }
+    }
+}
+
+/// What a session reads that was told another part before: other words about its role, or
+/// everything about what it is here for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub role: String,
+    pub anew: String,
+}
+
+/// Whether a session has its instructions, and which part of them, when somebody kept track.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Told {
+    #[default]
+    No,
+    Yes(Option<Part>),
+}
+
+impl Told {
+    pub fn is_yes(&self) -> bool {
+        matches!(self, Told::Yes(_))
+    }
 }
 
 /// A prompt with the instructions in it that came to nothing.
@@ -22,6 +70,7 @@ pub struct Refused {
 #[derive(Debug)]
 struct Carrier {
     refused: Refused,
+    part: Option<Part>,
     runs: bool,
     worked: bool,
     wrote: Option<String>,
@@ -31,11 +80,11 @@ struct Carrier {
 pub struct Telling {
     now: Instructions,
     session: Option<String>,
-    told: bool,
+    told: Told,
     carrier: Option<Carrier>,
     refused: Option<Refused>,
     looks_back: bool,
-    looked_for: Option<SystemTime>,
+    looked_for: Option<(SystemTime, Option<Part>)>,
 }
 
 impl Telling {
@@ -53,8 +102,10 @@ impl Telling {
         self.now = now;
     }
 
-    pub(crate) fn told(&mut self, session: &str) {
-        self.told |= self.session.as_deref() == Some(session);
+    pub(crate) fn told(&mut self, session: &str, part: Option<Part>) {
+        if self.session.as_deref() == Some(session) {
+            self.told = Told::Yes(part);
+        }
     }
 
     /// Nothing is written while the daemon looks whether the program kept a refused prompt.
@@ -63,35 +114,55 @@ impl Telling {
     }
 
     pub(crate) fn looked(&mut self, session: &str, at: SystemTime, kept: bool) {
-        if kept {
-            self.told(session);
+        if let Some((_, part)) = self.looked_for.take_if(|(waited, _)| *waited == at)
+            && kept
+        {
+            self.told(session, part);
         }
-        self.looked_for = self.looked_for.filter(|waited| *waited != at);
     }
 
     /// The session, and whether it has its instructions.
-    pub(crate) fn state(&self) -> (Option<String>, bool) {
-        (self.session.clone(), self.told)
+    pub(crate) fn state(&self) -> (Option<String>, Told) {
+        (self.session.clone(), self.told.clone())
     }
 
     pub(crate) fn take_refused(&mut self) -> Option<Refused> {
         self.refused.take()
     }
 
-    /// Whether the next prompt that is written brings the instructions.
+    /// What goes in front of the next prompt that is written: all of the instructions, or the
+    /// part that is another one than the session was told.
+    fn due(&self) -> Option<&str> {
+        let text = match &self.told {
+            _ if self.carrier.is_some() => return None,
+            Told::No => &self.now.text,
+            Told::Yes(had) if self.now.part.is_none() || *had == self.now.part => return None,
+            Told::Yes(Some(Part::Role(_))) if self.now.part != Some(Part::Lead) => {
+                &self.now.change.role
+            }
+            Told::Yes(_) => &self.now.change.anew,
+        };
+        Some(text.as_str()).filter(|text| !text.is_empty())
+    }
+
     pub(crate) fn is_due(&self) -> bool {
-        !self.told && self.carrier.is_none() && !self.now.text.is_empty()
+        self.due().is_some()
+    }
+
+    /// Whether the next prompt that is written brings all of the instructions.
+    pub(crate) fn brings_all(&self) -> bool {
+        !self.told.is_yes() && self.is_due()
     }
 
     pub(crate) fn is_known(&self) -> bool {
-        self.told || self.carrier.is_some()
+        self.told.is_yes() || self.carrier.is_some()
     }
 
     pub(crate) fn complete(&mut self, prompt: &mut String) -> bool {
-        if !self.is_due() {
+        let Some(due) = self.due() else {
             return false;
-        }
-        let parts = [self.now.text.as_str(), prompt.as_str()];
+        };
+        let parts = [due, prompt.as_str()];
         *prompt = parts
             .into_iter()
             .filter(|p| !p.is_empty())
@@ -103,6 +174,7 @@ impl Telling {
                 prompt: prompt.clone(),
                 at: SystemTime::now(),
             },
+            part: self.now.part.clone(),
             runs: true,
             worked: false,
             wrote: None,
@@ -126,7 +198,9 @@ impl Telling {
             && !session_id.is_empty()
         {
             let before = self.session.replace(session_id.clone());
-            self.told &= before.is_none_or(|before| before == *session_id);
+            if before.is_some_and(|before| before != *session_id) {
+                self.told = Told::No;
+            }
         }
         let Some(c) = self.carrier.as_mut().filter(|c| c.runs) else {
             return;
@@ -158,9 +232,9 @@ impl Telling {
     fn carrier_ended(&mut self, worked: bool) {
         let Some(c) = self.carrier.take() else { return };
         match worked {
-            true => self.told = true,
+            true => self.told = Told::Yes(c.part),
             false => {
-                self.looked_for = self.looks_back.then_some(c.refused.at);
+                self.looked_for = self.looks_back.then_some((c.refused.at, c.part));
                 self.refused = Some(c.refused);
             }
         }
@@ -178,18 +252,20 @@ impl Telling {
 
     pub(crate) fn dropped(&mut self) {
         self.session = None;
-        self.told = false;
+        self.told = Told::No;
         self.looked_for = None;
     }
 
     /// What aged while the agent was away is left out: a reminder says it as it is now.
     pub(crate) fn forget_standing(&mut self) {
         let old = std::mem::take(&mut self.now.standing);
-        if !old.is_empty() {
-            let text = &self.now.text;
-            self.now.text =
-                text.replacen(&format!("\n\n{old}"), "", 1)
-                    .replacen(old.as_str(), "", 1);
+        if old.is_empty() {
+            return;
+        }
+        for text in [&mut self.now.text, &mut self.now.change.anew] {
+            *text = text
+                .replacen(&format!("\n\n{old}"), "", 1)
+                .replacen(old.as_str(), "", 1);
         }
     }
 }
@@ -203,6 +279,7 @@ mod tests {
         t.instructions(Instructions {
             text: "INSTRUCTIONS\n\nBOARD".into(),
             standing: "BOARD".into(),
+            ..Instructions::default()
         });
         t
     }
@@ -234,7 +311,7 @@ mod tests {
             assert_eq!(written(&mut t), "INSTRUCTIONS\n\nBOARD\n\nWORK");
             assert_eq!(written(&mut t), "WORK", "one prompt at a time has them");
             events.iter().for_each(|e| t.hear(e));
-            assert_eq!(t.state(), (Some("s1".into()), told), "{events:?}");
+            assert_eq!(t.state().1.is_yes(), told, "{events:?}");
             assert_eq!(t.take_refused().is_none(), told, "{events:?}");
             assert_eq!(written(&mut t).contains("INSTRUCTIONS"), !told);
         }
@@ -246,10 +323,10 @@ mod tests {
             let mut t = telling();
             written(&mut t);
             t.hear(&AgentEvent::tool("1", "Bash", "ls"));
-            assert!(!t.state().1);
+            assert!(!t.state().1.is_yes());
             cut(&mut t);
             t.hear(&AgentEvent::turn_failed("busy"));
-            assert!(!t.state().1);
+            assert!(!t.state().1.is_yes());
             assert!(t.take_refused().is_some());
             assert!(t.is_due());
         }
@@ -261,7 +338,7 @@ mod tests {
             let mut t = Telling::of(Some("s1".into()), true);
             t.instructions(Instructions {
                 text: "INSTRUCTIONS".into(),
-                standing: String::new(),
+                ..Instructions::default()
             });
             written(&mut t);
             t.hear(&AgentEvent::turn_failed("no answer"));
@@ -271,7 +348,7 @@ mod tests {
             assert!(t.waits(), "that was an earlier prompt");
             t.looked(session, at, kept);
             assert!(!t.waits());
-            assert_eq!(t.state().1, kept && session == "s1");
+            assert_eq!(t.state().1.is_yes(), kept && session == "s1");
         }
     }
 
@@ -282,9 +359,9 @@ mod tests {
         t.carrier_runs(false);
         t.hear(&AgentEvent::tool("1", "Bash", "ls"));
         t.hear(&AgentEvent::turn_ok());
-        assert!(!t.state().1);
+        assert!(!t.state().1.is_yes());
         t.lost();
-        assert!(!t.state().1);
+        assert!(!t.state().1.is_yes());
         assert!(t.is_due());
     }
 
@@ -292,14 +369,14 @@ mod tests {
     fn another_session_was_told_nothing() {
         let started = |id: &str| AgentEvent::started(id, None);
         let mut t = telling();
-        t.told("s0");
+        t.told("s0", None);
         assert!(t.is_due());
-        t.told("s1");
+        t.told("s1", None);
         t.hear(&started("s1"));
         assert!(!t.is_due());
         t.hear(&started("s2"));
         assert!(t.is_due());
-        t.told("s2");
+        t.told("s2", None);
         t.dropped();
         t.hear(&started("s3"));
         assert!(t.is_due());
@@ -310,5 +387,104 @@ mod tests {
         let mut t = telling();
         t.forget_standing();
         assert_eq!(written(&mut t), "INSTRUCTIONS\n\nWORK");
+    }
+
+    fn role(words: &str) -> Option<Part> {
+        Some(Part::Role(words.into()))
+    }
+
+    fn here_for(part: Option<Part>) -> Instructions {
+        Instructions {
+            part,
+            change: Change {
+                role: "ROLE CHANGED".into(),
+                anew: "ANEW\n\nBOARD".into(),
+            },
+            ..telling().now
+        }
+    }
+
+    #[test]
+    fn a_session_that_was_told_another_part_reads_what_replaces_it_once() {
+        let lead = || Some(Part::Lead);
+        for (had, now, brings) in [
+            (role("a"), role("a"), "WORK"),
+            (lead(), lead(), "WORK"),
+            (role("a"), None, "WORK"),
+            (role("a"), role("b"), "ROLE CHANGED\n\nWORK"),
+            (role("a"), role(""), "ROLE CHANGED\n\nWORK"),
+            (role("a"), lead(), "ANEW\n\nBOARD\n\nWORK"),
+            (lead(), role("a"), "ANEW\n\nBOARD\n\nWORK"),
+            (None, role("a"), "ANEW\n\nBOARD\n\nWORK"),
+        ] {
+            let mut t = telling();
+            t.told("s1", had.clone());
+            t.instructions(here_for(now.clone()));
+            assert_eq!(written(&mut t), brings, "{had:?} {now:?}");
+            t.hear(&AgentEvent::turn_ok());
+            assert_eq!(written(&mut t), "WORK", "{had:?} {now:?}");
+            let knows = now.clone().or(had);
+            assert_eq!(t.state().1, Told::Yes(knows));
+        }
+    }
+
+    #[test]
+    fn a_part_that_changed_while_its_prompt_was_on_its_way_is_noticed_afterwards() {
+        let mut t = telling();
+        t.instructions(here_for(role("a")));
+        assert!(written(&mut t).starts_with("INSTRUCTIONS"));
+        t.instructions(here_for(role("b")));
+        assert_eq!(written(&mut t), "WORK");
+        t.hear(&AgentEvent::turn_ok());
+        assert_eq!(t.state().1, Told::Yes(role("a")));
+        assert_eq!(written(&mut t), "ROLE CHANGED\n\nWORK");
+    }
+
+    #[test]
+    fn a_change_that_is_taken_back_before_the_next_prompt_is_not_told() {
+        let mut t = telling();
+        t.told("s1", role("a"));
+        t.instructions(here_for(role("b")));
+        t.instructions(here_for(role("a")));
+        assert_eq!(written(&mut t), "WORK");
+    }
+
+    #[test]
+    fn a_change_whose_prompt_came_to_nothing_goes_again_unless_the_program_kept_it() {
+        for kept in [true, false] {
+            let mut t = Telling::of(Some("s1".into()), true);
+            t.told("s1", role("a"));
+            t.instructions(here_for(role("b")));
+            written(&mut t);
+            t.hear(&AgentEvent::turn_failed("no answer"));
+            assert_eq!(t.state().1, Told::Yes(role("a")));
+            let at = t.take_refused().unwrap().at;
+            assert!(t.waits());
+            t.looked("s1", at, kept);
+            assert!(!t.waits());
+            assert_eq!(written(&mut t) == "WORK", kept);
+        }
+    }
+
+    #[test]
+    fn a_change_brings_no_open_work_that_aged_and_not_all_of_the_instructions() {
+        let mut t = telling();
+        t.told("s1", role("a"));
+        t.instructions(here_for(Some(Part::Lead)));
+        assert!(t.is_due() && !t.brings_all());
+        t.forget_standing();
+        assert_eq!(written(&mut t), "ANEW\n\nWORK");
+    }
+
+    #[test]
+    fn a_part_is_read_as_it_was_saved() {
+        for part in [
+            Part::Lead,
+            Part::Role(String::new()),
+            Part::Role("lead".into()),
+        ] {
+            assert_eq!(Part::read(&part.saved()), Some(part));
+        }
+        assert_eq!(Part::read(""), None);
     }
 }
