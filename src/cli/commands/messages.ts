@@ -51,6 +51,7 @@ import {
   wireRoom,
   type ChannelState,
 } from "@kiwi/core/state.ts";
+import { withEdits } from "@kiwi/core/state/older-edits.ts";
 import { unlessOutside } from "@kiwi/core/state/rooms.ts";
 import { bareHandleNote } from "../handles.ts";
 import { args, opt, optionsInOrder, unexpectedOptions } from "../args.ts";
@@ -321,9 +322,9 @@ export const messageCommands: Record<string, Command> = {
       const link = messageAt(args[1] ?? "");
       const s = yield* readSession(link?.code);
       const seq = link?.seq ?? (Number((args[1] ?? "").replace(/^#/, "")) || (yield* die("usage: kiwi show N|LINK [dir] | kiwi show N|LINK --raw")));
-      const { messages, state } = yield* s.state();
-      const found = yield* s.message(seq, messages, state);
-      const said = found && !ignored(state.trust.get(seq)) ? asKept(found, state) : yield* die(notShown(seq));
+      const { messages, state: folded } = yield* s.state();
+      const found = yield* s.message(seq, messages, folded);
+      const said = found && !ignored(folded.trust.get(seq)) ? asKept(found, folded) : yield* die(notShown(seq));
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
         yield* noteRead(s);
@@ -335,8 +336,11 @@ export const messageCommands: Record<string, Command> = {
           return Effect.succeed(said);
         }),
       );
-      const root = state.threadOf.get(seq) ?? seq;
-      const thread = (yield* s.threadMessages(root, messages, state)).map((x) => asKept(x, state));
+      const root = folded.threadOf.get(seq) ?? seq;
+      const answers = yield* s.threadMessages(root, messages, folded);
+      const read = [...new Map([...messages, ...answers, said].map((x) => [x.seq, x])).values()];
+      const state = withEdits(folded, yield* s.editsFor([seq, ...answers.map((x) => x.seq)], read, folded));
+      const thread = answers.map((x) => asKept(x, state));
       const known = [...messages.map((x) => asKept(x, state)), ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))];
       const dir = args[2] ?? joinPath(home(), "downloads", s.ch.roomId);
       const { images, kept } = yield* saveMessage(s.ch, m, dir);
@@ -381,7 +385,16 @@ export const messageCommands: Record<string, Command> = {
         const read = yield* s.earlier(held, state, aged ? Infinity : n, (m) => visible(m), aged ? task - 1 : 0);
         const thread = aged ? inThread(state, task, read) : null;
         const shown = read.filter((m) => visible(m, thread?.has(m.seq)));
-        for (const m of shown.slice(-n)) out(render(asKept(m, state), state));
+        const last = shown.slice(-n);
+        const edited = withEdits(
+          state,
+          yield* s.editsFor(
+            last.map((m) => m.seq),
+            read,
+            state,
+          ),
+        );
+        for (const m of last) out(render(asKept(m, state), edited));
         const at = room === undefined || room === GENERAL_ROOM ? docPlaceOf(state, task === undefined ? {} : { task }) : null;
         if (!at || opt.json) return;
         const doc = yield* s.docText(at, LOG_DOC_MS, true).pipe(Effect.orElseSucceed(() => null));

@@ -15,6 +15,7 @@ import { GENERAL_ROOM, ignored, olderRules, PAGE_LIMIT, type Message } from "@ki
 import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-base.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
+import { missedEdits } from "@kiwi/core/state/older-edits.ts";
 import { filedIn, type Filed } from "@kiwi/core/state/places.ts";
 import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
@@ -651,7 +652,8 @@ export class SessionState {
 
   readonly wordsFor = Effect.fn("AgentSession.wordsFor")({ self: this }, function* (this: SessionState, task: Frozen<Task>, messages: readonly Message[], state: ChannelState) {
     const { request, later } = wordSeqs(state, task);
-    return yield* this.messagesAt([...(request !== undefined ? [request] : []), ...later], messages, state).pipe(Effect.orElseSucceed(() => messages));
+    const seqs = [...(request !== undefined ? [request] : []), ...later];
+    return yield* this.editsFor(seqs, yield* this.messagesAt(seqs, messages, state).pipe(Effect.orElseSucceed(() => messages)), state);
   });
 
   readonly startMessages = Effect.fn("AgentSession.startMessages")({ self: this }, function* (this: SessionState, messages: readonly Message[], state: ChannelState) {
@@ -663,12 +665,19 @@ export class SessionState {
     return seqs.length ? yield* this.soonAt(seqs, this.log ?? [], state) : [];
   });
 
+  editsFor(seqs: Iterable<number>, messages: readonly Message[], state: ChannelState): Effect.Effect<readonly Message[], never, Relay> {
+    return this.messagesAt(missedEdits(state, seqs), messages, state).pipe(Effect.orElseSucceed(() => messages));
+  }
+
   private soonAt(seqs: readonly number[], messages: readonly Message[], state: ChannelState): Effect.Effect<readonly Message[], never, Relay> {
-    return this.messagesAt(seqs, messages, state).pipe(
-      Effect.timeoutOption(START_MS),
-      Effect.map((got) => Option.getOrElse(got, () => messages)),
-      Effect.orElseSucceed(() => messages),
-    );
+    const by = Date.now() + START_MS;
+    const inTime = (read: Effect.Effect<readonly Message[], Refused, Relay>, otherwise: readonly Message[]) =>
+      read.pipe(
+        Effect.timeoutOption(Math.max(1, by - Date.now())),
+        Effect.map((got) => Option.getOrElse(got, () => otherwise)),
+        Effect.orElseSucceed(() => otherwise),
+      );
+    return inTime(this.messagesAt(seqs, messages, state), messages).pipe(Effect.flatMap((got) => inTime(this.editsFor(seqs, got, state), got)));
   }
 
   readonly earlier = Effect.fn("AgentSession.earlier")(

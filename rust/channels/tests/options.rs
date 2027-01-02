@@ -293,6 +293,35 @@ fn msg_prints_as_many_messages_as_asked() {
 }
 
 #[test]
+fn an_old_edited_message_shows_its_new_words() {
+    const NEW: &str = "new words (edited)";
+    let edit = |line: usize| json!({ "kind": "event", "body": "", "ev": { "op": "msg.edit", "seq": line, "body": "new words" } });
+    let seat = Seat::new(
+        |seq| match seq {
+            12 => edit(11),
+            400 => edit(3),
+            _ => plain(seq),
+        },
+        5_100,
+    );
+    seat.ok(&["msg", "-n", "1"]);
+    seat.ok(&["daemon", "stop"]);
+    for line in ["3", "11"] {
+        let shown = seat.ok(&["msg", "show", line]);
+        let first = shown.lines().next().unwrap();
+        assert!(first.contains(NEW), "{shown}");
+    }
+    let listed = seat.ok(&["msg", "-n", "5100"]);
+    for (seq, words) in [(2, "message 2"), (3, NEW), (11, NEW), (13, "message 13")] {
+        let line = listed
+            .lines()
+            .find(|l| l.starts_with(&format!("#{seq} ")))
+            .unwrap();
+        assert!(line.ends_with(words), "{line}");
+    }
+}
+
+#[test]
 fn msg_leaves_quiet_events_out_unless_all() {
     let seat = Seat::new(
         |seq| match seq % 2 {

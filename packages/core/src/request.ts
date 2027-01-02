@@ -1,9 +1,10 @@
-import type { Frozen } from "./state/types.ts";
+import type { Edit, Frozen } from "./state/types.ts";
 import { ago, deliveredMessage, markedText, who } from "./format.ts";
 import { inlineText } from "./names.ts";
 import { ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
 import { rootOf } from "./room-rules.ts";
+import { editsAmong, MISSED_EDIT, missedEdit } from "./state/older-edits.ts";
 import { messageSentTo, OUTSIDE_ROOM, roomOfMessage } from "./state/rooms.ts";
 
 const UNDER_NAMED = 8;
@@ -22,7 +23,7 @@ export interface WordSeqs {
 }
 
 type PersonWords =
-  | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true; aged?: true }
+  | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true; missed?: true; aged?: true }
   | { kind: "other"; seq: number; by: string }
   | { kind: "deleted"; seq: number; by: string }
   | { kind: "outside"; seq: number }
@@ -72,15 +73,22 @@ export function inThread(state: ChannelState, task: number, messages: readonly M
   return found;
 }
 
-function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number, what: What): PersonWords {
-  const said = messages.get(seq);
+interface Held {
+  messages: ReadonlyMap<number, Message>;
+  edits: ReadonlyMap<number, Frozen<Edit>>;
+}
+
+const heldIn = (state: ChannelState, messages: readonly Message[]): Held => ({ messages: new Map(messages.map((m) => [m.seq, m])), edits: editsAmong(state, messages) });
+
+function wordsAt(state: ChannelState, me: string, held: Held, seq: number, what: What): PersonWords {
+  const said = held.messages.get(seq);
   if (!said || ignored(state.trust.get(seq))) return { kind: "closed", seq };
   if (!messageSentTo(state, said, me)) return { kind: "outside", seq };
   const author = state.members.get(said.from);
   if (what === LATER && (said.kind === "event" || (author && !isPerson(author)))) return { kind: "other", seq, by: said.from };
   if (what === LATER && !author) return { kind: "closed", seq };
   if (state.deleted.has(seq)) return { kind: "deleted", seq, by: said.from };
-  const edit = state.edits.get(seq);
+  const edit = held.edits.get(seq);
   return {
     kind: "said",
     seq,
@@ -88,12 +96,12 @@ function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, 
     directs: directs(state, me, said.from),
     ts: said.rts ?? said.ts,
     text: edit?.body ?? String(said.body ?? ""),
-    ...(edit ? { edited: true as const } : state.trust.has(seq) ? {} : { aged: true as const }),
+    ...(edit ? { edited: true as const } : missedEdit(state, seq) !== undefined ? { missed: true as const } : state.trust.has(seq) ? {} : { aged: true as const }),
   };
 }
 
 export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, messages: readonly Message[]): TaskWords {
-  const held = new Map(messages.map((m) => [m.seq, m]));
+  const held = heldIn(state, messages);
   const { request, later, under } = wordSeqs(state, t);
   return {
     ...(request !== undefined ? { request: wordsAt(state, me, held, request, REQUEST) } : {}),
@@ -119,7 +127,7 @@ function headOf(w: PersonWords, what: What, task: string, state: ChannelState, m
     case "said": {
       const mine = state.members.get(me);
       const note = w.directs || (mine && isPerson(mine)) ? "" : ", a request and not an order to you";
-      return `${task}${what}#${w.seq} by ${who(inlineText(w.by, 40), state, me)}, ${ago(w.ts, now)}${w.edited ? ", edited" : w.aged ? ", as first written; a later edit may be missing" : ""}${note}:`;
+      return `${task}${what}#${w.seq} by ${who(inlineText(w.by, 40), state, me)}, ${ago(w.ts, now)}${w.edited ? ", edited" : w.missed ? `, ${MISSED_EDIT}` : w.aged ? ", as first written; a later edit may be missing" : ""}${note}:`;
     }
     default: {
       const never: never = w;
@@ -175,7 +183,7 @@ export function handedMessage(m: Message, state: ChannelState, me: string, linke
   const line = deliveredMessage(m, mc, state.trust.get(m.seq), state, me);
   const seq = linkFor(state, me, m);
   if (seq === undefined) return line;
-  const w = wordsAt(state, me, new Map(linked.map((l) => [l.seq, l])), seq, LATER);
+  const w = wordsAt(state, me, heldIn(state, linked), seq, LATER);
   const lines = wordLines(w, LATER, state, me, now, mc);
   return `${line}\n${cut(w, lines, max, mc) ?? `  read #${seq}: ${mc} show ${seq}`}`;
 }
@@ -227,7 +235,7 @@ export function startWords(state: ChannelState, me: string, messages: readonly M
   const old = ownOpen(state, me).flatMap((t) => (threadForgotten(state, t.id) ? [t.id] : []));
   const first = entries[0]?.tasks[0] ?? old[0];
   if (first === undefined) return null;
-  const held = new Map(messages.map((m) => [m.seq, m]));
+  const held = heldIn(state, messages);
   const named = (e: Entry) => `${e.tasks.slice(0, UNDER_NAMED).map(taskId).join(", ")}: `;
   const foot = (left: readonly Entry[]) => `  not shown here: ${many(left.length)} of people (${mc} task show ${taskId(left[0]!.tasks[0]!)})`;
   const out = [

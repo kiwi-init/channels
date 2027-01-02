@@ -47,6 +47,7 @@ import { currentStep, holdOf, spanText, stepById, stepMove, timedOf, type Landin
 import { artifactWords, runSight } from "./state/landing-steps.ts";
 import { resetLine } from "./state/reset.ts";
 import { requestLines, taskWords } from "./request.ts";
+import { MISSED_EDIT, missedEdit } from "./state/older-edits.ts";
 import { sayEvent, type EventKey, type EventSay } from "./event-words.ts";
 import { moverOf, moverTag, moverText } from "./mover.ts";
 import { agentJson, agentStates, unplacedLine, unplacedTasks, waitingText } from "./agent-state.ts";
@@ -481,7 +482,7 @@ export function formatMessage(m: Message, trust?: Trust, state?: ChannelState, m
           ? "[deleted]"
           : edit
             ? `${edit.body} (edited)`
-            : String(m.body ?? "");
+            : `${m.body ?? ""}${state && missedEdit(state, m.seq) !== undefined ? ` (${MISSED_EDIT})` : ""}`;
   let unsaid = cleanBody(said);
   const alreadyInBody = (kind: "image" | "file", name: string): boolean => {
     if (gone) return false;

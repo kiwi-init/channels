@@ -5,7 +5,8 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import { publicBase, publicBoard, withoutPlaces } from "@kiwi/core/public-base.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { folded } from "@kiwi/core/state/fold-on.ts";
-import { editsAmong, olderEditsIn, packEdits } from "@kiwi/core/state/older-edits.ts";
+import { formatMessage } from "@kiwi/core/format.ts";
+import { editsAmong, MISSED_EDIT, missedEdits, olderEditsIn, packEdits, withEdits } from "@kiwi/core/state/older-edits.ts";
 import saved from "../rust/kiwi-core/vectors/rules_40.json" with { type: "json" };
 
 type Pairs = [line: number, edit: number][];
@@ -157,5 +158,27 @@ describe("a list in a saved state", () => {
     const back = baseFromWire({ ...(toWire(base) as object), olderEdits });
     expect(back !== null).toBe(kept);
     if (back) expect(olderEditsIn(back)).toEqual(read && new Map(read));
+  });
+});
+
+describe("a printed line says what stands now", () => {
+  const ana = { name: "ana", pk: "pk-ana", owner: true, at: 1, active: true, kind: "human" as const };
+  const line = { v: 1, id: "m1", seq: 1, from: "ana", pk: "pk-ana", sigOk: true, kind: "msg", body: "first words", ts: 1, rts: 1 } as Message;
+  const edit = { ...line, id: "m9", seq: 9, kind: "event", body: "", ev: { op: "msg.edit", seq: 1, body: "new words" } } as Message;
+  const state: ChannelState = { ...fold([], [ana], now), olderEdits: new Map([[1, 9]]) };
+  const print = (s: ChannelState) => formatMessage(line, undefined, s);
+
+  test("with the edit that was read, and it says so when the edit can't be", () => {
+    expect(print(withEdits(state, [line, edit]))).toEndWith(": new words (edited)");
+    expect(print(withEdits(state, [line]))).toEndWith(`: first words (${MISSED_EDIT})`);
+    expect(print(withEdits(state, [line, { ...edit, from: "somebody" }]))).toEndWith(`: first words (${MISSED_EDIT})`);
+    expect(print({ ...state, olderEdits: new Map() })).toEndWith(": first words");
+    expect(print({ ...state, deleted: new Map([[1, 10]]) })).toEndWith(": [deleted]");
+  });
+
+  test("only an edit the state doesn't hold is asked for, once", () => {
+    expect(missedEdits(state, [1, 1, 2])).toEqual([9]);
+    expect(missedEdits(withEdits(state, [line, edit]), [1])).toEqual([]);
+    expect(missedEdits({ ...state, deleted: new Map([[1, 10]]) }, [1])).toEqual([]);
   });
 });

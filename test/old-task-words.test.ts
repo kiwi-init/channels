@@ -29,6 +29,8 @@ let relay = "";
 let task = 0;
 let fresh = 0;
 let left = 0;
+let edited = 0;
+let reworded = 0;
 
 async function filler(room: string, key: string, posters: readonly Identity[], thread: number) {
   const [by] = posters;
@@ -63,6 +65,9 @@ beforeAll(async () => {
   const correction = await ownerCh.send("no, paint it blue", { task });
   await ownerCh.send("and only the door", { re: [correction] });
   await ownerCh.send("unrelated words");
+  edited = await ownerCh.send("sand the gaet");
+  await ownerCh.send("", { ev: { op: "msg.edit", seq: edited, body: "sand the gate" } });
+  reworded = await ownerCh.send("", { re: [edited], ev: { op: "task.add", title: "The gate", owner: "claude" } });
   const [leaver] = posters;
   if (!leaver) throw new Error("nobody leaves");
   left = await new Channel(await Channel.resume(relay, made.code, leaver), relay, leaver).send("the old paint is lead", { task });
@@ -110,4 +115,14 @@ test("a task older than what is kept of its thread says later words may be missi
   expect(await kiwi(["show", String(left)])).toContain("the old paint is lead");
   expect(await kiwi(["task", "start", `T${task}`])).toContain("later words may be missing here");
   expect(await kiwi(["task", "show", `T${fresh}`])).not.toContain("may be missing");
+});
+
+test("a message edited long ago is printed with its new words", async () => {
+  expect(await kiwi(["show", String(edited)])).toContain(": sand the gate (edited)");
+  const shown = await kiwi(["task", "show", `T${reworded}`]);
+  expect(shown).toContain(", edited:");
+  expect(shown).toContain("  │ sand the gate");
+  const log = await kiwi(["log", "-n", "6100"]);
+  expect(log).toContain(": sand the gate (edited)");
+  expect(log).not.toContain("sand the gaet");
 });
