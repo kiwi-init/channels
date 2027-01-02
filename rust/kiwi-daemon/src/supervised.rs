@@ -291,6 +291,10 @@ impl Turns {
                 Try::Now => break now,
                 Try::Later if self.runners.is_leaving(id) => {}
                 Try::Later => return Look::Done,
+                Try::After(wait) if matches!(why, Start::Retry(_)) => {
+                    let sooner = self.runners.sooner(id);
+                    let _ = tokio::time::timeout(wait, sooner.notified()).await;
+                }
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
         };
@@ -1208,6 +1212,9 @@ async fn keep_sessions(
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
             tapes.event(agent, &runners.provider(agent), event);
+            if runners.shows_work(agent, event) {
+                runners.works(agent, turns.first_ms);
+            }
             if matches!(event, AgentEvent::TurnEnd { .. }) {
                 turns.after(agent);
             }
