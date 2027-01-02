@@ -16,7 +16,13 @@ struct Person {
 
 impl Person {
     fn new() -> Person {
-        let person = Person { home: Home::new() };
+        Person::in_a_folder_named("home-")
+    }
+
+    fn in_a_folder_named(prefix: &str) -> Person {
+        let dir = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("work")).unwrap();
+        let person = Person { home: Home { dir } };
         person.folder_with("mine", "alpha");
         symlink("mine", person.at(".kiwi")).unwrap();
         person
@@ -102,40 +108,64 @@ fn a_link_that_leads_nowhere_starts_nothing() {
 }
 
 #[test]
-fn somebody_with_two_folders_is_told_how_to_get_back() {
+fn somebody_with_two_folders_is_told_where_it_helps() {
     let person = Person::new();
     person.folder_with(".channels", "beta");
-    let told = |o: &Output| {
+    for line in ["daemon start", "-c alpha --as bee send hello", "channel"] {
+        let o = person.run(line);
+        let told = way_back(&o);
+        assert!(told.is_some(), "{line}: {}", said(&o));
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
-        let aside = person.at(".channels-aside");
-        let named = [person.at(".kiwi"), person.at("mine"), aside];
-        named.iter().all(|p| err.contains(&*p.to_string_lossy()))
-    };
-    let started = person.run("daemon start");
-    assert!(told(&started), "{}", said(&started));
-    let unknown = person.run("-c alpha --as bee send hello");
-    assert!(told(&unknown), "{}", said(&unknown));
-    let list = person.run("channel");
-    assert!(told(&list), "{}", said(&list));
+        for folder in [".kiwi", "mine", ".channels"] {
+            assert!(err.contains(&*person.at(folder).to_string_lossy()), "{err}");
+        }
+    }
     let other = person.run("lock");
-    assert!(!told(&other), "only where it helps: {}", said(&other));
-
+    assert!(way_back(&other).is_none(), "{}", said(&other));
     person.stopped(".channels");
-    std::fs::rename(person.at(".channels"), person.at(".channels-aside")).unwrap();
-    assert!(person.channels().contains("alpha"));
-    let aside = |line: &str| {
-        let mut command = person.command(line);
-        command.env("CHANNELS_HOME", person.at(".channels-aside"));
-        command.output().unwrap()
-    };
-    let later = aside("channel");
-    aside("daemon stop");
-    assert!(
-        String::from_utf8_lossy(&later.stdout).contains("beta"),
-        "{}",
-        said(&later)
-    );
-    let started = person.run("daemon restart");
-    assert!(started.status.success(), "{}", said(&started));
-    assert!(!person.at(".channels").exists());
+}
+
+/// The printed steps, and what to put in front of a command afterwards.
+fn way_back(o: &Output) -> Option<(String, String)> {
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let steps: Vec<_> = err.lines().filter_map(|l| l.strip_prefix("  ")).collect();
+    let (_, later) = err.split_once("stays reachable with ")?;
+    let (front, _) = later.split_once(" in front of a command")?;
+    Some((steps.join(" && "), front.to_string()))
+}
+
+#[test]
+fn the_printed_steps_bring_the_older_folder_back() {
+    for with_earlier_ones in [false, true] {
+        let person = Person::in_a_folder_named("it's a home ");
+        person.folder_with(".channels", "beta");
+        if with_earlier_ones {
+            person.folder_with(".channels-aside", "gamma");
+            person.folder_with(".channels-aside-2", "delta");
+        }
+        let started = person.run("daemon start");
+        let (steps, front) = way_back(&started).unwrap();
+        let shell = |line: &str| {
+            let bin = std::path::Path::new(env!("CARGO_BIN_EXE_channels"));
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", line]).env_clear();
+            command.env("HOME", person.home.dir.path());
+            command.env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", bin.parent().unwrap().display()),
+            );
+            command.output().unwrap()
+        };
+        let back = shell(&steps);
+        assert!(back.status.success(), "{steps}: {}", said(&back));
+        assert!(person.channels().contains("alpha"));
+        assert!(!person.at(".channels").exists());
+        let later = shell(&format!("{front} channels channel"));
+        shell(&format!("{front} channels daemon stop"));
+        let listed = String::from_utf8_lossy(&later.stdout).into_owned();
+        assert!(listed.contains("beta"), "{front}: {}", said(&later));
+        let again = person.run("daemon restart");
+        assert!(again.status.success(), "{}", said(&again));
+        assert!(!person.at(".channels").exists());
+    }
 }

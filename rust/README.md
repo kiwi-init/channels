@@ -22,8 +22,8 @@ Decided Dec 15 by Jonatas:
   `~/.channels` copy of `bin/` and `versions/` and the `~/.kiwi` copy of everything else. Then
   `~/.kiwi` becomes a link to `~/.channels`, so the TypeScript CLI, the app and PATH entries
   naming `~/.kiwi/bin` keep working. A `~/.kiwi` that the person made a link to another folder
-  stays the home as it is. `CHANNELS_HOME` sets it; `KIWI_HOME` is still read for one
-  release.
+  stays the home as it is when there is no `~/.channels` beside it. `CHANNELS_HOME` sets it;
+  `KIWI_HOME` is still read for one release.
 - Seat variables: the daemon sets both `CHANNELS_*` and today's `KIWI_*` (`KIWI_CHANNEL`,
   `KIWI_AS`, `KIWI_SEAT_TOKEN`, ...) for one release; clients read either, `CHANNELS_*` first.
 - The socket is `~/.channels/daemon.sock` (through the link, the same file the app opens today).

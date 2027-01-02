@@ -67,21 +67,6 @@ impl Homes {
             to.display()
         ))
     }
-
-    /// What to tell somebody who has two folders, and how to get back to the older one.
-    pub fn both(&self, kiwi: &Path, channels: &Path) -> Option<String> {
-        let Homes::Both(to) = self else {
-            return None;
-        };
-        let (kiwi, channels, to) = (kiwi.display(), channels.display(), to.display());
-        Some(format!(
-            "there are two folders with channels and keys. Commands use {channels} now. {kiwi} is a link to {to}, which is the older one, and the app uses that.\n\
-             To use the older one for commands too:\n  \
-             channels daemon stop\n  \
-             mv {channels} {channels}-aside\n\
-             Nothing is deleted. What you did since stays reachable with CHANNELS_HOME={channels}-aside in front of a command."
-        ))
-    }
 }
 
 fn nowhere(link: &Path) -> Homes {
@@ -171,10 +156,7 @@ mod tests {
             link(way, &root, "mine", &kiwi);
             assert_eq!(homes(&kiwi, &channels), Homes::KiwiLinked, "{way}");
             create_dir(&channels).unwrap();
-            let both = homes(&kiwi, &channels);
-            assert_eq!(both, Homes::Both(mine.clone()), "{way}");
-            let said = both.both(&kiwi, &channels).unwrap();
-            assert!(said.contains(&mine.display().to_string()), "{said}");
+            assert_eq!(homes(&kiwi, &channels), Homes::Both(mine), "{way}");
             std::fs::remove_dir(&channels).unwrap();
             symlink(&kiwi, &channels).unwrap();
             assert_eq!(homes(&kiwi, &channels), Homes::Channels, "both lead there");

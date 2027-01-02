@@ -7,6 +7,7 @@
 //! `{id, ok: false, error, fix?}`. A stream sends `{id, status|message|event}`
 //! lines before its answer.
 
+use kiwi_core::up::launch::word;
 use kiwi_ipc::homes::{Homes, given_home, homes};
 use serde_json::{Map, Value};
 use std::io::{self, BufRead, BufReader, Write};
@@ -49,9 +50,53 @@ pub fn home_is_gone() -> Option<String> {
 /// What to say where the person has two folders with channels and keys.
 pub fn two_homes() -> Option<String> {
     let (kiwi, channels) = own_homes();
-    match given_home() {
-        Some(_) => None,
-        None => homes(&kiwi, &channels).both(&kiwi, &channels),
+    if given_home().is_some() {
+        return None;
+    }
+    let Homes::Both(linked) = homes(&kiwi, &channels) else {
+        return None;
+    };
+    let aside = free_beside(&channels);
+    let (from, to) = (channels.display(), aside.display());
+    let steps = match cfg!(windows) {
+        true => format!("1. channels daemon stop\n  2. Rename the folder {from} to {to}"),
+        false => format!(
+            "channels daemon stop\n  mv {} {}",
+            word(&from.to_string()),
+            word(&to.to_string())
+        ),
+    };
+    let later = match cfg!(windows) {
+        true => format!("when CHANNELS_HOME is set to {to}"),
+        false => format!(
+            "with CHANNELS_HOME={} in front of a command",
+            word(&to.to_string())
+        ),
+    };
+    Some(format!(
+        "there are two folders with channels and keys. Commands use {from} now. {} is a link to {}, which the app uses.\n\
+         To use that one for commands too:\n  {steps}\n\
+         Nothing is deleted. What you did since stays reachable {later}.",
+        kiwi.display(),
+        linked.display()
+    ))
+}
+
+/// A name for putting `folder` aside that nothing has yet: `mv` onto a folder would move into it.
+fn free_beside(folder: &Path) -> PathBuf {
+    let named = |ending: String| {
+        let mut name = folder.as_os_str().to_owned();
+        name.push(ending);
+        PathBuf::from(name)
+    };
+    let taken = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
+    let first = named("-aside".into());
+    match taken(&first) {
+        false => first,
+        true => (2..)
+            .map(|n| named(format!("-aside-{n}")))
+            .find(|p| !taken(p))
+            .unwrap_or(first),
     }
 }
 
