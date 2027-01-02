@@ -27,6 +27,8 @@ import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
 import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
 import { showIcon } from "./window-icon-eb.ts";
+import { windowActionOf } from "./note-page.ts";
+import { keepWindowBoxes } from "./window-frame-eb.ts";
 import { minWindowWidth } from "./window-size.ts";
 
 const APP_NAME = "Channels";
@@ -116,14 +118,17 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
     url: null,
     frame: { width: WINDOW_SIZE.width, height: WINDOW_SIZE.height },
     windowState: "main",
-    titleBarStyle: mac ? "hiddenInset" : process.platform === "win32" ? "default" : "hidden",
+    titleBarStyle: mac || process.platform === "win32" ? "hiddenInset" : "hidden",
     hidden: true,
     spellCheck: true,
     preload,
     rpc: bridge,
     ...(uiFromChannel ? { viewsRoot: uiViewsRoot() } : {}),
   });
-  if (process.platform === "win32" && win.ptr) await identify(win.ptr);
+  if (process.platform === "win32" && win.ptr) {
+    await keepWindowBoxes(win.ptr).catch(logMainError);
+    await identify(win.ptr);
+  }
   mark("webview");
   const webview = win.webview;
   view = webview;
@@ -131,6 +136,8 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
   webview.on("will-navigate", (e) => {
     const nav = navigation(detailOf(e));
     if (nav.kind === "refused" && nav.url === ASK_AGAIN_URL) return askAgain();
+    const action = nav.kind === "refused" ? windowActionOf(nav.url) : null;
+    if (action) return ebHost.windowControl(action);
     const way = nav.kind === "refused" ? wayOf(nav.url) : null;
     if (way) return void takeWay(way, askAgain).catch(logMainError);
     if (nav.kind === "refused" && nav.url !== RULES_CANARY) openOutside(nav.url);

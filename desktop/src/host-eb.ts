@@ -16,6 +16,8 @@ import { trayUnread } from "./menus-eb.ts";
 import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
 import { ebDataDir } from "./store-eb.ts";
+import { logMainError } from "./main-log.ts";
+import { resizeFromTop } from "./window-frame-eb.ts";
 
 declare const KIWI_EB_TEST: boolean;
 
@@ -98,7 +100,10 @@ export const ebHost: Host = {
     if (!win) return;
     if (action === "minimize") win.minimize();
     else if (action === "close") win.requestClose();
-    else if (win.isMaximized()) win.unmaximize();
+    else if (action === "fullscreen") win.setFullScreen(!win.isFullScreen());
+    else if (action === "resize-top") {
+      if (process.platform === "win32" && win.ptr && !win.isMaximized() && !win.isFullScreen()) void resizeFromTop(win.ptr).catch(logMainError);
+    } else if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   },
   windowMaximized: () => !!shown?.win.isMaximized(),

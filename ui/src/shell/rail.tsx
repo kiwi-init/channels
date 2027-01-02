@@ -9,10 +9,10 @@ import type { ChannelTile } from "~/model"
 import { channelOf, onCommand } from "~/kit/commands"
 import { inText } from "~/kit/keys"
 import { useNav, useGo, useActions, useTiles, useAppPrefs, useOpenToType } from "~/nav"
-import { useWindowMaximized } from "~/live/window-state"
 import { openMenu } from "~/kit/menu-open"
 import { inOrder, keepOrder, railItems, type Aim, type DropTarget, type Moving, type RailItem, type Slot } from "~/shell/rail-items"
 import { useTabs } from "~/shell/top-layout"
+import { WindowControls } from "~/shell/window-controls"
 import { t } from "~/i18n/i18n"
 import { useSidebarHidden } from "@kiwi/app/sidebar-hidden.ts"
 
@@ -233,7 +233,7 @@ export function Rail() {
   )
   return (
     <nav ref={strip} className="rail" aria-label={t("shell.rail.channels")}>
-      {document.documentElement.dataset["wm"] === "floating" && createPortal(<WindowControls control={actions.windowControl} />, document.body)}
+      {document.documentElement.dataset["wm"] === "floating" && document.documentElement.dataset["os"] !== "windows" && createPortal(<WindowControls control={actions.windowControl} />, document.body)}
       <ul
         ref={list}
         className={cx("rail-list", moving && "is-moving", over === "rail" && "is-drop")}
@@ -373,29 +373,6 @@ export function Rail() {
         </button>
       </div>
     </nav>
-  )
-}
-
-function WindowControls({ control }: { control: (action: "minimize" | "maximize" | "close") => void }) {
-  const maximized = useWindowMaximized()
-  return (
-    <div className="wm-controls">
-      <button type="button" className="wm-btn" aria-label={t("shell.rail.minimize.window")} title={t("shell.rail.minimize")} onClick={() => control("minimize")}>
-        <Icon name="minus" size={14} />
-      </button>
-      <button
-        type="button"
-        className="wm-btn"
-        aria-label={maximized ? t("shell.rail.restore.window") : t("shell.rail.maximize.window")}
-        title={maximized ? t("shell.rail.restore") : t("shell.rail.maximize")}
-        onClick={() => control("maximize")}
-      >
-        <Icon name={maximized ? "restore" : "expand"} size={14} />
-      </button>
-      <button type="button" className="wm-btn is-close" aria-label={t("shell.rail.close.window")} title={t("shell.rail.close")} onClick={() => control("close")}>
-        <Icon name="close" size={14} />
-      </button>
-    </div>
   )
 }
 

@@ -4,7 +4,23 @@ export const escapeText = (s: string): string => s.replaceAll("&", "&amp;").repl
 
 export const againLink = (href: string, label: string): string => `<a class="again" href="${href}">${escapeText(label)}</a>`;
 
-export function notePage(index: string, role: "status" | "alert", body: string): string {
+const NOTE_ACTIONS = ["minimize", "maximize", "close"] as const;
+type NoteAction = (typeof NOTE_ACTIONS)[number];
+
+const actionUrl = (action: NoteAction): string => `views://internal/kiwi-window-${action}`;
+
+const NOTE_BUTTONS: Record<NoteAction, { label: string; glyph: string }> = {
+  minimize: { label: "Minimize", glyph: "M0 5.5h10" },
+  maximize: { label: "Maximize or restore", glyph: "M.5.5h9v9h-9z" },
+  close: { label: "Close", glyph: "M0 0l10 10M10 0L0 10" },
+};
+
+export const windowActionOf = (url: string | null): NoteAction | null => NOTE_ACTIONS.find((action) => actionUrl(action) === url) ?? null;
+
+const windowButtons = (): string =>
+  `<nav class="wm">${NOTE_ACTIONS.map((a) => `<a class="wm-${a}" href="${actionUrl(a)}" draggable="false" aria-label="${NOTE_BUTTONS[a].label}" title="${NOTE_BUTTONS[a].label}"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" aria-hidden="true"><path d="${NOTE_BUTTONS[a].glyph}" /></svg></a>`).join("")}</nav>`;
+
+export function notePage(index: string, role: "status" | "alert", body: string, platform: NodeJS.Platform = process.platform): string {
   const sheets = (index.match(STYLESHEET) ?? []).join("");
   return `<!doctype html>
 <html lang="en">
@@ -17,6 +33,10 @@ ${sheets}
 html, body { height: 100%; margin: 0; }
 body { display: grid; place-items: safe center; background: var(--bg, Canvas); color: var(--ink, CanvasText); font: var(--t-ui, 13px) / 1.6 var(--ui, system-ui, sans-serif); -webkit-user-select: none; user-select: none; cursor: default; }
 .drag { position: fixed; top: 0; right: 0; left: 0; height: 40px; -webkit-app-region: drag; }
+.wm { position: fixed; top: 0; right: 0; display: flex; height: 40px; -webkit-app-region: no-drag; }
+.wm a { display: grid; place-items: center; width: 46px; color: var(--ink-2, CanvasText); cursor: default; }
+.wm a:hover { background: var(--wash-2, ButtonFace); color: var(--ink, CanvasText); }
+.wm a.wm-close:hover { background: var(--alert, #c42b1c); color: var(--white, #ffffff); }
 main { max-width: 400px; padding: 32px; }
 h1 { margin: 0; font: 600 var(--t-body, 15px) / 1.4 var(--ui, system-ui, sans-serif); }
 p { margin: 4px 0 0; color: var(--ink-2, CanvasText); }
@@ -39,6 +59,7 @@ li:first-child .choice:hover { box-shadow: none; opacity: 0.88; }
 </head>
 <body>
 <div class="drag"></div>
+${platform === "win32" ? windowButtons() : ""}
 <main role="${role}">
 ${body}
 </main>

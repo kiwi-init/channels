@@ -21,8 +21,6 @@ const LINUX_SHORTCUTS: readonly MenuAction[] = [
   ...CHANNEL_KEYS.map((n) => ui(`channel-${n}`)),
 ];
 
-export const HELP_URL = "https://channels.kiwiinit.com/docs/";
-
 type Separator = { type: "separator" };
 
 export type TrayItem = { type: "normal"; label: string; action: MenuAction } | Separator;

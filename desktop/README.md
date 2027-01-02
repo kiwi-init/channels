@@ -107,6 +107,7 @@ bun run typecheck:eb                                  # fetches the devkit into 
   `ICTOOL` points at its `ictool` if it isn't in `/Applications`) makes `build/Assets.car`
   (macOS 26 draws it as Liquid Glass, with its dark, clear and tinted looks; the app carries
   it with `CFBundleIconName`), the fallback `build/icon.icns` for older macOS and
+  `build/icons-windows/NxN.png` for Windows (the dark tile with a larger prism, no Mac margin),
   `build/icons/NxN.png` for Linux and the window (the Default look, inset to the Mac icon
   grid), the macOS tray template PNGs (`@2x`, drawn at 16 points), and Linux's
   `assets/channels-tray-symbolic.svg`. On Linux,

@@ -1,7 +1,7 @@
 import Electrobun, { Utils, type BrowserView, type BrowserWindow } from "electrobun/main";
 
-import { HELP_URL, shortcutAction, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
-import type { UiCommand } from "./ui-command.ts";
+import { shortcutAction, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
+import { HELP_URL, type UiCommand } from "./ui-command.ts";
 import { closeAction } from "./close-action.ts";
 import { createTray, setAppMenu, type AppTray } from "./menus-eb.ts";
 import { hasTrayHost, onShortcut } from "./native-eb.ts";
@@ -9,7 +9,9 @@ import type { TextStep } from "./text-size.ts";
 import type { UpdateState } from "./updater.ts";
 import { mark } from "./eb-startup.ts";
 import { trayLater } from "./tray-later.ts";
+import { logMainError } from "./main-log.ts";
 import { watchWake } from "./wake.ts";
+import { dropMenuBar } from "./window-frame-eb.ts";
 
 export interface LifeShell {
   win: BrowserWindow;
@@ -75,6 +77,7 @@ export function startAppLife(shell: LifeShell): AppTray {
     flushing ??= flushThenQuit();
   });
   setAppMenu(act);
+  if (process.platform === "win32" && shell.win.ptr) void dropMenuBar(shell.win.ptr).catch(logMainError);
   if (process.platform === "linux")
     onShortcut(shell.win.ptr, (n) => {
       const a = shortcutAction(n);

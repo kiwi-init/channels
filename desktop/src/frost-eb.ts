@@ -8,7 +8,10 @@ const APPEARANCES: Record<string, number> = { light: 1, dark: 2 };
 const frostMark = (): string =>
   blursBehind(process.env, process.platform) ? `document.documentElement.dataset.frost = "tint";\n` : process.platform === "linux" ? `document.documentElement.dataset.frost = "image";\n` : "";
 
-const wmMark = (): string => (process.platform === "linux" ? `document.documentElement.dataset.wm = "${tiles(process.env) ? "tiling" : "floating"}";\n` : "");
+const WINDOWS_MARK = `document.documentElement.dataset.wm = "floating";\ndocument.documentElement.dataset.os = "windows";\n`;
+
+const wmMark = (): string =>
+  process.platform === "linux" ? `document.documentElement.dataset.wm = "${tiles(process.env) ? "tiling" : "floating"}";\n` : process.platform === "win32" ? WINDOWS_MARK : "";
 
 const glassMark = (): string => {
   const glass = glassOf(process.env, process.platform, mac && frostAllowed());

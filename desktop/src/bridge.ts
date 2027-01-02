@@ -380,6 +380,8 @@ export interface MachineView {
 
 export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
 
+export type WindowAction = "minimize" | "maximize" | "close" | "fullscreen" | "resize-top";
+
 export interface KiwiBridge {
   /** The relay URL injected at load (query param, else the default). */
   readonly relayUrl: string;
@@ -457,7 +459,7 @@ export interface KiwiBridge {
   /** Saves the person's TypeSafe key after one test call to TypeSafe, or removes it with null. */
   setTypesafeKey(key: string | null): Promise<SetTypesafeKey>;
   wallpaperBackdrop(dark: boolean): Promise<string | null>;
-  windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
+  windowControl(action: WindowAction): Promise<void>;
   windowMaximized(): Promise<boolean>;
   onMaximized(cb: (maximized: boolean) => void): () => void;
   getUpdate(): Promise<UpdateView | null>;

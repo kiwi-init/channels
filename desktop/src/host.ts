@@ -1,4 +1,4 @@
-import type { DroppedFile, PastedImage } from "./bridge.ts";
+import type { DroppedFile, PastedImage, WindowAction } from "./bridge.ts";
 import type { Push, Pushes } from "./calls.ts";
 import type { ExternalUrl } from "./guard.ts";
 import type { HostToKeys } from "./keys-server.ts";
@@ -26,7 +26,7 @@ export interface Host {
   appearance(appearance: "system" | "light" | "dark"): void;
   wallpaper(dark: boolean): Promise<Uint8Array | null>;
   wallpaperImage(dark: boolean, width: number, height: number): Promise<Uint8Array | null>;
-  windowControl(action: "minimize" | "maximize" | "close"): void;
+  windowControl(action: WindowAction): void;
   windowMaximized(): boolean;
   accentColor(): string | null;
   showWindow(token?: string): void;

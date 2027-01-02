@@ -18,6 +18,9 @@ import { Confirm, InlineEdit } from "~/settings/controls"
 import { acts, choices, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
 import { Themes } from "~/settings/themes"
 import { uiVersion } from "~/settings/ui-version"
+import { onWindows } from "~/shell/windows-keys"
+import { openOutside } from "~/kit/outside"
+import { HELP_URL } from "../../../desktop/src/ui-command.ts"
 import { updateFound } from "~/settings/update-check"
 import { UsageBar } from "~/usage/meter"
 import { askWhatsNew, setFeature, useOn } from "~/whatsnew/features"
@@ -340,7 +343,10 @@ function aboutPage(
         a.chip(version, () => void copyText(version, t("settings.sections.interface.copied")), t("settings.sections.interface.copy"))
       ),
       relay,
-    ].join("\n"),
+      onWindows() ? row({ label: t("settings.sections.help"), hint: say("settings.sections.help.hint"), line: a.chip(t("settings.sections.help.open"), () => openOutside(HELP_URL)) }) : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
     track.now
       ? toggle(
           track.now === "rc",
