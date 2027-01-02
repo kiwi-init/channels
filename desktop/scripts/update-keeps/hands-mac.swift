@@ -31,7 +31,7 @@ func seen(_ e: AXUIElement, _ out: inout [[String: Any]], _ depth: Int) {
   let title = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { value(e, $0) as? String }.first { !$0.isEmpty } ?? (kind == nil ? text : "")
   if kind != nil || !title.isEmpty, let b = box(e), b.width > 0 {
     if let kind { found.append((box: b, field: kind == "field", element: e)) }
-    out.append(["kind": kind ?? "other", "name": title, "value": kind == "field" ? text : "", "x": Int(b.minX), "y": Int(b.minY), "w": Int(b.width), "h": Int(b.height)])
+    out.append(["kind": kind ?? "other", "name": title, "value": kind == "field" ? text : "", "on": kind == "button" && value(e, kAXValueAttribute) as? Int == 1, "x": Int(b.minX), "y": Int(b.minY), "w": Int(b.width), "h": Int(b.height)])
   }
   for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { seen(child, &out, depth + 1) }
 }

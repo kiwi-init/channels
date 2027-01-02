@@ -21,7 +21,8 @@ def seen(node, out):
             at = node.get_component_iface()
             box = at.get_extents(Atspi.CoordType.SCREEN) if at else None
             if box and box.width > 0:
-                out.append({"kind": KINDS.get(role, "other"), "name": name, "value": value, "x": box.x, "y": box.y, "w": box.width, "h": box.height})
+                on = node.get_state_set().contains(Atspi.StateType.PRESSED)
+                out.append({"kind": KINDS.get(role, "other"), "name": name, "value": value, "on": on, "x": box.x, "y": box.y, "w": box.width, "h": box.height})
         children = [node.get_child_at_index(i) for i in range(node.get_child_count())]
     except Exception:
         return
