@@ -104,7 +104,32 @@ describe.if(process.platform !== "win32")("a secret-tool that ends before it rea
 });
 
 const LOCKED_SEARCH = `printf '[/1]\\nlabel = \\nschema = org.freedesktop.Secret.Generic\\n'; echo "secret-tool: Cannot get secret of a locked object" >&2; exit 0`;
-const NO_KEYRING = `echo "secret-tool: The name org.freedesktop.secrets was not provided by any .service files" >&2; exit 1`;
+const failing = (words: string, code = 1): string => `printf '%s\\n' '${words}' >&2; exit ${code}`;
+const NO_KEYRING_WORDS: [string, string][] = [
+  ["no session bus and no screen", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY"],
+  ["no session bus, in plain quotes", "secret-tool: Failed to execute child process ?dbus-launch? (No such file or directory)"],
+  ["no session bus, in curly quotes", "secret-tool: Failed to execute child process “dbus-launch” (No such file or directory)"],
+  ["an address with no bus behind it", "secret-tool: Could not connect: No such file or directory"],
+  ["a bus with no service for secrets", "secret-tool: The name org.freedesktop.secrets was not provided by any .service files"],
+  ["the same on dbus-broker", "secret-tool: The name is not activatable"],
+  ["no libsecret to ask with", "/app/resources/secret-tool: error while loading shared libraries: libsecret-1.so.0: cannot open shared object file: No such file or directory"],
+];
+const NO_ANSWER: [string, string][] = [
+  ["the service ends at once", failing("secret-tool: Error calling StartServiceByName for org.freedesktop.secrets: Process org.freedesktop.secrets exited with status 1")],
+  [
+    "the service's program is missing",
+    failing("secret-tool: Error calling StartServiceByName for org.freedesktop.secrets: Failed to execute program org.freedesktop.secrets: No such file or directory"),
+  ],
+  ["the bus has died", failing("secret-tool: Could not connect: Connection refused")],
+  ["the bus drops the call", failing("secret-tool: Error receiving data: Connection reset by peer")],
+  ["the service goes while it's asked", failing("secret-tool: Message recipient disconnected from message bus without replying")],
+  ["KWallet's key exchange fails", failing("secret-tool: Client public key size is invalid")],
+  ["it fails with no words", "exit 1"],
+  ["an older tool doesn't know the question", failing("usage: secret-tool lookup attribute value ...", 2)],
+  ["the tool ends by a signal", "kill -KILL $$"],
+  ["it never answers", "exec sleep 20"],
+];
+const NO_KEYRING = failing("secret-tool: The name org.freedesktop.secrets was not provided by any .service files");
 
 function answering(says: { lookup: string; store?: string; search: string }): { dir: string; open: () => Promise<OpenStore>; tool: SecretTool } {
   const dir = mkdtempSync(join(tmpdir(), "kiwi-secret-tool-"));
@@ -125,21 +150,56 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
     return raw;
   };
 
-  test("a key that's there is held, also while locked; an empty list isn't; no answer and no keyring are told apart", async () => {
-    const says = (search: string) => answering({ lookup: "exit 1", search }).tool.keyringSays(item);
+  const says = (search: string) => answering({ lookup: "exit 1", search }).tool.keyringSays(item);
+
+  test("a key that's there is held, also while locked, and an empty list isn't", async () => {
     expect(await says(LOCKED_SEARCH)).toBe("held");
     expect(await says("exit 0")).toBe("not-held");
-    expect(await says("exec sleep 20")).toBe("no-answer");
-    expect(await says(NO_KEYRING)).toBe("no-keyring");
   });
 
-  test("a cancelled window on a sealed store is a locked keyring, and so is a keyring that doesn't answer; the store stays as it was", async () => {
-    for (const search of [LOCKED_SEARCH, "exec sleep 20"]) {
-      const k = answering({ lookup: "exit 1", search });
-      const raw = sealedIn(k.dir);
-      expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
-      expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  test("it's asked in one language, whatever the desktop's is", async () => {
+    const before = process.env["LC_ALL"];
+    process.env["LC_ALL"] = "pt_BR.UTF-8";
+    try {
+      expect(await says(`[ "$LC_ALL" = C ] && exit 0; echo held`)).toBe("not-held");
+    } finally {
+      if (before === undefined) delete process.env["LC_ALL"];
+      else process.env["LC_ALL"] = before;
     }
+  });
+
+  test.each(NO_KEYRING_WORDS)("no keyring: %s, and a first start opens as it did", async (_, words) => {
+    expect(await says(failing(words))).toBe("no-keyring");
+    const k = answering({ lookup: failing(words), store: failing(words), search: failing(words) });
+    expect(await k.open()).toMatchObject({ kind: "open", sealed: false });
+  });
+
+  test.each(NO_ANSWER)("no answer: %s, so a first start writes no store, and a sealed store's key isn't called lost", async (_, search) => {
+    expect(await says(search)).toBe("no-answer");
+    const first = answering({ lookup: failing("secret-tool: it failed for a moment"), search });
+    expect(await first.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(existsSync(join(first.dir, STORE_FILE))).toBe(false);
+    const k = answering({ lookup: "exit 1", search });
+    const raw = sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
+  });
+
+  test("a tool that can't be started is no answer", async () => {
+    expect(await secretTool(() => join(tmpdir(), "no-such-secret-tool")).keyringSays(item)).toBe("no-answer");
+  });
+
+  test("a keyring that just answered is there, whatever the next answer says", async () => {
+    const k = answering({ lookup: "exit 1", search: NO_KEYRING });
+    sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+  });
+
+  test("a cancelled window on a sealed store is a locked keyring, and the store stays as it was", async () => {
+    const k = answering({ lookup: "exit 1", search: LOCKED_SEARCH });
+    const raw = sealedIn(k.dir);
+    expect(await k.open()).toMatchObject({ kind: "unreadable", cause: "locked" });
+    expect(readFileSync(join(k.dir, STORE_FILE)).equals(raw)).toBe(true);
   });
 
   test("a sealed store whose key is nowhere is still the lost key", async () => {
@@ -179,10 +239,5 @@ describe.if(process.platform !== "win32")("what the app's own secret-tool says a
     await k.tool.end();
     expect(await opening).toMatchObject({ kind: "unreadable", cause: "locked" });
     expect(existsSync(join(k.dir, STORE_FILE))).toBe(false);
-  });
-
-  test("a desktop with no keyring at all starts as it did", async () => {
-    const k = answering({ lookup: NO_KEYRING, store: NO_KEYRING, search: NO_KEYRING });
-    expect(await k.open()).toMatchObject({ kind: "open", sealed: false });
   });
 });

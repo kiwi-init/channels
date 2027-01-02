@@ -21,7 +21,7 @@ export function elKeySources(service: string, platform: NodeJS.Platform = proces
   const legacy = legacyPassword(platform, kwalletKeys, (name) => libsecretKeys(name, deps.libsecret));
   if (platform === "win32") return { key, legacy };
   const says = () => deps.keyringSays({ service, name: STORE_KEY });
-  const locked = async (): Promise<boolean> => ["held", "no-answer"].includes(await says());
+  const locked = async (): Promise<boolean> => (await says()) !== "not-held";
   const running = async (): Promise<boolean> => (await says()) !== "no-keyring";
   return { key: { ...key, locked, running }, legacy };
 }

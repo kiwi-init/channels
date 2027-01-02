@@ -112,7 +112,7 @@ async function lookup(source: StoreKey): Promise<Lookup> {
     return { kind: "failed", why: reason(e) };
   }
   if (value === "") return { kind: "none" };
-  if (value === null) return (await source.locked?.().catch(() => false)) ? { kind: "locked" } : { kind: "none" };
+  if (value === null) return (await source.locked?.().catch(() => true)) ? { kind: "locked" } : { kind: "none" };
   const key = Buffer.from(value, "base64");
   return key.length === KEY_BYTES && key.toString("base64") === value ? { kind: "key", key } : { kind: "failed", why: "the key it holds isn't 32 bytes in base64" };
 }
@@ -279,7 +279,7 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
         return refuse("the keys the Electron app left are in plain text, and it only ever kept them encrypted here, so Channels won't take them", "legacy-plain", old.file);
       const made = found.kind === "none" ? await create(key) : found;
       if (made.kind === "failed" && platform !== "linux") return refuse(keychainWhy(made.why), "keychain");
-      if (made.kind === "failed" && (await key.running?.().catch(() => false))) return refuse(keychainWhy(made.why), "locked");
+      if (made.kind === "failed" && (await key.running?.().catch(() => true))) return refuse(keychainWhy(made.why), "locked");
       const k = made.kind === "key" ? made.key : null;
       const noKeychain = made.kind === "failed" ? made.why : null;
       if (old.kind === "ok" && old.encrypted && !k)

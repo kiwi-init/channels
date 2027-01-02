@@ -9,7 +9,16 @@ const BUN_SCHEMA = "com.oven-sh.bun.Secret";
 const TOOL_MS = 30_000;
 const SEARCH_MS = 5_000;
 
-class NoAnswer extends Error {}
+const NO_KEYRING = [
+  "Cannot autolaunch D-Bus without X11 $DISPLAY",
+  /Failed to execute child process \S*dbus-launch\S* \(No such file or directory\)/,
+  "Could not connect: No such file or directory",
+  "The name org.freedesktop.secrets was not provided by any .service files",
+  "The name is not activatable",
+  "error while loading shared libraries: libsecret-1.so.0",
+];
+
+const provesNoKeyring = (words: string): boolean => NO_KEYRING.some((sign) => (typeof sign === "string" ? words.includes(sign) : sign.test(words)));
 
 interface Ran {
   code: number | null;
@@ -38,12 +47,12 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
   const running = new Set<Promise<Ran>>();
   let ending = false;
 
-  const spawned = (args: readonly string[], input?: string, timeout: number = TOOL_MS): Promise<Ran> =>
+  const spawned = (args: readonly string[], input?: string, timeout: number = TOOL_MS, env: NodeJS.ProcessEnv = childEnv()): Promise<Ran> =>
     new Promise((resolve, reject) => {
-      const child = execFile(file(), args, { timeout, env: childEnv(), encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
+      const child = execFile(file(), args, { timeout, env, encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
         reads.delete(child);
         const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
-        if (err?.killed) reject(new NoAnswer(`the keyring didn't answer secret-tool ${args[0]}`));
+        if (err?.killed) reject(new Error(`the keyring didn't answer secret-tool ${args[0]}`));
         else if (err && code === null) reject(new Error(`secret-tool didn't run: ${err.message}`));
         else resolve({ code, out, err: stderr });
       });
@@ -54,9 +63,9 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
       child.stdin?.end(input);
     });
 
-  async function run(args: readonly string[], input?: string, timeout?: number): Promise<Ran> {
-    if (ending) throw new NoAnswer("secret-tool didn't run: Channels is quitting");
-    const ran = spawned(args, input, timeout);
+  async function run(args: readonly string[], input?: string, timeout?: number, env?: NodeJS.ProcessEnv): Promise<Ran> {
+    if (ending) throw new Error("secret-tool didn't run: Channels is quitting");
+    const ran = spawned(args, input, timeout, env);
     running.add(ran);
     try {
       return await ran;
@@ -89,12 +98,12 @@ export function secretTool(file: () => string = secretToolPath, searchMs: number
     libsecret: (application) => lookup({ application }),
     keyringSays: async (item) => {
       try {
-        const ran = await run(["search", ...fields(bunItem(item))], undefined, searchMs);
-        if (ran.code !== 0) return "no-keyring";
-        return ran.out.trim() ? "held" : "not-held";
-      } catch (e) {
-        if (e instanceof NoAnswer) return "no-answer";
-        throw e;
+        const ran = await run(["search", ...fields(bunItem(item))], undefined, searchMs, { ...childEnv(), LC_ALL: "C" });
+        if (ran.code === 0) return ran.out.trim() ? "held" : "not-held";
+        return provesNoKeyring(ran.err) ? "no-keyring" : "no-answer";
+      } catch {
+        // It didn't start, was ended or took too long: nothing of that proves there's no keyring.
+        return "no-answer";
       }
     },
     end: async () => {
