@@ -160,6 +160,12 @@ namespace Kiwi {
       for (int i = 1; i <= 10; i++) { SetCursorPos(x + dx * i / 10, y + dy * i / 10); Thread.Sleep(40); }
       Thread.Sleep(150); Button(4);
     }
+    public static void Rest(int x, int y) {
+      SetCursorPos(x - 40, y + 60); Thread.Sleep(200);
+      for (int i = 0; i < 20; i++) { mouse_event(1, 2, -3, 0, UIntPtr.Zero); Thread.Sleep(25); }
+      SetCursorPos(x, y); Thread.Sleep(50);
+      for (int i = 0; i < 6; i++) { mouse_event(1, i % 2 == 0 ? 1 : -1, 0, 0, UIntPtr.Zero); Thread.Sleep(120); }
+    }
     public static void Press(params byte[] keys) {
       foreach (var k in keys) { keybd_event(k, 0, 0, UIntPtr.Zero); Thread.Sleep(40); }
       for (int i = keys.Length - 1; i >= 0; i--) { keybd_event(keys[i], 0, 2, UIntPtr.Zero); Thread.Sleep(40); }
@@ -328,6 +334,15 @@ if ($win) {
   Write-Output ("icon: the taskbar, 24 pixels at {0},{1}, differs from the original reduced to 24 by {2:n1} of 255" -f $found[1], $found[2], $found[0])
   if ($found[0] -gt 3) { $problems += ("the taskbar doesn't show the Channels icon as the original reduced to 24 pixels: its nearest 24 pixels differ by {0:n1} of 255" -f $found[0]) }
 }
+function Ask-Page([string]$Expression) {
+  $said = (bun (Join-Path $PSScriptRoot "eb-windows-page.ts") $port $Expression) -join ""
+  if ($LASTEXITCODE) { throw "the app's page didn't answer: $Expression" }
+  $said
+}
+function Test-Filled([string]$What, [string]$Named) {
+  foreach ($after in 0, 300, 700, 2000, 3000) { Start-Sleep -Milliseconds $after; Write-Output "snap: after $What and $after ms more, the page is $([Kiwi.Hands]::Page($h)) in a client area of $([Kiwi.Hands]::Client($h)); inner $(Ask-Page 'innerWidth + "x" + innerHeight + " at " + devicePixelRatio')" }
+  Save-Shot ($Shot -replace "\.png$", "-filled-$Named.png")
+}
 function Say-Rect([string]$What) { $r = [Kiwi.Hands]::Rect($h); Write-Output "snap: $What leaves the window at $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)" }
 if ($win -and $Shot) {
   $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -335,18 +350,18 @@ if ($win -and $Shot) {
   $tall = { $r = [Kiwi.Hands]::Rect($h); $r.Top -le 4 -and $r.Bottom -ge $area.Height - 4 -and -not [Kiwi.Hands]::IsZoomed($h) }
   $atLeft = { (& $tall) -and [Kiwi.Hands]::Rect($h).Left -le 4 }
   $atRight = { (& $tall) -and [Kiwi.Hands]::Rect($h).Right -ge $area.Width - 4 }
-  $problems += @(Test-Hand "Win+Left" { [Kiwi.Hands]::Press(0x5B, 0x25) } $atLeft); Say-Rect "Win+Left"; [Kiwi.Hands]::Press(0x1B)
-  $problems += @(Test-Hand "Win+Right" { [Kiwi.Hands]::Press(0x5B, 0x27) } $atRight); Say-Rect "Win+Right"; [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "Win+Left" { [Kiwi.Hands]::Press(0x5B, 0x25) } $atLeft); Say-Rect "Win+Left"; Test-Filled "Win+Left" "win-left"; [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "Win+Right" { [Kiwi.Hands]::Press(0x5B, 0x27) } $atRight); Say-Rect "Win+Right"; Test-Filled "Win+Right" "win-right"; [Kiwi.Hands]::Press(0x1B)
   $problems += @(Test-Hand "Win+Up" { [Kiwi.Hands]::Press(0x5B, 0x26) } { [Kiwi.Hands]::IsZoomed($h) })
   $problems += @(Test-Hand "Win+Down" { [Kiwi.Hands]::Press(0x5B, 0x28) } { [Kiwi.Hands]::IsIconic($h) })
-  $problems += @(Test-Hand "dragging to the left side" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, -($was.Left + 200), 200) } $atLeft); Say-Rect "dragging to the left side"; Save-Shot ($Shot -replace "\.png$", "-snap-left.png"); [Kiwi.Hands]::Press(0x1B)
-  $problems += @(Test-Hand "dragging to the right side" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, $area.Width - 1 - $was.Left - 200, 200) } $atRight); Say-Rect "dragging to the right side"; [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "dragging to the left side" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, -($was.Left + 200), 200) } $atLeft); Say-Rect "dragging to the left side"; Test-Filled "dragging to the left side" "drag-left"; Save-Shot ($Shot -replace "\.png$", "-snap-left.png"); [Kiwi.Hands]::Press(0x1B)
+  $problems += @(Test-Hand "dragging to the right side" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, $area.Width - 1 - $was.Left - 200, 200) } $atRight); Say-Rect "dragging to the right side"; Test-Filled "dragging to the right side" "drag-right"; [Kiwi.Hands]::Press(0x1B)
   $button = Wait-Taskbar $shown 3
   $problems += @(Test-Hand "minimizing from the taskbar" { [Kiwi.Hands]::Click($button[1] + 12, $button[2] + 12, 1) } { [Kiwi.Hands]::IsIconic($h) })
   $problems += @(Test-Hand "coming back from the taskbar" { [Kiwi.Hands]::Click($button[1] + 12, $button[2] + 12, 1); Start-Sleep -Seconds 1; $script:down = [Kiwi.Hands]::IsIconic($h); [Kiwi.Hands]::Click($button[1] + 12, $button[2] + 12, 1) } { $script:down -and -not [Kiwi.Hands]::IsIconic($h) })
   Test-Hand "nothing, before resting on maximize" {} { $true } | Out-Null
   [Kiwi.Hands]::Click($was.Left + 200, $was.Bottom - 30, 1)
-  [Kiwi.Hands]::Drag($was.Right - 90, $was.Top + 60, 13, -40)
+  [Kiwi.Hands]::Rest($was.Right - 77, $was.Top + 20)
   Start-Sleep -Seconds 3
   Save-Shot ($Shot -replace "\.png$", "-rest-channels.png")
   [Kiwi.Hands]::Press(0x5B, 0x5A)
@@ -361,7 +376,7 @@ if ($win -and $Shot) {
   if ($folder) {
     $script:h = [IntPtr]$folder.HWND
     Test-Hand "nothing, before resting on File Explorer's maximize" {} { $true } | Out-Null
-    [Kiwi.Hands]::Drag($was.Right - 90, $was.Top + 200, 13, -180)
+    [Kiwi.Hands]::Rest($was.Right - 77, $was.Top + 16)
     Start-Sleep -Seconds 3
     Save-Shot ($Shot -replace "\.png$", "-rest-explorer.png")
     $folder.Quit()
@@ -378,11 +393,6 @@ if ($Shot) {
     Start-Sleep -Seconds 4
     Save-Shot ($Shot -replace "\.png$", "-maximized.png")
   }
-}
-function Ask-Page([string]$Expression) {
-  $said = (bun (Join-Path $PSScriptRoot "eb-windows-page.ts") $port $Expression) -join ""
-  if ($LASTEXITCODE) { throw "the app's page didn't answer: $Expression" }
-  $said
 }
 function Stop-App {
   Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
