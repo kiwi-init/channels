@@ -9,7 +9,7 @@ const images = iconImages(path.resolve(import.meta.dirname, "../desktop/build/ic
 test("the Windows icon file holds every size's picture where its entry says", () => {
   const file = iconFile(images);
   expect([file.readUInt16LE(0), file.readUInt16LE(2), file.readUInt16LE(4)]).toEqual([0, 1, images.length]);
-  expect(images.map((m) => m.size)).toEqual([16, 20, 24, 32, 40, 48, 64, 96, 128, 256]);
+  expect(images.map((m) => m.size)).toEqual([16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256]);
   for (const [i, { size, png }] of images.entries()) {
     const at = 6 + 16 * i;
     expect([file.readUInt8(at) || 256, file.readUInt8(at + 1) || 256]).toEqual([size, size]);
