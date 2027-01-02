@@ -68,7 +68,7 @@ fn missing(path: &[String]) -> Missing {
     match words.as_slice() {
         ["daemon", "stop"] => Missing::Stopped,
         ["daemon", ..] => Missing::Tell,
-        ["hooks" | "doctor" | "update", ..] => Missing::Alone,
+        ["hooks" | "setup" | "doctor" | "update", ..] => Missing::Alone,
         _ => Missing::Start,
     }
 }
@@ -224,6 +224,12 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     let mut params = request::of_in_matches(&cli, &command, Some(&matches));
     if params.path.as_slice() == ["me", "login"] && std::io::stdin().is_terminal() {
         params.args.insert("asks".into(), Value::Bool(true));
+    }
+    if params.path.as_slice() == ["setup"] {
+        return match set_up(&mut params, style, alone) {
+            Ok(code) => code,
+            Err(e) => failed(Style::stderr(cli.global.no_color), params.json, &e),
+        };
     }
     if params.path.as_slice() == ["doctor"]
         && flag(&params, "delete")
@@ -579,6 +585,83 @@ fn delete_old_private(
             Ok(1)
         }
         gone => Ok(print_reply(style, false, &gone?)),
+    }
+}
+
+fn set_up(params: &mut CmdParams, style: Style, alone: &Alone) -> Result<i32, client::Error> {
+    let env = ["SHELL", "ZDOTDIR"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_string(), Value::String(std::env::var(k).ok()?))));
+    params.env.extend(env);
+    let all = flag(params, "yes");
+    let home = client::home();
+    let look = (alone.cmd)(&home, params)?;
+    if params.json && !all {
+        return Ok(print_reply(style, true, &look));
+    }
+    let mut steps = look["data"]["steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let tell = |line: &str| {
+        if !params.json {
+            println!("{line}");
+        }
+    };
+    let asks = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let mut code = 0;
+    tell("Setting up Channels on this computer. Nothing changes without your yes.\n");
+    for (n, step) in steps.iter_mut().enumerate() {
+        let text = text_of(step, "text").unwrap_or_default();
+        tell(&format!("{}. {}", n + 1, text.replace('\n', "\n   ")));
+        if let (Some(id), Some(question)) = (text_of(step, "id"), text_of(step, "question")) {
+            let answer = match (all, asks) {
+                (true, _) => Some(true),
+                (false, true) => hear(question),
+                (false, false) => None,
+            };
+            let said = match answer {
+                Some(yes) => {
+                    let told = with_arg(params, "answer", Value::String(id.into()));
+                    (alone.cmd)(&home, &with_arg(&told, "yes", Value::Bool(yes)))
+                        .map(|r| r.get("text").cloned().unwrap_or_default())
+                        .unwrap_or_else(|e| {
+                            code = 1;
+                            Value::String(format!("Not done: {}", e.line()))
+                        })
+                }
+                None if asks => Value::String("No answer, so this stays as it is.".into()),
+                None => Value::String(format!(
+                    "In a terminal, {NAME} setup asks here: {question} ({NAME} setup --yes says yes.)"
+                )),
+            };
+            tell(&format!("   {}", said.as_str().unwrap_or_default()));
+            step["said"] = said;
+        }
+        tell("");
+    }
+    tell(&format!(
+        "To let this computer's agents in on their own, run {NAME} me login here and type the digits it shows\nin your Channels app: this computer becomes one of your devices."
+    ));
+    if params.json {
+        println!(
+            "{}",
+            output::json(style, &serde_json::json!({ "steps": steps }))
+        );
+    }
+    Ok(code)
+}
+
+fn hear(question: &str) -> Option<bool> {
+    print!("   {question} [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut said = String::new();
+    match std::io::stdin().read_line(&mut said) {
+        Ok(n) if n > 0 => Some(says_yes(&said)),
+        _ => {
+            println!();
+            None
+        }
     }
 }
 
@@ -950,7 +1033,8 @@ mod tests {
             shown,
             [
                 "send", "reply", "react", "listen", "task", "memory", "agent", "msg", "lock",
-                "schedule", "channel", "admin", "me", "hooks", "doctor", "daemon", "update"
+                "schedule", "channel", "admin", "me", "hooks", "setup", "doctor", "daemon",
+                "update"
             ]
         );
     }
@@ -1011,7 +1095,6 @@ mod tests {
             "login",
             "unpair",
             "remote on",
-            "setup",
             "cleanup",
             "upgrade",
             "answering 3",

@@ -51,6 +51,7 @@ async fn answer(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Op
         }
         ["doctor"] => Some(doctor(home, c).await),
         ["update"] => Some(update(home, running).await),
+        ["setup"] => Some(super::setup::setup(home, c)),
         _ => None,
     }
 }
@@ -59,7 +60,7 @@ fn env_str<'a>(env: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     env.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-fn user_home(env: &Map<String, Value>) -> Option<PathBuf> {
+pub(super) fn user_home(env: &Map<String, Value>) -> Option<PathBuf> {
     #[cfg(windows)]
     let keys = ["USERPROFILE", "HOME"];
     #[cfg(not(windows))]
@@ -219,7 +220,7 @@ fn harness_path(h: &str, env: &Map<String, Value>) -> Option<PathBuf> {
     })
 }
 
-fn which_in_env(bin: &str, env: &Map<String, Value>) -> bool {
+pub(super) fn which_in_env(bin: &str, env: &Map<String, Value>) -> bool {
     let Some(path) = env_str(env, "PATH") else {
         return false;
     };
@@ -963,7 +964,7 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
     Ok(path)
 }
 
-fn install(home: &Path, c: &CmdParams) -> Out {
+pub(super) fn install(home: &Path, c: &CmdParams) -> Out {
     let harness = arg(c, "harness");
     if let Some(why) = source_hooks_refused(&c.env) {
         return Err(fail(why));
@@ -1054,6 +1055,10 @@ fn path_dirs(path: &str) -> Vec<PathBuf> {
     std::env::split_paths(path)
         .filter(|d| d.is_absolute())
         .collect()
+}
+
+pub(super) fn runnable_name(dir: &Path, name: &str) -> bool {
+    runnable(&dir.join(bin_file(name)))
 }
 
 /// A file that can be run: a regular file with an execute bit (unix) or present (elsewhere).
@@ -1212,9 +1217,10 @@ fn shadowed_finding(bins: &[PathBin], env: &Map<String, Value>) -> Option<Findin
     dr::shadowed(bins, &home_str, old.as_deref(), brew.as_deref(), &profiles)
 }
 
-const PATH_MARKS: [&str; 2] = [
+const PATH_MARKS: [&str; 3] = [
     "# Added by the Channels app",
     "# Added by the kiwi installer",
+    super::setup::PATH_MARK,
 ];
 
 /// The shell profiles that carry a PATH line Kiwi's installers added (TS markedProfiles).

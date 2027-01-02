@@ -12,6 +12,7 @@
 //! | `admin.rs` | admin (all subcommands) | admin.ts, lead.ts |
 //! | `ops.rs`, `seat_list.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold) | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, seat-list.ts, shared-seats.ts, harnesses.ts, loop.ts |
 //! | `tools.rs` | hooks, doctor, update | hooks.ts, tools.ts, setup.ts (cleanup) |
+//! | `setup.rs` | setup | setup.ts (setup) |
 //! | `up/` | channel up (all but `--seat`, which runs in the CLI) | up.ts, src/up/ |
 
 pub mod admin;
@@ -29,6 +30,7 @@ pub mod run;
 pub mod runner;
 pub mod saved;
 pub mod seat_list;
+mod setup;
 pub mod shrink;
 pub mod spawn;
 pub(crate) mod spawn_on;

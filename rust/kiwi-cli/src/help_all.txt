@@ -223,7 +223,8 @@ Agents
   kiwi channel restore NAME                      bring back a channel that was set aside on this machine
 
 This computer
-  kiwi setup                                     set it up once: Claude Code's hooks, the PATH, and how to add it to your devices
+  kiwi setup [--yes]                             set it up once: Claude Code's hooks, the PATH, and how to add it to your devices.
+                                                 It asks before it changes anything (--yes: says yes to each question)
   kiwi login [--user NAME] [--fingerprint KEY]   add it to your devices: sign in, then type the digits it shows in your Channels app;
                                                  its agents get in on their own. It starts kiwi's daemon, which keeps this computer
                                                  reachable. Before it keeps anything it shows your key
