@@ -106,7 +106,7 @@ test("a deleted store whose key is marked is refused, and Electron's store plant
   rmSync(dir, { recursive: true, force: true });
   electronStore(home, { person: { sk: "planted" } }, "electron-pw");
   const refused = await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" });
-  expect(refused.kind === "unreadable" && refused.why).toContain("the store was deleted");
+  expect(refused.kind === "unreadable" && refused.why).toContain("there's no store here");
   expect(s.asked).toEqual([]);
 });
 
@@ -133,7 +133,7 @@ test("a keychain that won't keep the ready mark: the store opens, and the note f
   const opened = await openSealedStore({ dir, keys: sources(null, "the keychain is read-only").keys, home, platform: "darwin" });
   expect(opened).toMatchObject({ kind: "open", unmarked: "the keychain is read-only" });
   expect(unmarkedNote(opened)).toContain("the keychain is read-only");
-  expect(unmarkedNote(opened)).toContain("can't tell a deleted store from a first start");
+  expect(unmarkedNote(opened)).toContain("can't tell a missing store from a first start");
 });
 
 test("the app's data folder is pinned to its bundle identifier and build channel, not to wherever the shell puts userData for this install, so a dev build never opens the stable app's folder (T1710)", () => {
@@ -157,7 +157,7 @@ test("the broken-store dialog says what to do for its cause, not 'unlock your ke
   expect(deleted).toMatchObject({ kind: "unreadable", cause: "deleted" });
   openStoreFile(v2Vault(deleted));
   const message = brokenStore()?.message ?? "";
-  expect(message).toContain("both copies of the store are gone");
+  expect(message).toContain("still holds the key of a store, but there's none here");
   expect(message).not.toContain("Unlock your keychain");
   openStoreFile({ where: () => "/old/kiwi-store.bin", load: () => ({ ok: false, why: "the keyring is locked" }), save: () => {} });
   expect(brokenStore()?.message).toContain("Unlock your keychain, then quit and reopen Channels.");

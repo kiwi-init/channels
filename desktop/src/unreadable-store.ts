@@ -35,7 +35,7 @@ export function confirmFor(way: Way, legacy: string | null): Confirm | null {
   return {
     message: "Start over without your old keys?",
     detail:
-      "Channels opens as if it were new here, and you'll be a new person. You'll need a new invite to every channel you were in. If a backup has the deleted file, cancel and put it back instead.",
+      "Channels opens as if it were new here, and you'll be a new person. You'll need a new invite to every channel you were in. If a backup has the missing file, cancel and put it back instead.",
     go: "Start over",
   };
 }
@@ -50,7 +50,7 @@ const changedAt = (ms: number): string => new Date(ms).toLocaleString("en-US", {
 const choice = (href: string, label: string, hint: string, at = ""): string =>
   `<li><a class="choice" href="${href}">${escapeText(label)}</a><p>${escapeText(hint)}</p>${at ? `<code>${escapeText(at)}</code>` : ""}</li>`;
 
-function deletedPage(index: string, u: Unreadable, ways: Pick<Ways, "previous" | "legacy">): string {
+function missingPage(index: string, u: Unreadable, ways: Pick<Ways, "previous" | "legacy">, platform: NodeJS.Platform): string {
   const again = choice(ASK_AGAIN_URL, "Check for the file again", "Use this after you put the file back from a backup. It goes here:", u.file);
   const previous =
     ways.previous === null ? null : choice(WAY_URLS.previous, "Restore the previous copy", `From just before your last change, on ${changedAt(ways.previous)}. Only that change will be missing.`);
@@ -59,17 +59,18 @@ function deletedPage(index: string, u: Unreadable, ways: Pick<Ways, "previous" |
       ? null
       : choice(WAY_URLS.legacy, "Import the old app's keys", "Brings back the keys from the earlier Channels app. Any channel you joined after switching to this one will be missing.");
   const fresh = choice(WAY_URLS.fresh, "Start over", "You'll be a new person here, and you'll need a new invite to every channel.");
+  const backup = platform === "darwin" ? "If you have a backup, such as Time Machine, put the file back, then check again." : "If you have a backup, put the file back, then check again.";
   const next = previous
     ? "Restore the previous copy to get back in. Nothing changes until you choose."
     : legacy
-      ? "If you have a backup, such as Time Machine, put the file back, then check again. If not, import the old app's keys."
-      : "If you have a backup, such as Time Machine, put the file back, then check again. Without one, you'll have to start over.";
+      ? `${backup} If not, import the old app's keys.`
+      : `${backup} Without one, you'll have to start over.`;
   const choices = previous ? [previous, legacy, again, fresh] : [again, legacy, fresh];
   return notePage(
     index,
     "alert",
-    `<h1>Your saved keys are missing</h1>
-<p>The file that holds your channels and keys is gone from this computer. Channels hasn't made a new one.</p>
+    `<h1>Your saved keys aren't here</h1>
+<p>Channels has saved channels and keys on this computer before, but the file isn't in this app's folder. Channels hasn't made a new one.</p>
 <p class="next">${escapeText(next)}</p>
 <ul>
 ${choices.filter((c) => c !== null).join("\n")}
@@ -78,8 +79,8 @@ ${choices.filter((c) => c !== null).join("\n")}
   );
 }
 
-export function unreadablePage(index: string, u: Unreadable): string {
-  if (u.ways) return deletedPage(index, u, u.ways);
+export function unreadablePage(index: string, u: Unreadable, platform: NodeJS.Platform = process.platform): string {
+  if (u.ways) return missingPage(index, u, u.ways, platform);
   return notePage(
     index,
     "alert",

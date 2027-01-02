@@ -54,17 +54,28 @@ test("an unreadable store names its reason, its own advice and its file; a reada
   expect(unreadableStore()).toBeNull();
 });
 
-test("a deleted store's page offers each way there is, and says the keys are missing", () => {
+test("a missing store's page offers each way there is, and says the keys aren't here", () => {
   const hrefs = (u: Unreadable): string[] => [...unreadablePage(INDEX, u).matchAll(/<a class="choice" href="([^"]+)"/g)].map((m) => wayOf(m[1] ?? "") ?? m[1] ?? "");
   const all = { ...CANT, ways: { previous: Date.UTC(2026, 11, 27, 14), legacy: "/old/kiwi-store.bin" } };
   expect(hrefs(all)).toEqual(["previous", "legacy", ASK_AGAIN_URL, "fresh"]);
   expect(hrefs({ ...CANT, ways: { previous: null, legacy: null } })).toEqual([ASK_AGAIN_URL, "fresh"]);
   expect(hrefs({ ...CANT, ways: { previous: null, legacy: "/old/kiwi-store.bin" } })).toEqual([ASK_AGAIN_URL, "legacy", "fresh"]);
   const page = unreadablePage(INDEX, all);
-  expect(page).toContain("Your saved keys are missing");
+  expect(page).toContain("Your saved keys aren't here");
   expect(page).not.toContain("still on this computer");
   expect(page).toContain("Dec 27, 2026");
   expect(page).not.toContain("<script");
+});
+
+test("only a Mac's page names Time Machine as a backup", () => {
+  for (const legacy of [null, "/old/kiwi-store.bin"]) {
+    const page = (platform: NodeJS.Platform): string => unreadablePage(INDEX, { ...CANT, ways: { previous: null, legacy } }, platform);
+    expect(page("darwin")).toContain("If you have a backup, such as Time Machine, put the file back");
+    for (const other of ["linux", "win32"] as const) {
+      expect(page(other)).toContain("If you have a backup, put the file back");
+      expect(page(other)).not.toContain("Time Machine");
+    }
+  }
 });
 
 test("starting over and importing ask first; restoring your own copy doesn't", () => {
@@ -74,7 +85,7 @@ test("starting over and importing ask first; restoring your own copy doesn't", (
   expect(wayOf("views://internal/index.html")).toBeNull();
 });
 
-test("a choice for a deleted store runs once the person confirms, and never while another is open", async () => {
+test("a choice for a missing store runs once the person confirms, and never while another is open", async () => {
   const took: string[] = [];
   let answer: number = 0;
   let failed: string | null = null;

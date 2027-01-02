@@ -229,7 +229,7 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
       const old = await legacy();
       if (old.kind === "none") return { failed: "the keys the Electron app saved aren't there any more" };
       if (old.kind === "unreadable") return { failed: `the keys the Electron app saved can't be read: ${old.why}` };
-      return old.encrypted ? { json: JSON.stringify(old.json) } : { failed: "the keys the Electron app left are in plain text, and it only ever kept them encrypted here" };
+      return old.encrypted || platform === "linux" ? { json: JSON.stringify(old.json) } : { failed: "the keys the Electron app left are in plain text, and it only ever kept them encrypted here" };
     };
     return {
       previous: kept().kind === "ok" ? fs.statSync(previous).mtimeMs : null,
@@ -257,7 +257,7 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
     if (found.kind === "failed" && (sealed || platform !== "linux")) return refuse(keychainWhy(found.why), "keychain");
     if (found.kind === "none" && sealed) return refuse(keychainWhy("it holds no store key"), "keyless");
     if (main === null && back === null) {
-      if (found.kind === "key" && platform !== "linux") {
+      if (found.kind === "key") {
         const done = await key.finished().then(
           (f): { finished: boolean } | { failed: string } => ({ finished: f }),
           (e: unknown) => ({ failed: reason(e) }),
@@ -266,7 +266,7 @@ export async function openStore({ dir, key, legacy, legacyAt = () => null, platf
         if (done.finished)
           return {
             kind: "unreadable",
-            why: "the store was deleted: the keychain still holds its key but both copies are gone, so Channels neither starts over nor imports the Electron app's keys in its place",
+            why: "there's no store here, though the keychain still holds the key of one Channels saved, so it neither starts over nor imports the Electron app's keys in its place",
             file,
             cause: "deleted",
             ways: waysBack(found.key),

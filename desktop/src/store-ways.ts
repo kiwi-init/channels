@@ -22,14 +22,14 @@ export function wayTaker(waysNow: () => Ways | null, ask: (box: Ask) => Promise<
       if (sure && (await ask({ type: "warning", message: sure.message, detail: sure.detail, buttons: ["Cancel", sure.go], defaultId: 0, cancelId: 0 })) !== 1) return;
       const failed = await ways.take(way);
       if (failed === null) {
-        logMainLine(`the deleted store was replaced as the person chose: ${way}`);
+        logMainLine(`the missing store was replaced as the person chose: ${way}`);
         return done();
       }
-      logMainError(new Error(`the deleted store couldn't be replaced (${way}): ${failed}`));
+      logMainError(new Error(`the missing store couldn't be replaced (${way}): ${failed}`));
       await ask({ type: "error", message: "Channels couldn't do that", detail: `Your other choices are still there. ${failed.charAt(0).toUpperCase()}${failed.slice(1)}.` });
     } catch (e) {
       // No box could show: main.log says why, and the page keeps its choices.
-      logMainError(new Error(`the choice for the deleted store stopped: ${errorText(e)}`));
+      logMainError(new Error(`the choice for the missing store stopped: ${errorText(e)}`));
     } finally {
       choosing = false;
     }
