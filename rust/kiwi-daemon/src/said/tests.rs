@@ -1835,8 +1835,73 @@ async fn a_wake_that_mimo_never_confirmed_is_given_again() {
     assert_eq!(w.kept(), 0);
 }
 
+/// A message, a line in a shared document and the words of a scheduled task wait for a Pi session.
+async fn with_all_that_wakes_pi() -> (World, impl Fn(&str) -> usize) {
+    let w = World::start_with("none").await;
+    w.keeps("sheep").await;
+    let line = kiwi_core::hook_text::docs::DocWakeItem {
+        key: "main".into(),
+        th: "th1".into(),
+        block: "b1".into(),
+        author: "ann".into(),
+        text: "@bee read my line".into(),
+        context: String::new(),
+        selection: None,
+        at: 5,
+        clock: None,
+    };
+    let wakes = crate::doc_wakes::DocWakes::new(w.home.path(), "ch", "bee");
+    assert!(wakes.add(&line).unwrap());
+    let said = json!({ "kind": "msg", "body": "are the sheep in", "id": "from-ant-to-bee", "to": ["bee"] });
+    w.over_relay(&w.ant, said).await;
+    let in_it = |text: &str| {
+        let all = [
+            waits("sheep"),
+            "read my line".into(),
+            "are the sheep in".into(),
+        ];
+        all.iter().filter(|part| text.contains(*part)).count()
+    };
+    (w, in_it)
+}
+
 #[tokio::test]
-async fn pi_which_confirms_no_wake_is_given_the_words_once() {
+async fn a_wake_that_pi_never_confirmed_comes_again_in_its_next_session() {
+    let (w, in_it) = with_all_that_wakes_pi().await;
+    let first = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+    assert_eq!(in_it(&first.stderr.unwrap()), 3);
+    let next = |landed| {
+        let mut plan = w.hook("pi", Some(landed));
+        plan.who.session = Some("s2".into());
+        plan
+    };
+    let second = w.wakes(&next(first.stdout)).await.unwrap();
+    assert_eq!(in_it(&second.stderr.unwrap()), 3);
+    let landed = w.wakes(&next(second.stdout)).await;
+    let landed = landed.and_then(|r| r.stderr).unwrap_or_default();
+    assert_eq!((in_it(&landed), w.kept()), (0, 0), "{landed}");
+}
+
+#[tokio::test]
+async fn a_wake_confirmed_with_a_prompt_or_the_end_of_a_turn_is_not_shown_there_again() {
+    for event in ["prompt", "stop"] {
+        for confirmed in [true, false] {
+            let (w, in_it) = with_all_that_wakes_pi().await;
+            let woken = w.wakes(&w.hook("pi", Some(None))).await.unwrap();
+            assert_eq!(in_it(&woken.stderr.unwrap()), 3);
+            let mut plan = w.hook("pi", Some(woken.stdout.filter(|_| confirmed)));
+            plan.event = event.into();
+            plan.kind = event.into();
+            let answers = crate::hooks::read_answers(w.shared(), &plan).await;
+            let said: String = answers.into_iter().map(|a| a.text).collect();
+            let shown = if confirmed { 0 } else { 3 };
+            assert_eq!((in_it(&said), w.kept()), (shown, 0), "{event}: {said}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_older_pi_extension_which_confirms_no_wake_is_given_the_words_once() {
     let w = World::start_with("none").await;
     w.keeps("sheep").await;
     let input = json!({ "session_id": "s1", "cwd": "/work", "hook_event_name": "listen" });

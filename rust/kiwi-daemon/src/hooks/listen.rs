@@ -4,11 +4,12 @@
 //! While it waits, the seat counts as listened to (a `listen` hold on the daemon), so the stop
 //! hook doesn't remind the agent to start a listener of its own.
 //!
-//! MiMo's plugin acks each wake: the hook prints a token to stdout, keeps what it handed as
-//! `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when the next listen says
-//! that token landed (listen.ts Handoff, delivered.ts settlePending). Otherwise (Claude Code, Pi)
-//! the daemon owns the cursor, so it moves it as it prints, and what it printed is lost if the
-//! program ends just then. The words of a scheduled task are handed over the same way.
+//! MiMo's plugin and Pi's extension ack each wake: the hook prints a token to stdout, keeps what
+//! it handed as `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when the next
+//! listen (from Pi, any next hook) says that token landed (listen.ts Handoff, delivered.ts
+//! settlePending). Otherwise (Claude Code, an older Pi extension) the daemon owns the cursor, so
+//! it moves it as it prints, and what it printed is lost if the program ends just then. The words
+//! of a scheduled task are handed over the same way.
 
 use super::config::Config;
 use super::here::Here;
@@ -172,7 +173,8 @@ fn token() -> String {
 
 /// delivered.ts settlePending for each seat: the wake under `landed` reached the session, so
 /// what it handed is delivered (cursor, read mark, its doc wakes), and its refusals are logged.
-async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
+pub(super) async fn settle(shared: &Shared, plan: &Plan, acked: &Acked) {
+    let via = via_of(plan);
     let Some(landed) = acked.landed.as_deref() else {
         return;
     };
@@ -245,7 +247,7 @@ pub fn plan(
     }
     let mc = mc_bin(env, home);
     let acked = acked_from(input);
-    if acked.is_none() {
+    if acked.is_none() || who.harness.as_deref() == Some("pi") {
         let channels = cfg
             .get("channels")
             .and_then(Value::as_object)
@@ -451,6 +453,14 @@ impl Drop for Holds<'_> {
     }
 }
 
+fn via_of(plan: &Plan) -> &'static str {
+    match plan.who.harness.as_deref() {
+        Some("mimo") => "mimo-plugin",
+        Some("pi") => "pi-extension",
+        _ => "hooks",
+    }
+}
+
 /// Whether the session the hook serves (the harness's process, when it named one) and the
 /// hook process that asked (the socket's peer, when the socket names one) both still run.
 async fn session_up(who: &Here, peer: Option<u32>) -> bool {
@@ -467,13 +477,9 @@ async fn session_up(who: &Here, peer: Option<u32>) -> bool {
 
 /// Wait for news, then hand it over (exit 2), or end quietly when the session ends.
 pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookResult {
-    let via = match plan.who.harness.as_deref() {
-        Some("mimo") => "mimo-plugin",
-        Some("pi") => "pi-extension",
-        _ => "hooks",
-    };
+    let via = via_of(plan);
     if let Some(acked) = &plan.acked {
-        settle(shared, plan, acked, via).await;
+        settle(shared, plan, acked).await;
     }
     let mut listeners = super::daemon_listeners(shared);
     let home = plan.home.clone();
@@ -990,7 +996,7 @@ mod tests {
                 landed: Some(token),
                 refused: None,
             };
-            settle(&shared, &plan, &acked, "pi-extension").await;
+            settle(&shared, &plan, &acked).await;
             assert_eq!(cursor(), Some(at));
         }
         assert!(!has_news(&shared, &plan, &[&seat_plan()]).await);
@@ -1020,9 +1026,9 @@ mod tests {
         shared.store.cursor_write(h, "main", "wren", 0).unwrap();
         let seen = || shared.store.seen_read(h, "main", "wren").unwrap();
         let before = shared.store.cursor_read(h, "main", "wren").unwrap();
-        settle(&shared, &plan, &hand("someone-before"), "pi-extension").await;
+        settle(&shared, &plan, &hand("someone-before")).await;
         assert!(seen().is_empty());
-        settle(&shared, &plan, &hand(&ch.wren.pk), "pi-extension").await;
+        settle(&shared, &plan, &hand(&ch.wren.pk)).await;
         assert!(seen().contains(&2));
         assert_eq!(shared.store.cursor_read(h, "main", "wren").unwrap(), before);
         shared.stop();

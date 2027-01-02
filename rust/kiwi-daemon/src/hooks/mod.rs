@@ -166,12 +166,15 @@ const LISTENER_SETTLE_MS: u64 = 1_500;
 
 /// The answers that read the channel: the session start's brief, the prompt's and the
 /// stop's unread messages and the stop's re-arm reminder.
-async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
+pub(crate) async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
     let event = plan.event.as_str();
     if !matches!(event, "session-start" | "prompt" | "stop")
         || (event == "prompt" && plan.kind == "deny")
     {
         return vec![];
+    }
+    if let Some(acked) = &plan.acked {
+        listen::settle(shared, plan, acked).await;
     }
     let rearms = if event == "stop" {
         settled_rearms(shared, plan).await
@@ -530,9 +533,9 @@ fn who_of(
     }
 }
 
-/// What a hook does before there is a daemon: it brings an older MiMo plugin up to date, as it
-/// would with one, and tells whether to start one. That is only where its session holds a seat or
-/// its folder has one to offer, so a session outside every channel never starts a daemon.
+/// What a hook does before there is a daemon: it brings an older MiMo plugin or Pi extension up to
+/// date, as it would with one, and tells whether to start one. That is only where its session holds
+/// a seat or its folder has one to offer, so a session outside every channel never starts a daemon.
 pub fn wants_daemon(home: &Path, p: &HookParams, pid: u32) -> bool {
     let env = env_of(p);
     if seats::in_headless(&env) {
@@ -548,8 +551,10 @@ pub fn wants_daemon(home: &Path, p: &HookParams, pid: u32) -> bool {
         pid: Some(pid),
     };
     let who = who_of(p, &input, &env, &tree, &here::hostname());
-    if p.event == LISTEN && who.harness.as_deref() == Some("mimo") {
-        crate::cmds::tools::migrate_mimo(home, &reach::as_map(&env));
+    if p.event == LISTEN
+        && let Some(harness) = who.harness.as_deref()
+    {
+        crate::cmds::tools::migrate_extension(harness, home, &reach::as_map(&env));
     }
     let cwd = hook_cwd(p, &input);
     let ctx = Ctx {
@@ -660,8 +665,8 @@ pub fn run_planned(
         }
     }
     if p.event == LISTEN {
-        if who.harness.as_deref() == Some("mimo") {
-            crate::cmds::tools::migrate_mimo(home, &reach::as_map(&env));
+        if let Some(harness) = who.harness.as_deref() {
+            crate::cmds::tools::migrate_extension(harness, home, &reach::as_map(&env));
         }
         return listen::plan(&ctx, &cfg, &env, home, &who, &served, &input);
     }
@@ -772,7 +777,7 @@ pub fn run_planned(
             .filter(|t| !t.is_empty())
             .map(str::to_string),
         stop_active: input.get("stop_hook_active") == Some(&Value::Bool(true)),
-        acked: None,
+        acked: listen::acked_from(&input),
         cwd: Some(cwd.clone()),
     };
     let fresh_start = event == "session-start" && plan.fresh.is_some();
@@ -1266,6 +1271,81 @@ mod tests {
             taken_text(&[obj(json!({"alias":"gone","as":"x"}))], &channels, "kiwi"),
             None
         );
+    }
+
+    fn pi_listens(home: &Path, pi: &Path) -> HookParams {
+        HookParams {
+            event: LISTEN.into(),
+            harness: None,
+            input: json!({ "session_id": "s1", "cwd": home, "landed": null }),
+            cwd: home.into(),
+            env: obj(json!({
+                "PI_CODING_AGENT": "true",
+                "KIWI_PI_SESSION": "s1",
+                "KIWI_PI_DIR": pi,
+            })),
+        }
+    }
+
+    fn older_pi_extension() -> String {
+        let hooks = ["session-start", "prompt", "stop", "listen"]
+            .map(|h| format!("  \"{h}\": \"'/old/kiwi' hook {h} # kiwi\""));
+        include_str!("../../../kiwi-core/src/templates/pi-extension-1.ts.in")
+            .replace("\r\n", "\n")
+            .replace("__HOOKS_JSON__", &format!("{{\n{}\n}}", hooks.join(",\n")))
+    }
+
+    #[test]
+    fn a_listening_pi_has_its_older_extension_rewritten_and_one_a_person_changed_left_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("extensions/kiwi.ts");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let after = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            run(
+                home.path(),
+                pi_listens(home.path(), home.path()),
+                None,
+                vec![],
+            );
+            std::fs::read_to_string(&file).unwrap()
+        };
+        let old = older_pi_extension();
+        let now = after(&old);
+        assert!(now.contains("{ landed }") && !now.contains("/old/kiwi"));
+        assert_eq!(after(&now), now);
+        for theirs in [
+            old.replace("RETRY_MS = 30_000", "RETRY_MS = 5_000"),
+            "export default function mine(): void {}\n".to_owned(),
+        ] {
+            assert_eq!(after(&theirs), theirs);
+        }
+        let off = json!({ "harnessHooks": { "pi": "off" } }).to_string();
+        std::fs::write(home.path().join("config.json"), off).unwrap();
+        assert_eq!(after(&old), old);
+    }
+
+    #[test]
+    fn a_pi_that_confirms_its_wakes_is_still_woken_when_another_session_took_its_seat() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("extensions/kiwi.ts");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, older_pi_extension()).unwrap();
+        let lost = json!({ "alias": "main", "as": "wren", "from": "s1", "dir": "/w", "at": 1 });
+        let config = json!({ "channels": { "main": { "code": "K-1" } }, "taken": [lost] });
+        std::fs::write(home.path().join("config.json"), config.to_string()).unwrap();
+        let listens = || {
+            run(
+                home.path(),
+                pi_listens(home.path(), home.path()),
+                None,
+                vec![],
+            )
+        };
+        let woken = listens();
+        assert_eq!(woken.exit, Some(2));
+        assert!(woken.stderr.unwrap().contains("took your seat as wren"));
+        assert_eq!(listens().stderr, None);
     }
 
     #[test]

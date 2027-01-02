@@ -23,6 +23,9 @@ const MIMO_TEMPLATE: &str = include_str!("templates/mimo-plugin.ts.in");
 /// The Pi extension, with `__HOOKS_JSON__` standing for its hook commands object. Generated from
 /// `piExtensionSource` in src/hooks/install/pi.ts.
 const PI_TEMPLATE: &str = include_str!("templates/pi-extension.ts.in");
+/// What earlier kiwis wrote as the Pi extension. Changing the template adds the one before here,
+/// so an installed one is brought up to date; a file that matches none of them is a person's.
+const PI_EARLIER: [&str; 1] = [include_str!("templates/pi-extension-1.ts.in")];
 /// The marker a MiMoCode plugin file carries when Kiwi wrote it.
 pub const MIMO_MARK_LINE: &str = "const MARK = \"kiwi-mimo-plugin\";";
 const KIMI_TIMEOUT: u64 = 30;
@@ -487,15 +490,55 @@ pub const GEMINI_MATCHER: &str = "*";
 /// The Pi extension's source, with the four hook commands in TS order (session-start, prompt, stop,
 /// listen) as JSON.stringify(commands, null, 2) writes them (TS piExtensionSource).
 pub fn pi_source(commands: [&str; 4]) -> String {
+    pi_filled(PI_TEMPLATE, commands)
+}
+
+fn pi_filled(template: &str, commands: [&str; 4]) -> String {
     let [start, prompt, stop, listen] =
         commands.map(|c| serde_json::to_string(c).expect("a string serialises"));
     let block = format!(
         "{{\n  \"session-start\": {start},\n  \"prompt\": {prompt},\n  \"stop\": {stop},\n  \"listen\": {listen}\n}}"
     );
     // A Windows checkout can give the template CRLF line ends; the file Kiwi writes has LF.
-    PI_TEMPLATE
+    template
         .replace("\r\n", "\n")
         .replace("__HOOKS_JSON__", &block)
+}
+
+/// Whether a Pi extension file is, to the letter, what an earlier kiwi wrote.
+pub fn pi_outdated(text: &str) -> bool {
+    let commands = || {
+        let (_, rest) = text.split_once("const HOOKS: Record<Hook, string> = ")?;
+        let (block, _) = rest.split_once(";\n")?;
+        let all: Map<String, Value> = serde_json::from_str(block).ok()?;
+        let ours = |hook: &str| {
+            let command = all.get(hook)?.as_str()?;
+            is_ours(command, hook, None).then(|| command.to_owned())
+        };
+        Some([
+            ours("session-start")?,
+            ours("prompt")?,
+            ours("stop")?,
+            ours("listen")?,
+        ])
+    };
+    commands().is_some_and(|c| {
+        let c = c.each_ref().map(String::as_str);
+        PI_EARLIER.iter().any(|was| pi_filled(was, c) == text)
+    })
+}
+
+/// Whether a MiMoCode plugin file is one an earlier kiwi wrote.
+pub fn mimo_outdated(text: &str) -> bool {
+    let listen = text
+        .lines()
+        .find_map(|l| l.strip_prefix("const LISTEN = ")?.strip_suffix(';'))
+        .and_then(|j| serde_json::from_str::<String>(j).ok());
+    listen.is_some_and(|listen| {
+        text.contains(MIMO_MARK_LINE)
+            && is_ours(&listen, "listen", None)
+            && text != mimo_source(&listen)
+    })
 }
 
 /// Whether a Pi extension file is one Kiwi wrote (TS piExtensionOurs).
@@ -640,6 +683,25 @@ mod pi_codex_gemini_tests {
         assert!(!src.contains("__HOOKS_JSON__"));
         assert!(pi_ours(&src));
         assert!(!pi_ours("export default function other() {}"));
+    }
+
+    #[test]
+    fn a_pi_extension_is_outdated_only_as_an_earlier_kiwi_wrote_it() {
+        let commands = ["session-start", "prompt", "stop", "listen"]
+            .map(|hook| hook_command("/x/kiwi", None, hook));
+        let commands = commands.each_ref().map(String::as_str);
+        let now = pi_source(commands);
+        assert!(!pi_outdated(&now));
+        for earlier in PI_EARLIER {
+            let was = pi_filled(earlier, commands);
+            assert!(pi_outdated(&was) && was != now);
+            assert!(!pi_outdated(
+                &was.replace("RETRY_MS = 30_000", "RETRY_MS = 5_000")
+            ));
+            assert!(!pi_outdated(&format!("{was}// mine\n")));
+            assert!(!pi_outdated(&was.replace("hook stop # kiwi", "hook stop")));
+        }
+        assert!(!pi_outdated("export default function other() {}"));
     }
 
     #[test]

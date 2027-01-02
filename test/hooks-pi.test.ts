@@ -83,6 +83,8 @@ test("Pi: uninstall leaves an extension of the same name that isn't Kiwi's", () 
 test("Pi: the extension exports its session, briefs it, adds unread messages to a prompt, hands them over at a turn's end, and is woken by the listener", async () => {
   const dir = scratch("kiwi-pi-ext-");
   const stdin = join(dir, "listen-stdin.json");
+  const again = join(dir, "listen-stdin-again.json");
+  const asked = (hook: string) => JSON.parse(readFileSync(join(dir, `${hook}-stdin.json`), "utf8")) as { landed?: string | null };
   const runs = join(dir, "listen-runs");
   const pidFile = join(dir, "listen-pid");
   const listen = join(dir, "listen.sh");
@@ -90,7 +92,8 @@ test("Pi: the extension exports its session, briefs it, adds unread messages to 
     listen,
     [
       `echo run >> ${runs}`,
-      `if [ "$(wc -l < ${runs})" -eq 1 ]; then cat > ${stdin}; echo "New Kiwi Channels messages for you (test): #4 hi" >&2; exit 2; fi`,
+      `if [ "$(wc -l < ${runs})" -eq 1 ]; then cat > ${stdin}; echo token-of-4; echo "New Kiwi Channels messages for you (test): #4 hi" >&2; exit 2; fi`,
+      `cat > ${again}`,
       `echo $$ > ${pidFile}`,
       "exec sleep 60",
     ].join("\n"),
@@ -100,8 +103,8 @@ test("Pi: the extension exports its session, briefs it, adds unread messages to 
     file,
     piExtensionSource({
       "session-start": `cat > ${join(dir, "start-stdin.json")}; printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"the brief"}}'`,
-      prompt: `echo "unread: #3 $KIWI_PI_SESSION"`,
-      stop: `printf '%s' '{"decision":"block","reason":"handle #5 first"}'`,
+      prompt: `cat > ${join(dir, "prompt-stdin.json")}; echo "unread: #3 $KIWI_PI_SESSION"`,
+      stop: `cat > ${join(dir, "stop-stdin.json")}; printf '%s' '{"decision":"block","reason":"handle #5 first"}'`,
       listen: `sh ${listen}`,
     }),
   );
@@ -122,14 +125,18 @@ test("Pi: the extension exports its session, briefs it, adds unread messages to 
 
     await until("the listener's wake", () => sent.length === 2);
     expect(sent[1]).toEqual({ message: { customType: "kiwi", content: "New Kiwi Channels messages for you (test): #4 hi", display: true }, options: { triggerTurn: true, deliverAs: "followUp" } });
-    expect(JSON.parse(readFileSync(stdin, "utf8"))).toEqual({ session_id: "pi-session-1", cwd: dir, hook_event_name: "listen" });
+    expect(JSON.parse(readFileSync(stdin, "utf8"))).toEqual({ session_id: "pi-session-1", cwd: dir, hook_event_name: "listen", landed: null });
 
     expect(await handlers.get("before_agent_start")!({ prompt: "go" }, ctx)).toEqual({ message: { customType: "kiwi", content: "unread: #3 pi-session-1", display: true } });
 
+    expect(asked("prompt").landed).toBe("token-of-4");
+
     await handlers.get("agent_end")!({ messages: [] }, ctx);
+    expect(asked("stop").landed).toBe("token-of-4");
     expect(sent[2]).toEqual({ message: { customType: "kiwi", content: "handle #5 first", display: true }, options: { triggerTurn: true, deliverAs: "followUp" } });
 
     await until("the listener to run again", () => existsSync(pidFile));
+    expect(JSON.parse(readFileSync(again, "utf8"))).toMatchObject({ hook_event_name: "listen", landed: "token-of-4" });
     const pid = Number(readFileSync(pidFile, "utf8"));
     expect(alive(pid)).toBe(true);
     await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
@@ -137,6 +144,33 @@ test("Pi: the extension exports its session, briefs it, adds unread messages to 
     expect(sent).toHaveLength(3);
   } finally {
     await handlers.get("session_shutdown")?.({ reason: "quit" }, ctx);
+  }
+});
+
+test("Pi: a wake that Pi doesn't take is not confirmed", async () => {
+  const dir = scratch("kiwi-pi-refuses-");
+  const stop = join(dir, "stop-stdin.json");
+  const file = join(dir, "kiwi.ts");
+  writeFileSync(file, piExtensionSource({ "session-start": "true", prompt: "true", stop: `cat > ${stop}`, listen: "echo token-of-5; echo news >&2; exit 2" }));
+  const mod = (await import(file)) as { default: (pi: unknown) => void };
+  const handlers = new Map<string, Handler>();
+  let refused = 0;
+  mod.default({
+    on: (event: string, handler: Handler) => void handlers.set(event, handler),
+    sendMessage: () => {
+      refused += 1;
+      throw new Error("this session is over");
+    },
+  });
+  const ctx: Context = { cwd: dir, sessionManager: { getSessionId: () => "pi-session-3" } };
+  try {
+    await handlers.get("session_start")!({ reason: "startup" }, ctx);
+    await until("the refused wake", () => refused === 1);
+    await handlers.get("agent_end")!({ messages: [] }, ctx);
+    expect(JSON.parse(readFileSync(stop, "utf8"))).toMatchObject({ landed: null });
+    expect(refused).toBe(1);
+  } finally {
+    await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
   }
 });
 

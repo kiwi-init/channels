@@ -15,7 +15,7 @@ interface Pi {
 const HOOKS: Record<Hook, string> = __HOOKS_JSON__;
 const RETRY_MS = 30_000;
 
-function run(hook: Hook, ctx: Context, extra: Record<string, string> = {}, started?: (stop: () => void) => void): Promise<Ran> {
+function run(hook: Hook, ctx: Context, extra: Record<string, string | null> = {}, started?: (stop: () => void) => void): Promise<Ran> {
   return new Promise((resolve) => {
     const child = spawn(HOOKS[hook], { shell: true, detached: true, cwd: ctx.cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
@@ -60,14 +60,25 @@ function note(content: string): Note {
 export default function kiwi(pi: Pi): void {
   let live = false;
   let stopListener: (() => void) | null = null;
+  let landed: string | null = null;
+
+  const wake = (text: string): boolean => {
+    try {
+      pi.sendMessage(note(text), { triggerTurn: true, deliverAs: "followUp" });
+      return true;
+    } catch {
+      // Pi didn't take it: the wake stays unconfirmed, and the next listen hands it over again.
+      return false;
+    }
+  };
 
   const listen = async (ctx: Context): Promise<void> => {
     while (live) {
-      const ran = await run("listen", ctx, {}, (stop) => void (stopListener = stop));
+      const ran = await run("listen", ctx, { landed }, (stop) => void (stopListener = stop));
       stopListener = null;
       if (!live) return;
       const text = ran.code === 2 ? ran.err.trim() : "";
-      if (text) pi.sendMessage(note(text), { triggerTurn: true, deliverAs: "followUp" });
+      if (text && wake(text)) landed = ran.out.trim() || landed;
       else await new Promise((r) => setTimeout(r, RETRY_MS));
     }
   };
@@ -83,12 +94,12 @@ export default function kiwi(pi: Pi): void {
   });
 
   pi.on("before_agent_start", async (_event, ctx) => {
-    const unread = said((await run("prompt", ctx)).out);
+    const unread = said((await run("prompt", ctx, { landed })).out);
     return unread ? { message: note(unread) } : undefined;
   });
 
   pi.on("agent_end", async (_event, ctx) => {
-    const unread = said((await run("stop", ctx)).out);
+    const unread = said((await run("stop", ctx, { landed })).out);
     if (unread) pi.sendMessage(note(unread), { triggerTurn: true, deliverAs: "followUp" });
   });
 

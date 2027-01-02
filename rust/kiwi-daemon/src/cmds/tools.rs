@@ -890,44 +890,39 @@ pub(crate) fn install_extra_at(
     Ok(path)
 }
 
-/// TS migrateMimo: a Kiwi MiMoCode plugin from an older kiwi is rewritten to this kiwi's text before
-/// a MiMo listen hook runs, unless hooks are off for MiMo (src/hooks/run.ts).
-pub(crate) fn migrate_mimo(home: &Path, env: &Map<String, Value>) {
+/// TS migrateMimo: the MiMoCode plugin or Pi extension of an older kiwi is rewritten to this kiwi's
+/// text before that program's listen hook runs, unless hooks are off for it (src/hooks/run.ts).
+pub(crate) fn migrate_extension(h: &str, home: &Path, env: &Map<String, Value>) {
+    let outdated = match h {
+        "mimo" => xh::mimo_outdated,
+        "pi" => xh::pi_outdated,
+        _ => return,
+    };
     if env_str(env, "KIWI_NO_HOOKS").is_some() {
         return;
     }
     let off = crate::hooks::config::load(home).ok().and_then(|cfg| {
         cfg.get("harnessHooks")
             .and_then(Value::as_object)
-            .and_then(|c| c.get("mimo"))
+            .and_then(|c| c.get(h))
             .and_then(Value::as_str)
             .map(str::to_owned)
     }) == Some("off".into());
     if off {
         return;
     }
-    let Some(path) = harness_path("mimo", env) else {
+    let Some(path) = harness_path(h, env) else {
         return;
     };
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;
     };
-    let listen = text
-        .lines()
-        .find_map(|l| l.strip_prefix("const LISTEN = ")?.strip_suffix(';'))
-        .and_then(|j| serde_json::from_str::<String>(j).ok());
-    let Some(listen) = listen else {
-        return;
-    };
-    if !text.contains(xh::MIMO_MARK_LINE)
-        || !xh::is_ours(&listen, "listen", None)
-        || text == xh::mimo_source(&listen)
-    {
+    if !outdated(&text) {
         return;
     }
     if let Ok(bin) = self_bin() {
         // The rewrite is best effort, as TS's migrated(): a failure is not the hook's to report.
-        let _ = install_extra_at(home, "mimo", env, &bin);
+        let _ = install_extra_at(home, h, env, &bin);
     }
 }
 
