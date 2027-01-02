@@ -88,12 +88,27 @@ pub fn with_db<T>(
     read(&db).unwrap_or(none)
 }
 
-/// The user's home: the caller's `HOME`, else the daemon's.
+/// Where each system keeps the user's home, its own variable first.
+const HOME_KEYS: [&str; 2] = if cfg!(windows) {
+    ["USERPROFILE", "HOME"]
+} else {
+    ["HOME", "USERPROFILE"]
+};
+
+/// The home an environment names, if it names one.
+pub(crate) fn home_named(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    HOME_KEYS
+        .iter()
+        .find_map(|k| get(k).filter(|v| !v.is_empty()))
+}
+
+/// The user's home: the caller's, else the daemon's.
+pub(crate) fn home_or_ours(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    home_named(get).or_else(|| home_named(|k| std::env::var(k).ok()))
+}
+
 pub fn home_of(env: &BTreeMap<String, String>) -> PathBuf {
-    env.get("HOME")
-        .filter(|h| !h.is_empty())
-        .cloned()
-        .or_else(|| std::env::var("HOME").ok())
+    home_or_ours(|k| env.get(k).cloned())
         .map(PathBuf::from)
         .unwrap_or_default()
 }

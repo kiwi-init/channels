@@ -312,7 +312,7 @@ fn same_process(procs: &dyn Procs, pid: u32, said: Option<&str>) -> bool {
     };
     let started = procs.start(pid);
     let started = started.as_deref();
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", windows)) {
         started.and_then(|s| s.rsplit(':').next()) == Some(said)
     } else {
         started == Some(said)
@@ -832,6 +832,54 @@ mod tests {
         let mut no_pid = claude_seat();
         no_pid["pid"] = Value::Null;
         assert_eq!(see(&no_pid, &env, &live()), None);
+    }
+
+    #[test]
+    fn a_daemon_without_home_or_claudes_folder_in_its_environment_finds_the_session() {
+        const INSIDE: &str = "KIWI_TEST_WITHOUT_HOME";
+        if std::env::var_os(INSIDE).is_some() {
+            let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+            claude_says(&home.join(".claude"), "busy", "s41");
+            let seen = state(&claude_seat(), &Env::new(), &live());
+            assert_eq!(seen.as_deref(), Some("working"));
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "joined_activity::tests::a_daemon_without_home_or_claudes_folder_in_its_environment_finds_the_session"])
+            .env_remove("HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("USERPROFILE", tmp.path())
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_session_is_known_by_the_start_time_claude_code_writes() {
+        use crate::hooks::procs::{Procs, System};
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env("CLAUDE_CONFIG_DIR", tmp.path());
+        let pid = std::process::id();
+        let started = crate::win::started(pid).unwrap();
+        let seat = json!({ "harness": "claude", "session": "s-a", "pid": pid, "started": System.start(pid) });
+        let shown = |proc_start: u64| {
+            put(
+                &tmp.path().join(format!("sessions/{pid}.json")),
+                &[
+                    json!({ "pid": pid, "sessionId": "s-a", "status": "busy", "procStart": proc_start.to_string() }),
+                ],
+            );
+            Reads::default()
+                .now(tmp.path(), &seat, &env, &System)
+                .unwrap()["state"]
+                .clone()
+        };
+        assert_eq!(shown(started), "working");
+        assert_eq!(shown(started + 1), "unknown", "a reused pid");
     }
 
     fn codex_index(home: &Path, rollout: &Path) {

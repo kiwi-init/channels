@@ -95,7 +95,7 @@ pub fn hooks_listen(env: &Env, who: &Here) -> bool {
     let dir = env
         .get("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| env.get("HOME").map(|h| PathBuf::from(h).join(".claude")));
+        .or_else(|| home(env).map(|h| h.join(".claude")));
     let Some(dir) = dir else { return false };
     let Some(settings) = std::fs::read_to_string(dir.join("settings.json"))
         .ok()
@@ -124,6 +124,10 @@ pub fn hooks_listen(env: &Env, who: &Here) -> bool {
     })
 }
 
+fn home(env: &Env) -> Option<PathBuf> {
+    crate::loops::files::home_named(|k| env.get(k).cloned()).map(PathBuf::from)
+}
+
 /// A Kimi Code server that runs a seat's Kimi process (TS kimiServer's answer).
 pub struct KimiServer {
     pub origin: String,
@@ -138,7 +142,7 @@ pub fn kimi_server(env: &Env, pid: u32) -> Option<KimiServer> {
     }
     let home = match env.get("KIMI_CODE_HOME").filter(|v| !v.is_empty()) {
         Some(h) => PathBuf::from(h),
-        None => PathBuf::from(env.get("HOME").filter(|v| !v.is_empty())?).join(".kimi-code"),
+        None => home(env)?.join(".kimi-code"),
     };
     let entries = std::fs::read_dir(home.join("server").join("instances")).ok()?;
     let mine = entries.flatten().find_map(|e| {
