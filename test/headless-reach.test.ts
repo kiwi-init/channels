@@ -45,11 +45,13 @@ describe("T123: headless agents report reach and live activity", () => {
     const said = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 72h55m58s.";
     env.setStub({ autoListen: false, say: said });
     await env.owner.ownerCh.send("are you there?", { kind: "msg" });
+    const rust = process.env["KIWI_PARITY_BIN"] !== undefined;
     const limited = await env.until(async () => {
       const s = await seatOf(env!, coord.handle);
-      return s?.activity?.limit ? s : null;
+      const limit = s?.activity?.limit;
+      return limit && !(rust && limit === "usage limit reached") ? s : null;
     }, "the limit in its activity");
-    expect(limited.activity).toMatchObject({ state: "idle", harness: "claude-code", limit: process.env["KIWI_PARITY_BIN"] ? "usage limit reached" : said });
+    expect(limited.activity).toMatchObject({ state: "idle", harness: "claude-code", limit: rust ? expect.stringMatching(/^usage limit reached · next try ([01]\d|2[0-3]):[0-5]\d UTC$/) : said });
     env.setStub({ autoListen: true, say: "ok" });
     await env.owner.ownerCh.send("try again", { kind: "msg" });
     await env.until(async () => {
