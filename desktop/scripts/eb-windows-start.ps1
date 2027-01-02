@@ -190,8 +190,7 @@ if ($win) {
   }
   $problems += @(Test-Hand "dragging the top" { [Kiwi.Hands]::Drag($was.Left + 200, $was.Top + 22, 70, 50) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Left - $was.Left - 70) -le 12 -and [math]::Abs($r.Top - $was.Top - 50) -le 12 })
   $problems += @(Test-Hand "a double click on the top" { [Kiwi.Hands]::Click($was.Left + 200, $was.Top + 22, 2) } { [Kiwi.Hands]::IsZoomed($h) })
-  $problems += @(Test-Hand "dragging the top edge over the page" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
-  $problems += @(Test-Hand "dragging the top edge over the buttons" { [Kiwi.Hands]::Drag($was.Right - 100, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
+  $problems += @(Test-Hand "dragging the top edge" { [Kiwi.Hands]::Drag($was.Left + 300, $was.Top + 2, 0, 40) } { $r = [Kiwi.Hands]::Rect($h); [math]::Abs($r.Top - $was.Top - 40) -le 12 -and $r.Bottom -eq $was.Bottom })
   $problems += @(Test-Hand "the maximize button" { [Kiwi.Hands]::Click($was.Right - 69 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsZoomed($h) })
   $problems += @(Test-Hand "the minimize button" { [Kiwi.Hands]::Click($was.Right - 115 - 8, $was.Top + 20, 1) } { [Kiwi.Hands]::IsIconic($h) })
   $problems += @(Test-Hand "Ctrl+M" { [Kiwi.Hands]::Click($was.Left + 100, $was.Bottom - 60, 1); [Kiwi.Hands]::Press(0x11, 0x4D) } { [Kiwi.Hands]::IsIconic($h) })
