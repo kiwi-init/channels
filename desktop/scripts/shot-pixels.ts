@@ -16,7 +16,14 @@ export function ppm(file: Uint8Array): Picture {
   return { width, height, rgb: file.subarray(file.length - width * height * 3) };
 }
 
-export function png(file: Uint8Array): Picture {
+interface Decoded {
+  width: number;
+  height: number;
+  channels: number;
+  bytes: Uint8Array;
+}
+
+export function decoded(file: Uint8Array): Decoded {
   const bytes = Buffer.from(file);
   let width = 0;
   let height = 0;
@@ -37,7 +44,7 @@ export function png(file: Uint8Array): Picture {
   if (!channels) throw new Error("not a PNG");
   const raw = inflateSync(Buffer.concat(data));
   const stride = width * channels;
-  const rgb = new Uint8Array(width * height * 3);
+  const out = new Uint8Array(stride * height);
   const line = new Uint8Array(stride);
   const above = new Uint8Array(stride);
   for (let y = 0; y < height; y++) {
@@ -51,9 +58,16 @@ export function png(file: Uint8Array): Picture {
       const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
       line[x] = (raw[start + 1 + x]! + (filter === 1 ? a : filter === 2 ? b : filter === 3 ? (a + b) >> 1 : filter === 4 ? paeth : 0)) & 255;
     }
-    for (let x = 0; x < width; x++) for (let ch = 0; ch < 3; ch++) rgb[(y * width + x) * 3 + ch] = line[x * channels + ch]!;
+    out.set(line, y * stride);
     above.set(line);
   }
+  return { width, height, channels, bytes: out };
+}
+
+export function png(file: Uint8Array): Picture {
+  const { width, height, channels, bytes } = decoded(file);
+  const rgb = new Uint8Array(width * height * 3);
+  for (let at = 0; at < width * height; at++) for (let ch = 0; ch < 3; ch++) rgb[at * 3 + ch] = bytes[at * channels + ch]!;
   return { width, height, rgb };
 }
 
